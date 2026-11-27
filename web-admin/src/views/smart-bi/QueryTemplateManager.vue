@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 /**
  * SmartBI 查询模板管理
  * 支持查询模板的增删改查，帮助用户快速复用常用的分析查询
@@ -754,6 +755,7 @@ function formatDate(dateStr?: string): string {
         v-if="filteredTemplates.length === 0 && !loading"
         description="暂无模板"
       >
+        <template #image><ClayIllustration name="empty-chart" :width="96" :height="96" /></template>
         <el-button type="primary" @click="handleCreate">创建第一个模板</el-button>
       </el-empty>
     </div>

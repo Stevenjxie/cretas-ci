@@ -7,7 +7,8 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { crewApi, CREW_AVATARS, LEVEL_CN, MODULE_CN, type CrewSettings } from '@/api/digitalCrew';
+import { crewApi, LEVEL_CN, MODULE_CN, type CrewSettings } from '@/api/digitalCrew';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 
 // reka-ui 不允许空字符串作选项值，「不给入口」在下拉里用哨兵值，读写后端时映射回 ''/null
 const NO_ENTRY = '__none__';
@@ -76,7 +77,7 @@ const nameOf = (k?: string | null) => s.value?.members.find((m) => m.key === k)?
         <h2>本厂启用哪几位</h2>
         <label v-for="m in s.members" :key="m.key" class="row">
           <input v-model="draft[m.key]" type="checkbox" :disabled="!s.canEdit" :data-testid="`crew-enable-${m.key}`">
-          <img :src="CREW_AVATARS[m.key]" alt="" width="24" height="24"><b>{{ m.name }}</b><span class="muted">{{ m.duty }}</span>
+          <ClayIllustration :name="`crew-${m.key}`" :width="24" :height="24" /><b>{{ m.name }}</b><span class="muted">{{ m.duty }}</span>
         </label>
         <div v-if="s.canEdit" class="save">
           <UInput v-model="reason" placeholder="写一句为什么调整（必填）" class="reason" data-testid="crew-enable-reason" />

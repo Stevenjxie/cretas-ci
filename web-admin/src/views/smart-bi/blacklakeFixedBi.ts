@@ -214,8 +214,10 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
         const cost = current.cost;
         charts.push(...chart({ key: 'cost-daily', title: bi('chart.costDaily'), unit: bi('chart.yuan'), kind: 'line',
           points: costPoints(cost), basis: bi('chart.costDailyBasis') }, costPoints(previous.cost)));
-        charts.push(...chart({ key: 'cost-product', title: bi('chart.costProduct'), unit: bi('chart.yuan'), kind: 'bar',
-          points: productCosts(cost), basis: bi('chart.costProductBasis') }, productCosts(previous.cost)));
+        if (moduleKey !== 'cost') {
+          charts.push(...chart({ key: 'cost-product', title: bi('chart.costProduct'), unit: bi('chart.yuan'), kind: 'bar',
+            points: productCosts(cost), basis: bi('chart.costProductBasis') }, productCosts(previous.cost)));
+        }
         const summary = cost?.summary;
         if (summary?.costMissingOrders) notices.push(bi('chart.missingCost', { count: summary.costMissingOrders }));
         if (summary?.overheadMissingCount) notices.push(bi('chart.missingOverhead', { count: summary.overheadMissingCount }));

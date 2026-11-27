@@ -2,10 +2,9 @@
 import { computed, ref, watch, watchEffect, onBeforeUnmount } from 'vue';
 import echarts from '@/utils/echarts';
 import type { ExternalProductionData } from '@/api/smartbi/factoryGold';
+import { i18n } from '@/i18n';
 import BlacklakeProductionSource from './BlacklakeProductionSource.vue';
 import BlacklakeBarChart from './BlacklakeBarChart.vue';
-import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
-import { blacklakeInsightChart } from './blacklakeChartData';
 
 const props = defineProps<{ data: ExternalProductionData; factoryId: string; dateRange?: string }>();
 const FINISHED = '成品入库';
@@ -14,9 +13,6 @@ const process = ref('');
 const productCode = ref<string | undefined>();
 const rankingVersion = computed(() => JSON.stringify([
   props.data.snapshotCollectedAt, props.dateRange, unit.value,
-]));
-const dailyVersion = computed(() => JSON.stringify([
-  props.data.snapshotCollectedAt, props.dateRange, unit.value, process.value, productCode.value,
 ]));
 const chartElement = ref<HTMLDivElement>();
 let chart: echarts.ECharts | undefined;
@@ -70,9 +66,7 @@ const productLabel = (code: string, name: string) => {
   if (code && name && code !== name) return `${name} · ${code}`;
   return name || code || '未登记产品';
 };
-const dailyMetric = computed(() => `${process.value}每日良品（${unit.value}）`);
-const dailyInsight = computed(() => blacklakeInsightChart(dailyMetric.value, 'line', 'quantity',
-  daily.value.map(row => ({ label: row.day, value: row.good })), unit.value));
+const dailyGoodTotal = computed(() => daily.value.reduce((sum, row) => sum + row.good, 0));
 const rankingPoints = computed(() => ranking.value.map(row => ({
   label: productLabel(row.code, row.name), value: row.good,
 })));
@@ -143,8 +137,11 @@ onBeforeUnmount(() => {
         <p class="basis">按单一单位、单一工序统计。不良率为不良数量 ÷（良品数量＋不良数量）。</p>
         <p v-if="hasUnclassifiedRows" class="basis">缺少工序或单位的报工未计入汇总。</p>
         <div ref="chartElement" class="daily-chart" role="img" aria-label="每日良品与不良数量趋势图" />
-        <BlacklakeChartAnalysis :chart="dailyInsight" :factory-id="factoryId" :metric="dailyMetric"
-          :basis="reportBasis" :data-version="dailyVersion" />
+        <p v-if="daily.length" class="basis">
+          {{ i18n.global.t('common.blacklakeProduction.dailyGoodSummary', {
+            days: daily.length, quantity: quantity.format(dailyGoodTotal), unit,
+          }) }}
+        </p>
         <el-table :data="daily" max-height="320" stripe empty-text="所选产品暂无报工">
           <el-table-column prop="day" label="日期" min-width="112" />
           <el-table-column :label="`良品（${unit}）`" align="right" min-width="100">

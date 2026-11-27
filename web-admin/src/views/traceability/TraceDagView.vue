@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 /**
  * 溯源 DAG 追溯线 —— 原料批次 → 工序 → 本批次 → 质检 / 下游批次 / 出货 → 客户, 正查反查一张图。
  * 点节点 = 看详情 + 高亮它的整条上下游链路, 其余变淡。边的组装规则与缺口见 `traceGraph.ts`。
@@ -50,6 +51,11 @@ const KIND_LABEL: Record<TraceNodeKind, string> = {
   downstream: '下游批次',
   shipment: '出货',
   customer: '客户',
+};
+const nodeIllustrations: Partial<Record<TraceNodeKind, string>> = {
+  stage: 'trace-process',
+  shipment: 'trace-ship',
+  customer: 'trace-customer',
 };
 
 const graph = computed(() => buildTraceGraph(props.trace));
@@ -363,7 +369,11 @@ const STATE_CLASS: Record<NodeState, string> = {
             <Handle id="in-right" type="target" :position="Position.Right" class="trace-dag-handle" />
             <Handle id="turn-in" type="target" :position="Position.Top" class="trace-dag-handle" />
             <div class="mb-1 flex items-center justify-between gap-1">
-              <span class="font-semibold text-slate-500" :style="{ fontSize: `${DAG_FONT.label}px` }" data-testid="dag-node-kind">{{ KIND_LABEL[data.node.kind as TraceNodeKind] }}</span>
+              <span class="flex items-center gap-1 font-semibold text-slate-500" :style="{ fontSize: `${DAG_FONT.label}px` }" data-testid="dag-node-kind">
+                <ClayIllustration v-if="nodeIllustrations[data.node.kind as TraceNodeKind]"
+                  :name="nodeIllustrations[data.node.kind as TraceNodeKind]!" :width="20" :height="20" />
+                {{ KIND_LABEL[data.node.kind as TraceNodeKind] }}
+              </span>
               <span class="rounded px-1.5 py-0.5" :class="TONE_CLASS[data.node.tone]" :style="{ fontSize: `${DAG_FONT.label}px` }" data-testid="dag-node-status">{{ data.node.statusText }}</span>
             </div>
             <div class="font-semibold text-slate-900" :style="{ fontSize: `${DAG_FONT.title}px`, lineHeight: 1.4 }" :title="data.node.title" data-testid="dag-node-title">{{ data.node.title }}</div>

@@ -113,6 +113,14 @@ beforeEach(() => {
 });
 
 describe('首页 KPI —— 三态必须分得开', () => {
+  it('shows the factory banner and distinct decorative illustrations for all four KPIs', async () => {
+    const wrapper = await mountDash();
+    expect(wrapper.get('.welcome-art img').attributes('src')).toBe('/clay/banner-factory.webp');
+    expect(ALL_CARDS.map(title => statCard(wrapper, title).get('img').attributes('src'))).toEqual([
+      '/clay/kpi-output.webp', '/clay/kpi-batch.webp', '/clay/kpi-equipment.webp', '/clay/kpi-alert.webp',
+    ]);
+    wrapper.unmount();
+  });
   it('阳性对照: 端点正常时 KPI 照常渲染真实读数 —— 否则下面「失败不渲染数字」是恒真式', async () => {
     routeGet();
     const wrapper = await mountDash();

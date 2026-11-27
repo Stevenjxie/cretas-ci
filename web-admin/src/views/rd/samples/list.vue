@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
@@ -304,6 +305,7 @@ async function addTrackingRecord() {
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;gap:12px;align-items:center">
+            <ClayIllustration name="module-rnd" :width="64" :height="48" />
             <span style="font-size:16px;font-weight:600">研发管理</span>
             <el-radio-group v-model="activeTab" @change="switchTab" size="small">
               <el-radio-button value="requests">研发需求</el-radio-button>

@@ -3,6 +3,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import RecallPage from '../index.vue';
 import { i18n, loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import {
   acknowledgeFactoryRecallShipment,
   closeFactoryRecall,
@@ -125,6 +126,7 @@ async function openPage() {
       plugins: [i18n],
       renderStubDefaultSlot: true,
       stubs: {
+        'el-card': { template: '<section><slot name="header" /><slot /></section>' },
         'el-button': { props: { disabled: Boolean }, template: '<button :disabled="disabled"><slot /></button>' },
         'el-table': { template: '<div><slot /></div>' },
         'el-table-column': { template: '<div />' },
@@ -136,6 +138,23 @@ async function openPage() {
 }
 
 describe('quality recalls page', () => {
+  it.each([
+    ['en-US', 'Batch recalls', 'Refresh', 'View batch trace', 'Start a recall'],
+    ['it-IT', 'Richiami dei lotti', 'Aggiorna', 'Visualizza la tracciabilità del lotto', 'Avvia un richiamo'],
+  ] as const)('renders recall entry and trace navigation in %s', async (locale, title, refresh, trace, start) => {
+    setExplicitLocale(locale);
+    try {
+      const wrapper = await openPage();
+      expect(wrapper.text()).toContain(title);
+      expect(wrapper.text()).toContain(refresh);
+      expect(wrapper.text()).toContain(trace);
+      expect(wrapper.text()).toContain(start);
+      wrapper.unmount();
+    } finally {
+      setExplicitLocale('zh-CN');
+    }
+  });
+
   it('shows warehouse transfer scope, lot stock and shipments with distinct transfer statuses', async () => {
     vi.mocked(listFactoryRecalls).mockResolvedValue([]);
     vi.mocked(previewFactoryRecall).mockResolvedValue({

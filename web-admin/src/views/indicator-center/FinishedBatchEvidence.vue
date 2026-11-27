@@ -42,7 +42,7 @@ async function load() {
   const today = new Date();
   const firstFullDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 89);
   if (start < dateOnly(firstFullDay) || end > dateOnly(today)) {
-    coverageWarning.value = '完工批次仅支持最近90天的完整日期；当前范围未查询，不能据此判断没有业务'; return;
+    coverageWarning.value = '当前期间未查询完工批次，不能据此判断没有业务。请选择最近 90 个自然日内的起止日期（含今天），例如「近30天」。'; return;
   }
   loading.value = true;
   try {

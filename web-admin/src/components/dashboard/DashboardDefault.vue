@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
 import type { DashboardOverview } from '@/types/api';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import {
   House, TrendCharts, Box, Checked, ShoppingCart,
   Goods, User, Monitor, Money, Setting
@@ -46,6 +47,8 @@ const accessibleModules = computed(() => {
     return permissionStore.canAccess(m.key as import('@/store/modules/permission').ModuleName);
   });
 });
+
+const illustratedModules = new Set(['production', 'warehouse', 'quality', 'procurement', 'sales', 'finance']);
 
 onMounted(async () => {
   await loadOverviewData();
@@ -108,7 +111,9 @@ function getPermissionLabel(module: string): string {
           class="module-item"
           @click="navigateTo(module.route)"
         >
-          <el-icon :size="36" :style="{ color: module.color }">
+          <ClayIllustration v-if="authStore.factoryType === 'FACTORY' && illustratedModules.has(module.key)"
+            :name="`module-${module.key}`" :width="96" :height="72" />
+          <el-icon v-else :size="36" :style="{ color: module.color }">
             <component :is="module.icon" />
           </el-icon>
           <span class="module-title">{{ module.title }}</span>
@@ -215,6 +220,14 @@ function getPermissionLabel(module: string): string {
       font-weight: 500;
     }
   }
+}
+
+:global(html[data-theme='dark']) .modules-card {
+  --cs-surface: var(--el-bg-color);
+  --cs-border: var(--el-border-color);
+  --cs-text: var(--el-text-color-primary);
+  .module-item { border-color: var(--cs-border); }
+  .module-title { color: var(--cs-text); }
 }
 
 .overview-content {

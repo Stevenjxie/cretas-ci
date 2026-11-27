@@ -86,8 +86,6 @@ public class FactoryRecallService {
     private static final String FROZEN = "FROZEN";
     private static final String COMPLETED = "COMPLETED";
     static final String FREEZE_ACTION = "FREEZE_INVENTORY";
-    private static final String SCOPE_INCOMPLETE_WARNING =
-            "召回范围不全。仅处理已确认的成品批次和出货记录，请核对其余去向并在结案时填写原因";
 
     private final RecallEventRepository recallEventRepository;
     private final RecallActionRepository recallActionRepository;
@@ -132,7 +130,7 @@ public class FactoryRecallService {
             scope = existing == null ? prospectiveScope(factoryId, batch, traces.freeze()) : eventScope(factoryId, existing, batch);
             evidence = scope.shipments();
             if (existing == null && evidence.isEmpty()) {
-                blockedReason = "该批次没有可量化的已发货记录，不能发起召回";
+                blockedReason = RecallMessages.text("block.noShipment");
             }
             validateHistoricalReturns(factoryId, existing == null ? null : existing.getId(), scope);
         } catch (BusinessException ex) {
@@ -144,7 +142,7 @@ public class FactoryRecallService {
         view.setOperationBlockedReason(blockedReason);
         view.setTraceWarning(scope == null || scope.legacy() || trace.transfer() != null && trace.transfer().affectsCoverage()
                 ? traceWarning(factoryId, batch, trace, view.getShipments())
-                : Boolean.TRUE.equals(view.getScopeIncomplete()) ? SCOPE_INCOMPLETE_WARNING : null);
+                : Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.text("scope.incomplete") : null);
         return view;
     }
 
@@ -204,7 +202,7 @@ public class FactoryRecallService {
             if (!COMPLETED.equals(event.getStatus())) view.setOperationBlockedReason(ex.getMessage());
         }
         view.setTrace(trace);
-        view.setTraceWarning(Boolean.TRUE.equals(view.getScopeIncomplete()) ? SCOPE_INCOMPLETE_WARNING
+        view.setTraceWarning(Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.text("scope.incomplete")
                 : view.getScopedBatches() == null || view.getScopedBatches().isEmpty()
                     ? traceWarning(factoryId, batch, trace, view.getShipments()) : null);
         return view;
@@ -219,17 +217,17 @@ public class FactoryRecallService {
                                 List<FactoryRecallDTO.ShipmentView> workflowShipments) {
         if (trace.transfer() != null && trace.transfer().affectsCoverage()) {
             if (trace.transfer().reversedDocuments() > 0) {
-                return "发现 " + trace.transfer().reversedDocuments() + " 单同厂成品调拨已冲销，实物去向需核实，召回追溯范围不全";
+                return RecallMessages.text("warning.reversed", trace.transfer().reversedDocuments());
             }
-            return "发现 " + trace.transfer().linkedDocuments() + " 单已记录的同厂成品调拨、"
-                    + trace.transfer().possibleDocuments() + " 单可能关联的调拨，召回追溯范围不全";
+            return RecallMessages.text("warning.transfers", trace.transfer().linkedDocuments(),
+                    trace.transfer().possibleDocuments());
         }
         if (trace.status() != FactoryRecallDTO.MatchStatus.MATCHED) {
-            return "成品追溯范围仍需核对。召回操作以现有流程的库存和出货证据为准";
+            return RecallMessages.text("warning.unverified");
         }
         if (trace.finishedBatches().size() != 1
                 || !batch.getBatchNumber().equals(trace.finishedBatches().get(0).batchNumber())) {
-            return "成品追溯范围与现有召回操作支持的同号成品范围不同";
+            return RecallMessages.text("warning.scopeMismatch");
         }
         Map<String, FactoryRecallDTO.ShipmentView> workflowById = workflowShipments.stream().collect(
                 Collectors.toMap(FactoryRecallDTO.ShipmentView::getShipmentId, shipment -> shipment));
@@ -237,20 +235,20 @@ public class FactoryRecallService {
         for (FactoryRecallDTO.TraceShipment shipment : trace.finishedBatches().get(0).shipments()) {
             FactoryRecallDTO.ShipmentView supported = workflowById.get(shipment.shipmentId());
             if (supported == null || !sameUnit(factoryId, supported.getUnit(), shipment.unit())) {
-                return "已查到出货记录，现有召回流程暂不能处理全部出货或相关单位";
+                return RecallMessages.text("warning.units");
             }
             observedById.merge(shipment.shipmentId(), shipment.quantity(), BigDecimal::add);
         }
         for (Map.Entry<String, BigDecimal> shipment : observedById.entrySet()) {
             if (shipment.getValue().compareTo(workflowById.get(shipment.getKey()).getQuantity()) != 0) {
-                return "已查到出货记录，现有召回流程的出货数量与追溯记录不一致";
+                return RecallMessages.text("warning.quantity");
             }
         }
         if (observedById.size() != workflowById.size()) {
-            return "现有召回流程关联的出货单缺少完整成品出货凭据";
+            return RecallMessages.text("warning.evidence");
         }
         if (trace.finishedBatches().get(0).shipmentCoverage() == FactoryRecallDTO.ShipmentCoverage.INCOMPLETE) {
-            return "成品出货范围不全，请核对已发数量与出货明细";
+            return RecallMessages.text("warning.coverage");
         }
         return null;
     }
@@ -353,7 +351,7 @@ public class FactoryRecallService {
 
     private void requireShipmentEvidence(RecallScope scope) {
         if (scope.shipments().isEmpty()) {
-            throw new BusinessException(409, "该批次没有可量化的已发货记录，不能发起召回")
+            throw new BusinessException(409, RecallMessages.text("block.noShipment"))
                     .withCode("RECALL_SHIPMENT_EVIDENCE_REQUIRED")
                     .withHint("请先核对已发货记录、出货数量和批次单位，再发起召回");
         }
@@ -584,7 +582,7 @@ public class FactoryRecallService {
                 .blockers(blockers)
                 .scopeIncomplete(scope.incomplete())
                 .scopedBatches(scopedBatches(scope))
-                .traceWarning(scope.incomplete() ? SCOPE_INCOMPLETE_WARNING : null)
+                .traceWarning(scope.incomplete() ? RecallMessages.text("scope.incomplete") : null)
                 .shipments(scope.shipments().stream()
                         .map(shipment -> detailedShipmentView(factoryId, event, scope, shipment))
                         .toList())
@@ -890,7 +888,7 @@ public class FactoryRecallService {
     }
 
     private BusinessException ambiguousPrice() {
-        return new BusinessException(409, "出货单同 SKU 实际单价不唯一，不能安全生成召回退货")
+        return new BusinessException(409, RecallMessages.text("block.priceAmbiguous"))
                 .withCode("RECALL_SHIPMENT_PRICE_AMBIGUOUS")
                 .withHint("请先核对该出货单同 SKU 的实际单价，确保只有一个有效单价");
     }
@@ -950,7 +948,7 @@ public class FactoryRecallService {
             } else if (!scope.legacy() && order.getRemark() != null && order.getRemark().contains("SHIPMENT_ID=")) {
                 continue;
             } else if (multiShipmentSameOrder) {
-                throw new BusinessException(409, "历史退货缺少精确出货单关联，无法在多个 shipment 间猜分配")
+                throw new BusinessException(409, RecallMessages.text("block.returnAmbiguous"))
                         .withCode("RECALL_RETURN_SHIPMENT_AMBIGUOUS")
                         .withHint("请补齐退货与具体出货单的关联后重试");
             } else {

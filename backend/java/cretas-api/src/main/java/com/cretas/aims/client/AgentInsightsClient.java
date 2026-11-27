@@ -28,9 +28,7 @@ import java.util.concurrent.TimeUnit;
  * + X-Factory-Id headers. Longer read timeout (90s) because LLM calls
  * can take 10-30s on Aliyun DashScope.
  *
- * Route only exists on the Python side when
- * SMARTBI_AGENT_LAYER_ENABLED=true — if Python has the flag off, this
- * client will get 404 and the caller falls through to empty insights.
+ * Python returns 503 when SMARTBI_AGENT_LAYER_ENABLED is off.
  *
  * @since 2026-04-23
  */
@@ -114,10 +112,10 @@ public class AgentInsightsClient {
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
             long elapsed = System.currentTimeMillis() - t0;
-            requireScopedResponse(req, resp);
             if (!resp.isSuccessful()) {
                 throw new IOException("Agent insights HTTP " + resp.code() + " in " + elapsed + "ms");
             }
+            requireScopedResponse(req, resp);
             String body = resp.body() != null ? resp.body().string() : "{}";
             @SuppressWarnings("unchecked")
             Map<String, Object> parsed = objectMapper.readValue(body, Map.class);
@@ -163,12 +161,12 @@ public class AgentInsightsClient {
                 .build();
         // Do NOT use try-with-resources here — caller owns the Response
         Response resp = http.newCall(req).execute();
-        requireScopedResponse(req, resp);
         if (!resp.isSuccessful()) {
             int code = resp.code();
             resp.close();
             throw new IOException("Agent insights stream HTTP " + code);
         }
+        requireScopedResponse(req, resp);
         return resp;
     }
 

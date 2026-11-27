@@ -340,6 +340,7 @@ onMounted(() => {
     <el-table :data="alerts" stripe border v-loading="loadingAlerts" style="margin-top: 16px">
       <template #empty>
         <ListEmptyExplain
+          illustration="all-clear"
           :load-error="alertsError"
           :filtered="!!filterStatus || !!filterLevel"
           empty-title="当前没有生产异常预警"

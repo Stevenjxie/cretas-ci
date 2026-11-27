@@ -126,7 +126,7 @@ describe('IndicatorCenterDashboard real business snapshots', () => {
     vi.mocked(listIndicators).mockRejectedValueOnce(new Error('业务接口不可用'));
     const wrapper = await open(); expect(wrapper.text()).toContain('指标读取失败：业务接口不可用');
   });
-  it('requests the four factory metrics for all history by default (B484, not today) and preserves available zero without stale fallback', async () => {
+  it('queries the four metrics and passes a supported 30-day default to batch evidence', async () => {
     const currentDay = today();
     vi.mocked(getIndicatorValue).mockImplementation(async (_factoryId, code) => {
       if (code === 'FACTORY_LU_YIELD_RATE') {
@@ -150,10 +150,11 @@ describe('IndicatorCenterDashboard real business snapshots', () => {
     expect(getIndicatorValue).toHaveBeenCalledTimes(4);
     for (const code of p0Codes) {
       expect(getIndicatorValue).toHaveBeenCalledWith('F-TEST', code, {
-        periodStart: '2020-01-01',
+        periodStart: '2026-09-17',
         periodEnd: currentDay,
       });
     }
+    expect(wrapper.findComponent({ name: 'FinishedBatchEvidence' }).props('period')).toEqual(['2026-09-17', currentDay]);
     expect(state.indicators.find(item => item.code === 'FACTORY_LU_YIELD_RATE')).toMatchObject({
       lastValue: 13.93,
       status: 'AVAILABLE',

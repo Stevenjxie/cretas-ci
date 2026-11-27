@@ -1,7 +1,7 @@
 """FastAPI router for Week 5 Agent layer — /api/smartbi/insights/custom.
 
-Gated by env flag SMARTBI_AGENT_LAYER_ENABLED. main.py conditionally
-includes this router so the endpoint is invisible when the flag is off.
+The production router is registered even with SMARTBI_AGENT_LAYER_ENABLED off.
+Disabled requests return 503 before querying data or calling the model.
 
 Contract
 --------
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from time import monotonic
 from datetime import date, datetime
 from typing import Optional
@@ -41,6 +42,12 @@ from smartbi.services.insights.answer_language import MESSAGES
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/insights", tags=["Agent Insights"])
+
+
+def require_agent_layer() -> None:
+    # Match the former route-registration condition. Pruner-only values do not enable requests.
+    if os.getenv("SMARTBI_AGENT_LAYER_ENABLED", "false").lower() != "true":
+        raise HTTPException(status_code=503, detail="Dashboard insights are disabled")
 
 DEFAULT_QUESTION = "给我这段时间的经营分析建议，重点关注营业额、门店表现和折扣结构。"
 OPERATIONS_QUESTION = "给我这段时间的经营分析建议，重点关注订单量和门店运营。"

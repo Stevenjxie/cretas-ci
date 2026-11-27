@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -288,7 +292,11 @@ function getUrgencyText(days: number | null | undefined) {
         <el-button :icon="Refresh" @click="handleRefresh">重置</el-button>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" empty-text="暂无数据" stripe border style="width: 100%">
+      <el-table :data="tableData" v-loading="loading" :empty-text="t('common.emptyTable')" stripe border style="width: 100%">
+        <template #empty>
+          <ClayIllustration class="mx-auto" name="empty-equipment" :width="96" :height="96" />
+          <div>{{ t('common.emptyTable') }}</div>
+        </template>
         <el-table-column prop="code" label="设备编号" width="140" />
         <el-table-column prop="name" label="设备名称" min-width="150" show-overflow-tooltip />
         <el-table-column prop="type" label="设备类型" width="120" />

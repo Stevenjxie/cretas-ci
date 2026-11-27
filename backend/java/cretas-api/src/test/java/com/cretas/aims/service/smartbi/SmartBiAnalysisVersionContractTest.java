@@ -56,6 +56,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -264,10 +265,12 @@ class SmartBiAnalysisVersionContractTest {
 
     @Test
     void olderUpstreamCannotRelayUnmaskedRestrictedInsight() throws Exception {
-        python.enqueue(json("{\"source\":\"llm\",\"answer\":\"营业额 4321 元\"}"));
+        String sensitive = "营业额 4321 元";
+        python.enqueue(json("{\"source\":\"llm\",\"answer\":\"" + sensitive + "\"}"));
         mvc.perform(signed(get(ROOT + "/custom").param("startDate", "2026-11-01")
                         .param("endDate", "2026-11-02"), FACTORY, 27, "viewer"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(result -> assertUnavailableWithoutUpstreamBody(result.getResponse(), sensitive));
         assertThat(outgoing().getHeader(PRICE_VIEW)).isEqualTo("false");
         System.out.println("PASS olderUpstreamCannotRelayUnmaskedRestrictedInsight");
     }
@@ -277,12 +280,13 @@ class SmartBiAnalysisVersionContractTest {
         String sensitive = "The revenue reached 4321 EUR.";
         for (String suffix : List.of("", "/stream")) {
             python.enqueue(json(sensitive).setResponseCode(500).setHeader(PRICE_VIEW, "false"));
-            var result = mvc.perform(signed(get(ROOT + "/custom" + suffix).param("startDate", "2026-11-01")
-                            .param("endDate", "2026-11-02"), FACTORY, 27, "viewer"))
-                    .andExpect(status().isOk()).andReturn();
+            var request = signed(get(ROOT + "/custom" + suffix).param("startDate", "2026-11-01")
+                    .param("endDate", "2026-11-02"), FACTORY, 27, "viewer");
             if (suffix.isEmpty()) {
-                assertThat(mapper.readTree(result.getResponse().getContentAsByteArray()).path("data")).isEmpty();
+                mvc.perform(request).andExpect(status().isServiceUnavailable())
+                        .andExpect(result -> assertUnavailableWithoutUpstreamBody(result.getResponse(), sensitive));
             } else {
+                var result = mvc.perform(request).andExpect(status().isOk()).andReturn();
                 var response = mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
                         .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
                 assertThat(response).contains("\"type\":\"error\"").doesNotContain("4321", sensitive);
@@ -290,6 +294,16 @@ class SmartBiAnalysisVersionContractTest {
             assertThat(outgoing().getHeader(PRICE_VIEW)).isEqualTo("false");
         }
         System.out.println("PASS restrictedAgentErrorsNeverRelayUnverifiedUpstreamBodies");
+    }
+
+    private void assertUnavailableWithoutUpstreamBody(
+            MockHttpServletResponse response, String upstreamBody) throws Exception {
+        var json = mapper.readTree(response.getContentAsByteArray());
+        assertThat(json.path("success").asBoolean(true)).isFalse();
+        assertThat(json.path("code").asInt()).isEqualTo(503);
+        assertThat(json.hasNonNull("data")).isFalse();
+        assertThat(json.path("message").asText()).doesNotContain("4321");
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8)).doesNotContain(upstreamBody);
     }
 
     @Test

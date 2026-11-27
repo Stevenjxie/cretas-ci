@@ -24,7 +24,7 @@ import os  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from fastapi import FastAPI, Request  # noqa: E402
+from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
@@ -1002,20 +1002,15 @@ app.include_router(
     tags=["Factory Config"],
 )
 
-# Week 5 Agent layer — gated by env flag until verified on test.
-# When flag is off, /api/smartbi/insights/custom does not exist.
 from smartbi.api.agent_ops import router as agent_ops_router
 app.include_router(agent_ops_router, tags=["Agent Operations"])
 # B476: structured Blacklake metrics for the Java unified AI entry (internal secret only).
 from smartbi.api.blacklake_metric import router as blacklake_metric_router
 app.include_router(blacklake_metric_router, tags=["Blacklake Metric (internal)"])
 
-if os.getenv("SMARTBI_AGENT_LAYER_ENABLED", "false").lower() == "true":
-    from smartbi.agent.api import router as agent_router
-    app.include_router(agent_router, prefix="/api/smartbi", tags=["Agent Insights"])
-    logger.info("Week 5 Agent layer ENABLED — /api/smartbi/insights/custom registered")
-else:
-    logger.info("Week 5 Agent layer disabled (set SMARTBI_AGENT_LAYER_ENABLED=true to enable)")
+from smartbi.agent.api import require_agent_layer, router as agent_router
+
+app.include_router(agent_router, prefix="/api/smartbi", dependencies=[Depends(require_agent_layer)])
 
 # LLM usage admin (BUG-9 + 模型切换监控)
 from smartbi.api import llm_usage_admin  # noqa: E402

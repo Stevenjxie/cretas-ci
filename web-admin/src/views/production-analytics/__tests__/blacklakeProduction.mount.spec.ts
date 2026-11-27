@@ -92,7 +92,8 @@ const latestChart = (metric: string) => [...setOption.mock.calls].reverse().find
   option.series?.some((series: { name: string }) => series.name === metric))?.[0];
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(new Date('2026-11-26T12:00:00'));
   session.factoryId = 'LIUSHANMEN';
   nativeDashboard.mockResolvedValue({ success: true, data: { kpis: [] } });
   pythonFetch.mockImplementation((path: string) => Promise.resolve({
@@ -111,7 +112,7 @@ afterEach(() => {
 });
 
 describe('黑湖生产分析页面', () => {
-  it.each([true, false])('四张图逐张使用图表分析接口，接口可用=%s', async (available) => {
+  it.each([true, false])('成本两图与生产排行逐张使用图表分析接口，接口可用=%s', async (available) => {
     const request = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       return {
@@ -152,10 +153,10 @@ describe('黑湖生产分析页面', () => {
 
     for (const [page, wanted] of [
       [cost, ['other/time', 'other/product']],
-      [production, ['other/time', 'other/product']],
+      [production, ['other/product']],
     ] as const) {
       const blocks = page.findAll('.blacklake-chart-analysis');
-      expect(blocks).toHaveLength(2);
+      expect(blocks).toHaveLength(wanted.length);
       blocks.forEach((block, i) => {
         if (available) {
           expect(block.text()).toContain(`接口发现 ${wanted[i]}`);
@@ -179,7 +180,7 @@ describe('黑湖生产分析页面', () => {
       expect(init.headers).toEqual({ Authorization: 'Bearer fixture', Accept: 'text/event-stream' });
       return JSON.parse(String(init.body));
     });
-    expect(bodies).toHaveLength(4);
+    expect(bodies).toHaveLength(3);
     expect(bodies.every(body => body.factory_id === 'LIUSHANMEN')).toBe(true);
     expect(bodies.every(body => body.y_metric === 'other' && body.aggregation === 'unknown')).toBe(true);
     expect(bodies.find(body => !body.business_query_id && body.x_dim === 'time')?.series_labels)
@@ -187,14 +188,14 @@ describe('黑湖生产分析页面', () => {
     expect(bodies.find(body => !body.business_query_id && body.x_dim === 'product')?.series_values)
       .toEqual([12.3456]);
     expect(bodies.filter(body => body.business_query_id).map(body => body.business_query_id).sort())
-      .toEqual(['blacklake_good_daily', 'blacklake_good_rank']);
+      .toEqual(['blacklake_good_rank']);
     expect(cost.text()).toContain('不含制费');
     expect(cost.text()).toContain('有产出的零单价工单按缺失处理，未计入平均单位成本');
     cost.unmount();
     production.unmount();
   });
 
-  it('先显示逐图规则结论，独立替换成最终分析，并按快照和区间取消旧请求', async () => {
+  it('每日图仅陈述筛选后的报工事实，排行保留分析、反馈和区间失效', async () => {
     const encoder = new TextEncoder();
     const requests: Array<{
       body: { business_query_id: string; data_version: string };
@@ -214,16 +215,19 @@ describe('黑湖生产分析页面', () => {
     });
     vi.stubGlobal('fetch', fetchInsight);
     const page = mount(BlacklakeProductionAnalysis, {
-      ...mountOptions(true), props: { data: snapshot, factoryId: 'LIUSHANMEN', dateRange: '2026-11-01/2026-11-21' },
+      ...mountOptions(true), props: { data: { ...snapshot, rows: [
+        ...snapshot.rows, { ...createRow('KG', 15, 0), reportDate: '2026-11-19' },
+      ] }, factoryId: 'LIUSHANMEN', dateRange: '2026-11-01/2026-11-21' },
     });
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
-    expect(requests).toHaveLength(2);
-    const daily = requests.find(row => row.body.business_query_id === 'blacklake_good_daily')!;
-    const rank = requests.find(row => row.body.business_query_id === 'blacklake_good_rank')!;
-    const [dailyBlock, rankBlock] = page.findAll('.blacklake-chart-analysis');
+    expect(page.text()).toContain('所选范围内有 2 个报工日，良品合计 145.125 KG。');
+    expect(page.text()).not.toMatch(/下降|增加|88\.9%/);
+    expect(requests.map(row => row.body.business_query_id)).toEqual(['blacklake_good_rank']);
+    const [rank] = requests;
+    const [rankBlock] = page.findAll('.blacklake-chart-analysis');
     expect(page.find('.chart-insight-finding').exists()).toBe(false);
-    const send = (request: typeof daily, event: 'preview' | 'final', finding: string) => {
+    const send = (request: typeof rank, event: 'preview' | 'final', finding: string) => {
       const data = event === 'preview'
         ? { finding, source: 'rules', tier: 1 }
         : { finding, source: 'llm', tier: 2, input_hash: finding, cacheHit: false };
@@ -235,10 +239,8 @@ describe('黑湖生产分析页面', () => {
       if (event === 'final') request.stream.close();
     };
 
-    send(daily, 'preview', '每日图的规则结论');
     send(rank, 'preview', '产品图的规则结论');
     await flushPromises();
-    expect(dailyBlock.get('.chart-insight-finding').text()).toBe('每日图的规则结论');
     expect(rankBlock.get('.chart-insight-finding').text()).toBe('产品图的规则结论');
     expect(page.findAll('.chart-insight-feedback')).toHaveLength(0);
 
@@ -246,22 +248,26 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
     expect(rankBlock.get('.chart-insight-finding').text()).toBe('产品图的最终分析');
     expect(rankBlock.get('.chart-insight-container').attributes('aria-busy')).toBe('false');
-    expect(dailyBlock.get('.chart-insight-finding').text()).toBe('每日图的规则结论');
-    expect(dailyBlock.get('.chart-insight-container').attributes('aria-busy')).toBe('true');
     await rankBlock.get('.feedback-btn--up').trigger('click');
     await flushPromises();
     expect(rankBlock.get('.feedback-ack').text()).toBe('感谢反馈');
 
     await page.setProps({ dateRange: '2026-11-03/2026-11-21' });
-    expect(daily.signal?.aborted).toBe(true);
-    send(daily, 'final', '旧区间的分析');
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
-    expect(page.text()).not.toContain('旧区间的分析');
-    expect(requests).toHaveLength(4);
-    expect(requests.slice(2).every(row => row.body.data_version.includes('2026-11-03/2026-11-21'))).toBe(true);
-    expect(requests.slice(2).every(row => row.body.data_version.includes(snapshot.snapshotCollectedAt!))).toBe(true);
-    for (const request of requests.slice(2)) send(request, 'final', '新区间的最终分析');
+    expect(page.text()).not.toContain('产品图的最终分析');
+    expect(requests).toHaveLength(2);
+    const next = requests[1]!;
+    expect(next.body.data_version).toContain('2026-11-03/2026-11-21');
+    expect(next.body.data_version).toContain(snapshot.snapshotCollectedAt);
+    await page.setProps({ dateRange: '2026-11-04/2026-11-21' });
+    expect(next.signal?.aborted).toBe(true);
+    send(next, 'final', '区间切换前的旧分析');
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(page.text()).not.toContain('区间切换前的旧分析');
+    expect(requests).toHaveLength(3);
+    send(requests[2]!, 'final', '新区间的最终分析');
     await flushPromises();
     expect(rankBlock.get('.feedback-btn--up').exists()).toBe(true);
     expect(rankBlock.find('.feedback-ack').exists()).toBe(false);
@@ -409,9 +415,9 @@ describe('黑湖生产分析页面', () => {
   it('由生产分析页调用真实客户端路径，并按单位、工序、产品隔离趋势和入库排行', async () => {
     const page = mount(ProductionAnalysis, mountOptions());
     await flushPromises();
-    expect(pythonFetch).toHaveBeenCalledWith(expect.stringMatching(
-      /^\/api\/smartbi\/factory\/external-production\?factory_id=LIUSHANMEN&startDate=.+&endDate=.+$/,
-    ));
+    expect(pythonFetch).toHaveBeenCalledWith(
+      '/api/smartbi/factory/external-production?factory_id=LIUSHANMEN&startDate=2026-10-28&endDate=2026-11-26&configuredSource=true',
+    );
     expect(nativeDashboard).not.toHaveBeenCalled();
     const analysis = page.getComponent(BlacklakeProductionAnalysis);
     expect(analysis.text()).toContain('数据未更新');
@@ -453,10 +459,10 @@ describe('黑湖生产分析页面', () => {
   it('成本页从外部成本端点渲染 KPI、趋势、产品、工单与领料', async () => {
     const page = mount(FactoryCostAnalysis, mountOptions());
     await flushPromises();
-    expect(pythonFetch).toHaveBeenCalledTimes(1);
-    expect(pythonFetch).toHaveBeenCalledWith(expect.stringMatching(
-      /^\/api\/smartbi\/factory\/external-cost\?factory_id=LIUSHANMEN&startDate=.+&endDate=.+$/,
-    ));
+    expect(pythonFetch).toHaveBeenCalledTimes(2);
+    expect(pythonFetch).toHaveBeenCalledWith(
+      '/api/smartbi/factory/external-cost?factory_id=LIUSHANMEN&startDate=2026-10-28&endDate=2026-11-26&configuredSource=true',
+    );
     const external = page.getComponent(BlacklakeCostAnalysis);
     expect(external.get('time').attributes('datetime')).toBe(snapshot.snapshotCollectedAt);
     expect(external.text()).not.toContain('成本缺失');
@@ -608,10 +614,14 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
     const paths = pythonFetch.mock.calls.map(([path]) => path.split('?')[0]);
     expect(paths).toEqual([
+      '/api/smartbi/factory/external-production/overview',
       '/api/smartbi/factory/external-cost',
       '/api/smartbi/factory/cost-structure', '/api/smartbi/factory/yield-trend', '/api/smartbi/factory/product-cost-compare',
       '/api/smartbi/factory/cost-structure', '/api/smartbi/factory/yield-trend', '/api/smartbi/factory/product-cost-compare',
     ]);
+    expect(pythonFetch).toHaveBeenCalledWith(
+      '/api/smartbi/factory/external-cost?factory_id=F006&startDate=2025-11-27&endDate=2026-11-26',
+    );
     expect(page.findComponent(BlacklakeCostAnalysis).exists()).toBe(false);
     expect(page.text()).toContain('生产批次');
     expect(page.text()).toContain('¥456');
@@ -627,7 +637,7 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
     expect(page.getComponent(BlacklakeCostAnalysis).text()).toContain('所选期间暂无黑湖工单成本和生产领料');
     expect(page.text()).not.toContain('0.00');
-    expect(pythonFetch).toHaveBeenCalledTimes(1);
+    expect(pythonFetch).toHaveBeenCalledTimes(2);
     page.unmount();
   });
 
@@ -636,7 +646,9 @@ describe('黑湖生产分析页面', () => {
     const page = mount(ProductionAnalysis, mountOptions());
     await flushPromises();
     expect(nativeDashboard).toHaveBeenCalledTimes(1);
+    expect(nativeDashboard).toHaveBeenCalledWith({ startDate: '2026-11-20', endDate: '2026-11-26' });
     expect(pythonFetch.mock.calls.map(([path]) => path.split('?')[0])).toEqual([
+      '/api/smartbi/factory/external-production/overview',
       '/api/smartbi/factory/external-production',
       '/api/smartbi/factory/cost-structure',
       '/api/smartbi/factory/yield-trend',

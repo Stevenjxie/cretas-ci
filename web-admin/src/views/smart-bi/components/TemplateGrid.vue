@@ -28,6 +28,7 @@
         :code="code"
         :item="itemsMap[code]"
         :status="statusFor(code)"
+        :facts-only="pageKey === 'dashboard'"
         @go-upload="onGoUpload"
       />
     </div>
@@ -96,7 +97,10 @@ async function load() {
     const body = await getAnalysisResults(
       props.factoryId,
       [...codes.value],
-      props.uploadId !== undefined ? { uploadId: props.uploadId } : {},
+      {
+        ...(props.uploadId !== undefined ? { uploadId: props.uploadId } : {}),
+        ...(props.pageKey === 'dashboard' ? { dashboardFacts: true } : {}),
+      },
     );
     items.value = body.items || [];
     missingCodes.value = body.missingCodes || [];

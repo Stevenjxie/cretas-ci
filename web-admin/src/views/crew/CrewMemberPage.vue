@@ -8,7 +8,8 @@ import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import DigitalEmployeeConversation from '@/components/workdesk/DigitalEmployeeConversation.vue';
-import { crewApi, CREW_AVATARS, type CrewAsk, type CrewMember } from '@/api/digitalCrew';
+import { crewApi, type CrewAsk, type CrewMember } from '@/api/digitalCrew';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 
 const route = useRoute();
 const auth = useAuthStore();
@@ -70,7 +71,7 @@ function reset() { sessionId.value = null; last.value = null; response.value = '
     </UAlert>
     <div v-else-if="member" class="layout">
       <aside class="side">
-        <img :src="CREW_AVATARS[member.key]" alt="" width="72" height="72">
+        <ClayIllustration :name="`crew-${member.key}`" :width="72" :height="72" />
         <h1>{{ member.name }}</h1>
         <p>{{ member.duty }}</p>
         <p class="muted">查询直接回答；要办的事整理成预览交给有权限的人确认，确认后才执行。</p>

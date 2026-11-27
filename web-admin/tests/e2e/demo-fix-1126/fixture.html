@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<title>DEMO-FIX-1126 本地夹具</title>
+<div id="app"></div>
+<script type="module">
+import { createApp, h } from 'vue';
+import { createPinia } from 'pinia';
+import { createRouter, createWebHashHistory, RouterView } from 'vue-router';
+import ElementPlus from 'element-plus';
+import 'element-plus/dist/index.css';
+import '/src/styles/tokens.css';
+import '/src/style.css';
+import { i18n } from '/src/i18n';
+import { usePermissionStore } from '/src/store/modules/permission';
+import Dashboard from '/src/views/smart-bi/Dashboard.vue';
+import Cost from '/src/views/production-analytics/FactoryCostAnalysis.vue';
+import Production from '/src/views/production-analytics/ProductionAnalysis.vue';
+import Quality from '/src/views/analytics/index.vue';
+import Indicators from '/src/views/indicator-center/IndicatorCenterDashboard.vue';
+
+if (location.origin !== 'http://127.0.0.1:31761') throw Error('Loopback fixture only');
+const factory = new URLSearchParams(location.search).get('factory') || 'FIXTURE-WM';
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/smart-bi/dashboard', component: Dashboard },
+    { path: '/cost', component: Cost },
+    { path: '/production', component: Production },
+    { path: '/analytics', component: Quality },
+    { path: '/indicators', component: Indicators },
+  ],
+});
+localStorage.setItem('cretas_user', JSON.stringify({
+  id: 'demo-fixture', userType: 'factory',
+  factoryUser: { id: 'demo-fixture', factoryId: factory, factoryType: 'FACTORY', role: 'factory_super_admin' },
+}));
+const pinia = createPinia();
+usePermissionStore(pinia).setRole('factory_super_admin', factory, 'FACTORY', 'demo-fixture', { skipDbLoad: true });
+const App = () => h('main', { style: { padding: '20px', minHeight: '100vh' } }, [
+  h('p', { style: { color: '#61758a', margin: '0 0 12px' } }, 'DEMO-FIX-1126 · 本地测试夹具'),
+  h(RouterView),
+]);
+createApp(App).use(pinia).use(i18n).use(router).use(ElementPlus).mount('#app');
+</script>
+</html>

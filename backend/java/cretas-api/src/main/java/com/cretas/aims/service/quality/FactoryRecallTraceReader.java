@@ -59,7 +59,7 @@ class FactoryRecallTraceReader {
      */
     TraceMatch read(String factoryId, ProductionBatch batch, boolean includeShipments) {
         if (batch == null) {
-            return new TraceMatch(MatchStatus.UNMATCHED, "没查到召回关联的生产批次", List.of(), null, null);
+            return new TraceMatch(MatchStatus.UNMATCHED, RecallMessages.text("trace.productionMissing"), List.of(), null, null);
         }
         return project(factoryId, batch, discover(factoryId, batch), includeShipments, false, new ProjectionReads());
     }
@@ -216,18 +216,18 @@ class FactoryRecallTraceReader {
     private TraceMatch summarize(String factoryId, List<FinishedBatchTrace> rows, boolean unavailableTarget) {
         if (rows.isEmpty()) {
             return new TraceMatch(MatchStatus.UNMATCHED, unavailableTarget
-                    ? "有生产血缘，但没查到可用的本厂成品批" : "没查到可确认归属的成品批",
+                    ? RecallMessages.text("trace.finishedUnavailable") : RecallMessages.text("trace.finishedUnconfirmed"),
                     rows, null, null);
         }
         long confirmed = rows.stream().filter(row -> row.basis() != MatchBasis.CANDIDATE).count();
         if (confirmed == 0) {
-            return new TraceMatch(MatchStatus.AMBIGUOUS, "成品批归属待核对", rows, null, null);
+            return new TraceMatch(MatchStatus.AMBIGUOUS, RecallMessages.text("trace.ambiguous"), rows, null, null);
         }
         if (rows.stream().anyMatch(row -> row.basis() == MatchBasis.SHARED_LINEAGE)) {
-            return new TraceMatch(MatchStatus.PARTIAL, "涉及混批或冲突血缘，相关数量无法单独归属本生产批", rows, null, null);
+            return new TraceMatch(MatchStatus.PARTIAL, RecallMessages.text("trace.shared"), rows, null, null);
         }
         if (confirmed != rows.size() || unavailableTarget) {
-            return new TraceMatch(MatchStatus.PARTIAL, "仅部分成品批已确认，其余归属待核对", rows, null, null);
+            return new TraceMatch(MatchStatus.PARTIAL, RecallMessages.text("trace.partial"), rows, null, null);
         }
         String displayUnit = rows.get(0).unit();
         boolean canTotal = rows.stream().allMatch(row ->
@@ -282,11 +282,11 @@ class FactoryRecallTraceReader {
         boolean allComparable = hasText(units.storageUnit(factoryId, fg.getUnit())) && rows.stream().allMatch(shipment ->
                 sameStorageUnit(factoryId, fg.getUnit(), shipment.unit()));
         if (!allComparable) {
-            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "出货与库存单位无法直接核对，以下仅为已查到的明细");
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, RecallMessages.text("shipment.unitMismatch"));
         }
         BigDecimal observed = rows.stream().map(TraceShipment::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (missingEvidence || fg.getShippedQuantity() == null || observed.compareTo(fg.getShippedQuantity()) != 0) {
-            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "出货明细缺失或与库存已发数量不一致，出货范围不全");
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, RecallMessages.text("shipment.recordsIncomplete"));
         }
         return new ShipmentRead(rows, ShipmentCoverage.COMPLETE, null);
     }

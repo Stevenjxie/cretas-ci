@@ -119,24 +119,24 @@ public final class PlanGoodsOwnership {
         if (producers.contains(batch.getId().toString())) {
             if (producers.size() == 1 && planAgrees && !otherOrigin) return confirmed(MatchBasis.LINEAGE);
             return new RecallOwnership(MatchBasis.SHARED_LINEAGE,
-                    "已证实关联该成品批，以下为整批数据，无法单独归属本生产批");
+                    RecallMessages.text("lot.shared"));
         }
         if (!producers.isEmpty()) {
-            return sameNumber ? uncertain("批号相同，但血缘指向其他生产批次") : null;
+            return sameNumber ? uncertain(RecallMessages.text("lot.numberConflict")) : null;
         }
         if (!sameSku || (!sameNumber && !inPlan)) return null;
-        if (otherOrigin) return uncertain("成品批有其他来源记录，待核对实际归属");
+        if (otherOrigin) return uncertain(RecallMessages.text("lot.otherSource"));
         if (identities.stream().anyMatch(p -> !Objects.equals(p.getId(), batch.getId())
                 && fg.getBatchNumber().equals(p.getBatchNumber()))) return null;
         if (sameNumber && planAgrees) return confirmed(MatchBasis.BATCH_NUMBER);
         if (!inPlan) return null;
-        if (planHasProductionEvidence) return uncertain("同计划已有生产血缘，此成品批缺少血缘记录");
+        if (planHasProductionEvidence) return uncertain(RecallMessages.text("lot.linkMissing"));
         List<RecallProducer> planProducers = identities.stream().filter(p -> plan.equals(p.getPlanId())).toList();
         if (planProducers.size() == 1 && planProducers.get(0).getEligible()
                 && Objects.equals(planProducers.get(0).getId(), batch.getId())) {
             return confirmed(MatchBasis.UNIQUE_PLAN);
         }
-        return uncertain("同计划无法唯一定位生产批次，待核对成品归属");
+        return uncertain(RecallMessages.text("lot.planAmbiguous"));
     }
 
     private static RecallOwnership confirmed(MatchBasis basis) {

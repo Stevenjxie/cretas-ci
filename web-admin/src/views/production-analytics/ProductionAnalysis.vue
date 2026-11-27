@@ -13,11 +13,10 @@ import { Refresh } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import { useAuthStore } from '@/store/modules/auth';
 import { getProductionDashboard, type KPIItem, type ProductionDashboard } from '@/api/productionAnalytics';
-import { useExternalProduction, useProductionGold } from '@/composables/useProductionGold';
+import { useExternalProduction, useProductionDateScope, useProductionGold } from '@/composables/useProductionGold';
 import ChartInsight from '@/views/smart-bi/components/ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
 import type { ChartWithMeta } from '@/views/smart-bi/components/chartInsight';
-import { toDateString } from '@/utils/dateFormat';
 import { i18n } from '@/i18n';
 import { processPieByUnit } from './processPieByUnit';
 import BlacklakeProductionAnalysis from './BlacklakeProductionAnalysis.vue';
@@ -31,10 +30,7 @@ const t = (key: string): string => i18n.global.t(key);
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
 
-const dateRange = ref<[string, string]>([
-  toDateString(new Date(Date.now() - 6 * 86400000)),
-  toDateString(new Date()),
-]);
+const { dateRange, configuredSource, initialize: initializeDateScope } = useProductionDateScope(7);
 
 const shortcuts = [
   { text: '今日', value: () => { const d = new Date(); return [d, d] as [Date, Date]; } },
@@ -75,7 +71,6 @@ async function loadKpi(query: ReturnType<typeof getQueryDates>, current: () => b
 }
 
 async function loadData() {
-  const query = getQueryDates();
   const revision = ++loadRevision;
   const factory = factoryId.value;
   const current = () => revision === loadRevision && factory === factoryId.value;
@@ -84,7 +79,10 @@ async function loadData() {
   gold.reset();
   if (renderTimer) clearTimeout(renderTimer);
   try {
-    const source = await external.load(query);
+    await initializeDateScope(factory, current);
+    if (!current()) return;
+    const query = getQueryDates();
+    const source = await external.load(query, configuredSource.value);
     if (!current() || source === 'obsolete') return;
     if (source === 'external') {
       externalDateRange.value = `${query.startDate}/${query.endDate}`;
@@ -94,6 +92,7 @@ async function loadData() {
       processChart?.dispose();
       return;
     }
+    if (configuredSource.value) return;
     await Promise.all([loadKpi(query, current), gold.reload(query)]);
     if (current()) renderCharts();
   } finally {
@@ -455,6 +454,8 @@ onBeforeUnmount(() => {
     <el-alert v-if="external.error.value" :title="external.error.value" type="warning" :closable="false" />
     <BlacklakeProductionAnalysis v-if="external.data.value" :data="external.data.value"
       :factory-id="factoryId" :date-range="externalDateRange" />
+    <el-empty v-else-if="configuredSource" v-loading="loading"
+      :description="!loading && !external.error.value ? t('common.blacklakeProduction.periodEmpty') : ''" />
     <template v-else>
     <!-- KPI 卡片 -->
     <div class="kpi-grid" v-if="dashboard?.kpis?.length">

@@ -26,6 +26,6 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.gates.tsbuildinfo",
     "types": ["vite/client", "node", "vitest/globals"]
   },
-  "include": ["src/__tests__/gates/**/*.ts"],
+  "include": ["src/__tests__/gates/**/*.ts", "src/i18n/localeBundle.d.ts"],
   "exclude": []
 }

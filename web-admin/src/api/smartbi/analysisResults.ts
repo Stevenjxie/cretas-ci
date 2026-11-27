@@ -34,7 +34,7 @@ export interface AnalysisResultsResponse {
 export async function getAnalysisResults(
   factoryId: string,
   codes: string[],
-  opts: { uploadId?: number } = {},
+  opts: { uploadId?: number; dashboardFacts?: boolean } = {},
 ): Promise<AnalysisResultsResponse> {
   const params = new URLSearchParams({
     template_codes: codes.join(','),
@@ -43,6 +43,7 @@ export async function getAnalysisResults(
   if (opts.uploadId !== undefined) {
     params.set('upload_id', String(opts.uploadId));
   }
+  if (opts.dashboardFacts) params.set('dashboard_facts', 'true');
   const result = (await pythonFetch(
     `/api/smartbi/gold/analysis-results?${params.toString()}`,
     { method: 'GET' },

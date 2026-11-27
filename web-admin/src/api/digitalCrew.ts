@@ -92,11 +92,6 @@ export const crewApi = {
   },
 };
 
-export const CREW_AVATARS: Record<CrewMemberKey, string> = {
-  clerk: '/digital-employees/clerk.png', keeper: '/digital-employees/keeper.png', planner: '/digital-employees/planner.png',
-  inspector: '/digital-employees/inspector.png', accountant: '/digital-employees/accountant.png',
-};
-
 export const MODULE_CN: Record<string, string> = {
   sales: '销售', procurement: '采购', warehouse: '仓储', inventory: '库存', production: '生产', scheduling: '排产',
   work_report: '报工', quality: '质量', finance: '财务', analytics: '数据分析', system: '系统',

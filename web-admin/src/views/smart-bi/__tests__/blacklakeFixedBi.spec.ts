@@ -79,10 +79,12 @@ describe('fixed Blacklake metrics match their original measures', () => {
     expect(result.notices.join('\n')).toContain('2026-11-24 产品 A · P1，成品入库报工不良 5 KG');
   });
 
-  it('matches cost-page daily and product totals with explicit warning provenance', () => {
+  it('keeps daily totals and warning provenance on cost, and product totals in general BI', () => {
     const result = fixedBiSnapshot('cost', { production, cost }, before);
     expect(result.charts.find(chart => chart.key === 'cost-daily')?.total).toBe(cost.summary?.totalCost);
-    expect(result.charts.find(chart => chart.key === 'cost-product')?.total).toBe(cost.products[0].totalCost);
+    expect(result.charts.some(chart => chart.key === 'cost-product')).toBe(false);
+    const dashboard = fixedBiSnapshot('dashboard', { production, cost }, before);
+    expect(dashboard.charts.find(chart => chart.key === 'cost-product')?.total).toBe(cost.products[0].totalCost);
     expect(result.charts.find(chart => chart.key === 'issues-KG')?.total).toBe(25);
     expect(result.notices.join('\n')).toContain('2026-11-24 含材料冲销或退料');
     expect(result.notices.join('\n')).toContain('2026-11-23 物料 A · M1（工单 WO1）');

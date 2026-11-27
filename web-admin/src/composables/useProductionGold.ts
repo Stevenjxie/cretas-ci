@@ -12,11 +12,12 @@
  * RBAC: 成本字段 (totalMaterialCost 等) 后端按 canViewPrice 角色脱敏返 null,
  *       调用方自行决定是否渲染成本区。
  */
-import { ref, shallowRef, computed, inject, onScopeDispose, type Ref, type ComputedRef } from 'vue';
+import { ref, shallowRef, computed, inject, watch, onScopeDispose, type Ref, type ComputedRef } from 'vue';
 import { explicitNativeBiSource } from './useFixedBiSource';
 import {
   getExternalCost,
   getExternalProduction,
+  getExternalProductionOverview,
   getFactoryCostStructure,
   getFactoryYieldTrend,
   getFactoryProductCostCompare,
@@ -26,6 +27,7 @@ import {
   type FactoryDateQuery,
 } from '@/api/smartbi/factoryGold';
 import type { PythonServiceError } from '@/api/smartbi/common';
+import { recentCalendarRange } from '@/utils/dateFormat';
 
 export interface ProductionGoldDateQuery {
   /** YYYY-MM-DD. undefined = 全部历史. */
@@ -34,16 +36,18 @@ export interface ProductionGoldDateQuery {
 }
 
 export function useExternalProduction(factoryId: Ref<string>, summaryOnly = false) {
-  return useExternalSnapshot(factoryId, args => getExternalProduction(args, summaryOnly), '黑湖生产数据读取失败，请重试');
+  return useExternalSnapshot(factoryId, (args, configured) => configured
+    ? getExternalProduction(args, summaryOnly, true) : getExternalProduction(args, summaryOnly), '黑湖生产数据读取失败，请重试');
 }
 
 export function useExternalCost(factoryId: Ref<string>) {
-  return useExternalSnapshot(factoryId, getExternalCost, '黑湖成本数据读取失败，请重试');
+  return useExternalSnapshot(factoryId, (args, configured) => configured
+    ? getExternalCost(args, true) : getExternalCost(args), '黑湖成本数据读取失败，请重试');
 }
 
 function useExternalSnapshot<T>(
   factoryId: Ref<string>,
-  fetchSnapshot: (args: FactoryDateQuery) => Promise<{ success: boolean; data: T | null; message: string }>,
+  fetchSnapshot: (args: FactoryDateQuery, configuredSource: boolean) => Promise<{ success: boolean; data: T | null; message: string }>,
   failureMessage: string,
 ) {
   const native = inject(explicitNativeBiSource, ref(false));
@@ -51,9 +55,15 @@ function useExternalSnapshot<T>(
   const error = ref('');
   let revision = 0;
   let loadedFactory = '';
+  watch(factoryId, () => {
+    revision++;
+    loadedFactory = '';
+    data.value = null;
+    error.value = '';
+  }, { flush: 'sync' });
   onScopeDispose(() => { revision++; });
 
-  async function load(query: ProductionGoldDateQuery): Promise<'external' | 'native' | 'failed' | 'obsolete'> {
+  async function load(query: ProductionGoldDateQuery, configuredSource = false): Promise<'external' | 'native' | 'failed' | 'obsolete'> {
     const factory = factoryId.value;
     const requestRevision = ++revision;
     const current = () => revision === requestRevision && factoryId.value === factory;
@@ -64,7 +74,8 @@ function useExternalSnapshot<T>(
       return 'native';
     }
     try {
-      const result = await fetchSnapshot({ factoryId: factory, ...query });
+      const args = { factoryId: factory, ...query };
+      const result = await fetchSnapshot(args, configuredSource);
       if (!current()) return 'obsolete';
       if (!result.success) {
         data.value = null;
@@ -87,6 +98,28 @@ function useExternalSnapshot<T>(
   }
 
   return { data, error, load };
+}
+
+/** Use the same period in both views when the factory can read its Blacklake configuration. */
+export function useProductionDateScope(nativeDays: number) {
+  const dateRange = ref<[string, string]>(recentCalendarRange(nativeDays));
+  const configuredSource = ref(false);
+  let resolvedFactory: string | undefined;
+
+  async function initialize(factoryId: string, current: () => boolean) {
+    if (resolvedFactory === factoryId) return;
+    resolvedFactory = undefined;
+    configuredSource.value = false;
+    dateRange.value = recentCalendarRange(nativeDays);
+    if (!factoryId) return;
+    const overview = await getExternalProductionOverview(factoryId).catch((): null => null);
+    if (!current()) return;
+    resolvedFactory = factoryId;
+    configuredSource.value = overview?.success === true && overview.data?.sourceSystem === 'blacklake';
+    if (configuredSource.value) dateRange.value = recentCalendarRange(30);
+  }
+
+  return { dateRange, configuredSource, initialize };
 }
 
 export interface UseProductionGoldReturn {

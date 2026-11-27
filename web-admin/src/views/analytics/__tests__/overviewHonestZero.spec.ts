@@ -151,7 +151,7 @@ describe('工厂侧概览 —— 三态', () => {
   it('🔴 端点成功且真的是 0 时必须照印 0 —— 否则上一条是恒真式', async () => {
     routeFactory({
       production: { success: true, data: { todayOutput: 0, completedBatches: 0 } },
-      quality: { success: true, data: { passRate: 0, pendingCount: 0 } },
+      quality: { success: true, data: { totalInspections: 4, passRate: 0, pendingCount: 0 } },
       overview: { success: true, data: { materialBatches: 0, lowStockMaterials: 0 } },
       equipment: { success: true, data: { totalEquipments: 0, alertCount: 0 } },
     });
@@ -179,6 +179,13 @@ describe('工厂侧概览 —— 三态', () => {
     expect(statValue(wrapper, '生产')).toContain('115');
     expect(statCard(wrapper, '生产').text()).not.toContain('读取失败');
     expect(statValue(wrapper, '设备')).toContain('9');
+  });
+
+  it('shows 暂无 only after a successful count of zero inspections', async () => {
+    routeFactory({ quality: { success: true, data: { totalInspections: 0, passRate: null, pendingCount: 0 } } });
+    const wrapper = await mountView();
+    expect(statValue(wrapper, '质量')).toBe('暂无');
+    expect(statCard(wrapper, '质量').text()).toContain('待检: 0');
   });
 
   it('success:false 与抛错同等对待', async () => {

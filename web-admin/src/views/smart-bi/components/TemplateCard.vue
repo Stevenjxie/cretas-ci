@@ -79,6 +79,7 @@ import type { ECharts } from 'echarts';
 import type { AnalysisResultItem } from '@/api/smartbi/analysisResults';
 import { visibleKpiEntries, localizeKpiKey } from './templateKpis';
 import { usePermissionStore } from '@/store/modules/permission';
+import { i18n } from '@/i18n';
 import {
   getTemplateTitle,
   getRequiredFields,
@@ -90,6 +91,7 @@ const props = defineProps<{
   code: string;
   item?: AnalysisResultItem;
   status: CardStatus;
+  factsOnly?: boolean;
 }>();
 
 // UX P2-10: 空状态 CTA 引导
@@ -149,7 +151,7 @@ function formatNumberCN(n: number): string {
  * is small enough to stay in 千分位 format. */
 const CURRENCY_KEY_RE = /(?:^|[A-Z_])(?:revenue|amount|cost|price|avgorder|avgbill|peakvalue|topvalue|grandamount|topplatformamount|netrevenue|grossrevenue|carddeposit|cardtotal)(?:$|[A-Z_])/i;
 
-function formatKpiValue(value: unknown, key?: string, unitIsMoney = true): { text: string; isLong: boolean } {
+function formatKpiValue(value: unknown, key: string, unit: string): { text: string; isLong: boolean } {
   if (value === null || value === undefined) return { text: '—', isLong: false };
   if (typeof value === 'boolean') {
     return { text: value ? '是' : '否', isLong: false };
@@ -158,7 +160,6 @@ function formatKpiValue(value: unknown, key?: string, unitIsMoney = true): { tex
     const isPercent = key ? /Pct|Share|Rate|占比/i.test(key) : false;
     const isCount = key ? /Count|Orders|Bills|Qty|Total$/i.test(key) && Number.isInteger(value) && Math.abs(value) < 1e6 : false;
     // 模板自带 unit 且不是「元」(如产量 kg) 时, peakValue / totalRevenue 不是钱, 不加 ¥
-    const isCurrency = unitIsMoney && key ? CURRENCY_KEY_RE.test(key) : false;
     let text: string;
     if (isPercent) {
       text = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -169,13 +170,43 @@ function formatKpiValue(value: unknown, key?: string, unitIsMoney = true): { tex
     }
     // Prepend ¥ for known currency keys (after 万/亿 unit is already appended
     // by formatNumberCN). Skip if value already includes a currency-looking prefix.
-    if (isCurrency && !/[¥￥$]/.test(text)) {
-      text = '¥' + text;
-    }
+    if (unit === '元') text = '¥' + text;
+    else if (unit) text += unit === '%' ? '%' : ` ${unit}`;
     return { text, isLong: false };
   }
   const text = String(value);
   return { text, isLong: text.length > 10 };
+}
+
+const measureData = computed(() => {
+  const result = props.item?.analysisResult as { data?: { measure?: string; measureColumn?: string; fullTotal?: number } } | null;
+  return result?.data;
+});
+const measureUnit = computed(() => {
+  const chart = props.item?.chartConfigs?.[0] as { yAxis?: { name?: string } } | undefined;
+  const column = measureData.value?.measure || measureData.value?.measureColumn || chart?.yAxis?.name || '';
+  const declaredUnit = column.match(/[（(]\s*(kg|千克|公斤|卷|次|箱|元|%)\s*[）)]\s*$/i)?.[1];
+  if (declaredUnit) return declaredUnit.toLowerCase();
+  if (/金额|营收|销售额|营业额|成本|单价|客单价|revenue|amount|cost|price/i.test(column)) return '元';
+  if (/率|占比|百分比/.test(column)) return '%';
+  if (/趟次|次数|趟数/.test(column)) return '次';
+  if (/箱数|箱$/.test(column)) return '箱';
+  if (/卷数|卷$/.test(column)) return '卷';
+  if (/kg$|千克|公斤/i.test(column)) return 'kg';
+  if (column) {
+    // Historical monthly trends defaulted unknown column units to 元.
+    const stored = props.item?.kpiValues?.unit;
+    return typeof stored === 'string' && stored !== '元' ? stored : '';
+  }
+  return '';
+});
+
+function kpiUnit(key: string): string {
+  const normalized = key.replace(/_/g, '').toLowerCase();
+  const genericMeasure = /^(topvalue|peakvalue|troughvalue|avgvalue|mean|max|min|std|median)$/.test(normalized)
+    || (props.code === 'monthly_trend' && normalized === 'totalrevenue');
+  if (genericMeasure) return measureUnit.value;
+  return CURRENCY_KEY_RE.test(key) ? '元' : '';
 }
 
 const kpis = computed(() => {
@@ -184,14 +215,18 @@ const kpis = computed(() => {
   // (or — placeholder) wastes a slot. Filter so non-money KPIs fill the 4 slots.
   // Context fields (unit / aggregation) are never KPIs — see templateKpis.ts.
   const hideMoney = !canViewPrice.value;
-  const unit = props.item?.kpiValues?.unit;
-  const unitIsMoney = unit === undefined || unit === null || unit === '' || unit === '元';
+  const shareUnavailable = props.factsOnly && props.code === 'top_n_by_dim'
+    && typeof measureData.value?.fullTotal !== 'number';
   return visibleKpiEntries(
     props.item?.kpiValues,
-    (key) => hideMoney && CURRENCY_KEY_RE.test(key),
+    (key) => (shareUnavailable && key === 'topSharePct')
+      || (props.factsOnly ? hideMoney && kpiUnit(key) === '元' : hideMoney && CURRENCY_KEY_RE.test(key)),
   )
     .map(([key, value]) => {
-      const formatted = formatKpiValue(value, key, unitIsMoney);
+      const storedUnit = props.item?.kpiValues?.unit;
+      const unit = props.factsOnly ? kpiUnit(key)
+        : CURRENCY_KEY_RE.test(key) && (!storedUnit || storedUnit === '元') ? '元' : '';
+      const formatted = formatKpiValue(value, key, unit);
       return {
         label: localizeKpiKey(key),
         value: formatted.text,
@@ -421,6 +456,28 @@ function humanizeInsight(raw: string): string {
 }
 
 const insightText = computed(() => {
+  if (props.factsOnly) {
+    const values = props.item?.kpiValues;
+    if (!values || (!canViewPrice.value && measureUnit.value === '元')) return '';
+    const fmt = (value: unknown, key: string) => formatKpiValue(value, key, kpiUnit(key)).text;
+    if (props.code === 'monthly_trend' && typeof values.peakValue === 'number' && typeof values.troughValue === 'number'
+      && typeof values.peakPeriod === 'string' && typeof values.troughPeriod === 'string') {
+      return i18n.global.t('common.templateCard.peakAndTrough', {
+        peakPeriod: values.peakPeriod, peakValue: fmt(values.peakValue, 'peakValue'),
+        troughPeriod: values.troughPeriod, troughValue: fmt(values.troughValue, 'troughValue'),
+      });
+    }
+    if (props.code === 'top_n_by_dim' && typeof values.topLabel === 'string' && typeof values.topValue === 'number') {
+      const total = measureData.value?.fullTotal;
+      const rank = { label: values.topLabel, value: fmt(values.topValue, 'topValue') };
+      return typeof values.topSharePct === 'number' && typeof total === 'number'
+        ? i18n.global.t('common.templateCard.topRankWithShare', {
+            ...rank, total: fmt(total, 'topValue'), share: values.topSharePct.toFixed(2),
+          })
+        : i18n.global.t('common.templateCard.topRank', rank);
+    }
+    return '';
+  }
   const insights = props.item?.insights;
   if (!Array.isArray(insights) || insights.length === 0) return '';
   return insights

@@ -8,6 +8,7 @@ import { useT } from '@/i18n-pilot/useT';
 import BlacklakeFixedChart from './BlacklakeFixedChart.vue';
 import BlacklakeCostAnalysis from '@/views/production-analytics/BlacklakeCostAnalysis.vue';
 import CostLaborReview from '@/views/production-analytics/CostLaborReview.vue';
+import BlacklakeUnitCostChart from '@/views/production-analytics/BlacklakeUnitCostChart.vue';
 import { BLACKLAKE_MODULES, fixedBiSnapshot, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
 
 const props = defineProps<{ factoryId: string; module: FixedBiModule; defaultPeriod: Period | null; overview: ExternalProductionOverview | null }>();
@@ -31,6 +32,8 @@ const costMetrics = ['cost', 'materials', 'issuePrice'];
 const needsProduction = computed(() => metrics.value.some(metric => !costMetrics.includes(metric)));
 const needsCost = computed(() => metrics.value.some(metric => costMetrics.includes(metric)));
 const snapshot = computed(() => fixedBiSnapshot(props.module, current.value, prior.value));
+const hasUnitCostChart = computed(() => props.module === 'cost' && !current.value.cost?.permissionMessage
+  && current.value.cost?.products.some(product => product.unitCosts.length > 0));
 const comparisonPeriod = computed<Period | null>(() => {
   if (!selection.value) return null;
   const start = new Date(`${selection.value[0]}T12:00:00`);
@@ -148,11 +151,12 @@ const collectedAt = computed(() => {
         <el-button v-if="errors.length" @click="revision++">{{ t('common.blacklakeFixed.board.retry') }}</el-button>
       </section>
       <div v-if="snapshot.charts.length" class="charts">
-        <BlacklakeFixedChart v-for="chart in snapshot.charts" :key="chart.key" :chart="chart" />
+        <BlacklakeFixedChart v-for="chart in snapshot.charts" :key="chart.key" :chart="chart" :compact="props.module === 'cost'" />
       </div>
-      <el-empty v-else :description="t('common.blacklakeFixed.board.noCharts')" />
+      <el-empty v-else-if="!hasUnitCostChart" :description="t('common.blacklakeFixed.board.noCharts')" />
       <section v-if="props.module === 'cost' && current.cost && !current.cost.permissionMessage">
-        <el-button @click="costDetailsOpen = !costDetailsOpen">{{ t(costDetailsOpen ? 'common.blacklakeFixed.board.hideDetails' : 'common.blacklakeFixed.board.showDetails') }}</el-button>
+        <BlacklakeUnitCostChart :data="current.cost" :factory-id="factoryId" :date-range="selection?.join('/')" />
+        <el-button class="cost-details-toggle" @click="costDetailsOpen = !costDetailsOpen">{{ t(costDetailsOpen ? 'common.blacklakeFixed.board.hideDetails' : 'common.blacklakeFixed.board.showDetails') }}</el-button>
         <BlacklakeCostAnalysis v-if="costDetailsOpen" :data="current.cost" :factory-id="factoryId" can-view-price details-only
           :date-range="selection?.join('/')" />
       </section>
@@ -169,10 +173,12 @@ const collectedAt = computed(() => {
 </template>
 
 <style scoped>
-.blacklake-board { display: grid; gap: 16px; }
-.board-summary { display: grid; gap: 16px; }
+.blacklake-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.board-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.filters :deep(.el-date-editor) { max-width: 100%; }
+.cost-details-toggle { margin-block: 12px; }
 h2, h3, h4 { margin: 0; }
 h2 { font-size: 22px; }
 .scope p { margin: 4px 0 0; color: var(--el-text-color-secondary); }

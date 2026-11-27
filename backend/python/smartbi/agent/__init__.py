@@ -11,8 +11,7 @@ underlying Gold read primitives. It adds:
 - Orchestrator that composes cache-check → budget-check → Gold prompt
   → LLM call → consume-and-cache
 
-All behind env flag SMARTBI_AGENT_LAYER_ENABLED (default off) until
-Day 5 verification is green.
+Production requests are gated by SMARTBI_AGENT_LAYER_ENABLED (default off).
 """
 from smartbi.agent.budget_tracker import (
     AgentBudgetTracker,

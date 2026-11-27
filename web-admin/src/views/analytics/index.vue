@@ -5,6 +5,7 @@ import { get } from '@/api/request';
 import { ElMessage } from 'element-plus';
 import { TrendCharts, DataAnalysis, Histogram, PieChart, Timer, Sunny, Goods, User } from '@element-plus/icons-vue';
 import { formatNumber } from '@/utils/format-number';
+import { i18n } from '@/i18n';
 
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -53,7 +54,7 @@ function readingText(v: Reading, digits = 0, prefix = ''): string {
 //    ⇒ 下面用 factorySourceless 把这两张卡钉成「无数据来源」, ⛔ 不再印 0。
 const overviewData = ref({
   production: { todayOutput: 0, completedBatches: 0, inProgressBatches: 0, efficiency: 0 },
-  quality: { totalInspections: 0, passRate: 0, pendingCount: 0 },
+  quality: { totalInspections: null as number | null, passRate: 0, pendingCount: 0 },
   warehouse: { totalMaterialBatches: 0, lowStockCount: 0, totalQuantity: 0 },
   equipment: { totalEquipments: 0, alertCount: 0, maintenanceCount: 0 },
   sales: { totalShipments: 0, pendingShipments: 0 },
@@ -245,7 +246,8 @@ function formatPercent(num: Reading): string {
             <el-icon class="module-icon"><Sunny /></el-icon>
             <span>质量</span>
           </div>
-          <div class="stat-value">{{ formatPercent(factoryReading('quality', overviewData.quality.passRate)) }}</div>
+          <div class="stat-value">{{ factoryReading('quality', overviewData.quality.totalInspections) === 0
+            ? i18n.global.t('common.analytics.qualityPassRateUnavailable') : formatPercent(factoryReading('quality', overviewData.quality.passRate)) }}</div>
           <div class="stat-label">合格率</div>
           <div class="stat-footer">
             <span>待检: {{ readingText(factoryReading('quality', overviewData.quality.pendingCount)) }}</span>

@@ -117,7 +117,12 @@ let followUpRequestSequence = 0;
 
 const reasonChoice = ref('');
 const customReason = ref('');
-const reasonOptions = ['产品质量异常', '标签或批次信息错误', '客户投诉', '其他'];
+const reasonOptions = [
+  { value: '产品质量异常', label: 'quality.recall.reasonQuality' },
+  { value: '标签或批次信息错误', label: 'quality.recall.reasonLabel' },
+  { value: '客户投诉', label: 'quality.recall.reasonComplaint' },
+  { value: '其他', label: 'quality.recall.reasonOther' },
+];
 const recallReason = computed(() => {
   const extra = customReason.value.trim();
   if (reasonChoice.value === '其他') return extra;
@@ -625,12 +630,12 @@ onActivated(() => {
       <template #header>
         <div class="page-header">
           <div>
-            <div class="page-title">批次召回</div>
-            <div class="page-subtitle">按真实出货和退货凭据逐单处理，不自动发送客户消息</div>
+            <div class="page-title">{{ t('quality.recall.title') }}</div>
+            <div class="page-subtitle">{{ t('quality.recall.subtitle') }}</div>
           </div>
           <div>
             <el-button v-if="route.query.recallId" @click="selectBatch('')">{{ t('quality.recall.back') }}</el-button>
-            <el-button :icon="Refresh" :loading="loading" @click="selectedBatchId ? loadBatchContext(selectedBatchId) : loadRecalls()">刷新</el-button>
+            <el-button :icon="Refresh" :loading="loading" @click="selectedBatchId ? loadBatchContext(selectedBatchId) : loadRecalls()">{{ t('quality.recall.refresh') }}</el-button>
           </div>
         </div>
       </template>
@@ -639,38 +644,38 @@ onActivated(() => {
       <el-alert v-if="actionNotice" type="success" :closable="false" show-icon class="page-notice" :title="actionNotice" />
 
       <div v-if="!route.query.batchId" class="batch-picker">
-        <span class="picker-label">选择生产批次</span>
+        <span class="picker-label">{{ t('quality.recall.selectBatch') }}</span>
         <el-select
           v-model="selectedBatchId"
           filterable
           clearable
           :disabled="actionLoading"
           :prefix-icon="Search"
-          placeholder="搜索批次号或品名"
+          :placeholder="t('quality.recall.searchBatch')"
           class="batch-select"
           @change="selectBatch"
         >
           <el-option v-for="batch in batchOptions" :key="String(batch.id)" :label="batchLabel(batch)" :value="String(batch.id)" />
         </el-select>
-        <span class="picker-hint">选择后将由服务端返回批号、品名、库存和真实出货范围</span>
+        <span class="picker-hint">{{ t('quality.recall.selectBatchHint') }}</span>
       </div>
 
       <el-alert v-if="preview" type="info" :closable="false" class="batch-context">
         <template #title>
           <strong>{{ preview.batchNumber }} · {{ preview.productName }}</strong>
           <el-tag v-for="hold in holdRecalls(recalls)" :key="hold.eventCode" type="warning" size="small" class="hold-tag" data-testid="recall-hold-tag">
-            扣留中 · {{ hold.eventCode }}
+            {{ t('quality.recall.heldEvent', { code: hold.eventCode }) }}
           </el-tag>
           <span> · {{ matchText(preview.trace) }}</span>
         </template>
         <template #default>
-          <el-button link type="primary" @click="openTrace">查看批次追溯</el-button>
-          <el-button link type="primary" @click="openInspections">查看本批质检</el-button>
-          <el-button link type="primary" @click="openDisposition">查看本批处置</el-button>
+          <el-button link type="primary" @click="openTrace">{{ t('quality.recall.viewTrace') }}</el-button>
+          <el-button link type="primary" @click="openInspections">{{ t('quality.recall.viewInspections') }}</el-button>
+          <el-button link type="primary" @click="openDisposition">{{ t('quality.recall.viewDisposition') }}</el-button>
         </template>
       </el-alert>
 
-      <ListEmptyExplain v-if="!route.query.batchId && !recalls.length && !loading" empty-title="还没有批次召回记录" empty-hint="发现已出库批次有质量或安全问题时，从批次追溯页选择批次发起召回；没有召回说明暂无此类事件。" />
+      <ListEmptyExplain v-if="!route.query.batchId && !recalls.length && !loading" :empty-title="t('quality.recall.emptyTitle')" :empty-hint="t('quality.recall.emptyHint')" />
 
       <el-table v-if="!route.query.batchId && recalls.length" :data="recalls" stripe border>
         <el-table-column prop="eventCode" :label="t('quality.recall.eventCode')" min-width="150" />
@@ -736,16 +741,16 @@ onActivated(() => {
         </el-card>
 
         <el-card shadow="never" class="start-card">
-          <template #header><span class="section-title">发起召回</span></template>
+          <template #header><span class="section-title">{{ t('quality.recall.startTitle') }}</span></template>
           <el-alert v-if="startBlockedReason" type="warning" :closable="false" :title="startBlockedReason" class="blocker-alert" />
           <el-form inline @submit.prevent="startRecall">
-            <el-form-item label="召回理由">
-              <el-select v-model="reasonChoice" placeholder="请选择中文理由" style="width: 220px">
-                <el-option v-for="reason in reasonOptions" :key="reason" :label="reason" :value="reason" />
+            <el-form-item :label="t('quality.recall.reason')">
+              <el-select v-model="reasonChoice" :placeholder="t('quality.recall.selectReason')" style="width: 220px">
+                <el-option v-for="reason in reasonOptions" :key="reason.value" :label="t(reason.label)" :value="reason.value" />
               </el-select>
             </el-form-item>
-            <el-form-item label="补充说明">
-              <el-input v-model="customReason" maxlength="200" show-word-limit placeholder="可补充批次异常原因" style="width: 300px" />
+            <el-form-item :label="t('quality.recall.notes')">
+              <el-input v-model="customReason" maxlength="200" show-word-limit :placeholder="t('quality.recall.notesHint')" style="width: 300px" />
             </el-form-item>
             <el-form-item>
               <el-button v-if="canWrite" type="primary" :loading="actionLoading" :disabled="!!startBlockedReason || loading" @click="startRecall">{{ t('quality.recall.start') }}</el-button>
@@ -754,18 +759,18 @@ onActivated(() => {
         </el-card>
 
         <el-card shadow="never" class="event-card">
-          <template #header><span class="section-title">已有召回事件</span></template>
+          <template #header><span class="section-title">{{ t('quality.recall.events') }}</span></template>
           <el-table :data="recalls" stripe border :empty-text="t('quality.recall.noEvents')">
-            <el-table-column prop="eventCode" label="事件编号" min-width="150" />
-            <el-table-column label="状态" width="110" align="center">
+            <el-table-column prop="eventCode" :label="t('quality.recall.eventCode')" min-width="150" />
+            <el-table-column :label="t('quality.recall.status')" width="110" align="center">
               <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
             </el-table-column>
-            <el-table-column prop="reason" label="理由" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="reason" :label="t('quality.recall.reason')" min-width="220" show-overflow-tooltip />
             <el-table-column :label="t('quality.recall.match')" min-width="210">
               <template #default="{ row }">{{ matchText(row.trace) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="100" align="center">
-              <template #default="{ row }"><el-button link type="primary" :disabled="actionLoading" @click="selectRecall(row)">查看处理</el-button></template>
+            <el-table-column :label="t('quality.recall.actions')" width="100" align="center">
+              <template #default="{ row }"><el-button link type="primary" :disabled="actionLoading" @click="selectRecall(row)">{{ t('quality.recall.manage') }}</el-button></template>
             </el-table-column>
           </el-table>
         </el-card>
@@ -774,16 +779,16 @@ onActivated(() => {
           <PrivateFilePreview ref="reportPreview" />
           <template #header>
             <div class="detail-header">
-              <span class="section-title">召回处理</span>
+              <span class="section-title">{{ t('quality.recall.details') }}</span>
               <el-tag v-if="detail.scopeIncomplete" type="warning" effect="plain">{{ t('quality.recall.partialScopeLabel') }}</el-tag>
               <el-tag :type="statusType(detail.status)">{{ statusText(detail.status) }}</el-tag>
               <el-button v-if="canDownloadReport" link type="primary" @click="openRegulatoryReport">PDF</el-button>
             </div>
           </template>
           <el-steps :active="detail.status === 'COMPLETED' || detail.status === 'CLOSED' ? 3 : 1" finish-status="success" simple>
-            <el-step title="库存隔离" />
-            <el-step title="联系与收回" />
-            <el-step title="核对与结案" />
+            <el-step :title="t('quality.recall.isolateStep')" />
+            <el-step :title="t('quality.recall.recoverStep')" />
+            <el-step :title="t('quality.recall.closeStep')" />
           </el-steps>
 
           <el-alert v-if="detail.blockers?.length" type="warning" :closable="false" class="blocker-alert">

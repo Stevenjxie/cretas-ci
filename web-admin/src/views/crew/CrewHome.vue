@@ -6,7 +6,8 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { crewApi, CREW_AVATARS, LEVEL_CN, MODULE_CN, type CrewMember } from '@/api/digitalCrew';
+import { crewApi, LEVEL_CN, MODULE_CN, type CrewMember } from '@/api/digitalCrew';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 
 const auth = useAuthStore();
@@ -46,7 +47,7 @@ const levelTone = (l: string) => (l === 'rw' ? 'success' : l === 'r' ? 'info' : 
     <div class="grid">
       <article v-for="m in members" :key="m.key" class="card" :data-testid="`crew-member-${m.key}`" :data-enabled="m.enabled">
         <header>
-          <img :src="CREW_AVATARS[m.key]" alt="" width="48" height="48">
+          <ClayIllustration :name="`crew-${m.key}`" :width="48" :height="48" />
           <div class="who"><h2>{{ m.name }}</h2><small>{{ m.duty }}</small></div>
           <UBadge v-if="!m.enabled" label="本厂未启用" color="neutral" variant="soft" />
           <UBadge v-else :label="LEVEL_CN[m.level]" :color="levelTone(m.level)" variant="soft" />
@@ -66,6 +67,12 @@ const levelTone = (l: string) => (l === 'rw' ? 'success' : l === 'r' ? 'info' : 
 
 <style scoped>
 .crew-home { padding: 16px 0; max-width: 1200px; display: grid; gap: 16px; }
+:global(html[data-theme='dark']) .crew-home {
+  --cs-surface: var(--el-bg-color);
+  --cs-border: var(--el-border-color);
+  --cs-text: var(--el-text-color-primary);
+  --cs-muted: var(--el-text-color-secondary);
+}
 .head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 h1 { margin: 0; font-size: var(--cs-type-title); color: var(--cs-text); }
 .why, .muted, small { color: var(--cs-muted); font-size: var(--cs-type-body); margin: 4px 0 0; }

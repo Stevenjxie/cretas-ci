@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 /**
  * 组件全部是 Nuxt UI (UTable / UTabs / UModal / UFormField / UInput / USelectMenu / UTextarea / UBadge) + --cs-*；
  * 弹窗整体 UModal（含撤回确认，取代 ElMessageBox），里面不放 Element 控件。提示仍用 ElMessage（命令式服务）。
@@ -308,7 +309,10 @@ onMounted(() => { void Promise.allSettled([load(), loadCustomers()]); });
       </div>
 
       <UTable :data="filteredRows" :columns="columns" :loading="loading" class="cs-table" data-testid="unordered-inbound-table">
-        <template #empty>当前分类暂无申请</template>
+        <template #empty>
+          <ClayIllustration class="mx-auto" name="empty-inbound" :width="96" :height="96" />
+          当前分类暂无申请
+        </template>
         <template #reason-cell="{ row }">{{ reasonText[row.original.reason as UnorderedInboundReason] || row.original.reason }}</template>
         <template #owner-cell="{ row }">{{ ownerText(row.original) }}</template>
         <template #expectedArrivalAt-cell="{ row }">{{ row.original.expectedArrivalAt || '' }}</template>

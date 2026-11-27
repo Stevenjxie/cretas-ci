@@ -2,10 +2,9 @@
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue';
 import type { ExternalCostData, ExternalCostMetrics, ExternalIssueQuantity, ExternalMaterialIssue, ExternalWorkOrderCost } from '@/api/smartbi/factoryGold';
 import echarts from '@/utils/echarts';
-import { i18n } from '@/i18n';
-import { effectiveLocale } from '@/i18n/preferences';
+import { useT } from '@/i18n-pilot/useT';
 import { fmtMoney, fmtPercent, fmtQty } from './costAnalysisFormat';
-import BlacklakeBarChart from './BlacklakeBarChart.vue';
+import BlacklakeUnitCostChart from './BlacklakeUnitCostChart.vue';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
 import CostLaborReview from './CostLaborReview.vue';
 import { blacklakeInsightChart, sortBlacklakeRows, type BlacklakeSort } from './blacklakeChartData';
@@ -37,13 +36,6 @@ const moneyFields = [
   { key: 'materialCost', label: '材料成本', missingKey: 'materialCostMissingOrders', missingLabel: '材料成本缺失' },
   { key: 'laborCost', label: '人工成本', missingKey: 'laborCostMissingOrders', missingLabel: '人工成本缺失' },
 ] as const;
-const yieldReasons = {
-  missing_issue: '缺领料记录',
-  incompatible_units: '单位不可比',
-  missing_output: '缺产出量',
-  snapshot_mismatch: '工单与领料快照时间不同',
-  nonpositive_input: '有效投入不足',
-};
 const priceSources = { reported: '黑湖成本单价', moving_avg: '移动均价', price_missing: '缺价', invalid_valuation: '计价待核' };
 const time = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai', hourCycle: 'h23',
@@ -70,75 +62,20 @@ const trendInsight = computed(() => {
       && (row.materialCost ?? 0) >= 0 && !row.hasMaterialCredit && !excluded.has(row.costDate)
       ? [{ label: row.costDate, value: row.totalCost }] : []));
 });
-// 平均单位成本按计量单位分组：不同单位不放进同一条轴
-const unitGroups = computed(() => {
-  const groups = new Map<string, { unit: string; orders: number; products: number }>();
-  for (const row of props.data.products) {
-    for (const item of row.unitCosts) {
-      const group = groups.get(item.unit) ?? { unit: item.unit, orders: 0, products: 0 };
-      group.orders += item.workOrderCount;
-      group.products += 1;
-      groups.set(item.unit, group);
-    }
-  }
-  return [...groups.values()].sort((a, b) =>
-    b.orders - a.orders || b.products - a.products || a.unit.localeCompare(b.unit, undefined, { numeric: true }));
-});
-const pickedUnit = ref<string | null>(null);
-// 数据换了、所选单位不存在时回到工单数最多的单位
-const costUnit = computed(() => unitGroups.value.some(group => group.unit === pickedUnit.value)
-  ? pickedUnit.value : unitGroups.value[0]?.unit ?? null);
-const unitCostMissingProducts = computed(() => props.data.products.filter(row => !row.unitCosts.length).length);
-const { t } = i18n.global;
-const unitCostTitle = computed(() => t('common.blacklakeCost.unitCostTitle', {
-  unit: costUnit.value ?? t('common.blacklakeCost.unitFallback'),
-}));
-const unitBasis = computed(() => t('common.blacklakeCost.unitBasis', { unit: costUnit.value ?? '' }));
-// 标题/口径随语言变，缓存键带上语言，避免不同语言的分析互相命中
-const unitDataVersion = computed(() => `${dataVersion.value}|unit-cost|${costUnit.value}|${effectiveLocale.value}`);
-const laborOnlyMark = computed(() => t('common.blacklakeCost.laborOnlyMark'));
-const productPoints = computed(() => {
-  const unit = costUnit.value;
-  const points = props.data.products.flatMap(row => {
-    const item = row.unitCosts.find(entry => entry.unit === unit);
-    if (!item) return [];
-    const name = row.productName || row.productCode;
-    const labor = isLaborOnly(item);
-    const mark = labor ? t('common.blacklakeCost.laborOnlyTag') : '';
-    return [{
-      label: (row.productName ? `${row.productName} · ${row.productCode}` : row.productCode) + mark,
-      name,
-      mark,
-      value: item.cost,
-      code: row.productCode,
-      labor,
-    }];
-  });
-  const nameCounts = new Map<string, number>();
-  for (const { name } of points) {
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  }
-  return points.map(point => ({
-    ...point,
-    axisLabel: nameCounts.get(point.name) === 1 ? point.name + point.mark : point.label,
-  })).sort((a, b) => b.value - a.value);
-});
-// 只含人工的产品留在图上并标明，不进图下分析；负成本工单的产品同样不进分析
-const productAnalysisPoints = computed(() => {
-  const excluded = new Set(negativeOrders.value.map(row => row.productCode));
-  return productPoints.value.filter(row => row.value >= 0 && !row.labor && !excluded.has(row.code));
-});
+const { t } = useT();
 
 const money = (value: number | null, digits = 2) => fmtMoney(value, digits);
 const quantity = (value: number | null, unit: string | null) =>
-  value == null ? '—' : `${fmtQty(value, 3)} ${unit || '（单位未提供）'}`;
+  value == null ? '—' : `${fmtQty(value, 3)} ${unit || `（${t('common.blacklakeCost.detail.unitMissing')}）`}`;
 const quantities = (items: ExternalIssueQuantity[]) =>
   items.map(item => quantity(item.quantity, item.unit)).join(' / ') || '—';
 const laborOnlyLabel = '黑湖未计材料成本，仅含人工';
 const isLaborOnly = (item: ExternalCostMetrics['unitCosts'][number]) =>
   item.zeroMaterialCostOrders > 0 && item.zeroMaterialCostOrders === item.workOrderCount;
 const orderYield = (order: ExternalWorkOrderCost) => order.yieldUnavailableReason
-  ? yieldReasons[order.yieldUnavailableReason] : fmtPercent(order.yieldRate);
+  ? t(`common.blacklakeCost.detail.yieldReason.${order.yieldUnavailableReason}`) : fmtPercent(order.yieldRate);
+const orderUnitCost = (order: ExternalWorkOrderCost) => order.unitCost === null
+  ? t('common.blacklakeCost.detail.missing') : money(order.unitCost, 4);
 
 const costKeys = {
   totalCost: (row: ExternalCostMetrics | ExternalWorkOrderCost) => row.totalCost,
@@ -161,6 +98,17 @@ const orders = computed(() => sortBlacklakeRows(props.data.workOrders, orderSort
   outputQty: row => row.outputQty === null ? null : [row.outputUnit ?? '未提供单位', row.outputQty],
   unitCost: row => row.unitCost === null ? null : [row.outputUnit ?? '未提供单位', row.unitCost],
 }).slice((orderPage.value - 1) * pageSize, orderPage.value * pageSize));
+const orderCards = computed(() => orders.value.map(row => ({
+  code: row.workOrderCode, name: row.productName || row.productCode,
+  fields: [
+    { label: t('common.blacklakeCost.detail.date'), value: row.costDate },
+    { label: t('common.blacklakeCost.detail.output'), value: quantity(row.outputQty, row.outputUnit) },
+    { label: t('common.blacklakeCost.detail.unitCost'), value: orderUnitCost(row) },
+    ...moneyFields.map(({ key }) => ({ label: t(`common.blacklakeCost.detail.${key}`), value: money(row[key]) })),
+    { label: t('common.blacklakeCost.detail.input'), value: quantities(row.inputByUnit) },
+    { label: t('common.blacklakeCost.detail.yield'), value: orderYield(row) },
+  ],
+})));
 const issueUnitKey = (row: ExternalMaterialIssue, value: number | null) =>
   value === null ? null : [row.unit ?? '未提供单位', value];
 const issues = computed(() => sortBlacklakeRows(props.data.materialIssues, issueSort.value, {
@@ -299,25 +247,44 @@ onBeforeUnmount(() => {
           :data-version="dataVersion" can-view-finance />
       </el-card>
 
+      <BlacklakeUnitCostChart v-if="!detailsOnly" :data="data" :factory-id="factoryId" :date-range="dateRange" />
       <el-card v-if="products.length" shadow="never">
-        <template #header><h3>{{ unitCostTitle }}</h3></template>
-        <el-radio-group v-if="unitGroups.length > 1" v-model="pickedUnit" size="small" class="unit-switch"
-            :aria-label="t('common.blacklakeCost.unitSwitchLabel')">
-          <el-radio-button v-for="group in unitGroups" :key="group.unit" :value="group.unit">{{ group.unit }}</el-radio-button>
-        </el-radio-group>
-        <p v-if="unitGroups.length > 1" class="basis">{{ t('common.blacklakeCost.unitSwitchHint') }}</p>
-        <p v-if="unitCostMissingProducts" class="basis">
-          {{ t('common.blacklakeCost.missingUnitCost', { count: unitCostMissingProducts }) }}
-        </p>
-        <p v-if="productPoints.some(point => point.labor)" class="basis">
-          {{ t('common.blacklakeCost.laborOnlyNote', { mark: laborOnlyMark }) }}
-        </p>
-        <BlacklakeBarChart v-if="!detailsOnly" :points="productPoints" :analysis-points="productAnalysisPoints"
-          :title="unitCostTitle" :unit-cost-unit="costUnit ?? undefined"
-          :factory-id="factoryId"
-          :basis="`${basis} ${unitBasis}`"
-          :data-version="unitDataVersion" cost />
-        <el-table :data="products" row-key="productCode" max-height="340" stripe
+        <template #header><h3>{{ t('common.blacklakeCost.productDetails') }}</h3></template>
+        <ul class="mobile-cost-details mobile-product-costs" data-testid="blacklake-mobile-product-costs">
+          <li v-for="row in products" :key="row.productCode" class="cost-detail">
+            <strong>{{ row.productName || row.productCode }}</strong>
+            <div class="basis">{{ row.productCode }}</div>
+            <dl>
+              <div v-for="{ key, missingKey } in moneyFields" :key="key">
+                <dt>{{ t(`common.blacklakeCost.detail.${key}`) }}</dt>
+                <dd>{{ money(row[key]) }}
+                  <div v-if="row[missingKey]" class="basis">{{ t('common.blacklakeCost.detail.missingCostOrders', { count: row[missingKey] }) }}</div>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('common.blacklakeCost.detail.avgUnitCost') }}</dt>
+                <dd v-for="item in row.unitCosts" :key="item.unit">
+                  {{ money(item.cost, 4) }}/{{ item.unit }}
+                  <div v-if="isLaborOnly(item)" class="basis">{{ t('common.blacklakeCost.detail.laborOnly') }}</div>
+                </dd>
+                <dd v-if="!row.unitCosts.length">{{ t('common.blacklakeCost.detail.missing') }}</dd>
+                <dd v-if="row.unitCostMissingOrders" class="basis">
+                  {{ t('common.blacklakeCost.detail.missingUnitOrders', { count: row.unitCostMissingOrders }) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('common.blacklakeCost.detail.input') }}</dt><dd>{{ quantities(row.inputByUnit) }}</dd>
+              </div>
+              <div>
+                <dt>{{ t('common.blacklakeCost.detail.yield') }}</dt>
+                <dd>{{ fmtPercent(row.yieldRate) }}
+                  <div class="basis">{{ t('common.blacklakeCost.detail.comparableOrders', { count: row.yieldComparableOrders, total: row.workOrderCount }) }}</div>
+                </dd>
+              </div>
+            </dl>
+          </li>
+        </ul>
+        <el-table class="desktop-cost-details" :data="products" row-key="productCode" max-height="340" stripe
           :default-sort="{ prop: 'totalCost', order: 'descending' }" @sort-change="productSort = $event">
           <el-table-column prop="productName" label="产品" min-width="190" sortable="custom">
             <template #default="{ row }">{{ row.productName || row.productCode }}<br><small>{{ row.productCode }}</small></template>
@@ -354,9 +321,22 @@ onBeforeUnmount(() => {
       </el-card>
 
       <el-card shadow="never">
-        <template #header><h3>工单成本明细</h3></template>
+        <template #header><h3>{{ t('common.blacklakeCost.detail.heading') }}</h3></template>
+        <ul v-if="orderCards.length" class="mobile-cost-details" data-testid="blacklake-mobile-work-orders">
+          <li v-for="order in orderCards" :key="order.code" class="cost-detail">
+            <strong>{{ order.name }}</strong>
+            <div class="basis">{{ order.code }}</div>
+            <dl>
+              <div v-for="field in order.fields" :key="field.label">
+                <dt>{{ field.label }}</dt>
+                <dd>{{ field.value }}</dd>
+              </div>
+            </dl>
+          </li>
+        </ul>
         <el-table :data="orders" row-key="workOrderCode" max-height="460" stripe
-          empty-text="所选期间暂无黑湖工单成本" @sort-change="sortOrders">
+          :class="{ 'desktop-cost-details': orderCards.length }"
+          :empty-text="t('common.blacklakeCost.detail.empty')" @sort-change="sortOrders">
           <el-table-column prop="costDate" label="日期" width="105" sortable="custom" />
           <el-table-column prop="workOrderCode" label="工单号" min-width="132" sortable="custom" />
           <el-table-column prop="productName" label="产品" min-width="154" sortable="custom">
@@ -369,8 +349,8 @@ onBeforeUnmount(() => {
             align="right" min-width="98" sortable="custom">
             <template #default="{ row }">{{ money(row[key]) }}</template>
           </el-table-column>
-          <el-table-column prop="unitCost" label="单位成本" align="right" min-width="100" sortable="custom">
-            <template #default="{ row }">{{ row.unitCost === null ? '缺失' : money(row.unitCost, 4) }}</template>
+          <el-table-column prop="unitCost" :label="t('common.blacklakeCost.detail.unitCost')" align="right" min-width="100" sortable="custom">
+            <template #default="{ row }">{{ orderUnitCost(row) }}</template>
           </el-table-column>
           <el-table-column prop="inputByUnit" label="领料投入" min-width="124" sortable="custom">
             <template #default="{ row }">{{ quantities(row.inputByUnit) }}</template>
@@ -380,7 +360,7 @@ onBeforeUnmount(() => {
           </el-table-column>
         </el-table>
         <el-pagination v-if="data.workOrders.length > pageSize" v-model:current-page="orderPage"
-          :page-size="pageSize" :total="data.workOrders.length" layout="total, prev, pager, next" size="small" />
+          :page-size="pageSize" :total="data.workOrders.length" :pager-count="5" layout="total, prev, pager, next" size="small" />
       </el-card>
 
       <el-card shadow="never">
@@ -415,7 +395,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.blacklake-cost { display: grid; gap: 16px; }
+.blacklake-cost { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .source-details { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
 .source-details span, .basis, .metric-label, small { color: var(--el-text-color-secondary); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
@@ -423,8 +403,18 @@ onBeforeUnmount(() => {
 .metric-label { margin-bottom: 8px; }
 .unit-cost strong { font-size: 16px; }
 .basis { margin: 0; font-size: 13px; }
-.unit-switch { margin-bottom: 8px; }
 h3 { margin: 0; }
 .cost-chart { height: 268px; }
-.el-pagination { margin-top: 12px; }
+.el-pagination { margin-top: 12px; flex-wrap: wrap; }
+.mobile-cost-details { display: none; }
+@media (max-width: 768px) {
+  .blacklake-cost :deep(.desktop-cost-details) { display: none; }
+  .mobile-cost-details { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+  .mobile-product-costs { max-height: 460px; overflow-y: auto; }
+  .cost-detail { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+  .cost-detail dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 0; }
+  .cost-detail dt { color: var(--el-text-color-secondary); font-size: 13px; }
+  .cost-detail dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+  .kpis strong { overflow-wrap: anywhere; }
+}
 </style>

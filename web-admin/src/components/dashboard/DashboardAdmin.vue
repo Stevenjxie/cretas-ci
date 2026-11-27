@@ -10,10 +10,11 @@ import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import { ElMessage } from 'element-plus';
 import { i18n } from '@/i18n';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import type { DashboardOverview, ProductionStats, QualityStats, EquipmentStats } from '@/types/api';
 import type { KPICard } from '@/types/smartbi';
 import {
-  TrendCharts, DataLine, Timer, Warning, Box, User, Money, Setting
+  TrendCharts
 } from '@element-plus/icons-vue';
 
 const router = useRouter();
@@ -161,7 +162,7 @@ const statCards = computed(() => [
     value: readingOf(sourceFailed.value.overview, overview.value?.todayOutput),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
     unit: 'kg',
-    icon: TrendCharts,
+    illustration: 'kpi-output',
     color: '#2D8B57',
     route: '/production/batches'
   },
@@ -171,7 +172,7 @@ const statCards = computed(() => [
     value: readingOf(sourceFailed.value.overview, overview.value?.completedBatches),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
     unit: '个',
-    icon: DataLine,
+    illustration: 'kpi-batch',
     color: '#36B37E',
     route: '/production/batches'
   },
@@ -180,7 +181,7 @@ const statCards = computed(() => [
     value: readingOf(sourceFailed.value.equipment, equipmentStats.value?.running),
     unavailable: dashboardLoaded.value && sourceFailed.value.equipment,
     unit: '台',
-    icon: Timer,
+    illustration: 'kpi-equipment',
     color: '#FFAB00',
     route: '/equipment/list'
   },
@@ -200,7 +201,7 @@ const statCards = computed(() => [
     ),
     unavailable: dashboardLoaded.value && alertsUnavailable.value,
     unit: '条',
-    icon: Warning,
+    illustration: 'kpi-alert',
     color: '#FF5630',
     route: '/equipment/alerts'
   }
@@ -208,13 +209,13 @@ const statCards = computed(() => [
 
 // 快捷操作 - 管理员专属
 const quickActions = [
-  { title: '生产管理', icon: TrendCharts, route: '/production/batches', color: '#2D8B57' },
-  { title: '仓储管理', icon: Box, route: '/warehouse/materials', color: '#36B37E' },
-  { title: '人员管理', icon: User, route: '/hr/employees', color: '#FFAB00' },
-  { title: '财务报表', icon: Money, route: '/finance/three-statements', color: '#FF5630' },
-  { title: '系统设置', icon: Setting, route: '/system/settings', color: '#6B778C' },
-  { title: '车间看板', icon: DataLine, route: '/analytics/production-report', color: '#6554C0' },
-  { title: '人效分析', icon: User, route: '/production-analytics/efficiency', color: '#00B8D9' },
+  { title: '生产管理', illustration: 'quick-production', route: '/production/batches' },
+  { title: '仓储管理', illustration: 'quick-warehouse', route: '/warehouse/materials' },
+  { title: '人员管理', illustration: 'quick-people', route: '/hr/employees' },
+  { title: '财务报表', illustration: 'quick-finance', route: '/finance/three-statements' },
+  { title: '系统设置', illustration: 'quick-settings', route: '/system/settings' },
+  { title: '车间看板', illustration: 'quick-board', route: '/analytics/production-report' },
+  { title: '人效分析', illustration: 'quick-efficiency', route: '/production-analytics/efficiency' },
 ];
 
 onMounted(async () => {
@@ -327,7 +328,11 @@ function navigateTo(route: string) {
 <template>
   <div class="dashboard-admin" v-loading="loading">
     <!-- 欢迎区 -->
-    <div class="welcome-section">
+    <div class="welcome-section welcome-section--clay">
+      <picture class="welcome-art" aria-hidden="true">
+        <source media="(min-width: 900px)" :srcset="'/clay/banner-factory-slim.webp 1x, /clay/banner-factory-slim@2x.webp 2x'">
+        <img :src="'/clay/banner-factory.webp'" :srcset="'/clay/banner-factory.webp 1x, /clay/banner-factory@2x.webp 2x'" alt="" width="1600" height="500">
+      </picture>
       <div class="welcome-info">
         <h1>欢迎回来，{{ authStore.user?.fullName || authStore.user?.username }}</h1>
         <p>
@@ -429,9 +434,7 @@ function navigateTo(route: string) {
               <!-- 失败态与「还没问到」分开: 只有真的问过并且读不到才说这句。 -->
               <span v-if="card.unavailable" class="stat-unavailable">读取失败</span>
             </div>
-            <el-icon class="stat-icon" :style="{ backgroundColor: card.color + '20', color: card.color }">
-              <component :is="card.icon" />
-            </el-icon>
+            <ClayIllustration :name="card.illustration" :width="48" :height="48" eager />
           </div>
         </el-card>
       </el-col>
@@ -449,9 +452,7 @@ function navigateTo(route: string) {
           class="action-item"
           @click="navigateTo(action.route)"
         >
-          <el-icon :size="32" :style="{ color: action.color }">
-            <component :is="action.icon" />
-          </el-icon>
+          <ClayIllustration :name="action.illustration" :width="36" :height="36" eager />
           <span>{{ action.title }}</span>
         </div>
       </div>
@@ -533,6 +534,35 @@ function navigateTo(route: string) {
 
 .dashboard-admin {
   min-height: calc(100vh - 144px);
+}
+
+.welcome-section--clay {
+  min-height: clamp(144px, 14vw, 200px);
+  padding-inline-start: clamp(120px, 32%, 420px);
+  background: #073479;
+  &::before, &::after { display: none; }
+}
+.welcome-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.welcome-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left center;
+}
+:global(html[data-theme='dark']) .dashboard-admin {
+  --cs-surface: var(--el-bg-color);
+  --cs-border: var(--el-border-color);
+  --cs-text: var(--el-text-color-primary);
+  --cs-muted: var(--el-text-color-secondary);
+}
+@media (max-width: 600px) {
+  .welcome-section--clay { padding-inline-start: 32%; min-height: 0; }
+  .welcome-art img { object-fit: contain; object-position: left center; }
 }
 
 /* 读不到的卡片: 视觉上必须与「读到 0」区分开, 否则三态在界面上又并回两态。 */

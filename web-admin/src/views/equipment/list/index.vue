@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import { equipmentStatusTagType, equipmentStatusText } from './equipmentStatus';
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -16,6 +17,16 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('equipment'));
+
+const deviceArtByType = new Map([
+  ['IOT_SCALE', 'device-scale'], ['电子台秤', 'device-scale'],
+  ['FREEZER', 'device-freezer'], ['速冻库', 'device-freezer'],
+  ['COLD_STORAGE', 'device-cold-room'], ['冷藏库', 'device-cold-room'],
+  ['杀菌锅', 'device-steriliser'],
+  ['金属检测机', 'device-metal-detector'],
+]);
+const deviceArt = computed(() => deviceArtByType.get(String(detailData.value.type ?? '').trim())
+  ?? deviceArtByType.get(String(detailData.value.deviceCategory ?? '')));
 
 // SOP 文件: 读 = 能看设备页的人；上传 / 删除 = 设备可写 (equipment:read_write，后端同口径)
 const sopDrawerVisible = ref(false);
@@ -324,6 +335,7 @@ async function handleDelete(row: TableRow) {
     </el-dialog>
 
     <el-dialog v-model="detailVisible" title="设备详情" width="500px">
+      <ClayIllustration v-if="deviceArt" :name="deviceArt" :width="160" :height="120" class="mx-auto mb-3" />
       <el-descriptions :column="1" border>
         <el-descriptions-item label="设备编号">{{ detailData.equipmentCode || '-' }}</el-descriptions-item>
         <el-descriptions-item label="设备名称">{{ detailData.name || '-' }}</el-descriptions-item>

@@ -10,9 +10,11 @@ import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
 import { i18n } from '@/i18n';
+import { Translation } from 'vue-i18n';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { getKpiSummary, getTrendBundle } from '@/api/smartbi/gold';
 import { getFactorySalesSummary } from '@/api/smartbi/factoryOverview';
+import { getUploadHistory } from '@/api/smartbi/upload';
 import { buildSystemSalesKpiCards, hasSystemSalesCards, SYS_KEY, SYSTEM_SALES_PERIOD } from './dashboardSystemSales';
 import { ElMessage } from 'element-plus';
 import {
@@ -58,6 +60,32 @@ const factoryId = computed(() => authStore.factoryId);
 const blacklake = useBlacklakeOverview(computed(() => authStore.isFactoryViewReadOnly ? '' : factoryId.value));
 const { data: blacklakeData, cost: blacklakeCost, error: blacklakeError, costError, costLoading, showNative } = blacklake;
 const canUpload = computed(() => permissionStore.canWrite('analytics'));
+const uploadedTables = ref<'checking' | 'available' | 'empty' | 'unavailable'>('checking');
+let uploadCheck = 0;
+
+async function checkUploadedTables() {
+  const revision = ++uploadCheck;
+  uploadedTables.value = 'checking';
+  if (!factoryId.value) return;
+  const size = 200;
+  for (let page = 0; ; page++) {
+    // The upload endpoint applies its status filter after pagination.
+    const result = await getUploadHistory({ page, size });
+    if (revision !== uploadCheck) return;
+    if (!result.success) {
+      uploadedTables.value = 'unavailable';
+      return;
+    }
+    if (result.data.some(item => item.status?.toUpperCase() === 'COMPLETED' && item.rowCount > 0)) {
+      uploadedTables.value = 'available';
+      return;
+    }
+    if (result.data.length < size) {
+      uploadedTables.value = 'empty';
+      return;
+    }
+  }
+}
 
 // ==================== 类型定义 ====================
 
@@ -478,6 +506,11 @@ const hasData = computed(() => {
     || dynamicInsights.value.length > 0
     || (dashboardData.value?.kpiCards && dashboardData.value.kpiCards.length > 0);
 });
+const noSalesData = computed(() => !hasData.value && !hasTrendData.value && !hasPieData.value
+  && departmentRanking.value.length === 0 && regionRanking.value.length === 0);
+const showSalesEmptyNotice = computed(() => showNative.value && !loading.value && !hasError.value
+  && !amountsHidden.value && noSalesData.value
+  && (uploadedTables.value === 'available' || uploadedTables.value === 'unavailable'));
 
 function goToUpload() {
   router.push({ name: 'SmartBIAnalysis' });
@@ -813,6 +846,7 @@ async function applyAllHistoryDefault(): Promise<boolean> {
 }
 
 onMounted(async () => {
+  void checkUploadedTables();
   // Day 8 数据织网 Sub-Project A: prime capability cache (fire-and-forget,
   // useCapability handles errors and is fail-open).
   fetchCapability();
@@ -858,6 +892,7 @@ watch([factoryId, () => authStore.currentRole, () => authStore.user?.id,
   dashboardData.value = null;
   streamingInsightText.value = '';
   streamingInsightMeta.value = null;
+  void checkUploadedTables();
   if (factoryId.value) void loadDashboardData();
 }, { flush: 'sync' });
 
@@ -1725,6 +1760,7 @@ function getInsightTagType(type: string): 'success' | 'warning' | 'danger' | 'in
 function handleRefresh() {
   // WS2: always gold-backed (data-source picker removed).
   blacklake.reload();
+  void checkUploadedTables();
   loadDashboardData();
 }
 
@@ -1733,6 +1769,7 @@ function handleRefresh() {
 import { onUnmounted } from 'vue';
 import { toDateString } from '@/utils/dateFormat';
 onUnmounted(() => {
+  uploadCheck++;
   // Cancel any pending API requests (prevents console errors after navigation)
   if (abortController) abortController.abort();
   trendChart?.dispose();
@@ -1802,10 +1839,19 @@ onUnmounted(() => {
 
     <!-- Empty state guidance when no data -->
     <SmartBIEmptyState
-      v-if="showNative && !loading && !hasError && !hasData && !amountsHidden"
+      v-if="showNative && !loading && !hasError && noSalesData && !amountsHidden && uploadedTables === 'empty'"
       :type="canUpload ? 'no-data' : 'read-only'"
       :showAction="canUpload"
       @action="goToUpload"
+    />
+
+    <el-alert
+      v-if="showSalesEmptyNotice"
+      data-testid="dashboard-sales-empty"
+      :title="t('common.dashboard.salesPeriodEmpty')"
+      type="info"
+      :closable="false"
+      show-icon
     />
 
     <el-alert
@@ -1827,8 +1873,11 @@ onUnmounted(() => {
       data-testid="system-sales-source-note"
     >
       <template #title>
-        暂无上传报表数据，以下 KPI 来自业务系统销售订单（全部历史，不含已取消、草稿、财务驳回）。图表与排行需要上传报表，更多见
-        <el-link type="primary" :underline="false" @click="router.push('/smart-bi/analysis-hub')">经营分析</el-link>。
+        <Translation keypath="common.dashboard.systemSalesSourceNote" :i18n="i18n.global">
+          <template #analysisLink>
+            <el-link type="primary" :underline="false" @click="router.push('/smart-bi/analysis-hub')">{{ t('nav.menu.business_analytics') }}</el-link>
+          </template>
+        </Translation>
       </template>
     </el-alert>
 
@@ -1851,7 +1900,7 @@ onUnmounted(() => {
         <el-card class="kpi-card"><ChartSkeleton type="kpi" /></el-card>
       </el-col>
     </el-row>
-    <el-row v-else :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
+    <el-row v-else-if="!showSalesEmptyNotice" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
       <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_revenue_month" :requires="['date', 'net_amount']" :force="isGoldMode">
         <el-card class="kpi-card revenue">
@@ -1971,7 +2020,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 排行榜区 -->
-    <el-row :gutter="16" class="ranking-section" v-loading="loading" aria-label="排行榜">
+    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="ranking-section" v-loading="loading" aria-label="排行榜">
       <el-col v-if="!isRestaurantTenant && departmentRanking.length > 0" :xs="24" :md="12">
         <CapabilityGate card-id="dashboard_dept_ranking" :requires="['staff_name', 'net_amount']">
         <el-card class="ranking-card">
@@ -2086,7 +2135,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- AI 洞察区 -->
-    <el-row :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
+    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
       <el-col :span="24">
         <el-card class="insight-card" v-loading="loading">
           <template #header>

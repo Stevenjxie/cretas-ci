@@ -411,8 +411,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         log.info("Agent insights custom: factoryId={} range={}..{}", factoryId, startDate, endDate);
 
         if (agentInsightsClient == null) {
-            log.warn("AgentInsightsClient not wired — returning empty");
-            return java.util.Collections.emptyList();
+            throw new IllegalStateException("AgentInsightsClient is unavailable");
         }
 
         try {
@@ -436,11 +435,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                     .build();
             return java.util.Collections.singletonList(insight);
         } catch (IOException e) {
-            log.error("Agent insights failed: {}", e.getMessage());
-            return java.util.Collections.emptyList();
-        } catch (Exception e) {
-            log.error("Agent insights unexpected failure", e);
-            return java.util.Collections.emptyList();
+            throw new java.io.UncheckedIOException(e);
         }
     }
 

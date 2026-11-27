@@ -1095,7 +1095,7 @@ async function handleGenerateLabel(row: TableRow) {
       </template>
 
       <CompatTable v-if="viewMode === 'detail'" :data="tableData" v-loading="loading" stripe border style="width: 100%">
-        <template #empty><ListEmptyExplain :empty-title="t('warehouse.materials_list.empty_title_1344e5dc7af8')" :empty-hint="t('warehouse.materials_list.empty_hint_b3c79666f0f1')" /></template>
+        <template #empty><ListEmptyExplain illustration="warehouse" :empty-title="t('warehouse.materials_list.empty_title_1344e5dc7af8')" :empty-hint="t('warehouse.materials_list.empty_hint_b3c79666f0f1')" /></template>
         <CompatTableColumn prop="batchNumber" :label="t('warehouse.materials_list.label_cb5386f1a98a')" width="160" />
         <CompatTableColumn :label="t('warehouse.materials_list.label_1eab99853e63')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.materialTypeName || row.materialName || '-' }}</template>

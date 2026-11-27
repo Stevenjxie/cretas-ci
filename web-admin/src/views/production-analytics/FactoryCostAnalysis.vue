@@ -62,7 +62,7 @@ import type { UserPermissions } from '@/views/smart-bi/components/chartInsight';
 import ChartSortControl from '@/components/common/ChartSortControl.vue';
 import { sortChartRows, tableSortBy, TABLE_SORT_ORDERS, type ChartSortMode } from '@/utils/chartSort';
 import type { ProductCostItem } from '@/api/smartbi/factoryGold';
-import { useExternalCost } from '@/composables/useProductionGold';
+import { useExternalCost, useProductionDateScope } from '@/composables/useProductionGold';
 import BlacklakeCostAnalysis from './BlacklakeCostAnalysis.vue';
 import CostLaborReview from './CostLaborReview.vue';
 import { i18n } from '@/i18n';
@@ -85,10 +85,7 @@ const canViewPrice = computed(() => permissionStore.canViewPrice);
 
 // value-format="YYYY-MM-DD" 的 el-date-picker 要字符串；传 Date 会显示成空框。
 // B484: 默认近一年 (原来近 30 天: 味美数据在 10 月整月, 11-26 打开只覆盖 11 批)。
-const dateRange = ref<[string, string]>([
-  toDateString(new Date(Date.now() - 364 * 86400000)),
-  toDateString(new Date()),
-]);
+const { dateRange, configuredSource, initialize: initializeDateScope } = useProductionDateScope(365);
 
 const shortcuts = [
   { text: tx('common.bizHub.cost.lastYear'), value: () => [new Date(Date.now() - 364 * 86400000), new Date()] as [Date, Date] },
@@ -457,10 +454,11 @@ async function loadData() {
   }
   loading.value = true;
   loadError.value = '';
-  const { startDate, endDate } = getQueryDates();
-
   try {
-    const source = await external.load({ startDate, endDate });
+    await initializeDateScope(fid, current);
+    if (!current()) return;
+    const { startDate, endDate } = getQueryDates();
+    const source = await external.load({ startDate, endDate }, configuredSource.value);
     if (!current() || source === 'obsolete') return;
     if (source === 'external') {
       externalDateRange.value = `${startDate}/${endDate}`;
@@ -471,6 +469,7 @@ async function loadData() {
       costPieChart = costTrendChart = yieldTrendChart = productBarChart = null;
       return;
     }
+    if (configuredSource.value) return;
     const prev = previousRange(startDate, endDate);
     // 上期只用于一图一分析的环比：失败就当没有上期（不写环比），不影响本期展示。
     const prevQuery = { factoryId: fid, ...prev };
@@ -672,6 +671,8 @@ onBeforeUnmount(() => {
       :can-view-price="canViewPrice" :date-range="externalDateRange" />
 
     <!-- ── 全局空状态: 无任何 gold 数据 ────────────────────── -->
+    <el-empty v-else-if="configuredSource" v-loading="loading"
+      :description="!loading && !external.error.value ? tx('common.blacklakeCost.periodEmpty') : ''" />
     <template v-else-if="!loading && !loadError && !hasAnyData">
       <div class="fca-empty-state">
         <el-icon class="fca-empty-icon"><i class="fca-empty-icon-char">📊</i></el-icon>

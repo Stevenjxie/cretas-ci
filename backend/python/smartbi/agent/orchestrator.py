@@ -29,9 +29,8 @@ Design decisions
 
 Feature flag
 ------------
-Gated by env SMARTBI_AGENT_LAYER_ENABLED. When False (default), the
-FastAPI route does not register the /insights/custom endpoint, so
-this module is never imported in the hot path.
+The production /insights/custom routes check SMARTBI_AGENT_LAYER_ENABLED
+(default off) before calling the orchestrator.
 """
 from __future__ import annotations
 

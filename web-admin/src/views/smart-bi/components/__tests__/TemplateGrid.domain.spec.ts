@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { i18n } from '@/i18n';
 import { getVisiblePageCodes } from '../../composables/useTemplateMap';
 
 const getAnalysisResults = vi.fn();
@@ -15,6 +16,12 @@ vi.mock('@/store/modules/auth', () => ({
 }));
 
 import TemplateGrid from '../TemplateGrid.vue';
+import TemplateCard from '../TemplateCard.vue';
+
+vi.mock('echarts', () => ({
+  init: () => ({ setOption: vi.fn(), dispose: vi.fn() }),
+}));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true }) }));
 
 const RESTAURANT_ONLY = [
   'revenue_management_report',
@@ -57,6 +64,7 @@ describe('getVisiblePageCodes', () => {
 
 describe('TemplateGrid 真实组件按业务域过滤', () => {
   beforeEach(() => {
+    i18n.global.locale.value = 'zh-CN';
     getAnalysisResults.mockReset();
     getAnalysisResults.mockResolvedValue({ items: [], missingCodes: [], neverMaterializedCodes: [] });
   });
@@ -73,4 +81,35 @@ describe('TemplateGrid 真实组件按业务域过滤', () => {
     const w = await mountGrid('finance');
     expect(renderedCodes(w)).toEqual(['profit_loss_statement', ...RESTAURANT_ONLY]);
   });
+
+  it('dashboard requests full-upload proportions and renders facts from old cached cards', async () => {
+    domain = 'FACTORY';
+    const base = { uploadId: 1, domain, analysisType: 'materialized', createdAt: null, uploadLabel: null, uploadCreatedAt: null };
+    getAnalysisResults.mockResolvedValueOnce({ items: [
+      { ...base, templateCode: 'top_n_by_dim', analysisResult: { data: { measure: '用量(卷)', fullTotal: 133 } }, chartConfigs: [],
+        kpiValues: { topLabel: 'FIL20-C', topValue: 52, topSharePct: 39.1 }, insights: ['占总量 42.28%，可能断供'] },
+      { ...base, templateCode: 'monthly_trend', analysisResult: {}, chartConfigs: [{ yAxis: { name: '和面趟次' } }],
+        kpiValues: { peakValue: 90, peakPeriod: '2026-10-28', troughValue: 8, troughPeriod: '2026-10-10', unit: '元' },
+        insights: ['没接到单、设备检修或原料没到'] },
+    ] });
+    const w = mount(TemplateGrid, { props: { pageKey: 'dashboard', factoryId: 'FACTORY-FIXTURE' } });
+    await flushPromises();
+    expect(getAnalysisResults).toHaveBeenCalledWith('FACTORY-FIXTURE', expect.arrayContaining(['top_n_by_dim']), { dashboardFacts: true });
+    expect(w.text()).toContain('FIL20-C排名第一（52 卷），占该表合计 133 卷的 39.10%。');
+    expect(w.text()).toContain('峰值 2026-10-28（90 次），谷值 2026-10-10（8 次）。');
+    expect(w.text()).not.toMatch(/¥|42\.28%|断供|没接到单|设备检修|原料没到/);
+    w.unmount();
+  });
+
+  it.each([['销售金额', '¥52'], ['用量（KG）', '52 kg'], ['箱数(箱)', '52 箱'], ['未标单位', '52']])(
+    'formats a generic ranking value by the column %s', (measure, formatted) => {
+      const item = { uploadId: 1, templateCode: 'top_n_by_dim', domain: 'FACTORY', analysisType: 'materialized',
+        analysisResult: { data: { measure } }, chartConfigs: [], kpiValues: { topLabel: 'A', topValue: 52, topSharePct: 42.28 },
+        insights: [], createdAt: null, uploadLabel: null, uploadCreatedAt: null };
+      const w = mount(TemplateCard, { props: { item, code: 'top_n_by_dim', status: 'loaded', factsOnly: true } });
+      expect(w.get('.tpl-insight').text()).toBe(`A排名第一（${formatted}）。`);
+      expect(w.text()).not.toContain('42.28');
+      w.unmount();
+    },
+  );
 });

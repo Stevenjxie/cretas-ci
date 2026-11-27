@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watchEffect } from 'vue';
 import echarts from '@/utils/echarts';
+import { localeNumber } from '@/i18n/format';
 import { blacklakeInsightChart } from './blacklakeChartData';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
 
@@ -49,20 +50,32 @@ watchEffect(() => {
   }
   const points = sorted.value;
   const showSlider = points.length > 10;
+  const right = axisGutter + (showSlider ? sliderWidth + sliderRight : 0);
   const axisLabels = new Map(points.map(point => [point.label, point.axisLabel ?? point.label]));
   chart.setOption({
     tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
     grid: {
-      top: 10, right: axisGutter + (showSlider ? sliderWidth + sliderRight : 0), bottom: 28, left: 12,
+      top: 10, right, bottom: 28, left: 12,
       outerBoundsMode: 'same', outerBoundsContain: 'axisLabel',
     },
     yAxis: { type: 'category', inverse: true, data: points.map(point => point.label),
       axisLabel: { width: 180, overflow: 'truncate', formatter: (label: string) => axisLabels.get(label) ?? label } },
-    xAxis: { type: 'value' },
+    xAxis: { type: 'value', axisLabel: { show: true } },
     dataZoom: showSlider
       ? [{ type: 'slider', yAxisIndex: 0, startValue: 0, endValue: 9, width: sliderWidth, right: sliderRight }]
       : [],
     series: [{ type: 'bar', name: props.title, data: points.map(point => point.value), barMaxWidth: 26 }],
+    ...(props.unitCostUnit && { media: [
+      { query: { maxWidth: 720 }, option: {
+        grid: { right: right + 68, bottom: 10 },
+        yAxis: { axisLabel: { width: 88 } },
+        xAxis: { axisLabel: { show: false }, axisTick: { show: false } },
+        series: [{ label: { show: true, position: 'right', width: 64, overflow: 'truncate',
+          formatter: ({ value }: { value: number }) => localeNumber(value, { maximumFractionDigits: 4 }) } }],
+      } },
+      { option: { grid: { right, bottom: 28 }, yAxis: { axisLabel: { width: 180 } },
+        xAxis: { axisLabel: { show: true }, axisTick: { show: true } }, series: [{ label: { show: false } }] } },
+    ] }),
   }, true);
 }, { flush: 'post' });
 

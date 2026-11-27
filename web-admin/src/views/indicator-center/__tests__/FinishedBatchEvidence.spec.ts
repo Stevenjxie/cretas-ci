@@ -67,6 +67,7 @@ describe('finished batch facts through the real mounted table', () => {
     boundary.setDate(boundary.getDate() - 1);
     await wrapper.setProps({ period: [format(boundary), '2026-10-16'] }); await flushPromises();
     expect(get).toHaveBeenCalledTimes(1); expect(wrapper.text()).toContain('不能据此判断没有业务');
+    expect(wrapper.text()).toContain('最近 90 个自然日内的起止日期（含今天）');
   });
   it.each([{ success: false, message: '资料读取失败' }, { success: true, data: { unexpected: true } }])('keeps API failures visible instead of claiming no batches', async response => {
     vi.mocked(get).mockResolvedValueOnce(response);

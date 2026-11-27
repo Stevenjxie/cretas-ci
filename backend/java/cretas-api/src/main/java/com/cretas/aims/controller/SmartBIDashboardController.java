@@ -225,7 +225,7 @@ public class SmartBIDashboardController {
     @RequirePermission({"analytics:read"})
     @GetMapping("/dashboard/executive/insights/custom")
     @Operation(summary = "Agent layer LLM insights (custom range)",
-               description = "Week 5: AgentOrchestrator returns Gold-backed insights for an arbitrary date range. Falls back to empty list if Python Agent layer is disabled or unreachable.")
+               description = "Returns Gold-backed insights for an arbitrary date range. Returns 503 when insights are unavailable.")
     public ResponseEntity<ApiResponse<java.util.List<AIInsight>>> getDashboardLLMInsightsCustomRange(
             @Parameter(description = "Factory ID") @PathVariable String factoryId,
             @Parameter(description = "Start date (yyyy-MM-dd)")
@@ -236,17 +236,33 @@ public class SmartBIDashboardController {
         log.info("Get agent insights custom: factoryId={}, startDate={}, endDate={}",
                 factoryId, startDate, endDate);
 
-        try {
-            if (smartBIService != null) {
-                java.util.List<AIInsight> insights =
-                        smartBIService.getDashboardLLMInsightsCustomRange(factoryId, startDate, endDate);
-                return ResponseEntity.ok(ApiResponse.success(insights));
-            }
-            return ResponseEntity.ok(ApiResponse.success(java.util.Collections.emptyList()));
-        } catch (Exception e) {
-            log.error("Agent insights custom failed: {}", e.getMessage(), e);
-            return ResponseEntity.ok(ApiResponse.success(java.util.Collections.emptyList()));
+        if (startDate.isAfter(endDate)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, switch (RequestLocaleContext.currentLanguage()) {
+                case "en-US" -> "Choose an end date on or after the start date.";
+                case "it-IT" -> "Scegli una data di fine uguale o successiva alla data di inizio.";
+                default -> "请选择不早于开始日期的结束日期。";
+            }));
         }
+        if (smartBIService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error(503, insightsUnavailableMessage()));
+        }
+        try {
+            return ResponseEntity.ok(ApiResponse.success(
+                    smartBIService.getDashboardLLMInsightsCustomRange(factoryId, startDate, endDate)));
+        } catch (RuntimeException e) {
+            log.warn("Agent insights custom failed for factory={}: {}", factoryId, e.getMessage());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error(503, insightsUnavailableMessage()));
+        }
+    }
+
+    private String insightsUnavailableMessage() {
+        return switch (RequestLocaleContext.currentLanguage()) {
+            case "en-US" -> "Dashboard insights are unavailable. Please try again later.";
+            case "it-IT" -> "Le analisi del cruscotto non sono disponibili. Riprova più tardi.";
+            default -> "驾驶舱洞察暂不可用，请稍后重试。";
+        };
     }
 
     /**
@@ -321,11 +337,7 @@ public class SmartBIDashboardController {
                 emitter.complete();
             } catch (Exception e) {
                 log.warn("SSE relay failed for factory={}: {}", factoryId, e.getClass().getSimpleName());
-                String message = switch (RequestLocaleContext.currentLanguage()) {
-                    case "en-US" -> "Analysis is unavailable. Please try again.";
-                    case "it-IT" -> "Analisi non disponibile. Riprova.";
-                    default -> "经营洞察生成失败，请重试。";
-                };
+                String message = insightsUnavailableMessage();
                 try {
                     emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
                             .data(java.util.Map.of("type", "error", "message", message),

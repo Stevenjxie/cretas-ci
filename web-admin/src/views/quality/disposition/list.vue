@@ -566,7 +566,7 @@ onMounted(() => {
             border
             style="width: 100%"
           >
-            <template #empty><ListEmptyExplain empty-title="没有待处置的质检记录" empty-hint="质检不合格的批次会出现在这里等待处置；没有则说明暂无不合格批次。" /></template>
+            <template #empty><ListEmptyExplain illustration="quality" empty-title="没有待处置的质检记录" empty-hint="质检不合格的批次会出现在这里等待处置；没有则说明暂无不合格批次。" /></template>
             <el-table-column label="生产批次" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">{{ batchLabel(row.productionBatchId) }}</template>
             </el-table-column>
@@ -646,7 +646,7 @@ onMounted(() => {
             border
             style="width: 100%"
           >
-            <template #empty><ListEmptyExplain empty-title="没有待审批的处置申请" empty-hint="提交处置申请后会出现在这里等待审批。" /></template>
+            <template #empty><ListEmptyExplain illustration="quality" empty-title="没有待审批的处置申请" empty-hint="提交处置申请后会出现在这里等待审批。" /></template>
             <el-table-column label="生产批次" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.batchNumber || batchLabel(row.productionBatchId) }}

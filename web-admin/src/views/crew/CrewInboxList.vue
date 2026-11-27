@@ -8,7 +8,8 @@
 import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { computed, reactive, ref, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { crewApi, CREW_AVATARS, MODULE_CN, STATUS_TONE, type CrewConfirmableAction, type CrewInbox, type CrewItem, type CrewPreviewResponse } from '@/api/digitalCrew';
+import { crewApi, MODULE_CN, STATUS_TONE, type CrewConfirmableAction, type CrewInbox, type CrewItem, type CrewPreviewResponse } from '@/api/digitalCrew';
+import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import { previewRows } from '@/views/smart-bi/components/chat/aiWriteConfirmRows';
 
 const emit = defineEmits<{ changed: [] }>();
@@ -85,7 +86,7 @@ defineExpose({ load });
       </p>
       <article v-for="item in inbox.mine" :key="item.id" class="item" :data-testid="`crew-item-${item.id}`">
         <header>
-          <img :src="CREW_AVATARS[item.memberKey]" alt="" width="32" height="32">
+          <ClayIllustration :name="`crew-${item.memberKey}`" :width="32" :height="32" />
           <div class="who">
             <h4>{{ item.title }}</h4>
             <small>{{ item.memberName }} · {{ item.createdByName }} 交办 · {{ item.createdAt?.replace('T', ' ').slice(0, 16) }} · 需要 {{ MODULE_CN[item.module] || item.module }} 办理权限</small>
