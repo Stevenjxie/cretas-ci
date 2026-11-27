@@ -113,18 +113,33 @@ def test_no_probs_fallback_to_legacy_llm_counts_once_and_keeps_result():
     assert _v("intent_legacy_exit_site_requests_total", site="py_decision") == site_before + 1
 
 
-def test_decision_exception_fallback_to_vector_counts_with_reason_and_write_flag():
-    """决策层抛错 + 旧 Stage 5 向量 0.95 直出一个写意图: 出口=向量, 原因=异常类型, rw=write。"""
-    before = _exit("py_semantic_vector", "write", "decision_exception_RuntimeError")
+def test_decision_exception_fallback_uses_model_despite_high_catalog_similarity():
+    before = _exit("py_legacy_llm", "read", "decision_exception_RuntimeError")
     orch = _orch(FakeDecision(None, None, raise_on_choose=RuntimeError("boom")),
                  legacy_sem=FakeSemantic([("RETURN_ORDER_CREATE", 0.95)]))
     # 粗选给了候选才会走到 choose
     orch.decision_matcher.short = ["CLOCK_OUT"]
     res = _run(orch)
-    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"
-    assert res.matchMethod == MatchMethod.SEMANTIC
-    assert orch.llm_matcher.calls == 0
-    assert _exit("py_semantic_vector", "write", "decision_exception_RuntimeError") == before + 1
+    assert res.bestMatch.intentCode == "MATERIAL_BATCH_QUERY"
+    assert res.matchMethod == MatchMethod.LLM
+    assert orch.llm_matcher.calls == 1
+    assert _exit("py_legacy_llm", "read", "decision_exception_RuntimeError") == before + 1
+
+
+def test_catalog_vector_alone_is_a_choice_when_the_model_is_unavailable():
+    class NoResult:
+        async def match(self, *args, **kwargs):
+            return []
+
+    orch = _orch(FakeDecision(["CLOCK_OUT"], None),
+                 legacy_sem=FakeSemantic([("RETURN_ORDER_CREATE", 0.95)]),
+                 llm=NoResult())
+    res = _run(orch)
+    assert res.bestMatch is None
+    assert res.matchMethod == MatchMethod.NONE
+    assert res.requiresConfirmation is True
+    assert [candidate.intentCode for candidate in res.topCandidates] == ["RETURN_ORDER_CREATE"]
+    assert res.timingMs["catalogHintsOnly"] == 1
 
 
 def test_no_candidates_reason_is_recorded():

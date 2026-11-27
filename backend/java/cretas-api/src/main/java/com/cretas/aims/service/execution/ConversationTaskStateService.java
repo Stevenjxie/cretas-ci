@@ -150,19 +150,11 @@ public class ConversationTaskStateService {
         return resumeMessage(active, intentNames, paramLabels);
     }
 
-    /** 意图配置 → 名称在前、配置的关键词在后 (恢复说法按这些整句比对)。 */
+    /** 恢复任务时使用配置的意图名称。 */
     public static List<String> namesOf(com.cretas.aims.entity.config.AIIntentConfig config) {
         if (config == null) return List.of();
-        List<String> names = new ArrayList<>();
-        if (config.getIntentName() != null && !config.getIntentName().isBlank()) names.add(config.getIntentName());
-        try {
-            for (String keyword : config.getKeywordsList()) {
-                if (keyword != null && !keyword.isBlank()) names.add(keyword.strip());
-            }
-        } catch (RuntimeException ignored) {
-            // 关键词解析不了就只用名称
-        }
-        return names;
+        String name = config.getIntentName();
+        return name == null || name.isBlank() ? List.of() : List.of(name);
     }
 
     /**

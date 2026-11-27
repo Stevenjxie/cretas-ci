@@ -168,7 +168,7 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
     }
 
     @Test
-    @DisplayName("三轮同一个 sessionId: 「先看下库存」挂起报工 → 「继续报工」恢复, 不被短语表执行掉")
+    @DisplayName("同一 sessionId: 库存查询挂起任务，配置关键词不能恢复，精确任务名可以恢复")
     void phraseShortcutYieldsToTaskStateWhenTheSwitchIsOn() {
         // 第 2 轮: 正在问任务号, 插一句查询 → 报工挂起 (改动前: 短语表直接执行 REPORT_INVENTORY, 会话一直 ACTIVE)
         IntentExecuteResponse inventory = execute("先看下库存");
@@ -176,8 +176,11 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
         assertThat(inventory.getMetadata() == null || !Boolean.TRUE.equals(inventory.getMetadata().get("taskResumed"))).as("没有恢复任务").isTrue();
         assertThat(inventory.getStatus()).isEqualTo("NEED_CLARIFICATION");
 
-        // 第 3 轮: 「继续报工」→ 回到报工 (改动前: 短语表执行成 CONTEXT_CONTINUE「正在为您恢复上次操作」)
-        IntentExecuteResponse resumed = execute("继续报工");
+        IntentExecuteResponse keywordOnly = execute("继续报工");
+        assertThat(keywordOnly.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(sessions.get(sessionId).getStatus()).isEqualTo(SessionStatus.SUSPENDED);
+
+        IntentExecuteResponse resumed = execute("继续完成工序");
         assertThat(resumed.getStatus()).isEqualTo("NEED_MORE_INFO");
         assertThat(resumed.getIntentCode()).isEqualTo(INTENT);
         assertThat(resumed.getSessionId()).isEqualTo(sessionId);
@@ -194,7 +197,7 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
         // 恢复只找回参数, 不执行任何东西 (短语表没有把「继续报工」执行成 CONTEXT_CONTINUE)
         verify(toolDispatchService, never()).buildNoToolResponse(
                 org.mockito.ArgumentMatchers.argThat(i -> i != null && phraseCode("继续报工").equals(i.getIntentCode())));
-        verify(aiIntentService, never()).recognizeIntentWithConfidence(eq("继续报工"), anyString(), anyInt(), any(),
+        verify(aiIntentService, never()).recognizeIntentWithConfidence(eq("继续完成工序"), anyString(), anyInt(), any(),
                 any(), any(), any(), any(), anyList(), anyMap());
     }
 

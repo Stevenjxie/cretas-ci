@@ -88,7 +88,7 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
         List<AIIntentConfig> candidates = new ArrayList<>();
         List<String> texts = new ArrayList<>();
         for (AIIntentConfig intent : allIntents) {
-            String keywordText = buildKeywordText(intent);
+            String keywordText = routingDescription(intent);
             if (!keywordText.isEmpty()) {
                 candidates.add(intent);
                 texts.add(keywordText);
@@ -434,8 +434,7 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
             factoryId = "*"; // 全局意图 (空 / 空白 / "*")
         }
 
-        // 构建关键词文本
-        String keywordText = buildKeywordText(intent);
+        String keywordText = routingDescription(intent);
         if (keywordText.isEmpty()) {
             return;
         }
@@ -537,21 +536,8 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
         return combined;
     }
 
-    private String buildKeywordText(AIIntentConfig intent) {
-        StringBuilder sb = new StringBuilder();
-
-        // 添加意图描述
-        if (intent.getDescription() != null && !intent.getDescription().isEmpty()) {
-            sb.append(intent.getDescription()).append(" ");
-        }
-
-        // 添加关键词
-        List<String> keywords = intent.getKeywordsList();
-        if (keywords != null && !keywords.isEmpty()) {
-            sb.append(String.join(" ", keywords));
-        }
-
-        return sb.toString().trim();
+    static String routingDescription(AIIntentConfig intent) {
+        return intent.getDescription() == null ? "" : intent.getDescription().trim();
     }
 
     private SemanticCacheConfig getEffectiveConfig(String factoryId) {

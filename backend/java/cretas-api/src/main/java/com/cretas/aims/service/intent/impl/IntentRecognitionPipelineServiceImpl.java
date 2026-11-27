@@ -54,7 +54,6 @@ import com.cretas.aims.dto.clarification.ClarificationDecision;
 import com.cretas.aims.dto.clarification.ReferenceResult;
 import com.cretas.aims.dto.conversation.ConversationContext;
 import com.cretas.aims.dto.conversation.EntitySlot;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -4338,19 +4337,8 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         Set<String> allKeywords = new HashSet<>();
         String intentCode = intent.getIntentCode();
 
-        // 1. 基础关键词 (from JSON field)
-        String keywordsJson = intent.getKeywords();
-        if (keywordsJson != null && !keywordsJson.isEmpty()) {
-            try {
-                List<String> baseKeywords = objectMapper.readValue(keywordsJson,
-                        new TypeReference<List<String>>() {});
-                allKeywords.addAll(baseKeywords);
-            } catch (Exception e) {
-                log.warn("Failed to parse base keywords for intent {}: {}", intentCode, e.getMessage());
-            }
-        }
-
-        // 2. 工厂级关键词 (from keyword_effectiveness table, effectiveness >= 0.3)
+        // 配置里的 keywords 来源混合，只供模型资料使用，不参与旧管线直判。
+        // 工厂级人工关键词 (from keyword_effectiveness table, effectiveness >= 0.3)
         // v4.1优化: 降低阈值0.5→0.3，让更多学习到的关键词参与匹配
         if (factoryId != null && !factoryId.isEmpty()) {
             try {

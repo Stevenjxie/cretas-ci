@@ -282,14 +282,14 @@ class IntentRecognitionRoleRepickPermissionTest {
     }
 
     @Test
-    @DisplayName("仓库员「查库存」: embedding 不可用时靠意图配置里登记的说法改选原料批次查询")
-    void warehouseWorkerCheckStockLandsOnMaterialBatchQueryViaConfiguredKeyword() {
+    @DisplayName("仓库员「查库存」: 配置关键词不能独立替换决策结果")
+    void configuredKeywordAloneDoesNotRepickTheDecision() {
         IntentMatchResult r = recognize("查库存", WAREHOUSE_USER, "warehouse_worker");
         System.out.println("[observable] 查库存 warehouse_worker -> " + code(r) + " repicked=" + repicked(r));
-        assertThat(code(r)).isEqualTo("MATERIAL_BATCH_QUERY");
-        assertThat(repicked(r)).isTrue();
-        assertThat(configService.hasPermission(code(r), "warehouse_worker"))
-                .as("换上来的意图执行门必须放行").isTrue();
+        assertThat(code(r)).isEqualTo("REPORT_INVENTORY");
+        assertThat(repicked(r)).isFalse();
+        assertThat(configService.hasPermission(code(r), "warehouse_worker")).isFalse();
+        assertThat(configService.hasPermission("MATERIAL_BATCH_QUERY", "warehouse_worker")).isTrue();
     }
 
     @Test
@@ -309,6 +309,12 @@ class IntentRecognitionRoleRepickPermissionTest {
     @DisplayName("仓库员 4 句短语表命中: 照本机近邻都改选原料批次查询, 跳过餐饮意图与只像句式的「查一下出货」")
     void warehouseWorkerAllPhraseHitsLandOnReadHeCanUse() {
         semanticNeighboursAvailable();
+        // Supply a permitted semantic neighbour explicitly. Live neighbours for this
+        // utterance contain only denied or write tools; the catalog keyword cannot
+        // supply the missing read candidate anymore.
+        var stockNeighbours = new ArrayList<>(LIVE_NEIGHBOURS.get("查库存"));
+        stockNeighbours.add(near("MATERIAL_BATCH_QUERY", "原料批次库存", 0.86));
+        when(semantic.findTopKMatches(eq("查库存"), anyInt(), anyDouble())).thenReturn(stockNeighbours);
         List<String> got = new ArrayList<>();
         for (String q : PHRASE_HITS) {
             got.add(q + "=" + code(recognize(q, WAREHOUSE_USER, "warehouse_worker")));

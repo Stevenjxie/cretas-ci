@@ -121,7 +121,8 @@ class TaskResumeRealIntentDataPostgresContractTest {
             List<String> reportNames = ConversationTaskStateService.namesOf(report);
             System.out.println("[TaskResumeRealIntentData] " + REPORT + " namesOf=" + reportNames);
             assertThat(reportNames).as("名称在前").first().isEqualTo("完成工序");
-            assertThat(reportNames).as("V20261101_48 加的关键词").contains("报工");
+            assertThat(report.getKeywordsList()).as("V20261101_48 加的关键词").contains("报工");
+            assertThat(reportNames).doesNotContain("报工");
 
             Function<String, List<String>> intentNames = code -> switch (code) {
                 case REPORT -> reportNames;
@@ -135,20 +136,22 @@ class TaskResumeRealIntentDataPostgresContractTest {
             List<ConversationSession> stack = List.of(spawnTask, reportTask); // 栈顶在前: 报工不在栈顶
 
             assertThat(TaskContinuationRule.resumeTarget("继续报工", stack, noPhraseTable, intentNames))
-                    .as("「继续报工」→ 挂着的报工任务 (不是栈顶)").contains(reportTask);
+                    .as("配置关键词不单独恢复任务").isEmpty();
             assertThat(TaskContinuationRule.resumeTarget("回到刚才的报工", stack, noPhraseTable, intentNames))
-                    .contains(reportTask);
+                    .isEmpty();
             assertThat(TaskContinuationRule.resumeTarget("继续完成工序", stack, noPhraseTable, intentNames))
-                    .contains(reportTask);
+                    .as("命中明确意图名称，恢复非栈顶任务").contains(reportTask);
             // 阴性对照: 名称/关键词都对不上的不恢复; 带数字的顺带值不恢复
             assertThat(TaskContinuationRule.resumeTarget("继续盘点", stack, noPhraseTable, intentNames)).isEmpty();
             assertThat(TaskContinuationRule.resumeTarget("继续报工1830", stack, noPhraseTable, intentNames)).isEmpty();
 
-            // 报工正问着时说「继续报工」: 只重问, 不挂起、不另起 (REPEAT 分支)
+            // 命中明确意图名称时只重问 (REPEAT 分支)。
             ConversationTaskStateService service = new ConversationTaskStateService(null); // classify 不碰仓库
             org.springframework.test.util.ReflectionTestUtils.setField(service, "enabled", true);
-            assertThat(service.classify(reportTask, "继续报工", s -> true, noPhraseTable, intentNames))
+            assertThat(service.classify(reportTask, "继续完成工序", s -> true, noPhraseTable, intentNames))
                     .isEqualTo(TaskContinuationRule.Action.REPEAT);
+            assertThat(service.classify(reportTask, "继续报工", s -> true, noPhraseTable, intentNames))
+                    .isEqualTo(TaskContinuationRule.Action.INTERRUPT);
             assertThat(service.classify(reportTask, "先看下库存", s -> true, noPhraseTable, intentNames))
                     .isEqualTo(TaskContinuationRule.Action.INTERRUPT);
         } finally {

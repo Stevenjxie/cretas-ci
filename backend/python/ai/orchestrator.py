@@ -1,15 +1,7 @@
-"""Stage 5-8 short-circuit orchestration.
+"""Intent orchestration, including the legacy classifier/model fallback.
 
-Runs stages in order: SEMANTIC → CLASSIFIER → FUSION → LLM. Short-circuits
-on strong signal at each stage per Java pipeline behavior:
-
-- Stage 5 SEMANTIC: if confidence >= AI_SEMANTIC_THRESHOLD (default 0.85),
-  skip 6/7/8.
-- Stage 6 CLASSIFIER: always runs if stage 5 didn't short-circuit.
-- Stage 7 FUSION: combines stage 5 + 6, if confidence >= AI_FUSION_THRESHOLD
-  (default 0.70), skip stage 8.
-- Stage 8 LLM: only runs if FUSION didn't short-circuit AND `enable_llm=True`.
-- All stages empty: return IntentMatchResultDto.empty(userInput=query).
+Legacy catalog vectors may contain unreviewed keywords. Their scores can
+suggest choices if the model produces no result.
 
 Failure tolerance: each matcher exception is logged and treated as []. One
 matcher's failure does not abort the pipeline; orchestration continues to
@@ -39,7 +31,6 @@ from ai.dto import (
     QuestionType,
 )
 from ai.matcher import fusion as fusion_module
-from ai.matcher import semantic as semantic_module
 from ai.matcher.candidates import BlendRetriever
 from ai.upload_candidate import UPLOAD_ANALYSIS_CODE, has_upload_candidate, upload_first, without_upload_candidate
 from ai.matcher.decision import domain_scope, intent_domain_of, with_task_state
@@ -805,7 +796,7 @@ class Orchestrator:
         timing: Dict[str, int] = {}
 
         # ===== β Stage 0: SemanticRouter (optional) =====
-        skip_stage_8_due_to_reranking = False
+        router_candidates = []
         if self.semantic_router is not None:
             t_router = time.time()
             try:
@@ -827,25 +818,8 @@ class Orchestrator:
             if decision is not None and decision.ood_detected:
                 timing["oodDetected"] = 1
 
-            if decision is not None:
-                if decision.method == "DIRECT_EXECUTE":
-                    logger.info(
-                        "SemanticRouter DIRECT_EXECUTE (top conf=%.3f)",
-                        decision.candidates[0].confidence if decision.candidates else 0.0,
-                    )
-                    timing["totalMs"] = int((time.time() - t0) * 1000)
-                    candidates = self._apply_calibration(decision.candidates, factoryId)
-                    return self._build_result(
-                        query=query,
-                        top_candidates=candidates,
-                        method=MatchMethod.SEMANTIC,
-                        visible_intents=visible_intents,
-                        min_confidence=min_confidence,
-                        timing=timing,
-                    )
-                elif decision.method == "NEED_RERANKING":
-                    skip_stage_8_due_to_reranking = True
-                # NEED_FULL_LLM falls through, all stages run
+            if decision is not None and decision.method != "NEED_FULL_LLM":
+                router_candidates = decision.candidates
 
         # ===== Stage 5 SEMANTIC =====
         t_stage_start = time.time()
@@ -857,22 +831,6 @@ class Orchestrator:
             logger.exception("Stage 5 SEMANTIC failed, treating as empty")
             sem_candidates = []
         timing["semanticMs"] = int((time.time() - t_stage_start) * 1000)
-
-        if semantic_module.is_strong_signal(sem_candidates):
-            logger.info(
-                "Stage 5 SEMANTIC short-circuit (confidence=%.3f)",
-                sem_candidates[0].confidence,
-            )
-            timing["totalMs"] = int((time.time() - t0) * 1000)
-            sem_candidates = self._apply_calibration(sem_candidates, factoryId)
-            return self._build_result(
-                query=query,
-                top_candidates=sem_candidates,
-                method=MatchMethod.SEMANTIC,
-                visible_intents=visible_intents,
-                min_confidence=min_confidence,
-                timing=timing,
-            )
 
         # ===== Stage 6 CLASSIFIER =====
         t_stage_start = time.time()
@@ -886,8 +844,8 @@ class Orchestrator:
         timing["classifierMs"] = int((time.time() - t_stage_start) * 1000)
 
         # ===== Stage 7 FUSION =====
-        if sem_candidates or cls_candidates:
-            fused = fusion_module.fuse(sem_candidates, cls_candidates)
+        if cls_candidates and not sem_candidates and not router_candidates:
+            fused = fusion_module.fuse([], cls_candidates)
             if fusion_module.is_strong_signal(fused):
                 logger.info(
                     "Stage 7 FUSION short-circuit (confidence=%.3f)",
@@ -905,8 +863,7 @@ class Orchestrator:
                 )
 
         # ===== Stage 8 LLM =====
-        # β: also skip if NEED_RERANKING decided
-        if enable_llm and not skip_stage_8_due_to_reranking:
+        if enable_llm:
             # β C2: pick LLM tier (cheap/expensive) before stage 8
             tier = None
             if self.llm_tier_selector is not None:
@@ -961,9 +918,16 @@ class Orchestrator:
                     timing=timing,
                 )
 
-        # ===== No match =====
-        logger.info("All stages 5-8 returned empty for query=%r", query[:80])
         timing["totalMs"] = int((time.time() - t0) * 1000)
+        visible_codes = {row["intent_code"] for row in visible_intents}
+        hints = [candidate for candidate in (sem_candidates or router_candidates)
+                 if not is_retired(candidate.intentCode) and canonical_code(candidate.intentCode) in visible_codes]
+        if hints:
+            return IntentMatchResultDto(
+                userInput=query, confidence=0.0, matchMethod=MatchMethod.NONE, requiresConfirmation=True,
+                topCandidates=hints[:3], timingMs={**timing, "catalogHintsOnly": 1},
+            )
+        logger.info("All stages 5-8 returned empty for query=%r", query[:80])
         result = IntentMatchResultDto.empty(userInput=query)
         result.timingMs = timing
         return result

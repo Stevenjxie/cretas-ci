@@ -296,7 +296,7 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
     /**
      * 构建意图描述文本（用于向量化）
      *
-     * 组合：意图名称 + 描述 + 关键词 + 示例查询
+     * 组合：意图名称 + 描述 + 示例查询
      */
     private String buildIntentText(AIIntentConfig intent) {
         StringBuilder sb = new StringBuilder();
@@ -307,12 +307,6 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
         // 描述
         if (intent.getDescription() != null && !intent.getDescription().isEmpty()) {
             sb.append(" ").append(intent.getDescription());
-        }
-
-        // 关键词
-        List<String> keywords = intent.getKeywordsList();
-        if (!keywords.isEmpty()) {
-            sb.append(" ").append(String.join(" ", keywords));
         }
 
         // 示例查询（最多取3个）

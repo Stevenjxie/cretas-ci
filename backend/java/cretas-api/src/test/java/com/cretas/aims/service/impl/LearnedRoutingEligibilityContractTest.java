@@ -81,7 +81,7 @@ class LearnedRoutingEligibilityContractTest {
     }
 
     @Test
-    void keywordMatchingAllowsConfiguredAndManualTermsButRejectsAutomaticAndOtherFactoryTerms() {
+    void keywordMatchingAllowsManualTermsButRejectsConfiguredAutomaticAndOtherFactoryTerms() {
         var pipeline = mock(IntentRecognitionPipelineServiceImpl.class, CALLS_REAL_METHODS);
         var effectiveness = mock(KeywordEffectivenessService.class);
         ReflectionTestUtils.setField(pipeline, "objectMapper", new ObjectMapper());
@@ -101,7 +101,7 @@ class LearnedRoutingEligibilityContractTest {
                 keyword("GLOBAL", "全局人工词", KeywordEffectiveness.Source.MANUAL, false)));
         List<String> matched = ReflectionTestUtils.invokeMethod(pipeline, "getMatchedKeywords", intent,
                 "预置词 本厂自动词 历史自动词 人工标记冲突词 他厂人工词 本厂人工词 全局自动词 跨厂晋升词 全局人工词", FA);
-        assertThat(matched).containsExactlyInAnyOrder("预置词", "本厂人工词", "全局人工词");
+        assertThat(matched).containsExactlyInAnyOrder("本厂人工词", "全局人工词");
     }
 
     @Test
@@ -113,14 +113,20 @@ class LearnedRoutingEligibilityContractTest {
         ReflectionTestUtils.setField(pipeline, "keywordEffectivenessService", mock(KeywordEffectivenessService.class));
         var platform = config(null, INTENT, "平台蓝页对照词");
         var tenant = config(FA, INTENT, "甲厂红页对照词");
+        platform.setRegexPattern("^平台正则对照$");
+        tenant.setRegexPattern("^甲厂正则对照$");
         when(configService.getAllIntents()).thenReturn(List.of(tenant, platform));
         when(configService.getAllIntents(FA)).thenReturn(List.of(tenant, platform));
 
         assertThat(pipeline.recognizeIntent("甲厂红页对照词")).isEmpty();
         assertThat(pipeline.recognizeAllIntents("甲厂红页对照词")).isEmpty();
-        assertThat(pipeline.recognizeIntent("平台蓝页对照词")).contains(platform);
-        assertThat(pipeline.recognizeAllIntents("平台蓝页对照词")).containsExactly(platform);
-        assertThat(pipeline.recognizeIntent(FA, "甲厂红页对照词")).contains(tenant);
+        assertThat(pipeline.recognizeIntent("平台蓝页对照词")).isEmpty();
+        assertThat(pipeline.recognizeAllIntents("平台蓝页对照词")).isEmpty();
+        assertThat(pipeline.recognizeIntent(FA, "甲厂红页对照词")).isEmpty();
+        assertThat(pipeline.recognizeIntent("甲厂正则对照")).isEmpty();
+        assertThat(pipeline.recognizeIntent("平台正则对照")).contains(platform);
+        assertThat(pipeline.recognizeAllIntents("平台正则对照")).containsExactly(platform);
+        assertThat(pipeline.recognizeIntent(FA, "甲厂正则对照")).contains(tenant);
     }
 
     @Test
@@ -130,9 +136,13 @@ class LearnedRoutingEligibilityContractTest {
         var own = config(FA, INTENT, "甲厂红页对照词");
         var other = config(FB, INTENT, "乙厂绿页对照词");
         var platform = config(null, INTENT, "平台蓝页对照词");
+        own.setDescription("甲厂现有库存");
+        other.setDescription("乙厂现有库存");
+        platform.setDescription("平台现有库存");
         when(embedding.encode(anyString())).thenAnswer(invocation -> {
             String text = invocation.getArgument(0);
-            return text.contains("乙厂绿页对照词") || text.contains("平台蓝页对照词")
+            assertThat(text).doesNotContain("对照词");
+            return text.contains("乙厂现有库存") || text.contains("平台现有库存")
                     ? new float[]{0, 1} : vector;
         });
         when(intents.findByIsActiveTrueAndDeletedAtIsNullOrderByPriorityDesc()).thenReturn(List.of(own, other, platform));
@@ -145,7 +155,22 @@ class LearnedRoutingEligibilityContractTest {
     }
 
     @Test
-    void smartBiGlobalKeywordReloadDoesNotUseTenantConfiguration() {
+    void cachedDescriptionVectorDoesNotEncodeCatalogKeywords() {
+        var intent = config(FA, INTENT, "独有的配置词");
+        intent.setDescription("公开意图描述");
+        when(intents.findAllEnabled()).thenReturn(List.of(intent));
+        when(expressions.findByIsActiveTrue()).thenReturn(List.of());
+        when(embedding.isAvailable()).thenReturn(true);
+        when(embedding.encodeBatch(List.of("公开意图描述"))).thenReturn(List.of(vector));
+        var cache = new IntentEmbeddingCacheServiceImpl(intents, mock(SemanticCacheConfigRepository.class),
+                embedding, expressions, requestCache);
+        cache.initializeCache();
+        verify(embedding).encodeBatch(List.of("公开意图描述"));
+        assertThat(cache.getIntentEmbedding(FA, INTENT)).isPresent();
+    }
+
+    @Test
+    void smartBiLegacyRecognitionDoesNotUseCatalogKeywords() {
         var platform = config(null, "sales_overview", "数字台账蓝页");
         var tenant = config(FA, "sales_overview", "数字台账红页");
         when(intents.findSmartBIIntents()).thenReturn(List.of(platform, tenant));
@@ -155,7 +180,7 @@ class LearnedRoutingEligibilityContractTest {
         ReflectionTestUtils.setField(smartBi, "patternsFile", "config/smartbi/intent_patterns.json");
         smartBi.init();
 
-        assertThat(smartBi.recognizeIntent("数字台账蓝页").getIntent()).isEqualTo(SmartBIIntent.QUERY_SALES_OVERVIEW);
+        assertThat(smartBi.recognizeIntent("数字台账蓝页").getIntent()).isEqualTo(SmartBIIntent.UNKNOWN);
         assertThat(smartBi.recognizeIntent("数字台账红页").getIntent()).isEqualTo(SmartBIIntent.UNKNOWN);
     }
 

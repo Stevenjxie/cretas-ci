@@ -570,6 +570,10 @@ public class AIIntentServiceImpl implements AIIntentService {
                         pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("purposeConfirmationOnly"))) {
                     return applyAccessModeFilter(pyResult, factoryId, mode, userPermissions);
                 }
+                if (pyResult != null && pyResult.getTimingMs() != null
+                        && Long.valueOf(1L).equals(pyResult.getTimingMs().get("catalogHintsOnly"))) {
+                    return applyAccessModeFilter(pyResult, factoryId, mode, userPermissions);
+                }
                 if (verifiedUploadId != null && com.cretas.aims.service.execution.UploadAnalysisEntryService
                         .choseUpload(pyResult)) {
                     // 上传表是读能力、没有意图配置行: 不走角色重选 / 意图权限过滤 (归属与金额权由上传入口与 Python 上传流验)

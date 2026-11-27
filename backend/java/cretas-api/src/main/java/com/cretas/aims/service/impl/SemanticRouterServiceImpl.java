@@ -386,7 +386,7 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
                     factoryCache.put(intent.getIntentCode(), new CachedIntent(intent, embeddingOpt.get()));
                 } else {
                     // 如果缓存中没有，尝试计算 (作为 fallback)
-                    String keywordText = buildKeywordText(intent);
+                    String keywordText = IntentEmbeddingCacheServiceImpl.routingDescription(intent);
                     if (!keywordText.isEmpty() && embeddingClient.isAvailable()) {
                         try {
                             float[] embedding = embeddingClient.encode(keywordText);
@@ -478,7 +478,7 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
                 if (embeddingOpt.isPresent()) {
                     globalCache.put(intent.getIntentCode(), new CachedIntent(intent, embeddingOpt.get()));
                 } else {
-                    String keywordText = buildKeywordText(intent);
+                    String keywordText = IntentEmbeddingCacheServiceImpl.routingDescription(intent);
                     if (!keywordText.isEmpty() && embeddingClient.isAvailable()) {
                         try {
                             float[] embedding = embeddingClient.encode(keywordText);
@@ -519,26 +519,6 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
         }
 
         return combined;
-    }
-
-    /**
-     * 构建关键词文本用于 Embedding
-     */
-    private String buildKeywordText(AIIntentConfig intent) {
-        StringBuilder sb = new StringBuilder();
-
-        // 添加意图描述
-        if (intent.getDescription() != null && !intent.getDescription().isEmpty()) {
-            sb.append(intent.getDescription()).append(" ");
-        }
-
-        // 添加关键词
-        List<String> keywords = intent.getKeywordsList();
-        if (keywords != null && !keywords.isEmpty()) {
-            sb.append(String.join(" ", keywords));
-        }
-
-        return sb.toString().trim();
     }
 
     /**

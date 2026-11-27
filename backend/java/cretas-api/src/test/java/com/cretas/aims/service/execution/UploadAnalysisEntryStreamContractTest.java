@@ -241,7 +241,7 @@ class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
-    @DisplayName("报工被挂起后回「继续报工」(带上传契约字段): 恢复报工, 不验上传、不开上传流、不识别")
+    @DisplayName("报工被挂起后按精确任务名称继续(带上传契约字段): 恢复报工, 不验上传、不开上传流、不识别")
     void resumeWorkPhraseNeverEntersUpload() throws Exception {
         Harness h = new Harness();
         h.upstreamOk();
@@ -252,7 +252,7 @@ class UploadAnalysisEntryStreamContractTest {
         assertThat(h.sessions.get(sid).getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);   // 前提成立
         h.reset();
 
-        h.executeQuietly(newContract("继续报工").sessionId(sid).build());
+        h.executeQuietly(newContract("继续完成工序").sessionId(sid).build());
 
         verify(h.uploads, never()).findById(anyLong());
         verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());

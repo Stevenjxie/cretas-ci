@@ -243,13 +243,6 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
                         continue;
                     }
 
-                    // 加载关键词（覆盖默认配置）
-                    List<String> keywords = config.getKeywordsList();
-                    if (!keywords.isEmpty()) {
-                        intentKeywords.put(intent, new ArrayList<>(keywords));
-                        log.debug("从数据库加载意图 {} 的关键词: {} 个", intent.getCode(), keywords.size());
-                    }
-
                     // 加载正则模式
                     String regexPattern = config.getRegexPattern();
                     if (regexPattern != null && !regexPattern.isEmpty()) {

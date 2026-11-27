@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,7 +33,6 @@ import java.util.Set;
  * <b>执行门会拒绝这个人</b>, 就在<b>这个人能用的读意图</b>里按同一句话的证据重选一个:
  * <ol>
  *   <li>识别自己给出的候选 ({@code topCandidates}, 置信度 ≥ minScore) —— 识别层最完整的排序</li>
- *   <li>意图配置里写着的说法 ({@code keywords}, ≥ 3 字) 原样出现在这句话里 —— 配置者亲手登记的证据, 长的优先</li>
  *   <li>语义近邻 (短语向量, 相似度 ≥ minScore)</li>
  * </ol>
  * 2、3 两类是本类自己找的证据, 必须带「话题」({@link #topicOf}: 原话与被拒意图共有的片段), 只像句式的近邻
@@ -69,7 +67,6 @@ public class RoleAwareIntentRepicker {
      * (SMART_INDICATOR_QUERY, 所有角色可用) 登记了裸词「库存」, 按 2 字算时仓库员「看下库存」、操作员「查库存」
      * 全被换成它, 回一句「未返回可直接展示的明细数据」—— 比如实的「没有权限」更糟。三个字起才算一个说法 (「查库存」)。
      */
-    static final int MIN_KEYWORD_LENGTH = 3;
 
     private final IntentConfigManagementService configService;
     private final IntentAccessModeFilter accessModeFilter;
@@ -120,7 +117,7 @@ public class RoleAwareIntentRepicker {
         }
 
         Set<String> topic = topicOf(userInput, best);
-        Map<String, String> pool = candidatePool(result, userInput, factoryId, topic);
+        Map<String, String> pool = candidatePool(result, userInput, topic);
         log.info("[RoleRepick] role={} 不能用 {}, 话题 {}, 候选池 {} 个: {}", userRole, best.getIntentCode(), topic,
                 pool.size(), pool.entrySet().stream().limit(8).map(e -> e.getKey() + "<" + e.getValue() + ">").toList());
         String input = userInput.toLowerCase(Locale.ROOT);
@@ -188,11 +185,6 @@ public class RoleAwareIntentRepicker {
         if (denied.getIntentName() != null) {
             text.append(denied.getIntentName()).append(' ');
         }
-        for (String kw : safeKeywords(denied)) {
-            if (kw != null) {
-                text.append(kw).append(' ');
-            }
-        }
         Set<String> topic = new LinkedHashSet<>(bigrams(userInput));
         topic.retainAll(bigrams(text.toString()));
         return topic;
@@ -235,9 +227,9 @@ public class RoleAwareIntentRepicker {
 
     /**
      * 候选池: 意图码 → 证据来源 (按优先级插入, 先到先得)。
-     * 识别候选是排序器的输出, 直接收; 说法与语义近邻是本类自己找的证据, 必须带话题 ({@link #topicOf})。
+     * 识别候选是排序器的输出, 直接收; 语义近邻必须带话题 ({@link #topicOf})。
      */
-    Map<String, String> candidatePool(IntentMatchResult result, String userInput, String factoryId,
+    Map<String, String> candidatePool(IntentMatchResult result, String userInput,
                                       Set<String> topic) {
         Map<String, String> pool = new LinkedHashMap<>();
 
@@ -255,12 +247,6 @@ public class RoleAwareIntentRepicker {
             return pool;  // 说不清这句话问的是什么, 就不自己找证据
         }
 
-        for (Map.Entry<String, String> hit : keywordHits(userInput, factoryId)) {
-            if (carriesTopic(hit.getValue(), topic)) {
-                pool.putIfAbsent(hit.getKey(), "keyword:" + hit.getValue());
-            }
-        }
-
         for (SemanticMatchResult s : semanticNeighbours(userInput)) {
             if (carriesTopic(s.getMatchedPhrase(), topic)) {
                 pool.putIfAbsent(s.getIntentCode(),
@@ -268,47 +254,6 @@ public class RoleAwareIntentRepicker {
             }
         }
         return pool;
-    }
-
-    /** 意图配置里登记的说法原样出现在这句话里: (意图码, 命中的最长说法), 长说法优先、同长按优先级。 */
-    private List<Map.Entry<String, String>> keywordHits(String userInput, String factoryId) {
-        if (factoryId == null || factoryId.isBlank()) {
-            return List.of();
-        }
-        String input = userInput.toLowerCase(Locale.ROOT);
-        List<AIIntentConfig> intents;
-        try {
-            intents = configService.getAllIntents(factoryId);
-        } catch (Exception e) {
-            log.warn("[RoleRepick] 读意图目录失败, 跳过说法证据: {}", e.getMessage());
-            return List.of();
-        }
-        record Hit(String code, String keyword, int priority) { }
-        List<Hit> hits = new ArrayList<>();
-        for (AIIntentConfig intent : intents) {
-            if (intent == null || intent.getIntentCode() == null || !Boolean.TRUE.equals(intent.getIsActive())) {
-                continue;
-            }
-            String longest = null;
-            for (String kw : safeKeywords(intent)) {
-                String k = kw == null ? "" : kw.trim().toLowerCase(Locale.ROOT);
-                if (k.length() >= MIN_KEYWORD_LENGTH && input.contains(k)
-                        && (longest == null || k.length() > longest.length())) {
-                    longest = k;
-                }
-            }
-            if (longest != null) {
-                hits.add(new Hit(intent.getIntentCode(), longest,
-                        intent.getPriority() == null ? 0 : intent.getPriority()));
-            }
-        }
-        hits.sort(Comparator.comparingInt((Hit h) -> h.keyword().length()).reversed()
-                .thenComparing(Comparator.comparingInt(Hit::priority).reversed()));
-        List<Map.Entry<String, String>> out = new ArrayList<>(hits.size());
-        for (Hit h : hits) {
-            out.add(Map.entry(h.code(), h.keyword()));
-        }
-        return out;
     }
 
     private List<SemanticMatchResult> semanticNeighbours(String userInput) {
@@ -361,12 +306,4 @@ public class RoleAwareIntentRepicker {
         return false;
     }
 
-    private static List<String> safeKeywords(AIIntentConfig intent) {
-        try {
-            List<String> kws = intent.getKeywordsList();
-            return kws == null ? List.of() : kws;
-        } catch (Exception e) {
-            return List.of();
-        }
-    }
 }

@@ -16,7 +16,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.util.Optional;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -140,6 +141,24 @@ class LegacyIntentExitWiringContractTest {
         verify(pipeline, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), anyString(), any());
         assertThat(registry.find("intent.legacy.exit.hit").counters()).isEmpty();
         assertThat(site(LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE)).isEqualTo(1.0);
+    }
+
+    @Test
+    void pythonCatalogHintsAreReturnedAsChoicesWithoutLegacyRecognition() {
+        String question = "请看之前的业务";
+        IntentMatchResult hints = IntentMatchResult.empty(question).toBuilder()
+                .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                        .intentCode("ORDER_LIST").confidence(0.95).build()))
+                .requiresConfirmation(true).timingMs(Map.of("catalogHintsOnly", 1L)).build();
+        when(python.match(any(PythonIntentMatchRequest.class))).thenReturn(hints);
+
+        IntentMatchResult result = recognize(question);
+
+        assertThat(result.getBestMatch()).isNull();
+        assertThat(result.getRequiresConfirmation()).isTrue();
+        assertThat(result.getTopCandidates()).extracting(IntentMatchResult.CandidateIntent::getIntentCode)
+                .containsExactly("ORDER_LIST");
+        verify(pipeline, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), anyString(), any());
     }
 
     @Test
