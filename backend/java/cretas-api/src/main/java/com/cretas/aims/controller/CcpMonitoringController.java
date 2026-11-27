@@ -3,6 +3,8 @@ package com.cretas.aims.controller;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository;
 import com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -117,7 +119,8 @@ public class CcpMonitoringController {
             @PathVariable String factoryId,
             @RequestParam String batchNumber) {
         byte[] body = ccpMonitoringService.exportBatchCsv(factoryId, batchNumber);
-        String filename = "CCP记录-" + batchNumber.trim().replaceAll("[\\\\/:*?\"<>|\\s]", "_") + ".csv";
+        String filename = OutputMessages.render("export", RequestLocaleContext.currentLanguage(), "ccp.file",
+                batchNumber.trim().replaceAll("[\\\\/:*?\"<>|\\s]", "_"));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(filename, StandardCharsets.UTF_8).build().toString())

@@ -1,5 +1,10 @@
 package com.cretas.aims.service.foodsafety.ccp;
 
+import com.cretas.aims.controller.CcpMonitoringController;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.processentry.ProcessSheetRowResult;
 import com.cretas.aims.entity.MaterialBatch;
@@ -75,6 +80,7 @@ class CcpMonitoringContractTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private ProcessSheetService processSheetService;
     @Autowired private CcpMonitoringService ccpService;
+    @Autowired private CcpMonitoringController ccpController;
     @Autowired private QcReleaseService qcReleaseService;
     @Autowired private InterimSettleService interimSettleService;
     @Autowired private MaterialBatchRepository materialBatchRepo;
@@ -373,5 +379,29 @@ class CcpMonitoringContractTest {
         assertThat(csv).startsWith("﻿监控时间,批次号");
         assertThat(csv).contains("中心温度").contains("偏离-未处理").contains("保温时间").contains("合格");
         assertThat(csv.lines().count()).isEqualTo(3);   // 表头 + 2 条
+
+        var defaultExport = ccpController.export(FACTORY_ID, row.getBatchNumber());
+        assertThat(new String(defaultExport.getBody(), StandardCharsets.UTF_8)).isEqualTo(csv);
+        assertThat(exportFilename(defaultExport)).isEqualTo("CCP记录-" + row.getBatchNumber() + ".csv");
+        assertLocalizedExport(row.getBatchNumber(), "en-US", "Monitoring time,Batch number",
+                "Deviation - open", "Pass", "CCP-records-");
+        assertLocalizedExport(row.getBatchNumber(), "it-IT", "Ora di monitoraggio,Numero di lotto",
+                "Deviazione - aperta", "Conforme", "Registrazioni-CCP-");
+    }
+
+    private void assertLocalizedExport(String batch, String language, String header, String open, String pass,
+                                       String filePrefix) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var response = ccpController.export(FACTORY_ID, batch);
+            assertThat(exportFilename(response)).isEqualTo(filePrefix + batch + ".csv");
+            String body = new String(response.getBody(), StandardCharsets.UTF_8);
+            assertThat(body).startsWith("\uFEFF" + header).contains(",70,", ",30,", open, pass, batch,
+                    "中心温度", "保温时间").doesNotContain("偏离-未处理");
+            assertThat(body.lines()).hasSize(3);
+        }
+    }
+
+    private String exportFilename(org.springframework.http.ResponseEntity<byte[]> response) {
+        return ContentDisposition.parse(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).getFilename();
     }
 }

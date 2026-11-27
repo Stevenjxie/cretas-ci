@@ -1,5 +1,9 @@
 package com.cretas.aims.service.foodsafety.ccp;
 
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
+
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.foodsafety.HaccpCheckpoint;
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
@@ -419,7 +423,7 @@ public class CcpMonitoringService {
     /** 按批次导出 CSV (UTF-8 BOM, Excel 直接打开不乱码)。 */
     @Transactional(readOnly = true)
     public byte[] exportBatchCsv(String factoryId, String batchNumber) {
-        return renderCsv(listForBatch(factoryId, batchNumber), false);
+        return renderCsv(listForBatch(factoryId, batchNumber), false, RequestLocaleContext.currentLanguage());
     }
 
     public enum HistoryResult { OK, DEVIATION_OPEN, DEVIATION_HANDLED }
@@ -449,7 +453,7 @@ public class CcpMonitoringService {
         if (rows.getContent().size() > HISTORY_EXPORT_LIMIT) {
             throw historyError("ccp.history.exportLimit", "CCP_HISTORY_EXPORT_LIMIT");
         }
-        return renderCsv(rows.getContent(), true);
+        return renderCsv(rows.getContent(), true, SupportedLocale.DEFAULT);
     }
 
     private Specification<HaccpMonitoringRecord> historyScope(String factoryId, HistoryFilter filter) {
@@ -487,14 +491,14 @@ public class CcpMonitoringService {
                 .withHint(ErrorMessages.text(key + ".hint"));
     }
 
-    private byte[] renderCsv(List<HaccpMonitoringRecord> rows, boolean includeHistoryContext) {
+    private byte[] renderCsv(List<HaccpMonitoringRecord> rows, boolean includeHistoryContext, String language) {
         Set<Long> cpIds = new HashSet<>();
         rows.forEach(r -> cpIds.add(r.getCheckpointId()));
         Map<Long, HaccpCheckpoint> cps = checkpointRepo.findAllById(cpIds).stream()
                 .collect(Collectors.toMap(HaccpCheckpoint::getId, Function.identity(), (a, b) -> a));
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         StringBuilder sb = new StringBuilder("﻿");
-        sb.append("监控时间,批次号,工序序,CCP编码,CCP名称,实测值,下限,上限,单位,结果,录入人,来源,纠偏措施,处理人,处理时间,备注");
+        sb.append(OutputMessages.render("export", language, "ccp.header"));
         if (includeHistoryContext) sb.append(",工序 ID,生产计划 ID");
         sb.append('\n');
         for (HaccpMonitoringRecord r : rows) {
@@ -504,7 +508,8 @@ public class CcpMonitoringService {
             BigDecimal max = r.getCriticalLimitMaxSnapshot() != null ? r.getCriticalLimitMaxSnapshot()
                     : cp != null ? cp.getCriticalLimitMax() : null;
             String unit = r.getUnitSnapshot() != null ? r.getUnitSnapshot() : cp != null ? cp.getUnit() : "";
-            String result = !r.isDeviation() ? "合格" : r.getDeviationHandledAt() == null ? "偏离-未处理" : "偏离-已处理";
+            String resultKey = !r.isDeviation() ? "ccp.pass"
+                    : r.getDeviationHandledAt() == null ? "ccp.deviationOpen" : "ccp.deviationClosed";
             sb.append(csv(r.getMonitoringTime() == null ? "" : r.getMonitoringTime().format(fmt))).append(',')
                     .append(csv(r.getBatchNumber())).append(',')
                     .append(csv(r.getProcessOrder() == null ? "" : String.valueOf(r.getProcessOrder()))).append(',')
@@ -514,10 +519,10 @@ public class CcpMonitoringService {
                     .append(csv(plain(min))).append(',')
                     .append(csv(plain(max))).append(',')
                     .append(csv(unit)).append(',')
-                    .append(csv(result)).append(',')
+                    .append(csv(OutputMessages.render("export", language, resultKey))).append(',')
                     .append(csv(r.getOperatorName() != null ? r.getOperatorName() : String.valueOf(r.getOperatorUserId())))
                     .append(',')
-                    .append(csv(sourceLabel(r.getSource()))).append(',')
+                    .append(csv(sourceLabel(r.getSource(), language))).append(',')
                     .append(csv(r.getDeviationAction())).append(',')
                     .append(csv(r.getDeviationHandledByName() != null ? r.getDeviationHandledByName()
                             : r.getDeviationHandledBy() == null ? "" : String.valueOf(r.getDeviationHandledBy())))
@@ -535,14 +540,14 @@ public class CcpMonitoringService {
 
     // ==================== 内部 ====================
 
-    private static String sourceLabel(String source) {
+    private static String sourceLabel(String source, String language) {
         if (SOURCE_APP.equals(source)) {
-            return "App 报工";
+            return OutputMessages.render("export", language, "ccp.app");
         }
         if (SOURCE_WEB.equals(source)) {
-            return "逐道录入";
+            return OutputMessages.render("export", language, "ccp.web");
         }
-        return source == null ? "手工" : source;
+        return source == null ? OutputMessages.render("export", language, "ccp.manual") : source;
     }
 
     private static String plain(BigDecimal v) {

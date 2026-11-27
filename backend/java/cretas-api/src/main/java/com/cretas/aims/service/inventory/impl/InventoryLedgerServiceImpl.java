@@ -1,5 +1,8 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+
 import com.alibaba.excel.EasyExcel;
 import com.alibaba.excel.ExcelWriter;
 import com.alibaba.excel.write.metadata.WriteSheet;
@@ -184,8 +187,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         writeRawRows(out, rows);
 
         String kindSuffix = (materialKind != null && !materialKind.isBlank()) ? "_" + materialKind : "";
-        String fileName = String.format("inventory-ledger%s_%s_%s_%s_%s.xlsx",
-                kindSuffix, factoryId,
+        String fileName = String.format("%s%s_%s_%s_%s_%s.xlsx",
+                ledgerLabel("file"), kindSuffix, factoryId,
                 startDate.toString().replace("-", ""),
                 endDate.toString().replace("-", ""),
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")));
@@ -212,8 +215,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
         writeRawRows(out, rows);
 
-        String fileName = String.format("inventory-ledger_%s_%s_%s_%s.xlsx",
-                factoryId,
+        String fileName = String.format("%s_%s_%s_%s_%s.xlsx",
+                ledgerLabel("file"), factoryId,
                 startDate.toString().replace("-", ""),
                 endDate.toString().replace("-", ""),
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")));
@@ -231,27 +234,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
      */
     private List<Object> buildHeaderRow(boolean includePrices) {
         List<Object> header = new ArrayList<>(List.of(
-                "物料编码", "物料名称", "单位",
-                "期初数量",
-                "入库数量",
-                "生产领用数量",
-                "销售出货数量",
-                "调拨入数量",
-                "调拨出数量",
-                "盘盈数量",
-                "盘损数量",
-                "期末数量"));
+                ledgerLabel("materialCode"), ledgerLabel("materialName"), ledgerLabel("unit"),
+                ledgerLabel("openingQty"), ledgerLabel("inboundQty"), ledgerLabel("productionQty"),
+                ledgerLabel("salesQty"), ledgerLabel("transferIn"), ledgerLabel("transferOut"),
+                ledgerLabel("gainQty"), ledgerLabel("lossQty"), ledgerLabel("closingQty")));
         if (includePrices) {
             header.addAll(List.of(
-                    "期初金额",
-                    "入库金额",
-                    "出库金额",
-                    "盘盈金额",
-                    "盘损金额",
-                    "期末金额",
-                    "移动均价",
+                    ledgerLabel("openingAmount"), ledgerLabel("inboundAmount"), ledgerLabel("outboundAmount"),
+                    ledgerLabel("gainAmount"), ledgerLabel("lossAmount"), ledgerLabel("closingAmount"),
+                    ledgerLabel("averagePrice"),
                     // #730 SP12: 金蝶凭证摘要参考列 (入库/领用/出货/调拨入/调拨出/盘盈/盘损)
-                    "金蝶凭证摘要参考"));
+                    ledgerLabel("kingdeeReference")));
         }
         return header;
     }
@@ -336,7 +329,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         if (lines.stream().noneMatch(line -> line.getSampleConsumptionQty() != null)) {
             return;
         }
-        rows.get(0).add("抽样消耗数量");
+        rows.get(0).add(ledgerLabel("sampleQty"));
         for (int i = 0; i < lines.size(); i++) {
             rows.get(i + 1).add(qtyCell(lines.get(i).getSampleConsumptionQty()));
         }
@@ -355,9 +348,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
 
         ExcelWriter writer = EasyExcel.write(out).head(head).build();
-        WriteSheet sheet = EasyExcel.writerSheet("进销存台账").build();
+        WriteSheet sheet = EasyExcel.writerSheet(ledgerLabel("sheet")).build();
         writer.write(dataRows, sheet);
         writer.finish();
+    }
+
+    private static String ledgerLabel(String key) {
+        return OutputMessages.render("export", RequestLocaleContext.currentLanguage(), "ledger." + key);
     }
 
     private InventoryLedgerLineDTO buildLine(String factoryId, RawMaterialType mt,
