@@ -33,6 +33,34 @@
 
 ## 调度
 
+### SmartBI 序列读取权限
+
+导出通过 Java 的 SmartBI 数据源连接，生产登录角色为 `smartbi_user`。恢复 CLI 依赖包中的
+`lastValue` 和 `isCalled` 复原序列状态。仅有 `USAGE` 时序列会出现在导出枚举中，直接读取
+`is_called` 仍需要 `SELECT`。完全没有序列权限时，该序列会从枚举中消失。
+
+经批准后，生产数据库管理员在暂停 SmartBI 迁移和其他序列 DDL 的窗口运行仓库脚本。将 `-f`
+的路径指向审核通过的脚本。执行前核对 `owners` 列出了所有会在 `public` 创建序列的角色。
+增加新的创建角色时，需要为它补同样的默认权限，并把它加入回滚参数。
+
+```bash
+sudo -u postgres psql -X -d smartbi_prod_db -v expected_db=smartbi_prod_db \
+  -v schema=public -v backup_login=smartbi_user -v reader=smartbi_backup_sequence_reader \
+  -v owners=postgres,cretas_user,smartbi_user -f scripts/ops/smartbi-backup-sequence-reader.sql
+```
+
+脚本创建专用的 `NOLOGIN` 权限角色，授予现有和未来序列的 `SELECT`，由现有 SmartBI 登录继承。
+生产 PostgreSQL 13 允许成员 `SET ROLE`，且现有 `PUBLIC` 有 `public` schema 的 `CREATE`。
+专用角色仅承载新增的序列读取授权。保留现有 `PUBLIC` 权限，并避免用该角色运行任何 DDL。
+回滚时用同一命令加 `-v rollback=1`，撤销专用角色的默认权限、现有授权和成员关系，保留连接角色原有 ACL。
+脚本核对角色标记和成员关系，发现额外依赖时回滚事务。
+执行后用 `has_sequence_privilege('smartbi_user', oid, 'SELECT')` 检查 `public` 中所有
+`pg_class.relkind = 'S'` 的对象。首个变更后 01:20（Asia/Shanghai）轮次，按工厂回读
+`tenant_backup_runs` 的状态、错误、对象键、加密大小及 SHA-256，并与 OSS 对象大小核对。
+交付验证之后，恢复条件仍以包的 `restoreStatus` 和隔离目标上的恢复验证为准。
+
+### 调度规则
+
 - `TenantBackupScheduler`：01:20 / 04:20 / 05:20（Asia/Shanghai，避开 03:00 整库），ShedLock 保证蓝绿只有一个执行。每轮依次：
   1. 补新厂默认套餐；
   2. 把超过 6 小时还停在 RUNNING 的记录标为失败；

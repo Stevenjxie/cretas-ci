@@ -11,6 +11,7 @@ import com.cretas.aims.service.tenantbackup.TenantBackupRepository.Run;
 import com.cretas.aims.service.tenantbackup.TenantBackupRepository.RunStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -69,6 +71,8 @@ class TenantBackupPostgresContractTest {
 
     String schema;
     String smartbiDb;
+    String smartbiLogin;
+    String sequenceReader;
     PGSimpleDataSource main;
     PGSimpleDataSource smartbi;
     FakeStore store;
@@ -99,11 +103,15 @@ class TenantBackupPostgresContractTest {
 
         store = new FakeStore();
         encryptor = new XorEncryptor();
+        repo = new TenantBackupRepository(main, Clock.systemDefaultZone());
+        service = backupService(smartbi);
+    }
+
+    private TenantBackupService backupService(DataSource smartbiSource) throws IOException {
         Path keyFile = tmp.resolve("age-recipient.txt");
         Files.writeString(keyFile, "# public key\n" + PLATFORM_KEY + "\n");
-        FactoryDataService data = FactoryDataServiceFixture.create(main, smartbi, Set.of(SCHEDULER_ADMIN), schema);
-        repo = new TenantBackupRepository(main, Clock.systemDefaultZone());
-        service = new TenantBackupService(repo, data, store, encryptor, Clock.systemDefaultZone(),
+        FactoryDataService data = FactoryDataServiceFixture.create(main, smartbiSource, Set.of(SCHEDULER_ADMIN), schema);
+        return new TenantBackupService(repo, data, store, encryptor, Clock.systemDefaultZone(),
                 String.valueOf(SCHEDULER_ADMIN), keyFile, tmp.resolve("work"), LocalDateTime.now().minusDays(1));
     }
 
@@ -115,6 +123,8 @@ class TenantBackupPostgresContractTest {
         exec(admin, "DELETE FROM factory_data_requests WHERE factory_id IN ('" + FA + "','" + FB + "','" + FOLD + "','"
                 + FGONE + "','" + f006FixtureId() + "')");
         exec(admin, "DROP DATABASE IF EXISTS " + smartbiDb + " WITH (FORCE)");
+        if (sequenceReader != null) exec(admin, "DROP ROLE IF EXISTS " + sequenceReader);
+        if (smartbiLogin != null) exec(admin, "DROP ROLE IF EXISTS " + smartbiLogin);
     }
 
     private void seed() throws Exception {
@@ -130,6 +140,71 @@ class TenantBackupPostgresContractTest {
     }
 
     // ------------------------------------------------------------------ cases
+
+    @Test
+    void smartbiSequenceReaderPreservesRestoreStateWithoutGrantingSequenceWrites() throws Exception {
+        smartbiLogin = schema + "_login";
+        sequenceReader = schema + "_seq_reader";
+        exec(smartbi, """
+                SET search_path = %1$s;
+                CREATE ROLE %2$s LOGIN;
+                CREATE SEQUENCE fact_production_batch_id_seq START 41;
+                SELECT nextval('fact_production_batch_id_seq');
+                CREATE SEQUENCE restaurant_etl_failures_id_seq START 70;
+                INSERT INTO smart_bi_uploads VALUES (1, 'TBK_A', 'own-upload'), (2, 'TBK_B', 'other-upload');
+                ALTER TABLE smart_bi_uploads ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY own_upload ON smart_bi_uploads USING (factory_id = current_setting('app.factory_id', true));
+                CREATE TABLE external_benchmark_observation (id bigint PRIMARY KEY, factory_id varchar(64), api_key text);
+                INSERT INTO external_benchmark_observation VALUES (1, 'TBK_A', 'fixture-sequence-test-secret');
+                GRANT USAGE ON SCHEMA %1$s TO %2$s;
+                GRANT SELECT ON ALL TABLES IN SCHEMA %1$s TO %2$s;
+                """.formatted(schema, smartbiLogin));
+        PGSimpleDataSource restricted = ds(smartbi.getUrl());
+        restricted.setUser(smartbiLogin);
+        restricted.setPassword("");
+        service = backupService(restricted);
+        enable(FA);
+        assertSequencePrivileges(restricted, "fact_production_batch_id_seq", false, false);
+        Run tableOnly = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(tableOnly.status()).as("backup error: %s", tableOnly.errorMessage()).isEqualTo(RunStatus.SUCCEEDED);
+        // information_schema hides sequences completely when the role has no sequence privileges.
+        assertThat(smartbiSequences(backupFiles(tableOnly))).isEmpty();
+        store.objects.clear();
+
+        exec(smartbi, "GRANT USAGE ON SEQUENCE " + schema + ".fact_production_batch_id_seq TO " + smartbiLogin);
+        Run usageOnly = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(usageOnly.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(usageOnly.errorMessage()).contains("permission denied for sequence fact_production_batch_id_seq");
+        assertThat(store.objects).isEmpty();
+
+        runSequenceGrantScript(false);
+        assertSequencePrivileges(restricted, "fact_production_batch_id_seq", true, true);
+        assertSequencePrivileges(restricted, "restaurant_etl_failures_id_seq", true, false);
+        Run restored = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(restored.status()).as("backup error: %s", restored.errorMessage()).isEqualTo(RunStatus.SUCCEEDED);
+        Map<String, String> files = backupFiles(restored);
+        JsonNode sequences = smartbiSequences(files);
+        assertThat(sequences).hasSize(2);
+        assertThat(sequences.get(0).path("name").asText()).isEqualTo("fact_production_batch_id_seq");
+        assertThat(sequences.get(0).path("lastValue").longValue()).isEqualTo(41);
+        assertThat(sequences.get(0).path("isCalled")).isEqualTo(BooleanNode.TRUE);
+        assertThat(sequences.get(1).path("name").asText()).isEqualTo("restaurant_etl_failures_id_seq");
+        assertThat(sequences.get(1).path("lastValue").isNull()).isTrue();
+        assertThat(sequences.get(1).path("isCalled")).isEqualTo(BooleanNode.FALSE);
+        assertThat(files.get("smartbi/json/smart_bi_uploads.json")).contains("own-upload").doesNotContain("other-upload");
+        assertThat(files.get("cretas/json/sales_orders.json")).contains("A-ORDER-NOTE").doesNotContain("B-ORDER-NOTE");
+        assertThat(new ObjectMapper().readTree(files.get("smartbi/json/external_benchmark_observation.json"))
+                .get(0).path("api_key").asText()).matches("r[0-9a-f]{32}");
+        assertThat(String.join("\n", files.values())).doesNotContain("fixture-sequence-test-secret", "HASH-A");
+
+        exec(smartbi, "CREATE SEQUENCE " + schema + ".created_after_grant_seq");
+        assertSequencePrivileges(restricted, "created_after_grant_seq", true, false);
+        runSequenceGrantScript(true);
+        assertSequencePrivileges(restricted, "fact_production_batch_id_seq", false, true);
+        assertSequencePrivileges(restricted, "created_after_grant_seq", false, false);
+        exec(smartbi, "CREATE SEQUENCE " + schema + ".created_after_rollback_seq");
+        assertSequencePrivileges(restricted, "created_after_rollback_seq", false, false);
+    }
 
     @Test
     @ExtendWith(OutputCaptureExtension.class)
@@ -455,6 +530,51 @@ class TenantBackupPostgresContractTest {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private void runSequenceGrantScript(boolean rollback) throws Exception {
+        Path script = Path.of("..", "..", "..", "scripts", "ops", "smartbi-backup-sequence-reader.sql");
+        List<String> command = new ArrayList<>(List.of("psql", "-X", "-w",
+                "-h", smartbi.getServerNames()[0], "-p", String.valueOf(smartbi.getPortNumbers()[0]),
+                "-U", smartbi.getUser(), "-d", smartbiDb,
+                "-v", "expected_db=" + smartbiDb, "-v", "schema=" + schema,
+                "-v", "backup_login=" + smartbiLogin, "-v", "reader=" + sequenceReader,
+                "-v", "owners=" + smartbi.getUser(), "-f", script.toString()));
+        if (rollback) command.addAll(List.of("-v", "rollback=1"));
+        Path log = tmp.resolve(rollback ? "revoke.log" : "grant.log");
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().put("PGPASSWORD", smartbi.getPassword());
+        Process process = builder.start();
+        try {
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("psql script finished").isTrue();
+            assertThat(process.exitValue()).as("psql script output: %s", Files.readString(log)).isZero();
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private void assertSequencePrivileges(DataSource login, String sequence, boolean select, boolean usage)
+            throws SQLException {
+        try (Connection c = login.getConnection(); PreparedStatement st = c.prepareStatement("""
+                SELECT has_sequence_privilege(?, 'SELECT'), has_sequence_privilege(?, 'USAGE'),
+                    has_sequence_privilege(?, 'UPDATE')
+                """)) {
+            for (int i = 1; i <= 3; i++) st.setString(i, schema + "." + sequence);
+            try (ResultSet rs = st.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getBoolean(1)).as("%s SELECT", sequence).isEqualTo(select);
+                assertThat(rs.getBoolean(2)).as("%s USAGE", sequence).isEqualTo(usage);
+                assertThat(rs.getBoolean(3)).as("%s UPDATE", sequence).isFalse();
+            }
+        }
+    }
+
+    private Map<String, String> backupFiles(Run run) throws IOException {
+        return unzip(XorEncryptor.decrypt(store.objects.get(run.objectKey())));
+    }
+
+    private static JsonNode smartbiSequences(Map<String, String> files) throws IOException {
+        return new ObjectMapper().readTree(files.get("smartbi/metadata/schema.json")).path("sequences");
+    }
 
     private void enable(String factoryId) {
         service.updatePlan(platform(OTHER_ADMIN), factoryId, new TenantBackupService.PlanRequest(true, Frequency.DAILY,
