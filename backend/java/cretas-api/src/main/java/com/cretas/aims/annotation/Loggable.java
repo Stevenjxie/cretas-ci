@@ -40,4 +40,7 @@ public @interface Loggable {
 
     /** 业务级摘要 (SpEL 表达式, 可访问方法参数). e.g. {@code "'客户 ' + #dto.name + ' 状态变更'"}. */
     String summary() default "";
+
+    /** Successful calls within an outer transaction are audited only after it commits. */
+    boolean afterCommit() default false;
 }

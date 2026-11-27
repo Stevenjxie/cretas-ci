@@ -17,6 +17,8 @@ import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -93,7 +95,21 @@ public class LoggableAspect {
                         .errorMessage(errorMessage)
                         .build();
 
-                operationLogService.record(logEntity);
+                if (loggable.afterCommit() && successful
+                        && TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            try {
+                                operationLogService.record(logEntity);
+                            } catch (RuntimeException failure) {
+                                log.error("[LoggableAspect] audit submission failed after commit: {}", logEntity.getAction(), failure);
+                            }
+                        }
+                    });
+                } else {
+                    operationLogService.record(logEntity);
+                }
             } catch (Throwable auditFail) {
                 log.error("[LoggableAspect] audit build failed for method {}: errorType={}",
                         joinPoint.getSignature().toShortString(), auditFail.getClass().getSimpleName());

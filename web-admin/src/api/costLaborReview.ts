@@ -1,4 +1,4 @@
-import request, { get } from './request';
+import request, { get, post } from './request';
 
 export const laborReviewStatuses = [
   'MATCHED', 'UNMATCHED_RULE', 'MISSING_HOURS', 'MISSING_UNIT',
@@ -65,4 +65,43 @@ export function exportLaborReview(factoryId: string, params: LaborReviewFilter, 
   return request.get<Blob>(`${endpoint(factoryId)}/export`, {
     params, signal, responseType: 'blob', _keepResponse: true,
   });
+}
+
+export interface LaborImportPreviewRow {
+  line: number;
+  planId: string | null;
+  planNumber: string | null;
+  before: number | null;
+  after: number | null;
+  error: string | null;
+  hint: string | null;
+}
+
+export interface LaborImportPreview {
+  rows: LaborImportPreviewRow[];
+  changeCount: number;
+  total: number;
+  token: string | null;
+  expiresAt: string | null;
+}
+
+export interface LaborImportConfirmation {
+  rows: { line: number; planId: string; actualLaborCost: number }[];
+  replayed: boolean;
+}
+
+export function downloadLaborImportTemplate(factoryId: string, params: LaborReviewFilter, signal: AbortSignal) {
+  return request.get<Blob>(`${endpoint(factoryId)}/import/template`, {
+    params, signal, responseType: 'blob', _keepResponse: true,
+  });
+}
+
+export function previewLaborImport(factoryId: string, file: File, signal: AbortSignal) {
+  const form = new FormData();
+  form.append('file', file);
+  return post<LaborImportPreview>(`${endpoint(factoryId)}/import/preview`, form, { signal, _silent: true });
+}
+
+export function confirmLaborImport(factoryId: string, token: string, signal: AbortSignal) {
+  return post<LaborImportConfirmation>(`${endpoint(factoryId)}/import/confirm`, { token }, { signal, _silent: true });
 }

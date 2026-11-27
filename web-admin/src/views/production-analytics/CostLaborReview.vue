@@ -2,13 +2,17 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { effectiveLocale } from '@/i18n/preferences';
 import { useT } from '@/i18n-pilot/useT';
+import { usePermissionStore } from '@/store/modules/permission';
+import { ApiError } from '@/types/api';
 import {
-  exportLaborReview, getLaborReview, laborReviewStatuses,
-  type LaborReviewExternalStatus, type LaborReviewFilter, type LaborReviewResult, type LaborReviewStatus,
+  confirmLaborImport, downloadLaborImportTemplate, exportLaborReview, getLaborReview, laborReviewStatuses, previewLaborImport,
+  type LaborImportConfirmation, type LaborImportPreview, type LaborImportPreviewRow, type LaborReviewExternalStatus,
+  type LaborReviewFilter, type LaborReviewResult, type LaborReviewStatus,
 } from '@/api/costLaborReview';
 
 const props = defineProps<{ factoryId: string; dates: [string, string] }>();
 const { t } = useT();
+const permissions = usePermissionStore();
 const tx = (key: string) => t(`production.costLaborReview.${key}`);
 const statusLabel = (status: LaborReviewStatus | LaborReviewExternalStatus) => tx(status);
 const dateRange = ref<[string, string] | null>([...props.dates]);
@@ -20,10 +24,19 @@ const busy = ref(false);
 const exporting = ref(false);
 const queryError = ref('');
 const exportError = ref('');
+const importOpen = ref(false);
+const confirmOpen = ref(false);
+const importBusy = ref(false);
+const importError = ref('');
+const selectedFile = ref<File>();
+const fileInput = ref<HTMLInputElement>();
+const preview = ref<LaborImportPreview>();
+const imported = ref<LaborImportConfirmation>();
 const page = ref(1);
 const pageSize = 30;
 let query: AbortController | undefined;
 let download: AbortController | undefined;
+let importing: AbortController | undefined;
 const rows = computed(() => result.value?.rows.slice((page.value - 1) * pageSize, page.value * pageSize) ?? []);
 const canExport = computed(() => {
   const applied = result.value?.filter;
@@ -31,6 +44,8 @@ const canExport = computed(() => {
     && applied.process === process.value.trim() && applied.productId === productId.value.trim()
     && applied.order === order.value.trim();
 });
+const canImport = computed(() => result.value?.amountsMasked === false
+  && (permissions.canWrite('production') || permissions.canWrite('finance')));
 const number = (value: number | null | undefined) => value == null ? '—'
   : new Intl.NumberFormat(effectiveLocale.value, { maximumFractionDigits: 4 }).format(value);
 const amount = (value: number | null | undefined) => {
@@ -73,32 +88,106 @@ async function load() {
   }
 }
 
-async function downloadReview() {
+async function downloadReview(template = false) {
   if (!result.value || !canExport.value || exporting.value) return;
   const current = new AbortController();
+  const fallback = template ? 'importTemplateError' : 'exportError';
   download = current;
   exporting.value = true;
   exportError.value = '';
   try {
-    const file = await exportLaborReview(props.factoryId, result.value.filter, current.signal);
+    const downloadFile = template ? downloadLaborImportTemplate : exportLaborReview;
+    const file = await downloadFile(props.factoryId, result.value.filter, current.signal);
     if (current.signal.aborted) return;
     if (file.data.type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
-      throw new Error(tx('exportError'));
+      throw new Error(tx(fallback));
     }
     const url = URL.createObjectURL(file.data);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'labor-cost-review.xlsx';
+    link.download = template ? 'labor-cost-import.xlsx' : 'labor-cost-review.xlsx';
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
-    if (!current.signal.aborted) exportError.value = error instanceof Error ? error.message : tx('exportError');
+    if (!current.signal.aborted) exportError.value = error instanceof Error ? error.message : tx(fallback);
   } finally {
     if (!current.signal.aborted) exporting.value = false;
   }
 }
 
+function resetImport() {
+  importing?.abort();
+  importBusy.value = false;
+  confirmOpen.value = false;
+  selectedFile.value = undefined;
+  preview.value = undefined;
+  imported.value = undefined;
+  importError.value = '';
+}
+
+function selectFile(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  selectedFile.value = input.files?.[0];
+  preview.value = undefined;
+  imported.value = undefined;
+  importError.value = '';
+  input.value = '';
+}
+
+function importErrorText(error: unknown) {
+  if (error instanceof ApiError && error.actionHint) return `${error.message} ${error.actionHint}`;
+  return error instanceof Error ? error.message : tx('importError');
+}
+
+async function validateFile() {
+  if (!selectedFile.value || importBusy.value || !canImport.value) return;
+  const current = new AbortController();
+  importing = current;
+  importBusy.value = true;
+  importError.value = '';
+  preview.value = undefined;
+  imported.value = undefined;
+  try {
+    const response = await previewLaborImport(props.factoryId, selectedFile.value, current.signal);
+    if (!response.success || !response.data) throw new Error(response.message || tx('importError'));
+    if (!current.signal.aborted) preview.value = response.data;
+  } catch (error) {
+    if (!current.signal.aborted) importError.value = importErrorText(error);
+  } finally {
+    if (!current.signal.aborted) importBusy.value = false;
+  }
+}
+
+async function saveImport() {
+  const token = preview.value?.token;
+  if (!token || importBusy.value || !canImport.value) return;
+  const current = new AbortController();
+  importing = current;
+  confirmOpen.value = false;
+  importBusy.value = true;
+  importError.value = '';
+  try {
+    const response = await confirmLaborImport(props.factoryId, token, current.signal);
+    if (!response.success || !response.data) throw new Error(response.message || tx('importError'));
+    if (!current.signal.aborted) {
+      imported.value = response.data;
+      selectedFile.value = undefined;
+    }
+  } catch (error) {
+    if (!current.signal.aborted) {
+      importError.value = importErrorText(error);
+      if (error instanceof ApiError && [400, 403, 409].includes(error.status ?? 0)) preview.value = undefined;
+    }
+  } finally {
+    if (!current.signal.aborted) importBusy.value = false;
+  }
+}
+
+const previewRowClass = ({ row }: { row: LaborImportPreviewRow }) => row.error ? 'import-invalid-row' : '';
+
 watch(() => props.factoryId, () => {
+  resetImport();
+  importOpen.value = false;
   dateRange.value = [...props.dates];
   process.value = '';
   productId.value = '';
@@ -108,6 +197,7 @@ watch(() => props.factoryId, () => {
 onBeforeUnmount(() => {
   query?.abort();
   download?.abort();
+  importing?.abort();
 });
 </script>
 
@@ -129,7 +219,11 @@ onBeforeUnmount(() => {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit" :disabled="!dateRange" :loading="busy">{{ tx('search') }}</el-button>
-        <el-button :disabled="!canExport || busy" :loading="exporting" @click="downloadReview">{{ tx('export') }}</el-button>
+        <el-button :disabled="!canExport || busy" :loading="exporting" @click="downloadReview()">{{ tx('export') }}</el-button>
+        <template v-if="canImport">
+          <el-button :disabled="!canExport || busy || exporting" @click="downloadReview(true)">{{ tx('importTemplate') }}</el-button>
+          <el-button @click="importOpen = true">{{ tx('importOpen') }}</el-button>
+        </template>
       </el-form-item>
     </el-form>
     <el-alert v-if="queryError || exportError" :title="queryError || exportError" type="error" :closable="false" show-icon />
@@ -208,6 +302,70 @@ onBeforeUnmount(() => {
       <el-pagination v-if="result.rows.length > pageSize" v-model:current-page="page"
         class="review-pagination" layout="prev, pager, next" :page-size="pageSize" :total="result.rows.length" />
     </template>
+    <el-dialog v-model="importOpen" :title="tx('importOpen')" width="min(840px, 94vw)"
+      :show-close="!importBusy" :close-on-click-modal="false" :close-on-press-escape="!importBusy"
+      @closed="resetImport">
+      <p class="review-note">{{ tx('importScope') }}</p>
+      <div v-if="!imported" class="import-file">
+        <input ref="fileInput" type="file" accept=".xlsx" hidden @change="selectFile">
+        <el-button :disabled="importBusy" @click="fileInput?.click()">{{ tx('importFile') }}</el-button>
+        <span v-if="selectedFile">{{ selectedFile.name }}</span>
+        <el-button :type="preview?.token ? 'default' : 'primary'"
+          :disabled="!selectedFile || importBusy" :loading="importBusy && !preview" @click="validateFile">
+          {{ tx('importValidate') }}
+        </el-button>
+      </div>
+      <el-alert v-if="importError" :title="importError" type="error" :closable="false" show-icon />
+      <template v-if="preview && !imported">
+        <el-alert v-if="!preview.token" :title="tx('importInvalid')" type="warning" :closable="false" show-icon />
+        <el-table :data="preview.rows" row-key="line" :row-class-name="previewRowClass" max-height="360">
+          <el-table-column prop="line" :label="tx('importLine')" width="86" />
+          <el-table-column :label="tx('order')" min-width="120">
+            <template #default="{ row }">{{ row.planNumber || row.planId || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="tx('importBefore')" min-width="130" align="right">
+            <template #default="{ row }">{{ amount(row.before) }}</template>
+          </el-table-column>
+          <el-table-column :label="tx('importAfter')" min-width="130" align="right">
+            <template #default="{ row }">{{ amount(row.after) }}</template>
+          </el-table-column>
+          <el-table-column :label="tx('importIssues')" min-width="220">
+            <template #default="{ row }">
+              <template v-if="row.error"><strong>{{ row.error }}</strong><br>{{ row.hint }}</template>
+              <template v-else>—</template>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template v-if="imported">
+        <el-alert :title="t('production.costLaborReview.importSaved', { count: imported.rows.length })"
+          type="success" :closable="false" show-icon />
+        <el-table :data="imported.rows" row-key="line" max-height="360">
+          <el-table-column prop="line" :label="tx('importLine')" width="86" />
+          <el-table-column :label="tx('order')" min-width="140">
+            <template #default="{ row }">{{ preview?.rows.find(entry => entry.line === row.line)?.planNumber || row.planId }}</template>
+          </el-table-column>
+          <el-table-column :label="tx('importSavedAmount')" min-width="130" align="right">
+            <template #default="{ row }">{{ amount(row.actualLaborCost) }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template #footer>
+        <el-button :disabled="importBusy" @click="importOpen = false">{{ tx('importClose') }}</el-button>
+        <el-button v-if="!imported" type="primary" :disabled="!preview?.token || importBusy || !canImport"
+          @click="confirmOpen = true">{{ tx('importConfirm') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="confirmOpen" :title="tx('importConfirm')" width="min(480px, 94vw)" append-to-body>
+      <p v-if="preview">{{ t('production.costLaborReview.importConfirmSummary', {
+        count: preview.changeCount, total: amount(preview.total),
+      }) }}</p>
+      <p class="review-note">{{ tx('importScope') }}</p>
+      <template #footer>
+        <el-button @click="confirmOpen = false">{{ tx('importBack') }}</el-button>
+        <el-button type="primary" @click="saveImport">{{ tx('importApply') }}</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -225,4 +383,6 @@ onBeforeUnmount(() => {
 .review-totals div { display: flex; gap: 8px; align-items: baseline; }
 .review-totals dd { margin: 0; font-weight: 600; }
 .review-pagination { justify-content: end; margin-block: 12px; }
+.import-file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 16px; }
+:deep(.import-invalid-row) { --el-table-tr-bg-color: var(--el-color-danger-light-9); }
 </style>

@@ -10114,11 +10114,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
     @Override
     @Transactional
+    @com.cretas.aims.annotation.Loggable(module = "PRODUCTION_PLAN", action = "UPDATE_ACTUAL_COSTS",
+            entityType = "ProductionPlan", entityIdParam = "planId", afterCommit = true)
     public ProductionPlanDTO updateActualCosts(String factoryId, String planId,
                                                BigDecimal materialCost,
                                                BigDecimal laborCost,
                                                BigDecimal equipmentCost,
                                                BigDecimal otherCost) {
+        lockForFinishedGoodsWrite(factoryId);
         ProductionPlan plan = productionPlanRepository.findById(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
@@ -10128,7 +10131,6 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             throw new BusinessException(403, "无权操作该生产计划")
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
-        lockForFinishedGoodsWrite(factoryId);
         if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
 
         validateNonNegativeCost("materialCost", materialCost);

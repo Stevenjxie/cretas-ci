@@ -100,8 +100,7 @@ public class CostLaborReviewService {
         // Full access to protected processes requires a persistent audit. This read-only report
         // uses the existing exclusion scope without opening protected processes.
         var protectedIds = secretAccess.protectedProductTypeIds(factoryId);
-        var scope = protectedIds.isEmpty() ? ProcessSecretAggregateExclusions.Scope.EMPTY
-                : secretExclusions.forHidden(factoryId, protectedIds).scope();
+        var scope = hiddenScope(factoryId, protectedIds);
         List<CostLaborReport> source = reports.findForLaborReview(factoryId, filter.startDate(), filter.endDate(),
                 filter.process(), filter.productId(), filter.order(), scope.productTypeIdsOrSentinel(),
                 scope.planIdsOrSentinel(), PageRequest.of(0, MAX_REPORTS + 1));
@@ -140,6 +139,15 @@ public class CostLaborReviewService {
         return new Result(filter, dataAsOf, "CNY", maskAmounts, !protectedIds.isEmpty(), counts,
                 Map.of(ExternalStatus.NO_EXTERNAL_DATA, (long) rows.size()), ruleTotal,
                 null, null, List.copyOf(rows));
+    }
+
+    ProcessSecretAggregateExclusions.Scope hiddenScope(String factoryId) {
+        return hiddenScope(factoryId, secretAccess.protectedProductTypeIds(factoryId));
+    }
+
+    private ProcessSecretAggregateExclusions.Scope hiddenScope(String factoryId, java.util.Set<String> ids) {
+        return ids.isEmpty() ? ProcessSecretAggregateExclusions.Scope.EMPTY
+                : secretExclusions.forHidden(factoryId, ids).scope();
     }
 
     private Calculation piece(String factoryId, CostLaborReport report,

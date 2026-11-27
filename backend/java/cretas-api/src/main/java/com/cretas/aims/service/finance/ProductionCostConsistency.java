@@ -26,6 +26,11 @@ public class ProductionCostConsistency {
 
     public void assertChangeAllowed(String factoryId, String planId) {
         lockFactory(entityManager, factoryId);
+        assertAffectedPeriodsOpen(factoryId, planId);
+    }
+
+    /** Read-only preflight. Cost writes must use assertChangeAllowed to recheck under the lock. */
+    public void assertAffectedPeriodsOpen(String factoryId, String planId) {
         // Include both the ledger's delivery date and the immutable shipment event. Allocation rows
         // also count: changing one shared batch must not rewrite another closed month's cost basis.
         List<?> dates = entityManager.createNativeQuery("""
