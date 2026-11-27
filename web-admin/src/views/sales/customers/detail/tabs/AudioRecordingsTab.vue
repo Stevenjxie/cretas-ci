@@ -95,7 +95,7 @@
             </div>
 
             <!-- Whisper 转写文本 -->
-            <div v-if="row.transcriptText" class="transcript-block">
+            <div v-if="hasTranscript(row)" class="transcript-block">
               <div class="transcript-header">
                 <el-tag size="small" type="success" effect="plain">转写文本</el-tag>
                 <span class="transcript-status-tip">(Whisper 自动转写)</span>
@@ -109,8 +109,8 @@
               </el-tag>
               <el-button link type="primary" size="small" @click="refreshSingle(row)">刷新查看</el-button>
             </div>
-            <div v-else-if="row.transcriptStatus === 'FAILED'" class="transcript-failed">
-              <el-tag size="small" type="danger" effect="plain">转写失败</el-tag>
+            <div v-else-if="row.audioOssUrl" class="transcript-failed">
+              <el-tag size="small" type="info" effect="plain">{{ t('common.attachmentlist.notTranscribed') }}</el-tag>
               <span class="transcript-hint">(请人工补录关键内容到「备注」字段)</span>
             </div>
 
@@ -307,6 +307,13 @@ const authStore = useAuthStore();
 const { factoryId, user } = storeToRefs(authStore);
 const { t } = useT();
 const audioPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function hasTranscript(row: CallRecord): boolean {
+  const text = row.transcriptText?.trim();
+  // Historical uploads stored this marker instead of a transcript. Keep it out of the UI.
+  const legacyMarker = text?.match(/^\[Sprint (\d+) W2-C-2 转写 stub\]/);
+  return !!text && legacyMarker?.[1] !== '6';
+}
 
 function openRecording(row: CallRecord) {
   if (!factoryId.value) return;

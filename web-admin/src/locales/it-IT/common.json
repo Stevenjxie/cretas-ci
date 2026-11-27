@@ -1431,6 +1431,7 @@
   "common.attachmentlist.previewOpen": "Apri allegato",
   "common.attachmentlist.previewUnavailable": "Al momento non è possibile aprire l’allegato. Chiudi e riprova.",
   "common.attachmentlist.playRecording": "Riproduci registrazione",
+  "common.attachmentlist.notTranscribed": "Non trascritto",
   "common.attachmentlist.photo": "Foto",
   "common.supplyimpactboxexposure.text_1ae5f55c5272": "Esposizione in cartoni equivalenti",
   "common.supplyimpactboxexposure.text_10bfe18bd369": "Conversione basata su istantanee immutabili del confezionamento. Le quantità riguardano solo i record tracciati, senza conteggio fisico dei cartoni.",

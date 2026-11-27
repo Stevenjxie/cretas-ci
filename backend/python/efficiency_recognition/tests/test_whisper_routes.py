@@ -2,7 +2,7 @@
 
 Validates:
 - /api/efficiency/whisper-transcribe accepts well-formed request
-- Returns success=true with placeholder transcript under stub backend (default)
+- Reports unavailable backends without returning a transcript
 - Empty audio_url returns success=false with message
 - Optional X-Internal-Secret header enforcement when configured
 """
@@ -23,7 +23,11 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-def test_transcribe_stub_returns_placeholder_transcript(client: TestClient) -> None:
+@pytest.mark.parametrize("backend", ["stub", "aliyun", "openai", "unknown"])
+def test_unavailable_backend_does_not_report_a_transcript(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    monkeypatch.setattr("efficiency_recognition.api.whisper_routes.WHISPER_BACKEND", backend)
     response = client.post(
         "/api/efficiency/whisper-transcribe",
         json={
@@ -35,13 +39,9 @@ def test_transcribe_stub_returns_placeholder_transcript(client: TestClient) -> N
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["success"] is True
-    assert body["data"] is not None
-    assert "transcript" in body["data"]
-    assert len(body["data"]["transcript"]) > 0
-    # Stub returns a recognizable placeholder
-    assert "Sprint 6 W2-C-2" in body["data"]["transcript"]
-    assert body["data"]["backend"] == "stub"
+    assert body["success"] is False
+    assert body["data"] is None
+    assert body["message"] == "未转写"
 
 
 def test_transcribe_empty_url_returns_failure(client: TestClient) -> None:
@@ -101,16 +101,3 @@ def test_internal_secret_header_check_when_configured(
         json={"audio_url": "https://example.com/test.mp3"},
     )
     assert response_ok.status_code == 200
-
-
-def test_transcribe_response_includes_call_record_id_echo(client: TestClient) -> None:
-    response = client.post(
-        "/api/efficiency/whisper-transcribe",
-        json={
-            "audio_url": "https://example.com/audio.wav",
-            "call_record_id": 1234,
-        },
-    )
-    body = response.json()
-    assert body["success"] is True
-    assert body["data"]["call_record_id"] == 1234

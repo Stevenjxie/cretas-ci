@@ -1431,6 +1431,7 @@
   "common.attachmentlist.previewOpen": "Open attachment",
   "common.attachmentlist.previewUnavailable": "The attachment cannot be opened right now. Close it and try again.",
   "common.attachmentlist.playRecording": "Play recording",
+  "common.attachmentlist.notTranscribed": "Not transcribed",
   "common.attachmentlist.photo": "Photo",
   "common.supplyimpactboxexposure.text_1ae5f55c5272": "Carton-equivalent exposure",
   "common.supplyimpactboxexposure.text_10bfe18bd369": "Converted from immutable packaging snapshots. Quantities cover the traced records only and are not a physical carton count.",

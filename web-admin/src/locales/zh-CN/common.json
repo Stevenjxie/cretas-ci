@@ -1431,6 +1431,7 @@
   "common.attachmentlist.previewOpen": "打开附件",
   "common.attachmentlist.previewUnavailable": "附件暂时打不开。请关闭后重新打开。",
   "common.attachmentlist.playRecording": "播放录音",
+  "common.attachmentlist.notTranscribed": "未转写",
   "common.attachmentlist.photo": "照片",
   "common.supplyimpactboxexposure.text_1ae5f55c5272": "箱数折合暴露",
   "common.supplyimpactboxexposure.text_10bfe18bd369": "按不可变包装快照折合，仅表示已发现链路中的数量，不是现场封箱清点。",
