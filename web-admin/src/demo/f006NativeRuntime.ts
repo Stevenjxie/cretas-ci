@@ -3,6 +3,7 @@ import { nextTick, reactive } from 'vue'
 import type { Router } from 'vue-router'
 import request from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
+import { canRecoverDemo, canStartDemo, demoActor, type DemoActor } from './demoCapability'
 import { assertLiveAdmin } from './f006DemoSupport'
 import { createDemoState, DEMO_STEPS, initializeDemo, type DemoEntity, type DemoState } from './f006Flow'
 import { beginSandbox, clearEndedSandbox, endSandbox, recoverActiveSandbox, refreshSandbox, sandboxSession } from './f006Sandbox'
@@ -21,8 +22,7 @@ export const nativeProgram: Array<{ id: NativeDemoStepId; label: string }> = DEM
   ...(step.id === 'sales-order-create' ? [{ id: 'purchase-link-sales' as const, label: '原生采购草稿关联销售需求' }] : []),
   ...(step.id === 'finished-goods-receive' ? [{ id: 'supplemental-costs' as const, label: '原生费用补录与完整成本' }] : []),
 ])
-function restoreEnabled(): boolean { try { return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(ENABLED) === 'F006:1309' } catch { return false } }
-export const nativePlayback = reactive({ enabled: restoreEnabled(), running: false, paused: true, preparing: false, ending: false, awaitingNext: false, complete: false, index: 0, label: '准备原生页面演示', stage: '', remaining: 0, error: '', atomicRequests: 0 })
+export const nativePlayback = reactive({ enabled: false, running: false, paused: true, preparing: false, ending: false, awaitingNext: false, complete: false, index: 0, label: '准备原生页面演示', stage: '', remaining: 0, error: '', atomicRequests: 0 })
 let router: Router | undefined
 let generation = 0
 let interaction = 0
@@ -41,25 +41,39 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 function wireBody(value: unknown): unknown { if(typeof value==='string'){try{return JSON.parse(value)}catch{return value}}return value }
 function unwrap(value: unknown): unknown { const body = record(value); if (body.success === false) throw new Error(String(body.message || '原生提交失败')); return typeof body.success === 'boolean' ? body.data : value }
-function validActor(): boolean { const auth = useAuthStore(); return auth.factoryId === 'F006' && Number(auth.user?.id) === 1309 && auth.currentRole === 'factory_super_admin' }
+function currentOwner(): DemoActor {
+  const auth = useAuthStore()
+  const owner = demoActor(auth.factoryId, auth.user?.id)
+  if (!owner) throw new Error('演示账号身份无效')
+  return owner
+}
+function validActor(): boolean {
+  const auth = useAuthStore()
+  return canStartDemo(auth.factoryId, auth.user?.id, auth.currentRole)
+}
+const actorStorageKey = (owner: DemoActor) => `${owner.factoryId}:${owner.actorId}`
+export function restoreNativeDemo(owner: DemoActor | null): void {
+  nativePlayback.enabled = Boolean(owner && sessionStorage.getItem(ENABLED) === actorStorageKey(owner))
+}
 function scope(): DemoState { const state = nativeDemoState.value; if (!state) throw new Error('原生演示尚未准备'); assertNativeDemoScope(state); return state }
 function persist(): void { const state = nativeDemoState.value; if (state) sessionStorage.setItem(STORAGE, JSON.stringify({ version: 1, state })) }
-export function enableNativeDemo(): void { if (!validActor()) throw new Error('仅允许F006演示账号'); nativePlayback.enabled = true; sessionStorage.setItem(ENABLED, 'F006:1309') }
+export function enableNativeDemo(): void { if (!validActor()) throw new Error('仅允许已授权的演示账号'); nativePlayback.enabled = true; sessionStorage.setItem(ENABLED, actorStorageKey(currentOwner())) }
 export function pauseNativeDemo(reason = '已暂停，点击开始继续当前页面'): void { nativePlayback.paused = true; interaction++; nativePlayback.remaining = 0; nativePlayback.stage = reason }
 function assertRunning(owner: number): void { if (owner !== generation) throw new Error('演示已结束或会话已改变'); scope() }
 async function playPoint(owner: number): Promise<void> { assertRunning(owner); while (nativePlayback.paused) { await delay(100); assertRunning(owner) } }
 function visible(element: HTMLElement): boolean { const box = element.getBoundingClientRect(); return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden' && !element.closest('[aria-hidden="true"]') }
 function loading(): boolean { return pendingReads > 0 || Date.now() - lastRead < 500 || Array.from(document.querySelectorAll<HTMLElement>('.app-content .el-loading-mask, .el-dialog .el-loading-mask, .el-drawer .el-loading-mask')).some(visible) }
 function canonicalPath(config: { url?: string; baseURL?: string }): string | undefined {
-  const sid = nativeDemoState.value?.sandboxSessionId
-  if (!sid) return undefined
+  const state = nativeDemoState.value
+  if (!state?.sandboxSessionId) return undefined
+  const { factoryId, sandboxSessionId: sid } = state
   const url = new URL(axios.getUri(config), window.location.origin)
-  const prefix = `/api/mobile/F006/demo-sandbox/sessions/${sid}/proxy/api/mobile/F006`
+  const prefix = `/api/mobile/${factoryId}/demo-sandbox/sessions/${sid}/proxy/api/mobile/${factoryId}`
   if (url.origin !== window.location.origin || !url.pathname.startsWith(prefix + '/')) return undefined
   return url.pathname.slice(prefix.length)
 }
-function readPath(path: string): string { const clean = path.startsWith('/F006/') ? path.slice(5) : path; if (!clean.startsWith('/') || clean.includes('..') || clean.startsWith('//') || /https?:/i.test(clean)) throw new Error('原生演示读取路径不合法'); return `/F006${clean}` }
-function remember(key: string, entity: DemoEntity): void { const state = scope(); if (entity.factoryId && entity.factoryId !== 'F006') throw new Error('业务回读工厂不一致'); state.entities[key] = entity; state.readbacks[key] = entity; persist() }
+function readPath(path: string): string { const prefix = `/${scope().factoryId}`; const clean = path.startsWith(prefix + '/') ? path.slice(prefix.length) : path; if (!clean.startsWith('/') || clean.includes('..') || clean.startsWith('//') || /https?:/i.test(clean)) throw new Error('原生演示读取路径不合法'); return prefix + clean }
+function remember(key: string, entity: DemoEntity): void { const state = scope(); if (entity.factoryId && entity.factoryId !== state.factoryId) throw new Error('业务回读工厂不一致'); state.entities[key] = entity; state.readbacks[key] = entity; persist() }
 
 function createUi(owner: number): NativeDemoUi {
   const until: NativeDemoUi['until'] = async (predicate, label, timeout = 90000) => {
@@ -155,18 +169,19 @@ function routeFor(step: NativeDemoStepId, state: DemoState): string {
 async function readyState(owner: number): Promise<DemoState> {
   const checkOwner = () => { if (owner !== generation) throw new Error('本轮演示已停止') }
   checkOwner()
-  if (!validActor()) throw new Error('当前账号不能运行F006原生演示')
+  if (!validActor()) throw new Error('当前账号不能运行原生演示')
+  const identity = currentOwner()
   nativePlayback.preparing = true
   try {
-    await serializeSandboxLifecycle(async()=>{checkOwner();if(!sandboxSession.value)await beginSandbox(request)})
+    await serializeSandboxLifecycle(async()=>{checkOwner();if(!sandboxSession.value)await beginSandbox(request, identity)})
     checkOwner()
     const deadline = Date.now()+420000
     while (sandboxSession.value?.status !== 'READY') { if (!sandboxSession.value || ['FAILED','ENDED'].includes(sandboxSession.value.status) || Date.now()>deadline) throw new Error('隔离演示未就绪，请结束清理后重试'); await delay(1500); checkOwner(); await serializeSandboxLifecycle(async()=>{checkOwner();await refreshSandbox(request);checkOwner()}); checkOwner() }
-    const actor = await assertLiveAdmin(); checkOwner(); if (actor.id !== '1309') throw new Error('实时演示账号不一致')
+    const actor = await assertLiveAdmin(identity.factoryId); checkOwner(); if (Number(actor.id) !== identity.actorId) throw new Error('实时演示账号不一致')
     let state = nativeDemoState.value
     if (!state) {
-      try { const saved=JSON.parse(sessionStorage.getItem(STORAGE)||'null'); if (saved?.version===1 && saved.state?.sandboxSessionId===sandboxSession.value.sessionId) {state=saved.state as DemoState;nativePlayback.awaitingNext=state.currentStep>0&&state.currentStep<nativeProgram.length;nativePlayback.complete=state.currentStep===nativeProgram.length;nativePlayback.index=Math.max(0,state.currentStep-1)} } catch { /* fresh local controller state, never substitute business data */ }
-      state ||= createDemoState(); nativeDemoState.value=state
+      try { const saved=JSON.parse(sessionStorage.getItem(STORAGE)||'null'); if (saved?.version===1 && saved.state?.factoryId === identity.factoryId && saved.state?.sandboxSessionId===sandboxSession.value.sessionId) {state=saved.state as DemoState;nativePlayback.awaitingNext=state.currentStep>0&&state.currentStep<nativeProgram.length;nativePlayback.complete=state.currentStep===nativeProgram.length;nativePlayback.index=Math.max(0,state.currentStep-1)} } catch { /* fresh local controller state, never substitute business data */ }
+      state ||= createDemoState(identity.factoryId); nativeDemoState.value=state
     }
     if(!state.context){await initializeDemo(state);checkOwner();persist()}
     assertNativeDemoScope(state); return state
@@ -204,7 +219,7 @@ async function runCurrent(): Promise<void> {
       await ui.until(()=>Boolean(adapter=nativeAdapterFor(packet.id,state)), '原生页面准备')
       await adapter!.prepare({state,context:state.context!,ui})
       await ui.hold('原表单已填写，准备提交',10)
-      await playPoint(owner); const actor=await assertLiveAdmin(); if(actor.id!=='1309')throw new Error('实时账号已改变')
+      await playPoint(owner); const actor=await assertLiveAdmin(state.factoryId); if(Number(actor.id)!==currentOwner().actorId)throw new Error('实时账号已改变')
       committing=true
       let changes: Record<string,DemoEntity>|void
       try { changes=await adapter!.commit({state,context:state.context!,ui}) } finally { committing=false }
@@ -242,13 +257,14 @@ export async function endNativeDemo(): Promise<void> {
     const deadline=Date.now()+90000
     while(nativePlayback.atomicRequests>0||pendingReads>0){if(Date.now()>deadline)throw new Error('原生请求尚未结束，保留隔离，请稍后重试');await delay(100)}
     await serializeSandboxLifecycle(async()=>{
-      if(!validActor())throw new Error('结束时账号身份已变化')
-      if(!sandboxSession.value){await recoverActiveSandbox(request);if(!validActor())throw new Error('核对时账号已变化');noActiveVerified=sandboxSession.value===null}
+      const identity = currentOwner()
+      if(!canRecoverDemo(identity))throw new Error('结束时账号身份已变化')
+      if(!sandboxSession.value){await recoverActiveSandbox(request, identity);if(!canRecoverDemo(currentOwner()))throw new Error('核对时账号已变化');noActiveVerified=sandboxSession.value===null}
       if(sandboxSession.value){
         const sid=sandboxSession.value.sessionId;let ended=await endSandbox(request);const deadline=Date.now()+420000
         while(ended.status!=='ENDED'){
           if(ended.status==='FAILED'||Date.now()>deadline)throw new Error('服务端清理尚未确认，保留隔离，请重试结束')
-          await delay(1500);if(!validActor()||sandboxSession.value?.sessionId!==sid)throw new Error('清理时身份或会话已改变')
+          await delay(1500);if(!canRecoverDemo(currentOwner())||sandboxSession.value?.sessionId!==sid)throw new Error('清理时身份或会话已改变')
           ended=await refreshSandbox(request)
         }
       }
@@ -259,13 +275,12 @@ export async function endNativeDemo(): Promise<void> {
 
 export function installNativeDemoRuntime(value: Router): () => void {
   router=value
-  if(validActor()&&sessionStorage.getItem(ENABLED)==='F006:1309')nativePlayback.enabled=true
   const removeGuard=value.beforeEach((to,from)=>{if(expectedNavigation===to.fullPath){expectedNavigation=undefined;return true}if(nativePlayback.enabled&&!nativePlayback.complete&&to.fullPath!==from.fullPath&&(holdSubmittedPage||nativePlayback.running||nativePlayback.awaitingNext)){nativePlayback.stage='停留在当前原生页面，请使用“下一模块”切换';return false};return true})
   const manual=(event:Event)=>{if(event.isTrusted&&nativePlayback.running&&!(event.target instanceof Element&&event.target.closest('[data-native-demo-toolbar]')))pauseNativeDemo('已暂停：检测到人工操作，点击开始继续')}
   const visibility=()=>{if(document.hidden&&nativePlayback.running)pauseNativeDemo('已暂停：窗口切到后台，返回后点击开始继续')}
   document.addEventListener('pointerdown',manual,true);document.addEventListener('keydown',manual,true);document.addEventListener('visibilitychange',visibility)
   const interceptor=request.interceptors.request.use(config=>{
-    if(stoppedWriteFence&&(config.method||'GET').toUpperCase()!=='GET'&&/\/F006\//.test(config.url||''))return Promise.reject(new Error('本轮演示已结束，请等待页面重新载入'))
+    if(stoppedWriteFence&&(config.method||'GET').toUpperCase()!=='GET'&& (config.url || '').includes(`/${useAuthStore().factoryId}/`))return Promise.reject(new Error('本轮演示已结束，请等待页面重新载入'))
     if(!nativeDemoState.value||!nativePlayback.enabled)return config
     const configured=axios.getAdapter(config.adapter||request.defaults.adapter), adapter=originalAdapters.get(configured)||configured
     const method=(config.method||'GET').toUpperCase()

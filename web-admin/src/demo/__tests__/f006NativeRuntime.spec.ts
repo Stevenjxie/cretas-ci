@@ -22,11 +22,13 @@ vi.mock('@/api/request',async()=>{
   client.interceptors.response.use(response=>response.data)
   return{default:client}
 })
+import { demoCapability } from '../demoCapability'
 import request from '@/api/request'
 import { endNativeDemo, installNativeDemoRuntime, nativePlayback, nextNativeModule, startNativeDemo } from '../f006NativeRuntime'
 
 let router:Router,dispose:(()=>void)|undefined
 beforeEach(async()=>{
+  demoCapability.value={factoryId:'F006',actorId:1309,canStart:true,canRecover:true}
   vi.useFakeTimers();sessionStorage.clear();fixture.responseOk=true
   vi.spyOn(document,'hidden','get').mockReturnValue(false)
   fixture.state!.value={schemaVersion:2,sandboxSessionId:'unit-session',factoryId:'F006',runKey:'DEMO-F006-FLOW-20261105-unit',currentStep:0,entities:{},readbacks:{},completed:[],context:{supplier:{},customer:{},material:{},packaging:{},product:{},rawWarehouse:{},workshopWarehouse:{},processes:[],rawQuantity:1.25,finishedQuantity:4}}

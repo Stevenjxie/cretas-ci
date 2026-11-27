@@ -46,7 +46,7 @@ it('tracks actual transport before envelope unwrapping and balances retry/dispos
   const finish = vi.fn()
   const client = axios.create({adapter:async config => ({data:{success:true,data:['actual']},status:200,statusText:'OK',headers:{},config})})
   client.interceptors.response.use(response => response.data)
-  const dispose = installPresentationReadTracking(client,{isActive:()=>true,onStart:()=>{pending++},onFinish:failed=>{pending--;finish(failed)}})
+  const dispose = installPresentationReadTracking(client,{isActive:()=>true,factoryId:()=> 'F006',onStart:()=>{pending++},onFinish:failed=>{pending--;finish(failed)}})
   await expect(client.get('/F006/production/batches')).resolves.toEqual({success:true,data:['actual']})
   expect(pending).toBe(0); expect(finish).toHaveBeenLastCalledWith(false)
   await client.get('/F006/production/batches')
@@ -62,7 +62,7 @@ it('a pre-adapter guard rejection leaves no pending reads and can recover', asyn
   const failure = vi.fn()
   const client = axios.create({adapter:async config => ({data:{success:true},status:200,statusText:'OK',headers:{},config})})
   client.interceptors.request.use(config => { if(rejectGuard) throw new Error('scope guard'); return config })
-  const dispose = installPresentationReadTracking(client,{isActive:()=>true,onStart:()=>{pending++},onFinish:()=>{pending--},onFailure:failure})
+  const dispose = installPresentationReadTracking(client,{isActive:()=>true,factoryId:()=> 'F006',onStart:()=>{pending++},onFinish:()=>{pending--},onFailure:failure})
   await expect(client.get('/F006/production/batches')).rejects.toThrow('scope guard')
   expect(pending).toBe(0); expect(failure).toHaveBeenCalledTimes(1)
   rejectGuard = false

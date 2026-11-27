@@ -4,6 +4,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.demo.DemoSandboxGatewayService;
 import com.cretas.aims.utils.TokenUtils;
@@ -26,16 +27,28 @@ import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
 
-/** Authenticated F006 gateway for the isolated, resettable demo sandbox. */
+/** Authenticated gateway for isolated, resettable demo sandboxes. */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/mobile/{factoryId}/demo-sandbox")
-@Tag(name = "F006 Demo Sandbox")
+@Tag(name = "Demo Sandbox")
 public class DemoSandboxController {
 
     private final DemoSandboxGatewayService gateway;
     private final MobileService mobileService;
     private final UserRepository userRepository;
+
+    @GetMapping("/capability")
+    public ApiResponse<Map<String, Boolean>> capability(
+            @PathVariable String factoryId,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        User actor = authenticatedFactoryActor(factoryId, authorization);
+        boolean canRecover = gateway.canRecover(actor);
+        return ApiResponse.success(Map.of(
+                "canStart", gateway.canStart(actor),
+                "canRecover", canRecover,
+                "hasActiveSession", canRecover && gateway.activeSession(actor).isPresent()));
+    }
 
     @PostMapping("/sessions")
     @Operation(summary = "创建 F006 演示沙盒会话")
@@ -116,24 +129,34 @@ public class DemoSandboxController {
     }
 
     private User currentFactoryActor(String factoryId, String authorization) {
-        if (!DemoSandboxGatewayService.FACTORY_ID.equals(factoryId)) {
-            throw new BusinessException(403, "演示沙盒仅限 F006 工厂")
-                    .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
-        }
+        gateway.assertFactoryAllowed(factoryId);
+        return authenticatedFactoryActor(factoryId, authorization);
+    }
+
+    private User authenticatedFactoryActor(String factoryId, String authorization) {
         try {
-            String token = TokenUtils.extractToken(authorization);
-            com.cretas.aims.dto.user.UserDTO tokenUser = mobileService.getUserFromToken(token);
-            if (tokenUser == null || tokenUser.getId() == null) {
+            AuthenticatedActor authenticated = AuthenticatedActor.fromCurrentRequest().orElse(null);
+            Long actorId;
+            String tokenFactoryId;
+            if (authenticated != null) {
+                if (authenticated.isPlatformAdmin()) throw DemoSandboxGatewayService.factoryRequired();
+                actorId = authenticated.id();
+                tokenFactoryId = authenticated.factoryId();
+            } else {
+                var tokenUser = mobileService.getUserFromToken(TokenUtils.extractToken(authorization));
+                actorId = tokenUser == null ? null : tokenUser.getId();
+                tokenFactoryId = tokenUser == null ? null : tokenUser.getFactoryId();
+            }
+            if (actorId == null) {
                 throw new BusinessException(401, "未授权 — JWT 解析失败");
             }
-            User actor = userRepository.findById(tokenUser.getId()).orElse(null);
+            User actor = userRepository.findById(actorId).orElse(null);
             if (actor == null) {
                 throw new BusinessException(401, "未授权 — 用户不存在");
             }
             if (!factoryId.equals(actor.getFactoryId())
-                    || !DemoSandboxGatewayService.FACTORY_ID.equals(actor.getFactoryId())) {
-                throw new BusinessException(403, "演示沙盒仅限 F006 工厂")
-                        .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
+                    || !factoryId.equals(tokenFactoryId)) {
+                throw DemoSandboxGatewayService.factoryRequired();
             }
             return actor;
         } catch (BusinessException e) {

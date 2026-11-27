@@ -9,7 +9,8 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
-from orchestrator import CONTAINERS, VOLUMES, NETWORK, atomic_json, JDBC_URL
+from orchestrator import atomic_json
+from slot_identity import SlotIdentity, validate_ports
 from node_credentials import issue_node_token
 
 WINDOWS_PRIVATE_ROOT = Path('C:/Users/Steve/Documents/F006演示-20261105')
@@ -61,11 +62,17 @@ def _private_mode(path, mode, platform_name):
     if _platform_kind(platform_name) == 'linux':
         Path(path).chmod(mode)
 
-def create(root, jar, baseline, fingerprint, platform_name=None):
+def create(root, jar, baseline, fingerprint, platform_name=None, *, identity=SlotIdentity(),
+           manager_port=10041, java_port=10040, redis_port=6387):
     kind = _platform_kind(platform_name)
     root = _approved_root(root, kind)
     if not jar.is_file() or not (baseline/'manifest.json').is_file(): raise RuntimeError('JAR and verified baseline are required')
     if len(fingerprint) != 64 or any(c not in '0123456789abcdef' for c in fingerprint): raise RuntimeError('production signing-key fingerprint is required, never the key')
+    validate_ports(identity, manager_port, java_port, redis_port)
+    baseline_manifest = json.loads((baseline/'manifest.json').read_text(encoding='utf-8'))
+    if (baseline_manifest.get('tenant') != identity.factory_id
+            or baseline_manifest.get('actorId', 1309 if identity == SlotIdentity() else None) != identity.actor_id):
+        raise RuntimeError('baseline factory or actor does not match the new slot')
     root.mkdir(mode=0o700)
     _private_mode(root, 0o700, kind)
     if kind == 'windows':
@@ -73,9 +80,9 @@ def create(root, jar, baseline, fingerprint, platform_name=None):
         subprocess.run(['icacls',str(root),'/inheritance:r','/grant:r',user+':(OI)(CI)F','SYSTEM:(OI)(CI)F'],capture_output=True,check=True)
     private_jar = root/'app.jar'; shutil.copyfile(jar,private_jar); _private_mode(private_jar,0o600,kind)
     pg_password = secrets.token_urlsafe(48); signing_key = secrets.token_urlsafe(64); control_key = secrets.token_urlsafe(48)
-    token = issue_node_token(signing_key)
+    token = issue_node_token(signing_key, identity=identity)
     properties = {
-        'server.port':'10040','server.address':'0.0.0.0','spring.profiles.include':'pg','spring.datasource.url':JDBC_URL,
+        'server.port':'10040','server.address':'0.0.0.0','spring.profiles.include':'pg','spring.datasource.url':identity.jdbc_url,
         'spring.datasource.username':'cretas_sandbox','spring.datasource.password':pg_password,
         'spring.datasource.driver-class-name':'org.postgresql.Driver', 'spring.jpa.properties.hibernate.dialect':'org.hibernate.dialect.PostgreSQLDialect',
         'camera.save.path':'/opt/app/data/camera-images',
@@ -88,22 +95,34 @@ def create(root, jar, baseline, fingerprint, platform_name=None):
         'python-smartbi.url':'http://127.0.0.1:9','grpc.client.embedding-service.address':'static://127.0.0.1:9',
         'logging.file.name':'/opt/app/data/sandbox.log','logging.file.path':'/opt/app/data/logs','spring.lifecycle.timeout-per-shutdown-phase':'20s',
     }
+    properties.update({'cretas.demo-sandbox.node.factory-id':identity.factory_id,
+        'cretas.demo-sandbox.node.actor-id':str(identity.actor_id),
+        'cretas.demo-sandbox.node.actor-username':identity.actor_username,
+        'cretas.demo-sandbox.node.slot':identity.name})
     property_file = root/'application-sandbox.properties'
     property_file.write_text('\n'.join(k+'='+v for k,v in properties.items())+'\n',encoding='utf-8')
     _private_mode(property_file,0o600,kind)
-    ops = {'db_name':'f006_demo_sandbox','pg_user':'cretas_sandbox','pg_password':pg_password,'network':NETWORK,
-        'containers':CONTAINERS,'volumes':VOLUMES,'instance_id':str(uuid.uuid4()),'identity_path':str(root/'physical-identity.private.json'),
+    ops = {**identity.fields(), **identity.topology(), 'db_name':identity.database,
+        'manager_port':manager_port,'java_port':java_port,'redis_port':redis_port,
+        'pg_user':'cretas_sandbox','pg_password':pg_password,'instance_id':str(uuid.uuid4()),'identity_path':str(root/'physical-identity.private.json'),
         'baseline_dir':str(baseline),'java_jar':str(private_jar),'java_properties':str(property_file),'baseline_proof_path':str(root/'baseline-proof.private.json')}
     ops_file = root/'orchestrator.private.json'; atomic_json(ops_file,ops); _private_mode(ops_file,0o600,kind)
-    runtime = {'listen_host':'127.0.0.1','listen_port':10041,'allowed_actor_id':1309,'strict_security':True,
-        'control_key':control_key,'sandbox_bearer_token':token,'java_base_url':'http://127.0.0.1:10040','sandbox_base_url':'http://127.0.0.1:10040',
-        'sandbox_db_name':'f006_demo_sandbox','pg_access_mode':'DOCKER_EXEC_ONLY','sandbox_redis_port':6387,
+    runtime = {**identity.fields(), 'listen_host':'127.0.0.1','listen_port':manager_port,'allowed_actor_id':identity.actor_id,'strict_security':True,
+        'control_key':control_key,'sandbox_bearer_token':token,'java_base_url':f'http://127.0.0.1:{java_port}','sandbox_base_url':'http://127.0.0.1:10040',
+        'sandbox_db_name':identity.database,'pg_access_mode':'DOCKER_EXEC_ONLY','sandbox_redis_port':redis_port,'sandbox_java_port':java_port,
         'manifest_path':str(root/'sessions.private.json'),'sandbox_file_root':str(root/'files'),'orchestrator_config_path':str(ops_file)}
     runtime_file = root/'runtime.private.json'; atomic_json(runtime_file,runtime); _private_mode(runtime_file,0o600,kind)
     return {'root':str(root),'jarSha256':hashlib.sha256(private_jar.read_bytes()).hexdigest()}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--root',required=True); parser.add_argument('--jar',required=True)
-    parser.add_argument('--baseline',required=True); parser.add_argument('--production-fingerprint-file',required=True); args = parser.parse_args()
+    parser.add_argument('--baseline',required=True); parser.add_argument('--production-fingerprint-file',required=True)
+    parser.add_argument('--factory-id', default='F006'); parser.add_argument('--actor-id', type=int)
+    parser.add_argument('--actor-username'); parser.add_argument('--slot')
+    parser.add_argument('--manager-port', type=int, default=10041); parser.add_argument('--java-port', type=int, default=10040)
+    parser.add_argument('--redis-port', type=int, default=6387); args = parser.parse_args()
+    identity = SlotIdentity() if args.factory_id == 'F006' and args.actor_id is None else SlotIdentity(
+        args.factory_id, args.actor_id, args.actor_username, args.slot)
     fingerprint = json.loads(Path(args.production_fingerprint_file).read_text(encoding='utf-8'))['sha256']
-    print(json.dumps(create(Path(args.root).resolve(),Path(args.jar).resolve(),Path(args.baseline).resolve(),fingerprint)))
+    print(json.dumps(create(Path(args.root).resolve(),Path(args.jar).resolve(),Path(args.baseline).resolve(),fingerprint,
+        identity=identity, manager_port=args.manager_port, java_port=args.java_port, redis_port=args.redis_port)))

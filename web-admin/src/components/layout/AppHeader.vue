@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canStartDemo } from '@/demo/demoCapability';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { navigationLabel } from '@/i18n/navigation';
@@ -97,7 +98,7 @@ const userInfo = computed(() => ({
   role: authStore.roleMetadata?.displayName || t('common.header.role'),
   factoryId: authStore.factoryId
 }));
-const showF006Demo = computed(() => authStore.factoryId === 'F006' && authStore.currentRole === 'factory_super_admin' && Number(authStore.user?.id) === 1309);
+const showF006Demo = computed(() => canStartDemo(authStore.factoryId, authStore.user?.id, authStore.currentRole));
 
 // 切换侧边栏（桌面折叠 / 移动端打开抽屉）
 function toggleSidebar() {

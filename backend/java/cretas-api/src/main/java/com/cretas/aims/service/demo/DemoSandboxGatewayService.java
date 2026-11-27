@@ -13,17 +13,22 @@ import okhttp3.Response;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Authenticated gateway to the isolated F006 demo sandbox manager. */
+/** Authenticated gateway to the isolated demo sandbox managers. */
 @Service
 public class DemoSandboxGatewayService {
 
@@ -33,12 +38,15 @@ public class DemoSandboxGatewayService {
     public static final String DEMO_ACTOR_USERNAME = "f006_admin";
     public static final String CONTROL_KEY_HEADER = "X-Sandbox-Control-Key";
     public static final String ACTOR_HEADER = "X-Sandbox-Actor-Id";
+    public static final String FACTORY_HEADER = "X-Sandbox-Factory-Id";
+    public static final String SLOT_HEADER = "X-Sandbox-Slot";
     public static final int MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
     private static final int MIN_CONTROL_KEY_LENGTH = 32;
 
     private final ObjectMapper objectMapper;
     private final OkHttpClient httpClient;
     private final boolean testManagerEndpoint;
+    private Map<String, Slot> factories = Map.of();
 
     @Value("${cretas.demo.sandbox.enabled:false}")
     private boolean enabled;
@@ -73,6 +81,55 @@ public class DemoSandboxGatewayService {
         this.testManagerEndpoint = testManagerEndpoint;
     }
 
+    @Autowired
+    void bindFactories(Environment environment) {
+        factories = Binder.get(environment).bind("cretas.demo.sandbox.factories",
+                Bindable.mapOf(String.class, Slot.class)).orElse(Map.of());
+    }
+
+    public record Slot(Long actorId, String actorUsername, String managerBaseUrl, String controlKey, String slot) {
+        @Override
+        public String toString() {
+            return "DemoSandboxSlot[" + slot + "]";
+        }
+    }
+
+    private Slot configuredSlot(String factoryId) {
+        if (factoryId == null) return null;
+        Slot slot = factories.get(factoryId);
+        return slot != null || !FACTORY_ID.equals(factoryId) ? slot
+                : new Slot(DEMO_ACTOR_ID, DEMO_ACTOR_USERNAME, managerBaseUrl, controlKey, "f006");
+    }
+
+    public void assertFactoryAllowed(String factoryId) {
+        if (configuredSlot(factoryId) == null) throw factoryRequired();
+    }
+
+    public static BusinessException factoryRequired() {
+        return new BusinessException(403, "演示沙盒工厂未配置或身份工厂不一致")
+                .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
+    }
+
+    public boolean isConfiguredActorId(Long userId) {
+        return userId != null && (Objects.equals(configuredSlot(FACTORY_ID).actorId(), userId)
+                || factories.values().stream().anyMatch(slot -> userId.equals(slot.actorId())));
+    }
+
+    public boolean isBoundActor(User actor) {
+        Slot slot = actor == null ? null : configuredSlot(actor.getFactoryId());
+        return slot != null && Objects.equals(slot.actorId(), actor.getId());
+    }
+
+    public boolean canStart(User actor) {
+        return enabled && isBoundActor(actor) && REQUIRED_ROLE.equals(actor.getRoleCode())
+                && Objects.equals(configuredSlot(actor.getFactoryId()).actorUsername(), actor.getUsername())
+                && !Boolean.FALSE.equals(actor.getIsActive());
+    }
+
+    public boolean canRecover(User actor) {
+        return enabled && isBoundActor(actor);
+    }
+
     public Map<String, Object> create(User actor) {
         assertCreateActor(actor);
         return managerJson("POST", "/sessions", actor, null, null, null, null);
@@ -92,16 +149,14 @@ public class DemoSandboxGatewayService {
 
     /** Read the actor-bound active session; an empty data envelope means none. */
     public Optional<Map<String, Object>> activeSession(User actor) {
-        if (actor == null || !FACTORY_ID.equals(actor.getFactoryId())) {
-            throw new BusinessException(403, "演示沙盒仅限 F006 工厂")
-                    .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
-        }
+        assertFactoryAllowed(actor == null ? null : actor.getFactoryId());
         // Existing sessions remain fenced even if the actor's mutable role changes.
-        if (actor.getId() != DEMO_ACTOR_ID) {
-            return Optional.empty();
+        if (!isBoundActor(actor)) {
+            if (FACTORY_ID.equals(actor.getFactoryId())) return Optional.empty();
+            throw actorRequired();
         }
         if (!enabled) return Optional.empty(); // Disabled nodes expose a clean null active-session state.
-        assertEnabledConfiguration();
+        assertEnabledConfiguration(configuredSlot(actor.getFactoryId()));
         Map<String, Object> data = managerJson("GET", "/actors/" + actor.getId() + "/session",
                 actor, null, null, null, null);
         if (data.isEmpty() || "ENDED".equalsIgnoreCase(String.valueOf(data.get("status")))) {
@@ -119,21 +174,22 @@ public class DemoSandboxGatewayService {
                              String contentType,
                              byte[] body) {
         assertCreateActor(actor);
-        String targetPath = validateTargetPath(rawTargetPath);
+        String prefix = "/api/mobile/" + actor.getFactoryId();
+        String targetPath = validateTargetPath(rawTargetPath, prefix);
         if (body != null && body.length > MAX_REQUEST_BODY_BYTES) {
             throw new BusinessException(413, "演示沙盒请求体不能超过 16 MiB")
                     .withCode("DEMO_SANDBOX_REQUEST_TOO_LARGE");
         }
         String checkedId = checkedSessionId(sessionId);
         if ("POST".equalsIgnoreCase(method)
-                && "/api/mobile/F006/smart-bi/factory-analysis".equals(targetPath.replaceAll(";[^/]*", ""))) {
+                && (prefix + "/smart-bi/factory-analysis").equals(targetPath.replaceAll(";[^/]*", ""))) {
             assertAnalysisSessionReady(actor, checkedId);
             throw new BusinessException(409, ErrorMessages.text("demoSandbox.analysisUnavailable"))
                     .withCode("DEMO_SANDBOX_ANALYSIS_UNAVAILABLE")
                     .withHint(ErrorMessages.text("demoSandbox.analysisUnavailableHint"));
         }
         String path = "/sessions/" + checkedId + "/proxy" + targetPath;
-        String url = managerUrl(path, query);
+        String url = managerUrl(actor, path, query);
         Request.Builder request = new Request.Builder().url(url).method(
                 method == null || method.isBlank() ? "GET" : method.toUpperCase(),
                 requestBody(method, body, contentType));
@@ -175,7 +231,7 @@ public class DemoSandboxGatewayService {
                                              String idempotencyKey,
                                              String contentType,
                                              byte[] body) {
-        String url = managerUrl(path, query);
+        String url = managerUrl(actor, path, query);
         Request.Builder request = new Request.Builder().url(url).method(method,
                 requestBody(method, body, contentType));
         addControlHeaders(request, actor);
@@ -191,7 +247,12 @@ public class DemoSandboxGatewayService {
                 throw new BusinessException(response.code(), "演示沙盒管理器拒绝请求")
                         .withCode("DEMO_SANDBOX_MANAGER_HTTP_ERROR");
             }
-            return parseManagerData(bytes);
+            Map<String, Object> data = parseManagerData(bytes);
+            if (!data.isEmpty()) {
+                Object factory = data.putIfAbsent("factoryId", actor.getFactoryId());
+                if (factory != null && !actor.getFactoryId().equals(factory)) throw factoryRequired();
+            }
+            return data;
         } catch (BusinessException e) {
             throw e;
         } catch (IOException e) {
@@ -226,10 +287,24 @@ public class DemoSandboxGatewayService {
 
     @PostConstruct
     void validateConfiguration() {
-        if (enabled) {
-            assertEnabledConfiguration();
-            validateManagerBaseUrl();
-        }
+        if (!enabled) return;
+        Map<String, Slot> active = new LinkedHashMap<>(factories);
+        active.putIfAbsent(FACTORY_ID, configuredSlot(FACTORY_ID));
+        var endpoints = new HashSet<Integer>();
+        var controlKeys = new HashSet<String>();
+        var slotNames = new HashSet<String>();
+        active.forEach((factoryId, slot) -> {
+            if (!factoryId.matches("[A-Z][A-Z0-9_]{0,31}") || slot.actorId() == null || slot.actorId() <= 0
+                    || slot.actorUsername() == null || slot.actorUsername().isBlank()
+                    || slot.slot() == null || !slot.slot().matches("[a-z0-9][a-z0-9-]{0,31}")) {
+                throw new IllegalStateException("Invalid demo sandbox factory or slot identity");
+            }
+            assertEnabledConfiguration(slot);
+            int port = validateManagerBaseUrl(slot);
+            if (!endpoints.add(port) || !controlKeys.add(slot.controlKey()) || !slotNames.add(slot.slot())) {
+                throw new IllegalStateException("Each demo factory requires a distinct manager, control key and slot");
+            }
+        });
     }
 
     private void assertCreateActor(User actor) {
@@ -238,34 +313,35 @@ public class DemoSandboxGatewayService {
             throw new BusinessException(403, "演示沙盒仅限工厂超级管理员")
                     .withCode("DEMO_SANDBOX_ROLE_REQUIRED");
         }
-        if (!DEMO_ACTOR_USERNAME.equals(actor.getUsername())) {
-            throw new BusinessException(403, "演示沙盒仅限 f006_admin 演示账号")
-                    .withCode("DEMO_SANDBOX_ACTOR_REQUIRED");
+        if (!canStart(actor)) {
+            throw actorRequired();
         }
     }
 
     private void assertBoundActor(User actor) {
-        if (actor == null || !FACTORY_ID.equals(actor.getFactoryId())) {
-            throw new BusinessException(403, "演示沙盒仅限 F006 工厂")
-                    .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
-        }
-        if (actor.getId() != DEMO_ACTOR_ID) {
-            throw new BusinessException(403, "演示沙盒仅限 f006_admin 演示账号")
-                    .withCode("DEMO_SANDBOX_ACTOR_REQUIRED");
-        }
-        assertEnabledConfiguration();
+        assertFactoryAllowed(actor == null ? null : actor.getFactoryId());
+        if (!isBoundActor(actor)) throw actorRequired();
+        assertEnabledConfiguration(configuredSlot(actor.getFactoryId()));
     }
 
-    private void assertEnabledConfiguration() {
-        if (!enabled || controlKey == null || controlKey.length() < MIN_CONTROL_KEY_LENGTH) {
+    private BusinessException actorRequired() {
+        return new BusinessException(403, "演示沙盒仅限已配置的演示账号")
+                .withCode("DEMO_SANDBOX_ACTOR_REQUIRED");
+    }
+
+    private void assertEnabledConfiguration(Slot slot) {
+        if (!enabled || slot.controlKey() == null || slot.controlKey().length() < MIN_CONTROL_KEY_LENGTH) {
             throw new BusinessException(503, "演示沙盒当前未启用")
                     .withCode("DEMO_SANDBOX_DISABLED");
         }
     }
 
     private void addControlHeaders(Request.Builder request, User actor) {
-        request.header(CONTROL_KEY_HEADER, controlKey);
+        Slot slot = configuredSlot(actor.getFactoryId());
+        request.header(CONTROL_KEY_HEADER, slot.controlKey());
         request.header(ACTOR_HEADER, String.valueOf(actor.getId()));
+        request.header(FACTORY_HEADER, actor.getFactoryId());
+        request.header(SLOT_HEADER, slot.slot());
     }
 
     private RequestBody requestBody(String method, byte[] body, String contentType) {
@@ -279,35 +355,34 @@ public class DemoSandboxGatewayService {
         return RequestBody.create(body == null ? new byte[0] : body, mediaType);
     }
 
-    private String managerUrl(String path, String query) {
-        validateManagerBaseUrl();
+    private String managerUrl(User actor, String path, String query) {
+        Slot slot = configuredSlot(actor.getFactoryId());
+        validateManagerBaseUrl(slot);
+        String managerBaseUrl = slot.managerBaseUrl();
         String baseText = managerBaseUrl.endsWith("/")
                 ? managerBaseUrl.substring(0, managerBaseUrl.length() - 1) : managerBaseUrl;
         return baseText + path + (query == null || query.isBlank() ? "" : "?" + query);
     }
 
-    private void validateManagerBaseUrl() {
+    private int validateManagerBaseUrl(Slot slot) {
         URI base;
         try {
-            base = URI.create(managerBaseUrl);
+            base = URI.create(slot.managerBaseUrl());
         } catch (Exception e) {
             throw new BusinessException(503, "演示沙盒管理器地址无效", e)
                     .withCode("DEMO_SANDBOX_MANAGER_URL_INVALID");
         }
-        boolean fixedEndpoint = !"http".equalsIgnoreCase(base.getScheme())
-                || !"127.0.0.1".equals(base.getHost())
-                || base.getPort() != 10041;
-        boolean dynamicTestEndpoint = testManagerEndpoint
-                && "http".equalsIgnoreCase(base.getScheme())
-                && ("127.0.0.1".equals(base.getHost()) || "localhost".equalsIgnoreCase(base.getHost()))
-                && base.getPort() > 0;
-        if ((!testManagerEndpoint && fixedEndpoint) || (testManagerEndpoint && !dynamicTestEndpoint)
+        boolean loopback = "127.0.0.1".equals(base.getHost())
+                || (testManagerEndpoint && "localhost".equalsIgnoreCase(base.getHost()));
+        if (!"http".equalsIgnoreCase(base.getScheme()) || !loopback || base.getPort() < 1 || base.getPort() > 65535
+                || (!testManagerEndpoint && "f006".equals(slot.slot()) && base.getPort() != 10041)
                 || base.getRawUserInfo() != null
                 || (base.getRawPath() != null && !base.getRawPath().isEmpty() && !"/".equals(base.getRawPath()))
                 || base.getRawQuery() != null || base.getRawFragment() != null) {
-            throw new BusinessException(503, "演示沙盒管理器必须是固定 loopback 端点 http://127.0.0.1:10041")
+            throw new BusinessException(503, "演示沙盒管理器必须是独立的 loopback 端点")
                     .withCode("DEMO_SANDBOX_MANAGER_NOT_LOOPBACK");
         }
+        return base.getPort();
     }
 
     private String checkedSessionId(String value) {
@@ -319,20 +394,25 @@ public class DemoSandboxGatewayService {
         }
     }
 
-    private String validateTargetPath(String rawTargetPath) {
+    private String validateTargetPath(String rawTargetPath, String prefix) {
         if (rawTargetPath == null || rawTargetPath.isBlank()
                 || rawTargetPath.contains("%")
                 || rawTargetPath.contains("\\")
                 || rawTargetPath.contains("..")
-                || !rawTargetPath.startsWith("/api/mobile/F006/")) {
+                || !rawTargetPath.startsWith("/api/mobile/")) {
             throw new BusinessException(400, "演示沙盒目标路径不安全")
                     .withCode("DEMO_SANDBOX_TARGET_PATH_INVALID");
         }
-        if ("/api/mobile/F006/auth/me".equals(rawTargetPath)) {
+        if (!rawTargetPath.startsWith(prefix + "/")) {
+            if (rawTargetPath.matches("/api/mobile/[A-Z][A-Z0-9_]{0,31}/.*")) throw factoryRequired();
+            throw new BusinessException(400, "演示沙盒目标路径不安全")
+                    .withCode("DEMO_SANDBOX_TARGET_PATH_INVALID");
+        }
+        if ((prefix + "/auth/me").equals(rawTargetPath)) {
             throw new BusinessException(403, "auth/me 必须由前端使用生产接口")
                     .withCode("DEMO_SANDBOX_AUTH_ME_FORBIDDEN");
         }
-        if ("/api/mobile/F006/demo-sandbox-node/identity".equals(rawTargetPath)) {
+        if ((prefix + "/demo-sandbox-node/identity").equals(rawTargetPath)) {
             throw new BusinessException(403, "沙盒节点身份接口不可经由代理访问")
                     .withCode("DEMO_SANDBOX_NODE_IDENTITY_FORBIDDEN");
         }

@@ -5,7 +5,7 @@ import { sandboxSession, updateSandboxSession, type SandboxSession } from '@/dem
 
 const readySession: SandboxSession = {
   sessionId: '8ba01349-0595-4fa2-892a-18ce2f99986f',
-  actor: 1309,
+  actor: 1309, factoryId: 'F006',
   status: 'READY',
   generation: 1,
 }

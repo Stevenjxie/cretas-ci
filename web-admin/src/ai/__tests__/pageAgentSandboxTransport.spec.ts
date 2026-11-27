@@ -21,7 +21,7 @@ it('observes the final owned sandbox destination when the sandbox wrapper was in
   const xhrSend = vi.fn();
   window.fetch = fetchSend; XMLHttpRequest.prototype.open = xhrOpen; XMLHttpRequest.prototype.send = xhrSend;
   installSandboxNetworkBoundary();
-  updateSandboxSession({ sessionId: sid, actor: 1309, status: 'READY' });
+  updateSandboxSession({ sessionId: sid, actor: 1309, factoryId: 'F006', status: 'READY' });
   const beforeBusiness = vi.fn(); const blocked = vi.fn();
   remove = installAgentTransport({ scope: () => ({ factoryId: 'F006', actorId: '1309', sandboxId: sid }),
     allowControl: () => false, resolveUrl: sandboxRequestUrl, beforeBusiness,

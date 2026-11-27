@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { beginSandbox, clearEndedSandbox, endSandbox, recoverActiveSandbox, refreshSandbox, sandboxRequestUrl, sandboxSession, selectSandboxActor, updateSandboxSession, type SandboxSession } from '../f006Sandbox'
 const id = '8ba01349-0595-4fa2-892a-18ce2f99986f'
-const ready: SandboxSession = { sessionId: id, actor: 1309, status: 'READY', generation: 1 }
+const owner = { factoryId: 'F006', actorId: 1309 }
+const ready: SandboxSession = { sessionId: id, actor: 1309, factoryId: 'F006', status: 'READY', generation: 1 }
 describe('F006 sandbox request and cleanup boundary', () => {
   beforeEach(() => { sandboxSession.value = null; localStorage.clear(); sessionStorage.clear() })
   it('routes every F006 business verb through the active isolated session', () => {
@@ -10,6 +11,19 @@ describe('F006 sandbox request and cleanup boundary', () => {
       expect(sandboxRequestUrl('/api/mobile/F006/sales/orders?page=1', verb)).toBe(`/api/mobile/F006/demo-sandbox/sessions/${id}/proxy/api/mobile/F006/sales/orders?page=1`)
     }
     expect(sandboxRequestUrl('/api/mobile/auth/me')).toBe('/api/mobile/auth/me')
+  })
+  it('routes LSMDEMO through its slot and keeps recovery state separate from F006', () => {
+    updateSandboxSession(ready)
+    selectSandboxActor(1765, 'LSMDEMO')
+    expect(sandboxSession.value).toBeNull()
+    const lsmdemoId = '0fd69b80-3984-4d55-931c-c0183fda9ec1'
+    updateSandboxSession({ ...ready, sessionId: lsmdemoId, actor: 1765, factoryId: 'LSMDEMO' })
+    expect(sandboxRequestUrl('/api/mobile/LSMDEMO/sales/orders', 'POST')).toBe(
+      `/api/mobile/LSMDEMO/demo-sandbox/sessions/${lsmdemoId}/proxy/api/mobile/LSMDEMO/sales/orders`,
+    )
+    expect(() => sandboxRequestUrl('/api/mobile/F006/sales/orders', 'POST')).toThrow()
+    selectSandboxActor(1309, 'F006')
+    expect(sandboxSession.value).toMatchObject({ factoryId: 'F006', actor: 1309, sessionId: id, status: 'VERIFYING' })
   })
   it('blocks other tenants, global AI dispatch, and external storage while isolated', () => {
     updateSandboxSession(ready)
@@ -44,7 +58,7 @@ describe('F006 sandbox request and cleanup boundary', () => {
   })
   it('resumes one active session rather than allocating another database slot', async () => {
     const client = { get: vi.fn().mockResolvedValue({ data: ready }), post: vi.fn().mockResolvedValue({ data: ready }), delete: vi.fn() }
-    await beginSandbox(client); await beginSandbox(client)
+    await beginSandbox(client, owner); await beginSandbox(client, owner)
     expect(client.post).toHaveBeenCalledTimes(1)
     expect(client.get).toHaveBeenCalledTimes(1)
     expect(() => updateSandboxSession({ ...ready, sessionId: '0fd69b80-3984-4d55-931c-c0183fda9ec1' })).toThrow('上一轮')
@@ -52,14 +66,14 @@ describe('F006 sandbox request and cleanup boundary', () => {
   it('recovers lost or corrupt local state only from an explicit server answer', async () => {
     sandboxSession.value = { sessionId: '', status: 'VERIFYING' }
     const client = { get: vi.fn().mockRejectedValue(new Error('offline')), post: vi.fn(), delete: vi.fn() }
-    await expect(recoverActiveSandbox(client)).rejects.toThrow('offline')
+    await expect(recoverActiveSandbox(client, owner)).rejects.toThrow('offline')
     expect(() => sandboxRequestUrl('/api/mobile/F006/sales/orders', 'POST')).toThrow()
     client.get.mockResolvedValue({ success: true, data: ready })
-    await recoverActiveSandbox(client)
+    await recoverActiveSandbox(client, owner)
     expect(sandboxSession.value?.sessionId).toBe(id)
     sandboxSession.value = { sessionId: '', status: 'VERIFYING' }
     client.get.mockResolvedValue({ success: true, data: null })
-    await recoverActiveSandbox(client)
+    await recoverActiveSandbox(client, owner)
     expect(sandboxSession.value).toBeNull()
   })
   it('preserves the demo owner session while another account uses its own context', () => {
@@ -81,7 +95,7 @@ describe('F006 sandbox request and cleanup boundary', () => {
   it('clears a valid stale local session only after an explicit server no-active proof', async () => {
     updateSandboxSession(ready)
     const client = { get: vi.fn().mockResolvedValue({ success: true, data: null }), post: vi.fn(), delete: vi.fn() }
-    await recoverActiveSandbox(client)
+    await recoverActiveSandbox(client, owner)
     expect(sandboxSession.value).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed, private F006 Docker slot. Never connects to a production database.
+"""Private, factory-scoped Docker slot. Never connects to a production database.
 
 Provision registers physical identities. Every restore verifies those identities,
 stops this slot's Java container, and restores the baseline in one transaction.
@@ -14,6 +14,7 @@ import secrets
 import subprocess
 import time
 from pathlib import Path
+from slot_identity import SlotIdentity, validate_ports
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 CONTAINERS = {'pg': 'cretas-f006-sandbox-pg', 'redis': 'cretas-f006-sandbox-redis', 'java': 'cretas-f006-sandbox-java'}
@@ -60,12 +61,31 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args): return None
 
 class SandboxOrchestrator:
+    identity = SlotIdentity()
+    containers = CONTAINERS
+
     def __init__(self, cfg, docker=None):
-        self.cfg = cfg; self._validate_cfg(); self.docker = docker or Docker()
+        self.cfg = cfg
+        try:
+            self.identity = SlotIdentity.read(cfg)
+            self.manager_port = cfg.get('manager_port', 10041)
+            self.java_port = cfg.get('java_port', 10040)
+            self.redis_port = cfg.get('redis_port', 6387)
+            validate_ports(self.identity, self.manager_port, self.java_port, self.redis_port)
+        except ValueError as error:
+            raise OrchestratorError(str(error)) from None
+        topology = self.identity.topology()
+        self.network = topology['network']
+        self.containers = topology['containers']
+        self.volumes = topology['volumes']
+        self.labels = {**LABELS, 'cretas.sandbox.scope': self.identity.factory_id, 'cretas.sandbox.network': self.network}
+        self.ports = {**PORTS, 'redis': ('6379/tcp', str(self.redis_port)), 'java': ('10040/tcp', str(self.java_port))}
+        self._validate_cfg()
+        self.docker = docker or Docker()
 
     def _validate_cfg(self):
-        if self.cfg.get('db_name') != 'f006_demo_sandbox': raise OrchestratorError('only the fixed sandbox database is allowed')
-        if self.cfg.get('network') != NETWORK or self.cfg.get('containers') != CONTAINERS or self.cfg.get('volumes') != VOLUMES:
+        if self.cfg.get('db_name') != self.identity.database: raise OrchestratorError('only the fixed sandbox database is allowed')
+        if self.cfg.get('network') != self.network or self.cfg.get('containers') != self.containers or self.cfg.get('volumes') != self.volumes:
             raise OrchestratorError('fixed sandbox topology mismatch')
         for key in ('identity_path', 'baseline_dir', 'java_jar', 'java_properties', 'baseline_proof_path'):
             if not os.path.isabs(self.cfg.get(key, '')): raise OrchestratorError('absolute private path required: ' + key)
@@ -85,7 +105,7 @@ class SandboxOrchestrator:
     def _json(self, args): return json.loads(self._checked(args).stdout)
 
     def _labels(self, role=None):
-        labels = {**LABELS, 'cretas.sandbox.instance': self.cfg['instance_id']}
+        labels = {**self.labels, 'cretas.sandbox.instance': self.cfg['instance_id']}
         if role: labels['cretas.sandbox.role'] = role
         return labels
 
@@ -107,7 +127,13 @@ class SandboxOrchestrator:
         if any(values.get(k) != v for k,v in expected.items()): raise OrchestratorError('sandbox properties do not enforce the isolated topology')
         # The legacy URL is accepted only to verify/reset a stopped old slot.
         # prepare below requires the production-shaped PostgreSQL binding mode.
-        if values.get('spring.datasource.url') not in {JDBC_BASE,JDBC_URL}: raise OrchestratorError('sandbox JDBC URL changed')
+        if values.get('spring.datasource.url') not in {self.identity.jdbc_base,self.identity.jdbc_url}: raise OrchestratorError('sandbox JDBC URL changed')
+        identity = self.identity
+        for name, expected in {'factory-id': identity.factory_id, 'actor-id': str(identity.actor_id),
+                               'actor-username': identity.actor_username, 'slot': identity.name}.items():
+            legacy = expected if identity == SlotIdentity() else None
+            if values.get('cretas.demo-sandbox.node.' + name, legacy) != expected:
+                raise OrchestratorError('Java node factory/actor/slot does not match the Docker slot')
         actual = values.get('cretas.jwt.secret', '')
         fingerprint = values.get('cretas.demo.sandbox.production-jwt-sha256', '')
         if len(actual) < 64 or not re.fullmatch(r'[0-9a-f]{64}', fingerprint) or hashlib.sha256(actual.encode()).hexdigest() == fingerprint:
@@ -115,22 +141,22 @@ class SandboxOrchestrator:
         return values
 
     def _inspect(self, role):
-        obj = self._json(['docker', 'inspect', '--format={{json .}}', CONTAINERS[role]])
+        obj = self._json(['docker', 'inspect', '--format={{json .}}', self.containers[role]])
         if any(obj.get('Config', {}).get('Labels', {}).get(k) != v for k, v in self._labels(role).items()):
             raise OrchestratorError('sandbox container labels do not match: ' + role)
         if obj['Config'].get('Image') != IMAGES[role]: raise OrchestratorError('sandbox image changed: ' + role)
-        if set(obj.get('NetworkSettings', {}).get('Networks', {})) != {NETWORK}: raise OrchestratorError('sandbox container network changed')
-        aliases = obj['NetworkSettings']['Networks'][NETWORK].get('Aliases', []) or []
+        if set(obj.get('NetworkSettings', {}).get('Networks', {})) != {self.network}: raise OrchestratorError('sandbox container network changed')
+        aliases = obj['NetworkSettings']['Networks'][self.network].get('Aliases', []) or []
         if {'pg':'postgres','redis':'redis','java':'sandbox-java'}[role] not in aliases: raise OrchestratorError('sandbox service alias missing')
         bindings = obj.get('HostConfig', {}).get('PortBindings', {}) or {}
-        inside, outside = PORTS[role]
+        inside, outside = self.ports[role]
         expected_bindings = {inside:[{'HostIp':'127.0.0.1','HostPort':outside}]} if outside else {}
         if bindings != expected_bindings: raise OrchestratorError('sandbox port exposure changed')
         mounts = obj.get('Mounts', [])
         volumes = [m for m in mounts if m.get('Type') == 'volume']
         if role != 'java':
             volume_target = {'pg': '/var/lib/postgresql/data', 'redis': '/data'}[role]
-            if len(volumes) != 1 or volumes[0].get('Name') != VOLUMES[role] or volumes[0].get('Destination') != volume_target:
+            if len(volumes) != 1 or volumes[0].get('Name') != self.volumes[role] or volumes[0].get('Destination') != volume_target:
                 raise OrchestratorError('sandbox dedicated volume changed: ' + role)
         elif volumes or obj.get('HostConfig', {}).get('ReadonlyRootfs') is not True:
             raise OrchestratorError('sandbox Java must have no persistent writable filesystem')
@@ -158,15 +184,15 @@ class SandboxOrchestrator:
     def _inspect_running(self, role): return bool(self._inspect(role).get('State', {}).get('Running'))
 
     def _network(self):
-        net = self._json(['docker', 'network', 'inspect', '--format={{json .}}', NETWORK])
+        net = self._json(['docker', 'network', 'inspect', '--format={{json .}}', self.network])
         if net.get('Internal') is not True or any(net.get('Labels', {}).get(k) != v for k, v in self._labels().items()):
             raise OrchestratorError('sandbox network is not registered/internal')
-        expected = {self._inspect(role)['Id'] for role in CONTAINERS}
+        expected = {self._inspect(role)['Id'] for role in self.containers}
         if not set(net.get('Containers', {})).issubset(expected): raise OrchestratorError('unregistered container joined the sandbox network')
         return net
 
     def _pg(self, sql, timeout=180):
-        result = self._checked(['docker', 'exec', '-i', CONTAINERS['pg'], 'psql', '-X', '-U', 'cretas_sandbox', '-d', 'f006_demo_sandbox', '-qAt', '-v', 'ON_ERROR_STOP=1'], input=sql.encode(), timeout=timeout)
+        result = self._checked(['docker', 'exec', '-i', self.containers['pg'], 'psql', '-X', '-U', 'cretas_sandbox', '-d', self.identity.database, '-qAt', '-v', 'ON_ERROR_STOP=1'], input=sql.encode(), timeout=timeout)
         return result.stdout.decode('utf-8')
 
     def _wait_pg(self):
@@ -175,17 +201,17 @@ class SandboxOrchestrator:
             # The official image starts a temporary PostgreSQL during initdb.
             # It can answer pg_isready before the entrypoint stops it again.
             # Only PID 1 == postgres identifies the final exec'ed server.
-            main = self.docker.run(['docker', 'exec', CONTAINERS['pg'], 'cat', '/proc/1/comm'])
+            main = self.docker.run(['docker', 'exec', self.containers['pg'], 'cat', '/proc/1/comm'])
             if main.returncode == 0 and main.stdout.strip() == 'postgres':
-                ready = self.docker.run(['docker', 'exec', CONTAINERS['pg'], 'pg_isready', '-U', 'cretas_sandbox', '-d', 'f006_demo_sandbox'])
+                ready = self.docker.run(['docker', 'exec', self.containers['pg'], 'pg_isready', '-U', 'cretas_sandbox', '-d', self.identity.database])
                 if ready.returncode == 0: return
             time.sleep(.5)
         raise OrchestratorError('sandbox PostgreSQL did not become ready')
 
     def _physical_identity(self):
-        network = self._network(); nodes = {role: self._inspect(role) for role in CONTAINERS}
+        network = self._network(); nodes = {role: self._inspect(role) for role in self.containers}
         fields = self._pg("SELECT system_identifier, current_setting('data_directory'), current_database(), current_setting('port') FROM pg_control_system();").strip().split('|')
-        if len(fields) != 4 or fields[2:] != ['f006_demo_sandbox', '5432'] or fields[1] != '/var/lib/postgresql/data': raise OrchestratorError('unexpected physical database identity')
+        if len(fields) != 4 or fields[2:] != [self.identity.database, '5432'] or fields[1] != '/var/lib/postgresql/data': raise OrchestratorError('unexpected physical database identity')
         proof = {'instance': self.cfg['instance_id'], 'networkId': network['Id'], 'systemIdentifier': fields[0], 'dataDirectory': fields[1],
             'nodes': {role: {'id': obj['Id'], 'imageId': obj['Image'], 'tmpfs': obj.get('HostConfig',{}).get('Tmpfs',{}), 'mounts': sorted([[m.get('Type'), m.get('Name'), m.get('Source'), m.get('Destination'), m.get('RW')] for m in obj.get('Mounts', []) if m.get('Type') != 'tmpfs'], key=str)} for role, obj in nodes.items()},
             'jarSha256': sha_file(self.cfg['java_jar']), 'propertiesSha256': sha_file(self.cfg['java_properties'])}
@@ -207,40 +233,40 @@ class SandboxOrchestrator:
     def _stop_java(self):
         state = self._inspect('java').get('State',{})
         if state.get('Status') not in {'created','running','exited'}: raise OrchestratorError('sandbox Java lifecycle state requires operator review')
-        if state.get('Running'): self._checked(['docker', 'stop', '--time', '30', CONTAINERS['java']])
+        if state.get('Running'): self._checked(['docker', 'stop', '--time', '30', self.containers['java']])
         if self._inspect_running('java'): raise OrchestratorError('sandbox Java is still running')
         # Docker creates these mount-point parents even on a read-only rootfs.
         # The mount definitions themselves are verified by _inspect above.
         scaffolding = {'C /opt', 'A /opt/app', 'A /opt/app/app.jar',
             'A /opt/app/application-sandbox.properties', 'A /opt/app/data'}
-        changes = set(self._checked(['docker','diff',CONTAINERS['java']]).stdout.strip().splitlines()) - {''}
+        changes = set(self._checked(['docker','diff',self.containers['java']]).stdout.strip().splitlines()) - {''}
         if not changes.issubset(scaffolding): raise OrchestratorError('sandbox Java has unexpected persistent layer changes')
 
     def _start(self, role):
-        self._inspect(role); self._checked(['docker', 'start', CONTAINERS[role]])
+        self._inspect(role); self._checked(['docker', 'start', self.containers[role]])
 
     def provision(self):
         if Path(self.cfg['identity_path']).exists(): self._verify_identity(); return
         if not Path(self.cfg['java_jar']).is_file() or not Path(self.cfg['java_properties']).is_file(): raise OrchestratorError('sandbox JAR/properties missing')
         self._validate_properties()
         # Refuse to adopt any pre-existing resource. Interrupted provisioning needs explicit local review.
-        for name in CONTAINERS.values():
+        for name in self.containers.values():
             if self.docker.run(['docker', 'inspect', name]).returncode == 0: raise OrchestratorError('unregistered sandbox container already exists')
         labels = [item for key, value in self._labels().items() for item in ('--label', key + '=' + value)]
-        self._checked(['docker', 'network', 'create', '--internal', *labels, NETWORK])
-        for volume in VOLUMES.values():
+        self._checked(['docker', 'network', 'create', '--internal', *labels, self.network])
+        for volume in self.volumes.values():
             if self.docker.run(['docker', 'volume', 'inspect', volume]).returncode == 0: raise OrchestratorError('unregistered sandbox volume already exists')
             self._checked(['docker', 'volume', 'create', *labels, volume])
-        for role in CONTAINERS:
-            inside, outside = PORTS[role]
-            args = ['docker', 'create', '--name', CONTAINERS[role], '--network', NETWORK, '--network-alias', {'pg':'postgres','redis':'redis','java':'sandbox-java'}[role],
+        for role in self.containers:
+            inside, outside = self.ports[role]
+            args = ['docker', 'create', '--name', self.containers[role], '--network', self.network, '--network-alias', {'pg':'postgres','redis':'redis','java':'sandbox-java'}[role],
                 *labels, '--label', 'cretas.sandbox.role=' + role, '--restart', 'no']
             if outside: args += ['-p','127.0.0.1:' + outside + ':' + inside.split('/')[0]]
             if role != 'java':
                 target = {'pg':'/var/lib/postgresql/data','redis':'/data'}[role]
-                args += ['--mount', 'type=volume,source=' + VOLUMES[role] + ',target=' + target]
+                args += ['--mount', 'type=volume,source=' + self.volumes[role] + ',target=' + target]
             if role == 'pg':
-                args += ['-e','POSTGRES_DB=f006_demo_sandbox','-e','POSTGRES_USER=cretas_sandbox','-e','POSTGRES_PASSWORD=' + self.cfg['pg_password'], IMAGES[role]]
+                args += ['-e','POSTGRES_DB=' + self.identity.database,'-e','POSTGRES_USER=cretas_sandbox','-e','POSTGRES_PASSWORD=' + self.cfg['pg_password'], IMAGES[role]]
             elif role == 'redis': args += [IMAGES[role], 'redis-server', '--save', '', '--appendonly', 'no']
             else:
                 args += ['--mount','type=bind,source=' + self.cfg['java_jar'] + ',target=/opt/app/app.jar,readonly',
@@ -254,12 +280,18 @@ class SandboxOrchestrator:
 
     def _validated_baseline(self):
         root = Path(self.cfg['baseline_dir']); meta = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-        if meta.get('tenant') != 'F006' or set(meta.get('sha256', {})) != REQUIRED_FILES: raise OrchestratorError('baseline manifest scope/files invalid')
+        if meta.get('tenant') != self.identity.factory_id or set(meta.get('sha256', {})) != REQUIRED_FILES: raise OrchestratorError('baseline manifest scope/files invalid')
         for name in REQUIRED_FILES:
             if sha_file(root / name) != meta['sha256'][name]: raise OrchestratorError('baseline file hash mismatch')
         rows = json.loads((root/'rows.private.json').read_text(encoding='utf-8')); catalog = json.loads((root/'catalog.private.json').read_text(encoding='utf-8'))
         if set(rows) != set(meta.get('counts', {})) or any(len(values) != meta['counts'][table] for table, values in rows.items()): raise OrchestratorError('baseline counts are incomplete')
-        if not any(str(row.get('id')) == '1309' and row.get('factory_id') == 'F006' for row in rows.get('users', [])): raise OrchestratorError('baseline demo actor missing')
+        actors = rows.get('users', [])
+        expected_actor = self.identity.actor_id
+        if (meta.get('actorId', 1309 if self.identity == SlotIdentity() else None) != expected_actor
+                or len(actors) != 1 or str(actors[0].get('id')) != str(expected_actor)
+                or actors[0].get('factory_id') != self.identity.factory_id
+                or actors[0].get('username', self.identity.actor_username if self.identity == SlotIdentity() else None) != self.identity.actor_username):
+            raise OrchestratorError('baseline demo actor does not match the slot')
         for table in catalog['tables']:
             identifier(table)
             for column in catalog['tables'][table]: identifier(column['column_name'])
@@ -308,13 +340,13 @@ class SandboxOrchestrator:
             for column in columns:
                 name = column['column_name']
                 if name not in boundaries: continue
-                allowed = ['F006'] + (GLOBAL_SCOPES.get(table,[]) if name == 'factory_id' else [])
+                allowed = [self.identity.factory_id] + (GLOBAL_SCOPES.get(table,[]) if name == 'factory_id' else [])
                 literals = ','.join("'" + s + "'" for s in allowed)
                 conditions.append(f"({identifier(name)} IS NOT NULL AND {identifier(name)}::text NOT IN ({literals}))")
             if conditions: parts.append(f"DO $$ BEGIN IF EXISTS(SELECT 1 FROM public.{identifier(table)} WHERE {' OR '.join(conditions)}) THEN RAISE EXCEPTION 'sandbox tenant leak'; END IF; END $$;")
         for table, count in meta['counts'].items():
             parts.append(f"DO $$ BEGIN IF (SELECT count(*) FROM public.{identifier(table)})<>{int(count)} THEN RAISE EXCEPTION 'sandbox baseline count mismatch'; END IF; END $$;")
-        parts += ["DO $$ BEGIN IF EXISTS(SELECT 1 FROM public.factories WHERE id<>'F006') THEN RAISE EXCEPTION 'sandbox factory leak'; END IF; END $$;", 'COMMIT;']
+        parts += [f"DO $$ BEGIN IF EXISTS(SELECT 1 FROM public.factories WHERE id<>'{self.identity.factory_id}') THEN RAISE EXCEPTION 'sandbox factory leak'; END IF; END $$;", 'COMMIT;']
         return '\n'.join(parts)
 
     def _content_hashes(self, tables):
@@ -322,7 +354,7 @@ class SandboxOrchestrator:
         return {row['table']:row['hash'] for row in map(json.loads, self._pg('\n'.join(queries)).splitlines())}
 
     def _schema_hash(self):
-        raw = self._checked(['docker','exec',CONTAINERS['pg'],'pg_dump','-U','cretas_sandbox','--schema-only','--schema=public','--no-owner','--no-acl','f006_demo_sandbox'],input=b'').stdout
+        raw = self._checked(['docker','exec',self.containers['pg'],'pg_dump','-U','cretas_sandbox','--schema-only','--schema=public','--no-owner','--no-acl',self.identity.database],input=b'').stdout
         comparable = re.sub(rb'(?m)^\\(?:un)?restrict\s+\S+\s*$', b'', raw)
         return hashlib.sha256(comparable).hexdigest()
 
@@ -362,22 +394,22 @@ class SandboxOrchestrator:
         expected = json.loads(proof_path.read_text(encoding='utf-8'))
         actual = {'baseline':meta['sha256'],'schemaHash':self._schema_hash(),'tables':self._content_hashes(catalog['tables'])}
         if expected != actual: raise OrchestratorError('sandbox slot is dirty or its baseline changed')
-        info = self._checked(['docker','exec',CONTAINERS['redis'],'redis-cli','INFO','keyspace']).stdout
+        info = self._checked(['docker','exec',self.containers['redis'],'redis-cli','INFO','keyspace']).stdout
         if re.search(r'(?m)^db\d+:keys=[1-9]', info): raise OrchestratorError('sandbox Redis is not clean')
         return actual
 
     def _clear_redis(self):
-        self._inspect('redis'); self._checked(['docker','exec',CONTAINERS['redis'],'redis-cli','FLUSHALL'])
-        if self._checked(['docker','exec',CONTAINERS['redis'],'redis-cli','DBSIZE']).stdout.strip() != '0': raise OrchestratorError('sandbox Redis is not empty')
+        self._inspect('redis'); self._checked(['docker','exec',self.containers['redis'],'redis-cli','FLUSHALL'])
+        if self._checked(['docker','exec',self.containers['redis'],'redis-cli','DBSIZE']).stdout.strip() != '0': raise OrchestratorError('sandbox Redis is not empty')
 
     def prepare(self):
-        if self._validate_properties()['spring.datasource.url'] != JDBC_URL: raise OrchestratorError('sandbox PostgreSQL string binding must be configured before preparation')
+        if self._validate_properties()['spring.datasource.url'] != self.identity.jdbc_url: raise OrchestratorError('sandbox PostgreSQL string binding must be configured before preparation')
         self._verify_identity(); self._stop_java(); self._restore(); self._clear_redis(); self._seed_approval_actor(); self._start('java'); self._health()
         return self._verify_identity()
 
     def issue_node_token(self):
         from node_credentials import issue_node_token
-        return issue_node_token(self._validate_properties()['cretas.jwt.secret'])
+        return issue_node_token(self._validate_properties()['cretas.jwt.secret'], identity=self.identity)
 
     def _seed_approval_actor(self):
         """A non-login fixture satisfies the genuine independent approval route.
@@ -388,14 +420,14 @@ class SandboxOrchestrator:
         node=self._inspect('pg')
         expected=json.loads(Path(self.cfg['identity_path']).read_text(encoding='utf-8'))
         if node['Id'] != expected['nodes']['pg']['id']: raise OrchestratorError('registered fixture database changed')
-        self._pg("""BEGIN;
+        self._pg(f"""BEGIN;
 DO $$ BEGIN
  IF (SELECT count(*) FROM public.users) <> 1 OR
-    (SELECT count(*) FROM public.users WHERE id=1309 AND factory_id='F006') <> 1
- THEN RAISE EXCEPTION 'approval fixture requires the single registered F006 actor'; END IF;
+    (SELECT count(*) FROM public.users WHERE id={self.identity.actor_id} AND factory_id='{self.identity.factory_id}') <> 1
+ THEN RAISE EXCEPTION 'approval fixture requires the single registered demo actor'; END IF;
 END $$;
 INSERT INTO public.users (id,created_at,updated_at,factory_id,is_active,password_hash,role_code,username,full_name,level,platform_type,employee_code)
-OVERRIDING SYSTEM VALUE VALUES (900006001,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'F006',true,'SANDBOX_DISABLED','finance_manager','demo_f006_finance_reviewer','演示财务复核（隔离）',99,'','D006FIN');
+OVERRIDING SYSTEM VALUE VALUES (900006001,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'{self.identity.factory_id}',true,'SANDBOX_DISABLED','finance_manager','demo_isolated_finance_reviewer','演示财务复核（隔离）',99,'','D006FIN');
 COMMIT;""")
 
     def reset(self):
@@ -438,7 +470,7 @@ COMMIT;""")
             try: text=body.decode('utf-8')
             except UnicodeDecodeError: raise OrchestratorError('business body must be UTF-8; binary files use the local attachment endpoint') from None
             lines.append('data-binary = '+quote(text))
-        raw=self._checked(['docker','exec','-i',CONTAINERS['java'],'curl','-q','--config','-'],input=('\n'.join(lines)+'\n').encode(),timeout=timeout+15).stdout
+        raw=self._checked(['docker','exec','-i',self.containers['java'],'curl','-q','--config','-'],input=('\n'.join(lines)+'\n').encode(),timeout=timeout+15).stdout
         if len(raw)>16*1024*1024+65536: raise OrchestratorError('internal HTTP response exceeded the limit')
         head,separator,data=raw.partition(b'\r\n\r\n')
         if not separator: raise OrchestratorError('invalid internal HTTP response')

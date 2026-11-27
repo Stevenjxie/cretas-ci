@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from baseline_export import ExportError, ident, project, scrub
+from slot_identity import SlotIdentity
 
 def column(table, name, nullable='NO'):
     return {'table_name': table, 'column_name': name, 'is_nullable': nullable,
@@ -51,7 +52,7 @@ class BaselineProjectionTests(unittest.TestCase):
         self.assertNotIn('CREATE TEMP TABLE', source.script)
         self.assertNotRegex(source.script, r'(?i)(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\.')
         self.assertIn('t."factory_id"::text=\'F006\'', source.script)
-        self.assertIn('pg_temp.f006_export_scrub(to_jsonb(t)', source.script)
+        self.assertIn('pg_temp.demo_export_scrub(to_jsonb(t)', source.script)
         self.assertIn(" - 'password_hash'", source.script)
         self.assertEqual(data['users'][0]['password_hash'], 'SANDBOX_DISABLED')
         self.assertIsNone(data['product_types'][0]['customer_id'])
@@ -59,6 +60,27 @@ class BaselineProjectionTests(unittest.TestCase):
     def test_cross_tenant_data_is_rejected_before_artifact_write(self):
         source = FixtureSnapshot(); source.result[1]['rows'][0]['factory_id'] = 'F007'
         with self.assertRaisesRegex(ExportError, 'cross-tenant'): project(source)
+    def test_lsmdemo_projection_uses_its_own_factory_actor_and_parent_ids(self):
+        source = FixtureSnapshot()
+        source.result[0]['rows'] = [{'id':'LSMDEMO'}]
+        source.result[1]['rows'] = [{'id':1765, 'factory_id':'LSMDEMO', 'username':'lsmdemo_admin',
+                                    'role_code':'factory_super_admin', 'is_active':True}]
+        source.result[2]['rows'] = [{'id':'lsm-product', 'code':'DEMO-20261105-SKU0', 'factory_id':'LSMDEMO'}]
+        source.result[3]['rows'] = [{'id':'lsm-pack', 'product_type_id':'lsm-product'}]
+        identity = SlotIdentity('LSMDEMO', 1765, 'lsmdemo_admin', 'lsmdemo')
+        _, _, data = project(source, identity)
+        self.assertIn('t."factory_id"::text=\'LSMDEMO\'', source.script)
+        self.assertIn("AND d.factory_id='LSMDEMO'", source.script)
+        self.assertIn("AND t.id::text='1765'", source.script)
+        self.assertIn("ARRAY[]::text[],'LSMDEMO'", source.script)
+        self.assertNotIn('F006', source.script + source.preamble)
+        self.assertEqual(data['factories'], [{'id':'LSMDEMO'}])
+        self.assertEqual(data['product_packaging_specs'], [{'id':'lsm-pack', 'product_type_id':'lsm-product'}])
+        self.assertEqual({row['factory_id'] for rows in data.values() for row in rows if 'factory_id' in row}, {'LSMDEMO'})
+        for factory in ('F006', 'LIUSHANMEN', 'FOOD_0000_001'):
+            source.result[4]['rows'] = [{'id':'foreign-customer', 'factory_id':factory, 'code':'DEMO-20261105-CUS0'}]
+            with self.subTest(factory=factory), self.assertRaisesRegex(ExportError, 'cross-tenant'):
+                project(source, identity)
     def test_required_missing_parent_is_not_fabricated(self):
         source = FixtureSnapshot()
         source.result[3]['rows'][0]['product_type_id'] = 'missing'

@@ -4,6 +4,7 @@ import sys
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from orchestrator import SandboxOrchestrator, Docker, CONTAINERS, VOLUMES, NETWORK, LABELS, OrchestratorError
+from slot_identity import SlotIdentity
 
 class P:
     def __init__(self, rc=0, out=''): self.returncode=rc; self.stdout=out; self.stderr=''
@@ -44,6 +45,23 @@ class OrchestratorTests(unittest.TestCase):
     def test_prod_db_and_topology_refused(self):
         c=self.cfg(); c['db_name']='cretas_prod_db'
         with self.assertRaises(OrchestratorError): SandboxOrchestrator(c)
+
+    def test_second_slot_uses_independent_resources_and_refuses_f006_baseline(self):
+        identity = SlotIdentity('LSMDEMO', 1765, 'lsmdemo_admin', 'lsmdemo')
+        config = {**self.cfg(), **identity.fields(), **identity.topology(),
+                  'db_name':identity.database, 'manager_port':10051, 'java_port':10052, 'redis_port':6388}
+        recorder = Recorder()
+        slot = SandboxOrchestrator(config, Docker(recorder))
+        self.assertNotEqual(slot.network, NETWORK)
+        self.assertTrue(set(slot.volumes.values()).isdisjoint(VOLUMES.values()))
+        self.assertTrue(set(slot.containers.values()).isdisjoint(CONTAINERS.values()))
+        with self.assertRaisesRegex(OrchestratorError, 'baseline manifest scope'):
+            slot._validated_baseline()
+        self.assertEqual(recorder.calls, [])
+        with self.assertRaises(OrchestratorError):
+            SandboxOrchestrator(dict(config, java_port=10040), Docker(recorder))
+        with self.assertRaises(OrchestratorError):
+            SandboxOrchestrator(dict(config, containers=CONTAINERS), Docker(recorder))
 
     def test_restore_sql_transaction_generated_and_composite_fk(self):
         o=SandboxOrchestrator(self.cfg(),Docker(Recorder()))

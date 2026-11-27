@@ -118,7 +118,7 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     const originalAdapter = request.defaults.adapter;
     const originalSession = sandboxSession.value;
     const session: SandboxSession = {
-      sessionId: '8ba01349-0595-4fa2-892a-18ce2f99986f', actor: 1309, status: 'READY',
+      sessionId: '8ba01349-0595-4fa2-892a-18ce2f99986f', actor: 1309, factoryId: 'F006', status: 'READY',
     };
     const rejectAnalysis: AxiosAdapter = async config => {
       expect(config.headers.get('Accept-Language')).toBe(locale);

@@ -12,6 +12,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import type { User } from '@/types/auth';
 import { configurableMenuConfig } from '../menuConfig';
 import { getFactoryModuleMenuOptions } from '../factoryMenuVisibility';
+import { demoCapability, readDemoCapability } from '@/demo/demoCapability';
 
 /**
  * P2 #1692 审查第 2 条：真挂载侧栏，守 canSeeMenuNode 里「搬出来的叶子要过原父组」这一步。
@@ -31,14 +32,14 @@ let pinia: ReturnType<typeof createPinia>;
 let disabledMenuPaths: string[] = [];
 let extraFeatures: Record<string, unknown>[] = [];
 
-function identity(role: string, onlyModules?: string[], factoryType = 'FACTORY', factoryId = 'P2-UNIT') {
+function identity(role: string, onlyModules?: string[], factoryType = 'FACTORY', factoryId = 'P2-UNIT', actorId = 87) {
   const user: User = {
-    id: 87, username: 'local-test', email: '', isActive: true, createdAt: '2026-11-13', updatedAt: '2026-11-13',
+    id: actorId, username: 'local-test', email: '', isActive: true, createdAt: '2026-11-13', updatedAt: '2026-11-13',
     userType: 'factory', factoryUser: { role, factoryId, factoryType, permissions: [] },
   } as User;
   useAuthStore().setUser(user);
   const p = usePermissionStore();
-  p.setRole(role, factoryId, factoryType, 87, { skipDbLoad: true });
+  p.setRole(role, factoryId, factoryType, actorId, { skipDbLoad: true });
   p.dbPermissions = onlyModules
     // 模拟库里只开了这几个模块的账号（与 prod 上 QA 销售主管实测一致：只看得到销售相关）
     ? Object.fromEntries(Object.keys(p.currentPermissions).map((m) => [m, onlyModules.includes(m) ? 'rw' : '-'])) as typeof p.currentPermissions
@@ -69,6 +70,7 @@ async function sidebarTitles(): Promise<string[]> {
 }
 
 beforeEach(() => {
+  demoCapability.value = null;
   pinia = createPinia();
   setActivePinia(pinia);
   vi.clearAllMocks();
@@ -97,6 +99,31 @@ describe('批发侧栏与顶栏同源、换租户不串布局（真挂载）', (
     await flushPromises();
     return { wrapper, router };
   }
+
+  it.each([
+    ['F006', 1309, 'factory_super_admin', true],
+    ['LSMDEMO', 1765, 'factory_super_admin', true],
+    ['LIUSHANMEN', 9042, 'factory_super_admin', false],
+    ['LSMDEMO', 9043, 'viewer', false],
+  ] as const)('shows the flow entry only with capability for %s / %s / %s', async (factoryId, actorId, role, canStart) => {
+    identity(role, undefined, 'FACTORY', factoryId, actorId);
+    const { wrapper, router } = await chrome();
+    expect(wrapper.find('.demo-flow-entry').exists()).toBe(false);
+    const capabilityResponse = { get: vi.fn().mockResolvedValue({
+      success: true, data: { canStart, canRecover: canStart, hasActiveSession: false },
+    }) };
+    demoCapability.value = await readDemoCapability(capabilityResponse, { factoryId, actorId });
+    expect(capabilityResponse.get).toHaveBeenCalledWith(`/${factoryId}/demo-sandbox/capability`, { _silent: true });
+    await flushPromises();
+    const entry = wrapper.find('.demo-flow-entry');
+    expect(entry.exists()).toBe(canStart);
+    if (canStart) {
+      await entry.trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/demo-flow');
+    }
+    wrapper.unmount();
+  });
 
   it('在当前操作人的L4权限未就绪前不发布旧菜单，加载后再发布', async () => {
     identity('factory_super_admin');

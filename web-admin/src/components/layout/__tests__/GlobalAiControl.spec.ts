@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { PageAgentState } from '@/ai/pageAgentRuntime';
+import { demoCapability } from '@/demo/demoCapability';
 
 const mock = vi.hoisted(() => ({
   state: { active: false, phase: 'idle', goal: '', runKey: '', stage: '', error: '', scope: null, moduleStep: 1, actions: 0, remaining: 0, businessPending: false, uncertain: false, events: [], completed: [] } as PageAgentState,
@@ -31,11 +32,14 @@ function create(ready = true) { return mount(GlobalAiControl, { props: { bootstr
 beforeEach(() => {
   vi.clearAllMocks(); mock.canWrite.mockReturnValue(true);
   mock.auth.factoryId = 'F006'; mock.auth.user.id = 1309;
+  demoCapability.value = { factoryId: 'F006', actorId: 1309, canStart: true, canRecover: true };
   Object.assign(mock.state, { active: false, phase: 'idle', goal: '', runKey: '', stage: '', error: '', scope: null, moduleStep: 1, actions: 0, remaining: 0, businessPending: false, uncertain: false, events: [], completed: [] });
 });
 
 describe('global original-page AI controls', () => {
-  it('starts a natural-language goal in an isolated F006 slot without a side execution panel', async () => {
+  it.each([['F006', 1309], ['LSMDEMO', 1765]] as const)('starts a natural-language goal in the isolated %s slot without a side execution panel', async (factoryId, actorId) => {
+    mock.auth.factoryId = factoryId; mock.auth.user.id = actorId;
+    demoCapability.value = { factoryId, actorId, canStart: true, canRecover: true };
     const wrapper = create();
     await wrapper.get('[data-testid="global-ai-open"]').trigger('click');
     await wrapper.get('textarea[aria-label="全局AI操作任务"]').setValue('采购100公斤原料，保存后创建销售单');

@@ -1,7 +1,8 @@
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef } from 'vue'
 import { useAuthStore } from '@/store/modules/auth'
 import { sandboxSession } from './f006Sandbox'
-import { DEMO_RUN_KEY, DEMO_STEPS, type DemoContext, type DemoEntity, type DemoState, type DemoStepId } from './f006Flow'
+import { canStartDemo } from './demoCapability'
+import { demoRunPrefix, DEMO_STEPS, type DemoContext, type DemoEntity, type DemoState, type DemoStepId } from './f006Flow'
 const programIds = DEMO_STEPS.flatMap(step => [step.id, ...(step.id === 'sales-order-create' ? ['purchase-link-sales'] : []), ...(step.id === 'finished-goods-receive' ? ['supplemental-costs'] : [])])
 
 export type NativeDemoStepId = DemoStepId | 'supplemental-costs' | 'purchase-link-sales'
@@ -32,7 +33,7 @@ export const nativeDemoState = shallowRef<DemoState | null>(null)
 const adapters = new Map<NativeDemoStepId, Map<symbol, NativeDemoAdapter>>()
 export function assertNativeDemoScope(state: DemoState): void {
   const auth = useAuthStore()
-  if (auth.factoryId !== 'F006' || Number(auth.user?.id) !== 1309 || auth.currentRole !== 'factory_super_admin' || sandboxSession.value?.status !== 'READY' || sandboxSession.value.sessionId !== state.sandboxSessionId || state.factoryId !== 'F006' || !state.runKey.startsWith(DEMO_RUN_KEY + '-') || state.schemaVersion !== 2 || !Number.isInteger(state.currentStep) || state.currentStep < 0 || state.currentStep > programIds.length || nativeDemoState.value !== state) throw new Error('原生演示身份、会话或资料不一致，已停止')
+  if (!canStartDemo(auth.factoryId, auth.user?.id, auth.currentRole) || sandboxSession.value?.status !== 'READY' || sandboxSession.value.sessionId !== state.sandboxSessionId || state.factoryId !== auth.factoryId || sandboxSession.value.factoryId !== state.factoryId || sandboxSession.value.actor !== Number(auth.user?.id) || !state.runKey.startsWith(demoRunPrefix(state.factoryId) + '-') || state.schemaVersion !== 2 || !Number.isInteger(state.currentStep) || state.currentStep < 0 || state.currentStep > programIds.length || nativeDemoState.value !== state) throw new Error('原生演示身份、会话或资料不一致，已停止')
 }
 export function useNativeDemoAdapters(owner: string, definitions: readonly NativeDemoAdapter[]): void {
   const token = Symbol(owner)

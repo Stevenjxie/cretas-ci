@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).parents[1]))
 from local_relay import Relay, RelayError, Handler, ThreadingHTTPServer, MAX_BODY
+from slot_identity import SlotIdentity
 class Resp:
     def __init__(self,status,data,headers=None): self.status=status; self._d=data; self.headers=headers or {'Content-Type':'application/json'}
     def read(self,n=-1): return self._d
@@ -27,6 +28,40 @@ class RelayTests(unittest.TestCase):
         req=self.o.calls[-1]; self.assertEqual(req.get_header('X-sandbox-control-key'),'x'*40); self.assertEqual(req.get_header('X-sandbox-actor-id'),'1309'); self.assertIsNone(req.get_header('Authorization'))
         self.assertEqual(req.full_url,'http://127.0.0.1:10041/actors/1309/session')
         with self.assertRaises(RelayError): self.r.request('/api/mobile/F006/demo-sandbox/active-session','GET',{**self.h,'X-Sandbox-Actor-Id':'7'})
+    def test_lsmdemo_actor_uses_its_own_manager_through_relay(self):
+        identity = SlotIdentity('LSMDEMO', 1765, 'lsmdemo_admin', 'lsmdemo')
+        relay = Relay({**identity.fields(), 'listen_port': 10051,
+                       'sandbox_java_port': 10052, 'sandbox_redis_port': 6388,
+                       'control_key': 'x'*40}, self.o)
+        original = self.o.open
+
+        def upstream(req, timeout=20):
+            if req.full_url.endswith('/auth/me'):
+                user = {'id': 1765, 'factoryId': 'LSMDEMO', 'username': 'lsmdemo_admin',
+                        'roleCode': 'factory_super_admin'}
+                return Resp(200, json.dumps({'data': user}).encode())
+            if req.full_url == 'http://127.0.0.1:10051/actors/1765/session':
+                self.o.calls.append(req)
+                return Resp(200, b'{"success":true,"data":{"status":"READY"}}')
+            return original(req, timeout)
+
+        self.o.open = upstream
+        control = '/api/mobile/LSMDEMO/demo-sandbox'
+        status, _, body = relay.request(control+'/capability', headers=self.h)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['data'],
+                         {'canStart': True, 'canRecover': True, 'hasActiveSession': True})
+        self.assertEqual(relay.request(control+'/active-session', headers=self.h)[0], 200)
+        req = self.o.calls[-1]
+        self.assertEqual(req.full_url, 'http://127.0.0.1:10051/actors/1765/session')
+        self.assertEqual(req.get_header('X-sandbox-actor-id'), '1765')
+        self.assertEqual(req.get_header('X-sandbox-factory-id'), 'LSMDEMO')
+        self.assertEqual(req.get_header('X-sandbox-slot'), 'lsmdemo')
+        self.assertIsNone(req.get_header('Authorization'))
+        count = len(self.o.calls)
+        with self.assertRaisesRegex(RelayError, 'actor mismatch'):
+            relay.request(control+'/active-session', headers={**self.h, 'X-Sandbox-Actor-Id': '1309'})
+        self.assertEqual(len(self.o.calls), count)
     def test_wrong_auth_and_route_fail_closed(self):
         self.o.open=lambda req,timeout=20: Resp(200,json.dumps({'data':{'id':31309,'factoryId':'F006','username':'f006_admin'}}).encode())
         with self.assertRaises(RelayError): self.r.request('/api/mobile/F006/x','GET',self.h)

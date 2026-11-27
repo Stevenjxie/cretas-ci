@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render review-only Linux service files for the F006 demo sandbox.
+"""Render a review-only Linux service for an isolated demo slot.
 
 This module deliberately does not invoke systemctl, Docker, SSH, or any
 gateway deployment command. The generated files are operator-review inputs.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -38,11 +39,15 @@ def _check_python(path=PYTHON_BIN):
         raise RuntimeError('sandbox service requires Python >= 3.9')
 
 
-def render_systemd_unit():
-    """Return a fixed loopback-only manager unit with no secret arguments."""
+def render_systemd_unit(slot='f006'):
+    """Return a loopback-only manager unit with no secret arguments."""
     _check_python()
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,31}', slot) or slot == 'runtime':
+        raise ValueError('invalid slot name')
+    runtime_dir = RUNTIME_DIR if slot == 'f006' else str(Path(RUNTIME_DIR).parent / slot).replace('\\', '/')
+    config_path = runtime_dir + '/runtime.private.json'
     return f'''[Unit]
-Description=Cretas F006 demo sandbox manager (review-only template)
+Description=Cretas {slot.upper()} demo sandbox manager (review-only template)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -52,7 +57,7 @@ Type=simple
 User=root
 Group=root
 WorkingDirectory={CODE_DIR}
-ExecStart={PYTHON_BIN} {CODE_DIR}/runtime.py --config {CONFIG_PATH}
+ExecStart={PYTHON_BIN} {CODE_DIR}/runtime.py --config {config_path}
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true
@@ -61,7 +66,7 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 ReadOnlyPaths={CODE_DIR}
-ReadWritePaths={RUNTIME_DIR}
+ReadWritePaths={runtime_dir}
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 Environment=PYTHONUNBUFFERED=1
 
@@ -81,26 +86,30 @@ CRETAS_DEMO_SANDBOX_CONTROL_KEY=
 '''
 
 
-def write_review_files(output_dir):
+def write_review_files(output_dir, slot='f006'):
     """Write only local, review-labelled files and return their paths."""
     output = Path(output_dir).expanduser().resolve()
     if not output.is_absolute() or output == Path('/'):
         raise ValueError('review output directory must be a private local directory')
     output.mkdir(parents=True, exist_ok=True)
-    unit = output / SERVICE_NAME
-    gateway = output / GATEWAY_REVIEW_NAME
-    unit.write_text(render_systemd_unit(), encoding='utf-8')
-    gateway.write_text(render_gateway_review_env(), encoding='utf-8')
+    rendered = render_systemd_unit(slot)
+    unit = output / f'cretas-{slot}-demo-sandbox.service'
+    unit.write_text(rendered, encoding='utf-8')
     os.chmod(unit, 0o644)
+    if slot != 'f006':
+        return {'service': unit}
+    gateway = output / GATEWAY_REVIEW_NAME
+    gateway.write_text(render_gateway_review_env(), encoding='utf-8')
     os.chmod(gateway, 0o600)
     return {'service': unit, 'gateway_env_review': gateway}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='render review-only F006 Linux service files')
+    parser = argparse.ArgumentParser(description='render a review-only Linux sandbox manager unit')
     parser.add_argument('--output-dir', required=True)
+    parser.add_argument('--slot', default='f006')
     args = parser.parse_args(argv)
-    files = write_review_files(args.output_dir)
+    files = write_review_files(args.output_dir, args.slot)
     print('\n'.join(f'{key}={value}' for key, value in files.items()))
 
 

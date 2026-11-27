@@ -639,6 +639,8 @@
   "common.header.confirmLogout": "Vuoi uscire dal tuo account?",
   "common.header.dark": "Modalità scura",
   "common.header.demo": "Demo del flusso",
+  "common.globalAiControl.sandboxLabel": "Usa dati dimostrativi isolati che possono essere cancellati",
+  "common.globalAiControl.sandboxHint": "I dati operativi di questa demo sono conservati nella sandbox isolata dello stabilimento corrente e vengono cancellati al termine della demo.",
   "common.header.factory": "Stabilimento: {id}",
   "common.header.light": "Modalità chiara",
   "common.header.logout": "Esci",

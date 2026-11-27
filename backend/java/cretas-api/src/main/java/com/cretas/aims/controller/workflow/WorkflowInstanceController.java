@@ -98,6 +98,10 @@ public class WorkflowInstanceController {
      */
     @Value("${cretas.demo-sandbox.node.enabled:false}")
     private boolean demoSandboxNodeEnabled;
+    @Value("${cretas.demo-sandbox.node.factory-id:F006}")
+    private String demoFactoryId = "F006";
+    @Value("${cretas.demo-sandbox.node.actor-id:1309}")
+    private long demoActorId = 1309L;
 
     @Autowired(required = false)
     private com.cretas.aims.service.ProductionReportCorrectionService productionReportCorrectionService;
@@ -513,7 +517,7 @@ public class WorkflowInstanceController {
     }
 
     /**
-     * F006-only demonstration approval boundary.  This is intentionally a
+     * Isolated demonstration approval boundary. This is intentionally a
      * separate path: the normal OA action remains subject to self-approval
      * policy, while this marked, single-tenant demo flow may self-approve.
      */
@@ -532,12 +536,12 @@ public class WorkflowInstanceController {
             throw new BusinessException(403, "演示审批隔离 Node 未启用")
                     .withCode("F006_DEMO_SANDBOX_DISABLED");
         }
-        if (!Long.valueOf(1309L).equals(user.getId())) {
+        if (!Long.valueOf(demoActorId).equals(user.getId())) {
             throw new BusinessException(403, "演示审批仅限绑定演示账号")
                     .withCode("F006_DEMO_ACTOR_REQUIRED");
         }
-        if (!"F006".equals(factoryId) || !"F006".equals(user.getFactoryId())) {
-            throw new BusinessException(403, "演示审批仅限 F006 工厂")
+        if (!demoFactoryId.equals(factoryId) || !demoFactoryId.equals(user.getFactoryId())) {
+            throw new BusinessException(403, "演示审批仅限当前隔离沙盒工厂")
                     .withCode("F006_DEMO_TENANT_REQUIRED");
         }
         if (!"factory_super_admin".equals(user.getRoleCode())) {
@@ -592,8 +596,8 @@ public class WorkflowInstanceController {
         if (!factoryId.equals(order.getFactoryId())
                 || !user.getId().equals(order.getCreatedBy())
                 || order.getRemark() == null
-                || !order.getRemark().startsWith("DEMO-F006-FLOW-20261105")) {
-            throw new BusinessException(403, "采购单不是本次 F006 演示订单")
+                || !order.getRemark().startsWith("DEMO-" + factoryId + "-FLOW-20261105")) {
+            throw new BusinessException(403, "采购单不是当前工厂的演示订单")
                     .withCode("F006_DEMO_MARKER_REQUIRED");
         }
         if (oaActionIdempotencyService == null) {

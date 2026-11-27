@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { createDemoState, executeStep, type DemoTransport } from '../f006Flow'
 
 it('resumes a confirmed pick with transfer and receipt without reserving the batches again', async () => {
-  const state = createDemoState()
+  const state = createDemoState('F006')
   state.currentStep = 10
   state.context = { supplier: {}, customer: {}, material: {}, packaging: {}, product: {}, rawWarehouse: {}, workshopWarehouse: {}, processes: [], rawQuantity: 1.25, finishedQuantity: 4 }
   state.entities.productionPlan = { id: 'plan', factoryId: 'F006' }

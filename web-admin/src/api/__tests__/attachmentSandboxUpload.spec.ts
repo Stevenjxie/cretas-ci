@@ -4,7 +4,7 @@ vi.mock('../request',()=>({default:{put:mocks.put}}))
 import {sandboxSession} from '@/demo/f006Sandbox'
 import {putFileWithProgress} from '../attachment'
 afterEach(()=>{sandboxSession.value=null;mocks.put.mockClear();vi.unstubAllGlobals()})
-const ready=()=>{sandboxSession.value={sessionId:'de174d1b-15d0-4b46-a64a-7049e140b58a',actor:1309,status:'READY'}}
+const ready=()=>{sandboxSession.value={sessionId:'de174d1b-15d0-4b46-a64a-7049e140b58a',actor:1309,factoryId:'F006',status:'READY'}}
 describe('the original attachment control uploads into the owned sandbox',()=>{
  it('sends the real file through the authenticated scoped request client',async()=>{
   ready();const file=new File(['receipt'],'demo.png',{type:'image/png'});const progress=vi.fn()

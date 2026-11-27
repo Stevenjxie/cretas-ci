@@ -5,7 +5,8 @@ import { parseFormInput } from '@/api/formAssistant';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore, type ModuleName } from '@/store/modules/permission';
 import { nativePlayback } from '@/demo/f006NativeRuntime';
-import { DEMO_RUN_KEY } from '@/demo/f006Flow';
+import { demoRunPrefix } from '@/demo/f006Flow';
+import { canStartDemo, demoActor } from '@/demo/demoCapability';
 import { beginSandbox, clearEndedSandbox, currentTokenOwnsSandbox, endSandbox, refreshSandbox, sandboxRequestUrl, sandboxSession } from '@/demo/f006Sandbox';
 import { serializeSandboxLifecycle } from '@/demo/f006SandboxLifecycle';
 import { executeAgentAction, observeAgentPage, validateAgentAction, type AgentAction, type AgentSnapshot } from './pageAgentDom';
@@ -344,7 +345,7 @@ function authScope(): AgentWireScope {
 function assertScope(expected: AgentWireScope): void {
   const current = authScope();
   if (current.factoryId !== expected.factoryId || current.actorId !== expected.actorId || current.role !== expected.role || current.sandboxId !== expected.sandboxId) throw new Error('账号、工厂、角色或演示轮次已改变，AI 已停止');
-  if (expected.factoryId !== 'F006' || expected.actorId !== '1309' || expected.role !== 'factory_super_admin') throw new Error('当前试用仅向F006演示账号开放');
+  if (!canStartDemo(expected.factoryId, expected.actorId, expected.role)) throw new Error('当前试用仅向已授权的演示账号开放');
   if (expected.sandboxId && (sandboxSession.value?.status !== 'READY' || currentTokenOwnsSandbox() !== true)) throw new Error('演示沙盒未就绪或不属于当前账号');
   if (nativePlayback.enabled) throw new Error('请先结束预设流程演示，再开始全局 AI 操作');
   const permissions = usePermissionStore();
@@ -456,7 +457,7 @@ const controller = createPageAgentController(pageAgentState, {
     await nextTick();
   },
   settled, readback, sleep: delay, now: Date.now, persist,
-  makeRunKey: () => `${DEMO_RUN_KEY}-${crypto.randomUUID()}`,
+  makeRunKey: () => `${demoRunPrefix(authScope().factoryId)}-${crypto.randomUUID()}`,
 });
 
 export function installPageAgent(value: Router): () => void {
@@ -489,7 +490,7 @@ export function installPageAgent(value: Router): () => void {
   }
   const removeNetwork = installAgentTransport({
     scope: () => closing ? savedScope : pageAgentState.active ? pageAgentState.scope : null,
-    allowControl: (method, path) => Boolean(controlMutation && savedScope?.sandboxId && method === 'DELETE' && path === `/api/mobile/F006/demo-sandbox/sessions/${savedScope.sandboxId}`),
+    allowControl: (method, path) => Boolean(controlMutation && savedScope?.sandboxId && method === 'DELETE' && path === `/api/mobile/${savedScope.factoryId}/demo-sandbox/sessions/${savedScope.sandboxId}`),
     beforeBusiness: (wire, authorization) => {
       if (closing) throw new Error('AI 操作已结束，旧页面提交已阻止');
       if (!pageAgentState.scope) throw new Error('缺少工厂上下文');
@@ -542,15 +543,17 @@ export function installPageAgent(value: Router): () => void {
 export async function startGlobalPageAgent(goal: string, sandbox: boolean): Promise<void> {
   if (pageAgentState.scope) throw new Error('请先结束上一轮AI操作；未确认的提交必须结束演示并清空后才能重新开始');
   if (pageAgentState.active || pageAgentState.phase === 'preparing' || nativePlayback.enabled) throw new Error('请先结束当前页面操作或预设演示');
-  if (!sandbox || authScope().factoryId !== 'F006' || authScope().actorId !== '1309' || authScope().role !== 'factory_super_admin') throw new Error('当前版本仅支持F006隔离演示；普通生产模式尚未开放');
+  const selected = authScope();
+  if (!sandbox || !canStartDemo(selected.factoryId, selected.actorId, selected.role)) throw new Error('当前账号没有隔离演示权限');
   pageAgentState.phase = 'preparing'; pageAgentState.error = ''; pageAgentState.stage = '正在核对账号与操作范围';
   try {
     await verifyIdentity();
     const actor = authScope();
     if (sandbox) {
-      if (actor.factoryId !== 'F006' || actor.actorId !== '1309') throw new Error('当前账号不能准备F006演示沙盒');
+      const owner = demoActor(actor.factoryId, actor.actorId);
+      if (!owner || !canStartDemo(actor.factoryId, actor.actorId, actor.role)) throw new Error('当前账号不能准备演示沙盒');
       await serializeSandboxLifecycle(async () => {
-        let session = await beginSandbox(request);
+        let session = await beginSandbox(request, owner);
         const sid = session.sessionId, deadline = Date.now() + 420000;
         pageAgentState.stage = '正在准备可清空的隔离演示数据';
         while (session.status !== 'READY') {

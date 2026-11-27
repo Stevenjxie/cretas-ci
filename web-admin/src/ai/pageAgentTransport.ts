@@ -102,7 +102,7 @@ export function classifyAgentRequest(
     /^\/list-summary\/[A-Za-z]+$/.test(canonical) || canonical === '/attachments/batch-3chip-counts'
     || /^\/production-plans\/[^/]+\/process-sheet\/input-availability$/.test(canonical)
   )) return result('read', canonical);
-  if (/\/demo-actions(?:\/|$)/.test(canonical) && !(scope.factoryId === 'F006' && scope.actorId === '1309' && scope.sandboxId)) throw new Error('演示审批只允许本轮隔离沙盒，禁止正式业务请求');
+  if (/\/demo-actions(?:\/|$)/.test(canonical) && !(scope.factoryId && scope.actorId && scope.role === 'factory_super_admin' && scope.sandboxId)) throw new Error('演示审批只允许本轮隔离沙盒，禁止正式业务请求');
   if (method === 'DELETE' || forbiddenPath.test(canonical) || !businessPath.test(canonical)) throw new Error('此操作不在当前 AI 页面操作范围，请到原页面手动处理');
   for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throw new Error('业务请求含重复参数，请核对原页面');
   return { ...result('business', canonical), payload: body, query: Object.fromEntries(url.searchParams) };

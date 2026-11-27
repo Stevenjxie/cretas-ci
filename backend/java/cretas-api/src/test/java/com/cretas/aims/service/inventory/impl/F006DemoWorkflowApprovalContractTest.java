@@ -88,6 +88,7 @@ class F006DemoWorkflowApprovalContractTest {
                 supplierRepository, materialRepository, batchRepository, bomRepository,
                 arApService, events, batchService);
         ReflectionTestUtils.setField(service, "workflowEngine", workflowEngine);
+        ReflectionTestUtils.setField(service, "demoSandboxNodeEnabled", true);
         ReflectionTestUtils.setField(service, "supplierMaterialRepository", supplierMaterialRepository);
         ReflectionTestUtils.setField(service, "supplierMaterialPurchaseSpecRepository", purchaseSpecRepository);
         ReflectionTestUtils.setField(service, "approvalWorkflowService", approvalWorkflowService);

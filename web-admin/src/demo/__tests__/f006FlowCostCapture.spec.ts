@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEMO_RUN_KEY, DEMO_STEPS, createDemoState, executeStep, prepareStep, type DemoState } from '../f006Flow'
+import { demoRunPrefix, DEMO_STEPS, createDemoState, executeStep, prepareStep, type DemoState } from '../f006Flow'
 import type { DemoRecord, DemoTransport } from '../f006DemoSupport'
 
 const admin = { id: 1309, factoryId: 'F006', roleCode: 'factory_super_admin' }
@@ -12,7 +12,7 @@ const settlement: DemoRecord = {
 }
 
 function state(): DemoState {
-  const s = createDemoState(`${DEMO_RUN_KEY}-cost-test`)
+  const s = createDemoState('F006', `${demoRunPrefix('F006')}-cost-test`)
   s.currentStep = DEMO_STEPS.findIndex(step => step.id === finishedStep)
   s.context = {
     supplier: { id: 'supplier-1' }, customer: { id: 'customer-1' }, material: { id: 'material-1', unit: 'kg' }, packaging: { id: 'pack-1', unit: '个' },

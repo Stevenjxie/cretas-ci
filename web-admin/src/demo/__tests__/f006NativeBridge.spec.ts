@@ -7,13 +7,15 @@ import type { NativeDemoContext } from '../f006NativeBridge'
 const fixture=vi.hoisted(()=>({auth:{factoryId:'F006',user:{id:1309},currentRole:'factory_super_admin'}}))
 vi.mock('@/store/modules/auth',()=>({useAuthStore:()=>fixture.auth}))
 vi.mock('../f006Sandbox',async()=>{const{shallowRef}=await import('vue');return{SANDBOX_FLOW_STORAGE_KEY:'unit-flow',sandboxSession:shallowRef({sessionId:'owned-session',status:'READY'})}})
+import { demoCapability } from '../demoCapability'
 import { sandboxSession } from '../f006Sandbox'
 import { assertNativeDemoScope,nativeAdapterFor,nativeDemoState,useNativeDemoAdapters } from '../f006NativeBridge'
 
 let state:DemoState
 beforeEach(()=>{
  fixture.auth.factoryId='F006';fixture.auth.user.id=1309;fixture.auth.currentRole='factory_super_admin'
- sandboxSession.value={sessionId:'owned-session',status:'READY',actor:1309}
+ demoCapability.value={factoryId:'F006',actorId:1309,canStart:true,canRecover:true}
+ sandboxSession.value={sessionId:'owned-session',status:'READY',actor:1309,factoryId:'F006'}
  state={schemaVersion:2,factoryId:'F006',sandboxSessionId:'owned-session',runKey:'DEMO-F006-FLOW-20261105-unit',currentStep:0,entities:{},readbacks:{},completed:[]}
  nativeDemoState.value=state
 })

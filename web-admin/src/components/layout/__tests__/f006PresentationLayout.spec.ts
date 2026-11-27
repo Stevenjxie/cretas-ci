@@ -7,10 +7,13 @@ import { nativePlayback } from '@/demo/f006NativeRuntime'
 const fixture=vi.hoisted(()=>({auth:null as null|{factoryId:string;currentRole:string;user:{id:number}}}))
 vi.mock('@/store/modules/auth',()=>({useAuthStore:()=>fixture.auth}))
 vi.mock('@/store/modules/app',()=>({useAppStore:()=>({initResponsive(){},isMobile:false,currentSidebarWidth:220})}))
-vi.mock('@/demo/f006Sandbox',async()=>{const{shallowRef}=await import('vue');return{SANDBOX_FLOW_STORAGE_KEY:'cretas:f006:sandbox-flow:v1',sandboxSession:shallowRef({sessionId:'owned-session',status:'READY'}),recoverActiveSandbox:vi.fn().mockResolvedValue(undefined),selectSandboxActor:vi.fn()}})
+vi.mock('@/api/request',()=>({default:{get:vi.fn(async (path:string)=>({
+ success:true,data:{canStart:path.startsWith('/F006/'),canRecover:path.startsWith('/F006/'),hasActiveSession:path.startsWith('/F006/')},
+}))}}))
+vi.mock('@/demo/f006Sandbox',async()=>{const{shallowRef}=await import('vue');return{SANDBOX_FLOW_STORAGE_KEY:'cretas:f006:sandbox-flow:v1',sandboxSession:shallowRef({sessionId:'owned-session',status:'READY'}),recoverActiveSandbox:vi.fn().mockResolvedValue(undefined),clearVerifiedInactiveSandbox:vi.fn(),selectSandboxActor:vi.fn()}})
 import Layout from '../AppLayout.vue'
 it('preserves each original business page with no side console and removes native controls on tenant change',async()=>{
- sessionStorage.clear();nativePlayback.enabled=true
+ sessionStorage.clear();sessionStorage.setItem('cretas:f006:native-demo-enabled:v1','F006:1309')
  fixture.auth=reactive({factoryId:'F006',currentRole:'factory_super_admin',user:{id:1309}})
  const Original=defineComponent({render:()=>h('form',{'data-testid':'original-business-form'},[h('input')])})
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/procurement/orders',component:Original},{path:'/warehouse/materials',component:Original}]})

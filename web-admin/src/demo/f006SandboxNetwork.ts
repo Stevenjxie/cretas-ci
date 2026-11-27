@@ -1,4 +1,4 @@
-import { currentTokenOwnsSandbox, SANDBOX_STORAGE_KEY, sandboxRequestUrl, sandboxSession } from './f006Sandbox'
+import { currentTokenOwnsSandbox, ownsSandboxStorageKey, sandboxRequestUrl, sandboxSession } from './f006Sandbox'
 
 let installed = false
 /** Also cover streaming fetch and API clients which do not use the shared Axios instance. */
@@ -19,7 +19,7 @@ export function installSandboxNetworkBoundary(): void {
     return originalOpen.call(this, method, sandboxRequestUrl(String(url), method), asynchronous !== false, username, password)
   }
   window.addEventListener('storage', event => {
-    if (event.key !== SANDBOX_STORAGE_KEY) return
+    if (!ownsSandboxStorageKey(event.key)) return
     if (currentTokenOwnsSandbox() === false) return
     // Existing pages can hold production entity IDs. A full reload clears those instances.
     window.location.replace('/demo-flow')

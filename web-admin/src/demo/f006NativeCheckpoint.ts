@@ -7,7 +7,7 @@ export function assertNativeCheckpoint(step: NativeDemoStepId, state: DemoState)
   const get=(key:string,identity=true):DemoEntity=>{
     const value=state.entities[key]
     if(!value||typeof value!=='object'||(identity&&(value.id===undefined||value.id===null||value.id==='')))return fail(`${key}缺少真实业务记录`)
-    if(value.factoryId&&value.factoryId!=='F006')return fail(`${key}工厂不一致`)
+    if(value.factoryId&&value.factoryId!==state.factoryId)return fail(`${key}工厂不一致`)
     return value
   }
   const owned=(key:string)=>{const value=get(key);if(!String(value.remark??value.notes??'').includes(state.runKey))return fail(`${key}不是本轮单据`);return value}
@@ -70,7 +70,7 @@ export async function verifyNativeProductionScope(step: NativeDemoStepId, state:
   const plan=object(await read(`/production-plans/${encodeURIComponent(planId)}`))
   requireSame(plan.id,planId,'计划编号')
   requireSame(plan.sourceOrderId??plan.salesOrderId,state.entities.salesOrder?.id,'生产计划对应的销售单')
-  if(plan.factoryId&&plan.factoryId!=='F006')throw new Error('真实来源核对失败：计划工厂')
+  if(plan.factoryId&&plan.factoryId!==state.factoryId)throw new Error('真实来源核对失败：计划工厂')
   state.readbacks.nativeProductionPlan=plan
   if(step==='material-requisition')requireSame(state.entities.materialRequisition?.productionPlanId,planId,'领料单对应的计划')
   if(state.entities.productionBatch?.id){

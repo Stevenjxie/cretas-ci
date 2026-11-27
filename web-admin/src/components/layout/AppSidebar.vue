@@ -334,7 +334,7 @@ const filteredMenu = computed(() => {
   const sourceMenu = authStore.isPlatform && !factoryView.isViewingFactory
     ? platformMenuConfig
     : roleCode.value === 'finance_manager' ? financeManagerMenu : factoryMenuForType(effectiveFactoryType.value, menuProfile.value);
-  const demoMenu = factoryView.isViewingFactory ? [] : getF006DemoMenu(effectiveFactoryId.value, roleCode.value);
+  const demoMenu = factoryView.isViewingFactory ? [] : getF006DemoMenu(effectiveFactoryId.value, authStore.user?.id, roleCode.value);
   return [...demoMenu, ...sourceMenu]
     .map(item => filterMenuItem(item))
     .filter((item): item is MenuItem => item !== null);

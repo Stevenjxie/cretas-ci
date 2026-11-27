@@ -4,6 +4,7 @@ import com.cretas.aims.controller.FormAssistantController;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.utils.SecurityUtils;
 import com.cretas.aims.utils.TokenUtils;
@@ -102,9 +103,10 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
         }
 
         private User currentTrustedActor(HttpServletRequest request) {
+            if (AuthenticatedActor.current(request).filter(AuthenticatedActor::isPlatformAdmin).isPresent()) return null;
             Long requestUserId = SecurityUtils.currentUserId();
             if (requestUserId != null) {
-                return requestUserId == DemoSandboxGatewayService.DEMO_ACTOR_ID
+                return gateway.isConfiguredActorId(requestUserId)
                         ? lookupTrustedActor(requestUserId) : null;
             }
             String authorization = request.getHeader("Authorization");
@@ -113,8 +115,7 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
                 String token = TokenUtils.extractToken(authorization);
                 if (token == null || token.isBlank()) return null;
                 com.cretas.aims.dto.user.UserDTO tokenUser = mobileService.getUserFromToken(token);
-                if (tokenUser == null || tokenUser.getId() == null
-                        || tokenUser.getId() != DemoSandboxGatewayService.DEMO_ACTOR_ID) return null;
+                if (tokenUser == null || !gateway.isConfiguredActorId(tokenUser.getId())) return null;
                 return lookupTrustedActor(tokenUser.getId());
             } catch (BusinessException e) {
                 throw e;
@@ -130,7 +131,7 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
                     throw new BusinessException(401, "未授权 — 用户不存在")
                             .withCode("DEMO_SANDBOX_AUTH_REQUIRED");
                 }
-                return DemoSandboxGatewayService.FACTORY_ID.equals(actor.getFactoryId()) ? actor : null;
+                return gateway.isBoundActor(actor) ? actor : null;
             } catch (BusinessException e) {
                 throw e;
             } catch (Exception e) {

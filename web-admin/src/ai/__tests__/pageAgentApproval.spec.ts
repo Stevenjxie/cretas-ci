@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createAgentWorkflowGrant, deriveAgentWorkflowContext } from '../pageAgentApproval';
-import { DEMO_RUN_KEY } from '@/demo/f006Flow';
+import { demoRunPrefix } from '@/demo/f006Flow';
 import type { AgentWireRequest } from '../pageAgentTransport';
 
 const scope = { factoryId: 'F006', actorId: '1309', role: 'factory_super_admin', sandboxId: 'own-round' };
-const runKey = `${DEMO_RUN_KEY}-unique-round`;
+const runKey = `${demoRunPrefix(scope.factoryId)}-unique-round`;
 const row = { instanceId: 'wf1', moduleCode: 'PURCHASE_ORDER', businessEntityId: 'po1', currentNodeId: 'node1' };
 const state = () => ({ active: true, phase: 'acting', scope: { ...scope }, runKey, completed: [{ entityId: 'po1', entityType: 'PURCHASE_ORDER' as const, createdBy: '1309', runKey }] });
 const context = () => deriveAgentWorkflowContext(state(), scope, true, row, 'APPROVE');

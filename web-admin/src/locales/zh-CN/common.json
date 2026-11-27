@@ -639,6 +639,8 @@
   "common.header.confirmLogout": "确定要退出登录吗？",
   "common.header.dark": "暗色模式",
   "common.header.demo": "流程演示",
+  "common.globalAiControl.sandboxLabel": "使用可清空的隔离演示数据",
+  "common.globalAiControl.sandboxHint": "本轮业务数据位于当前工厂的隔离沙盒，结束演示后清空。",
   "common.header.factory": "工厂：{id}",
   "common.header.light": "亮色模式",
   "common.header.logout": "退出登录",

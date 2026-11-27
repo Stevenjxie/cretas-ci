@@ -1,8 +1,9 @@
+import { canStartDemo } from '@/demo/demoCapability';
 import type { MenuItem } from './menuConfig';
 
 /** Navigation shortcuts only; AppSidebar still applies every module/feature gate. */
-export function getF006DemoMenu(factoryId: string | undefined, role: string): MenuItem[] {
-  if (factoryId !== 'F006' || role !== 'factory_super_admin') return [];
+export function getF006DemoMenu(factoryId: string | undefined, actorId: unknown, role: string): MenuItem[] {
+  if (!canStartDemo(factoryId, actorId, role)) return [];
   return [{
     // Submenu namespace: the parent expands; only its leaf items navigate.
     path: '/f006-demo-center', title: '演示中心', icon: 'Monitor', module: 'dashboard',

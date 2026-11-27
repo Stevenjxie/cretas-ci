@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Loopback-only relay for the F006 local demo; never exposes production credentials."""
+"""Loopback-only relay for one local demo slot; never exposes production credentials."""
 from __future__ import annotations
 import argparse, json, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
+from slot_identity import SlotIdentity, validate_ports
 
-MAX_BODY=16*1024*1024; ACTOR='1309'; PROD='https://admin.cretaceousfuture.com'
+MAX_BODY=16*1024*1024; PROD='https://admin.cretaceousfuture.com'
 UUID=r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 class RelayError(RuntimeError): pass
 class RelayUnavailable(RelayError): pass
@@ -15,7 +16,12 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*a): return None
 class Relay:
     def __init__(self,cfg,opener=None):
-        self.cfg=cfg; self.opener=opener or build_opener(ProxyHandler({}),NoRedirect()); self.manager='http://127.0.0.1:10041'
+        self.cfg=cfg; self.opener=opener or build_opener(ProxyHandler({}),NoRedirect()); self.identity=SlotIdentity.read(cfg)
+        manager_port=cfg.get('listen_port',10041)
+        validate_ports(self.identity,manager_port,cfg.get('sandbox_java_port',10040),cfg.get('sandbox_redis_port',6387))
+        self.manager=f'http://127.0.0.1:{manager_port}'
+        self.factory='/api/mobile/'+self.identity.factory_id
+        self.actor=str(self.identity.actor_id)
         if cfg.get('listen_host','127.0.0.1')!='127.0.0.1': raise RelayError('loopback only')
         if len(cfg.get('control_key',''))<32: raise RelayError('private control key required')
     def _json(self,url,headers=None,method='GET',body=None):
@@ -36,11 +42,10 @@ class Relay:
         if status!=200: raise RelayError('caller authentication failed')
         try: value=json.loads(raw); value=value.get('data',value); user=value.get('factoryUser',value)
         except Exception: raise RelayError('caller authentication response invalid')
-        if str(user.get('id',user.get('userId')))!='1309' or user.get('factoryId')!='F006': raise RelayError('caller does not own this sandbox')
+        if str(user.get('id',user.get('userId')))!=self.actor or user.get('factoryId')!=self.identity.factory_id: raise RelayError('caller does not own this sandbox')
         return h,user
-    @staticmethod
-    def _admin(user):
-        if user.get('roleCode',user.get('role'))!='factory_super_admin' or user.get('username')!='f006_admin': raise RelayError('demo administrator required')
+    def _admin(self,user):
+        if user.get('roleCode',user.get('role'))!='factory_super_admin' or user.get('username')!=self.identity.actor_username: raise RelayError('demo administrator required')
     @staticmethod
     def _data(response):
         status,_,raw=response
@@ -56,7 +61,7 @@ class Relay:
             if suffix or len(body or b'')>8192: raise RelayError('invalid login request')
             try:
                 obj=json.loads(body or b'{}')
-                if obj.get('username')!='f006_admin' or set(obj)-{'username','password','clientType','rememberMe'}: raise RelayError('only f006_admin unified login allowed')
+                if obj.get('username')!=self.identity.actor_username or set(obj)-{'username','password','clientType','rememberMe'}: raise RelayError('only the configured demo account can sign in')
             except (ValueError,TypeError): raise RelayError('invalid login body')
             status,h,data=self._json(PROD+path,{'Content-Type':'application/json'},'POST',body)
             value=self._data((status,h,data)); token=value.get('token') or value.get('accessToken')
@@ -65,34 +70,43 @@ class Relay:
             return status,{k:v for k,v in h.items() if k.lower()!='set-cookie'},data
         caller,user=self._caller(headers)
         if route=='/api/mobile/auth/me' and method=='GET': return self._json(PROD+route+('?' + suffix if suffix else ''),caller)
-        if method=='GET' and not suffix and route in {'/api/mobile/F006/permissions/current','/api/mobile/F006/canvas/user-module-access/1309'}: return self._json(PROD+route,caller)
-        if route=='/api/mobile/F006/demo-sandbox/active-session' and method=='GET' and not suffix: return self._manager('/actors/1309/session',method,headers,body)
-        prefix='/api/mobile/F006/demo-sandbox'
+        if method=='GET' and not suffix and route in {self.factory+'/permissions/current',self.factory+'/canvas/user-module-access/'+self.actor}: return self._json(PROD+route,caller)
+        prefix=self.factory+'/demo-sandbox'
+        if route==prefix+'/capability' and method=='GET' and not suffix:
+            can_start = user.get('roleCode', user.get('role')) == 'factory_super_admin' and user.get('username') == self.identity.actor_username
+            active = self._data(self._manager('/actors/'+self.actor+'/session','GET',headers,None))
+            if active is not None and not isinstance(active, dict):
+                raise RelayUnavailable('upstream state unverified')
+            return 200, {'Content-Type':'application/json'}, json.dumps(
+                {'success':True,'data':{'canStart':can_start,'canRecover':True,
+                 'hasActiveSession':bool(active) and str(active.get('status')).upper() != 'ENDED'}}).encode()
+        if route==prefix+'/active-session' and method=='GET' and not suffix: return self._manager('/actors/'+self.actor+'/session',method,headers,body)
         if route==prefix+'/sessions' and method=='POST' and not suffix:
             self._admin(user)
             if len(body or b'')>8192: raise RelayError('control body too large')
             return self._manager('/sessions',method,headers,body)
         session=re.fullmatch(re.escape(prefix)+r'/sessions/('+UUID+r')',route)
         if session and method in {'GET','DELETE'} and not suffix: return self._manager('/sessions/'+session.group(1),method,headers,body)
-        proxy=re.fullmatch(re.escape(prefix)+r'/sessions/('+UUID+r')/proxy(/api/mobile/F006/.+)',route)
+        proxy=re.fullmatch(re.escape(prefix)+r'/sessions/('+UUID+r')/proxy('+re.escape(self.factory)+r'/.+)',route)
         if proxy and method in {'GET','HEAD','POST','PUT','PATCH','DELETE'}:
             self._admin(user)
             return self._manager('/sessions/'+proxy.group(1)+'/proxy'+proxy.group(2)+('?' + suffix if suffix else ''),method,headers,body)
         if route.startswith(prefix+'/'): raise RelayError('unknown sandbox control route')
         self._admin(user)
-        if route=='/api/mobile/F006/form-assistant/parse':
+        if route==self.factory+'/form-assistant/parse':
             if method!='POST' or suffix or len(body or b'')>65536: raise RelayError('parse requires bounded POST')
             return self._json(PROD+route,{'Content-Type':'application/json',**caller},method,body)
         if method not in {'GET','HEAD'}: raise RelayError('production writes are not supported')
-        if not route.startswith('/api/mobile/F006/'): raise RelayError('production route denied')
-        if self._data(self._manager('/actors/1309/session','GET',headers,None)) is not None: raise RelayError('business reads must use active sandbox')
+        if not route.startswith(self.factory+'/'): raise RelayError('production route denied')
+        if self._data(self._manager('/actors/'+self.actor+'/session','GET',headers,None)) is not None: raise RelayError('business reads must use active sandbox')
         return self._json(PROD+route+('?' + suffix if suffix else ''),caller,method,None)
     def _manager(self,path,method,headers,body):
         target=self.manager+path
-        actor=headers.get('X-Sandbox-Actor-Id','1309')
-        if actor!='1309': raise RelayError('actor mismatch')
+        actor=headers.get('X-Sandbox-Actor-Id',self.actor)
+        if actor!=self.actor: raise RelayError('actor mismatch')
         control=self.cfg.get('control_key','')
-        mh={'X-Sandbox-Control-Key':control,'X-Sandbox-Actor-Id':'1309'}
+        mh={'X-Sandbox-Control-Key':control,'X-Sandbox-Actor-Id':self.actor,
+            'X-Sandbox-Factory-Id':self.identity.factory_id,'X-Sandbox-Slot':self.identity.name}
         mh.update({k:v for k,v in headers.items() if k.lower() in {'content-type','idempotency-key'}})
         if body is not None and not any(k.lower()=='content-type' for k in mh): mh['Content-Type']='application/json'
         return self._json(target,mh,method,body)

@@ -15,7 +15,7 @@ it('reuses the registered receipt illustration after a lost mutation response', 
       throw new Error('response lost after commit')
     }),
   } as DemoTransport
-  await expect(attachDemoReceipt('receipt1', 'PO1', 'demo', t)).rejects.toThrow(/response lost/)
-  expect(await attachDemoReceipt('receipt1', 'PO1', 'demo', t)).toEqual({ attachmentId: 'a1', fileName: saved.fileName })
+  await expect(attachDemoReceipt('F006', 'receipt1', 'PO1', 'demo', t)).rejects.toThrow(/response lost/)
+  expect(await attachDemoReceipt('F006', 'receipt1', 'PO1', 'demo', t)).toEqual({ attachmentId: 'a1', fileName: saved.fileName })
   expect(t.post).toHaveBeenCalledTimes(2)
 })

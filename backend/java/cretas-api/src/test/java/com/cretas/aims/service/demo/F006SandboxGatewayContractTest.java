@@ -289,6 +289,19 @@ class F006SandboxGatewayContractTest {
                 .build();
     }
 
+    @Test
+    void controllerRejectsTokenFactoryEvenWhenCurrentUserRowMatchesRequestedFactory() throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        UserDTO staleToken = tokenUser(1309L);
+        staleToken.setFactoryId("LSMDEMO");
+        when(mobileService.getUserFromToken("token")).thenReturn(staleToken);
+        manager.enqueue(new MockResponse().setResponseCode(200).setBody("{\"success\":true,\"data\":{}}"));
+        mvc.perform(post("/api/mobile/F006/demo-sandbox/sessions"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_FACTORY_REQUIRED"));
+        assertThat(manager.getRequestCount()).isZero();
+    }
+
     private String proxyUrl(String target) {
         return "/api/mobile/F006/demo-sandbox" + managerProxyPath(target);
     }
@@ -352,7 +365,7 @@ class F006SandboxGatewayContractTest {
                     .extracting("errorCode")
                     .isEqualTo(path.endsWith("auth/me")
                             ? "DEMO_SANDBOX_AUTH_ME_FORBIDDEN"
-                            : "DEMO_SANDBOX_TARGET_PATH_INVALID");
+                            : path.startsWith("/api/mobile/F007/") ? "DEMO_SANDBOX_FACTORY_REQUIRED" : "DEMO_SANDBOX_TARGET_PATH_INVALID");
         }
         assertThat(manager.getRequestCount()).isZero();
         assertThatThrownBy(() -> gateway.proxy(actor, sessionId.toString(),
@@ -409,6 +422,7 @@ class F006SandboxGatewayContractTest {
     void controllerRechecksAuthenticatedF006Role() {
         UserDTO tokenUser = new UserDTO();
         tokenUser.setId(1309L);
+        tokenUser.setFactoryId("F006");
         when(mobileService.getUserFromToken("token")).thenReturn(tokenUser);
         when(userRepository.findById(1309L)).thenReturn(Optional.of(actor));
         DemoSandboxController controller = new DemoSandboxController(gateway, mobileService, userRepository);
@@ -746,6 +760,7 @@ class F006SandboxGatewayContractTest {
     private static UserDTO tokenUser(long id) {
         UserDTO user = new UserDTO();
         user.setId(id);
+        user.setFactoryId("F006");
         return user;
     }
 

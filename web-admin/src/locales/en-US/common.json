@@ -639,6 +639,8 @@
   "common.header.confirmLogout": "Sign out of your account?",
   "common.header.dark": "Dark mode",
   "common.header.demo": "Workflow demo",
+  "common.globalAiControl.sandboxLabel": "Use isolated demo data that can be cleared",
+  "common.globalAiControl.sandboxHint": "This demo’s business data is kept in the current factory’s isolated sandbox and cleared when the demo ends.",
   "common.header.factory": "Factory: {id}",
   "common.header.light": "Light mode",
   "common.header.logout": "Sign out",

@@ -1,4 +1,4 @@
-import { DEMO_RUN_KEY } from '@/demo/f006Flow';
+import { demoRunPrefix } from '@/demo/f006Flow';
 import type { AgentWireRequest, AgentWireScope, AgentWorkflowContext } from './pageAgentTransport';
 
 export interface VerifiedAgentOrder {
@@ -33,13 +33,13 @@ export function deriveAgentWorkflowContext(
   row: WorkflowPageRow, action: string,
 ): AgentWorkflowContext {
   if (!state.active || state.phase !== 'acting' || !state.scope || !sameScope(state.scope, live)
-      || live.factoryId !== 'F006' || live.actorId !== '1309' || live.role !== 'factory_super_admin'
+      || !live.factoryId || !live.actorId || live.role !== 'factory_super_admin'
       || !live.sandboxId || !sandboxReadyAndOwned) throw new Error('当前演示审批的账号、工厂或轮次不一致');
   if (action !== 'APPROVE' || !validId(row.instanceId) || !validId(row.businessEntityId) || !validId(row.currentNodeId)
       || !['PURCHASE_ORDER', 'SALES_ORDER'].includes(row.moduleCode)) throw new Error('此审批尚未接入可核对的AI操作，请手动处理');
   const context: AgentWorkflowContext = { instanceId: row.instanceId, moduleCode: row.moduleCode as AgentWorkflowContext['moduleCode'], businessEntityId: row.businessEntityId, expectedNodeId: row.currentNodeId, action: 'APPROVE' };
   const created = state.completed.find(item => item.entityId === row.businessEntityId && item.entityType === 'PURCHASE_ORDER' && item.createdBy === live.actorId && item.runKey === state.runKey);
-  if (context.moduleCode === 'PURCHASE_ORDER' && created && state.runKey.startsWith(`${DEMO_RUN_KEY}-`)) context.demoRunKey = state.runKey;
+  if (context.moduleCode === 'PURCHASE_ORDER' && created && state.runKey.startsWith(`${demoRunPrefix(live.factoryId)}-`)) context.demoRunKey = state.runKey;
   return context;
 }
 

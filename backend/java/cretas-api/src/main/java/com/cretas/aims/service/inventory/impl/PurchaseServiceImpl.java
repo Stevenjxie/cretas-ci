@@ -1021,6 +1021,13 @@ public class PurchaseServiceImpl implements PurchaseService {
                 action, notes, false);
     }
 
+    @org.springframework.beans.factory.annotation.Value("${cretas.demo-sandbox.node.enabled:false}")
+    private boolean demoSandboxNodeEnabled;
+    @org.springframework.beans.factory.annotation.Value("${cretas.demo-sandbox.node.factory-id:F006}")
+    private String demoFactoryId = "F006";
+    @org.springframework.beans.factory.annotation.Value("${cretas.demo-sandbox.node.actor-id:1309}")
+    private long demoActorId = 1309L;
+
     @Override
     @Transactional
     @Loggable(module = "PURCHASE_ORDER", action = "OA_DEMO_APPROVE", entityType = "PurchaseOrder",
@@ -1033,8 +1040,12 @@ public class PurchaseServiceImpl implements PurchaseService {
                                                 String expectedNodeId,
                                                 HistoryAction action,
                                                 String notes) {
-        if (!"F006".equals(factoryId)) {
-            throw new BusinessException(403, "演示审批仅限 F006 工厂")
+        if (!demoSandboxNodeEnabled) {
+            throw new BusinessException(403, "演示审批隔离 Node 未启用")
+                    .withCode("F006_DEMO_SANDBOX_DISABLED");
+        }
+        if (!demoFactoryId.equals(factoryId)) {
+            throw new BusinessException(403, "演示审批仅限当前隔离沙盒工厂")
                     .withCode("F006_DEMO_TENANT_REQUIRED");
         }
         if (!"factory_super_admin".equals(actorRole)) {
@@ -1122,8 +1133,8 @@ public class PurchaseServiceImpl implements PurchaseService {
                                                   Long actorId,
                                                   String actorRole,
                                                   HistoryAction action) {
-        if (!"F006".equals(factoryId) || !"F006".equals(order.getFactoryId())) {
-            throw new BusinessException(403, "演示审批仅限 F006 工厂")
+        if (!demoFactoryId.equals(factoryId) || !demoFactoryId.equals(order.getFactoryId())) {
+            throw new BusinessException(403, "演示审批仅限当前隔离沙盒工厂")
                     .withCode("F006_DEMO_TENANT_REQUIRED");
         }
         if (!"factory_super_admin".equals(actorRole)) {
@@ -1134,13 +1145,13 @@ public class PurchaseServiceImpl implements PurchaseService {
             throw new BusinessException(400, "演示审批入口只支持通过")
                     .withCode("F006_DEMO_APPROVE_ONLY");
         }
-        if (actorId == null || !actorId.equals(order.getCreatedBy())) {
+        if (!Long.valueOf(demoActorId).equals(actorId) || !actorId.equals(order.getCreatedBy())) {
             throw new BusinessException(403, "演示审批仅限本次演示订单发起人")
                     .withCode("F006_DEMO_ACTOR_REQUIRED");
         }
         if (order.getRemark() == null
-                || !order.getRemark().startsWith("DEMO-F006-FLOW-20261105")) {
-            throw new BusinessException(403, "采购单不是本次 F006 演示订单")
+                || !order.getRemark().startsWith("DEMO-" + factoryId + "-FLOW-20261105")) {
+            throw new BusinessException(403, "采购单不是当前工厂的演示订单")
                     .withCode("F006_DEMO_MARKER_REQUIRED");
         }
     }

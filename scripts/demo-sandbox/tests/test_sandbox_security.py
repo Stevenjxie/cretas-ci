@@ -1,7 +1,7 @@
 import json, tempfile, unittest, base64, hmac, hashlib
 from pathlib import Path
 from unittest.mock import Mock
-from orchestrator import SandboxOrchestrator, OrchestratorError, CONTAINERS, JDBC_BASE
+from orchestrator import SandboxOrchestrator, OrchestratorError, CONTAINERS, JDBC_BASE, LABELS, NETWORK
 from vector_dependency import verify_receipt, SOURCE_DIGEST
 from create_private_config import create
 from baseline_export import validate_schema_material, ExportError, scrub, schema_without_comments
@@ -44,7 +44,7 @@ class SecurityTests(unittest.TestCase):
             for path in ('/api/mobile/F006/../auth','/api/mobile//F006/orders','/api/mobile/F006/%2e%2e/x','/api/mobile/F006/orders#fragment','https://evil.invalid/api/mobile/F006/orders'):
                 with self.assertRaises(OrchestratorError):slot.request(path)
     def test_network_rejects_extra_container_but_accepts_stopped_node_omission(self):
-        slot=object.__new__(SandboxOrchestrator);slot.cfg={'instance_id':'fixed'}
+        slot=object.__new__(SandboxOrchestrator);slot.cfg={'instance_id':'fixed'}; slot.network=NETWORK; slot.labels=LABELS
         slot._inspect=lambda role:{'Id':role+'-id'}
         net={'Internal':True,'Labels':slot._labels(),'Containers':{'pg-id':{},'redis-id':{}}}
         slot._json=lambda args:net
@@ -64,7 +64,7 @@ class SecurityTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'outside Git'):
             create(Path(__file__).resolve().parents[1]/'never-create-private',Path('missing.jar'),Path('missing-baseline'),'0'*64)
     def test_vector_version_sql_tamper_and_extra_file_are_rejected(self):
-        slot=Mock();slot._checked.return_value.stdout='abc  /extension/vector--0.8.5.sql\ndef  /lib/vector.so\n'
+        slot=Mock();slot.containers=CONTAINERS;slot._checked.return_value.stdout='abc  /extension/vector--0.8.5.sql\ndef  /lib/vector.so\n'
         proof={'sourceDigest':SOURCE_DIGEST,'fileHashes':{'/extension/vector--0.8.5.sql':'abc','/lib/vector.so':'def'}}
         verify_receipt(slot,proof)
         slot._checked.return_value.stdout='changed  /extension/vector--0.8.5.sql\ndef  /lib/vector.so\n'

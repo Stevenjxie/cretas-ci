@@ -1,14 +1,12 @@
 import {
-  assertLiveAdmin, approveWorkflow, attachDemoReceipt, demoTransport, record, rows, scoped,
+  assertLiveAdmin, approveWorkflow, attachDemoReceipt, demoTransport, record, rows, scoped as assertScoped,
   type DemoRecord, type DemoTransport,
 } from './f006DemoSupport'
 import { requireSandboxReady, sandboxSession, SANDBOX_FLOW_STORAGE_KEY } from './f006Sandbox'
 export type { DemoTransport } from './f006DemoSupport'
-export const FACTORY_ID = 'F006'
-export const DEMO_RUN_KEY = 'DEMO-F006-FLOW-20261105'
+export const demoRunPrefix = (factoryId: string) => `DEMO-${factoryId}-FLOW-20261105`
 export const DEMO_STORAGE_KEY = SANDBOX_FLOW_STORAGE_KEY
 export type DemoEntity = DemoRecord & { id?: string | number; factoryId?: string }
-export interface DemoSession { factoryId?: string | null; user?: { factoryId?: string | null } | null; username?: string | null }
 export type DemoStepId = 'purchase-create' | 'sales-order-create' | 'purchase-submit' | 'purchase-approve' | 'purchase-receive' | 'purchase-receive-confirm' | 'sales-order-submit' | 'sales-order-approve' | 'production-plan-create' | 'production-batch-create' | 'material-requisition' | `process-report-${1|2|3|4|5|6}` | 'production-settle' | 'finished-goods-receive' | 'sales-delivery-create' | 'sales-shipment-create' | 'sales-batch-allocate' | 'sales-warehouse-confirm' | 'traceability-read'
 export interface DemoField { name: string; label: string; required?: boolean; value?: unknown; options?: unknown[] }
 interface DemoProcess { name: string; code: string; order: number; input: DemoRecord; output: DemoRecord }
@@ -18,7 +16,7 @@ export interface DemoContext {
   rawQuantity: number; finishedQuantity: number
 }
 export interface DemoState {
-  schemaVersion: 2; sandboxSessionId?: string; runKey: string; factoryId: 'F006'; currentStep: number
+  schemaVersion: 2; sandboxSessionId?: string; runKey: string; factoryId: string; currentStep: number
   entities: Record<string, DemoEntity>; completed: DemoStepId[]; readbacks: Record<string, DemoEntity>
   context?: DemoContext
 }
@@ -38,12 +36,9 @@ export const DEMO_STEPS = [
   step('sales-delivery-create','创建销售发货安排','salesDelivery'),step('sales-shipment-create','生成本次发运单','salesShipment',[field('logisticsCompany','物流公司'),field('trackingNumber','物流单号'),field('deliveryAddress','收货地址')]),
   step('sales-batch-allocate','分配本次成品批次','salesBatchAllocation'),step('sales-warehouse-confirm','仓库确认出库','salesShipment'),step('traceability-read','从销售单反向溯源','traceability'),
 ] as const
-export function createDemoState(runKey = `${DEMO_RUN_KEY}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`): DemoState {
-  if (!runKey.startsWith(DEMO_RUN_KEY)) throw new Error('演示标识不正确')
-  return { schemaVersion:2,sandboxSessionId:sandboxSession.value?.sessionId,runKey,factoryId:FACTORY_ID,currentStep:0,entities:{},completed:[],readbacks:{} }
-}
-export function assertF006Session(session: DemoSession) {
-  if ((session.factoryId || session.user?.factoryId) !== FACTORY_ID) throw new Error('流程演示仅允许 F006 身份')
+export function createDemoState(factoryId: string, runKey = `${demoRunPrefix(factoryId)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`): DemoState {
+  if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(factoryId) || !runKey.startsWith(demoRunPrefix(factoryId) + '-')) throw new Error('演示标识不正确')
+  return { schemaVersion:2,sandboxSessionId:sandboxSession.value?.sessionId,runKey,factoryId,currentStep:0,entities:{},completed:[],readbacks:{} }
 }
 function checkpoint(state: DemoState) {
   if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(DEMO_STORAGE_KEY,JSON.stringify(state))
@@ -58,9 +53,7 @@ function nonNegativeCost(v:unknown,label:string){
   const n=Number(v);if(!Number.isFinite(n)||n<0)throw new Error(`${label}必须是有限非负数`);return n
 }
 function day(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
-const path=(p:string)=>`/F006/${p}`
-function owned(r:DemoRecord,s:DemoState){scoped(r);const marker=String(r.remark??r.notes??'');if(!marker.includes(s.runKey))throw new Error('该单据不是本次演示创建的单据');return r}
-function only(list:DemoRecord[],predicate:(r:DemoRecord)=>boolean,label:string){const found=list.filter(predicate);if(found.length!==1)throw new Error(`${label}需要唯一且有效的演示资料，请刷新后重试`);return scoped(found[0])}
+function owned(r:DemoRecord,s:DemoState){assertScoped(r,s.factoryId);const marker=String(r.remark??r.notes??'');if(!marker.includes(s.runKey))throw new Error('该单据不是本次演示创建的单据');return r}
 async function put(t:DemoTransport,p:string,b?:unknown){if(!t.put)throw new Error('当前连接不支持此业务操作');return t.put(p,b)}
 async function readDocument(t:DemoTransport,p:string,s:DemoState){return owned(record(await t.get(p)),s)}
 async function findCreated(t:DemoTransport,p:string,s:DemoState){
@@ -73,13 +66,23 @@ async function findCreated(t:DemoTransport,p:string,s:DemoState){
   throw new Error('单据列表超过演示核对范围，已停止创建')
 }
 export async function initializeDemo(state:DemoState,transport:DemoTransport=demoTransport):Promise<DemoState>{
-  if(transport===demoTransport && state.sandboxSessionId!==requireSandboxReady().sessionId)throw new Error('演示记录与当前沙盒不一致')
-  await assertLiveAdmin(transport)
-  if(state.factoryId!==FACTORY_ID || !state.runKey.startsWith(DEMO_RUN_KEY))throw new Error('演示状态不属于F006')
+  if (transport === demoTransport) {
+    const session = requireSandboxReady()
+    if (state.sandboxSessionId !== session.sessionId || state.factoryId !== session.factoryId) throw new Error('演示记录与当前沙盒不一致')
+  }
+  await assertLiveAdmin(state.factoryId, transport)
+  const path = (part: string) => `/${state.factoryId}/${part}`
+  const scoped = (value: DemoRecord) => assertScoped(value, state.factoryId)
+  if(!state.runKey.startsWith(demoRunPrefix(state.factoryId) + '-'))throw new Error('演示状态工厂不正确')
   const result=await Promise.allSettled([
     transport.get(path('suppliers/active')),transport.get(path('customers/active')),transport.get(path('raw-material-types?keyword=DEMO-20261105&page=1&size=100')),transport.get(path('product-types/active')),transport.get(path('factory/warehouses')),
   ])
   const data=result.map(r=>{if(r.status==='rejected')throw r.reason;return rows(r.value)})
+  const only = (list: DemoRecord[], predicate: (row: DemoRecord) => boolean, label: string) => {
+    const found = list.filter(predicate)
+    if (found.length !== 1) throw new Error(`${label}需要唯一且有效的演示资料，请刷新后重试`)
+    return scoped(found[0]!)
+  }
   const supplier=only(data[0],r=>r.code==='DEMO-20261105-SUP0'||r.supplierCode==='DEMO-20261105-SUP0','供应商')
   const customer=only(data[1],r=>r.code==='DEMO-20261105-CUS0'||r.customerCode==='DEMO-20261105-CUS0','客户')
   const material=only(data[2],r=>r.code==='DEMO-20261105-M0','原料')
@@ -113,9 +116,14 @@ export function prepareStep(state:DemoState,stepId:DemoStepId){
 }
 
 export async function executeStep(state:DemoState,stepId:DemoStepId,form:DemoRecord={},transport:DemoTransport=demoTransport):Promise<DemoState>{
-  if(transport===demoTransport && state.sandboxSessionId!==requireSandboxReady().sessionId)throw new Error('演示记录与当前沙盒不一致')
-  await assertLiveAdmin(transport)
-  if(state.factoryId!==FACTORY_ID||!state.runKey.startsWith(DEMO_RUN_KEY))throw new Error('演示状态工厂不正确')
+  if (transport === demoTransport) {
+    const session = requireSandboxReady()
+    if (state.sandboxSessionId !== session.sessionId || state.factoryId !== session.factoryId) throw new Error('演示记录与当前沙盒不一致')
+  }
+  await assertLiveAdmin(state.factoryId, transport)
+  const path = (part: string) => `/${state.factoryId}/${part}`
+  const scoped = (value: DemoRecord) => assertScoped(value, state.factoryId)
+  if(!state.runKey.startsWith(demoRunPrefix(state.factoryId) + '-'))throw new Error('演示状态工厂不正确')
   const index=DEMO_STEPS.findIndex(s=>s.id===stepId);if(index<0||index!==state.currentStep)throw new Error('请按当前步骤推进，失败步骤不能跳过')
   const c=ctx(state),key=(suffix:string)=>`${state.runKey}:${suffix}`
   const save=(name:string,value:DemoRecord)=>{state.entities[name]=value;checkpoint(state);return value}
@@ -140,7 +148,7 @@ export async function executeStep(state:DemoState,stepId:DemoStepId,form:DemoRec
   }else if(stepId==='purchase-submit'||stepId==='purchase-approve'){
     const p=await readDocument(transport,path(`purchase/orders/${id(po())}`),state)
     if(stepId==='purchase-submit'&&p.status==='DRAFT')await send(`purchase/orders/${id(p)}/submit`,{})
-    if(stepId==='purchase-approve')await approveWorkflow(state.runKey,'PURCHASE_ORDER',id(p),transport)
+    if(stepId==='purchase-approve')await approveWorkflow(state.factoryId,state.runKey,'PURCHASE_ORDER',id(p),transport)
     result=await readDocument(transport,path(`purchase/orders/${id(p)}`),state)
     if(stepId==='purchase-approve'&&!['APPROVED','FINANCE_APPROVED','COMPLETED'].includes(String(result.status)))throw new Error('采购审批尚未通过')
   }else if(stepId==='purchase-receive'){
@@ -148,7 +156,7 @@ export async function executeStep(state:DemoState,stepId:DemoStepId,form:DemoRec
     if(!r){const receipts=rows(await transport.get(path(`warehouse/receiving/receipts/by-order/${id(po())}`)));r=receipts.find(v=>String(v.remark).includes(state.runKey))}
     if(!r){const p=await readDocument(transport,path(`purchase/orders/${id(po())}`),state);r=save('purchaseReceipt',record(await send('warehouse/receiving/receipts',{purchaseOrderId:id(p),supplierId:id(c.supplier),receiveDate:form.receiveDate||day(),warehouseId:id(c.rawWarehouse),remark:state.runKey,items:rows(p.items).map(item=>({purchaseOrderItemId:item.id,materialTypeId:item.materialTypeId,materialName:item.materialName,receivedQuantity:item.quantity,unit:item.unit,priceUnit:item.unit,unitPrice:item.unitPrice}))})))}
     result=await readDocument(transport,path(`warehouse/receiving/receipts/${id(r)}`),state)
-    if(!state.entities.receiptAttachment)save('receiptAttachment',await attachDemoReceipt(id(r),str(po(),'orderNumber'),state.runKey,transport))
+    if(!state.entities.receiptAttachment)save('receiptAttachment',await attachDemoReceipt(state.factoryId,id(r),str(po(),'orderNumber'),state.runKey,transport))
   }else if(stepId==='purchase-receive-confirm'){
     const r=await readDocument(transport,path(`warehouse/receiving/receipts/${id(ent(state,'purchaseReceipt'))}`),state)
     if(r.status!=='CONFIRMED')await send(`warehouse/receiving/receipts/${id(r)}/confirm`,{})
@@ -161,7 +169,7 @@ export async function executeStep(state:DemoState,stepId:DemoStepId,form:DemoRec
       s=await readDocument(transport,path(`sales/orders/${id(s)}`),state)
     }
     if(stepId==='sales-order-submit'&&['CONFIRMED','FINANCE_REJECTED'].includes(String(s.status)))await send(`sales/orders/${id(s)}/submit-for-review`,{})
-    if(stepId==='sales-order-approve')await approveWorkflow(state.runKey,'SALES_ORDER',id(s),transport)
+    if(stepId==='sales-order-approve')await approveWorkflow(state.factoryId,state.runKey,'SALES_ORDER',id(s),transport)
     result=await readDocument(transport,path(`sales/orders/${id(s)}`),state)
     if(stepId==='sales-order-submit'&&!['FINANCE_APPROVED','PENDING_FINANCE_REVIEW','WORKFLOW_RUNNING','PROCESSING','COMPLETED','PARTIAL_DELIVERED'].includes(String(result.status)))throw new Error('销售订单尚未进入审核或获批状态')
     if(stepId==='sales-order-approve'&&!['FINANCE_APPROVED','PROCESSING','COMPLETED','PARTIAL_DELIVERED'].includes(String(result.status)))throw new Error('销售审批尚未通过')

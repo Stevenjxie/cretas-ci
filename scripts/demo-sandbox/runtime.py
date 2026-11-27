@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Authenticated loopback manager for one physically isolated F006 demo slot."""
+"""Authenticated loopback manager for one physically isolated demo slot."""
 from __future__ import annotations
 import argparse
 import base64
@@ -18,10 +18,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler
 from orchestrator import SandboxOrchestrator, NoRedirect, atomic_json
+from slot_identity import SlotIdentity, validate_ports
 
 UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
 ACTOR_RE = re.compile(r'^[1-9][0-9]*$')
-FILE_RE = re.compile(r'^/api/mobile/F006/demo-sandbox-local-files/([A-Za-z0-9_-]{24,64})$')
+FILE_ID = r'([A-Za-z0-9_-]{24,64})'
 MAX_BODY = 16 * 1024 * 1024
 STATUSES = {'PREPARING','READY','ENDING','ENDED','FAILED'}
 
@@ -29,7 +30,16 @@ class SandboxError(RuntimeError): pass
 
 class Manager:
     def __init__(self, cfg, slot=None):
-        self.cfg = cfg; self._validate_config()
+        self.cfg = cfg
+        try:
+            self.identity = SlotIdentity.read(cfg)
+            java_port = cfg.get('sandbox_java_port', 10040)
+            validate_ports(self.identity, cfg.get('listen_port'), java_port, cfg.get('sandbox_redis_port'))
+        except ValueError as error:
+            raise SandboxError(str(error)) from None
+        self.factory_path = '/api/mobile/' + self.identity.factory_id
+        self.files_path = '/' + self.identity.factory_id + '/demo-sandbox-local-files/'
+        self._validate_config(java_port)
         self.lock = threading.RLock(); self.condition = threading.Condition(self.lock)
         self.inflight = {}; self.workers = {}; self.ending = set(); self.files = {}
         self.path = Path(cfg['manifest_path']); self.file_root = Path(cfg['sandbox_file_root']).resolve()
@@ -38,6 +48,10 @@ class Manager:
             config_path = Path(cfg.get('orchestrator_config_path',''))
             if not config_path.is_absolute() or not config_path.is_file(): raise SandboxError('private slot configuration required')
             slot = SandboxOrchestrator(json.loads(config_path.read_text(encoding='utf-8')))
+        if isinstance(slot, SandboxOrchestrator) and (slot.identity != self.identity
+                or (slot.manager_port, slot.java_port, slot.redis_port) !=
+                (cfg['listen_port'], java_port, cfg['sandbox_redis_port'])):
+            raise SandboxError('manager configuration does not own the orchestrator slot')
         self.slot = slot
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
         self.sessions = self._load()
@@ -50,12 +64,13 @@ class Manager:
                 session['status'] = 'FAILED'; session['message'] = '服务重启后保持隔离，请点击结束演示重试清理'; recovered = True
         if recovered: self._save()
 
-    def _validate_config(self):
+    def _validate_config(self, java_port):
         if self.cfg.get('strict_security', True) is not True: raise SandboxError('sandbox safety checks cannot be disabled')
-        if self.cfg.get('allowed_actor_id') != 1309: raise SandboxError('this slot belongs to F006 actor 1309')
-        if self.cfg.get('listen_host') != '127.0.0.1' or self.cfg.get('listen_port') != 10041: raise SandboxError('manager must bind loopback:10041')
-        if self.cfg.get('java_base_url') != 'http://127.0.0.1:10040' or self.cfg.get('sandbox_base_url') != 'http://127.0.0.1:10040': raise SandboxError('only the fixed sandbox Java slot is allowed')
-        if self.cfg.get('sandbox_db_name') != 'f006_demo_sandbox' or self.cfg.get('pg_access_mode') != 'DOCKER_EXEC_ONLY' or self.cfg.get('sandbox_redis_port') != 6387: raise SandboxError('sandbox dependency identity invalid')
+        if self.cfg.get('allowed_actor_id') != self.identity.actor_id: raise SandboxError('actor does not own this sandbox')
+        if self.cfg.get('listen_host') != '127.0.0.1': raise SandboxError('manager must bind loopback')
+        java_url = f'http://127.0.0.1:{java_port}'
+        if self.cfg.get('java_base_url') != java_url or self.cfg.get('sandbox_base_url') != java_url: raise SandboxError('Java URL must identify this loopback slot')
+        if self.cfg.get('sandbox_db_name') != self.identity.database or self.cfg.get('pg_access_mode') != 'DOCKER_EXEC_ONLY': raise SandboxError('sandbox dependency identity invalid')
         key = self.cfg.get('control_key',''); token = self.cfg.get('sandbox_bearer_token','')
         if len(key) < 32 or len(set(key)) < 12: raise SandboxError('a random private control key is required')
         if len(token) < 64 or token == self.cfg.get('production_bearer_token'): raise SandboxError('a private sandbox-only bearer is required')
@@ -68,16 +83,15 @@ class Manager:
         except (OSError, ValueError): raise SandboxError('manifest unreadable; manual verified recovery required') from None
         if not isinstance(value, dict): raise SandboxError('manifest schema invalid')
         for sid, session in value.items():
-            if not UUID_RE.fullmatch(sid) or not isinstance(session,dict) or session.get('sessionId') != sid or session.get('actor') != 1309 or session.get('status') not in STATUSES:
+            if not UUID_RE.fullmatch(sid) or not isinstance(session,dict) or session.get('sessionId') != sid or session.get('actor') != self.identity.actor_id or session.get('factoryId', 'F006') != self.identity.factory_id or session.get('status') not in STATUSES:
                 raise SandboxError('manifest session schema invalid')
         if sum(s['status'] != 'ENDED' for s in value.values()) > 1: raise SandboxError('multiple active sessions in one slot')
         return value
 
     def _save(self): atomic_json(self.path, self.sessions)
 
-    @staticmethod
-    def _actor(actor):
-        if actor != 1309: raise SandboxError('actor does not own this sandbox')
+    def _actor(self, actor):
+        if actor != self.identity.actor_id: raise SandboxError('actor does not own this sandbox')
 
     def _session(self, sid, actor):
         self._actor(actor)
@@ -121,7 +135,7 @@ class Manager:
                 if active[0]['status'] == 'FAILED': raise SandboxError('finish the failed session before starting again')
                 return dict(active[0])
             sid = str(uuid.uuid4())
-            session = {'sessionId':sid,'actor':actor,'generation':len(self.sessions)+1,'status':'PREPARING','createdAt':time.time()}
+            session = {'sessionId':sid,'actor':actor,'factoryId':self.identity.factory_id,'generation':len(self.sessions)+1,'status':'PREPARING','createdAt':time.time()}
             self.sessions[sid] = session; self._save(); snapshot = dict(session)
             self._launch(sid, self._prepare)
             return snapshot
@@ -141,14 +155,16 @@ class Manager:
         self._reset(sid)
 
     def _ready_auth_check(self):
-        identity = self._upstream_json('/api/mobile/F006/demo-sandbox-node/identity')
-        expected = {'mode':'F006_DEMO_SANDBOX','databaseUrl':'jdbc:postgresql://postgres:5432/f006_demo_sandbox',
+        identity = self._upstream_json(self.factory_path + '/demo-sandbox-node/identity')
+        expected = {'mode':self.identity.factory_id + '_DEMO_SANDBOX','databaseUrl':self.identity.jdbc_base,
             'redisHost':'redis','redisPort':6379,'scheduling':'DISABLED'}
-        if any(identity.get(k) != v for k,v in expected.items()): raise SandboxError('node identity is not the isolated F006 service')
+        if self.identity != SlotIdentity():
+            expected.update(factoryId=self.identity.factory_id, slot=self.identity.name)
+        if any(identity.get(k) != v for k,v in expected.items()): raise SandboxError('node identity does not match the isolated slot')
         if identity.get('databaseFingerprint') != hashlib.sha256(expected['databaseUrl'].encode()).hexdigest(): raise SandboxError('node database fingerprint mismatch')
         user = self._upstream_json('/api/mobile/auth/me')
         user = user.get('factoryUser', user)
-        if str(user.get('id',user.get('userId'))) != '1309' or user.get('factoryId') != 'F006' or user.get('roleCode',user.get('role')) != 'factory_super_admin' or user.get('isActive',True) is not True:
+        if str(user.get('id',user.get('userId'))) != str(self.identity.actor_id) or user.get('factoryId') != self.identity.factory_id or user.get('roleCode',user.get('role')) != 'factory_super_admin' or user.get('isActive',True) is not True:
             raise SandboxError('sandbox token identity does not match the session actor')
 
     def get(self, sid, actor):
@@ -217,28 +233,28 @@ class Manager:
         if isinstance(value, list): return [self._rewrite_files(v,sid) for v in value]
         if isinstance(value, dict): return {k:self._rewrite_files(v,sid) for k,v in value.items()}
         if isinstance(value, str):
-            match = re.fullmatch(r'/F006/demo-sandbox-local-files/([A-Za-z0-9_-]{24,64})', value)
+            match = re.fullmatch(re.escape(self.files_path) + FILE_ID, value)
             if match: return self._image_uri(sid,match.group(1))
         return value
 
     def proxy(self, sid, actor, path, method, body, headers):
         suffix = path.partition('/sessions/'+sid+'/proxy')[2]
         target = urlsplit(suffix)
-        if not target.path.startswith('/api/mobile/F006/') or '%' in target.path or '\\' in target.path or any(s in {'.','..',''} for s in target.path[1:].split('/')):
+        if not target.path.startswith(self.factory_path + '/') or '%' in target.path or '\\' in target.path or any(s in {'.','..',''} for s in target.path[1:].split('/')):
             raise SandboxError('sandbox route denied')
-        if target.path.startswith(('/api/mobile/F006/demo-sandbox/','/api/mobile/F006/demo-sandbox-node/')): raise SandboxError('nested control route denied')
+        if target.path.startswith((self.factory_path + '/demo-sandbox/',self.factory_path + '/demo-sandbox-node/')): raise SandboxError('nested control route denied')
         if body and len(body) > MAX_BODY: raise SandboxError('sandbox body exceeded the limit')
         with self.condition:
             session = self._session(sid,actor)
             if session['status'] != 'READY': raise SandboxError('sandbox is not ready')
             self.inflight[sid] = self.inflight.get(sid,0)+1
         try:
-            if method == 'POST' and target.path == '/api/mobile/F006/attachments/upload-url':
+            if method == 'POST' and target.path == self.factory_path + '/attachments/upload-url':
                 file_id = secrets.token_urlsafe(24); root = self.file_root/sid; root.mkdir(parents=True, exist_ok=True)
                 self.files[file_id] = (sid,root/file_id)
-                relative = '/F006/demo-sandbox-local-files/'+file_id
+                relative = self.files_path+file_id
                 return 200, {'Content-Type':'application/json'}, json.dumps({'success':True,'data':{'uploadUrl':relative,'fileUrl':relative,'fileId':file_id}}).encode()
-            local = FILE_RE.fullmatch(target.path)
+            local = re.fullmatch(re.escape('/api/mobile' + self.files_path) + FILE_ID, target.path)
             if local:
                 pair = self.files.get(local.group(1))
                 if not pair or pair[0] != sid: raise SandboxError('sandbox file not found')
@@ -248,10 +264,10 @@ class Manager:
                 if method == 'GET':
                     return 200, {'Content-Type':'image/png'}, pair[1].read_bytes()
                 raise SandboxError('sandbox file method/size denied')
-            download = re.fullmatch(r'/api/mobile/F006/attachments/([A-Za-z0-9_-]+)/download-url',target.path)
+            download = re.fullmatch(re.escape(self.factory_path) + r'/attachments/([A-Za-z0-9_-]+)/download-url',target.path)
             if download and method == 'GET':
-                attachment = self._upstream_json('/api/mobile/F006/attachments/'+download.group(1))
-                match = re.fullmatch(r'/F006/demo-sandbox-local-files/([A-Za-z0-9_-]{24,64})',str(attachment.get('fileUrl','')))
+                attachment = self._upstream_json(self.factory_path + '/attachments/'+download.group(1))
+                match = re.fullmatch(re.escape(self.files_path) + FILE_ID,str(attachment.get('fileUrl','')))
                 if not match: raise SandboxError('attachment does not belong to the local sandbox')
                 return 200, {'Content-Type':'application/json'}, json.dumps({'success':True,'data':{'url':self._image_uri(sid,match.group(1))}}).encode()
             status, response_headers, data = self._request_upstream(suffix,method,body,headers)
@@ -267,6 +283,12 @@ class Handler(BaseHTTPRequestHandler):
     def _auth(self):
         key = self.headers.get('X-Sandbox-Control-Key','')
         if not secrets.compare_digest(key,self.manager.cfg['control_key']): raise SandboxError('control authentication required')
+        identity = self.manager.identity
+        legacy = identity == SlotIdentity()
+        factory = self.headers.get('X-Sandbox-Factory-Id', 'F006' if legacy else '')
+        slot = self.headers.get('X-Sandbox-Slot', 'f006' if legacy else '')
+        if factory != identity.factory_id or slot != identity.name:
+            raise SandboxError('control request does not own this slot')
         actor = self.headers.get('X-Sandbox-Actor-Id','')
         if not ACTOR_RE.fullmatch(actor): raise SandboxError('trusted actor required')
         actor = int(actor); self.manager._actor(actor); return actor
@@ -306,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--config',required=True); args = parser.parse_args()
     cfg = json.loads(Path(args.config).read_text(encoding='utf-8')); manager = Manager(cfg); Handler.manager = manager
-    try: ThreadingHTTPServer(('127.0.0.1',10041),Handler).serve_forever()
+    try: ThreadingHTTPServer(('127.0.0.1', cfg['listen_port']),Handler).serve_forever()
     finally: manager.close()
 
 if __name__ == '__main__': main()

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from runtime import Manager, SandboxError, Handler
+from slot_identity import SlotIdentity
 
 class StubSlot:
     def __init__(self): self.calls=[]; self.raise_prepare=False; self.raise_reset=False
@@ -95,6 +96,33 @@ class RuntimeTests(unittest.TestCase):
 
     def test_different_actor_create_rejected(self):
         with self.assertRaises(SandboxError): self.m.create(1310)
+
+    def test_lsmdemo_manager_binds_control_factory_slot_and_proxy(self):
+        identity = SlotIdentity('LSMDEMO', 1765, 'lsmdemo_admin', 'lsmdemo')
+        config = {**self.cfg, **identity.fields(), 'allowed_actor_id':1765, 'listen_port':10051,
+                  'sandbox_java_port':10052, 'sandbox_redis_port':6388, 'sandbox_db_name':identity.database,
+                  'java_base_url':'http://127.0.0.1:10052','sandbox_base_url':'http://127.0.0.1:10052'}
+        with self.assertRaises(SandboxError):
+            Manager(dict(config, allowed_actor_id=1309), slot=self.slot)
+        self.m = Manager(config, slot=self.slot)
+        self.m._ready_auth_check = lambda: None
+        handler = object.__new__(Handler)
+        handler.manager = self.m
+        handler.headers = {'X-Sandbox-Control-Key':config['control_key'], 'X-Sandbox-Actor-Id':'1765'}
+        with self.assertRaisesRegex(SandboxError, 'own this slot'): handler._auth()
+        handler.headers.update({'X-Sandbox-Factory-Id':'LSMDEMO', 'X-Sandbox-Slot':'f006'})
+        with self.assertRaisesRegex(SandboxError, 'own this slot'): handler._auth()
+        handler.headers['X-Sandbox-Slot'] = 'lsmdemo'
+        actor = handler._auth()
+        sid = self.m.create(actor)['sessionId']
+        self.m.close()
+        self.assertEqual(self.m.get(sid, actor)['factoryId'], 'LSMDEMO')
+        self.assertEqual(self.m.get(sid, actor)['status'], 'READY')
+        with self.assertRaisesRegex(SandboxError, 'route denied'):
+            self.m.proxy(sid, actor, f'/sessions/{sid}/proxy/api/mobile/F006/orders', 'POST', b'{}', {})
+        self.m.end(sid, actor)
+        self.m.close()
+        self.assertEqual(self.m.get(sid, actor)['status'], 'ENDED')
 
     def test_reset_failure_blocks_new_session(self):
         self.m._ready_auth_check=lambda: None

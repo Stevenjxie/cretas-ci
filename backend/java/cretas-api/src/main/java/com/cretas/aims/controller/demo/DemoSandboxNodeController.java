@@ -5,6 +5,7 @@ import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.demo.DemoSandboxGatewayService;
 import com.cretas.aims.service.demo.DemoSandboxNodeGuardConfiguration.DemoSandboxNodeGuard;
@@ -25,7 +26,7 @@ import java.util.Map;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/mobile/{factoryId}/demo-sandbox-node")
-@Tag(name = "F006 Demo Sandbox Node")
+@Tag(name = "Demo Sandbox Node")
 public class DemoSandboxNodeController {
 
     private final MobileService mobileService;
@@ -33,24 +34,26 @@ public class DemoSandboxNodeController {
     private final ObjectProvider<DemoSandboxNodeGuard> nodeGuard;
 
     @GetMapping("/identity")
-    @Operation(summary = "读取 F006 演示沙盒节点身份")
+    @Operation(summary = "读取演示沙盒节点身份")
     public ApiResponse<Map<String, Object>> identity(
             @PathVariable String factoryId,
             @RequestHeader("Authorization") String authorization) {
-        currentActor(factoryId, authorization);
         DemoSandboxNodeGuard guard = nodeGuard.getIfAvailable();
         if (guard == null) {
             throw new BusinessException(503, "演示沙盒节点未启用")
                     .withCode("DEMO_SANDBOX_NODE_DISABLED");
         }
+        currentActor(factoryId, authorization, guard);
         return ApiResponse.success(guard.identity());
     }
 
-    private User currentActor(String factoryId, String authorization) {
-        if (!DemoSandboxGatewayService.FACTORY_ID.equals(factoryId)) {
-            throw new BusinessException(403, "演示沙盒节点仅限 F006 工厂")
-                    .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
-        }
+    private void currentActor(String factoryId, String authorization, DemoSandboxNodeGuard guard) {
+        if (!guard.ownsFactory(factoryId)) throw DemoSandboxGatewayService.factoryRequired();
+        AuthenticatedActor.fromCurrentRequest().ifPresent(actor -> {
+            if (actor.isPlatformAdmin() || !guard.ownsFactory(actor.factoryId())) {
+                throw DemoSandboxGatewayService.factoryRequired();
+            }
+        });
         try {
             String token = TokenUtils.extractToken(authorization);
             UserDTO tokenUser = mobileService.getUserFromToken(token);
@@ -60,18 +63,16 @@ public class DemoSandboxNodeController {
                 throw new BusinessException(401, "未授权 — JWT 解析失败");
             }
             if (!factoryId.equals(actor.getFactoryId())) {
-                throw new BusinessException(403, "演示沙盒节点仅限 F006 工厂")
-                        .withCode("DEMO_SANDBOX_FACTORY_REQUIRED");
+                throw DemoSandboxGatewayService.factoryRequired();
             }
             if (!DemoSandboxGatewayService.REQUIRED_ROLE.equals(actor.getRoleCode())) {
                 throw new BusinessException(403, "演示沙盒节点仅限工厂超级管理员")
                         .withCode("DEMO_SANDBOX_ROLE_REQUIRED");
             }
-            if (actor.getId() != DemoSandboxGatewayService.DEMO_ACTOR_ID) {
-                throw new BusinessException(403, "演示沙盒节点仅限 f006_admin 演示账号")
+            if (!guard.ownsActor(actor)) {
+                throw new BusinessException(403, "演示沙盒节点仅限已配置的演示账号")
                         .withCode("DEMO_SANDBOX_ACTOR_REQUIRED");
             }
-            return actor;
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {

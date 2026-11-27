@@ -54,7 +54,7 @@ class LinuxProvisionTests(unittest.TestCase):
             jar.write_bytes(b'private jar')
             baseline = folder / 'baseline'
             baseline.mkdir()
-            (baseline / 'manifest.json').write_text('{}', encoding='utf-8')
+            (baseline / 'manifest.json').write_text('{"tenant":"F006","actorId":1309}', encoding='utf-8')
             root = base / 'slot-a'
             with patch.object(private_config, 'LINUX_PRIVATE_ROOT', base):
                 result = private_config.create(root, jar, baseline, 'a' * 64, platform_name='linux')
@@ -73,6 +73,14 @@ class LinuxProvisionTests(unittest.TestCase):
     def test_other_platform_is_explicitly_rejected(self):
         with self.assertRaisesRegex(RuntimeError, 'Windows or Linux'):
             private_config._approved_root(Path('/tmp/slot'), 'darwin')
+
+    def test_second_slot_unit_has_its_own_private_runtime_path(self):
+        unit = linux_service.render_systemd_unit('lsmdemo')
+        self.assertIn('--config /var/lib/cretas/f006-demo-sandbox/lsmdemo/runtime.private.json', unit)
+        self.assertIn('ReadWritePaths=/var/lib/cretas/f006-demo-sandbox/lsmdemo', unit)
+        self.assertNotIn('/runtime/runtime.private.json', unit)
+        with self.assertRaises(ValueError):
+            linux_service.render_systemd_unit('../f006')
 
     def test_review_templates_are_loopback_only_and_secret_free(self):
         unit = linux_service.render_systemd_unit()

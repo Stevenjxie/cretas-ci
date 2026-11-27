@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DEMO_RUN_KEY, DEMO_STEPS, createDemoState, executeStep, prepareStep, type DemoState } from '../f006Flow'
+import { demoRunPrefix, DEMO_STEPS, createDemoState, executeStep, initializeDemo, prepareStep, type DemoState } from '../f006Flow'
 import { approveWorkflow, type DemoTransport } from '../f006DemoSupport'
 
 const admin = { id: 1309, factoryId: 'F006', roleCode: 'factory_super_admin' }
 const master = (id: string, extra: Record<string, unknown> = {}) => ({ id, factoryId: 'F006', ...extra })
 function state(): DemoState {
-  const s = createDemoState(`${DEMO_RUN_KEY}-test`)
+  const s = createDemoState('F006', `${demoRunPrefix('F006')}-test`)
   s.context = {
     supplier: master('sup'), customer: master('cus'),
     material: master('raw', { unit: 'kg', unitPrice: 46 }), packaging: master('pack', { unit: '个', unitPrice: .65 }),
@@ -24,6 +24,48 @@ function at(s: DemoState, step: typeof DEMO_STEPS[number]['id']) {
 }
 const purchaseForm = { supplierId: 'sup', materialTypeId: 'raw', quantity: 1.25, unit: 'kg', unitPrice: 46 }
 const form = (s: DemoState, step: typeof DEMO_STEPS[number]['id']) => Object.fromEntries(prepareStep(s, step).fields.map(f => [f.name, f.value]))
+
+it('resolves LSMDEMO master IDs by code and submits only within that factory', async () => {
+  const current = createDemoState('LSMDEMO', 'DEMO-LSMDEMO-FLOW-20261105-fixture')
+  const row = (id: string, code: string) => ({ id, code, factoryId: 'LSMDEMO', unit: 'kg', gramsPerUnit: 250, materialReferencePrice: 12 })
+  const purchase = { ...row('lsm-po-new', 'LSM-PO-1'), remark: current.runKey, status: 'DRAFT' }
+  const data = new Map<string, unknown>([
+    ['/auth/me', { ...admin, id: 1765, factoryId: 'LSMDEMO' }],
+    ['/LSMDEMO/suppliers/active', [row('lsm-supplier', 'DEMO-20261105-SUP0')]],
+    ['/LSMDEMO/customers/active', [row('lsm-customer', 'DEMO-20261105-CUS0')]],
+    ['/LSMDEMO/raw-material-types?keyword=DEMO-20261105&page=1&size=100', [row('lsm-material', 'DEMO-20261105-M0'), row('lsm-box', 'DEMO-20261105-M5')]],
+    ['/LSMDEMO/product-types/active', [row('lsm-product', 'DEMO-20261105-SKU0')]],
+    ['/LSMDEMO/factory/warehouses', [row('lsm-raw-wh', 'WH-RAW'), row('lsm-work-wh', 'WH-WKS')]],
+    ['/LSMDEMO/product-process-workflows/lsm-product', {
+      factoryId: 'LSMDEMO', status: 'PUBLISHED',
+      nodes: Array.from({ length: 6 }, (_, index) => ({
+        id: `process:${index + 1}`, kind: 'PROCESS', data: { processName: `工序${index + 1}`, ports: [
+          { direction: 'INPUT', materialNodeId: `in-${index}`, skuId: 'lsm-material', unit: 'kg' },
+          { direction: 'OUTPUT', materialNodeId: `out-${index}`, skuId: 'lsm-product', unit: 'kg' },
+        ] },
+      })),
+    }],
+    ['/LSMDEMO/purchase/orders?page=1&size=200', []],
+    ['/LSMDEMO/purchase/orders/lsm-po-new', purchase],
+  ])
+  const get = vi.fn(async (path: string) => {
+    if (!data.has(path)) throw new Error(`意外请求 ${path}`)
+    return data.get(path)
+  })
+  const post = vi.fn().mockResolvedValue(purchase)
+  const transport = { get, post } as DemoTransport
+  await initializeDemo(current, transport)
+  expect(current.context?.customer.id).toBe('lsm-customer')
+  await executeStep(current, 'purchase-create', form(current, 'purchase-create'), transport)
+  expect(post).toHaveBeenCalledWith('/LSMDEMO/purchase/orders', expect.objectContaining({
+    supplierId: 'lsm-supplier',
+    items: [expect.objectContaining({ materialTypeId: 'lsm-material' }), expect.objectContaining({ materialTypeId: 'lsm-box' })],
+  }), expect.anything())
+  expect(current.entities.purchaseOrder?.id).toBe('lsm-po-new')
+  data.set('/LSMDEMO/suppliers/active', [])
+  await expect(initializeDemo(current, transport)).rejects.toThrow('供应商需要唯一且有效')
+  expect(get.mock.calls.every(([path]) => path === '/auth/me' || path.startsWith('/LSMDEMO/'))).toBe(true)
+})
 
 describe('F006 demo flow business boundaries', () => {
   it('confirms a sales draft before review and reads the resulting status before deciding to submit', async () => {
@@ -104,7 +146,7 @@ describe('F006 demo flow business boundaries', () => {
     for (const module of ['PURCHASE_ORDER', 'SALES_ORDER']) {
       let pending = true
       const t = { get: vi.fn(async (p: string) => p === '/auth/me' ? admin : pending ? [{ instanceId: 'inst', businessEntityId: 'entity', currentNodeId: 'node', factoryId: 'F006' }] : []), post: vi.fn(async () => { pending = false; return {} }) } as DemoTransport
-      await approveWorkflow('demo', module, 'entity', t)
+      await approveWorkflow('F006', 'demo', module, 'entity', t)
       expect(t.post).toHaveBeenCalledWith(`/F006/workflow/instances/inst/${module === 'PURCHASE_ORDER' ? 'demo-actions' : 'actions'}`, expect.objectContaining({ action: 'APPROVE', expectedNodeId: 'node' }))
     }
   })

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only F006 projection. Output is PRIVATE; never commit the exported data.
+"""Read-only factory-scoped projection. Output is PRIVATE; never commit the exported data.
 
 The source is fixed. Business rows use one read-only repeatable-read snapshot;
 catalog and schema fingerprints are checked before/after. Missing/cross-tenant
@@ -15,6 +15,7 @@ import tempfile
 import uuid
 import os
 from pathlib import Path
+from slot_identity import SlotIdentity
 
 SOURCE = 'root@47.100.235.168'
 DATABASE = 'cretas_prod_db'
@@ -36,28 +37,28 @@ CONTACT_FIELD = re.compile(r'(?:address|phone|mobile|email|contact.?person|conta
 BOUNDARIES = {'factory_id', 'source_factory_id', 'target_factory_id', 'actor_factory_id', 'tenant_id'}
 PRIVATE_ROOT = Path('C:/Users/Steve/Documents/F006演示-20261105')
 SOURCE_SCRUB_SQL = r"""
-CREATE FUNCTION pg_temp.f006_export_scrub(v jsonb, globals text[]) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $scrub$
+CREATE FUNCTION pg_temp.demo_export_scrub(v jsonb, globals text[], factory text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $scrub$
 DECLARE result jsonb; text_value text;
 BEGIN
  IF jsonb_typeof(v)='object' THEN
    IF EXISTS (SELECT 1 FROM jsonb_each(v) e WHERE replace(lower(e.key),'_','') IN
        ('factoryid','sourcefactoryid','targetfactoryid','actorfactoryid','tenantid')
-       AND e.value <> 'null'::jsonb AND e.value #>> '{}' <> 'F006' AND NOT (e.value #>> '{}' = ANY(globals))) THEN
-     RAISE EXCEPTION 'F006 export: cross-tenant JSON boundary';
+       AND e.value <> 'null'::jsonb AND e.value #>> '{}' <> factory AND NOT (e.value #>> '{}' = ANY(globals))) THEN
+     RAISE EXCEPTION 'Demo export: cross-tenant JSON boundary';
    END IF;
    SELECT coalesce(jsonb_object_agg(e.key, CASE
       WHEN e.key ~* '(password|passwd|token|secret|credential|authorization|bearer|signing.?key|client.?key|api.?key|access.?key|private.?key|salt|webhook|callback|endpoint|url$|uri$|(^|_)(phone|mobile|email|contact_person|contact_name|id_card|bank_account)($|_(number|address)$))'
-      THEN 'null'::jsonb ELSE pg_temp.f006_export_scrub(e.value,globals) END),'{}'::jsonb)
+      THEN 'null'::jsonb ELSE pg_temp.demo_export_scrub(e.value,globals,factory) END),'{}'::jsonb)
       INTO result FROM jsonb_each(v) e;
    RETURN result;
  ELSIF jsonb_typeof(v)='array' THEN
-   SELECT coalesce(jsonb_agg(pg_temp.f006_export_scrub(e.value,globals) ORDER BY e.ordinality),'[]'::jsonb)
+   SELECT coalesce(jsonb_agg(pg_temp.demo_export_scrub(e.value,globals,factory) ORDER BY e.ordinality),'[]'::jsonb)
       INTO result FROM jsonb_array_elements(v) WITH ORDINALITY e(value,ordinality);
    RETURN result;
  ELSIF jsonb_typeof(v)='string' THEN
    text_value := v #>> '{}';
    IF left(ltrim(text_value),1) IN ('{','[') THEN
-     BEGIN RETURN to_jsonb(pg_temp.f006_export_scrub(text_value::jsonb,globals)::text);
+     BEGIN RETURN to_jsonb(pg_temp.demo_export_scrub(text_value::jsonb,globals,factory)::text);
      EXCEPTION WHEN invalid_text_representation THEN RETURN v; END;
    END IF;
  END IF;
@@ -164,7 +165,9 @@ def comparable_schema(value):
     # It is a client guard, not a schema change. Preserve it in the actual restore artifact.
     return re.sub(rb'(?m)^\\(?:un)?restrict\s+\S+\s*$', b'', value)
 
-def project(snapshot):
+def project(snapshot, identity=SlotIdentity()):
+    factory_id = identity.factory_id
+    actor_id = identity.actor_id
     schema_before = source_schema()
     tables, foreign = catalog(snapshot)
     validate_schema_material(schema_before,tables)
@@ -174,25 +177,25 @@ def project(snapshot):
         unknown = {c['column_name'] for c in cols if re.search(r'factory.*id|tenant', c['column_name'], re.I)} - BOUNDARIES
         if unknown: raise ExportError('unreviewed tenant boundary column: ' + ','.join(sorted(unknown)))
     eligible = [t for t in tables if t in BASELINE_TABLES and not DENY_TABLE.search(t)]
-    selections = {table: ident('f006_export_' + str(i)) for i, table in enumerate(eligible)}
+    selections = {table: ident('demo_export_' + str(i)) for i, table in enumerate(eligible)}
     def scope(table, alias):
         names = {c['column_name'] for c in tables[table]}
         terms = []
-        if table == 'factories': terms.append(alias + ".id='F006'")
+        if table == 'factories': terms.append(f"{alias}.id='{factory_id}'")
         boundaries = sorted(names & BOUNDARIES)
         for col in boundaries:
-            allowed = ['F006'] + (GLOBAL_SCOPES.get(table,[]) if col == 'factory_id' else [])
+            allowed = [factory_id] + (GLOBAL_SCOPES.get(table,[]) if col == 'factory_id' else [])
             literals = ','.join("'" + value + "'" for value in allowed)
             terms.append(f"({alias}.{ident(col)} IS NULL OR {alias}.{ident(col)}::text IN ({literals}))")
         if boundaries and table not in STATIC_PARENTS:
-            terms.append('(' + ' OR '.join(f"{alias}.{ident(c)}::text='F006'" for c in boundaries) + ')')
+            terms.append('(' + ' OR '.join(f"{alias}.{ident(c)}::text='{factory_id}'" for c in boundaries) + ')')
         return ' AND '.join('(' + t + ')' for t in terms) or 'TRUE'
     def demo_parent(alias, field, parent='product_types'):
-        return f"EXISTS(SELECT 1 FROM public.{ident(parent)} d WHERE d.id={alias}.{ident(field)} AND d.factory_id='F006' AND d.code LIKE 'DEMO-20261105-%')"
+        return f"EXISTS(SELECT 1 FROM public.{ident(parent)} d WHERE d.id={alias}.{ident(field)} AND d.factory_id='{factory_id}' AND d.code LIKE 'DEMO-20261105-%')"
     def selected_scope(table, alias):
         predicate = scope(table,alias); names = {c['column_name'] for c in tables[table]}
-        if table == 'users': predicate += f" AND {alias}.id::text='1309'"
-        if table in {'user_menu_permissions','user_module_access'} and 'user_id' in names: predicate += f" AND {alias}.user_id::text='1309'"
+        if table == 'users': predicate += f" AND {alias}.id::text='{actor_id}'"
+        if table in {'user_menu_permissions','user_module_access'} and 'user_id' in names: predicate += f" AND {alias}.user_id::text='{actor_id}'"
         if table in {'suppliers','customers','raw_material_types','product_types'}:
             codes = [c for c in ('code','supplier_code','customer_code') if c in names]
             if not codes: raise ExportError('demo code field missing: ' + table)
@@ -204,16 +207,16 @@ def project(snapshot):
         if table == 'supplier_materials':
             predicate += ' AND ' + demo_parent(alias,'material_type_id','raw_material_types') + ' AND ' + demo_parent(alias,'supplier_id','suppliers')
         if table == 'work_processes':
-            predicate += f" AND EXISTS(SELECT 1 FROM public.product_work_processes w WHERE w.work_process_id={alias}.id AND w.factory_id='F006' AND {demo_parent('w','product_type_id')})"
+            predicate += f" AND EXISTS(SELECT 1 FROM public.product_work_processes w WHERE w.work_process_id={alias}.id AND w.factory_id='{factory_id}' AND {demo_parent('w','product_type_id')})"
         if table in {'bom_recipe_items','bom_versions'}:
             field = next((c for c in ('recipe_id','bom_recipe_id') if c in names),None)
-            if field: predicate += f" AND EXISTS(SELECT 1 FROM public.bom_recipes b WHERE b.id={alias}.{ident(field)} AND b.factory_id='F006' AND {demo_parent('b','product_type_id')})"
+            if field: predicate += f" AND EXISTS(SELECT 1 FROM public.bom_recipes b WHERE b.id={alias}.{ident(field)} AND b.factory_id='{factory_id}' AND {demo_parent('b','product_type_id')})"
             elif 'product_type_id' in names: predicate += ' AND ' + demo_parent(alias,'product_type_id')
             else: raise ExportError('BOM parent filter missing: ' + table)
         if table == 'product_process_workflow_revisions':
-            predicate += f" AND EXISTS(SELECT 1 FROM public.product_process_workflows w WHERE w.id={alias}.workflow_id AND w.factory_id='F006' AND {demo_parent('w','product_type_id')})"
+            predicate += f" AND EXISTS(SELECT 1 FROM public.product_process_workflows w WHERE w.id={alias}.workflow_id AND w.factory_id='{factory_id}' AND {demo_parent('w','product_type_id')})"
         if table == 'product_process_workflow_activations':
-            predicate += f" AND EXISTS(SELECT 1 FROM public.product_process_workflows w WHERE w.id={alias}.active_workflow_id AND w.factory_id='F006' AND {demo_parent('w','product_type_id')})"
+            predicate += f" AND EXISTS(SELECT 1 FROM public.product_process_workflows w WHERE w.id={alias}.active_workflow_id AND w.factory_id='{factory_id}' AND {demo_parent('w','product_type_id')})"
         if table == 'approval_workflows': predicate += f" AND {alias}.decision_type IN ('PURCHASE_ORDER_APPROVAL','SALES_ORDER_APPROVAL')"
         return predicate
     commands = []; temp_tables = []
@@ -233,13 +236,13 @@ def project(snapshot):
             closure.append(f'INSERT INTO {selections[child]} SELECT c.ctid FROM public.{ident(child)} c JOIN public.{ident(parent)} p ON {equality} JOIN {selections[parent]} s ON p.ctid=s.rowtid WHERE {selected_scope(child,"c")} ON CONFLICT DO NOTHING;')
         if parent == 'factories' or parent_names & BOUNDARIES or parent in STATIC_PARENTS:
             closure.append(f'INSERT INTO {selections[parent]} SELECT p.ctid FROM public.{ident(parent)} p JOIN public.{ident(child)} c ON {equality} JOIN {selections[child]} s ON c.ctid=s.rowtid WHERE {selected_scope(parent,"p")} ON CONFLICT DO NOTHING;')
-    commands.append('DO $f006$ DECLARE changed integer; total integer; BEGIN FOR i IN 1..30 LOOP total:=0;\n' +
+    commands.append('DO $demo$ DECLARE changed integer; total integer; BEGIN FOR i IN 1..30 LOOP total:=0;\n' +
         '\n'.join(c + ' GET DIAGNOSTICS changed=ROW_COUNT; total:=total+changed;' for c in closure) +
-        "\nEXIT WHEN total=0; END LOOP; IF total<>0 THEN RAISE EXCEPTION 'F006 projection closure did not converge'; END IF; END $f006$;")
+        "\nEXIT WHEN total=0; END LOOP; IF total<>0 THEN RAISE EXCEPTION 'Demo projection closure did not converge'; END IF; END $demo$;")
     for table, selection in selections.items():
         drops = [c['column_name'] for c in tables[table] if SECRET_FIELD.search(c['column_name']) or c['data_type'] == 'bytea']
         globals_sql = 'ARRAY[' + ','.join("'" + s + "'" for s in GLOBAL_SCOPES.get(table,[])) + ']::text[]'
-        expr = 'pg_temp.f006_export_scrub(to_jsonb(t)' + ''.join(" - '" + k + "'" for k in drops) + ',' + globals_sql + ')'
+        expr = 'pg_temp.demo_export_scrub(to_jsonb(t)' + ''.join(" - '" + k + "'" for k in drops) + ',' + globals_sql + ",'" + factory_id + "')"
         commands.append(f"SELECT json_build_object('table','{table}','rows',coalesce(json_agg({expr}),'[]')) FROM public.{ident(table)} t JOIN {selection} s ON t.ctid=s.rowtid;")
     entries = snapshot.run('\n'.join(commands), '\n'.join(temp_tables) + '\n' + SOURCE_SCRUB_SQL)
     if any(entry.get('table') not in selections for entry in entries): raise ExportError('unexpected source table in master projection')
@@ -266,8 +269,8 @@ def project(snapshot):
             for col in fk['child_cols']: row[col] = None
     for table, rows in result.items():
         for row in rows:
-            if any(row.get(key) not in (['F006',None] + (GLOBAL_SCOPES.get(table,[]) if key == 'factory_id' else [])) for key in BOUNDARIES): raise ExportError('cross-tenant row: ' + table)
-            if table == 'factories' and row.get('id') != 'F006': raise ExportError('cross-tenant factory')
+            if any(row.get(key) not in ([factory_id,None] + (GLOBAL_SCOPES.get(table,[]) if key == 'factory_id' else [])) for key in BOUNDARIES): raise ExportError('cross-tenant row: ' + table)
+            if table == 'factories' and row.get('id') != factory_id: raise ExportError('cross-tenant factory')
             cleaned = scrub(row); row.clear(); row.update(cleaned)
             for col in tables[table]:
                 name = col['column_name']
@@ -281,10 +284,18 @@ def project(snapshot):
                     digest = hashlib.sha256((table + ':' + name + ':' + str(row.get('id',json.dumps(row,sort_keys=True)))).encode()).hexdigest()
                     row[name] = ('demo+' + digest[:16] + '@example.invalid') if 'email' in name else ('19' + str(int(digest[:16],16) % 1000000000).zfill(9))
                     if col.get('character_maximum_length'): row[name] = row[name][:col['character_maximum_length']]
+    if not any(row.get('id') == factory_id for row in result.get('factories', [])):
+        raise ExportError('requested sandbox factory is missing')
+    actors = result.get('users', [])
+    if len(actors) != 1 or str(actors[0].get('id')) != str(actor_id) or actors[0].get('factory_id') != factory_id:
+        raise ExportError('requested sandbox actor is missing')
+    if factory_id != 'F006' and (actors[0].get('username') != identity.actor_username
+            or actors[0].get('role_code') != 'factory_super_admin' or actors[0].get('is_active') is not True):
+        raise ExportError('requested sandbox actor must be the active factory super admin')
     return tables, foreign, result
 
 
-def write_output(directory, tables, foreign, rows, snapshot):
+def write_output(directory, tables, foreign, rows, snapshot, identity=SlotIdentity()):
     if not directory.is_relative_to(PRIVATE_ROOT.resolve()) or directory.exists(): raise ExportError('output must be new and under the private task root')
     staging = directory.with_name(directory.name + '.staging-' + uuid.uuid4().hex)
     staging.mkdir(mode=0o700)
@@ -295,7 +306,7 @@ def write_output(directory, tables, foreign, rows, snapshot):
     (staging / 'schema.private.sql').write_bytes(schema_without_comments(snapshot.verified_schema))
     (staging / 'rows.private.json').write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
     (staging / 'catalog.private.json').write_text(json.dumps({'tables': tables, 'foreign': foreign}), encoding='utf-8')
-    manifest = {'tenant': 'F006', 'kind':'RESTRICTED_DEMO_MASTER_PRESET', 'sourceMode': 'ROWS_READ_ONLY_REPEATABLE_READ_SCHEMA_FINGERPRINTED', 'counts': {t: len(r) for t, r in rows.items()},
+    manifest = {'tenant': identity.factory_id, 'actorId': identity.actor_id, 'kind':'RESTRICTED_DEMO_MASTER_PRESET', 'sourceMode': 'ROWS_READ_ONLY_REPEATABLE_READ_SCHEMA_FINGERPRINTED', 'counts': {t: len(r) for t, r in rows.items()},
         'globalScopes':GLOBAL_SCOPES,
         'excludedTables':{t:'not required for the demo master preset' for t in tables if t not in BASELINE_TABLES or DENY_TABLE.search(t)},
         'flywayFingerprint':getattr(snapshot,'flyway_fingerprint',None),
@@ -307,10 +318,15 @@ def write_output(directory, tables, foreign, rows, snapshot):
     return manifest
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(); parser.add_argument('--output-dir', required=True); args = parser.parse_args()
+    parser = argparse.ArgumentParser(); parser.add_argument('--output-dir', required=True)
+    parser.add_argument('--factory-id', default='F006'); parser.add_argument('--actor-id', type=int)
+    parser.add_argument('--actor-username'); parser.add_argument('--slot')
+    args = parser.parse_args()
+    identity = SlotIdentity() if args.factory_id == 'F006' and args.actor_id is None else SlotIdentity(
+        args.factory_id, args.actor_id, args.actor_username, args.slot)
     target = Path(args.output_dir).resolve()
     if not Path(args.output_dir).is_absolute() or any((p / '.git').exists() for p in [target, *target.parents]): raise ExportError('output must be a new PRIVATE directory outside a Git worktree')
     with Snapshot() as snapshot:
-        tables, foreign, rows = project(snapshot)
-        manifest = write_output(target, tables, foreign, rows, snapshot)
-    print(json.dumps({'tenant': 'F006', 'tables': len(manifest['counts']), 'rows': sum(manifest['counts'].values())}))
+        tables, foreign, rows = project(snapshot, identity)
+        manifest = write_output(target, tables, foreign, rows, snapshot, identity)
+    print(json.dumps({'tenant': identity.factory_id, 'tables': len(manifest['counts']), 'rows': sum(manifest['counts'].values())}))
