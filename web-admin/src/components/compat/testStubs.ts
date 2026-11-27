@@ -25,7 +25,7 @@ export const nuxtPilotStubs = {
   },
   UTabs: {
     props: ['items', 'modelValue'], emits: ['update:modelValue'],
-    template: '<div><button v-for="(item, index) in items" :key="item.value" role="tab" :disabled="item.disabled" @click="$emit(\'update:modelValue\', item.value)"><slot :item="item" :index="index">{{ item.label }}</slot></button><template v-for="(item, index) in items" :key="item.value"><section v-show="item.value === modelValue"><slot name="content" :item="item" :index="index" /></section></template></div>',
+    template: '<div><div role="tablist"><button v-for="(item, index) in items" :key="item.value" role="tab" :data-value="item.value" :aria-selected="item.value === modelValue" :disabled="item.disabled" @click="$emit(\'update:modelValue\', item.value)"><slot :item="item" :index="index">{{ item.label }}</slot></button></div><template v-for="(item, index) in items" :key="item.value"><section v-show="item.value === modelValue"><slot name="content" :item="item" :index="index" /></section></template></div>',
   },
   USwitch: {
     props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
@@ -64,7 +64,7 @@ export const nuxtPilotStubs = {
   },
   UPagination: true,
   USelect: true,
-  UAlert: { props: ['title', 'description'], template: '<div class="alert" role="alert">{{ title }}{{ description }}<slot name="description" /></div>' },
+  UAlert: { props: ['title', 'description'], template: '<div class="alert" role="alert"><slot name="title">{{ title }}</slot><slot name="description">{{ description }}</slot></div>' },
   UModal: {
     props: ['open', 'title'], template: '<div class="dialog-stub" role="dialog" :data-title="title" v-if="open"><slot name="content" /></div>',
   },

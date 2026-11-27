@@ -9,7 +9,7 @@ The reference body Java emits (from PR #470 audit §4 F0):
 
     403 {
       message: "您的角色 [仓储主管] 在 [数据分析] 模块无 [读取] 权限",
-      actionHint: "请联系工厂管理员在 Canvas → 模块权限 矩阵为角色 [仓储主管] ...",
+      actionHint: "请联系工厂管理员开通权限。",
       severity: "error",
       code: "FORBIDDEN",
       meta: {role, module, action, requireAll, requiredPermissions}
@@ -121,7 +121,7 @@ def _assert_rule8_rich_body(body: dict) -> None:
     assert "仓储主管" in body.get("message", "")
     assert "数据分析" in body.get("message", "")
     assert "读取" in body.get("message", "")
-    assert "Canvas → 模块权限" in body.get("actionHint", "")
+    assert body.get("actionHint") == "请联系工厂管理员开通权限。"
     meta = body.get("meta") or {}
     assert meta.get("role") == "warehouse_manager"
     assert meta.get("module") == "analytics"
@@ -198,6 +198,21 @@ def test_warehouse_manager_returns_403_with_rule8_body(client, url):
         f"body={r.text[:200]}"
     )
     _assert_rule8_rich_body(r.json())
+
+
+@pytest.mark.parametrize(("language", "message", "hint"), [
+    ("en-US", "You don't have access to this analysis.", "Ask your factory administrator for access."),
+    ("it-IT", "Non hai accesso a questa analisi.", "Chiedi l'accesso all'amministratore della fabbrica."),
+])
+def test_sales_denial_localizes_user_copy(client, language, message, hint):
+    response = client.get(
+        "/api/mobile/F001/smart-bi/analysis/sales?startDate=2026-01-01&endDate=2026-03-31",
+        headers={**_auth_header(_warehouse_token()), "Accept-Language": language},
+    )
+    assert response.status_code == 403
+    assert response.json()["message"] == message
+    assert response.json()["actionHint"] == hint
+    assert response.json()["meta"]["action"] == "read"
 
 
 # ============================================================

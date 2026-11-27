@@ -5,6 +5,11 @@ import com.cretas.aims.repository.FactoryFeatureConfigRepository;
 import com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock;
 import com.cretas.aims.service.platform.PlatformFactoryMenuService;
 import com.cretas.aims.controller.FeatureConfigController;
+import com.cretas.aims.controller.WarehouseLayoutController;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.warehouse.WarehouseLocationCatalog;
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.cretas.aims.service.module.ModuleSwitchService;
 import com.cretas.aims.service.module.ModuleSwitchLayers;
 import com.cretas.aims.service.FactoryService;
@@ -32,6 +37,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -47,6 +53,7 @@ import static org.mockito.Mockito.when;
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
 @Import({FactoryFeatureMenuWriteLock.class, PlatformFactoryMenuService.class, FeatureConfigController.class, ModuleSwitchService.class,
+        WarehouseLayoutController.class, WarehouseLocationCatalog.class, ObjectMapper.class,
         com.cretas.aims.service.secrecy.FactorySecrecyConfig.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
@@ -57,6 +64,8 @@ class PlatformFactoryMenuConcurrencyPostgresContractTest {
     @Autowired PlatformTransactionManager transactions;
     @Autowired PlatformFactoryMenuService menuService;
     @Autowired FeatureConfigController legacyController;
+    @Autowired WarehouseLayoutController warehouseLayout;
+    @MockBean PythonLLMClient visionClient;
     @Autowired ModuleSwitchService moduleSwitch;
     @SpyBean FactoryFeatureMenuWriteLock lock;
     @Autowired FactoryFeatureConfigRepository features;
@@ -191,6 +200,58 @@ class PlatformFactoryMenuConcurrencyPostgresContractTest {
 
     private void seed(String factory) {
         seedModule(factory, "procurement", true);
+    }
+
+    @Test
+    void competingFirstLayoutSavesWaitAndOnlyOneCreatesTheRow() throws Exception {
+        String factory = "F006";
+        new TransactionTemplate(transactions).executeWithoutResult(status -> jdbc.update(
+                "INSERT INTO factories (id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) VALUES (?,?,?,0,TRUE,FALSE,20,NOW(),NOW())",
+                factory, "QA-Warehouse-Layout", "FACTORY"));
+        assertThat(warehouseLayout.getLayout(factory).getData()).containsEntry("version", 0L);
+
+        var firstSaved = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var secondAtLock = new CountDownLatch(1);
+        var lockTarget = org.springframework.test.util.AopTestUtils
+                .<FactoryFeatureMenuWriteLock>getUltimateTargetObject(lock);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(call -> {
+            if (attempts.incrementAndGet() == 2) secondAtLock.countDown();
+            return call.callRealMethod();
+        }).when(lockTarget).lock(factory);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 0,
+                        "zones", List.of(Map.of("id", "QA-FIRST", "prefix", "AA"))));
+                firstSaved.countDown();
+                try {
+                    if (!releaseFirst.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("release timeout");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            }));
+            try {
+                assertThat(firstSaved.await(10, TimeUnit.SECONDS)).isTrue();
+                var second = executor.submit(() -> org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                        () -> warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 0,
+                                "zones", List.of(Map.of("id", "QA-SECOND", "prefix", "BB"))))));
+                assertThat(secondAtLock.await(10, TimeUnit.SECONDS)).isTrue();
+                org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                        () -> second.get(250, TimeUnit.MILLISECONDS));
+                releaseFirst.countDown();
+                first.get(20, TimeUnit.SECONDS);
+                assertThat(second.get(20, TimeUnit.SECONDS).getErrorCode()).isEqualTo("WAREHOUSE_LAYOUT_VERSION_CONFLICT");
+            } finally {
+                releaseFirst.countDown();
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM factory_feature_config WHERE factory_id = ? AND module_id = ?",
+                Integer.class, factory, WarehouseLocationCatalog.MODULE_ID)).isEqualTo(1);
+        assertThat(warehouseLayout.getLayout(factory).getData())
+                .containsEntry("zones", List.of(Map.of("id", "QA-FIRST", "prefix", "AA")));
     }
 
     @Test

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatInput, CompatOption, CompatSelect } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -64,7 +66,7 @@ const isSecret = computed(() => props.evaluation.status === 'SECRET');
     <div v-if="isOver || isSecret" class="blend-reason" data-testid="blend-ratio-reason-area">
       <span v-if="isOver" class="blend-reason-label"><i class="sp-required">*</i>{{ t('production.blend_ratio_panel.text_de336d63f1cd') }}</span>
       <span v-else class="blend-sub">{{ t('production.blend_ratio_panel.text_6aaa7d2b4de9') }}</span>
-      <el-select
+      <CompatSelect
         :model-value="reason"
         :placeholder="t('production.blend_ratio_panel.placeholder_81ae60059a0e')"
         size="small"
@@ -74,9 +76,9 @@ const isSecret = computed(() => props.evaluation.status === 'SECRET');
         :aria-label="t('production.blend_ratio_panel.aria_label_e112ec2acf88')"
         @update:model-value="(v: string) => emit('update:reason', v)"
       >
-        <el-option v-for="r in BLEND_REASONS" :key="r" :label="r" :value="r" />
-      </el-select>
-      <el-input
+        <CompatOption v-for="r in BLEND_REASONS" :key="r" :label="r" :value="r" />
+      </CompatSelect>
+      <CompatInput
         v-if="reason === BLEND_REASON_OTHER"
         :model-value="note"
         :placeholder="t('production.blend_ratio_panel.placeholder_ac21602dca15')"

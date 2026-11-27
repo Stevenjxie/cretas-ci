@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatTabPane, CompatTabs } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import FormalDeliveries from './FormalDeliveries.vue';
@@ -8,11 +12,11 @@ const auth = useAuthStore();
 </script>
 <template>
   <div class="shipments-page">
-    <h2>出货记录</h2>
-    <el-tabs v-model="activeTab">
-      <el-tab-pane label="正式发货记录" name="formal"><FormalDeliveries v-if="activeTab === 'formal'" /></el-tab-pane>
-      <el-tab-pane label="历史手工出货记录（只读）" name="legacy"><LegacyShipments v-if="activeTab === 'legacy'" :key="auth.factoryId" /></el-tab-pane>
-    </el-tabs>
+    <h2>{{ t('sales.shipments_list.text_adada1b9e718') }}</h2>
+    <CompatTabs v-model="activeTab">
+      <CompatTabPane :label="t('sales.shipments_list.label_f6ef92f88142')" name="formal"><FormalDeliveries v-if="activeTab === 'formal'" /></CompatTabPane>
+      <CompatTabPane :label="t('sales.shipments_list.label_21bb69ccca2d')" name="legacy"><LegacyShipments v-if="activeTab === 'legacy'" :key="auth.factoryId" /></CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 <style scoped>

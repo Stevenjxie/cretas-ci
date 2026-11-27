@@ -755,6 +755,19 @@ public class SseStreamingService {
             }
             com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(matchResult);
 
+            if ("READ".equalsIgnoreCase(request.getMode()) && matchResult.getReadOnlyWriteRequest() != null) {
+                String code = matchResult.getReadOnlyWriteRequest().intentCode();
+                AIIntentConfig writeIntent = code == null ? null : aiIntentService.getIntentByCode(factoryId, code)
+                        .filter(candidate -> intentAccessModeFilter != null && intentAccessModeFilter.isWriteIntent(candidate))
+                        .orElse(null);
+                boolean canOperate = trustedFactoryActor && !factoryPackConstrained && writeIntent != null
+                        && !Boolean.TRUE.equals(writeIntent.getRequiresApproval()) && intentPermissionGate != null
+                        && intentPermissionGate.check(writeIntent, userId, userRole).isAllowed();
+                streamTerminalResponse(emitter,
+                        IntentTurnSharedSteps.readModeWriteBlockedResponse(writeIntent, canOperate), startTime);
+                return;
+            }
+
             // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
                 IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(

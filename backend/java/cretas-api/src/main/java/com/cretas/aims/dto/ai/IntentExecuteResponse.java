@@ -82,6 +82,14 @@ public class IntentExecuteResponse {
      */
     private String status;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private WriteNotAllowed writeNotAllowed;
+
+    public record WriteNotAllowed(Type type, String intentCode, Destination destination) {
+        public enum Type { WRITE_NOT_ALLOWED_HERE }
+        public enum Destination { WEB_AI_OPERATE }
+    }
+
     /**
      * 状态消息
      */

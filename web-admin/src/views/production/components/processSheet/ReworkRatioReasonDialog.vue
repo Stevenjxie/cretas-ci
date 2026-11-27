@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatOption, CompatSelect } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -47,7 +49,7 @@ defineExpose({ collect });
 </script>
 
 <template>
-  <el-dialog
+  <CompatDialog
     v-model="visible"
     :title="t('production.rework_ratio_reason_dialog.text_2d4d1fb8d946', { value1: String(title) })"
     width="520px"
@@ -56,35 +58,35 @@ defineExpose({ collect });
   >
     <p class="lead" data-testid="rework-ratio-message">{{ message }}</p>
     <p class="hint">{{ t('production.rework_ratio_reason_dialog.text_c3125f576bd3') }}</p>
-    <el-form label-position="top">
-      <el-form-item :label="t('production.rework_ratio_reason_dialog.label_e615b449e121')" required>
-        <el-select
+    <CompatForm label-position="top">
+      <CompatFormItem :label="t('production.rework_ratio_reason_dialog.label_e615b449e121')" required>
+        <CompatSelect
           v-model="reason"
           :placeholder="t('production.rework_ratio_reason_dialog.placeholder_a33e22b19254')"
           style="width: 260px"
           data-testid="rework-ratio-reason"
         >
-          <el-option v-for="r in REWORK_REASONS" :key="r" :label="r" :value="r" />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="reason === REWORK_REASON_OTHER" :label="t('production.rework_ratio_reason_dialog.label_ac21602dca15')" required>
-        <el-input
+          <CompatOption v-for="r in REWORK_REASONS" :key="r" :label="r" :value="r" />
+        </CompatSelect>
+      </CompatFormItem>
+      <CompatFormItem v-if="reason === REWORK_REASON_OTHER" :label="t('production.rework_ratio_reason_dialog.label_ac21602dca15')" required>
+        <CompatInput
           v-model="note"
           maxlength="200"
           show-word-limit
           :placeholder="t('production.rework_ratio_reason_dialog.placeholder_510c2683ebe5')"
           data-testid="rework-ratio-note"
         />
-      </el-form-item>
-    </el-form>
+      </CompatFormItem>
+    </CompatForm>
     <template #footer>
       <span v-if="blockReason" class="disabled-reason">{{ blockReason }}</span>
-      <el-button @click="finish(null)">{{ t('production.rework_ratio_reason_dialog.text_3160fc9159f0') }}</el-button>
-      <el-button type="primary" :disabled="!!blockReason" data-testid="rework-ratio-confirm" @click="confirm">
+      <UButton color="neutral" variant="outline" @click="finish(null)">{{ t('production.rework_ratio_reason_dialog.text_3160fc9159f0') }}</UButton>
+      <UButton color="primary" :disabled="!!blockReason" data-testid="rework-ratio-confirm" @click="confirm">
         {{ t('production.rework_ratio_reason_dialog.text_b87d77667fa4') }}
-      </el-button>
+      </UButton>
     </template>
-  </el-dialog>
+  </CompatDialog>
 </template>
 
 <style scoped>

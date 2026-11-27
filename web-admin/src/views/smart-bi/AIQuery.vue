@@ -43,6 +43,7 @@ import { chatAnalysis, chatAnalysisStream, getUploadHistory, deduplicateUploads,
 import { executeIntent, fetchCachedXlsx, submitIntentFeedback, type IntentExecuteResponse, type PageAction } from '@/api/smartbi/intent-chat';
 import { usePermissionStore } from '@/store/modules/permission';
 import AiOperationCard from './components/chat/AiOperationCard.vue';
+import AiReadOnlyWriteNotice from './components/chat/AiReadOnlyWriteNotice.vue';
 import { resolveColumnLabel, columnMinWidth } from './components/chat/aiTableColumns';
 import { listFactoryTemplates, type FactoryTemplate } from '@/api/smartbi/materialized';
 import { getTemplateTitle } from './composables/useTemplateMap';
@@ -1231,6 +1232,9 @@ watch(
 // 上下文污染操作 slot-filling。
 const activeAiTab = ref<'consult' | 'operate'>('consult');
 const hasAnyWrite = computed(() => permissionStore.hasAnyWriteAccess());
+watch([() => route.query?.operate, hasAnyWrite], ([openOperate, canWrite]) => {
+  if (openOperate === '1' && canWrite) activeAiTab.value = 'operate';
+}, { immediate: true });
 const operateSessionId = ref('');
 // 操作卡状态集合 (除 READ_MODE_WRITE_BLOCKED, 它渲染咨询 tab 拦截卡)
 const OPERATION_CARD_STATUSES = new Set([
@@ -1251,6 +1255,12 @@ function handleJumpToOperate(message: ChatMessage) {
     inputQuery.value = q;
     handleSendMessage();
   }
+}
+
+function openOperateDraft(message: ChatMessage) {
+  if (!hasAnyWrite.value) return;
+  activeAiTab.value = 'operate';
+  inputQuery.value = message.origQuery || '';
 }
 
 /**
@@ -2326,7 +2336,11 @@ function startAnalysisStream(
         msg.loading = false;
         msg.streaming = false;
         msg.origQuery = query;
-        if (res.intentCode === 'UPLOAD_ENTRY_OFF') {
+        if (res.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE') {
+          msg.operationResponse = res;
+          msg.content = '';
+          pendingTurn.value = null;
+        } else if (res.intentCode === 'UPLOAD_ENTRY_OFF') {
           // 入口设置在页面打开后变了: 三语固定文案, 重读开关 (之后的提问按新开关走)。
           msg.content = t('common.ask.uploadEntryChanged');
           msg.incompleteAnswer = true;
@@ -3069,8 +3083,16 @@ function handleKeydown(event: KeyboardEvent) {
               </div>
               <template v-else>
                 <!-- AI 读写分离: 咨询 tab 撞写意图 → 拦截卡 (前往操作页 / 只读提示) -->
+                <AiReadOnlyWriteNotice
+                  v-if="message.role === 'assistant' && message.operationResponse?.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE'"
+                  :message="message.operationResponse.message"
+                  :result="message.operationResponse.writeNotAllowed"
+                  :can-navigate="hasAnyWrite"
+                  in-query
+                  @operate="openOperateDraft(message)"
+                />
                 <div
-                  v-if="message.role === 'assistant' && isReadBlockedMessage(message)"
+                  v-else-if="message.role === 'assistant' && isReadBlockedMessage(message)"
                   class="read-blocked-card"
                 >
                   <div class="read-blocked-message">

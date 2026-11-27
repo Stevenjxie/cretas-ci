@@ -62,8 +62,13 @@ describe('不良品处置页面可达性', () => {
   it('如实说明审批后的库存桥接和返工边界', () => {
     const viewSource = readFileSync(locateDispositionView(), 'utf8');
 
-    expect(viewSource).toContain('批准放行或条件放行后，系统会按本次质检关联批次更新库存状态');
-    expect(viewSource).toContain('返工、待定和特批继续保持隔离');
+    const key = 'quality.disposition_list.text_cd00f7ddd354';
+    const zh = JSON.parse(readFileSync(resolve(dirname(locateRouterFile()), '../locales/zh-CN/quality.json'), 'utf8'));
+    const copy = zh[key];
+    expect(viewSource).toContain(`t('${key}')`);
+    expect(copy).toContain('批准放行或条件放行后，系统会按本次质检关联批次更新库存状态');
+    expect(copy).not.toContain('不会自动修改批次库存状态');
+    expect(copy).toContain('返工、待定和特批继续保持隔离');
     expect(viewSource).not.toContain('不会自动修改批次库存状态');
   });
 });

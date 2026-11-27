@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatTabPane, CompatTabs } from '@/components/compat';
+
 /**
  * 生产分析 —— 生产管理菜单收拢 (owner 拍板, 2026-09-02, LIUSHANMEN)
  *
@@ -68,34 +70,34 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="production-analysis-hub">
-    <el-alert
+    <CompatAlert
       v-if="!showAnalyticsTabs && externalSource === 'failed'"
       class="external-source-warning"
-      title="暂时无法核实外部生产数据"
+      :title="t('production.analysis_index.title_47f68685ba49')"
       type="warning"
       :closable="false"
       show-icon
     />
-    <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <el-tab-pane v-if="showAnalyticsTabs" label="车间实时生产报表" name="workshop-report" lazy>
+    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+      <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_e31a6eceb31d')" name="workshop-report" lazy>
         <ProductionReport />
-      </el-tab-pane>
-      <el-tab-pane v-if="showDataAnalysis" label="生产数据分析" name="data-analysis" lazy>
+      </CompatTabPane>
+      <CompatTabPane v-if="showDataAnalysis" :label="t('production.analysis_index.label_4d682a3defa6')" name="data-analysis" lazy>
         <PAProduction />
-      </el-tab-pane>
-      <el-tab-pane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
+      </CompatTabPane>
+      <CompatTabPane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
         <BomAchievement />
-      </el-tab-pane>
-      <el-tab-pane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
+      </CompatTabPane>
+      <CompatTabPane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
         <ProcessIOComparison />
-      </el-tab-pane>
-      <el-tab-pane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
+      </CompatTabPane>
+      <CompatTabPane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
         <LaborEfficiency />
-      </el-tab-pane>
-      <el-tab-pane v-if="showAnalyticsTabs" label="成品出厂核算" name="yield-cost" lazy>
+      </CompatTabPane>
+      <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_1115782be9ce')" name="yield-cost" lazy>
         <PAYieldCost />
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 
@@ -104,7 +106,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep(.el-tabs__header) {
+.hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
 

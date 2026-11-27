@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatSelect, CompatTag } from '@/components/compat';
+import { ElMessage } from 'element-plus';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, computed, watch, unref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
-import { i18n } from '@/i18n';
-import { ElMessage } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import iconVision from '@/assets/quality/icon-vision.webp';
@@ -39,7 +42,6 @@ const canWrite = computed(() => permissionStore.canWrite('quality'));
 const { goCreate } = useCreateAndReturn();
 const route = useRoute();
 const router = useRouter();
-const { t } = i18n.global;
 const scopedBatchId = ref('');
 const scopedBatch = ref<TableRow | null>(null);
 const contextError = ref('');
@@ -54,9 +56,9 @@ function returnToTrace() {
 }
 
 const RESULT_ITEMS = [
-  { label: '合格', value: 'PASS' },
-  { label: '不合格', value: 'FAIL' },
-  { label: '有条件放行', value: 'CONDITIONAL' },
+  { label: t('quality.inspections_list.label_c84ad61b176d'), value: 'PASS' },
+  { label: t('quality.inspections_list.label_08f69e042710'), value: 'FAIL' },
+  { label: t('quality.inspections_list.label_aca30fe44524'), value: 'CONDITIONAL' },
 ];
 const PAGE_SIZE_ITEMS = [10, 20, 50, 100].map((n) => ({ label: `${n} 条/页`, value: n }));
 const C = { class: { th: 'text-center', td: 'text-center' } };
@@ -346,7 +348,7 @@ async function loadProductionBatches() {
       productionBatches.value = res.data.content || res.data || [];
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '生产批次读取失败，请重试');
+    ElMessage.error(error instanceof Error ? error.message : t('quality.inspections_list.message_5c05bb94dc40'));
   }
 }
 
@@ -464,7 +466,7 @@ async function loadData() {
       pagination.value.total = response.data.totalElements || 0;
       stageCounts.value = response.data.stageCounts ?? {};
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载质检记录失败');
+      ElMessage.error(response.message || t('quality.inspections_list.message_c3179becd1a4'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -564,7 +566,7 @@ function closeDynamicDialog(): void {
 }
 
 function onDynamicSubmitted(_response: DynamicQualitySubmitResponse): void {
-  ElMessage.success('动态质检记录已创建');
+  ElMessage.success(t('quality.inspections_list.message_6831c3d43d0a'));
   closeDynamicDialog();
   void loadData();
 }
@@ -572,7 +574,7 @@ function onDynamicSubmitted(_response: DynamicQualitySubmitResponse): void {
 async function submitCreateForm() {
   if (submitting.value || !factoryId.value) return;
   if (entryIsProduction.value && !dialogForm.value.batchId) {
-    ElMessage.warning('请选择生产批次');
+    ElMessage.warning(t('quality.inspections_list.message_87aa4082ca86'));
     return;
   }
   if (!entryIsProduction.value && !selectedObject.value) {
@@ -584,7 +586,7 @@ async function submitCreateForm() {
     return;
   }
   if (!dialogForm.value.sampleSize || dialogForm.value.sampleSize <= 0) {
-    ElMessage.warning('请输入抽样数量');
+    ElMessage.warning(t('quality.inspections_list.message_c939073bafef'));
     return;
   }
   if (!balanceStatus.value.ok) {
@@ -596,7 +598,7 @@ async function submitCreateForm() {
     return;
   }
   if (!dialogForm.value.result) {
-    ElMessage.warning('请选择检验结果');
+    ElMessage.warning(t('quality.inspections_list.message_2f97060a7ab2'));
     return;
   }
   submitting.value = true;
@@ -624,14 +626,14 @@ async function submitCreateForm() {
       body
     );
     if (response.success) {
-      ElMessage.success('质检记录已创建');
+      ElMessage.success(t('quality.inspections_list.message_17e4761576b7'));
       dialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '创建失败');
+      ElMessage.error(response.message || t('quality.inspections_list.message_7e6a71efbf63'));
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '创建失败，请重试');
+    ElMessage.error(error instanceof Error ? error.message : t('quality.inspections_list.message_2bd59cb742b0'));
   } finally {
     submitting.value = false;
   }
@@ -658,17 +660,17 @@ function registerDefect(row: TableRow) {
     <UAlert v-if="contextError" :title="contextError" color="error" variant="subtle" icon="i-lucide-circle-alert" class="mb-3" />
     <UAlert v-else-if="scopedBatch" :title="`当前批次：${scopedBatch.batchNumber} · ${scopedBatch.productName || ''}`" color="info" variant="subtle" class="mb-3">
       <template #description>
-        这里只显示本批次的质检记录。抽检结果不等同于生产良品率；出货后补录不能作为出货前放行证明。
-        <UButton color="primary" variant="link" size="xs" @click="returnToTrace">返回批次追溯</UButton>
+        {{ t('quality.inspections_list.text_775d6f430260') }}
+        <UButton color="primary" variant="link" size="xs" @click="returnToTrace">{{ t('quality.inspections_list.action_dddb620e1a0b') }}</UButton>
       </template>
     </UAlert>
     <section class="cs-card">
       <header class="cs-card-head">
         <img :src="iconVision" alt="" class="head-icon" width="40" height="40">
-        <h2>质检记录管理</h2>
-        <span class="count">当前列表共 {{ pagination.total }} 条记录</span>
+        <h2>{{ t('quality.inspections_list.text_a15c483dcbbc') }}</h2>
+        <span class="count">{{ t('quality.inspections_list.text_16a6dcbdfef7') }} {{ pagination.total }} {{ t('quality.inspections_list.text_6016bf63b0ff') }}</span>
         <span class="spacer" />
-        <UButton v-if="canWrite" icon="i-lucide-plus" :disabled="contextLoading || !!contextError" @click="handleCreate">新建质检</UButton>
+        <UButton v-if="canWrite" icon="i-lucide-plus" :disabled="contextLoading || !!contextError" @click="handleCreate">{{ t('quality.inspections_list.action_4ef4873f2698') }}</UButton>
       </header>
 
       <div class="stage-navigation">
@@ -684,19 +686,19 @@ function registerDefect(row: TableRow) {
         <UInput
           v-model="searchKeyword"
           icon="i-lucide-search"
-          placeholder="搜索质检编号/批次号"
+          :placeholder="t('quality.inspections_list.placeholder_1625993637e0')"
           class="w-70"
           @keyup.enter="handleSearch"
         />
-        <CsBatchNoSearch ref="batchNoSearchRef" label="批次号" :on-search="searchBatchNos" @clear="clearBatchNos" />
+        <CsBatchNoSearch ref="batchNoSearchRef" :label="t('quality.inspections_list.label_cb5386f1a98a')" :on-search="searchBatchNos" @clear="clearBatchNos" />
         <CsRelativeDate v-model="dateKey" @change="onDateChange" />
-        <USelect v-model="filterResult" :items="RESULT_ITEMS" placeholder="检测结果" class="w-40" />
-        <UButton icon="i-lucide-search" @click="handleSearch">搜索</UButton>
-        <UButton color="neutral" variant="outline" icon="i-lucide-rotate-ccw" @click="handleRefresh">重置</UButton>
+        <USelect v-model="filterResult" :items="RESULT_ITEMS" :placeholder="t('quality.inspections_list.placeholder_a63cd6a7f26f')" class="w-40" />
+        <UButton icon="i-lucide-search" @click="handleSearch">{{ t('quality.inspections_list.action_44ce7ae909bb') }}</UButton>
+        <UButton color="neutral" variant="outline" icon="i-lucide-rotate-ccw" @click="handleRefresh">{{ t('quality.inspections_list.action_cb5d682bac3d') }}</UButton>
       </div>
 
       <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table">
-        <template #empty><div class="cs-empty-art"><img :src="imgVision" alt="" width="280" class="art-main"><span>暂无数据</span></div></template>
+        <template #empty><div class="cs-empty-art"><img :src="imgVision" alt="" width="280" class="art-main"><span>{{ t('quality.inspections_list.text_497c85690c4c') }}</span></div></template>
         <!-- 质检编号 = 后端业务编号 QI-YYYYMMDD-NNNN; 没有时显示「未编号」, ⛔ 不截内部 UUID 冒充编号 -->
         <template #id-cell="{ row }"><span :class="hasInspectionNumber(row.original) ? 'mono' : 'unnumbered'">{{ inspectionNumberLabel(row.original) }}</span></template>
         <template #stage-cell="{ row }">{{ t(`quality.inspectionStage.${row.original.inspectionStage ?? 'UNASSIGNED'}`) }}</template>
@@ -719,9 +721,9 @@ function registerDefect(row: TableRow) {
         </template>
         <template #passRate-cell="{ row }">{{ row.original.passRate != null ? Number(row.original.passRate).toFixed(1) + '%' : '-' }}</template>
         <template #actions-cell="{ row }">
-          <UButton color="primary" variant="link" size="xs" @click="showDetail(row.original)">查看详情</UButton>
-          <UButton v-if="canWrite && (row.original.inspectionStage == null || row.original.productionBatchId != null) && (['FAIL', 'FAILED', 'CONDITIONAL'].includes(String(row.original.result)) || canReviewPassingReinspection(scopedBatch, row.original))" color="primary" variant="link" size="xs" @click="reviewException(row.original)">{{ row.original.result === 'PASS' ? '复检放行复核' : '异常复核' }}</UButton>
-          <UButton v-if="canWrite && row.original.id" color="warning" variant="link" size="xs" @click="registerDefect(row.original)">登记不良</UButton>
+          <UButton color="primary" variant="link" size="xs" @click="showDetail(row.original)">{{ t('quality.inspections_list.action_a748cc074f78') }}</UButton>
+          <UButton v-if="canWrite && (row.original.inspectionStage == null || row.original.productionBatchId != null) && (['FAIL', 'FAILED', 'CONDITIONAL'].includes(String(row.original.result)) || canReviewPassingReinspection(scopedBatch, row.original))" color="primary" variant="link" size="xs" @click="reviewException(row.original)">{{ row.original.result === 'PASS' ? t('quality.inspections_list.text_b2466980d70e') : t('quality.inspections_list.text_a08bacb58944') }}</UButton>
+          <UButton v-if="canWrite && row.original.id" color="warning" variant="link" size="xs" @click="registerDefect(row.original)">{{ t('quality.inspections_list.action_bdd7738008f7') }}</UButton>
         </template>
       </UTable>
 
@@ -739,71 +741,71 @@ function registerDefect(row: TableRow) {
     </section>
 
     <!-- 新建质检对话框 -->
-    <el-dialog v-model="dialogVisible" title="新建质检记录" width="560px" :close-on-click-modal="false">
-      <el-form :model="dialogForm" label-width="90px">
-        <el-form-item :label="t('quality.inspectionStage.stage')" required>
-          <el-select :model-value="entryStage" :disabled="hasBatchContext || submitting" style="width: 100%"
+    <CompatDialog v-model="dialogVisible" :title="t('quality.inspections_list.title_0ca93120e613')" width="560px" :close-on-click-modal="false">
+      <CompatForm :model="dialogForm" label-width="90px">
+        <CompatFormItem :label="t('quality.inspectionStage.stage')" required>
+          <CompatSelect :model-value="entryStage" :disabled="hasBatchContext || submitting" style="width: 100%"
             data-testid="inspection-entry-stage" @update:model-value="changeEntryStage">
-            <el-option v-for="stage in inspectionStages" :key="stage" :value="stage" :label="t(`quality.inspectionStage.${stage}`)" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="entryIsProduction" :label="t('quality.inspectionStage.PRODUCTION_BATCH')" required>
-          <el-select v-model="dialogForm.batchId" :placeholder="t('quality.inspectionStage.selectBatch')" filterable :disabled="hasBatchContext || dynamicFormLoading || submitting" style="width: 100%">
-            <el-option
+            <CompatOption v-for="stage in inspectionStages" :key="stage" :value="stage" :label="t(`quality.inspectionStage.${stage}`)" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem v-if="entryIsProduction" :label="t('quality.inspectionStage.PRODUCTION_BATCH')" required>
+          <CompatSelect v-model="dialogForm.batchId" :placeholder="t('quality.inspectionStage.selectBatch')" filterable :disabled="hasBatchContext || dynamicFormLoading || submitting" style="width: 100%">
+            <CompatOption
               v-for="b in productionBatches"
               :key="String(b.id)"
               :label="`${b.batchNumber || b.id}${b.productName ? ' - ' + b.productName : ''}`"
               :value="String(b.id)"
             />
-          </el-select>
-          <UpstreamMissingHint v-if="productionBatches.length === 0" description="暂无生产批次，无法发起质检" target-module="production" require-write action-text="去生产管理" contact-text="请联系生产部门先开工生产批次" @action="goCreate('/production/plans')" />
-        </el-form-item>
+          </CompatSelect>
+          <UpstreamMissingHint v-if="productionBatches.length === 0" :description="t('quality.inspections_list.description_45bebe6ffe37')" target-module="production" require-write action-text="去生产管理" contact-text="请联系生产部门先开工生产批次" @action="goCreate('/production/plans')" />
+        </CompatFormItem>
         <template v-else>
-          <el-form-item :label="t('quality.inspectionStage.objectType')" required>
-            <el-select v-if="objectTypes.length > 1" v-model="objectType" :disabled="submitting" style="width: 100%" data-testid="inspection-object-type">
-              <el-option v-for="type in objectTypes" :key="type" :value="type" :label="t(`quality.inspectionStage.${type}`)" />
-            </el-select>
+          <CompatFormItem :label="t('quality.inspectionStage.objectType')" required>
+            <CompatSelect v-if="objectTypes.length > 1" v-model="objectType" :disabled="submitting" style="width: 100%" data-testid="inspection-object-type">
+              <CompatOption v-for="type in objectTypes" :key="type" :value="type" :label="t(`quality.inspectionStage.${type}`)" />
+            </CompatSelect>
             <span v-else>{{ t(`quality.inspectionStage.${objectType}`) }}</span>
-          </el-form-item>
-          <el-form-item :label="t('quality.inspectionStage.object')" required>
-            <el-input v-model="objectNumber" :placeholder="t('quality.inspectionStage.objectPlaceholder')"
+          </CompatFormItem>
+          <CompatFormItem :label="t('quality.inspectionStage.object')" required>
+            <CompatInput v-model="objectNumber" :placeholder="t('quality.inspectionStage.objectPlaceholder')"
               :disabled="submitting" data-testid="inspection-object-number" @keydown.enter.prevent="lookUpObject">
               <template #append>
-                <el-button :loading="lookingUpObject" :disabled="!objectNumber.trim() || submitting"
-                  data-testid="inspection-object-lookup" @click="lookUpObject">{{ t('quality.inspectionStage.lookup') }}</el-button>
+                <UButton :loading="lookingUpObject" :disabled="!objectNumber.trim() || submitting"
+                  data-testid="inspection-object-lookup" @click="lookUpObject">{{ t('quality.inspectionStage.lookup') }}</UButton>
               </template>
-            </el-input>
-            <el-select v-if="materialMatches.length > 1" :model-value="selectedObject?.id" :disabled="submitting"
+            </CompatInput>
+            <CompatSelect v-if="materialMatches.length > 1" :model-value="selectedObject?.id" :disabled="submitting"
               :placeholder="t('quality.inspectionStage.selectMatchingMaterialBatch')" class="mt-2" style="width: 100%"
-              data-testid="inspection-material-match" @update:model-value="selectMaterialBatch">
-              <el-option v-for="batch in materialMatches" :key="batch.id" :value="batch.id"
+              data-testid="inspection-material-match" @update:model-value="$event && selectMaterialBatch($event)">
+              <CompatOption v-for="batch in materialMatches" :key="batch.id" :value="batch.id"
                 :label="`${batch.number} · ${batch.id}`" />
-            </el-select>
-            <el-tag v-else-if="selectedObject" type="success" class="mt-2" data-testid="inspection-object-selected">
+            </CompatSelect>
+            <CompatTag v-else-if="selectedObject" type="success" class="mt-2" data-testid="inspection-object-selected">
               {{ selectedObject.number }}
-            </el-tag>
-          </el-form-item>
-          <el-form-item :label="t('quality.inspectionStage.standard')" required>
-            <el-select v-model="selectedStandardId" filterable :loading="standardLoading" :disabled="submitting"
+            </CompatTag>
+          </CompatFormItem>
+          <CompatFormItem :label="t('quality.inspectionStage.standard')" required>
+            <CompatSelect v-model="selectedStandardId" filterable :loading="standardLoading" :disabled="submitting"
               :placeholder="t('quality.inspectionStage.standardRequired')" style="width: 100%" data-testid="inspection-entry-standard">
-              <el-option v-for="item in standardOptions" :key="item.id" :value="item.id"
+              <CompatOption v-for="item in standardOptions" :key="item.id" :value="item.id"
                 :label="`${item.itemCode} · ${item.itemName} · v${item.version}`" />
-            </el-select>
-            <el-button link type="primary" :disabled="standardLoading || submitting" @click="loadStandards">
+            </CompatSelect>
+            <UButton variant="link" color="primary" :disabled="standardLoading || submitting" @click="loadStandards">
               {{ t('quality.inspectionStage.reloadStandard') }}
-            </el-button>
+            </UButton>
             <span v-if="standardError" role="alert">{{ standardError }}</span>
-          </el-form-item>
+          </CompatFormItem>
         </template>
         <template v-if="dynamicFormLoading">
-          <el-alert title="正在读取当前批次的质检标准…" type="info" :closable="false" show-icon />
-          <div class="dynamic-loading" role="status">请稍候，标准读取完成后才能提交。</div>
+          <CompatAlert :title="t('quality.inspections_list.title_739921225c80')" type="info" :closable="false" show-icon />
+          <div class="dynamic-loading" role="status">{{ t('quality.inspections_list.text_2268b107f41d') }}</div>
         </template>
         <template v-else-if="dynamicFormError">
-          <el-alert :title="dynamicFormError" type="error" :closable="false" show-icon />
+          <CompatAlert :title="dynamicFormError" type="error" :closable="false" show-icon />
           <div class="dynamic-error-actions">
-            <span>未能确认标准版本，不能改用旧表单提交。</span>
-            <el-button type="primary" @click="retryDynamicForm">重试读取标准</el-button>
+            <span>{{ t('quality.inspections_list.text_fc09b183b58a') }}</span>
+            <UButton color="primary" @click="retryDynamicForm">{{ t('quality.inspections_list.action_28b82ae4d24f') }}</UButton>
           </div>
         </template>
         <DynamicQualityInspectionForm
@@ -818,94 +820,93 @@ function registerDefect(row: TableRow) {
           @cancel="closeDynamicDialog"
         />
         <template v-else>
-        <el-alert v-if="entryIsProduction" title="请记录实际抽样结果；抽样数量与生产数量分别统计，不会改写生产良品率。" type="info" :closable="false" />
-        <el-alert v-else :title="t('quality.inspectionStage.samplingPrompt')" type="info" :closable="false" />
+        <CompatAlert v-if="entryIsProduction" :title="t('quality.inspections_list.title_2ee100ce9a13')" type="info" :closable="false" />
+        <CompatAlert v-else :title="t('quality.inspectionStage.samplingPrompt')" type="info" :closable="false" />
         <!-- Issue #745: 抽样/合格/不合格 联动自动平衡 - 填两个第三自动算 -->
-        <el-form-item label="抽样数量" required>
-          <el-input-number
+        <CompatFormItem :label="t('quality.inspections_list.label_60f07aaf3098')" required>
+          <CompatInputNumber
             v-model="dialogForm.sampleSize"
             :min="0"
             :controls="false"
             style="width: 100%"
             @change="onSampleChange"
             @focus="selectAllOnFocus" />
-        </el-form-item>
-        <el-form-item label="合格数" required>
-          <el-input-number
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.inspections_list.label_450bbcf1e258')" required>
+          <CompatInputNumber
             v-model="dialogForm.passCount"
             :min="0"
             :controls="false"
             style="width: 100%"
             @change="onPassChange"
             @focus="selectAllOnFocus" />
-        </el-form-item>
-        <el-form-item label="不合格数" required>
-          <el-input-number
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.inspections_list.label_92d2d8468286')" required>
+          <CompatInputNumber
             v-model="dialogForm.failCount"
             :min="0"
             :controls="false"
             style="width: 100%"
             @change="onFailChange"
             @focus="selectAllOnFocus" />
-        </el-form-item>
-        <el-form-item label=" ">
-          <el-tag
+        </CompatFormItem>
+        <CompatFormItem label=" ">
+          <CompatTag
             :type="balanceStatus.ok ? 'success' : 'danger'"
             effect="plain"
             size="small">
             {{ balanceStatus.msg }}
-          </el-tag>
-        </el-form-item>
-        <el-form-item label="检验结果" required>
-          <el-select v-model="dialogForm.result" placeholder="选择检验结果" style="width: 100%">
-            <el-option label="合格" value="PASS" />
-            <el-option label="不合格" value="FAIL" />
-            <el-option v-if="!entryIsProduction" :label="t('quality.inspectionStage.conditionalResult')" value="CONDITIONAL" />
-            <el-option label="待复检" value="PENDING" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="dialogForm.notes" type="textarea" :rows="2" />
-        </el-form-item>
+          </CompatTag>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.inspections_list.label_c59621c4d522')" required>
+          <CompatSelect v-model="dialogForm.result" :placeholder="t('quality.inspections_list.placeholder_d59ee3ebe458')" style="width: 100%">
+            <CompatOption :label="t('quality.inspections_list.label_c84ad61b176d')" value="PASS" />
+            <CompatOption :label="t('quality.inspections_list.label_08f69e042710')" value="FAIL" />
+            <CompatOption v-if="!entryIsProduction" :label="t('quality.inspectionStage.conditionalResult')" value="CONDITIONAL" />
+            <CompatOption :label="t('quality.inspections_list.label_aea752c02b4a')" value="PENDING" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.inspections_list.label_daede9881787')">
+          <CompatInput v-model="dialogForm.notes" type="textarea" :rows="2" />
+        </CompatFormItem>
         <CanvasDynamicFields v-model="dialogForm.customFields" module-code="quality_inspection" />
         </template>
-      </el-form>
+      </CompatForm>
       <template v-if="!dynamicDialogMode" #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!entryIsProduction && !selectedObject"
-          @click="submitCreateForm">确定</el-button>
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.inspections_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="submitting" :disabled="!entryIsProduction && !selectedObject" @click="submitCreateForm">{{ t('quality.inspections_list.action_fac2a67ad878') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 详情抽屉 -->
     <USlideover
       v-model:open="detailVisible"
       side="right"
-      title="质检记录详情"
-      description="质检记录详情（只读）"
+      :title="t('quality.inspections_list.title_9450dd439888')"
+      :description="t('quality.inspections_list.description_ff1acc77e48a')"
       :ui="{ content: 'cs-insp-slide', description: 'sr-only' }"
     >
       <template #body>
         <dl v-if="detailData" class="detail">
-          <div><dt>质检编号</dt><dd :class="hasInspectionNumber(detailData) ? 'mono' : 'unnumbered'">{{ inspectionNumberLabel(detailData) }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_07ca68caa9c3') }}</dt><dd :class="hasInspectionNumber(detailData) ? 'mono' : 'unnumbered'">{{ inspectionNumberLabel(detailData) }}</dd></div>
           <div><dt>{{ t('quality.inspectionStage.stage') }}</dt><dd>{{ t(`quality.inspectionStage.${detailData.inspectionStage ?? 'UNASSIGNED'}`) }}</dd></div>
           <div><dt>{{ t('quality.inspectionStage.object') }}</dt><dd>{{ detailData.inspectionObjectNumber || detailData.batchNumber || '—' }}</dd></div>
           <div><dt>{{ t('quality.inspectionStage.version') }}</dt><dd>{{ readStandardVersions(detailData.standardSnapshot).join(' · ') || '—' }}</dd></div>
-          <div><dt>品名</dt><dd>{{ detailData.productName || '未提供' }}</dd></div>
-          <div><dt>工序</dt><dd>未提供工序关联</dd></div>
-          <div><dt>备注</dt><dd>{{ detailData.notes || '-' }}</dd></div>
-          <div><dt>抽样数</dt><dd>{{ detailData.sampleSize ?? '-' }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_7d432cf3863b') }}</dt><dd>{{ detailData.productName || t('quality.inspections_list.text_756762e293f2') }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_648cd106a0b7') }}</dt><dd>{{ t('quality.inspections_list.text_bf1ba3fb40cc') }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_daede9881787') }}</dt><dd>{{ detailData.notes || '-' }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_c4eda86e5406') }}</dt><dd>{{ detailData.sampleSize ?? '-' }}</dd></div>
           <div>
-            <dt>质检员</dt>
+            <dt>{{ t('quality.inspections_list.text_648ae1b65ca6') }}</dt>
             <dd>{{ detailData.inspectorName || (detailData.inspectorId != null ? `#${detailData.inspectorId}` : '-') }}</dd>
           </div>
           <div>
-            <dt>检测结果</dt>
+            <dt>{{ t('quality.inspections_list.text_a63cd6a7f26f') }}</dt>
             <dd><UBadge :color="resultColor(detailData.result)" variant="soft">{{ getResultLabel(detailData) }}</UBadge></dd>
           </div>
-          <div><dt>等级</dt><dd>{{ detailData.qualityGrade || '-' }}</dd></div>
-          <div><dt>抽检合格率</dt><dd>{{ detailData.passRate != null ? Number(detailData.passRate).toFixed(1) + '%' : '-' }}</dd></div>
-          <div><dt>检测日期</dt><dd>{{ detailData.inspectionDate || '-' }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_337717173807') }}</dt><dd>{{ detailData.qualityGrade || '-' }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_0e152f6ab5d4') }}</dt><dd>{{ detailData.passRate != null ? Number(detailData.passRate).toFixed(1) + '%' : '-' }}</dd></div>
+          <div><dt>{{ t('quality.inspections_list.text_ce2e2c5dd676') }}</dt><dd>{{ detailData.inspectionDate || '-' }}</dd></div>
         </dl>
       </template>
     </USlideover>

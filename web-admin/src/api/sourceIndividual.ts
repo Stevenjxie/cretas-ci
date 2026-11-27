@@ -13,6 +13,16 @@ import type { LineageNode } from './traceability';
 
 export type DnaVerificationStatus = 'UNSAMPLED' | 'SAMPLED' | 'MATCHED' | 'MISMATCH';
 
+export async function exportSourceIndividuals(factoryId: string, keyword: string): Promise<Blob> {
+  const response = await get<Blob>(`/${factoryId}/source-individuals/export`, {
+    params: { keyword },
+    responseType: 'blob',
+    _silent: true,
+  });
+  if (!(response.data instanceof Blob) || response.data.size === 0) throw new Error('Missing XLSX body');
+  return response.data;
+}
+
 export const DNA_STATUS_LABELS: Record<DnaVerificationStatus, string> = {
   UNSAMPLED: '未采样',
   SAMPLED: '已采样',

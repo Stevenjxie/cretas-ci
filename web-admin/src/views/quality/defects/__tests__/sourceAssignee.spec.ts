@@ -1,5 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import ElementPlus, { ElSelect, ElMessage } from 'element-plus';
+import ElementPlus, { ElMessage } from 'element-plus';
 import { reactive } from 'vue';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, loadLocaleModule } from '@/i18n';
@@ -28,7 +28,7 @@ vi.mock('@/api/request', () => ({
 }));
 
 import DefectsPage from '../list.vue';
-import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import InspectionsPage from '../../inspections/list.vue';
 
 const ok = (data: unknown) => ({ success: true, data });
@@ -41,12 +41,12 @@ const source = {
 };
 
 function mountPage() {
-  return mount(DefectsPage, { global: { plugins: [ElementPlus, i18n], stubs: nuxtUiStubs } });
+  return mount(DefectsPage, { global: { plugins: [ElementPlus, i18n], stubs: nuxtPilotStubs } });
 }
 
 function mountInspectionsPage() {
   return mount(InspectionsPage, { global: { plugins: [ElementPlus], stubs: {
-    ...nuxtUiStubs, CanvasAwareWrapper: { template: '<div><slot /></div>' },
+    ...nuxtPilotStubs, CanvasAwareWrapper: { template: '<div><slot /></div>' },
     CanvasDynamicFields: true,
     TableFooter: true,
     UpstreamMissingHint: true,
@@ -116,7 +116,7 @@ describe('S3-11 source and assignee workflow', () => {
     await clickText(wrapper, '登记不良');
     expect(wrapper.text()).toContain('B-F006-01');
     expect(wrapper.text()).toContain('冷冻鱼排');
-    const sourceSelect = wrapper.findAllComponents(ElSelect)
+    const sourceSelect = wrapper.findAllComponents({ name: 'CompatSelect' })
       .find(select => select.props('placeholder') === '选择真实质检来源')!;
     expect(sourceSelect.props('modelValue')).toBe(source.id);
     await clickText(wrapper, '提交');
@@ -181,7 +181,7 @@ describe('S3-11 source and assignee workflow', () => {
     const wrapper = mountPage();
     await flushPromises();
     await clickText(wrapper, '分派');
-    const assigneeSelect = wrapper.findAllComponents(ElSelect).at(-1)!;
+    const assigneeSelect = wrapper.findAllComponents({ name: 'CompatSelect' }).at(-1)!;
     expect(state.get).toHaveBeenCalledWith('/F006/users/directory');
     assigneeSelect.vm.$emit('update:modelValue', 7);
     await clickText(wrapper, '提交');

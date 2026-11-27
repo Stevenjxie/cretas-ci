@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatInputNumber, CompatTable, CompatTableColumn, CompatTimeSelect } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 import { computed } from 'vue';
@@ -87,10 +89,10 @@ function removeRow(index: number) {
 
 <template>
   <div>
-    <el-table :data="modelValue" size="small" border style="width:100%">
-      <el-table-column :label="t('production.work_hours_table.label_6a9906c79f26')" width="145">
+    <CompatTable class="cs-table" :data="modelValue" size="small" border style="width:100%">
+      <CompatTableColumn :label="t('production.work_hours_table.label_6a9906c79f26')" width="145">
         <template #default="{ row, $index }">
-          <el-time-select
+          <CompatTimeSelect
             :model-value="row.startTime"
             @update:model-value="(value: string) => updateSegment($index, 'startTime', value || '')"
             start="00:00"
@@ -100,11 +102,11 @@ function removeRow(index: number) {
             style="width:125px"
           />
         </template>
-      </el-table-column>
-      <el-table-column :label="t('production.work_hours_table.label_f50276449943')" width="180">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.work_hours_table.label_f50276449943')" width="180">
         <template #default="{ row, $index }">
           <div style="display:flex;align-items:center;gap:6px">
-            <el-time-select
+            <CompatTimeSelect
               :model-value="row.endTime"
               @update:model-value="(value: string) => updateSegment($index, 'endTime', value || '')"
               start="00:00"
@@ -113,13 +115,13 @@ function removeRow(index: number) {
               :placeholder="t('production.work_hours_table.placeholder_c7b24e7997e9')"
               style="width:125px"
             />
-            <el-tag v-if="crossesMidnight(row)" size="small" type="warning">{{ t('production.work_hours_table.text_ed30362cba89') }}</el-tag>
+            <UBadge variant="soft" v-if="crossesMidnight(row)" size="sm" color="warning">{{ t('production.work_hours_table.text_ed30362cba89') }}</UBadge>
           </div>
         </template>
-      </el-table-column>
-      <el-table-column :label="t('production.work_hours_table.label_389485a87c70')" width="120">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.work_hours_table.label_389485a87c70')" width="120">
         <template #default="{ row, $index }">
-          <el-input-number
+          <CompatInputNumber
             :model-value="row.workerCount"
             @update:model-value="(value: number) => updateSegment($index, 'workerCount', value)"
             :min="1"
@@ -128,24 +130,24 @@ function removeRow(index: number) {
             style="width:100px"
           />
         </template>
-      </el-table-column>
-      <el-table-column :label="t('production.work_hours_table.label_04a95e0654d3')" width="90" align="right">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.work_hours_table.label_04a95e0654d3')" width="90" align="right">
         <template #default="{ row }">{{ segmentDurationHours(row).toFixed(2) }} h</template>
-      </el-table-column>
-      <el-table-column :label="t('production.work_hours_table.label_3d1081af982b')" width="100" align="right">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.work_hours_table.label_3d1081af982b')" width="100" align="right">
         <template #default="{ row }">
           {{ (segmentDurationHours(row) * (row.workerCount || 0)).toFixed(2) }} h
         </template>
-      </el-table-column>
-      <el-table-column width="60" align="center">
+      </CompatTableColumn>
+      <CompatTableColumn width="60" align="center">
         <template #default="{ $index }">
-          <el-button link type="danger" :icon="Delete" @click="removeRow($index)" />
+          <CompatButton link type="danger" :icon="Delete" @click="removeRow($index)" />
         </template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
 
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-      <el-button size="small" :icon="Plus" @click="addRow">{{ t('production.work_hours_table.text_2bf1af65c67b') }}</el-button>
+      <CompatButton size="small" :icon="Plus" @click="addRow">{{ t('production.work_hours_table.text_2bf1af65c67b') }}</CompatButton>
       <span style="font-size:12px;color:var(--cs-muted)">
         {{ t('production.work_hours_table.copy_25841e11e2a3') }} <b>{{ elapsedHours.toFixed(2) }} h</b> {{ t('production.work_hours_table.copy_09494e0663a3') }} <b>{{ personHours.toFixed(2) }} h</b>
       </span>

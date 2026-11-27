@@ -186,9 +186,7 @@ class AiBiDemoRerunContractTest {
         assertFalse(msg.contains("finance_manager") || msg.contains("quality:read_write") || msg.contains("x_tool"), msg);
         assertTrue(msg.contains("质量管理（操作）") && !msg.contains("查看"), msg);
         // 第 3 轮表 C: 断言整句, 写权限后面不能再跟「可以查看」
-        assertEquals("您当前的角色 (财务主管) 没有权限使用「该功能」。此操作涉及敏感数据/库存/资金, 需要授权角色。"
-                + "需要的权限: 质量管理（操作）（拥有其中任一项权限的角色可以使用）。"
-                + "建议: 请在系统对应页面由有权限的角色 (如仓储主管/财务/管理员) 操作, 或联系工厂管理员为您的账号开通权限。", msg);
+        assertEquals("您当前的角色（财务主管）没有权限使用「该功能」。需要的权限：质量管理（操作）。请联系工厂管理员开通权限。", msg);
         assertFalse(msg.contains("查看"), msg);
     }
 }

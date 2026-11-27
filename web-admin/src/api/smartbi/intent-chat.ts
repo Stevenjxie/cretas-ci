@@ -7,6 +7,12 @@
  */
 import request from '../request';
 
+export interface WriteNotAllowed {
+  type: 'WRITE_NOT_ALLOWED_HERE';
+  intentCode: string | null;
+  destination: 'WEB_AI_OPERATE' | null;
+}
+
 export interface IntentExecuteResponse {
   intentRecognized: boolean;
   intentCode: string | null;
@@ -16,6 +22,7 @@ export interface IntentExecuteResponse {
                              //   PREVIEW / DEMO_WRITE_BLOCKED / PENDING_APPROVAL / NO_PERMISSION / PERMISSION_DENIED
   message: string;
   formattedText: string;
+  writeNotAllowed?: WriteNotAllowed;
   clarificationQuestions?: string[] | null;
   /** NEED_CLARIFICATION 的可点选项: actionCode=SELECT_INTENT 的 actionName 是要重问的问题。 */
   suggestedActions?: Array<{ actionCode?: string; actionName?: string }> | null;

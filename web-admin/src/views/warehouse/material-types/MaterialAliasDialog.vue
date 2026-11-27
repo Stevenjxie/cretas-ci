@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDialog } from '@/components/compat';
+import { ElMessage } from 'element-plus';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -9,7 +12,7 @@ const { t } = useT();
  * 这里再在弹窗内留一行, 用户关掉 toast 后仍能看到为什么没加成。
  */
 import { ref, computed, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import {
   listMaterialAliases,
   addMaterialAlias,
@@ -107,14 +110,14 @@ async function handleDelete(item: MaterialAliasItem): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="title" width="520px" destroy-on-close>
-    <el-alert
+  <CompatDialog v-model="visible" :title="title" width="520px" destroy-on-close>
+    <CompatAlert
       type="info"
       :closable="false"
       show-icon
       :title="t('warehouse.materialaliasdialog.title_1aa735864345')"
     />
-    <el-alert
+    <CompatAlert
       v-if="errorText"
       class="alias-error"
       type="error"
@@ -127,30 +130,30 @@ async function handleDelete(item: MaterialAliasItem): Promise<void> {
       <div v-if="!loading && aliases.length === 0" class="alias-empty">{{ t('warehouse.materialaliasdialog.text_939c4449883b') }}</div>
       <div v-for="item in aliases" :key="item.id" class="alias-row">
         <span class="alias-text">{{ item.alias }}</span>
-        <el-tag v-if="item.source === 'MERGE'" size="small" type="info">{{ t('warehouse.materialaliasdialog.text_7749f4c7ba98') }}</el-tag>
-        <el-button
-          link
-          type="danger"
+        <UBadge variant="soft" v-if="item.source === 'MERGE'" size="sm" color="info">{{ t('warehouse.materialaliasdialog.text_7749f4c7ba98') }}</UBadge>
+        <UButton
+          variant="link"
+          color="error"
           :data-test="`alias-delete-${item.id}`"
           @click="handleDelete(item)"
-        >{{ t('warehouse.materialaliasdialog.text_2f9daa828907') }}</el-button>
+        >{{ t('warehouse.materialaliasdialog.text_2f9daa828907') }}</UButton>
       </div>
     </div>
 
     <div class="alias-add">
-      <el-input
+      <UInput
         v-model="newAlias"
         :placeholder="t('warehouse.materialaliasdialog.placeholder_a9c7ca83b86d')"
         :maxlength="ALIAS_MAX_LEN + 20"
         data-test="alias-input"
         @keyup.enter="handleAdd"
       />
-      <el-button type="primary" :loading="adding" :disabled="!canAdd" data-test="alias-add" @click="handleAdd">
+      <UButton color="primary" :loading="adding" :disabled="!canAdd" data-test="alias-add" @click="handleAdd">
         {{ t('warehouse.materialaliasdialog.text_7a8a11ead507') }}
-      </el-button>
+      </UButton>
     </div>
     <div v-if="tooLong" class="alias-too-long">{{ t('warehouse.materialaliasdialog.message_1180f0be05f6', { value1: ALIAS_MAX_LEN }) }}</div>
-  </el-dialog>
+  </CompatDialog>
 </template>
 
 <style scoped>

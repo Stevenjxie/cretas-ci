@@ -287,6 +287,10 @@ class PreprocessedQueryDto(_CamelBase):
 # ======================================================================
 
 
+class ReadOnlyWriteRequestDto(_CamelBase):
+    intentCode: Optional[str] = None
+
+
 class IntentMatchResultDto(_CamelBase):
     """Mirror of dto/intent/IntentMatchResult.java.
 
@@ -337,6 +341,7 @@ class IntentMatchResultDto(_CamelBase):
     # 20 — 意图飞轮决策痕迹 (INTENT-DISTILL-20261111): 问没问 Luna / 退路哪一跳 / 旧四级出口 / optionSetHash。
     # 只用于 Java 落飞轮记录, 不参与任何判断; Java 侧 IntentMatchResult.decisionTrace。
     decisionTrace: Optional[Dict[str, Any]] = None
+    readOnlyWriteRequest: Optional[ReadOnlyWriteRequestDto] = None
 
     # ----- Static factory methods (mirror Java IntentMatchResult.empty(...)) -----
 

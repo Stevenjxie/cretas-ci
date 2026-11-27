@@ -2071,5 +2071,18 @@
   "production.restock_board.shippable_stock": "Scorte spedibili",
   "production.restock_board.finished_goods_scope": "Prodotti finiti di proprietà aziendale disponibili in scatole, al netto di spedizioni, campionamenti e riserve, escluso il magazzino R&S. I lotti convertibili sono conteggiati in scatole usando le relative specifiche.",
   "production.restock_board.shippable_stock_scope": "Scorte in tutti i magazzini vendibili (scatole), con lo stesso criterio delle spedizioni di vendita: sono esclusi i prodotti finiti nel magazzino R&S, scaduti o riservati da ordini.",
-  "production.restock_board.shippable_stock_compare": "Se questo valore è inferiore alla domanda totale, non è possibile spedire subito anche se il periodo è interamente coperto."
+  "production.restock_board.shippable_stock_compare": "Se questo valore è inferiore alla domanda totale, non è possibile spedire subito anche se il periodo è interamente coperto.",
+  "production.analysis_index.label_1115782be9ce": "Contabilizzazione dell'uscita del prodotto finito",
+  "production.analysis_index.label_4d682a3defa6": "Analisi dei dati di produzione",
+  "production.analysis_index.label_e31a6eceb31d": "Report di produzione in tempo reale",
+  "production.analysis_index.title_47f68685ba49": "Impossibile verificare i dati di produzione esterni",
+  "production.approval_hub_index.label_7e7cae6b6a2f": "Approvazione revoche",
+  "production.approval_hub_index.label_d1e768e8860f": "Approvazione registrazione della produzione",
+  "production.kanban_index.label_c05d29dad85c": "Avvisi di consegna",
+  "production.kanban_index.label_eecdcc48deda": "Bacheca preparazione scorte",
+  "production.kanban_index.label_f6fccf8954b3": "Coda dei piani incompleti",
+  "production.material_flow_index.label_17b4e90233e2": "Richiesta di prelievo materiali",
+  "production.material_flow_index.label_b2195b3972d2": "Registri dei resi di materiali",
+  "production.process_hub_index.label_07ca11f4e121": "Gestione delle fasi di produzione",
+  "production.process_hub_index.label_745959c8cf88": "Configurazione prodotto–fase di produzione"
 }

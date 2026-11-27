@@ -32,6 +32,7 @@ from typing import Optional
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 
+from common.locale import ACCEPT_LANGUAGE, DEFAULT_LANGUAGE, resolve_locale
 from smartbi_compat.auth import AuthContext, verify_jwt_and_factory
 
 
@@ -132,24 +133,31 @@ class RbacForbiddenException(Exception):
         super().__init__(f"role={self.role} lacks {module}:{action}")
 
 
-def build_forbidden_body(role: Optional[str], module: str, action: str) -> dict:
+_PERMISSION_COPY = {
+    "en-US": ("You don't have access to this analysis.", "Ask your factory administrator for access."),
+    "it-IT": ("Non hai accesso a questa analisi.", "Chiedi l'accesso all'amministratore della fabbrica."),
+}
+
+
+def build_forbidden_body(
+    role: Optional[str], module: str, action: str, language: str = DEFAULT_LANGUAGE
+) -> dict:
     """Build the 4-位一体 403 body. Public for tests + handler reuse."""
     role_str = role or ""
     role_label = _ROLE_LABELS.get(role_str, role_str or "未知角色")
     module_label = _MODULE_LABELS.get(module, module)
     action_label = _ACTION_LABELS.get(action, action)
+    if language == DEFAULT_LANGUAGE:
+        message = f"您的角色 [{role_label}] 在 [{module_label}] 模块无 [{action_label}] 权限"
+        hint = "请联系工厂管理员开通权限。"
+    else:
+        message, hint = _PERMISSION_COPY[language]
     return {
         "success": False,
         "code": "FORBIDDEN",
-        "message": (
-            f"您的角色 [{role_label}] 在 [{module_label}] 模块无 [{action_label}] 权限"
-        ),
+        "message": message,
         "severity": "error",
-        "actionHint": (
-            f"请联系工厂管理员在 Canvas → 模块权限 矩阵为角色 [{role_label}] "
-            f"开通 [{module_label}] 的 [{action_label}] 权限, "
-            "或切换到有权限的账号重试"
-        ),
+        "actionHint": hint,
         "meta": {
             "role": role_str or "unknown",
             "module": module,
@@ -162,9 +170,10 @@ def build_forbidden_body(role: Optional[str], module: str, action: str) -> dict:
 
 async def rbac_forbidden_handler(request: Request, exc: RbacForbiddenException):
     """FastAPI exception handler — register in main.py via add_exception_handler."""
+    language = resolve_locale(request.headers.get(ACCEPT_LANGUAGE))
     return JSONResponse(
         status_code=403,
-        content=build_forbidden_body(exc.role, exc.module, exc.action),
+        content=build_forbidden_body(exc.role, exc.module, exc.action, language),
     )
 
 

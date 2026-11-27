@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDatePicker } from '@/components/compat';
+
 import { ref, onMounted, computed } from 'vue';
 import { money, reportErrorText } from './reportFormat';
 import { i18n } from '@/i18n';
@@ -36,7 +38,7 @@ onMounted(load);
     <div class="header">
       <h2>销售额日报</h2>
       <div class="filter">
-        <el-date-picker
+        <CompatDatePicker
           v-model="selectedDate"
           type="date"
           value-format="YYYY-MM-DD"
@@ -45,9 +47,9 @@ onMounted(load);
       </div>
     </div>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
-    <el-alert
+    <CompatAlert
       v-if="amountsHidden"
       type="info"
       :closable="false"
@@ -58,35 +60,35 @@ onMounted(load);
     />
 
     <div v-loading="loading" class="kpi-grid" v-if="data">
-      <el-card class="kpi">
+      <UCard class="kpi">
         <div class="label">日期</div>
         <div class="value">{{ data.date }}</div>
-      </el-card>
-      <el-card class="kpi">
+      </UCard>
+      <UCard class="kpi">
         <div class="label">订单数</div>
         <div class="value">{{ data.orderCount }}</div>
-      </el-card>
+      </UCard>
       <template v-if="!amountsHidden">
-      <el-card class="kpi primary">
+      <UCard class="kpi primary">
         <div class="label">含税销售额</div>
         <div class="value">{{ money(data.totalAmountWithTax) }}</div>
-      </el-card>
-      <el-card class="kpi">
+      </UCard>
+      <UCard class="kpi">
         <div class="label">未税金额</div>
         <div class="value">{{ money(data.taxableAmount) }}</div>
-      </el-card>
-      <el-card class="kpi">
+      </UCard>
+      <UCard class="kpi">
         <div class="label">税额</div>
         <div class="value">{{ money(data.taxAmount) }}</div>
-      </el-card>
-      <el-card class="kpi success">
+      </UCard>
+      <UCard class="kpi success">
         <div class="label">已收款</div>
         <div class="value">{{ money(data.paid) }}</div>
-      </el-card>
-      <el-card class="kpi warning">
+      </UCard>
+      <UCard class="kpi warning">
         <div class="label">未收款</div>
         <div class="value">{{ money(data.unpaid) }}</div>
-      </el-card>
+      </UCard>
       </template>
     </div>
   </div>

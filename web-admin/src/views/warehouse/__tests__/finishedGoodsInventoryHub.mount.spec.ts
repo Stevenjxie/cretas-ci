@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
@@ -61,9 +62,9 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
   it('无销售模块权限时不能借仓储 query 读取成品库存', async () => {
     canAccessSales = false;
     mockRoute.query = { tab: 'finished-goods' };
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
-    expect(wrapper.findAll('.el-tabs__item').some((node) => node.text() === '成品库存')).toBe(false);
+    expect(wrapper.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
     expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     expect(apiGet).not.toHaveBeenCalled();
     wrapper.unmount();
@@ -73,18 +74,18 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
     // An explicit module GRANT must not bypass the restaurant exclusion.
     canAccessSales = true;
     mockRoute.query = { tab: 'finished-goods' };
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
-    expect(wrapper.findAll('.el-tabs__item').some((node) => node.text() === '成品库存')).toBe(false);
+    expect(wrapper.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
     expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     expect(apiGet).not.toHaveBeenCalled();
     wrapper.unmount();
   });
   it('切换成品库存后挂载真实成品组件、读取查询接口并同步 tab query', async () => {
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
 
-    const finishedTab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === '成品库存');
+    const finishedTab = wrapper.findAll('[role="tab"]').find((node) => node.text() === '成品库存');
     expect(finishedTab).toBeDefined();
     await finishedTab!.trigger('click');
     await flushPromises();

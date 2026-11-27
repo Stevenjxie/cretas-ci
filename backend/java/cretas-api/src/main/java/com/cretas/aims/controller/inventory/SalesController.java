@@ -25,6 +25,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.FinishedGoodsAdjustmentLog;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
@@ -1154,6 +1155,13 @@ public class SalesController {
         @PathVariable @NotBlank String batchId) {
         FinishedGoodsBatch batch = salesService.getFinishedGoodsBatchById(factoryId, batchId);
         return ApiResponse.success("查询成功", detachedFinishedGoods(batch));
+    }
+
+    @GetMapping("/finished-goods/{batchId}/adjustments")
+    @RequirePermission({"sales:read_write", "sales:read", "inventory:read"})
+    public ApiResponse<List<FinishedGoodsAdjustmentLog>> finishedGoodsAdjustments(
+            @PathVariable @NotBlank String factoryId, @PathVariable @NotBlank String batchId) {
+        return ApiResponse.success(salesService.getFinishedGoodsAdjustmentHistory(factoryId, batchId));
     }
 
     // ==================== 统计 ====================

@@ -34,6 +34,9 @@ V51_DESCRIPTIONS = {
     "PURCHASE_ORDER_LIST": V51_PURCHASE_ORDER_LIST_DESCRIPTION,
     "MATERIAL_BATCH_QUERY": "查询原材料批次信息和库存",
     "REPORT_INVENTORY": "生成库存统计报表",
+    # RECON-TOL-1127 (#2330) gave FACTORY_CONFIG_AGENT a runtime description override;
+    # the applied V51 payload keeps its original null description.
+    "FACTORY_CONFIG_AGENT": None,
 }
 
 
@@ -44,7 +47,7 @@ def render() -> str:
     for row in catalog["canonical_intents"]:
         if row["intent_code"] in V51_DESCRIPTIONS:
             row["description"] = V51_DESCRIPTIONS[row["intent_code"]]
-        if row["intent_code"] == "PURCHASE_ORDER_LIST":
+        if row["intent_code"] in ("PURCHASE_ORDER_LIST", "FACTORY_CONFIG_AGENT"):
             row.pop("description_override", None)
     payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
     assert "$factory_catalog$" not in payload

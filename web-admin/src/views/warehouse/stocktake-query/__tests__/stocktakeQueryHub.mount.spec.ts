@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
@@ -62,7 +63,7 @@ beforeEach(() => {
 
 function mountHub() {
   return mount(StocktakeQueryHub, {
-    global: { plugins: [ElementPlus] },
+    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
   });
 }
 
@@ -91,8 +92,8 @@ describe('盘点 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN I
     mockRoute.query = { tab: 'main' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['盘点与期初库存', '半成品盘点']);
     wrapper.unmount();
   });

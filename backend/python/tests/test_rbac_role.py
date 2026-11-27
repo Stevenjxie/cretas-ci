@@ -18,6 +18,7 @@ import os
 from dataclasses import dataclass
 
 import pytest
+from fastapi import Request
 
 os.environ.setdefault("JWT_SECRET", "rbac-role-test-secret")
 
@@ -89,7 +90,7 @@ def test_build_forbidden_body_known_role_uses_chinese_label():
     assert "仓储主管" in body["message"]
     assert "数据分析" in body["message"]
     assert "读取" in body["message"]
-    assert "Canvas → 模块权限" in body["actionHint"]
+    assert body["actionHint"] == "请联系工厂管理员开通权限。"
     assert body["meta"]["role"] == "warehouse_manager"
     assert body["meta"]["module"] == "analytics"
     assert body["meta"]["action"] == "read"
@@ -175,7 +176,7 @@ async def test_dependency_raises_for_empty_role():
 async def test_handler_returns_403_with_rich_body():
     """Handler converts RbacForbiddenException into JSONResponse(403, body)."""
     exc = mod.RbacForbiddenException("warehouse_manager", "analytics", "read")
-    response = await mod.rbac_forbidden_handler(request=None, exc=exc)
+    response = await mod.rbac_forbidden_handler(Request({"type": "http", "headers": []}), exc)
     assert response.status_code == 403
     # JSONResponse renders the body via JSON. Decode to check shape.
     import json

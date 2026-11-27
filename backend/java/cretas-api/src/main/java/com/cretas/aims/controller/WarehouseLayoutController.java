@@ -6,12 +6,16 @@ import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.FactoryFeatureConfig;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.FactoryFeatureConfigRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock;
 import com.cretas.aims.service.warehouse.WarehouseLocationCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,7 +39,9 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class WarehouseLayoutController {
 
-    private static final String MODULE_ID = "WAREHOUSE_LAYOUT";
+    private static final String MODULE_ID = WarehouseLocationCatalog.MODULE_ID;
+    private static final String VERSION = "version";
+    private static final String EXPECTED_VERSION = "expectedVersion";
     private static final Pattern PREFIX_PATTERN = Pattern.compile("^[A-Z]{2,8}$");
     private static final Pattern JSON_OBJECT_PATTERN = Pattern.compile("\\{[\\s\\S]*}");
     // 平面图体量护栏。与前端 warehouseLayoutModel.ts 里的常量同口径 ——
@@ -53,21 +59,32 @@ public class WarehouseLayoutController {
     private final WarehouseLocationCatalog locationCatalog;
     private final PythonLLMClient pythonLLMClient;
     private final ObjectMapper objectMapper;
+    private final FactoryFeatureMenuWriteLock writeLock;
 
     @GetMapping
     public ApiResponse<Map<String, Object>> getLayout(@PathVariable String factoryId) {
-        return ApiResponse.success(featureConfigRepository
+        Map<String, Object> layout = new HashMap<>(featureConfigRepository
                 .findByFactoryIdAndModuleIdAndDeletedAtIsNull(factoryId, MODULE_ID)
                 .map(FactoryFeatureConfig::getConfig)
                 .orElseGet(() -> Map.of("zones", List.of(), "locations", List.of(), "floors", List.of())));
+        layout.putIfAbsent(VERSION, 0L);
+        return ApiResponse.success(layout);
     }
 
     @PutMapping
     @RequireRole({"factory_super_admin", "warehouse_manager"})
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApiResponse<Map<String, Object>> saveLayout(
             @PathVariable String factoryId,
             @RequestBody Map<String, Object> layout) {
         validateLayout(layout);
+        Object expected = layout.get(EXPECTED_VERSION);
+        if (!(expected instanceof Integer || expected instanceof Long) || ((Number) expected).longValue() < 0) {
+            throw new BusinessException(400, ErrorMessages.text("warehouseLayout.versionRequired"))
+                    .withCode("WAREHOUSE_LAYOUT_VERSION_REQUIRED");
+        }
+        // Lock the factory before reading layout; this also serializes the first insert when no config row exists.
+        writeLock.lock(factoryId);
         FactoryFeatureConfig config = featureConfigRepository
                 .findByFactoryIdAndModuleIdAndDeletedAtIsNull(factoryId, MODULE_ID)
                 .orElseGet(() -> FactoryFeatureConfig.builder()
@@ -76,7 +93,17 @@ public class WarehouseLayoutController {
                         .moduleName("仓储位置与平面图")
                         .enabled(true)
                         .build());
-        config.setConfig(new HashMap<>(layout));
+        Object storedVersion = config.getConfig() == null ? null : config.getConfig().get(VERSION);
+        long currentVersion = storedVersion instanceof Number number ? number.longValue() : 0L;
+        if (((Number) expected).longValue() != currentVersion) {
+            throw new BusinessException(409, ErrorMessages.text("warehouseLayout.versionConflict"))
+                    .withCode("WAREHOUSE_LAYOUT_VERSION_CONFLICT")
+                    .withHint(ErrorMessages.text("warehouseLayout.reloadHint"));
+        }
+        Map<String, Object> savedLayout = new HashMap<>(layout);
+        savedLayout.remove(EXPECTED_VERSION);
+        savedLayout.put(VERSION, currentVersion + 1);
+        config.setConfig(savedLayout);
         featureConfigRepository.save(config);
         return ApiResponse.success(config.getConfig());
     }

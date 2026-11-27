@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import SalesPackagingSelect from '../components/SalesPackagingSelect.vue';
 import { packagingSpecIdForUnit, salesPackagingOptions, salesPackagingSelectionError } from '../salesOrderNewLineContract';
 
@@ -31,14 +32,14 @@ describe('explicit sales packaging selection', () => {
     expect(salesPackagingSelectionError(single, '箱')).toBeNull();
     expect(packagingSpecIdForUnit(single, '箱')).toBe('ten');
   });
-  it('mounts the real selector, exposes both quantities and emits the selected identity', () => {
-    const wrapper = mount(SalesPackagingSelect, { props: { options: specs.slice(0, 2) }, global: { stubs: {
-      ElSelect: { name: 'ElSelect', template: '<div><slot /></div>', emits: ['update:modelValue'] },
-      ElOption: { template: '<span>{{ label }}</span>', props: ['label', 'value'] },
-    } } });
+  it('mounts the real selector, exposes both quantities and emits the selected identity', async () => {
+    const wrapper = mount(SalesPackagingSelect, {
+      props: { options: specs.slice(0, 2) },
+      global: { stubs: nuxtPilotStubs },
+    });
     expect(wrapper.text()).toContain('1箱=10个');
     expect(wrapper.text()).toContain('1箱=60个');
-    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'sixty');
+    await wrapper.get('select').setValue('sixty');
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['sixty']);
   });
 });

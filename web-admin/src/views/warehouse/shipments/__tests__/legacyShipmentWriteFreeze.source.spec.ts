@@ -19,7 +19,11 @@ describe('legacy shipment write freeze', () => {
   });
 
   it('marks legacy records read-only and routes new work through sales delivery confirmation', () => {
-    expect(sales).toContain('历史手工出货记录');
+    const key = 'sales.shipments_list.label_21bb69ccca2d';
+    const zh = JSON.parse(source('src/locales/zh-CN/sales.json'));
+    expect(sales).toContain(`:label="t('${key}')"`);
+    expect(zh[key]).toContain('历史手工出货记录');
+    expect(zh[key]).toContain('只读');
     expect(salesLegacy).toContain('旧台账已停止新增和修改，仅保留历史查询');
     expect(warehouse).toContain('历史出货记录 (只读)');
     expect(warehouse).toContain('/warehouse/deliveries/${confirmingDelivery.value.id}/confirm');

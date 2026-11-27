@@ -5,12 +5,14 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.FactoryFeatureConfig;
 import com.cretas.aims.repository.FactoryFeatureConfigRepository;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import lombok.RequiredArgsConstructor;
 import com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock;
 import com.cretas.aims.service.secrecy.FactorySecrecyConfig;
 import com.cretas.aims.service.integration.ExternalIntegrationService;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.execution.UploadAnalysisEntryService;
+import com.cretas.aims.service.warehouse.WarehouseLocationCatalog;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -145,6 +147,9 @@ public class FeatureConfigController {
             @PathVariable String factoryId,
             @PathVariable String moduleId,
             @RequestBody Map<String, Object> config) {
+        if (WarehouseLocationCatalog.MODULE_ID.equals(moduleId)) {
+            throw new BusinessException(403, ErrorMessages.text("warehouseLayout.useLayoutEditor"));
+        }
         if (SECRECY_MODULE_ID.equals(moduleId) || (config != null && config.containsKey(SECRECY_KEY))) {
             throw new BusinessException(403, "保密配置只能由平台在「工厂管理」里修改");
         }

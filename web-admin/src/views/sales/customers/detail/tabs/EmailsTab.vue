@@ -11,45 +11,51 @@
   <div class="emails-tab">
     <div class="header">
       <span class="title">
-        邮件列表
-        <el-tag v-if="customer" type="info" size="small" class="ctx">
+        {{ t('sales.customers_detail_tabs_emailstab.text_39cbc5a75be0') }}
+        <UBadge variant="soft" v-if="customer" color="info" size="sm" class="ctx">
           {{ customer.name }}{{ customer.customerCode ? ` (${customer.customerCode})` : '' }}
-        </el-tag>
+        </UBadge>
       </span>
-      <el-button :icon="Message" type="primary" disabled @click="onSendAttempt">
-        发邮件 (尚未开放)
-      </el-button>
+      <CompatButton :icon="Message" type="primary" disabled @click="onSendAttempt">
+        {{ t('sales.customers_detail_tabs_emailstab.action_be59ab18211b') }}
+      </CompatButton>
     </div>
 
-    <el-alert
-      title="即将上线"
+    <CompatAlert
+      :title="t('sales.customers_detail_tabs_emailstab.title_0226957d0a41')"
       type="warning"
       :closable="false"
       show-icon
       class="banner"
     >
       <p>
-        邮件列表功能尚未开放 — 开放后将支持:
+        {{ t('sales.customers_detail_tabs_emailstab.text_ad34a7689a69') }}
       </p>
       <ul>
-        <li>IMAP/Exchange 邮箱接入 (按客户邮箱自动归集)</li>
-        <li>发送邮件 + 模板 (报价单 / 对账单 / 催款)</li>
-        <li>邮件清单 + 关联订单/报价/合同</li>
+        <li>{{ t('sales.customers_detail_tabs_emailstab.text_98777bf97951') }}</li>
+        <li>{{ t('sales.customers_detail_tabs_emailstab.text_e52ce7911584') }}</li>
+        <li>{{ t('sales.customers_detail_tabs_emailstab.text_e5c281a92373') }}</li>
       </ul>
       <p class="hint">
-        当前请通过「跟踪记录」tab 选 "邮件" 类型手工补录, 内容粘贴邮件主题.
+        {{ t('sales.customers_detail_tabs_emailstab.text_a84c907e11bd') }}
       </p>
-    </el-alert>
+    </CompatAlert>
 
-    <el-empty description="暂无邮件记录" :image-size="80" class="empty">
-      <el-button type="primary" @click="goTracking">去「跟踪记录」补录</el-button>
-    </el-empty>
+    <CompatEmpty :description="t('sales.customers_detail_tabs_emailstab.description_ffb6d4e820ce')" :image-size="80" class="empty">
+      <UButton color="primary" @click="goTracking">{{ t('sales.customers_detail_tabs_emailstab.action_bec582e5fb2d') }}</UButton>
+    </CompatEmpty>
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatEmpty } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { Message } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+
 import { useRouter, useRoute } from 'vue-router';
 import type { Customer } from '@/api/customer';
 
@@ -64,7 +70,7 @@ const route = useRoute();
 function onSendAttempt() {
   // 4 位一体: sticky + 后端 message 风格 + next action
   ElMessage({
-    message: '邮件发送功能尚未开放. 当前请用「跟踪记录」选「邮件」类型手工补录.',
+    message: t('sales.customers_detail_tabs_emailstab.message_b27b5a6c8f6d'),
     type: 'warning',
     duration: 0,
     showClose: true,

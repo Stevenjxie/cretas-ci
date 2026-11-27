@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
@@ -86,7 +87,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(ProductionAnalysisHub, { global: { plugins: [ElementPlus] } });
+  return mount(ProductionAnalysisHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
 }
 
 describe('production comparison tab localization', () => {
@@ -102,7 +103,7 @@ describe('production comparison tab localization', () => {
     const wrapper = mountHub();
     try {
       await flushPromises();
-      expect(wrapper.findAll('.hub-tabs > .el-tabs__header [role="tab"]').map(tab => tab.text())).toEqual(expected);
+      expect(wrapper.findAll('.hub-tabs > [role="tablist"] [role="tab"]').map(tab => tab.text())).toEqual(expected);
     } finally {
       wrapper.unmount();
       i18n.global.locale.value = 'zh-CN';
@@ -170,8 +171,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual([
       '车间实时生产报表', '生产数据分析', 'BOM用量对比',
       '工序投入产出对比', '人效双口径对比', '成品出厂核算',
@@ -188,20 +189,20 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
       return new Promise<typeof externalSource>(resolve => { resolveSummary = resolve; });
     });
     const wrapper = mountHub();
-    expect(wrapper.find('#tab-data-analysis').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="data-analysis"]').exists()).toBe(false);
     expect(pythonFetch).toHaveBeenCalledWith(
       '/api/smartbi/factory/external-production?factory_id=LIUSHANMEN&summaryOnly=true',
     );
 
     resolveSummary(externalSource);
     await flushPromises();
-    expect(wrapper.get('#tab-data-analysis').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('[role="tab"][data-value="data-analysis"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.getComponent(BlacklakeProductionAnalysis).text()).toContain('黑湖');
     expect(pythonFetch).toHaveBeenCalledWith(expect.stringMatching(
       /^\/api\/smartbi\/factory\/external-production\?factory_id=LIUSHANMEN&startDate=.+&endDate=.+$/,
     ));
-    expect(wrapper.find('#tab-workshop-report').exists()).toBe(false);
-    expect(wrapper.find('#tab-yield-cost').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="workshop-report"]').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="yield-cost"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -211,10 +212,10 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'data-analysis' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['BOM用量对比', '工序投入产出对比', '人效双口径对比']);
-    expect(wrapper.get('#tab-bom-achievement').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('[role="tab"][data-value="bom-achievement"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.findComponent(PAProduction).exists()).toBe(false);
     expect(wrapper.find('.external-source-warning').exists()).toBe(false);
     wrapper.unmount();
@@ -229,8 +230,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     pythonFetch.mockImplementation(fail);
     const wrapper = mountHub();
     await flushPromises();
-    expect(wrapper.find('#tab-data-analysis').exists()).toBe(false);
-    expect(wrapper.get('#tab-bom-achievement').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[role="tab"][data-value="data-analysis"]').exists()).toBe(false);
+    expect(wrapper.get('[role="tab"][data-value="bom-achievement"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.get('.external-source-warning').text()).toContain('暂时无法核实外部生产数据');
     wrapper.unmount();
   });
@@ -240,8 +241,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['BOM用量对比', '工序投入产出对比', '人效双口径对比']);
     wrapper.unmount();
   });
@@ -251,8 +252,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toContain('车间实时生产报表');
     expect(labels).toContain('生产数据分析');
     expect(labels).toContain('成品出厂核算');
@@ -264,8 +265,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const processIoTabItem = outerHeader.findAll('.el-tabs__item')
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const processIoTabItem = outerHeader.findAll('[role="tab"]')
       .find((n) => n.text() === '工序投入产出对比')!;
     await processIoTabItem.trigger('click');
     await flushPromises();

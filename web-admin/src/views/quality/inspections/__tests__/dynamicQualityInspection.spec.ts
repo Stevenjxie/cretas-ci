@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DynamicQualityInspectionForm from '../DynamicQualityInspectionForm.vue';
 import type { DynamicQualityForm } from '../dynamicQualityInspection';
@@ -31,7 +32,7 @@ const ok = (data: unknown) => ({ success: true, data });
 function mountForm() {
   return mount(DynamicQualityInspectionForm, {
     props: { factoryId: 'F006', batchId: '11003', batchNumber: '11003', productName: 'QA原料成品', form },
-    global: { plugins: [ElementPlus] },
+    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
   });
 }
 

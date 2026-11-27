@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus, { ElMessageBox } from 'element-plus';
@@ -84,7 +85,7 @@ function mountTable(options: {
       workflowContext: context(inputs, options.allowMulti ?? false),
       allowMultipleUpstreamSources: options.allowMulti ?? false,
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 
@@ -247,7 +248,7 @@ describe('半成品/成品投入的行式布局与唯一候选自动选中 (客�
     expect(wrapper.findAll('[data-testid="upstream-batch-fixed"]')).toHaveLength(0);
 
     // 勾上第二条之后, 这一行就只剩「哪一批」这一个问题 → 唯一候选直接落下去
-    lines[1].findComponent({ name: 'ElCheckbox' }).vm.$emit('change', true);
+    await lines[1].get('input[type="checkbox"]').setValue(true);
     await flushPromises();
     expect(wrapper.findAll('[data-testid="upstream-source-line"]')[1]
       .find('[data-testid="upstream-batch-fixed"]').text()).toContain('UP-B');
@@ -334,9 +335,9 @@ describe('半成品/成品投入的行式布局与唯一候选自动选中 (客�
     const line = wrapper.find('[data-testid="upstream-source-line"]');
     expect(line.find('[data-testid="upstream-batch-fixed"]').text()).toContain('UP-ONLY');
     // 批次的可用量是 9kg, 但数量框不会被自动填成 9 —— 非成品道一律实填
-    expect(line.findComponent({ name: 'ElInputNumber' }).props('modelValue')).toBe(0);
+    expect(line.findComponent({ name: 'CompatInputNumber' }).props('modelValue')).toBe(0);
 
-    line.findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', 6);
+    line.findComponent({ name: 'CompatInputNumber' }).vm.$emit('update:model-value', 6);
     wrapper.find('[data-testid="workflow-output-line"] [data-testid="output-quantity"]')
       .findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', 5);
     await flushPromises();

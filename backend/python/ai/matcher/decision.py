@@ -26,7 +26,7 @@ import random
 import re
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -381,24 +381,53 @@ PURPOSE_OPTIONS = (
     "UNRESOLVED=无法判断要什么或指代不明。"
 )
 
+@dataclass(frozen=True)
+class WriteRequest:
+    intent_code: Optional[str]
 
-def parse_request_purpose(content: str) -> Optional[RequestPurpose]:
+
+def _write_purpose_options(write_options: Optional[Dict[str, str]]) -> str:
+    if write_options is None:
+        return ""
+    catalog = "\n".join(f"{code}｜{name}" for code, name in write_options.items())
+    return (
+        "\n此入口只读。若用户实际要求新建、修改、删除、确认等业务变更，purpose=WRITE_REQUEST，"
+        "即使还缺对象或参数。若只是问如何办理、查询已有数据、改变查询条件或明确取消，不选 WRITE_REQUEST。"
+        "仅对 WRITE_REQUEST 增加 write_intent_code 字段，有确切对应的写操作才从下表取代码，否则填 null。"
+        "下表仅供识别请求，不是可执行选项。\n" + catalog
+    )
+
+
+def _write_request(value: dict, write_options: Optional[Dict[str, str]]) -> Optional[WriteRequest]:
+    if write_options is None or value.get("purpose") != "WRITE_REQUEST":
+        return None
+    code = value.get("write_intent_code")
+    return WriteRequest(code if isinstance(code, str) and code in write_options else None)
+
+
+def parse_request_purpose(content: str, write_options: Optional[Dict[str, str]] = None
+                          ) -> Optional[Union[RequestPurpose, WriteRequest]]:
     try:
         value = json.loads(content)
-        if not isinstance(value, dict) or set(value) != {"purpose"}:
+        if not isinstance(value, dict):
             return None
-        return RequestPurpose(value["purpose"])
+        if set(value) <= {"purpose", "write_intent_code"}:
+            write = _write_request(value, write_options)
+            if write is not None:
+                return write
+        return RequestPurpose(value["purpose"]) if set(value) == {"purpose"} else None
     except (ValueError, TypeError):
         return None
 
 
 def build_purpose_messages(query: str, role: Optional[str],
-                           history: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, str]]:
+                           history: Optional[List[Dict[str, Any]]] = None,
+                           write_options: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     system = ("判断用户当前的交际目的，不选业务功能，也不判定操作权限。" + REQUEST_PURPOSE_RULES +
               "礼貌、委婉和间接表达的实际办理请求仍是 CURRENT；已经确定办理意愿但缺少业务参数也仍是 CURRENT。"
               "只有对象和事情都清楚，且只是讲述已完成的事或致谢，才不是再次办理。"
               "简短状态回复若没有可用上文、无法判断在说哪件事，属于 UNRESOLVED，不能认定为单纯汇报。"
-              "只输出 JSON，且只有 purpose 字段：" + PURPOSE_OPTIONS)
+              "只输出 JSON，默认只有 purpose 字段：" + PURPOSE_OPTIONS + _write_purpose_options(write_options))
     return [{"role":"system", "content":system},
             {"role":"user", "content":f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
 
@@ -425,7 +454,8 @@ UNDERSTAND_RULES = (
 
 
 def build_understand_messages(query: str, role: Optional[str], visible: List[Dict[str, Any]],
-                              size: int = 8, history: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, str]]:
+                              size: int = 8, history: Optional[List[Dict[str, Any]]] = None,
+                              write_options: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """一次调用的提示词。目录放 system 最前面 (与粗选同一份静态前缀, 吃隐式缓存), 规则随后。"""
     catalog = "\n".join(
         _catalog_line(r) for r in sorted(visible, key=lambda r: str(r.get("intent_code")))
@@ -447,6 +477,7 @@ def build_understand_messages(query: str, role: Optional[str], visible: List[Dic
           '"evidence":本轮原话里对应的原文片段，source 不是 explicit_turn 时给空串}；'
           "explicit_turn=这句话明确说了，confirmed=沿用上文已确认的值，default=用户没说、按默认值；"
           "只列这句话或上文真的涉及的条件，不要编造）。"
+        + _write_purpose_options(write_options)
     )
     return [{"role": "system", "content": system},
             {"role": "user", "content": f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
@@ -463,6 +494,7 @@ class Understanding:
     clarify_probability: float
     clarify_reason: str
     parameters: List[Dict[str, str]]
+    write_request: Optional[WriteRequest] = None
 
 
 def _unit(v: Any) -> Optional[float]:
@@ -471,7 +503,8 @@ def _unit(v: Any) -> Optional[float]:
     return float(v) if 0.0 <= float(v) <= 1.0 else None
 
 
-def parse_understanding(raw: str, visible_codes: set, size: int = 8) -> Optional[Understanding]:
+def parse_understanding(raw: str, visible_codes: set, size: int = 8,
+                        write_options: Optional[Dict[str, str]] = None) -> Optional[Understanding]:
     """严格解析: 字段缺失 / 类型不对 / 概率越界 -> None (调用方按「拿不到」处理, 不猜)。
 
     目录外的代码直接丢掉 (不让模型凭空造一个意图码); 证据不在原话里的参数由 Java 落地校验处理,
@@ -486,8 +519,9 @@ def parse_understanding(raw: str, visible_codes: set, size: int = 8) -> Optional
         return None
     if not isinstance(obj, dict):
         return None
+    write = _write_request(obj, write_options)
     try:
-        purpose = RequestPurpose(obj.get("purpose"))
+        purpose = RequestPurpose(obj.get("purpose")) if write is None else RequestPurpose.CURRENT
     except (ValueError, TypeError):
         return None
     act = obj.get("dialogue_act")
@@ -518,7 +552,7 @@ def parse_understanding(raw: str, visible_codes: set, size: int = 8) -> Optional
         purpose=purpose, act=act, candidates=out[:size], target=target, confidence=conf,
         alternatives=[str(a) for a in alts if str(a) in visible_codes and str(a) != target][:size],
         clarify_probability=p_clarify, clarify_reason=str(obj.get("clarify_reason") or "")[:120],
-        parameters=clean_params[:12],
+        parameters=clean_params[:12], write_request=write,
     )
 
 
@@ -597,32 +631,36 @@ class DecisionMatcher:
             return None
 
     async def request_purpose(self, query: str, role: Optional[str],
-                              history: Optional[List[Dict[str, Any]]] = None) -> Optional[RequestPurpose]:
+                              history: Optional[List[Dict[str, Any]]] = None,
+                              write_options: Optional[Dict[str, str]] = None
+                              ) -> Optional[Union[RequestPurpose, WriteRequest]]:
         """Generated semantic disposition, never an invented probability or permission grant.
 
         The function chooser owns reads and its explicit no-action decision.
         This independent signal can restrict writes and protect no-signal fallback.
         """
         def valid(content):
-            return None if parse_request_purpose(content) is not None else "bad_request_purpose_json"
-        payload={"messages":build_purpose_messages(query,role,history),"max_tokens":32}
+            return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
+        payload = {"messages": build_purpose_messages(query, role, history, write_options),
+                   "max_tokens": 64 if write_options is not None else 32}
         try:
             body=await self._call(payload,content_validator=valid)
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            return parse_request_purpose(content)
+            return parse_request_purpose(content, write_options)
         except Exception as ex:  # noqa: BLE001
             logger.warning("request purpose unavailable: %s",str(ex)[:200])
             return None
 
     async def understand(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
-                         history: Optional[List[Dict[str, Any]]] = None) -> Optional[Understanding]:
+                         history: Optional[List[Dict[str, Any]]] = None,
+                         write_options: Optional[Dict[str, str]] = None) -> Optional[Understanding]:
         """一次结构化调用代替「目的 + 粗选」两次; 拿不到合法输出 -> None (调用方回落旧的分开调用)。"""
         codes = {str(r.get("intent_code")) for r in visible}
 
         def valid(content: str) -> Optional[str]:
-            return None if parse_understanding(content, codes, self.shortlist_size) is not None else "bad_understanding_json"
+            return None if parse_understanding(content, codes, self.shortlist_size, write_options) is not None else "bad_understanding_json"
 
-        payload = {"messages": build_understand_messages(query, role, visible, self.shortlist_size, history),
+        payload = {"messages": build_understand_messages(query, role, visible, self.shortlist_size, history, write_options),
                    "max_tokens": 600, "response_format": {"type": "json_object"}}
         try:
             body = await self._call(payload, content_validator=valid)
@@ -630,7 +668,7 @@ class DecisionMatcher:
             logger.warning("decision understand failed: %s", str(ex)[:300])
             return None
         content = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        return parse_understanding(content, codes, self.shortlist_size)
+        return parse_understanding(content, codes, self.shortlist_size, write_options)
 
     async def shortlist(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
                         history: Optional[List[Dict[str, Any]]] = None) -> Optional[List[str]]:

@@ -15,10 +15,12 @@ import { Plus, Refresh, Search } from '@element-plus/icons-vue';
 import type { FormInstance } from 'element-plus';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
+import { i18n } from '@/i18n';
 import {
   DNA_STATUS_LABELS,
   REVOKE_REASON_MAX_LENGTH,
   createSourceIndividual,
+  exportSourceIndividuals,
   listSourceIndividuals,
   revokeSourceIndividual,
   updateSourceIndividual,
@@ -33,6 +35,7 @@ const permissionStore = usePermissionStore();
 const route = useRoute();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('warehouse'));
+const { t } = i18n.global;
 
 const loading = ref(false);
 const rows = ref<SourceIndividual[]>([]);
@@ -40,6 +43,8 @@ const total = ref(0);
 const page = ref(1);
 const size = ref(20);
 const keyword = ref('');
+const exporting = ref(false);
+const appliedKeyword = ref('');
 
 const detailVisible = ref(false);
 const detailId = ref<string | null>(null);
@@ -113,16 +118,18 @@ watch([page, size], loadData);
 
 async function loadData() {
   if (!factoryId.value) return;
+  const query = keyword.value.trim();
   loading.value = true;
   try {
     const res = await listSourceIndividuals(factoryId.value, {
       page: page.value,
       size: size.value,
-      keyword: keyword.value.trim(),
+      keyword: query,
     });
     if (res.success && res.data) {
       rows.value = res.data.content;
       total.value = res.data.totalElements;
+      appliedKeyword.value = query;
     } else {
       // ⛔ 读不到就说读不到, 不留一张空表让人以为「这个工厂还没有个体档案」。
       rows.value = [];
@@ -131,6 +138,26 @@ async function loadData() {
     }
   } finally {
     loading.value = false;
+  }
+}
+
+async function downloadIndividuals() {
+  const factory = factoryId.value;
+  if (!factory || exporting.value) return;
+  exporting.value = true;
+  try {
+    const file = await exportSourceIndividuals(factory, appliedKeyword.value);
+    if (factoryId.value !== factory) return;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'source-individuals.xlsx';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    ElMessage.error(t('common.ask.answer.exportFailed'));
+  } finally {
+    exporting.value = false;
   }
 }
 
@@ -307,6 +334,9 @@ async function submitRevoke() {
         />
         <el-button type="primary" @click="handleSearch">搜索</el-button>
         <el-button :icon="Refresh" @click="loadData">刷新</el-button>
+        <el-button :loading="exporting" :disabled="loading || total === 0" @click="downloadIndividuals">
+          {{ t('common.ask.downloadExcel') }}
+        </el-button>
       </div>
 
       <!--

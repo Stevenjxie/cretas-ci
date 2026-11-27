@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatRadio, CompatRadioGroup, CompatTabPane, CompatTable, CompatTableColumn, CompatTabs, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 /**
  * 质检放行 (缺口 11, owner 2026-10-25)。
@@ -15,7 +21,7 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
  */
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+
 import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { handleCatchError } from '@/utils/errorToast';
@@ -169,119 +175,118 @@ onMounted(() => {
   <div class="qc-release">
     <div class="page-header">
       <div>
-        <h2 class="title">质检放行</h2>
+        <h2 class="title">{{ t('quality.release_index.text_5c8740e1ee9b') }}</h2>
         <p class="subtitle">
-          产品设置为「需检」、或批次有 CCP 偏离时，产出先进入待检：半成品待检时下道不能领用，成品待检时不能分配和发货。
-          收货时处于「质检中」的原料批次也在这里放行，放行后才能领用投产。
+          {{ t('quality.release_index.text_f2b775edce89') }}
         </p>
       </div>
-      <el-button :icon="Refresh" :loading="loading || recordsLoading" @click="loadPending(); loadRecords(); timeoutTabRef?.reload()">刷新</el-button>
+      <CompatButton :icon="Refresh" :loading="loading || recordsLoading" @click="loadPending(); loadRecords(); timeoutTabRef?.reload()">{{ t('quality.release_index.action_aee887434131') }}</CompatButton>
     </div>
 
-    <el-tabs v-model="activeTab">
-      <el-tab-pane :label="`待检 (${pending.length})`" name="pending">
-        <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb" />
-        <el-table v-loading="loading" :data="pending" stripe data-testid="qc-pending-table">
+    <CompatTabs v-model="activeTab">
+      <CompatTabPane :label="`待检 (${pending.length})`" name="pending">
+        <CompatAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb" />
+        <CompatTable class="cs-table" v-loading="loading" :data="pending" stripe data-testid="qc-pending-table">
           <template #empty><ListEmptyExplain empty-title="没有待检批次" empty-hint="批次入库或完工后需要质检放行的会出现在这里；没有待检批次说明都已处理。" /></template>
-          <el-table-column label="形态" width="110">
+          <CompatTableColumn :label="t('quality.release_index.label_b81375e09f24')" width="110">
             <template #default="{ row }">
-              <el-tag :type="tagType(row)">{{ row.formLabel }}</el-tag>
+              <CompatTag :type="tagType(row)">{{ row.formLabel }}</CompatTag>
             </template>
-          </el-table-column>
-          <el-table-column prop="batchNumber" label="批次号" min-width="200" show-overflow-tooltip />
-          <el-table-column label="产品 / 物料" min-width="160" show-overflow-tooltip>
+          </CompatTableColumn>
+          <CompatTableColumn prop="batchNumber" :label="t('quality.release_index.label_cb5386f1a98a')" min-width="200" show-overflow-tooltip />
+          <CompatTableColumn :label="t('quality.release_index.label_9d483c00b0ee')" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ row.productName || row.productTypeId || row.materialTypeId || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="数量" width="130" align="right">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('quality.release_index.label_5e29d121dda0')" width="130" align="right">
             <template #default="{ row }">{{ qty(row) }}</template>
-          </el-table-column>
-          <el-table-column label="待检期间" min-width="150">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('quality.release_index.label_80724becf84e')" min-width="150">
             <template #default="{ row }">
               <span class="muted">{{ blockedWhat(row) }}</span>
             </template>
-          </el-table-column>
-          <el-table-column label="CCP 偏离" width="130" align="center">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('quality.release_index.label_c09a442084f1')" width="130" align="center">
             <template #default="{ row }">
-              <el-button v-if="row.openDeviationCount > 0" link type="danger" @click="goCcp(row)">
-                {{ row.openDeviationCount }} 条未处理
-              </el-button>
-              <span v-else class="muted">无</span>
+              <UButton v-if="row.openDeviationCount > 0" variant="link" color="error" @click="goCcp(row)">
+                {{ row.openDeviationCount }} {{ t('quality.release_index.action_3ba02c976a65') }}
+              </UButton>
+              <span v-else class="muted">{{ t('quality.release_index.text_484d55613910') }}</span>
             </template>
-          </el-table-column>
-          <el-table-column prop="producedAt" label="产出 / 入库时间" min-width="160" />
-          <el-table-column label="操作" width="120" align="center" fixed="right">
+          </CompatTableColumn>
+          <CompatTableColumn prop="producedAt" :label="t('quality.release_index.label_9e8b6ff85ff5')" min-width="160" />
+          <CompatTableColumn :label="t('quality.release_index.label_ed31fbb483ee')" width="120" align="center" fixed="right">
             <template #default="{ row }">
-              <el-button type="primary" size="small" :data-testid="`qc-decide-${row.targetId}`" @click="openDecision(row)">
-                放行 / 不合格
-              </el-button>
+              <UButton color="primary" size="sm" :data-testid="`qc-decide-${row.targetId}`" @click="openDecision(row)">
+                {{ t('quality.release_index.action_83aa2db6d043') }}
+              </UButton>
             </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
+          </CompatTableColumn>
+        </CompatTable>
+      </CompatTabPane>
 
-      <el-tab-pane label="放行记录" name="records">
-        <el-table v-loading="recordsLoading" :data="records" stripe>
+      <CompatTabPane :label="t('quality.release_index.label_749b6929ce12')" name="records">
+        <CompatTable class="cs-table" v-loading="recordsLoading" :data="records" stripe>
           <template #empty><ListEmptyExplain empty-title="还没有放行记录" empty-hint="批次质检放行或拒绝后会在这里留下记录。" /></template>
-          <el-table-column label="结论" width="100">
+          <CompatTableColumn :label="t('quality.release_index.label_14163a5df29f')" width="100">
             <template #default="{ row }">
-              <el-tag :type="row.decision === 'RELEASED' ? 'success' : 'danger'">
-                {{ row.decision === 'RELEASED' ? '放行' : '不合格' }}
-              </el-tag>
+              <CompatTag :type="row.decision === 'RELEASED' ? 'success' : 'danger'">
+                {{ row.decision === 'RELEASED' ? t('quality.release_index.text_561817f02529') : t('quality.release_index.text_08f69e042710') }}
+              </CompatTag>
             </template>
-          </el-table-column>
-          <el-table-column label="形态" width="110">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('quality.release_index.label_b81375e09f24')" width="110">
             <template #default="{ row }">{{ QC_RELEASE_TARGET_LABELS[row.targetType as keyof typeof QC_RELEASE_TARGET_LABELS] ?? row.targetType }}</template>
-          </el-table-column>
-          <el-table-column prop="batchNumber" label="批次号" min-width="200" show-overflow-tooltip />
-          <el-table-column label="数量" width="130" align="right">
+          </CompatTableColumn>
+          <CompatTableColumn prop="batchNumber" :label="t('quality.release_index.label_cb5386f1a98a')" min-width="200" show-overflow-tooltip />
+          <CompatTableColumn :label="t('quality.release_index.label_5e29d121dda0')" width="130" align="right">
             <template #default="{ row }">{{ qty(row) }}</template>
-          </el-table-column>
-          <el-table-column prop="conclusion" label="检验结论" min-width="220" show-overflow-tooltip />
-          <el-table-column label="放行人" width="120">
+          </CompatTableColumn>
+          <CompatTableColumn prop="conclusion" :label="t('quality.release_index.label_119c9d520e25')" min-width="220" show-overflow-tooltip />
+          <CompatTableColumn :label="t('quality.release_index.label_019642cb1e00')" width="120">
             <template #default="{ row }">{{ row.releasedByName || `用户 ${row.releasedBy}` }}</template>
-          </el-table-column>
-          <el-table-column prop="releasedAt" label="放行时间" min-width="170" />
-        </el-table>
-      </el-tab-pane>
+          </CompatTableColumn>
+          <CompatTableColumn prop="releasedAt" :label="t('quality.release_index.label_073227a10d19')" min-width="170" />
+        </CompatTable>
+      </CompatTabPane>
 
-      <el-tab-pane :label="`超时处置 (${timeoutCount})`" name="timeout">
+      <CompatTabPane :label="`超时处置 (${timeoutCount})`" name="timeout">
         <ProcessTimeoutEventsTab ref="timeoutTabRef" :factory-id="factoryId" @count="timeoutCount = $event" />
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
 
-    <el-dialog v-model="dialogVisible" title="质检放行" width="520px" :close-on-click-modal="false">
+    <CompatDialog v-model="dialogVisible" :title="t('quality.release_index.title_5c8740e1ee9b')" width="520px" :close-on-click-modal="false">
       <template v-if="current">
-        <el-descriptions :column="1" border size="small" class="mb">
-          <el-descriptions-item label="批次号">{{ current.batchNumber || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="产品 / 物料">{{ current.productName || current.productTypeId || current.materialTypeId || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="形态 / 数量">{{ current.formLabel }} · {{ qty(current) }}</el-descriptions-item>
-        </el-descriptions>
-        <el-alert
+        <CompatDescriptions :column="1" border size="small" class="mb">
+          <CompatDescriptionsItem :label="t('quality.release_index.label_cb5386f1a98a')">{{ current.batchNumber || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.release_index.label_9d483c00b0ee')">{{ current.productName || current.productTypeId || current.materialTypeId || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.release_index.label_9c4156eb2617')">{{ current.formLabel }} · {{ qty(current) }}</CompatDescriptionsItem>
+        </CompatDescriptions>
+        <CompatAlert
           v-if="releaseBlocked"
           type="error"
           :closable="false"
           show-icon
           class="mb"
           :title="`这批还有 ${current.openDeviationCount} 条未处理的 CCP 偏离，不能放行`"
-          description="请先到「质量管理 → CCP 监控记录」填写纠偏措施并标记已处理；如果决定不合格，可以直接选「不合格」。"
+          :description="t('quality.release_index.description_130c2faee3f4')"
         />
-        <el-form label-position="top">
-          <el-form-item label="检验结果" required>
-            <el-radio-group v-model="decision">
-              <el-radio value="RELEASED" :disabled="releaseBlocked" data-testid="qc-decision-released">放行</el-radio>
-              <el-radio value="REJECTED" data-testid="qc-decision-rejected">不合格</el-radio>
-            </el-radio-group>
+        <CompatForm label-position="top">
+          <CompatFormItem :label="t('quality.release_index.label_c59621c4d522')" required>
+            <CompatRadioGroup v-model="decision">
+              <CompatRadio value="RELEASED" :disabled="releaseBlocked" data-testid="qc-decision-released">{{ t('quality.release_index.text_561817f02529') }}</CompatRadio>
+              <CompatRadio value="REJECTED" data-testid="qc-decision-rejected">{{ t('quality.release_index.text_08f69e042710') }}</CompatRadio>
+            </CompatRadioGroup>
             <div class="form-tip">
               {{ decision === 'RELEASED'
-                ? (current.targetType === 'FINISHED_GOODS' ? '放行后可以分配批次、发货'
-                  : current.targetType === 'RAW_MATERIAL_BATCH' ? '放行后原料可以领用投产，缺料单会按新库存重算'
-                    : '放行后下道工序可以领用')
-                : '判定不合格后这批不能再领用/发货，请按不良品流程处置' }}
+                ? (current.targetType === 'FINISHED_GOODS' ? t('quality.release_index.text_bfa9e3860045')
+                  : current.targetType === 'RAW_MATERIAL_BATCH' ? t('quality.release_index.text_93f5cd08e5a7')
+                    : t('quality.release_index.text_0f07fe324e42'))
+                : t('quality.release_index.text_3023010c6e3c') }}
             </div>
-          </el-form-item>
-          <el-form-item label="检验结论" required>
+          </CompatFormItem>
+          <CompatFormItem :label="t('quality.release_index.label_119c9d520e25')" required>
             <div class="presets">
-              <el-button
+              <CompatButton
                 v-for="p in conclusionPresets"
                 :key="p"
                 class="preset"
@@ -291,34 +296,35 @@ onMounted(() => {
                 @click="applyPreset(p)"
               >
                 {{ p }}
-              </el-button>
+              </CompatButton>
             </div>
-            <el-input
+            <CompatInput
               v-model="conclusion"
               type="textarea"
+              class="w-full"
               :rows="3"
               maxlength="2000"
               show-word-limit
-              placeholder="例如：感官正常，中心温度复测 78℃ 合格"
+              :placeholder="t('quality.release_index.placeholder_ddc5587a9ae2')"
               data-testid="qc-conclusion"
             />
-          </el-form-item>
-        </el-form>
+          </CompatFormItem>
+        </CompatForm>
       </template>
       <template #footer>
         <span v-if="submitDisabledReason" class="disabled-reason">{{ submitDisabledReason }}</span>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.release_index.action_2cd0f3be8738') }}</UButton>
+        <UButton
+          color="primary"
           :loading="submitting"
           :disabled="!!submitDisabledReason"
           data-testid="qc-decision-submit"
           @click="submitDecision"
         >
-          确认{{ decision === 'RELEASED' ? '放行' : '不合格' }}
-        </el-button>
+          {{ t('quality.release_index.action_36f33adaf094') }}{{ decision === 'RELEASED' ? t('quality.release_index.text_561817f02529') : t('quality.release_index.text_08f69e042710') }}
+        </UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

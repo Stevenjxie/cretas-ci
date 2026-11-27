@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
@@ -70,7 +71,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(ApprovalHub, { global: { plugins: [ElementPlus] } });
+  return mount(ApprovalHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
 }
 
 describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
@@ -102,9 +103,9 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'approval' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
+    const outerHeader = wrapper.find('[role="tablist"]');
     expect(outerHeader.exists()).toBe(true);
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['报工审批', '撤回审批']);
     wrapper.unmount();
   });
@@ -113,8 +114,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'approval' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const reversalTabItem = outerHeader.findAll('.el-tabs__item')[1];
+    const outerHeader = wrapper.find('[role="tablist"]');
+    const reversalTabItem = outerHeader.findAll('[role="tab"]')[1];
     expect(reversalTabItem.text()).toBe('撤回审批');
     await reversalTabItem.trigger('click');
     await flushPromises();
@@ -131,8 +132,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {}; // 无 tab query, 走默认回落
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('.el-tabs__header');
-      const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+      const outerHeader = wrapper.find('[role="tablist"]');
+      const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['撤回审批']);
       expect(labels).not.toContain('报工审批');
       // 默认激活 tab 必须落在 dispatcher 能看到的那个 —— ⛔ 不能是空白页。
@@ -147,8 +148,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('.el-tabs__header');
-      const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+      const outerHeader = wrapper.find('[role="tablist"]');
+      const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).not.toContain('报工审批');
       wrapper.unmount();
     });
@@ -158,8 +159,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('.el-tabs__header');
-      const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+      const outerHeader = wrapper.find('[role="tablist"]');
+      const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['报工审批', '撤回审批']);
       wrapper.unmount();
     });
@@ -169,8 +170,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('.el-tabs__header');
-      const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+      const outerHeader = wrapper.find('[role="tablist"]');
+      const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['报工审批', '撤回审批']);
       wrapper.unmount();
     });
@@ -190,8 +191,8 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('.el-tabs__header');
-      const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+      const outerHeader = wrapper.find('[role="tablist"]');
+      const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toContain('报工审批');
       wrapper.unmount();
     });
