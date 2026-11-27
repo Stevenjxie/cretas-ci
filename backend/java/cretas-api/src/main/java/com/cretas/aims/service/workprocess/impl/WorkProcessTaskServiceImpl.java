@@ -6,6 +6,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.WorkProcess;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.entity.workprocess.WorkProcessTask.Status;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -229,7 +230,8 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
         // Serialize both task creation paths with settlement batch archival. The locked
         // read excludes a batch that was soft-deleted while this request was waiting.
         var batch = productionBatchRepository.findByIdAndFactoryIdForUpdate(productionBatchId, factoryId)
-                .orElseThrow(() -> new BusinessException(404, "该生产批次不存在或已转为历史批次")
+                .orElseThrow(() -> new BusinessException(404,
+                        ErrorMessages.text("workProcessTask.runtimeBatchMissing"))
                         .withCode("WORKFLOW_RUNTIME_BATCH_NOT_FOUND"));
         if (taskRepository.existsByFactoryIdAndProductionBatchIdAndProductTypeId(
                 factoryId, productionBatchId, productTypeId)) {
@@ -694,7 +696,8 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
     }
 
     private WorkProcessTask loadOrThrow(String factoryId, Long id) {
-        return taskRepository.findByFactoryIdAndId(factoryId, id)
+        // Serialize direct task writes with settlement reversal archiving the same rows.
+        return taskRepository.findByFactoryIdAndIdForUpdate(factoryId, id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "WorkProcessTask", "id", String.valueOf(id)));
     }

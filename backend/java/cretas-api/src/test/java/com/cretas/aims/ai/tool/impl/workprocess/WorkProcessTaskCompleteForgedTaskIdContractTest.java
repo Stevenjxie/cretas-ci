@@ -69,6 +69,8 @@ class WorkProcessTaskCompleteForgedTaskIdContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         when(taskRepository.findByFactoryIdAndId(F, MY_TASK)).thenReturn(Optional.of(task(MY_TASK, ME)));
         when(taskRepository.findByFactoryIdAndId(F, OTHERS_TASK)).thenReturn(Optional.of(task(OTHERS_TASK, OTHER)));
+        when(taskRepository.findByFactoryIdAndIdForUpdate(F, MY_TASK)).thenReturn(Optional.of(task(MY_TASK, ME)));
+        when(taskRepository.findByFactoryIdAndIdForUpdate(F, OTHERS_TASK)).thenReturn(Optional.of(task(OTHERS_TASK, OTHER)));
         when(taskRepository.save(any(WorkProcessTask.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 

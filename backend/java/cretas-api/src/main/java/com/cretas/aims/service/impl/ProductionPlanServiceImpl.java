@@ -41,6 +41,7 @@ import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.service.workprocess.TaskSoftReferences;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.entity.ProductionLine;
@@ -991,7 +992,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (instance == null) {
             return false;
         }
-        requireNoSoftReferencesToTasks(instance.getId());
+        requireNoSoftReferencesToTasks(factoryId, batchId, instance.getId());
         if (repinWorkflowTaskPortRepository != null) {
             repinWorkflowTaskPortRepository.deleteAll(repinWorkflowTaskPortRepository
                     .findByFactoryIdAndWorkflowInstanceId(factoryId, instance.getId()));
@@ -1010,24 +1011,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         return true;
     }
 
-    private void requireNoSoftReferencesToTasks(Long instanceId) {
-        Number referencing = (Number) entityManager.createNativeQuery("""
-                SELECT (SELECT COUNT(*) FROM production_reports r
-                         WHERE r.work_process_task_id IN (
-                               SELECT t.id FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                     + (SELECT COUNT(*) FROM semi_finished_inventory s
-                         WHERE s.source_work_process_task_id IN (
-                               SELECT t.id FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                     + (SELECT COUNT(*) FROM process_checkin_records c
-                         WHERE c.process_task_id IN (
-                               SELECT t.id::text FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                """)
-                .setParameter("iid", instanceId)
-                .getSingleResult();
-        if (referencing != null && referencing.longValue() > 0) {
+    private void requireNoSoftReferencesToTasks(String factoryId, Long batchId, Long instanceId) {
+        if (TaskSoftReferences.firstInBatch(entityManager, factoryId, batchId, instanceId)
+                != TaskSoftReferences.NONE) {
             throw new BusinessException(409, "该计划的报工任务已被引用，不能更换配方版本")
                     .withCode("PRODUCTION_PLAN_TASKS_REFERENCED")
                     .withHint("已有报工/入库/打卡记录挂在这些任务上；如需按新配方生产请新建计划")
@@ -10785,13 +10771,13 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 log.info("计划 {} 已有 {} 个批次, 直接复用 (幂等)", planId, existingBatches.size());
                 return existingBatches.get(0);
             }
-            // 已撤回的正式结单留下待替换历史批。持同一把计划锁，仅为这类 Workflow
-            // 计划补建；随后进入的请求会读到上面已创建的新批次。
+            // 已撤回的正式结单留下待替换历史批。持同一把计划锁为这类计划补建，
+            // 包括免工序计划；随后进入的请求会读到已创建的新批次。
             if (plan.getStatus() != ProductionPlanStatus.IN_PROGRESS) {
                 throw new BusinessException(409, "只有待处理的计划可以转为批次")
                         .withHint("请刷新生产计划列表查看最新状态");
             }
-            if (!isWorkflowPlan(plan) || productionBatchRepository
+            if (productionBatchRepository
                     .findSettlementHistoryAwaitingReplacement(factoryId, planId).isEmpty()) {
                 throw new BusinessException(409, "该计划已开工但没有生产批次，无法报工或结单")
                         .withHint("请用 APP 对该计划逐道报工（会自动建批次）；"

@@ -1,13 +1,17 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.processentry.LaborSegment;
+import com.cretas.aims.dto.processentry.MaterializeContext;
+import com.cretas.aims.dto.processentry.ProcessChainEntryRequest.StepEntry;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
 import com.cretas.aims.dto.production.ProductionWarehouseReceiptRequest;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.ProductionReport;
 import com.cretas.aims.entity.ReportReversalLog;
+import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.entity.enums.PlanSourceType;
@@ -49,6 +53,7 @@ import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.finance.ReturnedCostSynchronizationService;
 import com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
+import com.cretas.aims.service.processentry.ClerkProcessEntryService;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.processentry.ProcessSheetService;
 import com.cretas.aims.service.processentry.WorkflowTaskProgressWriter;
@@ -206,6 +211,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Autowired WorkProcessTaskRepository tasks;
     @Autowired WorkflowTaskPortRepository ports;
     @Autowired ProcessSheetService sheet;
+    @Autowired ClerkProcessEntryService clerk;
     @Autowired ProductionPlanService planService;
     @Autowired ReportReversalService reversals;
     @Autowired WorkflowTaskProgressWriter progress;
@@ -779,16 +785,20 @@ class ReportReversalMaterializationPostgresContractTest {
         String originalStock = receiveWorkflowSettlement(plan, "first");
         LocalDateTime cycleStart = LocalDateTime.of(2000, 1, 1, 8, 0);
         setCycleTimes(original, cycleStart, 90);
-        // Reproduce a settled carrier that has no current workflow instance or process tasks.
-        removeRuntime(original, true, true);
         assertWorkflowPinned(original);
-        assertThat(instances.findByFactoryIdAndProductionBatchId(FACTORY, original)).isEmpty();
-        assertThat(tasks.existsByFactoryIdAndProductionBatchId(FACTORY, original)).isFalse();
+        Long originalInstance = instances.findByFactoryIdAndProductionBatchId(FACTORY, original).orElseThrow().getId();
+        var originalTasks = tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, original);
+        assertThat(originalTasks).hasSize(1);
         var firstReversal = concurrentSpawn ? withdrawWhileTaskSpawnWaits(original) : withdraw(original);
+        assertThat(firstReversal.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertRuntimeArchived(original, originalInstance, originalTasks);
 
         Long replacement = planService.createBatchFromPlan(FACTORY, plan).getId();
         assertThat(replacement).as("WORKFLOW 计划重报必须插入新批，原批 %s", original).isNotEqualTo(original);
         assertWorkflowPinned(replacement);
+        assertThat(instances.findByFactoryIdAndProductionBatchId(FACTORY, replacement)).get()
+                .extracting(ProductionWorkflowInstance::getId).isNotEqualTo(originalInstance);
+        assertFreshTasks(replacement, originalTasks);
         assertThat(planService.createBatchFromPlan(FACTORY, plan).getId()).isEqualTo(replacement);
         assertThat(reportWithLabor(plan, "workflow-two", 2)).isEqualTo(replacement);
         var replacementCost = new BigDecimal("52.00");
@@ -828,7 +838,6 @@ class ReportReversalMaterializationPostgresContractTest {
         assertThat(plans.findByIdAndFactoryId(plan, FACTORY)).get()
                 .extracting(ProductionPlan::getStatus).isEqualTo(ProductionPlanStatus.COMPLETED);
 
-        removeRuntime(replacement, true, true);
         assertThat(withdraw(replacement).getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
         assertThat(batches.findByFactoryIdAndProductionPlanId(FACTORY, plan)).isEmpty();
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, replacement)).isEmpty();
@@ -838,24 +847,109 @@ class ReportReversalMaterializationPostgresContractTest {
                 .extracting(ProductionPlan::getStatus).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
     }
 
+    @Test
+    void skipProcessSettlementArchivesSentinelsAndAllowsFreshReporting() {
+        String planId = plan();
+        var plan = plans.findByIdAndFactoryId(planId, FACTORY).orElseThrow();
+        plan.setStatus(ProductionPlanStatus.PENDING);
+        plan.setSkipProcessReporting(true);
+        plans.saveAndFlush(plan);
+
+        Long original = planService.createBatchFromPlan(FACTORY, planId).getId();
+        var originalTasks = tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, original);
+        assertThat(originalTasks).extracting(WorkProcessTask::getWorkProcessId).containsExactly(
+                WorkProcessTaskService.SENTINEL_MATERIAL_INPUT, WorkProcessTaskService.SENTINEL_FINAL_OUTPUT);
+        reportOnSentinelBatch(planId, original, 1);
+        settle(planId, "sentinels-first");
+        String stock = receiveSettlement(planId, "sentinels-first");
+        assertThat(withdraw(original).getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertRuntimeArchived(original, null, originalTasks);
+        assertThat(finishedGoods.findById(stock).orElseThrow().getAvailableQuantity()).isZero();
+
+        Long replacement = planService.createBatchFromPlan(FACTORY, planId).getId();
+        assertThat(replacement).isNotEqualTo(original);
+        assertFreshTasks(replacement, originalTasks);
+        reportOnSentinelBatch(planId, replacement, 2);
+        settle(planId, "sentinels-second");
+        var replacementStock = finishedGoods.findById(receiveSettlement(planId, "sentinels-second")).orElseThrow();
+        assertThat(replacementStock.getAvailableQuantity()).isEqualByComparingTo("7");
+        assertThat(replacementStock.getUnit()).isEqualTo("kg");
+        assertThat(batches.findSettlementHistoryById(FACTORY, original)).get()
+                .extracting(ProductionBatch::getTotalCost).isEqualTo(new BigDecimal("26.00"));
+        assertThat(batches.findByIdAndFactoryId(replacement, FACTORY)).get()
+                .extracting(ProductionBatch::getTotalCost).isEqualTo(new BigDecimal("52.00"));
+    }
+
+    private void reportOnSentinelBatch(String planId, Long batchId, int workers) {
+        var batch = batches.findByIdAndFactoryId(batchId, FACTORY).orElseThrow();
+        var warnings = new java.util.ArrayList<String>();
+        var context = new MaterializeContext(FACTORY, planId, PRODUCT, PRODUCT, batch.getBatchNumber(), true,
+                clerk.resolveLaborRate(FACTORY, warnings), "B330-WKS", null, OPERATOR);
+        var step = new StepEntry();
+        step.setProcessOrder(1);
+        step.setInputQuantity(BigDecimal.TEN);
+        step.setOutputQuantity(new BigDecimal("7"));
+        step.setUnit("kg");
+        step.setInputUnit("kg");
+        step.setOutputUnit("kg");
+        step.setLaborStartTime("08:00");
+        step.setLaborEndTime("09:00");
+        step.setWorkerCount(workers);
+        // Write a batch-scoped clerk report without attaching it to either sentinel task.
+        clerk.rematerializeInPlace(context, batchId, null, List.of(step), List.of(), warnings);
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batchId)).singleElement()
+                .satisfies(report -> assertThat(report.getWorkProcessTaskId()).isNull());
+    }
+
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void workflowSettlementWithInstanceOrTaskRefusesReplacement(boolean hasInstance) throws Exception {
+    @CsvSource({
+            "progress,REVERSAL_SETTLEMENT_TASK_IN_PROGRESS,工序任务",
+            "report,REVERSAL_SETTLEMENT_TASK_REFERENCED,报工记录",
+            "inventory,REVERSAL_SETTLEMENT_TASK_REFERENCED,半成品库存"
+    })
+    void workflowSettlementWithInProgressTaskOrSoftReferenceRefusesReplacement(
+            String blocker, String code, String hint) throws Exception {
         withWorkflowPinTrigger(() -> {
             String plan = workflowPlan();
             Long batch = planService.createBatchFromPlan(FACTORY, plan).getId();
             assertThat(reportWithLabor(plan, "runtime-block", 1)).isEqualTo(batch);
             settle(plan, "runtime");
             String stock = receiveWorkflowSettlement(plan, "runtime");
-            removeRuntime(batch, !hasInstance, hasInstance);
-            assertThat(instances.findByFactoryIdAndProductionBatchId(FACTORY, batch).isPresent()).isEqualTo(hasInstance);
-            assertThat(tasks.existsByFactoryIdAndProductionBatchId(FACTORY, batch)).isEqualTo(!hasInstance);
+            assertThat(instances.findByFactoryIdAndProductionBatchId(FACTORY, batch)).isPresent();
+            var batchTasks = tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, batch);
+            assertThat(batchTasks).hasSize(1);
+            var task = batchTasks.getFirst();
+            var pending = reversals.submitReversal(FACTORY, batch, APPROVER, "withdraw before blocker");
+            assertThat(pending.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+            task.setStatus(blocker.equals("progress") ? WorkProcessTask.Status.IN_PROGRESS : WorkProcessTask.Status.COMPLETED);
+            tasks.saveAndFlush(task);
+            if (blocker.equals("report")) {
+                // Use a historical report to prove soft-deleted source rows still count as references.
+                var report = ProductionReport.builder().factoryId(FACTORY).batchId(batch)
+                        .workerId(OPERATOR).reportType("YIELD").reportDate(LocalDate.now())
+                        .workProcessTaskId(task.getId()).build();
+                report.setDeletedAt(LocalDateTime.now());
+                reports.saveAndFlush(report);
+            }
+            if (blocker.equals("inventory")) {
+                semi.saveAndFlush(SemiFinishedInventory.builder().factoryId(FACTORY)
+                        .intermediateBatchNo("B372-REF-" + batch).sourceWorkProcessTaskId(task.getId()).build());
+            }
             try (var ignored = RequestLocaleContext.bind("zh-CN")) {
-                assertThatThrownBy(() -> reversals.submitReversal(FACTORY, batch, OPERATOR, "withdraw"))
+                assertThatThrownBy(() -> reversals.approveReversal(FACTORY, pending.getId(), OPERATOR))
                         .isInstanceOfSatisfying(BusinessException.class, error -> {
                             assertThat(error.getCode()).isEqualTo(409);
-                            assertThat(error.getErrorCode()).isEqualTo("REVERSAL_SETTLEMENT_RUNTIME_EXISTS");
-                            assertThat(error.getActionHint()).contains("请联系生产管理员");
+                            assertThat(error.getErrorCode()).isEqualTo(code);
+                            assertThat(error.getActionHint()).contains(hint);
+                        });
+                assertThat(reversals.listReversals(FACTORY, "PENDING"))
+                        .extracting(ReportReversalLog::getId).contains(pending.getId());
+                reversals.cancelReversal(FACTORY, pending.getId(), APPROVER);
+                assertThatThrownBy(() -> reversals.submitReversal(FACTORY, batch, OPERATOR, "withdraw after blocker"))
+                        .isInstanceOfSatisfying(BusinessException.class, error -> {
+                            assertThat(error.getCode()).isEqualTo(409);
+                            assertThat(error.getErrorCode()).isEqualTo(code);
+                            assertThat(error.getActionHint()).contains(hint);
                         });
             }
             assertThat(batches.findByIdAndFactoryId(batch, FACTORY)).isPresent();
@@ -873,7 +967,6 @@ class ReportReversalMaterializationPostgresContractTest {
             assertThat(reportWithLabor(plan, "unlinked-stock", 1)).isEqualTo(batch);
             settle(plan, "unlinked-stock");
             String stock = receiveWorkflowSettlement(plan, "unlinked-stock");
-            removeRuntime(batch, true, true);
 
             // The second FEFO source loses stock but has no sourceBatchId on the transfer item.
             var goods = finishedGoods.findById(stock).orElseThrow();
@@ -912,24 +1005,34 @@ class ReportReversalMaterializationPostgresContractTest {
         assertThat(batches.findByFactoryIdAndProductionPlanId(FACTORY, planId)).isEmpty();
     }
 
-    private void removeRuntime(Long batchId, boolean removeInstance, boolean removeTask) {
-        // These cases exercise independently missing records on a pre-existing settled batch.
-        assertThat(jdbc.update("""
-                DELETE FROM workflow_task_ports WHERE factory_id=? AND workflow_instance_id IN
-                    (SELECT id FROM production_workflow_instances WHERE factory_id=? AND production_batch_id=?)
-                """, FACTORY, FACTORY, batchId)).isEqualTo(2);
-        if (removeTask) {
-            assertThat(jdbc.update("DELETE FROM work_process_tasks WHERE factory_id=? AND production_batch_id=?",
-                    FACTORY, batchId)).isOne();
+    private void assertRuntimeArchived(Long batchId, Long instanceId, List<WorkProcessTask> originalTasks) {
+        assertThat(instances.findByFactoryIdAndProductionBatchId(FACTORY, batchId)).isEmpty();
+        assertThat(tasks.existsByFactoryIdAndProductionBatchId(FACTORY, batchId)).isFalse();
+        assertThat(jdbc.queryForList("""
+                SELECT id FROM work_process_tasks WHERE factory_id=? AND production_batch_id=?
+                    AND deleted_at IS NOT NULL
+                """, Long.class, FACTORY, batchId))
+                .containsExactlyInAnyOrderElementsOf(originalTasks.stream().map(WorkProcessTask::getId).toList());
+        if (instanceId != null) {
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM production_workflow_instances WHERE id=? AND factory_id=?
+                        AND production_batch_id=? AND deleted_at IS NOT NULL
+                    """, Integer.class, instanceId, FACTORY, batchId)).isOne();
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM workflow_task_ports WHERE factory_id=? AND workflow_instance_id=?
+                    """, Integer.class, FACTORY, instanceId)).isEqualTo(2);
         }
-        if (removeInstance) {
-            if (!removeTask) {
-                jdbc.update("UPDATE work_process_tasks SET workflow_instance_id=null "
-                        + "WHERE factory_id=? AND production_batch_id=?", FACTORY, batchId);
-            }
-            assertThat(jdbc.update("DELETE FROM production_workflow_instances WHERE factory_id=? AND production_batch_id=?",
-                    FACTORY, batchId)).isOne();
-        }
+    }
+
+    private void assertFreshTasks(Long replacement, List<WorkProcessTask> originalTasks) {
+        var replacementTasks = tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, replacement);
+        assertThat(replacementTasks).hasSameSizeAs(originalTasks).allSatisfy(task -> {
+            assertThat(task.getId()).isNotIn(originalTasks.stream().map(WorkProcessTask::getId).toList());
+            assertThat(task.getStatus()).isEqualTo(WorkProcessTask.Status.PENDING);
+            assertThat(task.getCompletedBy()).isNull();
+            assertThat(task.getCompletedAt()).isNull();
+            assertThat(task.getActualQuantity()).isNull();
+        });
     }
 
     @FunctionalInterface

@@ -82,7 +82,7 @@ class TaskAssigneeCanBeClearedContractTest {
         task.setStatus(WorkProcessTask.Status.PENDING);
         task.setWorkProcessId("wp-1");
         task.setAssignedTo(workerId);
-        when(taskRepository.findByFactoryIdAndId(FACTORY, TASK_ID)).thenReturn(Optional.of(task));
+        when(taskRepository.findByFactoryIdAndIdForUpdate(FACTORY, TASK_ID)).thenReturn(Optional.of(task));
         when(taskRepository.save(any(WorkProcessTask.class))).thenAnswer(inv -> inv.getArgument(0));
         return task;
     }

@@ -2,6 +2,7 @@
   "production.batchHistory.archived": "Historical batch",
   "production.batchHistory.awaitingReplacement": "The original settlement was reversed. Awaiting a new report and settlement.",
   "production.batchHistory.replaced": "Superseded by settlement #{number}.",
+  "production.batchHistory.openReplacement": "View replacement batch",
   "production.byproductAnalysis.title": "By-product cost allocation",
   "production.byproductAnalysis.version": "Policy version",
   "production.byproductAnalysis.refresh": "Refresh allocation",

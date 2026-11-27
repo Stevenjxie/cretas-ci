@@ -24,6 +24,7 @@ import com.cretas.aims.repository.ReportReversalLogRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PermissionService;
@@ -105,6 +106,10 @@ class SettlementStockFeedReversalContractTest {
         reversal = new ReportReversalServiceImpl(reversalLogRepo, batchRepo, reportRepo, wipRepo, txnRepo, fgbRepo,
                 mock(com.cretas.aims.repository.UserRepository.class), taskRepo, mock(NotificationService.class));
         ReflectionTestUtils.setField(reversal, "processSheetRowRepository", rowRepo);
+        ProductionWorkflowInstanceRepository workflowInstances = mock(ProductionWorkflowInstanceRepository.class);
+        when(workflowInstances.findByFactoryIdAndProductionBatchId(F, BATCH)).thenReturn(Optional.empty());
+        when(taskRepo.findByFactoryIdAndProductionBatchIdOrderByIdAsc(F, BATCH)).thenReturn(List.of());
+        ReflectionTestUtils.setField(reversal, "workflowInstanceRepository", workflowInstances);
         ReflectionTestUtils.setField(reversal, "materialBatchRepository", materialBatchRepo);
         ReflectionTestUtils.setField(reversal, "materialConsumptionRepository", consumptionRepo);
         ReflectionTestUtils.setField(reversal, "productionSettlementRepository", settlementRepo);

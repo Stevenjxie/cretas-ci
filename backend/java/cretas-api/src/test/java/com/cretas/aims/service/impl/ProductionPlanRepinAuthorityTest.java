@@ -308,7 +308,7 @@ class ProductionPlanRepinAuthorityTest {
         inject(service, "productionWorkflowInstanceRepository", instanceRepo);
         inject(service, "repinWorkProcessTaskRepository", taskRepo);
         inject(service, "repinWorkflowTaskPortRepository", portRepo);
-        inject(service, "entityManager", entityManagerReturning(0L));
+        inject(service, "entityManager", entityManagerReturning("NONE"));
 
         service.dropCompiledRuntime(FACTORY, 10721L);
 
@@ -347,7 +347,7 @@ class ProductionPlanRepinAuthorityTest {
         WorkProcessTaskRepository taskRepo = mock(WorkProcessTaskRepository.class);
         inject(service, "productionWorkflowInstanceRepository", instanceRepo);
         inject(service, "repinWorkProcessTaskRepository", taskRepo);
-        inject(service, "entityManager", entityManagerReturning(1L));
+        inject(service, "entityManager", entityManagerReturning("REPORT"));
 
         Throwable thrown = catchThrowable(() -> service.dropCompiledRuntime(FACTORY, 10721L));
 
@@ -400,12 +400,12 @@ class ProductionPlanRepinAuthorityTest {
         inject(service, "productionWorkflowInstanceRepository", instanceRepo);
         inject(service, "repinWorkProcessTaskRepository", mock(WorkProcessTaskRepository.class));
         inject(service, "repinWorkflowTaskPortRepository", mock(WorkflowTaskPortRepository.class));
-        inject(service, "entityManager", entityManagerReturning(0L));
+        inject(service, "entityManager", entityManagerReturning("NONE"));
 
         assertThat(service.dropCompiledRuntime(FACTORY, 10721L)).isTrue();
     }
 
-    private EntityManager entityManagerReturning(long softReferences) {
+    private EntityManager entityManagerReturning(String softReferences) {
         EntityManager em = mock(EntityManager.class);
         Query query = mock(Query.class);
         when(em.createNativeQuery(any(String.class))).thenReturn(query);

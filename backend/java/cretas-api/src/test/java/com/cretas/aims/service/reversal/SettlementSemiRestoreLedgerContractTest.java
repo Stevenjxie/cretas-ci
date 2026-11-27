@@ -21,6 +21,7 @@ import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
 import com.cretas.aims.service.wip.WipLedgerEntries;
@@ -132,6 +133,12 @@ class SettlementSemiRestoreLedgerContractTest {
         // 交接单 11-11 二.1: 数量恢复前问一次判没判过不合格 (两个仓储必注入; 空桩 = 没判过)
         ReflectionTestUtils.setField(service, "qcReleaseRecordRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.quality.QcReleaseRecordRepository.class));
         ReflectionTestUtils.setField(service, "processTimeLimitEventRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository.class));
+        ProductionWorkflowInstanceRepository workflowInstances = Mockito.mock(ProductionWorkflowInstanceRepository.class);
+        when(workflowInstances.findByFactoryIdAndProductionBatchId(FACTORY_ID, BATCH_ID))
+                .thenReturn(Optional.empty());
+        when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(FACTORY_ID, BATCH_ID))
+                .thenReturn(List.of());
+        ReflectionTestUtils.setField(service, "workflowInstanceRepository", workflowInstances);
         ReflectionTestUtils.setField(service, "materialBatchRepository", materialBatchRepository);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",

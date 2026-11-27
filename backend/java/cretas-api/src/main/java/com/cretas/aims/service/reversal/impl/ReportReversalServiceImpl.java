@@ -35,6 +35,7 @@ import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
+import com.cretas.aims.entity.workflow.ProductionWorkflowInstance;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
@@ -52,6 +53,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.service.workflow.FactorySelfApprovalGate;
+import com.cretas.aims.service.workprocess.TaskSoftReferences;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.persistence.EntityManager;
@@ -384,7 +386,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         factoryId, batch.getProductionPlanId()).isPresent()) {
             productionPlanRepository.findByIdAndFactoryId(batch.getProductionPlanId(), factoryId)
                     .filter(plan -> !settlementIsInterimMirror(plan))
-                    .ifPresent(plan -> requireReplaceableSettlementRuntime(batch));
+                    .ifPresent(plan -> loadReplaceableSettlementRuntime(batch, false));
         }
 
         // 检查是否有报工数据
@@ -700,7 +702,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 factoryId, log_.getPlanId(), involvedSfiIds);
         SettlementReversalScope settlementScope = validateSettlementReversalScopeIfPresent(
                 factoryId, batchId, log_.getPlanId());
-        boolean archiveSettlementBatch = settlementScope != null && shouldArchiveSettlementBatch(settlementScope);
+        SettlementRuntime archivedRuntime = settlementScope != null && !settlementIsInterimMirror(settlementScope.plan())
+                ? loadReplaceableSettlementRuntime(settlementScope.batch(), true) : null;
+        boolean archiveSettlementBatch = archivedRuntime != null;
         List<FinishedGoodsBatch> settlementGoods = archiveSettlementBatch
                 ? lockUnusedSettlementGoods(factoryId, batchId, log_.getPlanId(), settlementScope) : List.of();
         // N1: 结单按逐道录入行扣掉的常驻半成品/成品投料, 撤回要原样还 —— 能不能还在任何改动之前判定
@@ -761,7 +765,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     factoryId, batchId, log_.getPlanId(), now);
         }
 
-        List<WorkProcessTask> batchTasks = workProcessTaskRepository
+        List<WorkProcessTask> batchTasks = archiveSettlementBatch ? archivedRuntime.tasks() : workProcessTaskRepository
                 .findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(factoryId, batchId);
 
         // ② 每份报工: IN 写负 REVERSE；本整单内的正式 WIP OUT 写正 REVERSE。
@@ -930,14 +934,23 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         }
 
         reverseClerkPoolOutputs(factoryId, log_, reversedRows, revertedTxnIds);
-        recomputeClerkTaskProgress(factoryId, batchId, log_.getPlanId(), reversedRows, batchTasks);
         if (settlementRestored && archiveSettlementBatch) {
+            // 逐道物化批可能借用同计划另一个批次的工艺实例；保留该实例的进度重算。
+            if (archivedRuntime.instance().isEmpty()) {
+                recomputeClerkTaskProgress(factoryId, batchId, log_.getPlanId(), reversedRows, List.of());
+            }
+            // 运行时继续引用原批次，由原批次关联本次撤回日志。
+            archivedRuntime.tasks().forEach(task -> task.setDeletedAt(now));
+            archivedRuntime.instance().ifPresent(instance -> instance.setDeletedAt(now));
             ProductionBatch archived = settlementScope.batch();
             archived.setSettlementReversalLogId(logId);
             archived.setDeletedAt(now);
             batchRepo.save(archived);
-        } else if (!settlementRestored) {
-            retireClerkMaterialization(factoryId, batchId, reversedRows, now);
+        } else {
+            recomputeClerkTaskProgress(factoryId, batchId, log_.getPlanId(), reversedRows, batchTasks);
+            if (!settlementRestored) {
+                retireClerkMaterialization(factoryId, batchId, reversedRows, now);
+            }
         }
 
         // ④ 更新 ReportReversalLog → DONE
@@ -2978,28 +2991,47 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
     private record SettlementReversalScope(ProductionBatch batch, ProductionPlan plan, ProductionSettlement settlement) {}
 
-    private boolean shouldArchiveSettlementBatch(SettlementReversalScope scope) {
-        // 小结的镜像由撤销小结管理，不换正式结单批次。
-        if (settlementIsInterimMirror(scope.plan())) {
-            return false;
+    private record SettlementRuntime(Optional<ProductionWorkflowInstance> instance, List<WorkProcessTask> tasks) {}
+
+    private SettlementRuntime loadReplaceableSettlementRuntime(ProductionBatch batch, boolean forUpdate) {
+        if (workflowInstanceRepository == null || workProcessTaskRepository == null) {
+            throw settlementRuntimeUnavailable();
         }
-        requireReplaceableSettlementRuntime(scope.batch());
-        return true;
+        String factoryId = batch.getFactoryId();
+        Long batchId = batch.getId();
+        var instance = workflowInstanceRepository.findByFactoryIdAndProductionBatchId(factoryId, batchId);
+        var tasks = forUpdate
+                ? workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(factoryId, batchId)
+                : workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(factoryId, batchId);
+        if (tasks.stream().anyMatch(task -> task.getStatus() == WorkProcessTask.Status.IN_PROGRESS)) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementTaskInProgress"))
+                    .withCode("REVERSAL_SETTLEMENT_TASK_IN_PROGRESS")
+                    .withHint(ErrorMessages.text("reportReversal.settlementTaskInProgressHint"));
+        }
+        if (!tasks.isEmpty()) {
+            if (entityManager == null) {
+                throw settlementRuntimeUnavailable();
+            }
+            switch (TaskSoftReferences.firstInBatch(entityManager, factoryId, batchId, null)) {
+                case REPORT -> throw settlementTaskReferenced("reportReversal.settlementTaskReportHint");
+                case INVENTORY -> throw settlementTaskReferenced("reportReversal.settlementTaskInventoryHint");
+                case CHECKIN -> throw settlementTaskReferenced("reportReversal.settlementTaskCheckinHint");
+                case NONE -> { }
+            }
+        }
+        return new SettlementRuntime(instance, tasks);
     }
 
-    private void requireReplaceableSettlementRuntime(ProductionBatch batch) {
-        if (workflowInstanceRepository == null) {
-            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementRuntimeUnavailable"))
-                    .withCode("REVERSAL_SETTLEMENT_RUNTIME_UNAVAILABLE")
-                    .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
-        }
-        // 画布 pin 由数据库写入每个正式批次。只有实例或任务才持有旧批次的执行状态。
-        if (workflowInstanceRepository.findByFactoryIdAndProductionBatchId(batch.getFactoryId(), batch.getId()).isPresent()
-                || workProcessTaskRepository.existsByFactoryIdAndProductionBatchId(batch.getFactoryId(), batch.getId())) {
-            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementRuntimeExists"))
-                    .withCode("REVERSAL_SETTLEMENT_RUNTIME_EXISTS")
-                    .withHint(ErrorMessages.text("reportReversal.settlementRuntimeExistsHint"));
-        }
+    private BusinessException settlementRuntimeUnavailable() {
+        return new BusinessException(409, ErrorMessages.text("reportReversal.settlementRuntimeUnavailable"))
+                .withCode("REVERSAL_SETTLEMENT_RUNTIME_UNAVAILABLE")
+                .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
+    }
+
+    private BusinessException settlementTaskReferenced(String hintKey) {
+        return new BusinessException(409, ErrorMessages.text("reportReversal.settlementTaskReferenced"))
+                .withCode("REVERSAL_SETTLEMENT_TASK_REFERENCED")
+                .withHint(ErrorMessages.text(hintKey));
     }
 
     private List<FinishedGoodsBatch> lockUnusedSettlementGoods(String factoryId, Long batchId, String planId,
