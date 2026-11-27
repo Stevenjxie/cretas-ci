@@ -19,10 +19,13 @@ final class FactoryConfigAuthorization {
 
     static ExecutionPrincipal require(String factoryId, AuthenticatedToolPrincipalFactory principals,
                                       ToolPrincipalPolicy policy) {
-        var actor = AuthenticatedActor.fromCurrentRequest()
-                .filter(candidate -> candidate.type() == AuthenticatedActorType.FACTORY_USER)
-                .orElseThrow(FactoryConfigAuthorization::forbidden);
-        if (factoryId == null || factoryId.isBlank() || !factoryId.equals(actor.factoryId())
+        return require(factoryId, principals, policy, AuthenticatedActor.fromCurrentRequest().orElse(null));
+    }
+
+    static ExecutionPrincipal require(String factoryId, AuthenticatedToolPrincipalFactory principals,
+                                      ToolPrincipalPolicy policy, AuthenticatedActor actor) {
+        if (actor == null || actor.type() != AuthenticatedActorType.FACTORY_USER
+                || factoryId == null || factoryId.isBlank() || !factoryId.equals(actor.factoryId())
                 || RESERVED.contains(factoryId.toUpperCase(Locale.ROOT))
                 || actor.role() == null || !ROLES.contains(actor.role())) {
             throw forbidden();

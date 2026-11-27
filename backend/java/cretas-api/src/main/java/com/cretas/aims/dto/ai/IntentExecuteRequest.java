@@ -1,5 +1,6 @@
 package com.cretas.aims.dto.ai;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -57,6 +58,11 @@ public class IntentExecuteRequest {
      * 可包含现有字段列表、业务场景等
      */
     private Map<String, Object> context;
+
+    /** Server-only snapshot from an atomically claimed preview. */
+    @JsonIgnore
+    @lombok.ToString.Exclude
+    private String claimedPreviewCurrentValues;
 
     /**
      * 是否为预览模式 (不实际执行，只返回将要执行的操作)

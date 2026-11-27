@@ -26,5 +26,16 @@
   "importRecon.unit.BOX": "箱",
   "importRecon.unit.KG": "kg",
   "importRecon.noRecord": "没有这一条",
-  "importRecon.lots": "批号 {lots}"
+  "importRecon.lots": "批号 {lots}",
+  "importRecon.tolerance.current.ABSOLUTE": "当前容差 {value} kg",
+  "importRecon.tolerance.current.PERCENT": "当前容差 {value}%",
+  "importRecon.tolerance.mode": "容差模式",
+  "importRecon.tolerance.absolute": "绝对值（kg）",
+  "importRecon.tolerance.percent": "百分比（%）",
+  "importRecon.tolerance.value": "容差数值",
+  "importRecon.tolerance.decimalError": "输入非负小数，整数和小数部分各最多 30 位。",
+  "importRecon.tolerance.percentError": "百分比须在 0 到 100 之间。",
+  "importRecon.tolerance.effect": "设置用于之后的导入对账。箱数仍按零容差核对。",
+  "importRecon.tolerance.save": "保存容差",
+  "importRecon.tolerance.saved": "容差已保存"
 }

@@ -26,5 +26,16 @@
   "importRecon.unit.BOX": "boxes",
   "importRecon.unit.KG": "kg",
   "importRecon.noRecord": "No matching record",
-  "importRecon.lots": "Lots: {lots}"
+  "importRecon.lots": "Lots: {lots}",
+  "importRecon.tolerance.current.ABSOLUTE": "Current tolerance {value} kg",
+  "importRecon.tolerance.current.PERCENT": "Current tolerance {value}%",
+  "importRecon.tolerance.mode": "Tolerance mode",
+  "importRecon.tolerance.absolute": "Absolute (kg)",
+  "importRecon.tolerance.percent": "Percentage (%)",
+  "importRecon.tolerance.value": "Tolerance value",
+  "importRecon.tolerance.decimalError": "Enter a non-negative decimal with up to 30 digits on either side of the decimal point.",
+  "importRecon.tolerance.percentError": "Enter a percentage from 0 to 100.",
+  "importRecon.tolerance.effect": "This setting applies to future import reconciliation runs. Box counts have zero tolerance.",
+  "importRecon.tolerance.save": "Save tolerance",
+  "importRecon.tolerance.saved": "Tolerance saved"
 }

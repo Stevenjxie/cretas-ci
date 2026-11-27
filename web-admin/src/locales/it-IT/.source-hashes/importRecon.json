@@ -26,5 +26,16 @@
   "importRecon.unit.BOX": "702dff992262ec176884940dfacad2f8f85200a7f1a78e148dfcfdbbd3eb6852",
   "importRecon.unit.KG": "131ed734290d30f32aedb3548cc92b420b3760571fb0e655084b48b31043106c",
   "importRecon.noRecord": "e8bd070af817e4c8cad25ceab3a2ac728dfa23b7decf081c46769a92d540a112",
-  "importRecon.lots": "058711792322d2d936754d8d6aefcef197af8f806968b1323fa3299be5639b34"
+  "importRecon.lots": "058711792322d2d936754d8d6aefcef197af8f806968b1323fa3299be5639b34",
+  "importRecon.tolerance.current.ABSOLUTE": "6d731370340603c1f7bace28da7d414899b31c4e9bf4a83cb3f080f095293057",
+  "importRecon.tolerance.current.PERCENT": "89c9d1504e3ae5d40bbc8fb9292f90dcd706e05e694bfcd78a1742a27124978e",
+  "importRecon.tolerance.mode": "dcb501d9f286f9bb539585ef454414e3bfb926eb1e69c5390e8cbe3207141022",
+  "importRecon.tolerance.absolute": "648e9690ce75eb4e2a92eb3c2f563bcbdabc3435a47e673635576d366352e9fd",
+  "importRecon.tolerance.percent": "03a780cd23150a3f4b35291c7a496b953abdd77a5897fd1ed2f2f352ca5e21c0",
+  "importRecon.tolerance.value": "99a88b84064c97752417f9944bd7a3a2f0385557209e67faaca39b883e810c69",
+  "importRecon.tolerance.decimalError": "5e9c04f7a799c203ce38a0499df2048d8d9715a1f9ae751519973b4432828704",
+  "importRecon.tolerance.percentError": "96e5bee1800942cf6b2d6c317ed8b2ce6f14a20f39a479012951d1dbe9bba38c",
+  "importRecon.tolerance.effect": "60ff5b794af73323b1a3dfbdb3af2bf2251aec3d681bec4dc23e0ad8b3fde72f",
+  "importRecon.tolerance.save": "fbe30bc03fcad1cbe602f867a14954d8f6e384171ba033a182bd2cac64084f39",
+  "importRecon.tolerance.saved": "c22f97df82890f120252a10acfa0183fb63b46bf970e218d89667829804dbf62"
 }

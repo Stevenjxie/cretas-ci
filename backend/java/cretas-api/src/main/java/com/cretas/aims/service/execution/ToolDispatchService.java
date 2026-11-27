@@ -2033,7 +2033,13 @@ public class ToolDispatchService {
         String status = PREVIEW_BLOCKED;
         List<String> questions = null;
         if (Boolean.FALSE.equals(previewData.get("success"))) {
-            if (Boolean.TRUE.equals(previewData.get("needMoreInfo"))
+            if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(intent.getIntentCode())
+                    && Integer.valueOf(403).equals(previewData.get("errorCode"))) {
+                status = "PERMISSION_DENIED";
+            } else if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(intent.getIntentCode())
+                    && Integer.valueOf(400).equals(previewData.get("errorCode"))) {
+                status = "VALIDATION_FAILED";
+            } else if (Boolean.TRUE.equals(previewData.get("needMoreInfo"))
                     || "NEED_MORE_INFO".equals(previewData.get("status"))) {
                 status = "NEED_MORE_INFO";
                 Object q = previewData.get("clarificationQuestions");

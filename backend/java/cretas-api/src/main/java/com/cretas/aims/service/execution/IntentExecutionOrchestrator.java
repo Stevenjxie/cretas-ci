@@ -773,6 +773,9 @@ public class IntentExecutionOrchestrator {
                     .userInput("确认执行: " + intentCode)
                     .intentCode(intentCode)
                     .context(context)
+                    .claimedPreviewCurrentValues(
+                            com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.NAME.equals(boundToolName)
+                                    ? token.getCurrentValues() : null)
                     .build();
 
             toolInvoked = true;

@@ -1,9 +1,14 @@
 package com.cretas.aims.ai.tool.impl.config;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.entity.WorkflowTemplate;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.WorkflowTemplateService;
+import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
+import com.cretas.aims.service.importrecon.ImportReconTolerance;
 import com.cretas.aims.service.workflow.WorkflowNodeRegistry;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -28,6 +33,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @Component
 public class FactoryConfigAgentTool extends AbstractBusinessTool {
+    public static final String NAME = "factory_config_agent";
+    public static final String INTENT = "FACTORY_CONFIG_AGENT";
+    private static final String TOLERANCE_ACTION = "update_import_recon_tolerance";
 
     @Autowired
     private WorkflowNodeRegistry workflowNodeRegistry;
@@ -35,6 +43,9 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
     @Autowired
     @Lazy
     private WorkflowTemplateService workflowTemplateService;
+
+    @Autowired
+    private ImportReconToleranceConfig toleranceConfig;
 
     private static final List<Map<String, Object>> CONFIG_TOPICS = List.of(
             Map.of("id", "industry", "name", "行业与产品", "required", true,
@@ -72,10 +83,13 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
     public RiskLevel getRiskLevel() { return RiskLevel.MEDIUM; }
 
     @Override
+    public boolean supportsPreview() { return true; }
+
+    @Override
     public String getDescription() {
         return "工厂生产流程配置 AI Agent。通过追问机制逐步收集配置信息，" +
                 "自动生成 StateMachine 工作流配置。" +
-                "适用场景：配置新工厂生产流程、修改现有工作流、查询可用节点类型。";
+                "适用场景：配置新工厂生产流程、修改现有工作流、查询可用节点类型，以及修改本厂导入对账容差。";
     }
 
     @Override
@@ -85,8 +99,13 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
 
         Map<String, Object> properties = new HashMap<>();
         properties.put("action", Map.of("type", "string",
-                "enum", List.of("start", "analyze", "generate", "modify", "node_schemas", "save_template", "list_templates"),
-                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板"));
+                "enum", List.of("start", "analyze", "generate", "modify", "node_schemas", "save_template",
+                        "list_templates", TOLERANCE_ACTION),
+                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板/update_import_recon_tolerance-修改本厂导入对账容差"));
+        properties.put("toleranceMode", Map.of("type", "string", "enum", List.of("ABSOLUTE", "PERCENT"),
+                "description", "仅修改导入对账容差时填写：ABSOLUTE 是 kg，PERCENT 是百分比；未指定单位则不填。"));
+        properties.put("toleranceValue", Map.of("type", "string",
+                "description", "仅修改导入对账容差时填写用户明确给出的非负十进制小数；0.1% 填 0.1，无需除以 100。"));
         properties.put("userInput", Map.of("type", "string",
                 "description", "用户输入的描述文本（analyze/modify 时使用）"));
         properties.put("topicsCovered", Map.of("type", "array",
@@ -104,6 +123,26 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
     @Override
     protected List<String> getRequiredParameters() {
         return List.of("action");
+    }
+
+    @Override
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        if (!TOLERANCE_ACTION.equals(getString(params, "action"))) {
+            return Map.of("canDo", false, "message", "此工厂配置操作没有可确认的预览，请在配置页面操作");
+        }
+        var current = toleranceConfig.preview(factoryId);
+        var target = ImportReconTolerance.parse(toleranceRequest(params));
+        return Map.of("canDo", true, "message", "确认后，新的导入对账将使用此容差。",
+                "currentValues", Map.of("settingsId", current.settingsId(), "version", current.version(),
+                        "tolerance", current.tolerance()),
+                "newValues", Map.of("tolerance", target));
+    }
+
+    private JsonNode toleranceRequest(Map<String, Object> params) {
+        var result = objectMapper.createObjectNode();
+        result.set("mode", objectMapper.valueToTree(params.get("toleranceMode")));
+        result.set("value", objectMapper.valueToTree(params.get("toleranceValue")));
+        return result;
     }
 
     @Override
@@ -126,6 +165,14 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                 return handleSaveTemplate(factoryId, params);
             case "list_templates":
                 return handleListTemplates(params);
+            case TOLERANCE_ACTION:
+                if (!(context.get("request") instanceof IntentExecuteRequest request)
+                        || request.getClaimedPreviewCurrentValues() == null) {
+                    throw new BusinessException(403, "请先预览并确认本厂的导入对账容差变更");
+                }
+                var target = toleranceConfig.update(factoryId, toleranceRequest(params),
+                        toleranceConfig.confirmedSnapshot(request.getClaimedPreviewCurrentValues()));
+                return Map.of("message", "已更新本厂导入对账容差", "tolerance", target);
             default:
                 return buildSimpleResult("未知操作: " + action, null);
         }

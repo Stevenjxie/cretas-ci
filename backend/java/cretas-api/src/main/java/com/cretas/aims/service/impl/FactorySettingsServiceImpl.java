@@ -11,6 +11,7 @@ import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.service.FactorySettingsService;
 import com.cretas.aims.service.finance.ShippedRevenueBasisSettings;
 import com.cretas.aims.service.inventory.TradeCaliberSettings;
+import com.cretas.aims.service.importrecon.ImportReconTolerance;
 import com.cretas.aims.service.quality.sample.QcSampleConsumptionPolicy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -200,7 +201,8 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         String previous = settings.getProductionSettings();
         String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, toJsonString(incoming));
         updated = QcSampleConsumptionPolicy.preserveOnUpdate(previous, updated);
-        settings.setProductionSettings(TradeCaliberSettings.preserveOnUpdate(previous, updated));
+        updated = TradeCaliberSettings.preserveOnUpdate(previous, updated);
+        settings.setProductionSettings(ImportReconTolerance.preserveOnUpdate(previous, updated));
     }
 
     @Override
@@ -361,7 +363,9 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         settings.setAiSettings(null);
         settings.setNotificationSettings(null);
         settings.setWorkTimeSettings(null);
-        settings.setProductionSettings(TradeCaliberSettings.preserveOnUpdate(settings.getProductionSettings(), null));
+        String previousProduction = settings.getProductionSettings();
+        String resetProduction = TradeCaliberSettings.preserveOnUpdate(previousProduction, null);
+        settings.setProductionSettings(ImportReconTolerance.preserveOnUpdate(previousProduction, resetProduction));
         settings.setInventorySettings(null);
         settings.setDataRetentionSettings(null);
 

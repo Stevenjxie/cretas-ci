@@ -26,5 +26,16 @@
   "importRecon.unit.BOX": "colli",
   "importRecon.unit.KG": "kg",
   "importRecon.noRecord": "Nessun dato corrispondente",
-  "importRecon.lots": "Lotti: {lots}"
+  "importRecon.lots": "Lotti: {lots}",
+  "importRecon.tolerance.current.ABSOLUTE": "Tolleranza attuale {value} kg",
+  "importRecon.tolerance.current.PERCENT": "Tolleranza attuale {value}%",
+  "importRecon.tolerance.mode": "Modalità di tolleranza",
+  "importRecon.tolerance.absolute": "Valore assoluto (kg)",
+  "importRecon.tolerance.percent": "Percentuale (%)",
+  "importRecon.tolerance.value": "Valore della tolleranza",
+  "importRecon.tolerance.decimalError": "Inserisci un decimale non negativo con al massimo 30 cifre prima e dopo il separatore decimale.",
+  "importRecon.tolerance.percentError": "Inserisci una percentuale da 0 a 100.",
+  "importRecon.tolerance.effect": "Questa impostazione vale per le prossime riconciliazioni. Il conteggio delle scatole ha tolleranza zero.",
+  "importRecon.tolerance.save": "Salva tolleranza",
+  "importRecon.tolerance.saved": "Tolleranza salvata"
 }

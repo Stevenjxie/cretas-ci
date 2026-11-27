@@ -68,6 +68,9 @@ class ImportReconPostgresContractTest {
                 CREATE TABLE product_types (factory_id text, code text, unit text,
                   level1_unit text, box_conversion_coefficient numeric, deleted_at timestamp)
                 """);
+        primary.execute("""
+                CREATE TABLE factory_settings (factory_id text PRIMARY KEY, production_settings text, deleted_at timestamp)
+                """);
         smart.execute("""
                 CREATE TABLE smart_bi_pg_excel_uploads (id bigint PRIMARY KEY, factory_id text, sheet_name text,
                   upload_status text, row_count integer, context_info jsonb, detected_table_type text)
@@ -130,6 +133,64 @@ class ImportReconPostgresContractTest {
         assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_workbooks", Integer.class)).isEqualTo(2);
         assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_diffs", Integer.class)).isEqualTo(1);
         assertThat(store.summary("F_OTHER", null, null, null).differences()).isEmpty();
+    }
+
+    @Test
+    void configuredKilogramToleranceAppliesOnTheNextImportAndDoesNotRewriteClosedEvidence() {
+        profiles();
+        primary.update("UPDATE import_recon_source_profiles SET unit = 'KG' WHERE factory_id = ?", FACTORY);
+        rows(1, DATE, false, Map.of("large", 30000, "small", 30, "edge", 30, "above", 30,
+                "pct-above", 30000, "pct-edge", 30000));
+        var lot = Map.of("large", "29973.40", "small", "29.995", "edge", "29.99", "above", "29.989999",
+                "pct-above", "29969.99", "pct-edge", "29970");
+        rows(2, DATE, true, lot);
+        upload("day.xlsx", "day weights", sheet(DATE, "day", 6, 1L));
+        upload("lot.xlsx", "lot weights", sheet(DATE, "lot", 6, 2L));
+        capture.poll();
+        assertThat(summary().tolerance()).isEqualTo(ImportReconTolerance.DEFAULT);
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().differences()).extracting(Difference::code)
+                .containsExactly("above", "large", "pct-above", "pct-edge");
+
+        var percentage = new ImportReconTolerance(ImportReconTolerance.Mode.PERCENT, "0.1");
+        primary.update("INSERT INTO factory_settings VALUES (?, ?, NULL)", FACTORY,
+                ImportReconTolerance.write(null, percentage));
+        assertThat(summary().differences()).hasSize(4);
+        assertThat(store.summary("F_OTHER", null, null, null).tolerance()).isEqualTo(ImportReconTolerance.DEFAULT);
+
+        rows(3, DATE, true, lot);
+        upload("lot-copy.xlsx", "lot weights", sheet(DATE, "lot", 6, 3L));
+        capture.poll();
+        assertThat(summary().tolerance()).isEqualTo(percentage);
+        assertThat(summary().differences()).extracting(Difference::code).containsExactly("pct-above");
+        var closed = primary.queryForMap("""
+                SELECT open, last_run_id, evidence::text FROM import_recon_diffs
+                 WHERE factory_id = ? AND product_code = 'large'
+                """, FACTORY);
+        assertThat(closed).containsEntry("open", false);
+        primary.update("UPDATE factory_settings SET production_settings = ? WHERE factory_id = ?",
+                ImportReconTolerance.write(null, ImportReconTolerance.DEFAULT), FACTORY);
+        capture.poll();
+        assertThat(primary.queryForMap("""
+                SELECT open, last_run_id, evidence::text FROM import_recon_diffs
+                 WHERE factory_id = ? AND product_code = 'large'
+                """, FACTORY)).isEqualTo(closed);
+    }
+
+    @Test
+    void percentageDoesNotRelaxBoxCounts() {
+        profiles();
+        primary.update("INSERT INTO factory_settings VALUES (?, ?, NULL)", FACTORY, ImportReconTolerance.write(null,
+                new ImportReconTolerance(ImportReconTolerance.Mode.PERCENT, "100")));
+        rows(1, DATE, false, Map.of("box", 30));
+        rows(2, DATE, true, Map.of("box", 29));
+        upload("day.xlsx", "day boxes", sheet(DATE, "day", 1, 1L));
+        upload("lot.xlsx", "lot boxes", sheet(DATE, "lot", 1, 2L));
+        capture.poll();
+        assertThat(summary().differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.unit()).isEqualTo(Unit.BOX);
+            assertThat(diff.difference()).isEqualByComparingTo("1");
+        });
     }
 
     @Test
@@ -481,7 +542,7 @@ class ImportReconPostgresContractTest {
                 () -> inventory, configs, results);
     }
 
-    private void rows(long id, String sheet, boolean lot, Map<String, Integer> quantities) {
+    private void rows(long id, String sheet, boolean lot, Map<String, ?> quantities) {
         smart.update("""
                 INSERT INTO smart_bi_pg_excel_uploads VALUES
                 (?, ?, ?, 'COMPLETED', ?, jsonb_build_object('reconHeaderSignature', ?::text), 'PRODUCTION')
@@ -490,8 +551,8 @@ class ImportReconPostgresContractTest {
         for (var row : new TreeMap<>(quantities).entrySet()) {
             smart.update("""
                     INSERT INTO smart_bi_dynamic_data VALUES (?, ?, ?,
-                    jsonb_build_object('code', ?::text, 'lot', ?::text, 'qty', ?::integer))
-                    """, id, FACTORY, index++, row.getKey(), lot ? "261013" : null, row.getValue());
+                    jsonb_build_object('code', ?::text, 'lot', ?::text, 'qty', ?::numeric))
+                    """, id, FACTORY, index++, row.getKey(), lot ? "261013" : null, row.getValue().toString());
         }
     }
 

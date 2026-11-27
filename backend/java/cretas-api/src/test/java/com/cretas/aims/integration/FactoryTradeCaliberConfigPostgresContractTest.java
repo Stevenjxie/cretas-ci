@@ -2,7 +2,10 @@ package com.cretas.aims.integration;
 
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.gateway.ConfirmationProof;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
 import com.cretas.aims.ai.tool.gateway.DefaultToolExecutionGateway;
 import com.cretas.aims.ai.tool.gateway.LegacyToolMigrationRegistry;
@@ -11,8 +14,11 @@ import com.cretas.aims.ai.tool.gateway.ToolExecutionLedgerService;
 import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
 import com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry;
 import com.cretas.aims.ai.tool.impl.config.FactoryTradeCaliberConfigTool;
+import com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool;
+import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.controller.FactoryTradeCaliberConfigController;
+import com.cretas.aims.controller.ImportReconController;
 import com.cretas.aims.dto.FactorySettingsDTO;
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.dto.inventory.UpdatePurchaseOrderRequest;
@@ -24,6 +30,7 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.SupplierMaterial;
 import com.cretas.aims.i18n.FactoryLocaleResolver;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.enums.CounterpartyType;
 import com.cretas.aims.entity.finance.ArApTransaction;
@@ -43,12 +50,22 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.FactorySettingsService;
+import com.cretas.aims.service.AIIntentService;
+import com.cretas.aims.service.IntentExecutorService;
+import com.cretas.aims.service.PreviewTokenService;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigStore;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberRecognizer;
+import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.governance.ToolSimilarityService;
+import com.cretas.aims.service.execution.BusinessTypeGate;
+import com.cretas.aims.service.execution.IntentExecutionOrchestrator;
+import com.cretas.aims.service.execution.ToolDispatchService;
+import com.cretas.aims.service.importrecon.ImportReconStore;
+import com.cretas.aims.service.importrecon.ImportReconTolerance;
+import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.service.impl.FactorySettingsServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.PreviewTokenServiceImpl;
@@ -73,6 +90,7 @@ import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
@@ -80,7 +98,10 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.StringHttpMessageConverter;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -109,12 +130,15 @@ import static com.cretas.aims.service.inventory.TradeCaliberSettings.LEDGER_KEY;
 import static com.cretas.aims.service.inventory.TradeCaliberSettings.PURCHASE_PRICE_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = FactoryTradeCaliberConfigPostgresContractTest.Runtime.class,
@@ -156,7 +180,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
             DefaultToolExecutionGateway.class, JwtUtil.class, JwtAuthInterceptor.class, FactoryLocaleResolver.class,
             BusinessRowScope.class, DataScopeResolver.class, TradeCaliberSettings.class,
             CounterpartyLedgerSummaryService.class,
-            CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class})
+            CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class, ImportReconToleranceConfig.class})
     static class Runtime {
         @Bean ToolSimilarityService similarity() { return mock(ToolSimilarityService.class); }
         @Bean LlmEgressGuard egress() { return LlmEgressGuard.standalone(); }
@@ -217,6 +241,8 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TransactionTemplate transactions;
     @Autowired private ObjectMapper mapper;
+    @Autowired private ImportReconToleranceConfig reconTolerance;
+    @Autowired private PreviewTokenService previewTokens;
     @PersistenceContext private EntityManager em;
     private MockMvc mvc;
 
@@ -230,6 +256,129 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                     PRIMARY KEY (factory_id, role_code)
                 )
                 """);
+    }
+
+    @Test
+    void importToleranceSharesAuditedWritesBetweenRestAndTheFactoryConfigConfirmationFlow() throws Exception {
+        Fixture f = fixture(OTHERS);
+        Account operator = account(f.factory(), "operator");
+        var tool = new FactoryConfigAgentTool();
+        ReflectionTestUtils.setField(tool, "toleranceConfig", reconTolerance);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        var guard = new WriteGuardService();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getExecutor(FactoryConfigAgentTool.NAME)).thenReturn(java.util.Optional.of(tool));
+        when(registry.isToolEnabledForFactory(anyString(), eq(FactoryConfigAgentTool.NAME))).thenReturn(true);
+        var dispatch = new ToolDispatchService(registry, mapper, model,
+                mock(com.cretas.aims.service.calibration.ToolCallRedundancyService.class), null, null, null, null, null);
+        ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokens);
+        ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
+        var intent = AIIntentConfig.builder().intentCode(FactoryConfigAgentTool.INTENT).intentName("工厂配置向导")
+                .toolName(tool.getToolName()).intentCategory("SYSTEM").build();
+        var intents = mock(AIIntentService.class);
+        when(intents.getIntentByCode(f.factory(), intent.getIntentCode())).thenReturn(java.util.Optional.of(intent));
+        when(intents.hasPermission(eq(intent.getIntentCode()), anyString())).thenReturn(true);
+        var metadata = mock(IntentConfigManagementService.class);
+        when(metadata.resolveBusinessDomain(anyString())).thenReturn("FACTORY");
+        var orchestrator = new IntentExecutionOrchestrator(intents, null, null, null, null, null, mapper, model, null,
+                null, null, registry, null, null, null, null, null, dispatch, null, null);
+        ReflectionTestUtils.setField(orchestrator, "previewTokenService", previewTokens);
+        ReflectionTestUtils.setField(orchestrator, "writeGuardService", guard);
+        ReflectionTestUtils.setField(orchestrator, "configService", metadata);
+        ReflectionTestUtils.setField(orchestrator, "businessTypeGate", new BusinessTypeGate(metadata));
+        var executor = mock(IntentExecutorService.class);
+        when(executor.execute(anyString(), any(), any(), anyString())).thenAnswer(call ->
+                dispatch.executeWithTool(tool, call.getArgument(0), call.getArgument(1), intent,
+                        call.getArgument(2), call.getArgument(3), null));
+        when(executor.preview(anyString(), any(), any(), anyString())).thenAnswer(call ->
+                dispatch.executeToolPreview(tool, call.getArgument(0), call.getArgument(1), intent,
+                        call.getArgument(2), call.getArgument(3)));
+        when(executor.confirm(anyString(), any(ConfirmationProof.class), any(), anyString())).thenAnswer(call ->
+                orchestrator.confirm(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3)));
+        var source = java.util.Objects.requireNonNull(jdbc.getDataSource());
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql")).execute(source);
+        var rowScope = mock(BusinessRowScope.class);
+        when(rowScope.recordCreatorIds(f.factory())).thenReturn(null);
+        mvc = MockMvcBuilders.standaloneSetup(
+                        new ImportReconController(new ImportReconStore(source, mapper), rowScope, reconTolerance),
+                        new AIIntentConfigController(intents, executor, null, null, null, jwt, metadata))
+                .addInterceptors(auth).setControllerAdvice(new GlobalExceptionHandler())
+                .setMessageConverters(new StringHttpMessageConverter(java.nio.charset.StandardCharsets.UTF_8),
+                        new MappingJackson2HttpMessageConverter(mapper)).build();
+
+        String own = "/api/mobile/" + f.factory();
+        String other = "/api/mobile/" + f.other();
+        var percent = Map.of("mode", "PERCENT", "value", "0.1");
+        var absolute = Map.of("mode", "ABSOLUTE", "value", "0.02");
+        for (var bad : List.of(Map.of("mode", "ABSOLUTE", "value", "-1"), Map.of("mode", "PERCENT", "value", "101"),
+                Map.of("mode", "ABSOLUTE", "value", ""), Map.of("mode", "ABSOLUTE"), Map.of("mode", "BOX", "value", "0"),
+                Map.of("mode", "PERCENT", "value", new BigDecimal("100.0000000000000000001")))) {
+            call(f.admin(), put(own + "/import-recon/tolerance"), bad, 400);
+        }
+        call(f.admin(), put(other + "/import-recon/tolerance"), percent, 403);
+        call(operator, put(own + "/import-recon/tolerance"), percent, 403);
+        assertThat(reconAuditCount(f.factory())).isZero();
+        assertThat(call(f.admin(), put(own + "/import-recon/tolerance"), absolute, 200).path("value").asText()).isEqualTo("0.02");
+        call(f.admin(), put(own + "/import-recon/tolerance"), absolute, 200);
+        assertThat(reconAuditCount(f.factory())).isEqualTo(1);
+        assertThat(call(f.admin(), get(own + "/import-recon/summary"), null, 200)
+                .at("/tolerance/value").asText()).isEqualTo("0.02");
+        assertThat(call(operator, get(own + "/import-recon/summary"), null, 200)
+                .path("canEditTolerance").asBoolean(true)).isFalse();
+
+        var params = Map.of("action", "update_import_recon_tolerance", "toleranceMode", "PERCENT",
+                "toleranceValue", "0.1", "confirmed", true);
+        var previewBody = Map.of("intentCode", intent.getIntentCode(), "userInput", "导入对账容差调整为百分之零点一",
+                "context", params, "claimedPreviewCurrentValues", "{}");
+        String ai = own + "/ai-intents";
+        assertThat(call(f.admin(), post(ai + "/execute"), previewBody, 200).path("status").asText())
+                .isEqualTo("WRITE_CONFIRM_REQUIRED");
+        call(operator, post(ai + "/preview"), previewBody, 403);
+        call(f.admin(), post(other + "/ai-intents/preview"), previewBody, 403);
+        var card = call(f.admin(), post(ai + "/preview"), previewBody, 200).required("confirmableAction");
+        assertThat(card.at("/currentValues/tolerance/value").asText()).isEqualTo("0.02");
+        assertThat(card.at("/newValues/tolerance/mode").asText()).isEqualTo("PERCENT");
+        assertThat(reconAuditCount(f.factory())).isEqualTo(1);
+        var confirmation = Map.of("commandDigest", card.path("commandDigest").asText(),
+                "expiresAt", card.path("expiresAt").asText(), "requestId", "recon-request", "idempotencyKey", "recon-idempotency");
+        String token = card.path("confirmToken").asText();
+        assertThat(call(f.admin(), post(ai + "/confirm").header("X-Cretas-Confirmation-Token", "forged"),
+                confirmation, 200).path("status").asText()).isEqualTo("FAILED");
+        assertThat(reconAuditCount(f.factory())).isEqualTo(1);
+        assertThat(call(f.admin(), post(ai + "/confirm").header("X-Cretas-Confirmation-Token", token),
+                confirmation, 200).path("status").asText()).isEqualTo("SUCCESS");
+        call(f.admin(), post(ai + "/confirm").header("X-Cretas-Confirmation-Token", token), confirmation, 200);
+        assertThat(reconAuditCount(f.factory())).isEqualTo(2);
+        assertThat(reconAuditCount(f.other())).isZero();
+        assertThat(ImportReconTolerance.read(row(f.factory()).getProductionSettings()))
+                .isEqualTo(new ImportReconTolerance(ImportReconTolerance.Mode.PERCENT, "0.1"));
+        assertThat(call(f.admin(), get(own + "/import-recon/summary"), null, 200)
+                .at("/tolerance/value").asText()).isEqualTo("0.1");
+        assertThat(precise(row(f.factory()).getProductionSettings()).path("threshold")).isEqualTo(precise(OTHERS).path("threshold"));
+        assertThat(row(f.other()).getProductionSettings()).isEqualTo(OTHERS);
+        assertThat(jdbc.queryForMap("""
+                SELECT user_id, old_value ->> 'value' AS before, new_value ->> 'value' AS after, created_at
+                  FROM operation_logs WHERE factory_id = ? AND action = ? ORDER BY id DESC LIMIT 1
+                """, f.factory(), ImportReconToleranceConfig.ACTION))
+                .containsEntry("user_id", f.admin().id()).containsEntry("before", "0.02").containsEntry("after", "0.1")
+                .hasEntrySatisfying("created_at", time -> assertThat(time).isNotNull());
+
+        var staleCard = call(f.admin(), post(ai + "/preview"), previewBody, 200).required("confirmableAction");
+        call(f.admin(), put(own + "/import-recon/tolerance"), absolute, 200);
+        assertThat(call(f.admin(), post(ai + "/confirm").header("X-Cretas-Confirmation-Token", staleCard.path("confirmToken").asText()),
+                Map.of("commandDigest", staleCard.path("commandDigest").asText(),
+                        "expiresAt", staleCard.path("expiresAt").asText(),
+                        "requestId", "recon-stale-request", "idempotencyKey", "recon-stale-idempotency"),
+                200).path("status").asText()).isEqualTo("PREVIEW_STALE");
+        assertThat(reconAuditCount(f.factory())).isEqualTo(3);
+    }
+
+    private int reconAuditCount(String factory) {
+        return jdbc.queryForObject("SELECT count(*) FROM operation_logs WHERE factory_id = ? AND action = ?",
+                Integer.class, factory, ImportReconToleranceConfig.ACTION);
     }
 
     @Test

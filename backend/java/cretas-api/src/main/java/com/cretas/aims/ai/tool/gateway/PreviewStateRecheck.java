@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.gateway;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,6 +34,7 @@ public final class PreviewStateRecheck {
     public static final String PREVIEW_STALE = "PREVIEW_STALE";
     /** 这个工具给不出可核对的改前值, 不能在助手里确认: 什么都没执行, 重新预览也没用, 去业务页面。 */
     public static final String CONFIRM_NOT_SUPPORTED = "CONFIRM_NOT_SUPPORTED";
+    public static final String PERMISSION_DENIED = "PERMISSION_DENIED";
 
     public static final String NOT_COMPARABLE_MESSAGE =
             "这个操作暂时不能在助手里确认：系统无法核对这条记录在预览之后有没有被别人改过，本次未执行。请到对应的业务页面办理。";
@@ -72,6 +74,7 @@ public final class PreviewStateRecheck {
          * (前端给「重新生成预览」); 否则 → {@link #CONFIRM_NOT_SUPPORTED} (只给去业务页面, 不能原地打转)。
          */
         public String responseStatus() {
+            if (PERMISSION_DENIED.equals(code)) return PERMISSION_DENIED;
             return repreviewHelps() ? PREVIEW_STALE : CONFIRM_NOT_SUPPORTED;
         }
 
@@ -132,6 +135,10 @@ public final class PreviewStateRecheck {
 
         String blocked = blockedReason(previewData);
         if (blocked != null) {
+            if (FactoryConfigAgentTool.NAME.equals(tool.getToolName())
+                    && Integer.valueOf(403).equals(previewData.get("errorCode"))) {
+                return ConfirmStateCheck.reject(PERMISSION_DENIED, List.of(), blocked);
+            }
             return ConfirmStateCheck.reject(ConfirmStateCheck.PRECONDITION_CHANGED, List.of(),
                     "预览之后情况有变化，现在不能执行：" + blocked + " 本次未执行。");
         }

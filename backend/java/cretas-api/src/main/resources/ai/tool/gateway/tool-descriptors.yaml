@@ -6235,7 +6235,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: GENERATE
     riskLevel: MEDIUM
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
@@ -6243,7 +6243,7 @@ descriptors:
     overrideFlags:
       actionType: true
       riskLevel: true
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false

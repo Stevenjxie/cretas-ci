@@ -368,6 +368,20 @@ public class AIIntentConfigController {
         String innerMessage = response.getMessage();
         boolean hasInnerMessage = innerMessage != null && !innerMessage.isBlank();
 
+        if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(response.getIntentCode())) {
+            HttpStatus configurationError = switch (status == null ? "" : status) {
+                case "PERMISSION_DENIED", "NO_PERMISSION" -> HttpStatus.FORBIDDEN;
+                case "VALIDATION_FAILED" -> HttpStatus.BAD_REQUEST;
+                default -> null;
+            };
+            if (configurationError != null) {
+                var body = ApiResponse.<IntentExecuteResponse>error(configurationError.value(),
+                        hasInnerMessage ? innerMessage : defaultFailureMessage(status));
+                body.setData(response);
+                return ResponseEntity.status(configurationError).body(body);
+            }
+        }
+
         if (isFailureStatus(status)) {
             ApiResponse<IntentExecuteResponse> body = ApiResponse.error(
                     hasInnerMessage ? innerMessage : defaultFailureMessage(status));

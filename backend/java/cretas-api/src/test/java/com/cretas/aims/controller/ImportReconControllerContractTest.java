@@ -7,7 +7,9 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
 import com.cretas.aims.service.importrecon.ImportReconStore;
+import com.cretas.aims.service.importrecon.ImportReconTolerance;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -24,7 +26,8 @@ class ImportReconControllerContractTest {
     void onlyTheFactoryWithWholeFactoryScopeCanReadTheSummary() {
         var store = mock(ImportReconStore.class);
         var resolver = mock(DataScopeResolver.class);
-        var controller = new ImportReconController(store, new BusinessRowScope(resolver, null));
+        var controller = new ImportReconController(store, new BusinessRowScope(resolver, null),
+                mock(ImportReconToleranceConfig.class));
         var all = context(DataScope.ALL);
         var self = context(DataScope.SELF);
         var request = new MockHttpServletRequest();
@@ -47,11 +50,11 @@ class ImportReconControllerContractTest {
         var allowed = new MockHttpServletRequest();
         allowed.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, request.getAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(allowed));
-        var value = new ImportReconStore.Summary("NOT_CONFIGURED", null, 0, List.of());
+        var value = new ImportReconStore.Summary("NOT_CONFIGURED", null, 0, List.of(), ImportReconTolerance.DEFAULT);
         try {
             when(resolver.resolve(17L)).thenReturn(all);
             when(store.summary("F_A", null, null, null)).thenReturn(value);
-            assertThat(controller.summary("F_A", null, null, null, allowed).getData()).isEqualTo(value);
+            assertThat(controller.summary("F_A", null, null, null, allowed).getData().summary()).isEqualTo(value);
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }

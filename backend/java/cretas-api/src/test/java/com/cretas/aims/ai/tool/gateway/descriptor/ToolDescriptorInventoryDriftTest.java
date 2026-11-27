@@ -202,7 +202,8 @@ class ToolDescriptorInventoryDriftTest {
         // material_batch_use / reusable_container_ship_out / reusable_container_return_in / quality_check_create /
         // quality_defect_record)。此前它们 supportsPreview=false, 一线点了只会看到「预览模式暂不支持此意图类型」。
         // 2026-10-20: canonical purchase_order_create adds preview/permission/version (+1 each).
-        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(75);
+        // 2026-11-27: factory_config_agent adds the import-reconciliation tolerance preview.
+        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(76);
         // 2026-10-06: 52 → 53 / 12 → 13 (+1): report_sku_gross_margin 声明 procurement:price:view (售价/收入/成本门)
         // 2026-10-20: supplier_price_comparison declares the existing supplier READ matrix and v2 (+1 each).
         // 2026-10-29 S6 gated-data rule: 107 tools declare the codes / role gate of the direct API serving their data; S5-12 adds purchase_statistics requiresPermission.

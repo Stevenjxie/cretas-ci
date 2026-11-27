@@ -76,6 +76,7 @@ final class ImportReconEngine {
     }
 
     static Result compare(List<Workbook> books, Map<String, Profile> profiles, Map<String, BigDecimal> kgPerBox,
+                          ImportReconTolerance policy,
                           BiFunction<Sheet, Profile, List<Row>> load) {
         EnumMap<Role, List<SourceFile>> sources = new EnumMap<>(Role.class);
         for (Role role : Role.values()) sources.put(role, new ArrayList<>());
@@ -155,7 +156,7 @@ final class ImportReconEngine {
                 BigDecimal delta = (left == null ? BigDecimal.ZERO : left)
                         .subtract(right == null ? BigDecimal.ZERO : right);
                 BigDecimal tolerance = unit == Unit.BOX ? BigDecimal.ZERO :
-                        new BigDecimal("0.5").max(maxMagnitude(left, right).movePointLeft(3));
+                        policy.limit(maxMagnitude(left, right));
                 if (a != null && b != null && delta.abs().compareTo(tolerance) <= 0) {
                     equal.add(new Key(date, code));
                 } else if (delta.abs().compareTo(tolerance) > 0) {

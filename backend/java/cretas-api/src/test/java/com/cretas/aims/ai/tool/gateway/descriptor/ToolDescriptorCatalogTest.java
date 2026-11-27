@@ -123,7 +123,8 @@ class ToolDescriptorCatalogTest {
         // 周转框发出 + 归还 / 质检任务 + 不良登记), 同 ToolDescriptorInventoryDriftTest 的 override supportsPreview 44 → 52。
         // Controlled purchase now requires a real preview and current procurement permission.
         // user_disable v3 adds a zero-write preview; its FACTORY chat intent stays retired.
-        assertThat(statistics.previewSupported()).isEqualTo(59);
+        // 2026-11-27 RECON-TOL-1127: 59 → 60 (+1): factory_config_agent 改对账容差走「预览 → 确认」, 同 ToolDescriptorInventoryDriftTest。
+        assertThat(statistics.previewSupported()).isEqualTo(60);
         // 2026-10-06: 44 → 45 (+1): report_sku_gross_margin 现在声明 procurement:price:view
         // (它返回售价/收入/成本/毛利, 门与 App 里同一份数据的入口同口径; 见下方登记)。
         // Supplier comparison v2 declares the existing procurement/finance read permission policy.

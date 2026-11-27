@@ -167,7 +167,8 @@ public class ImportReconStore {
         Set<Long> known = new HashSet<>();
         active.forEach(book -> book.sheets().forEach(sheet -> known.addAll(sheet.observed())));
         if (reader.hasUnverifiedSource(factory, profiles.keySet(), known)) return Result.unchecked(Reason.UNVERIFIED_UPLOAD);
-        return compare(active, profiles, conversions(factory), (sheet, profile) -> reader.read(factory, sheet, profile));
+        return compare(active, profiles, conversions(factory), tolerance(factory),
+                (sheet, profile) -> reader.read(factory, sheet, profile));
     }
 
     Map<String, Profile> profiles(String factory) {
@@ -209,11 +210,20 @@ public class ImportReconStore {
 
     public record Run(String status, int checkedDays, int differences, int omitted,
                       List<Unchecked> unchecked, String checkedAt) {}
-    public record Summary(String status, Run run, long openCount, List<Difference> differences) {}
+    public record Summary(String status, Run run, long openCount, List<Difference> differences,
+                          ImportReconTolerance tolerance) {}
+
+    private ImportReconTolerance tolerance(String factory) {
+        List<String> settings = db.query("""
+                SELECT production_settings FROM factory_settings WHERE factory_id = ? AND deleted_at IS NULL
+                """, (rs, index) -> rs.getString(1), factory);
+        return ImportReconTolerance.read(settings.isEmpty() ? null : settings.getFirst());
+    }
 
     public Summary summary(String factory, LocalDate from, LocalDate to, String code) {
         Map<String, Profile> profiles = profiles(factory);
-        if (profiles.isEmpty()) return new Summary("NOT_CONFIGURED", null, 0, List.of());
+        ImportReconTolerance tolerance = tolerance(factory);
+        if (profiles.isEmpty()) return new Summary("NOT_CONFIGURED", null, 0, List.of(), tolerance);
         List<Run> runs = db.query("""
                 SELECT status, checked_days, differences, omitted, unchecked, checked_at
                   FROM import_recon_runs WHERE factory_id = ? ORDER BY id DESC LIMIT 1
@@ -246,7 +256,7 @@ public class ImportReconStore {
         List<Difference> diffs = db.query("SELECT evidence" + predicate + " ORDER BY biz_date DESC, product_code LIMIT ?",
                 (rs, i) -> decode(rs.getString(1), new TypeReference<Difference>() {}), factory, start, end, code, code, MAX_DIFFERENCES);
         return new Summary(pending ? "PENDING" : run == null ? "NOT_MEASURED" : run.status(), run,
-                Objects.requireNonNull(count), diffs);
+                Objects.requireNonNull(count), diffs, tolerance);
     }
 
     private String encode(Object value) {
