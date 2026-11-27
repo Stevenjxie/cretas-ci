@@ -4,6 +4,9 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import type { CsTableColumn } from '@/types/csTable';
+import { useT } from '@/i18n-pilot/useT';
+import PrintDocumentButton from '@/components/common/PrintDocumentButton.vue';
+import type { PrintableDocument } from '@/components/common/printDocument';
 
 interface DeliveryItem { id: number; productName?: string; deliveredQuantity?: number | string | null; unit?: string }
 interface Delivery {
@@ -12,6 +15,8 @@ interface Delivery {
   shipmentSequence?: number; deliveryDate?: string; status: string; items?: DeliveryItem[];
 }
 interface DeliveryPage { content: Delivery[]; totalElements: number }
+const props = defineProps<{ warehouse?: boolean }>();
+const { t } = useT();
 const auth = useAuthStore();
 const router = useRouter();
 const factoryId = computed(() => auth.factoryId);
@@ -46,6 +51,17 @@ const statuses: Record<string, string> = {
 function viewOrder(row: Delivery): void {
   if (row.salesOrderId) void router.push(`/sales/orders/${encodeURIComponent(row.salesOrderId)}`);
 }
+function isPrintable(row: Delivery): boolean {
+  return row.recordRole !== 'MASTER' && ['SHIPPED', 'DELIVERED'].includes(row.status);
+}
+function loadPrintDocument(row: Delivery): PrintableDocument | null {
+  if (!isPrintable(row) || !row.items?.length) return null;
+  const lines = row.items.flatMap(item => item.productName && item.deliveredQuantity != null && item.unit
+    ? [{ name: item.productName, quantity: item.deliveredQuantity, unit: item.unit }] : []);
+  return lines.length === row.items.length ? {
+    number: row.deliveryNumber, date: row.deliveryDate, party: row.customerName, lines,
+  } : null;
+}
 async function load(): Promise<void> {
   const version = ++requestVersion;
   const factory = factoryId.value;
@@ -53,7 +69,8 @@ async function load(): Promise<void> {
   if (!factory) { total.value = 0; error.value = '请先选择工厂'; return; }
   loading.value = true;
   try {
-    const response = await get<DeliveryPage>(`/${factory}/sales/deliveries`, { params: { page: page.value, size } });
+    const endpoint = props.warehouse ? 'warehouse/deliveries/history' : 'sales/deliveries';
+    const response = await get<DeliveryPage>(`/${factory}/${endpoint}`, { params: { page: page.value, size } });
     if (version !== requestVersion || factory !== factoryId.value) return;
     if (!response.success || !response.data || !Array.isArray(response.data.content) || !Number.isFinite(response.data.totalElements)) {
       throw new Error(response.message || '正式发货记录响应不完整，请重试');
@@ -74,11 +91,11 @@ onBeforeUnmount(() => { ++requestVersion; });
 <template>
   <section class="cs-card">
     <header class="cs-card-head">
-      <h2>正式发货记录</h2>
+      <h2>{{ warehouse ? t('print-documents.warehouse-history') : '正式发货记录' }}</h2>
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" @click="load">刷新</UButton>
     </header>
     <div class="body">
-      <UAlert class="explanation" color="info" variant="subtle" title="母发货单记录计划，子发运单记录各次发运；单次发货单沿用原有流程。各行数量按产品和单位展示，不跨单合计。" />
+      <UAlert v-if="!warehouse" class="explanation" color="info" variant="subtle" title="母发货单记录计划，子发运单记录各次发运；单次发货单沿用原有流程。各行数量按产品和单位展示，不跨单合计。" />
       <div v-if="error" role="alert" class="load-error"><UAlert :title="error" color="error" variant="subtle" /><UButton color="neutral" variant="outline" @click="load">重试</UButton></div>
       <UTable v-else :data="rows" :columns="columns" :loading="loading" class="cs-table" data-testid="formal-deliveries-table">
         <template #empty>暂无正式发货记录</template>
@@ -91,7 +108,10 @@ onBeforeUnmount(() => { ++requestVersion; });
           <div v-for="item in row.original.items || []" :key="item.id" class="item-line">{{ item.productName || '未提供产品名称' }}：{{ item.deliveredQuantity ?? '未提供数量' }} {{ item.unit || '未提供单位' }}</div><span v-if="!row.original.items?.length">未提供明细</span>
         </template>
         <template #status-cell="{ row }">{{ statuses[row.original.status] || row.original.status || '未提供' }}</template>
-        <template #actions-cell="{ row }"><UButton color="primary" variant="link" size="xs" :disabled="!row.original.salesOrderId" @click="viewOrder(row.original)">查看销售订单</UButton></template>
+        <template #actions-cell="{ row }">
+          <UButton v-if="!warehouse" color="primary" variant="link" size="xs" :disabled="!row.original.salesOrderId" @click="viewOrder(row.original)">查看销售订单</UButton>
+          <PrintDocumentButton v-if="isPrintable(row.original)" :kind="warehouse ? 'outbound' : 'delivery'" :load-document="() => loadPrintDocument(row.original)" />
+        </template>
       </UTable>
       <div v-if="!error" class="pager">
         <span class="count">共 {{ total }} 条</span>

@@ -1,0 +1,21 @@
+{
+  "print-documents.inbound": "Ricevuta di carico",
+  "print-documents.outbound": "Distinta di scarico",
+  "print-documents.delivery": "Documento di consegna",
+  "print-documents.number": "Numero documento",
+  "print-documents.date": "Data",
+  "print-documents.supplier": "Fornitore",
+  "print-documents.customer": "Cliente",
+  "print-documents.item": "Articolo",
+  "print-documents.received-quantity": "Qtà ricevuta",
+  "print-documents.shipped-quantity": "Qtà spedita",
+  "print-documents.unit": "Unità",
+  "print-documents.print": "Stampa",
+  "print-documents.loading": "Caricamento del documento…",
+  "print-documents.no-lines": "Questo documento non contiene righe stampabili.",
+  "print-documents.load-error": "Impossibile caricare il documento. Chiudi e riprova.",
+  "print-documents.paper": "Formato carta",
+  "print-documents.thermal": "Termica 80 mm",
+  "print-documents.close": "Chiudi",
+  "print-documents.warehouse-history": "Consegne completate"
+}

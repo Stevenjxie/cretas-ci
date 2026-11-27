@@ -1,0 +1,21 @@
+{
+  "print-documents.inbound": "Inbound receipt",
+  "print-documents.outbound": "Outbound slip",
+  "print-documents.delivery": "Delivery note",
+  "print-documents.number": "Document number",
+  "print-documents.date": "Date",
+  "print-documents.supplier": "Supplier",
+  "print-documents.customer": "Customer",
+  "print-documents.item": "Item",
+  "print-documents.received-quantity": "Qty received",
+  "print-documents.shipped-quantity": "Qty shipped",
+  "print-documents.unit": "Unit",
+  "print-documents.print": "Print",
+  "print-documents.loading": "Loading document…",
+  "print-documents.no-lines": "This document has no printable lines.",
+  "print-documents.load-error": "Unable to load the document. Close and try again.",
+  "print-documents.paper": "Paper template",
+  "print-documents.thermal": "80 mm thermal",
+  "print-documents.close": "Close",
+  "print-documents.warehouse-history": "Completed deliveries"
+}

@@ -1,0 +1,21 @@
+{
+  "print-documents.inbound": "入库单",
+  "print-documents.outbound": "出库单",
+  "print-documents.delivery": "发货单",
+  "print-documents.number": "单据编号",
+  "print-documents.date": "日期",
+  "print-documents.supplier": "供应商",
+  "print-documents.customer": "客户",
+  "print-documents.item": "品名",
+  "print-documents.received-quantity": "实收数量",
+  "print-documents.shipped-quantity": "实发数量",
+  "print-documents.unit": "单位",
+  "print-documents.print": "打印",
+  "print-documents.loading": "正在读取单据…",
+  "print-documents.no-lines": "此单据缺少可打印的明细。",
+  "print-documents.load-error": "读取单据失败，请关闭后重试。",
+  "print-documents.paper": "纸张模板",
+  "print-documents.thermal": "热敏 80 mm",
+  "print-documents.close": "关闭",
+  "print-documents.warehouse-history": "已完成发货"
+}

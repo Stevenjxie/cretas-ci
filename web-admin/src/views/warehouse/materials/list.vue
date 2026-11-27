@@ -5,6 +5,8 @@ import { CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDia
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
+import PrintDocumentButton from '@/components/common/PrintDocumentButton.vue';
+import type { PrintableDocument } from '@/components/common/printDocument';
 const { t } = useT();
 
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
@@ -182,6 +184,30 @@ const groupedSummary = computed<MaterialSummaryGroup[]>(() => {
 // 与「按物料汇总」共用同一份全量拉取(summaryRows) — 分组键 source_doc_id 早就存在于
 // material_batches, 这里只是纯前端聚合, 不新增请求。详见 ./groupBySourceDocument.ts。
 const groupedByDocument = computed<DocumentBatchGroup[]>(() => groupBatchesBySourceDocument(summaryRows.value));
+
+function isPurchaseReceipt(group: DocumentBatchGroup) {
+  return !group.isUnlinked && group.batches.some(batch => batch.sourceDocType === 'PURCHASE_RECEIVE' && batch.sourceDocNumber);
+}
+
+async function loadInboundDocument(group: DocumentBatchGroup): Promise<PrintableDocument | null> {
+  if (!factoryId.value || !isPurchaseReceipt(group)) return null;
+  const response = await get<{
+    id: string; receiveNumber: string; receiveDate: string; status: string; supplierName?: string;
+    items?: Array<{ materialName: string; receivedQuantity: number | string; unit: string }>;
+  }>(`/${factoryId.value}/warehouse/receiving/receipts/${encodeURIComponent(group.key)}`);
+  if (!response.success) throw new Error(response.message);
+  const receipt = response.data;
+  if (receipt?.id !== group.key || receipt.status !== 'CONFIRMED') return null;
+  if (!receipt.items?.length || receipt.items.some(item => !item.materialName || item.receivedQuantity == null || !item.unit)) return null;
+  return {
+    number: receipt.receiveNumber,
+    date: receipt.receiveDate,
+    party: receipt.supplierName,
+    lines: receipt.items.map(item => ({
+      name: item.materialName, quantity: item.receivedQuantity, unit: item.unit,
+    })),
+  };
+}
 
 /** 「按物料汇总」和「按收货单分组」都需要全量(不分页)批次数据, 与「按批次明细」的分页数据分开维护。 */
 function isAggregateView(mode: 'detail' | 'summary' | 'byDocument' = viewMode.value): boolean {
@@ -1038,6 +1064,7 @@ async function handleGenerateLabel(row: TableRow) {
           <el-table-column :label="t('warehouse.materials_list.label_bfe9311ee679')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.docLabel }}</span>
+              <PrintDocumentButton v-if="isPurchaseReceipt(row)" kind="inbound" :load-document="() => loadInboundDocument(row)" />
               <UBadge variant="soft" v-if="row.isUnlinked" color="info" size="sm" class="doc-group-unlinked-tag">
                 {{ t('warehouse.materials_list.text_2651a679b819') }}
               </UBadge>

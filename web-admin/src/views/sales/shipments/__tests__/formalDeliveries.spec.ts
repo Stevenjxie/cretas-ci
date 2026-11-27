@@ -19,10 +19,23 @@ const UPagination = defineComponent({
   name: 'UPagination', props: { page: { type: Number, default: 1 }, total: { type: Number, default: 0 } }, emits: ['update:page'],
   setup: () => () => h('nav'),
 });
-const render = () => mount(FormalDeliveries, { global: { stubs: { ...nuxtUiStubs, UButton, UPagination } } });
+const render = (warehouse = false) => mount(FormalDeliveries, {
+  props: { warehouse }, global: { stubs: { ...nuxtUiStubs, UButton, UPagination } },
+});
 
 beforeEach(() => { mocks.get.mockReset(); mocks.push.mockReset(); mocks.auth = reactive({ factoryId: 'A' }); });
 describe('formal delivery read model', () => {
+  it('uses warehouse-scoped history and exposes printing only for a real completed shipment', async () => {
+    mocks.get.mockResolvedValue(result([
+      { ...mother, status: 'SHIPPED' },
+      { ...mother, id: 'draft', recordRole: 'SHIPMENT', status: 'DRAFT' },
+      { ...mother, id: 'completed', recordRole: 'SHIPMENT', status: 'SHIPPED' },
+    ]));
+    const wrapper = render(true); await flushPromises();
+    expect(mocks.get).toHaveBeenCalledWith('/A/warehouse/deliveries/history', { params: { page: 1, size: 10 } });
+    expect(wrapper.findAll('[data-testid="document-print-open"]')).toHaveLength(1);
+    expect(wrapper.text()).not.toContain('查看销售订单');
+  });
   it('uses one-based server pagination, distinguishes roles and preserves per-item quantities', async () => {
     mocks.get.mockResolvedValue(result([mother, { ...mother, id: 'child', deliveryNumber: 'DEL-C', parentDeliveryId: 'delivery-id', recordRole: 'SHIPMENT', shipmentSequence: 1 }, { ...mother, id: 'single', recordRole: 'LEGACY', salesOrderId: null }], 11));
     const wrapper = render(); await flushPromises();

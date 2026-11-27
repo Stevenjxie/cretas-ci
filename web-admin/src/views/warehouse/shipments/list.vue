@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
+import FormalDeliveries from '@/views/sales/shipments/FormalDeliveries.vue';
+import { useT } from '@/i18n-pilot/useT';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -18,6 +20,7 @@ import { useNativeDemoAdapters } from '@/demo/f006NativeBridge';
 import { commerceAdapter, entityFromResponse } from '@/demo/nativeCommerceSteps';
 
 const authStore = useAuthStore();
+const { t } = useT();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('warehouse'));
@@ -26,7 +29,7 @@ const canViewPrice = computed(() => permissionStore.canViewPrice);
 // Issue #740 (六扇门 May10): Tab 切换 — 默认进入新的"待销售发货单确认"queue.
 //   legacy:  老 /shipments endpoint，只读展示存量记录
 //   sales:   新 /warehouse/deliveries/pending (销售推过来的发货单待 confirm)
-const activeTab = ref<'pending-sales' | 'legacy'>('pending-sales');
+const activeTab = ref<'pending-sales' | 'completed-sales' | 'legacy'>('pending-sales');
 
 const loading = ref(false);
 const tableData = ref<TableRow[]>([]);
@@ -89,6 +92,7 @@ const confirmColumns: TableColumn<(typeof confirmItems.value)[number]>[] = [
 const pendingCount = computed(() => pendingPagination.value.total);
 const tabItems = computed<TabsItem[]>(() => [
   { label: pendingCount.value > 0 ? `销售发货单待确认 ${pendingCount.value > 99 ? '99+' : pendingCount.value}` : '销售发货单待确认', value: 'pending-sales' },
+  { label: t('print-documents.warehouse-history'), value: 'completed-sales' },
   { label: '历史出货记录 (只读)', value: 'legacy' },
 ]);
 const sizeItems = [10, 20, 50, 100].map((v) => ({ label: `${v} 条/页`, value: v }));
@@ -483,6 +487,7 @@ function getStatusText(status: string) {
           </div>
         </template>
 
+        <FormalDeliveries v-else-if="activeTab === 'completed-sales'" warehouse />
         <template v-else>
           <UAlert
             color="warning"
