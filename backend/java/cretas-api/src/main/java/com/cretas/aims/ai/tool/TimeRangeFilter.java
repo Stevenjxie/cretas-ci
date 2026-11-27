@@ -3,6 +3,8 @@ package com.cretas.aims.ai.tool;
 import com.cretas.aims.util.DateRangeUtils;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.i18n.ChatReadMessages;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.SupportedLocale;
 
 import java.text.Normalizer;
 import java.time.DateTimeException;
@@ -10,9 +12,12 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 用户在对话里说的时间 (「上个月」「昨天」) 有没有真的用在查询上 —— 用了要说按什么时间查的, 没用要说出来。
@@ -95,6 +100,7 @@ public final class TimeRangeFilter {
     private static final Pattern NORMALIZED_TIME_SPAN = Pattern.compile(
             "\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 至 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\](?:\\h*期间)?");
     private static final TimeNormalizationRules RELATIVE_TIME = new TimeNormalizationRules();
+    private static final Map<RelativePeriod, Pattern> SALES_ORDER_PERIODS = salesOrderPeriods();
 
     /** 用户写明的公历日期。识别到无效日期或不完整区间时，请调用方要求更正。 */
     public static DateRangeUtils.DateRange explicitCalendarRange(String input, LocalDate today) {
@@ -167,6 +173,49 @@ public final class TimeRangeFilter {
         if (input == null) return false;
         String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
         return ORDER_TIME_HINT.matcher(text).find() || RELATIVE_TIME.containsTimeExpression(text);
+    }
+
+    /** Resolves a date entity after the decision model has selected the sales-order list. */
+    public static DateRangeUtils.DateRange salesOrderCalendarRange(String input, LocalDate today) {
+        var calendar = explicitCalendarRange(input, today);
+        if (input == null) return calendar;
+        String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
+        for (var period : SALES_ORDER_PERIODS.entrySet()) {
+            var matches = period.getValue().matcher(text);
+            if (!matches.find()) continue;
+            if (calendar != null) throw new DateTimeParseException("Ambiguous order dates", text, matches.start());
+            calendar = period.getKey().range(today);
+        }
+        return calendar;
+    }
+
+    private static Map<RelativePeriod, Pattern> salesOrderPeriods() {
+        Map<RelativePeriod, Pattern> patterns = new EnumMap<>(RelativePeriod.class);
+        for (RelativePeriod period : RelativePeriod.values()) {
+            String alternatives = SupportedLocale.languages().stream()
+                    .map(language -> OutputMessages.template("order-periods", language, period.name()))
+                    .filter(terms -> terms != null && !terms.isBlank())
+                    .flatMap(terms -> Arrays.stream(terms.split("\\|")))
+                    .distinct().map(Pattern::quote).collect(Collectors.joining("|"));
+            if (!alternatives.isEmpty()) {
+                patterns.put(period, Pattern.compile("(?<!\\p{L})(?:" + alternatives + ")(?!\\p{L})",
+                        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
+            }
+        }
+        return patterns;
+    }
+
+    private enum RelativePeriod {
+        THIS_MONTH, LAST_MONTH, THIS_WEEK, LAST_WEEK;
+
+        DateRangeUtils.DateRange range(LocalDate today) {
+            return switch (this) {
+                case THIS_MONTH -> DateRangeUtils.range(DateRangeUtils.getMonthStart(today), DateRangeUtils.getMonthEnd(today));
+                case LAST_MONTH -> THIS_MONTH.range(today.minusMonths(1));
+                case THIS_WEEK -> DateRangeUtils.range(DateRangeUtils.getWeekStart(today), DateRangeUtils.getWeekEnd(today));
+                case LAST_WEEK -> THIS_WEEK.range(today.minusWeeks(1));
+            };
+        }
     }
 
     /** The order list must resolve a time phrase from the original text or ask for a valid date. */

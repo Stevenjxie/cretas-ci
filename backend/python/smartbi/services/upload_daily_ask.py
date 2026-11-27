@@ -547,8 +547,8 @@ def _ratio_values(frame, formula, groups):
 def _column_label(column: str, locale: str) -> str:
     if locale == "zh-CN":
         return column
-    translated = ANSWER_TERMS.get(column) or ANSWER_TERMS.get(_metric_base(column))
-    return translated[locale == "it-IT"] if translated else column
+    terms = ANSWER_TERMS[locale]
+    return terms.get(column) or terms.get(_metric_base(column)) or column
 
 
 def _localize_header_units(column, locale):

@@ -11,7 +11,7 @@ import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactorySettingsRepository;
-import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
@@ -186,8 +186,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         List<SalesOrder> activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
                 factoryId, ACTIVE_SO_STATUSES, PageRequest.of(0, 500));
         if (activeOrders.isEmpty()) {
-            return buildSimpleResult(say("当前无未完成销售订单, 无需排产",
-                    "There are no open sales orders to schedule.", "Non ci sono ordini di vendita aperti da pianificare."),
+            return buildSimpleResult(say("noOpenOrders"),
                     buildEmptyEnvelope());
         }
 
@@ -212,9 +211,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         }
 
         if (demandByProduct.isEmpty()) {
-            return buildSimpleResult(say("所有未完成订单已全部发货, 无需排产",
-                    "All open orders have shipped. No production is needed.",
-                    "Tutti gli ordini aperti sono stati spediti. Non serve pianificare altra produzione."),
+            return buildSimpleResult(say("fullyDelivered"),
                     buildEmptyEnvelope());
         }
 
@@ -233,19 +230,17 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 .filter(pd -> matchesAny(pd.getProductName(), wanted)).toList();
         if (scopedDemand.isEmpty()) {
             List<ProductDemand> candidates = pending.stream().filter(pd -> pd.getNetShortage().signum() > 0).toList();
-            String candidateLabel = say("最近待排产的产品有：", "Products awaiting production: ", "Prodotti ancora da pianificare: ");
+            String candidateLabel = say("recentProducts");
             if (candidates.isEmpty()) {
                 candidates = pending;
-                candidateLabel = say("还有订单待交的产品有：", "Products with deliveries due: ", "Prodotti con consegne in sospeso: ");
+                candidateLabel = say("pendingProducts");
             }
             String names = candidates.stream().limit(10)
                     .map(pd -> pd.getProductName() != null ? pd.getProductName() : unnamedProduct())
-                    .collect(Collectors.joining(say("、", ", ", ", ")));
+                    .collect(Collectors.joining(say("separator")));
             Map<String, Object> data = buildEmptyEnvelope();
             data.put("needProductChoice", true);
-            return buildSimpleResult(say("没有找到您指的产品。%s%s。请告诉我是哪几个。",
-                    "I couldn't find those products. %s%s. Which products did you mean?",
-                    "Non ho trovato quei prodotti. %s%s. Quali prodotti intendevi?")
+            return buildSimpleResult(say("productNotFound")
                     .formatted(candidateLabel, names), data);
         }
         var overdueOrders = overdueOrders(scopedDemand, today);
@@ -253,19 +248,14 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 .filter(pd -> pd.getNetShortage().signum() > 0).toList();
         StringBuilder text = new StringBuilder();
         if (!overdueOrders.isEmpty()) {
-            text.append(say("有 %s 笔待交订单已逾期。", "Overdue orders awaiting delivery: %s. ",
-                    "Ordini scaduti ancora da consegnare: %s. ").formatted(overdueOrders.size()));
+            text.append(say("overdueCount").formatted(overdueOrders.size()));
         }
         if (shortage.isEmpty()) {
-            text.append(say("待交量已有在产批次覆盖，无需新排产。",
-                    "Production already underway covers the quantity still due.",
-                    "La produzione in corso copre le quantità ancora da consegnare."));
+            text.append(say("covered"));
             if (!overdueOrders.isEmpty()) {
                 text.append('\n').append(customersAndOrders());
                 appendOverdueOrders(text, overdueOrders, today);
-                text.append(say("\n先查看在产批次何时能完成，再联系逾期订单的客户确认能否改期或先补发一部分。",
-                        "\nCheck when current batches will finish, then ask the affected customers if they can reschedule or accept a partial shipment.",
-                        "\nVerifica quando saranno pronti i lotti in produzione, poi chiedi ai clienti se possono accettare una nuova data o una consegna parziale."));
+                text.append(say("checkActiveBatches"));
             }
             return buildSimpleResult(text.toString(), buildEmptyEnvelope());
         }
@@ -275,14 +265,12 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         List<Map<String, Object>> rows = new ArrayList<>();
         boolean schedulingQuestion = params.get("userQuery") instanceof String query
                 && BusinessQueryPhrases.productionDemandQuestion(query);
-        text.append(say("建议安排 %s 个产品生产。", "Products to schedule: %s.", "Prodotti da pianificare: %s.")
+        text.append(say("productsToSchedule")
                 .formatted(shortage.size()));
         if (displayed.size() < shortage.size()) {
-            text.append(say("本次列出 %s 项。", " Showing %s.", " Voci mostrate: %s.").formatted(displayed.size()));
+            text.append(say("shownCount").formatted(displayed.size()));
         }
-        text.append(say("\n\n| 产品 | 排多少 | 几人几班 | 最早交期 |\n",
-                        "\n\n| Product | Quantity to produce | Staffing and shifts | First delivery date |\n",
-                        "\n\n| Prodotto | Quantità da produrre | Addetti e turni | Prima consegna |\n"))
+        text.append(say("tableHeader"))
                 .append("| --- | --- | --- | --- |\n");
         StringBuilder details = new StringBuilder(customersAndOrders());
         appendOverdueOrders(details, overdueOrders, today);
@@ -291,18 +279,12 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             rows.add(row);
             appendScheduleRow(text, details, pd, row, schedulingQuestion, today);
         }
-        text.append(details).append(say("\n（排产量已扣除发货量和在产量。人数按产线配置，班次按每班 %s 小时估算。）",
-                "\nThe quantities exclude units shipped or already in production. Staffing follows the line settings. Each shift is estimated at %s hours.",
-                "\nLe quantità escludono i pezzi spediti o già in produzione. Gli addetti seguono la configurazione della linea. Ogni turno è stimato in %s ore.")
+        text.append(details).append(say("scheduleBasis")
                 .formatted(SHIFT_HOURS.toPlainString()));
         if (!overdueOrders.isEmpty()) {
-            text.append(say("\n\n先联系逾期订单的客户，确认能否改期或先补发一部分，再按交期安排其余订单。人数或班次待定的，补齐缺项后再排。",
-                    "\n\nAsk customers with overdue orders if they can reschedule or accept a partial shipment. Then schedule the remaining orders by delivery date. Fill in any missing staffing or shift details first.",
-                    "\n\nChiedi ai clienti con ordini scaduti se possono accettare una nuova data o una consegna parziale. Poi pianifica gli altri ordini per data di consegna. Prima completa i dati mancanti su addetti o turni."));
+            text.append(say("overdueNextSteps"));
         } else if (schedulingQuestion) {
-            text.append(say("\n\n先核对最早交期，再确认产线和班次。人数或班次待定的，补齐表中缺项后再排。",
-                    "\n\nCheck the first delivery date, then confirm the line and shifts. Fill in any missing staffing or shift details before scheduling.",
-                    "\n\nVerifica la prima consegna, poi conferma la linea e i turni. Completa i dati mancanti sugli addetti o sui turni prima di pianificare."));
+            text.append(say("scheduleNextSteps"));
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -319,9 +301,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         try {
             return LocalDate.now(clock.withZone(ZoneId.of(timezone.trim())));
         } catch (DateTimeException e) {
-            throw new BusinessException(say("工厂时区设置无效，请更正后再查询排产。",
-                    "Correct the factory time zone before checking the production schedule.",
-                    "Correggi il fuso orario dello stabilimento prima di consultare la pianificazione."));
+            throw new BusinessException(say("invalidTimezone"));
         }
     }
 
@@ -331,8 +311,8 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
     private static String deliveryLabel(LocalDate delivery, LocalDate today) {
         long days = overdueDays(delivery, today);
-        String date = Objects.toString(delivery, say("未填交期", "No delivery date", "Consegna senza data"));
-        return days > 0 ? date + say("，已逾期 %s 天", ", overdue by %s days", ", in ritardo di %s giorni")
+        String date = Objects.toString(delivery, say("noDeliveryDate"));
+        return days > 0 ? date + say("overdueDays")
                 .formatted(days) : date;
     }
 
@@ -358,13 +338,13 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             PendingOrder order = products.getFirst().order();
             details.append('\n');
             appendOrderName(details, order);
-            details.append(say("（%s）待交 ", " (%s), due: ", " (%s), da consegnare: ")
+            details.append(say("dateAndQuantity")
                     .formatted(deliveryLabel(order.deliveryDate(), today)));
             details.append(products.stream().map(product ->
                     Objects.toString(product.demand().getProductName(), unnamedProduct()) + " "
                             + formatQuantitiesByUnit(product.order().pendingByUnit()))
-                    .collect(Collectors.joining(say("、", ", ", ", "))));
-            details.append(say("。\n", ".\n", ".\n"));
+                    .collect(Collectors.joining(say("separator"))));
+            details.append(say("lineEnd"));
         }
         List<List<PendingProduct>> remainingOrders = sortedOrders.subList(shownCount, sortedOrders.size());
         if (!remainingOrders.isEmpty()) {
@@ -375,9 +355,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                             (unit, quantity) -> totalsByUnit.merge(unit, quantity, BigDecimal::add));
                 }
             }
-            details.append(say("\n另有 %s 笔逾期订单，合计 %s。\n",
-                    "\nThere are %s more overdue orders totaling %s.\n",
-                    "\nCi sono altri %s ordini in ritardo, per un totale di %s.\n")
+            details.append(say("remainingOverdue")
                     .formatted(remainingOrders.size(), formatQuantitiesByUnit(totalsByUnit)));
         }
     }
@@ -385,14 +363,14 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
     private static String formatQuantitiesByUnit(Map<String, BigDecimal> quantitiesByUnit) {
         return quantitiesByUnit.entrySet().stream()
                 .map(entry -> qtyWithUnit(entry.getValue(), displayUnit(entry.getKey())))
-                .collect(Collectors.joining(say("、", ", ", ", ")));
+                .collect(Collectors.joining(say("separator")));
     }
 
     private static void appendOrderName(StringBuilder details, PendingOrder order) {
         if (order.customerName() != null && !order.customerName().isBlank()) {
             details.append(order.customerName()).append(' ');
         }
-        details.append(Objects.toString(order.orderNumber(), say("未填单号", "Order without a number", "Ordine senza numero")));
+        details.append(Objects.toString(order.orderNumber(), say("noOrderNumber")));
     }
 
     private List<String> requestedProductNames(Map<String, Object> params) {
@@ -424,29 +402,22 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         return unit == null || unit.isBlank() ? n : n + " " + unit;
     }
 
-    private static String say(String chinese, String english, String italian) {
-        return AiOutputLanguage.choose(RequestLocaleContext.currentLanguage(), chinese, english, italian);
+    private static String say(String key) {
+        return OutputMessages.render("production-demand", RequestLocaleContext.currentLanguage(), key);
     }
 
     private static String unnamedProduct() {
-        return say("(未命名)", "(unnamed)", "(senza nome)");
+        return say("unnamedProduct");
     }
 
     private static String customersAndOrders() {
-        return say("\n客户与订单\n", "\nCustomers and orders\n", "\nClienti e ordini\n");
+        return say("customersAndOrders");
     }
 
     private static String displayUnit(String unit) {
         if (unit == null) return null;
-        return switch (unit) {
-            case "公斤", "千克" -> say(unit, "kg", "kg");
-            case "盒" -> say(unit, "boxes", "scatole");
-            case "袋" -> say(unit, "bags", "sacchetti");
-            case "件", "个" -> say(unit, "units", "unità");
-            case "包" -> say(unit, "packs", "confezioni");
-            case "箱" -> say(unit, "cases", "cartoni");
-            default -> unit;
-        };
+        String key = "unit." + unit;
+        return OutputMessages.has("production-demand", RequestLocaleContext.currentLanguage(), key) ? say(key) : unit;
     }
 
     @SuppressWarnings("unchecked")
@@ -462,46 +433,44 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         List<String> missing = (List<String>) row.get("staffingMissing");
         summary.append("| ").append(tableCell(name)).append(" | ")
                 .append(tableCell(qtyWithUnit(demand.getNetShortage(), displayUnit(demand.getUnit()))))
-                .append(" | ").append(shifts == null ? say("班次待估", "Shifts to estimate", "Turni da stimare")
-                        : say("%s 个班", "%s shifts", "%s turni").formatted(shifts))
-                .append(say("、", ", ", ", ")).append(workers == null ? say("人数待定", "Staffing to confirm", "Addetti da confermare")
-                        : say("每班 %s 人", "%s staff per shift", "%s addetti per turno").formatted(workers));
+                .append(" | ").append(shifts == null ? say("shiftsUnknown")
+                        : say("shifts").formatted(shifts))
+                .append(say("separator")).append(workers == null ? say("workersUnknown")
+                        : say("workers").formatted(workers));
         if (showMissingInTable && !missing.isEmpty()) {
-            summary.append(say("（缺%s）", " (missing %s)", " (manca: %s)")
-                    .formatted(tableCell(String.join(say("、", ", ", ", "), missing))));
+            summary.append(say("missing")
+                    .formatted(tableCell(String.join(say("separator"), missing))));
         }
         summary.append(" | ").append(deliveryLabel(demand.earliestDelivery, today)).append(" |\n");
 
         details.append('\n').append(name);
         if (orders.isEmpty()) {
-            details.append(say("的", ". ", ". "));
+            details.append(say("customerSuffix"));
         } else {
-            details.append(say("：", ": ", ": "));
+            details.append(say("orderSeparator"));
             for (int i = 0; i < Math.min(2, orders.size()); i++) {
                 PendingOrder order = orders.get(i);
-                if (i > 0) details.append(say("；", ". ", ". "));
+                if (i > 0) details.append(say("orderBreak"));
                 appendOrderName(details, order);
-                details.append(say(" 待交 ", " due ", " da consegnare "))
+                details.append(say("pendingQuantity"))
                         .append(qtyWithUnit(order.quantity(), displayUnit(demand.getUnit())))
-                        .append(say("（%s）", " (%s)", " (%s)").formatted(deliveryLabel(order.deliveryDate(), today)));
+                        .append(say("deliverySuffix").formatted(deliveryLabel(order.deliveryDate(), today)));
             }
-            if (orders.size() > 2) details.append(say("；另 %s 单", ". Other orders: %s", ". Altri ordini: %s")
+            if (orders.size() > 2) details.append(say("moreOrders")
                     .formatted(orders.size() - 2));
-            details.append(say("。", ". ", ". "));
+            details.append(say("sentenceBreak"));
         }
-        details.append(say("产线：", "Line: ", "Linea: ")).append(row.get("recommendedLineName"));
+        details.append(say("lineLabel")).append(row.get("recommendedLineName"));
         if (!showMissingInTable && !missing.isEmpty()) {
-            details.append(say("（缺%s）", " (missing %s)", " (manca: %s)")
-                    .formatted(String.join(say("、", ", ", ", "), missing)));
+            details.append(say("missing")
+                    .formatted(String.join(say("separator"), missing)));
         }
-        details.append(say("。", ".", "."));
+        details.append(say("sentenceEnd"));
         if (Set.of("盒", "袋", "件", "包", "箱", "个").contains(demand.getUnit())
                 && (demand.getNetShortage().stripTrailingZeros().scale() > 0
                     || demand.pendingOrders.values().stream()
                         .anyMatch(order -> order.quantity().stripTrailingZeros().scale() > 0))) {
-            details.append(say("小数来自订单待交量和在产量的原始记录。",
-                    " Decimal quantities come from the order and production records.",
-                    " Le quantità decimali provengono dalle registrazioni degli ordini e della produzione."));
+            details.append(say("fractionBasis"));
         }
         details.append('\n');
     }
@@ -550,11 +519,9 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
      */
     private void applyStaffing(String factoryId, ProductDemand pd, Map<String, Object> row) {
         List<String> missing = new ArrayList<>();
-        row.put("recommendedLineName", say("未配置产线", "No line configured", "Linea non configurata"));
+        row.put("recommendedLineName", say("noLine"));
         row.put("staffingMissing", missing);
-        row.put("staffingBasis", say("所需班次 = 待产量 ÷ 产线小时产能 ÷ %s 小时/班 (向上取整)；每班人数 = 产线标准人数",
-                "Shifts are rounded up using the pending quantity, hourly line capacity and %s hours per shift. Staffing follows the line standard.",
-                "I turni sono arrotondati per eccesso in base alla quantità da produrre, alla capacità oraria e a %s ore per turno. Gli addetti seguono lo standard della linea.")
+        row.put("staffingBasis", say("staffingBasis")
                 .formatted(SHIFT_HOURS.toPlainString()));
 
         List<ProductionLineCapacityConfig> effective = capacityConfigRepository
@@ -572,8 +539,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 .max(Comparator.comparing(ProductionLineCapacityConfig::getCapacityPerHour))
                 .orElse(null);
         if (best == null) {
-            missing.add(say("该产品按「%s」计的产线小时产能", "hourly line capacity in %s for this product",
-                    "capacità oraria della linea in %s per questo prodotto").formatted(displayUnit(pd.getUnit())));
+            missing.add(say("missingCapacity").formatted(displayUnit(pd.getUnit())));
             return;
         }
 
@@ -581,7 +547,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 .findByIdAndFactoryIdAndDeletedAtIsNull(best.getProductionLineId(), factoryId)
                 .orElse(null);
         String lineName = line != null && line.getName() != null && !line.getName().isBlank()
-                ? ProductionLineLabels.display(line.getName()) : say("未命名产线", "Unnamed line", "Linea senza nome");
+                ? ProductionLineLabels.display(line.getName()) : say("unnamedLine");
         row.put("recommendedLineName", lineName);
 
         BigDecimal hours = pd.getNetShortage().divide(best.getCapacityPerHour(), 1, RoundingMode.UP);
@@ -591,7 +557,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
         Integer standard = line != null ? line.getStandardWorkers() : null;
         if (standard == null || standard <= 0) {
-            missing.add(say("产线「%s」的标准人数", "standard staffing for line %s", "numero standard di addetti per la linea %s")
+            missing.add(say("missingStaffing")
                     .formatted(lineName));
         } else {
             row.put("requiredWorkersPerShift", standard);

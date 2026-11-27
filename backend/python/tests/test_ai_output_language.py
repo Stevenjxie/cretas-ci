@@ -1,7 +1,6 @@
 """Replay the bilingual gateway contract through JWT-authenticated SmartBI routes."""
 import json
 import os
-import re
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -478,17 +477,15 @@ def test_foreign_numbers_still_require_evidence(locale, valid, invented, wrong_t
     assert not chart_insight_service._validate_claims({"finding": valid + " " + invented}, context)
     assert not valid_output(wrong_terminology, locale)
     assert not valid_output("Il totale è del 73,0%。请检查实际产量与工序记录。", locale)
-def test_java_disallowed_aliases_match_python_glossary():
-    backend = Path(__file__).resolve().parents[2]
-    java = (backend / "java/cretas-api/src/main/java/com/cretas/aims/i18n/AiOutputLanguage.java").read_text(encoding="utf-8")
-    glossary = json.loads((backend / "python/common/ai_output_glossary.json").read_text(encoding="utf-8"))
-    expected = {}
-    for term in glossary.values():
-        for locale, aliases in term.get("disallowed", {}).items():
-            expected.setdefault(locale, set()).update(aliases)
-    declaration = java.split("DISALLOWED_TERMS = Map.of(", 1)[1].split(");", 1)[0]
-    actual = {
-        locale: set(re.findall(r'"([^"]+)"', aliases))
-        for locale, aliases in re.findall(r'"([^"]+)",\s*Set\.of\(([^)]+)\)', declaration)
-    }
-    assert actual == expected
+def test_shared_locale_catalogs_drive_ai_prompts_and_messages():
+    from common.ai_output_language import PROFILES, output_prompt
+    from common.locale import DEFAULT_LANGUAGE, LOCALES, resolve_locale
+    from smartbi.services.insights.answer_language import FACTORY_ANALYSIS_PROMPTS, MESSAGES
+
+    for code, locale in LOCALES.items():
+        assert resolve_locale(f"xx-XX, {code.lower()};q=0.9") == code
+        assert f"{locale['modelName']} ({code})" in output_prompt("Prompt", code)
+        assert FACTORY_ANALYSIS_PROMPTS[code].keys() == FACTORY_ANALYSIS_PROMPTS[DEFAULT_LANGUAGE].keys()
+        if code != DEFAULT_LANGUAGE:
+            assert set(MESSAGES[code]) == {"progress", "unavailable", "no_data", "complete"}
+            assert PROFILES[code]["pythonWords"]

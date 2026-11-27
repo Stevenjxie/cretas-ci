@@ -1,0 +1,20 @@
+{
+  "defaultLocale": "zh-CN",
+  "locales": [
+    {
+      "code": "zh-CN",
+      "fallback": null,
+      "modelName": "Simplified Chinese"
+    },
+    {
+      "code": "en-US",
+      "fallback": "zh-CN",
+      "modelName": "English"
+    },
+    {
+      "code": "it-IT",
+      "fallback": "zh-CN",
+      "modelName": "Italian"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import com.cretas.aims.service.ResultFormatterService;
 import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherReportScope;
 import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -862,15 +863,16 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             return restricted ? VoucherReportScope.emptyInScopeMessage(period, name) : period + " 暂无" + name + "数据。";
         }
         if (Boolean.TRUE.equals(data.get("amountsHidden")) || items.isEmpty()) {
-            String[] names = switch (name) {
-                case "利润表" -> new String[]{"Income statement", "Conto economico"};
-                case "资产负债表" -> new String[]{"Balance sheet", "Stato patrimoniale"};
-                default -> new String[]{"Cash flow statement", "Rendiconto finanziario"};
+            String language = RequestLocaleContext.currentLanguage();
+            if (!AiOutputLanguage.foreign(language)) return period + " " + name + "：没有可显示的金额。";
+            String key = switch (name) {
+                case "利润表" -> "income";
+                case "资产负债表" -> "balance";
+                default -> "cashFlow";
             };
             String range = "本期".equals(period) ? "" : period.replace(" 至 ", " – ") + " ";
-            return AiOutputLanguage.choose(RequestLocaleContext.currentLanguage(), period + " " + name + "：没有可显示的金额。",
-                    range + names[0] + ": There are no amounts to show for this statement.",
-                    range + names[1] + ": Non ci sono importi da mostrare per questo prospetto.");
+            return OutputMessages.render("ai-output", language, "statement.empty", range,
+                    OutputMessages.render("ai-output", language, "statement." + key));
         }
         String text = period + (restricted ? " 当前账号的数据范围内 " : " ") + name + "： "
                 + items.toString().replaceAll("^( / )+|( / )+$", "").replace(" /  / ", " / ");

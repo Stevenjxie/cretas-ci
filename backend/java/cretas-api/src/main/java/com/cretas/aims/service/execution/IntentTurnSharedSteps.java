@@ -257,7 +257,8 @@ public final class IntentTurnSharedSteps {
             response.setMessage(finalFT);
         }
         // Sprint 9 P0.2: Workdesk / Skill 编排输出 (下划线元数据、原始 JSON、裸模板) 交模型写成中文摘要
-        if (summarizer != null && priceMasked) {
+        boolean localizedOrders = priceMasked && SalesOrderPeriodReply.apply(response);
+        if (!localizedOrders && summarizer != null && priceMasked) {
             try {
                 summarizer.apply(response, factoryId);
             } catch (Exception e) {

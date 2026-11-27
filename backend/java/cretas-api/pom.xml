@@ -537,6 +537,9 @@
                         </goals>
                         <configuration>
                             <target>
+                                <fail message="Missing shared backend language manifest: backend/python/common/locales.json">
+                                    <condition><not><available file="${project.basedir}/../../python/common/locales.json" type="file"/></not></condition>
+                                </fail>
                                 <fail message="backend/python/common/training_rule_words.json is missing: the training-sample filter word list is copied into the jar from there (copy-training-rule-words).">
                                     <condition>
                                         <not>
@@ -566,6 +569,25 @@
                                     <directory>${project.basedir}/../../python/common</directory>
                                     <includes>
                                         <include>training_rule_words.json</include>
+                                    </includes>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-backend-locales</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>copy-resources</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/i18n</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/../../python/common</directory>
+                                    <includes>
+                                        <include>locales.json</include>
+                                        <include>ai_output_*.json</include>
+                                        <include>ai_output_glossary.json</include>
                                     </includes>
                                     <filtering>false</filtering>
                                 </resource>

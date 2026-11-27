@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.grounding;
 
 import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.OutputMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -570,13 +571,9 @@ public class FactoryNumberProvenance {
         String body = kept.toString().replaceAll("\\n{3,}", "\n\n").strip();
         String meaningful = body.replaceAll("[\\s#*\\-_>|:：。，,、]", "");
         if (meaningful.length() < MIN_REMAINING_CHARS) {
-            return AiOutputLanguage.choose(language, NOTHING_LEFT_MESSAGE,
-                    "Numeric statements that could not be verified against the query results were omitted.",
-                    "Le frasi con numeri non verificabili nei risultati della ricerca sono state omesse.");
+            return OutputMessages.render("ai-output", language, "provenance.omitted");
         }
-        String note = AiOutputLanguage.choose(language, REDACTION_NOTE_TEMPLATE,
-                "(Numeric values that could not be verified: %d. The corresponding statements were omitted.)",
-                "(Valori numerici non verificabili: %d. Le frasi corrispondenti sono state omesse.)");
+        String note = OutputMessages.render("ai-output", language, "provenance.note");
         return body + "\n\n" + String.format(note, unsourced.size());
     }
 

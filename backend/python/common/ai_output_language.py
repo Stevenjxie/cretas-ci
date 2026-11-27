@@ -5,21 +5,19 @@ import json
 import re
 from pathlib import Path
 
-from common.locale import ACCEPT_LANGUAGE, DEFAULT_LANGUAGE, resolve_locale
+from common.locale import ACCEPT_LANGUAGE, DEFAULT_LANGUAGE, LOCALES, resolve_locale
 
 
 DEFAULT_AI_LOCALE = DEFAULT_LANGUAGE
-_LANGUAGES = {"zh-CN": "Simplified Chinese", "en-US": "English", "it-IT": "Italian"}
+PROFILES = {
+    code: json.loads(Path(__file__).with_name(f"ai_output_{code}.json").read_text(encoding="utf-8"))
+    for code in LOCALES
+}
 _GLOSSARY = json.loads(Path(__file__).with_name("ai_output_glossary.json").read_text(encoding="utf-8"))
 _HAN = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]")
 _MARKDOWN = re.compile(r"\*\*|\x60|(?m:^\s*(?:#{1,6}|\*)\s)")
 _WORDS = re.compile(r"[^\W\d_]+", re.UNICODE)
-_LANGUAGE_WORDS = {
-    "en-US": set(("a an and at batch by check cost for from in input is of on output packaging "
-                  "production quantity revenue the this to was were with yield").split()),
-    "it-IT": set(("a al alla che con confezionamento costo da dal dei del della di e è fatturato "
-                  "gli i il la le lo lotto nel per produzione quantità resa si sono stati state totale tra un una").split()),
-}
+_LANGUAGE_WORDS = {code: set(profile["pythonWords"]) for code, profile in PROFILES.items()}
 _MAX_FOREIGN_HAN_SHARE = 0.05
 
 
@@ -29,8 +27,10 @@ def request_ai_locale(request) -> str:
 
 
 def output_prompt(prompt: str | None, locale: str) -> str:
-    glossary = "\n".join(f"{term} = {row[locale]}" for term, row in _GLOSSARY.items())
-    decimal = "Use a decimal comma, with no thousands separators." if locale == "it-IT" else (
+    fallback = LOCALES[locale]["fallback"] or DEFAULT_LANGUAGE
+    glossary = "\n".join(f"{term} = {row.get(locale) or row.get(fallback) or row[DEFAULT_LANGUAGE]}"
+                         for term, row in _GLOSSARY.items())
+    decimal = "Use a decimal comma, with no thousands separators." if PROFILES[locale]["decimalSeparator"] == "," else (
         "Use a decimal point, with no thousands separators."
     )
     foreign_prose = (
@@ -39,7 +39,7 @@ def output_prompt(prompt: str | None, locale: str) -> str:
         if locale != DEFAULT_AI_LOCALE else ""
     )
     return (
-        f"{prompt or ''}\n\nWrite all user-visible prose in {_LANGUAGES[locale]} ({locale}), "
+        f"{prompt or ''}\n\nWrite all user-visible prose in {LOCALES[locale]['modelName']} ({locale}), "
         "even if the question and source data use another language. This overrides conflicting prose language "
         "and formatting instructions while preserving the requested output structure. Lead with the answer. "
         "Use short, complete sentences, name what each figure measures, explain why an action helps, "
@@ -64,8 +64,8 @@ def valid_output(text: str, locale: str, *, names=()) -> bool:
     if not letters or len(_HAN.findall(prose)) / letters > _MAX_FOREIGN_HAN_SHARE:
         return False
     words = set(_WORDS.findall(prose.casefold()))
-    other = "en-US" if locale == "it-IT" else "it-IT"
-    if len(words & _LANGUAGE_WORDS[locale]) <= len(words & _LANGUAGE_WORDS[other]):
+    matches = len(words & _LANGUAGE_WORDS[locale])
+    if not matches or any(len(words & markers) >= matches for code, markers in _LANGUAGE_WORDS.items() if code != locale):
         return False
     return all(
         not re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", prose, re.IGNORECASE)

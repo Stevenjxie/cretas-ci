@@ -734,7 +734,7 @@ public class ToolDispatchService {
                     orderWindow = purchaseRead
                             ? TimeRangeFilter.orderRangeFromSentence(originalInput,
                                     LocalDate.now(purchaseQueryClock.withZone(PURCHASE_FACTORY_ZONE)))
-                            : TimeRangeFilter.explicitCalendarRange(originalInput, LocalDate.now());
+                            : TimeRangeFilter.salesOrderCalendarRange(originalInput, LocalDate.now());
                 } catch (java.time.format.DateTimeParseException invalidDate) {
                     return readTurnRefusal(intent, "FAILED", "参数验证失败: 订单日期无效，请换一种说法，给出具体日期或起止日期。");
                 }

@@ -1,14 +1,18 @@
 """Locale contract shared with the Java API."""
 
+import json
 import re
+from pathlib import Path
 from typing import Optional
 
 ACCEPT_LANGUAGE = "Accept-Language"
 CONTENT_LANGUAGE = "Content-Language"
-DEFAULT_LANGUAGE = "zh-CN"
-_SUPPORTED = {"zh-cn": DEFAULT_LANGUAGE, "en-us": "en-US", "it-it": "it-IT"}
+_MANIFEST = json.loads(Path(__file__).with_name("locales.json").read_text(encoding="utf-8"))
+DEFAULT_LANGUAGE = _MANIFEST["defaultLocale"]
+LOCALES = {entry["code"]: entry for entry in _MANIFEST["locales"]}
+_SUPPORTED = {code.lower(): code for code in LOCALES}
 _RANGE = re.compile(
-    r"([a-z]{2}-[a-z]{2})(?:[ \t]*;[ \t]*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?"
+    r"([a-z]{2,8}(?:-[a-z0-9]{1,8})*)(?:[ \t]*;[ \t]*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?"
 )
 
 

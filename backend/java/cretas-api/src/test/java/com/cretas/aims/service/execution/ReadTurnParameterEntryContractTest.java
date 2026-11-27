@@ -35,6 +35,7 @@ import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.conversation.ConversationMemoryRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.AgentOrchestrator;
@@ -142,6 +143,31 @@ class ReadTurnParameterEntryContractTest {
         assertThat(invalid.getStatus()).isEqualTo("FAILED");
         assertThat(invalid.getMessage()).contains("日期无效");
         verify(h.sales, times(2)).getSalesOrdersFiltered(anyString(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void verifiedOrderListHasLocalizedDatesAndRowsAtBothEntries(Entry entry) throws Exception {
+        for (String[] sample : List.of(
+                new String[]{"en-US", "List the orders during this month", "Sales orders from ", " to "},
+                new String[]{"it-IT", "Elenca gli ordini di questo mese", "Ordini di vendita dal ", " al "},
+                new String[]{"it-IT", "List the orders during this month", "Ordini di vendita dal ", " al "},
+                new String[]{"en-US", "Elenca gli ordini di questo mese", "Sales orders from ", " to "})) {
+            Harness h = new Harness(entry);
+            h.bindPriceActor(ROLE);
+            h.recognize(sample[1], h.orderList);
+            try (var scope = RequestLocaleContext.bind(sample[0])) {
+                var reply = h.say(sample[1]);
+                assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+                assertThat(reply.getIntentCode()).isEqualTo("ORDER_LIST");
+                String summary = sample[2] + thisMonthStart + sample[3] + thisMonthEnd + ": 45.";
+                String limit = "it-IT".equals(sample[0]) ? "Sono mostrati i primi 5 ordini di questa pagina."
+                        : "Showing the first 5 orders on this page.";
+                assertThat(reply.getMessage()).contains(summary, "SO-1", "SO-5", limit).doesNotContain("SO-6");
+                assertThat(reply.getFormattedText()).contains(summary, "SO-1", "SO-5", limit).doesNotContain("SO-6");
+                verify(h.sales).getSalesOrdersFiltered(FACTORY, null, thisMonthStart, thisMonthEnd, 1, 20);
+            }
+        }
     }
 
     @ParameterizedTest

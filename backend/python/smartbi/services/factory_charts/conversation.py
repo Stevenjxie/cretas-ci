@@ -23,7 +23,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
 
-from common.ai_output_language import DEFAULT_AI_LOCALE
+from common.ai_output_language import DEFAULT_AI_LOCALE, PROFILES
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, normalize_question, result_key
 from smartbi.services.insights.answer_language import ANSWER_TERMS as _ANSWER_TERMS
 from . import native_period
@@ -578,11 +578,9 @@ def limitations_for(selected: Sequence[Mapping[str, Any]], catalog: Sequence[Map
 def render_quantity(value: str, unit: str, locale: str) -> str:
     if locale == DEFAULT_AI_LOCALE:
         return f"{value}{unit}"
-    italian = locale == "it-IT"
-    if italian:
+    if PROFILES[locale]["decimalSeparator"] == ",":
         value = value.translate(str.maketrans(".,", ",."))
-    translated = _ANSWER_TERMS.get(unit)
-    return f"{value} {translated[italian] if translated else unit}"
+    return f"{value} {_ANSWER_TERMS[locale].get(unit, unit)}"
 
 
 def quantity_fact(label: str, source: str, row: Mapping[str, Any], candidate_id: str) -> dict[str, Any]:
@@ -608,28 +606,17 @@ def render_stock_minimums(rows, locale):
     from .metrics import display
 
     configured, checked, low, unchecked = native_period.stock_minimum_status(rows)
-    language = {"en-US": 1, "it-IT": 2}.get(locale, 0)
-    no_settings = ("没有设置最低库存，无法判断不足。", "No minimum stock levels are configured.",
-                   "Non sono impostate soglie minime di giacenza.")
-    no_shortage = ("已核对的物料没有低于最低库存。", "No verified materials are below their minimum stock.",
-                   "Nessun materiale verificato è sotto la soglia minima.")
-    no_comparable = ("没有可按同一单位核对最低库存的物料。", "No materials could be checked in the configured unit.",
-                     "Nessun materiale è verificabile nell’unità configurata.")
-    limit_label = ("最低库存", "minimum", "soglia minima")[language]
+    text = PROFILES[locale]["chartText"]
+    limit_label = text["minimum"]
     lines = []
     for name, available, minimum, unit in low:
         actual = render_quantity(display(available), unit, locale)
         limit = render_quantity(display(minimum), unit, locale)
         lines.append(f"{name} {actual}（{limit_label} {limit}）")
     if not lines:
-        messages = no_shortage if checked else no_comparable if configured else no_settings
-        lines.append(messages[language])
-    reasons = {
-        "unconfigured": ("未设最低库存，未判断", "Minimum not configured; unchecked", "Soglia non impostata; non verificato"),
-        "unit": ("单位不一致，未判断", "Units differ; unchecked", "Unità diverse; non verificato"),
-        "unavailable": ("余额不可核对，未判断", "Balance unavailable; unchecked", "Saldo non verificabile"),
-    }
-    limitations = [f"{reasons[key][language]}：{'、'.join(names)}" for key, names in unchecked.items()]
+        key = "noShortage" if checked else "noComparable" if configured else "noSettings"
+        lines.append(text[key])
+    limitations = [f"{text[key]}：{'、'.join(names)}" for key, names in unchecked.items()]
     return "\n".join([*lines, *limitations]), limitations
 
 
@@ -651,16 +638,18 @@ def _daily_series(question, selected):
 
 
 def _render_foreign_facts(selected, facts, limitations, locale, daily):
-    italian = locale == "it-IT"
+    text = PROFILES[locale]["chartText"]
+    terms = _ANSWER_TERMS[locale]
+    decimal_comma = PROFILES[locale]["decimalSeparator"] == ","
 
     def label(value, fallback):
-        if value in _ANSWER_TERMS:
-            return _ANSWER_TERMS[value][italian]
+        if value in terms:
+            return terms[value]
         return fallback if not value or re.search(r"[\u3400-\u9fff]", value) else value
 
     def amount(value, unit):
         number = str(value)
-        if italian and re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", number):
+        if decimal_comma and re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", number):
             number = number.translate(str.maketrans(".,", ",."))
         return f"{number}{' ' if unit and unit != '%' else ''}{unit}"
 
@@ -670,9 +659,9 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
         value = fact["value"]
         if value is None or value == "" or re.search(r"[\u3400-\u9fff]", str(value)):
             continue
-        chart = label(titles.get(fact["candidateId"]), "Grafico selezionato" if italian else "Selected chart")
-        metric = label(fact["label"], "indicatore" if italian else "indicator")
-        unit = label(fact["unit"], "nell'unità del grafico" if italian else "in the chart's unit") if fact["unit"] else ""
+        chart = label(titles.get(fact["candidateId"]), text["selectedChart"])
+        metric = label(fact["label"], text["indicator"])
+        unit = label(fact["unit"], text["unitFallback"]) if fact["unit"] else ""
         lines.append(f"{chart}, {metric}: {amount(value, unit)}.")
         if len(lines) == 8:
             break
@@ -680,17 +669,14 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
         from .metrics import display
 
         title, unit, rows = daily
-        title = label(title, "Dati giornalieri" if italian else "Daily figures")
-        if unit in _ANSWER_TERMS:
-            unit = _ANSWER_TERMS[unit][italian]
+        title = label(title, text["daily"])
+        unit = terms.get(unit, unit)
         detail = "; ".join(f"{row['label']}: {amount(display(row['value']), unit)}" for row in rows)
         lines.insert(0, f"{title}: {detail}.")
     if not lines:
-        lines.append("Non ci sono valori da riepilogare. Consulta i grafici per i dettagli." if italian
-                     else "No values are available to summarize. See the charts for details.")
+        lines.append(text["noValues"])
     if limitations:
-        lines.append("Consulta i grafici per i limiti dei dati disponibili." if italian
-                     else "See the charts for the limitations of the available data.")
+        lines.append(text["limitations"])
     return "\n".join(lines)
 
 

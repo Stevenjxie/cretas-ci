@@ -167,9 +167,18 @@ def role_line(role: Optional[str]) -> str:
     return f"用户身份：食品加工厂{label}（{desc}）"
 
 
+_ORDER_OPTION_DESCRIPTIONS = {
+    "ORDER_LIST": "列出或计数销售订单，可限定下单日期区间或筛选状态。",
+    "ORDER_STATUS": "查询一笔指定销售订单的当前状态。",
+    "SHIPMENT_STATS": "汇总实际出货记录，按出货日期统计件数、数量或金额。",
+}
+
+
 def intent_text(row: Dict[str, Any]) -> str:
     kws = "、".join(_keywords(row)[:8])
     desc = " ".join(str(row.get("description") or "").split())[:80]
+    if outline := _ORDER_OPTION_DESCRIPTIONS.get(row.get("intent_code")):
+        desc = f"{outline} {desc}".strip()
     name = row.get("intent_name") or row.get("intent_code")
     return f"{name}：{desc}" + (f" 常见说法：{kws}" if kws else "")
 
@@ -188,6 +197,8 @@ def _catalog_line(row: Dict[str, Any], n_keywords: int = 3) -> str:
     # 每行带前 3 个常见说法: 只看名称时「搞起酱鸭腿」找不到「开始工序」。
     # 2026-10-02 history 段离线实测 (未命中精确表的 1,645 次): 候选召回 65.3% -> 74.0%。
     line = f"{row['intent_code']}｜{row.get('intent_name') or ''}"
+    if outline := _ORDER_OPTION_DESCRIPTIONS.get(row["intent_code"]):
+        line += f"：{outline}"
     kws = _keywords(row)[:n_keywords]
     description = " ".join(str(row.get("description") or "").split())[:80]
     return line + (f"（{'、'.join(kws)}）" if kws else "") + (f"｜{description}" if description else "")

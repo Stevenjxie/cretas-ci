@@ -108,7 +108,7 @@ def test_understand_prompt_carries_the_same_catalog_block_as_shortlist():
     a = build_understand_messages("看订单", "operator", ROWS)[0]["content"]
     b = build_shortlist_messages("看订单", "operator", ROWS)[0]["content"]
     block = b.split("：\n", 1)[1].split("\n\n", 1)[0]
-    assert "ORDER_LIST｜订单列表（订单）" in block
+    assert "ORDER_LIST｜订单列表：列出或计数销售订单，可限定下单日期区间或筛选状态。（订单）" in block
     assert a.split("：\n", 1)[1].startswith(block + "\n\n")
 
 
@@ -251,3 +251,14 @@ def test_merged_result_still_goes_through_visible_scope_filter(monkeypatch):
     dec = FakeDecision(parsed, probs={"ORDER_LIST": 0.95, NONE_KEY: 0.03, CLARIFY_KEY: 0.02})
     res = run(dec)
     assert res.bestMatch is None or res.bestMatch.intentCode in CODES
+
+
+def test_order_choice_options_distinguish_order_dates_from_shipment_dates():
+    from ai.matcher.decision import build_choice_messages
+
+    choices = [*ROWS, {"intent_code": "SHIPMENT_STATS", "intent_name": "出货统计"}]
+    messages = build_choice_messages("Elenca gli ordini di questo mese", "sales_manager", choices)
+    prompt = "\n".join(message["content"] for message in messages)
+    assert "可限定下单日期区间" in prompt
+    assert "一笔指定销售订单的当前状态" in prompt
+    assert "按出货日期统计" in prompt
