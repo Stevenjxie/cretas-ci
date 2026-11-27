@@ -16,7 +16,7 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('procurement'));
-const canViewPrice = computed(() => permissionStore.canViewPrice);
+const canViewPrice = computed(() => permissionStore.canViewPurchasePrice);
 
 const loading = ref(false);
 const allData = ref<TableRow[]>([]);
@@ -133,7 +133,7 @@ function openCreate() {
 onMounted(() => loadData());
 
 async function loadData() {
-  if (!factoryId.value) return;
+  if (!factoryId.value || !canViewPrice.value) return;
   loading.value = true;
   try {
     // 全量拉取 (价格表目录条目数有限, 非高基数表) 供筛选下拉的"当前有的"选项 + 客户端筛选/分页用。

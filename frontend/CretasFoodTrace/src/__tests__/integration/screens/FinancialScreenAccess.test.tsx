@@ -16,10 +16,11 @@ jest.mock('../../../services/api/purchaseApiClient', () => ({ purchaseApiClient:
 } }));
 const finance = jest.mocked(financeApiClient);
 const purchase = jest.mocked(purchaseApiClient);
-const actor = (role: FactoryUser['factoryUser']['role'], level: ModulePermissionLevel, factoryId = 'F006'): FactoryUser => ({
+const actor = (role: FactoryUser['factoryUser']['role'], level: ModulePermissionLevel, factoryId = 'F006',
+  sales: ModulePermissionLevel = '-', procurement: ModulePermissionLevel = '-'): FactoryUser => ({
   id: 77, username: 'audit', email: 'audit@example.test', fullName: '审计角色',
   isActive: true, createdAt: '2026-10-03', updatedAt: '2026-10-03', userType: 'factory',
-  factoryId, factoryUser: { factoryId, role, permissions: [], modulePermissions: { finance: level } },
+  factoryId, factoryUser: { factoryId, role, permissions: [], modulePermissions: { finance: level, sales, procurement } },
 });
 const overview = (amount: number): FinanceOverview => ({
   totalReceivable: amount, totalPayable: 0, netPosition: amount, receivableCount: 0, payableCount: 0,
@@ -170,7 +171,7 @@ it('discards the old factory overview if its response arrives after an actor cha
   expect(finance.getOverview).toHaveBeenCalledWith('F007');
 });
 
-it.each(['viewer', 'cashier'] as const)('blocks price-list reads for %s', role => {
+it.each(['viewer', 'cashier', 'sales_manager'] as const)('blocks price-list reads for %s without a configured grant', role => {
   useAuthStore.setState({ user: actor(role, 'rw') });
   const view = render(<PriceListScreen />);
   expect(view.getByText('当前账号无权查看价格表')).toBeTruthy();
@@ -178,14 +179,25 @@ it.each(['viewer', 'cashier'] as const)('blocks price-list reads for %s', role =
   expect(purchase.getEffectivePriceLists).not.toHaveBeenCalled();
 });
 
-it('immediately removes loaded prices after the role loses the special price scope', async () => {
-  useAuthStore.setState({ user: actor('sales_manager', '-') });
+it('lets a configured reader load prices and removes them after the same actor loses the grant', async () => {
+  useAuthStore.setState({ user: actor('viewer', 'r', 'F006', 'r') });
   const view = render(<PriceListScreen />);
   await waitFor(() => expect(view.getByText('旧工厂机密价格表')).toBeTruthy());
   await act(async () => { useAuthStore.setState({ user: actor('viewer', 'r') }); });
   expect(view.queryByText('旧工厂机密价格表')).toBeNull();
   expect(view.getByText('当前账号无权查看价格表')).toBeTruthy();
   expect(purchase.getPriceLists).toHaveBeenCalledWith({ page: 1, size: 50 }, 'F006');
+});
+
+it('reloads the catalog and removes previously loaded data when only one grant is revoked', async () => {
+  purchase.getPriceLists.mockResolvedValueOnce({ success: true, data: page([prices]) })
+    .mockResolvedValue({ success: true, data: page([]) });
+  useAuthStore.setState({ user: actor('viewer', 'r', 'F006', 'r', 'r') });
+  const view = render(<PriceListScreen />);
+  await waitFor(() => expect(view.getByText('旧工厂机密价格表')).toBeTruthy());
+  await act(async () => { useAuthStore.setState({ user: actor('viewer', 'r', 'F006', '-', 'r') }); });
+  expect(view.queryByText('旧工厂机密价格表')).toBeNull();
+  expect(purchase.getPriceLists).toHaveBeenCalledTimes(2);
 });
 
 it('binds a legitimate AP payment to the current form factory', async () => {
@@ -206,9 +218,9 @@ it('discards an old price-list reply after switching factories', async () => {
   let complete!: (result: { success: boolean; data: ReturnType<typeof page<PriceList>> }) => void;
   purchase.getPriceLists.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
   purchase.getPriceLists.mockResolvedValue({ success: true, data: page([{ ...prices, factoryId: 'F007', name: '新工厂价格表' }]) });
-  useAuthStore.setState({ user: actor('sales_manager', '-') });
+  useAuthStore.setState({ user: actor('sales_manager', '-', 'F006', 'r') });
   const view = render(<PriceListScreen />);
-  await act(async () => { useAuthStore.setState({ user: actor('sales_manager', '-', 'F007') }); });
+  await act(async () => { useAuthStore.setState({ user: actor('sales_manager', '-', 'F007', 'r') }); });
   await waitFor(() => expect(view.getByText('新工厂价格表')).toBeTruthy());
   await act(async () => { complete({ success: true, data: page([prices]) }); });
   expect(view.queryByText('旧工厂机密价格表')).toBeNull();

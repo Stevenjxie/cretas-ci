@@ -2,6 +2,8 @@ package com.cretas.aims.entity.inventory;
 
 import com.cretas.aims.entity.BaseEntity;
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.PriceSpecOverride;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.*;
 
@@ -36,7 +38,7 @@ import org.hibernate.annotations.Where;
 )
 @SQLDelete(sql = "UPDATE price_lists SET deleted_at = NOW() WHERE id = ?")
 @Where(clause = "deleted_at IS NULL")
-public class PriceList extends BaseEntity {
+public class PriceList extends BaseEntity implements PriceSpecOverride {
 
     @Id
     @Column(name = "id", nullable = false, length = 191)
@@ -91,6 +93,13 @@ public class PriceList extends BaseEntity {
     private List<PriceListItem> items = new ArrayList<>();
 
     // ==================== 计算属性 ====================
+
+    @Override
+    public String priceSpecOverride() {
+        if ("PURCHASE_PRICE".equals(priceType)) return PriceSensitive.PURCHASE;
+        if ("SELLING_PRICE".equals(priceType)) return PriceSensitive.SALES;
+        return null;
+    }
 
     @Transient
     public boolean isCurrentlyEffective() {

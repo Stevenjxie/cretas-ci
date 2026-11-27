@@ -4,11 +4,20 @@ import { expect, it, vi } from 'vitest';
 import { toDateString } from '@/utils/dateFormat';
 import PriceList from './list.vue';
 
-const io = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true, canViewPrice: true }) }));
-vi.mock('@/api/request', () => ({
+const io = vi.hoisted(() => ({
+  post: vi.fn(),
   get: vi.fn().mockResolvedValue({ success: true, data: { content: [], totalElements: 0 } }),
+  canViewPrice: false,
+  canViewPurchasePrice: true,
+}));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({
+  canWrite: () => true,
+  canViewPrice: io.canViewPrice,
+  canViewPurchasePrice: io.canViewPurchasePrice,
+}) }));
+vi.mock('@/api/request', () => ({
+  get: io.get,
   post: io.post,
   del: vi.fn(),
 }));
@@ -69,5 +78,16 @@ it('opens with today, provides missing-field feedback, and sends keyboard-entere
     effectiveFrom: '2026-10-01', effectiveTo: '2026-12-31',
     items: [expect.objectContaining({ standardPrice: 0 })],
   }));
+  wrapper.unmount();
+});
+
+it('blocks price-list loading after configured purchase read is revoked', async () => {
+  io.get.mockClear();
+  io.canViewPrice = true;
+  io.canViewPurchasePrice = false;
+  const wrapper = shallowMount(PriceList);
+  await flushPromises();
+  expect(wrapper.text()).toContain('您没有查看价格数据的权限');
+  expect(io.get).not.toHaveBeenCalled();
   wrapper.unmount();
 });

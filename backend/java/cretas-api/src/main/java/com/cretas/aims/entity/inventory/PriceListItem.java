@@ -2,6 +2,7 @@ package com.cretas.aims.entity.inventory;
 
 import com.cretas.aims.entity.BaseEntity;
 import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.PriceSpecOverride;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.*;
 
@@ -30,7 +31,23 @@ import org.hibernate.annotations.Where;
         }
 )
 @Where(clause = "deleted_at IS NULL")
-public class PriceListItem extends BaseEntity {
+public class PriceListItem extends BaseEntity implements PriceSpecOverride {
+
+    @Transient
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private transient String inheritedPriceSpec;
+
+    @Override
+    public String priceSpecOverride() {
+        return inheritedPriceSpec;
+    }
+
+    @Override
+    public void inheritPriceSpec(String spec) {
+        inheritedPriceSpec = spec;
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

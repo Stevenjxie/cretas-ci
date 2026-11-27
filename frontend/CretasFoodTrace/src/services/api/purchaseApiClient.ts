@@ -174,7 +174,7 @@ export interface PriceListItem {
   productTypeId: string | null;
   itemName: string | null;
   unit: string | null;
-  standardPrice: number;
+  standardPrice: number | null;
   minPrice: number | null;
   maxPrice: number | null;
   remark: string | null;

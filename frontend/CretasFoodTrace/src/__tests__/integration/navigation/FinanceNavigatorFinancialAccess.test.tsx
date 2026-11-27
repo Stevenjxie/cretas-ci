@@ -63,7 +63,9 @@ function actor(role: FactoryUser['factoryUser']['role'] = 'finance_manager', fin
   return {
     id, username: `finance-${id}`, email: '', fullName: '财务测试', userType: 'factory',
     createdAt: '', updatedAt: '', isActive: true,
-    factoryUser: { factoryId, role, permissions: ['finance:*'], modulePermissions: { finance } },
+    factoryUser: { factoryId, role, permissions: ['finance:*'], modulePermissions: {
+      finance, sales: '-', procurement: role === 'finance_manager' ? 'r' : '-',
+    } },
   };
 }
 function setActor(user: FactoryUser | null) {

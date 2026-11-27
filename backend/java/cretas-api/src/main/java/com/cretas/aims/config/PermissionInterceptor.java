@@ -5,6 +5,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.permission.PermissionModuleCatalog;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
@@ -17,6 +18,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 
@@ -85,7 +87,13 @@ public class PermissionInterceptor implements HandlerInterceptor {
         String[] requiredPermissions = annotation.value();
         boolean hasPermission;
 
-        if (annotation.requireAll()) {
+        if (annotation.configuredPriceRead()) {
+            var prices = new PriceVisibility(permissionService);
+            var checks = Arrays.stream(requiredPermissions);
+            hasPermission = annotation.requireAll()
+                    ? checks.allMatch(code -> prices.canView(user, code))
+                    : checks.anyMatch(code -> prices.canView(user, code));
+        } else if (annotation.requireAll()) {
             hasPermission = permissionService.hasAllPermissions(user, requiredPermissions);
         } else {
             hasPermission = permissionService.hasAnyPermission(user, requiredPermissions);

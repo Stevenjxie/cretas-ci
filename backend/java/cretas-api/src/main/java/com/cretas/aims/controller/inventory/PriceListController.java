@@ -43,7 +43,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/price-lists")
 @RequiredArgsConstructor
-@RequirePermission({"procurement:price:view"})
+@RequirePermission(value = {PriceSensitive.PURCHASE, PriceSensitive.SALES}, configuredPriceRead = true)
 @Tag(name = "价格表管理", description = "总部统一定价管理")
 public class PriceListController {
 
@@ -135,11 +135,8 @@ public class PriceListController {
      * 价格查询：选了客户+产品后自动填价
      * 优先级: 客户专属价格 → 全局价格 → null
      */
-    // 🔴 2026-08-22: 加 sales。类级 procurement:price:view 把它锁给了采购, 而这个端点的
-    //   summary 自己写着「查询产品**售价**」—— 它是销售下单选完客户+产品后**自动填价**用的。
-    //   sales_manager 在销售订单页看得见、点下去必 403。
-    // ⛔ 只放这一个只读端点: 同类的写方法仍是 sales:read_write|finance:read_write。
-    @RequirePermission({"procurement:price:view", "sales:read", "sales:read_write"})
+    @RequirePermission(value = PriceSensitive.SALES, configuredPriceRead = true)
+    @PriceScope(PriceSensitive.SALES)
     @GetMapping("/lookup")
     @Operation(summary = "查询产品售价（客户专属→全局）")
     public ApiResponse<com.cretas.aims.dto.inventory.PriceLookupResult> lookupPrice(
@@ -297,9 +294,9 @@ public class PriceListController {
 
     private PriceList requireEditablePriceList(String factoryId, String priceListId) {
         PriceList list = requireFactoryPriceList(factoryId, priceListId);
-        if ("PURCHASE_PRICE".equals(list.getPriceType())
+        if (list.priceSpecOverride() != null
                 && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
-            attributes.getRequest().setAttribute(PriceScope.REQUEST_ATTRIBUTE, PriceSensitive.PURCHASE);
+            attributes.getRequest().setAttribute(PriceScope.REQUEST_ATTRIBUTE, list.priceSpecOverride());
         }
         return list;
     }

@@ -318,12 +318,12 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     /** 本次响应里每个 {@code @PriceSensitive} 口径可不可见; 只在 strip 期间设置。 */
     private static final ThreadLocal<java.util.function.Predicate<String>> FIELD_VISIBILITY = new ThreadLocal<>();
 
-    /** advice 自己会去问的口径: 默认名单口径 + 采购 + 采购或财务。 */
     /** 遍历中当前所在的「按口径放行」结果子树的键 (见 walkMapForKeyPatternStripping)。 */
     private static final ThreadLocal<java.util.Set<String>> APPROVED_SCOPE = new ThreadLocal<>();
 
+    /** Include scopes used by nested price-list rows before deciding that no traversal is needed. */
     private static final List<String> KNOWN_SPECS = List.of(
-            PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.PURCHASE_OR_FINANCE);
+            PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.PURCHASE_OR_FINANCE, PriceSensitive.SALES);
     private static final List<String> TOOL_PRICE_GRANTS = List.of(
             PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.SALES,
             PriceSensitive.FINANCE, FINANCE_READ_PERMISSION);
