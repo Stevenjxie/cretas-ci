@@ -100,7 +100,7 @@ const okResult = {
 
 function stubSse(...streams: string[][]) {
   const queue = [...streams];
-  const fetchMock = vi.fn(async () => {
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
     const frames = queue.shift() ?? [];
     return new Response(new ReadableStream<Uint8Array>({
       start(controller) {
@@ -385,6 +385,10 @@ describe('AIQuery 问数据统一入口 (B355-S1B)', () => {
     expect(retry.sessionId).not.toBe(chat);
     expect(retry.intentCode).toBeUndefined();
     expect(retry).toMatchObject({ userInput: QUESTION, contractVersion: 1, uploadId: 77 });
+    const turnId = (call: number) => new Headers(fetchMock.mock.calls[call]?.[1]?.headers).get('X-AI-Client-Turn-Id');
+    expect(turnId(0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(turnId(1)).not.toBe(turnId(0));
+    expect(turnId(2)).toBe(turnId(0));
     wrapper.unmount();
   });
 

@@ -200,10 +200,24 @@ def resolve_level(
     return selected.id, selected.id, reason, selected.scenes[scene].runtime()
 
 
-def turn_ticket(key: bytes, factory: str, user: str, scene: str, supplied: str | None) -> tuple[UUID, str]:
+def turn_ticket(
+    key: bytes, factory: str, user: str, scope: str | None, supplied: str | None,
+    *, client_turn: str | None = None,
+) -> tuple[UUID, str]:
     def issue(identifier: UUID) -> str:
-        claims = json.dumps([factory, user, scene, str(identifier)], separators=(",", ":"))
+        claims = json.dumps([factory, user, scope, str(identifier)], separators=(",", ":"))
         return f"{identifier}.{hmac.digest(key, claims.encode(), 'sha256').hex()}"
+
+    if client_turn and len(client_turn) == 36:
+        try:
+            nonce = UUID(client_turn)
+        except ValueError:
+            pass
+        else:
+            if nonce.version == 4 and str(nonce) == client_turn:
+                claims = json.dumps(["client-turn", factory, user, scope, client_turn], separators=(",", ":"))
+                identifier = UUID(bytes=hmac.digest(key, claims.encode(), "sha256")[:16], version=4)
+                return identifier, issue(identifier)
 
     if supplied and supplied.isascii() and len(supplied) == 101:
         try:
@@ -302,10 +316,12 @@ class AILevelMiddleware:
                 selected, actual, reason, route = resolve_level(
                     assignment.catalog, assignment.policy, scene, requested, protected=await secrecy_required(factory),
                 )
-        # Each registered baseline endpoint has its own retry scope.
-        identity_scene = scene or path
+        # These two stages belong to one single-entry turn. Other surfaces
+        # retain their previous retry scope.
+        ticket_scope = None if scene in {"decision", "upload"} else scene or path
         identifier, ticket = turn_ticket(self.signing_key, factory, str(user or "__internal__"),
-                                         identity_scene, headers.get("x-ai-turn-id"))
+                                         ticket_scope, headers.get("x-ai-turn-id"),
+                                         client_turn=headers.get("x-ai-client-turn-id") if ticket_scope is None else None)
         turn = LevelTurn(identifier, factory, scene or "baseline", requested, selected, actual, reason, route,
                          baseline_namespace=scene is None, no_capture=headers.get("x-no-training-capture") == "1")
         if selected != requested and requested is not None:

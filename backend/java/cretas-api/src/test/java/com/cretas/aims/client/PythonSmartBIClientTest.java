@@ -1,12 +1,14 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
 import com.cretas.aims.dto.python.PythonServiceHealthResponse;
 import com.cretas.aims.dto.smartbi.PythonForecastResponse;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.service.intent.AiLevelIntentCachePolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
@@ -17,12 +19,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.RestTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class PythonSmartBIClientTest {
 
@@ -273,6 +282,55 @@ class PythonSmartBIClientTest {
         assertEquals("analyze stream", body.path("query").asText());
         assertEquals("time_range_cost", body.path("table_type").asText());
         assertFalse(body.path("allow_tenant_data_fallback").asBoolean(true));
+    }
+
+    @Test
+    void matcherTicketReachesTheUploadStreamWithTheSameAuthenticatedActor() throws Exception {
+        String factory = "TURN-STREAM";
+        String ticket = "12345678-abcd-1234-aaaa-123456789abc." + "a".repeat(64);
+        String clientTurn = "12345678-abcd-4234-aaaa-123456789abc";
+        var assigned = mock(AiLevelIntentCachePolicy.class);
+        when(assigned.bypassLegacyCache(factory)).thenReturn(true);
+        var matcher = new PythonAiMatcherClient(new RestTemplate(), server.url("").toString()
+                .replaceAll("/$", ""), "test-internal-secret");
+        ReflectionTestUtils.setField(matcher, "levelPolicy", assigned);
+        ReflectionTestUtils.setField(client, "levelPolicy", assigned);
+        server.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                .setHeader("X-AI-Turn-Id", ticket).setBody("{\"success\":true,\"data\":{}}"));
+        server.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody("event: done\ndata: {\"success\":true,\"answer\":\"fixture\"}\n\n"));
+        Runnable round;
+        var servletRequest = new MockHttpServletRequest();
+        servletRequest.addHeader("X-AI-Client-Turn-Id", clientTurn);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servletRequest));
+        try {
+            round = AiLevelRequest.capture(true, () -> {
+                matcher.match(PythonIntentMatchRequest.builder().factoryId(factory).userId("22").query("fixture").build());
+                assertEquals(ticket, AiLevelRequest.takeResponseTicket());
+                assertDoesNotThrow(() -> client.streamGeneralAnalysis(factory, "22", "operator",
+                        new PythonSmartBIClient.GeneralAnalysisCall("fixture", null, null, null, true, 50, false),
+                        event -> { }));
+            });
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+        authenticate(factory, 22, "operator");
+        round.run();
+
+        RecordedRequest decision = server.takeRequest(1, TimeUnit.SECONDS);
+        RecordedRequest upload = server.takeRequest(1, TimeUnit.SECONDS);
+        assertNotNull(decision);
+        assertNotNull(upload);
+        assertEquals("/api/ai/intent/match", decision.getPath());
+        assertEquals("/api/chat/general-analysis-stream", upload.getPath());
+        assertEquals(factory, decision.getHeader("X-Factory-Id"));
+        assertEquals(factory, upload.getHeader("X-Factory-Id"));
+        assertEquals("22", decision.getHeader("X-User-Id"));
+        assertEquals("22", upload.getHeader("X-User-Id"));
+        assertNull(decision.getHeader("X-AI-Turn-Id"));
+        assertEquals(ticket, upload.getHeader("X-AI-Turn-Id"));
+        assertEquals(clientTurn, decision.getHeader("X-AI-Client-Turn-Id"));
+        assertEquals(clientTurn, upload.getHeader("X-AI-Client-Turn-Id"));
     }
 
     @Test

@@ -21,7 +21,7 @@ from .templates.registry import get_registry, load_all_templates
 logger = logging.getLogger(__name__)
 
 
-def _result_to_row_fields(result: TemplateResult) -> Dict[str, Any]:
+def _result_to_row_fields(result: TemplateResult, *, allow_generated: bool = True) -> Dict[str, Any]:
     """Map TemplateResult → column values. Caller adds upload_id/factory_id/domain."""
     # Prefer the LLM-generated rich insight (produced at materialize time by
     # llm_materializer) so cache hits serve LLM-quality content at 0 query-token.
@@ -30,7 +30,7 @@ def _result_to_row_fields(result: TemplateResult) -> Dict[str, Any]:
     # empty llm_insight must not clobber a present rule insight_text.
     chosen_insight = (
         result.llm_insight
-        if (result.llm_insight and result.llm_insight.strip())
+        if (allow_generated and result.llm_insight and result.llm_insight.strip())
         else result.insight_text
     )
     return {
@@ -39,6 +39,7 @@ def _result_to_row_fields(result: TemplateResult) -> Dict[str, Any]:
         "analysis_result": {
             "title": result.title,
             "data": result.data,
+            "rule_insight": result.insight_text,
         },
         "chart_configs": [result.chart_config] if result.chart_config else [],
         "kpi_values": result.kpis or {},
@@ -60,8 +61,7 @@ async def save_materialization_results(
 
     Returns count written.
     """
-    if skip_unpartitioned_cache(factory_id):
-        return 0
+    allow_generated = not skip_unpartitioned_cache(factory_id)
     rows_to_write = [r for r in results if r.applies]
     # Apr 26 2026: also collect codes that DIDN'T apply this time so we
     # delete any stale rows from previous materializations. Without this,
@@ -92,7 +92,7 @@ async def save_materialization_results(
                         f"({deleted}, codes={codes_to_remove})"
                     )
             for r in rows_to_write:
-                fields = _result_to_row_fields(r)
+                fields = _result_to_row_fields(r, allow_generated=allow_generated)
                 # Upsert on (upload_id, template_code). analysis_type index matches.
                 written = await conn.execute(
                     """INSERT INTO smart_bi_pg_analysis_results
@@ -130,10 +130,20 @@ async def save_materialization_results(
 
 async def readable_template_rows(rows, factory_id: str):
     """Keep valid template narratives before any caller-specific projection."""
-    if skip_unpartitioned_cache(factory_id):
-        return []
     if not rows:
         return rows
+
+    if skip_unpartitioned_cache(factory_id):
+        # Historical rows mix model and rule text in insights without provenance.
+        # Use only the explicitly stored rule text and keep all analytical fields.
+        projected = []
+        for row in rows:
+            analysis = row["analysis_result"]
+            if isinstance(analysis, str):
+                analysis = json.loads(analysis)
+            rule = analysis.get("rule_insight") if isinstance(analysis, dict) else None
+            projected.append({**row, "insights": [rule] if rule else []})
+        rows = projected
 
     tenant_type = await materialization_tenant_type(factory_id)
     if tenant_type is None:
@@ -167,8 +177,6 @@ async def load_materialization_results(
     factory_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Load cached results. factory_id enforces cross-tenant safety when provided."""
-    if skip_unpartitioned_cache(factory_id):
-        return []
     registry = get_registry()
     async with pool.acquire() as conn:
         if factory_id is not None:

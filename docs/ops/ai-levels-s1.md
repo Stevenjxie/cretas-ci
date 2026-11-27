@@ -10,15 +10,15 @@
 
 ## 请求与计量
 
-首轮由服务端生成回合 ID。Python 通过 X-AI-Turn-Id 响应头和流式 ai_turn 事件返回带签名的重试凭据。Java 转发已分配工厂的提示头和凭据。客户端可在同工厂、同用户、同场景重试时传回该头。未带有效凭据的重试视为新回合。
+Python 按工厂、用户和回合签票，通过 X-AI-Turn-Id 响应头和流式 ai_turn 事件返回。Java 在单一入口的决策与上传分析之间转发该票。Web 每次新提问生成 X-AI-Client-Turn-Id，重试时沿用它，即使前一次尚未收到响应票。Python 用已鉴权的工厂和用户对该幂等键派生计量回合。其他场景使用各自的重试范围。缺少有效签票和客户端回合 ID 时开启新回合。
 
-smart_bi_llm_usage 追加真实供应商尝试和业务结果记录。重复写入同一尝试 ID 幂等。smart_bi_ai_level_turns 按工厂、场景、回合、实际档和链版本聚合。切档重试保留各档读数。新用量只影子记录。分级语料附加字段需显式训练授权，既有匿名采集规则继续适用。
+smart_bi_llm_usage 追加真实供应商尝试和业务结果记录。重复写入同一尝试 ID 幂等。smart_bi_ai_level_turns 每厂每回合一行。smart_bi_ai_level_turn_breakdown 保留场景、实际档和链版本明细。新用量只影子记录。分级语料附加字段需显式训练授权，既有匿名采集规则继续适用。
 
 普通与流式响应共用业务失败判定。计量后台将 success=false、incomplete=true、非空 incompleteReason、SSE error、未完成断连和空回答计为失败。用量管理查询排除 __turn__ 和 __request__ 影子行。SQL NOT IN 也会排除 NULL，正式用量表以 provider NOT NULL 禁止写入这种行。
 
 ## 入口与缓存
 
-入口登记表位于 smartbi/services/ai_level_routes.py。运行时使用 FastAPI 匹配的路由模板，包括动态参数。已分配工厂请求即使漏登记也会使用共享缓存的 basic/legacy 分区，无法分区的旧叙述或物化缓存直接跳过。Python Gate 从挂载的路由追踪模块和函数调用，检查能抵达模型或分析缓存出口的入口是否登记。
+入口登记表位于 smartbi/services/ai_level_routes.py。运行时使用 FastAPI 匹配的路由模板，包括动态参数。已分配工厂请求即使漏登记也会使用共享缓存的 basic/legacy 分区，并跳过无法分区的旧 AI 叙述。Python Gate 从挂载的路由追踪模块和函数调用，检查能抵达模型或分析缓存出口的入口是否登记。
 
 | 缓存点 | 等级处理 |
 | --- | --- |
@@ -27,7 +27,7 @@ smart_bi_llm_usage 追加真实供应商尝试和业务结果记录。重复写�
 | 上传进程级行计划、会话摘要 | 模型计划键及摘要键分区。已鉴权上传沿用旧 PG 回答的访问限制。 |
 | 图下洞察、财务图表 analyze、工厂图表规划及排序 | Redis 结果键含实际档与链版本，分级图下回放跳过旧语料缓存。 |
 | 综合、生产综合及自定义洞察 | Redis 结果键分区，分级综合跳过旧精确及语义叙述缓存。 |
-| 动态物化分析、重分类、Gold 分析结果 | 共享生成 Redis 键按档分区。旧物化表无法分档，按档请求跳过旧结果读写。已分配厂的脱离请求物化任务也跳过旧表写入。 |
+| 动态物化分析、重分类、Gold 分析结果 | 表格、图表和 KPI 跨档共享。已分配厂的共享报表只使用有明确来源的规则说明。历史行缺少来源标记时省略旧说明。上传分析和图下洞察继续使用场景配置的模型链。 |
 | Chat drill-down、benchmark、root-cause、multi-dimension | 旧进程缓存与流式 Redis 键进入基线分区。 |
 | AI Proxy、图表推荐、结构检测、字段映射 | 应用结果缓存、推荐缓存及共享 LLM 缓存使用等级分区。 |
 | 手册问答 | 已分配工厂跳过共享问答 LRU。 |
@@ -39,3 +39,5 @@ smart_bi_llm_usage 追加真实供应商尝试和业务结果记录。重复写�
 SmartBI runner 每个版本使用一个事务。S1 将锁等待上限设为 2 秒，单条 SQL 上限设为 15 秒。用量索引只索引存在相应 UUID 的行。大表预检若发现索引扫描超过预算，由数据库 owner 在维护窗口用同定义的 CREATE INDEX CONCURRENTLY 在事务外预建，并在运行正式迁移前核对 pg_index.indisvalid。失败的无效索引须先走数据库维护流程。
 
 运行时回退先撤销工厂分配并验证快照。若需撤回数据库入口，先回滚 Java/Python 制品，再由数据库 owner 执行 backend/python/smartbi/database/rollback/AI-LEVELS-S1.sql。脚本保留既有用量和已记录的影子明细，移除等级视图、名单函数及配置授权。回滚后验证旧十列写入及历史用量读回。迁移跟踪记录保留，重新启用走已审核的前向修复或由 owner 复核后重放原迁移。
+
+已应用 V20261126_01 时，先运行 backend/python/smartbi/database/rollback/AI-TIER-PREREQ-1126.sql 恢复旧视图，再按 S1 流程回退。

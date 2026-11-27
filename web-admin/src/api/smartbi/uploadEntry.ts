@@ -60,6 +60,7 @@ export interface UploadEntryRequest {
   userInput: string;
   sessionId?: string;
   uploadId: number;
+  turnId?: string;
   /** 先问按钮点选: 原样带回按钮上的 intentCode (其后的 id 由服务端按会话重验)。 */
   intentCode?: string;
   /** 与 RN 同契约的澄清上下文 (clarificationSelection / clarificationCandidates / 按钮参数)。 */
@@ -154,6 +155,7 @@ export function streamUploadEntry(
       };
       const token = localStorage.getItem('cretas_access_token');
       if (token) headers.Authorization = `Bearer ${token}`;
+      if (params.turnId) headers['X-AI-Client-Turn-Id'] = params.turnId;
       const response = await fetch(url, {
         method: 'POST',
         headers,

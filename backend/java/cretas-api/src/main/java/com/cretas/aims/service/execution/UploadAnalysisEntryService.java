@@ -172,9 +172,9 @@ public class UploadAnalysisEntryService {
                 switch (event.event()) {
                     case "status" -> sink.emit("progress", Map.of("stage", "upload_analysis",
                             "message", data != null && data.isTextual() ? data.asText() : ""));
-                    case "chunk", "data_source", "charts" -> sink.emit(event.event(), data);
+                    case "chunk", "data_source", "charts", "ai_turn" -> sink.emit(event.event(), data);
                     case "done" -> done[0] = data;
-                    default -> { /* ai_turn 等内部事件不转给客户端 */ }
+                    default -> { }
                 }
             });
         } catch (IOException | RuntimeException e) {

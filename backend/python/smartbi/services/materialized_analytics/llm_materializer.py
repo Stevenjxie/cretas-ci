@@ -28,6 +28,7 @@ content. The whole call is wrapped so a failure only logs a warning and leaves
 """
 from __future__ import annotations
 
+from common.ai_level_context import skip_unpartitioned_cache
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
 import json
 import logging
@@ -187,6 +188,10 @@ async def generate_llm_insights(
     NEVER raises — all failures are swallowed and leave ``llm_insight=None`` so
     the caller's persistence falls back to the deterministic ``insight_text``.
     """
+    # The shared materialization table has no level-specific narrative storage.
+    if skip_unpartitioned_cache(factory_id):
+        return None
+
     applicable = [r for r in results if r.applies and not r.error]
     if not applicable:
         logger.info("[llm-mat] no applicable templates — skipping LLM insight gen")

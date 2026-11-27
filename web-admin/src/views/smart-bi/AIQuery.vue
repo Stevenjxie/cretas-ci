@@ -2378,6 +2378,7 @@ ${answer}`.trim() : answer;
     userInput: query,
     sessionId: requestParams.sessionId,
     uploadId: Number(requestParams.uploadId),
+    turnId: requestParams.turnId,
     intentCode: unifiedEntry.intentCode,
     context: unifiedEntry.context,
   }, unifiedCallbacks);

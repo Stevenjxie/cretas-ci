@@ -97,6 +97,17 @@ function run(frames: string[]) {
 const okResult = { status: 'COMPLETED', intentCode: 'UPLOAD_ANALYSIS', resultData: { success: true, answer: '完成' } };
 
 describe('streamUploadEntry', () => {
+  it('sends the client turn ID in the header without changing the request body', async () => {
+    const params = { userInput: 'q', uploadId: 77, sessionId: 's', turnId: '12345678-abcd-4234-aaaa-123456789abc' };
+    sse([ev('result', okResult)]);
+    await new Promise<void>(resolve => {
+      streamUploadEntry('F1', params, { onDone: () => resolve() });
+    });
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('X-AI-Client-Turn-Id')).toBe(params.turnId);
+    expect(JSON.parse(String(init?.body))).toEqual(buildUploadEntryBody(params));
+  });
+
   it('POST 到 Java 流入口, 事件映射, 恰好一个终态 (result 后的 error/第二个 result 忽略)', async () => {
     const log = await run([
       ev('progress', { stage: 'upload_analysis', message: '正在分析' }),

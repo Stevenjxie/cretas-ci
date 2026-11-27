@@ -61,6 +61,18 @@ def policy(ceiling="standard"):
     return ai_levels.FactoryPolicy(default_level="basic", max_level=ceiling)
 
 
+def test_turn_identity_binds_ticket_and_client_id_to_authenticated_actor():
+    key = SECRET.encode()
+    nonce = str(uuid4())
+    turn, signed = ai_levels.turn_ticket(key, FACTORY, "19", None, None, client_turn=nonce)
+    assert ai_levels.turn_ticket(key, FACTORY, "19", None, signed) == (turn, signed)
+    assert ai_levels.turn_ticket(key, FACTORY, "19", None, signed, client_turn=str(uuid4()))[0] != turn
+    for factory, user in ((OTHER, "19"), (FACTORY, "20")):
+        assert ai_levels.turn_ticket(key, factory, user, None, signed)[0] != turn
+        assert ai_levels.turn_ticket(key, factory, user, None, signed, client_turn=nonce)[0] != turn
+    assert ai_levels.turn_ticket(key, FACTORY, "19", "/baseline/a", signed)[0] != turn
+
+
 @contextmanager
 def enrolled(level="basic", scene="upload", *, protected=False, version=None):
     chosen = catalog().levels[0 if level == "basic" else 1]
@@ -331,9 +343,6 @@ async def test_unknown_dynamic_route_cannot_touch_legacy_analysis_caches():
     from common.ai_level_context import cache_identity
     from smartbi.agent.narrative_cache import NarrativeCacheService
     from smartbi.services.llm_answer_cache import LlmAnswerCache
-    from smartbi.services.materialized_analytics.persistence import (
-        load_materialization_results, save_materialization_results,
-    )
 
     app = app_with_auth()
     pool = MagicMock()
@@ -352,8 +361,6 @@ async def test_unknown_dynamic_route_cannot_touch_legacy_analysis_caches():
         await narratives.put(FACTORY, "legacy-question", "new narrative", None, 1)
         assert not await answers.get(FACTORY, "问题", upload_id)
         await answers.set(FACTORY, "问题", upload_id, "长回答" * 30)
-        assert not await load_materialization_results(pool, upload_id, factory_id=FACTORY)
-        assert not await save_materialization_results(pool, upload_id, FACTORY, "factory", [object()])
         return {"success": True}
 
     @app.get("/api/smartbi/analytics/cached/{upload_id}")
@@ -365,7 +372,7 @@ async def test_unknown_dynamic_route_cannot_touch_legacy_analysis_caches():
         registered = await client.get("/api/smartbi/analytics/cached/573", headers=auth_headers())
         outsider = await client.get("/api/smartbi/analytics/cached/573", headers=auth_headers(OTHER))
     assert unknown.json() == {"success": True} and "x-ai-turn-id" not in unknown.headers
-    assert registered.headers["x-ai-level-reason"] == "baseline_entry"
+    assert "x-ai-turn-id" not in registered.headers
     assert registered.json() == outsider.json() and "x-ai-turn-id" not in outsider.headers
     pool.acquire.assert_not_called()
 

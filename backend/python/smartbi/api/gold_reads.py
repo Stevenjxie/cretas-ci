@@ -25,7 +25,6 @@ from pydantic import BaseModel
 
 from smartbi.config import get_pg_pool
 from smartbi.services.materialized_analytics.persistence import readable_template_rows
-from common.ai_level_context import skip_unpartitioned_cache
 from smartbi.gold import (
     channel_breakdown,
     daily_trend,
@@ -521,8 +520,6 @@ async def _query_analysis_results_batch(
     """
     if not template_codes:
         return {"items": [], "missing_codes": [], "never_materialized_codes": []}
-    if skip_unpartitioned_cache(factory_id):
-        return {"items": [], "missing_codes": sorted(set(template_codes)), "never_materialized_codes": []}
 
     async with pool.acquire() as conn:
         if upload_id is not None:
@@ -656,8 +653,6 @@ async def get_analysis_results(
             status_code=400,
             detail="Provide template_codes= or upload_id=",
         )
-    if skip_unpartitioned_cache(fid):
-        return await _project_template_items({"items": []}, request)
     try:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
@@ -700,12 +695,15 @@ def _row_to_result(row) -> dict:
     def _iso(dt):
         return dt.isoformat() if dt is not None else None
 
+    analysis = _j(row["analysis_result"])
+    if isinstance(analysis, dict):
+        analysis = {key: value for key, value in analysis.items() if key != "rule_insight"}
     return {
         "upload_id": int(row["upload_id"]),
         "template_code": row["template_code"],
         "domain": row["domain"],
         "analysis_type": row["analysis_type"],
-        "analysis_result": _j(row["analysis_result"]),
+        "analysis_result": analysis,
         "chart_configs": _j(row["chart_configs"]),
         "kpi_values": _j(row["kpi_values"]),
         "insights": _j(row["insights"]),

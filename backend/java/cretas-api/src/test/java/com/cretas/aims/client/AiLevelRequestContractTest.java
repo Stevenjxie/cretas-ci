@@ -12,6 +12,32 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class AiLevelRequestContractTest {
     @Test
+    void decisionTicketSurvivesEmissionAndIsForwardedToUploadInTheSameWorker() {
+        String ticket = "12345678-abcd-1234-aaaa-123456789abc." + "a".repeat(64);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        Runnable worker;
+        try {
+            worker = AiLevelRequest.capture(true, () -> {
+                var decision = new HttpHeaders();
+                AiLevelRequest.forward(decision);
+                assertNull(decision.getFirst("X-AI-Turn-Id"));
+                AiLevelRequest.publishResponseTicket(ticket);
+                assertEquals(ticket, AiLevelRequest.takeResponseTicket());
+                assertNull(AiLevelRequest.takeResponseTicket());
+                var upload = new Request.Builder().url("https://fixture.invalid");
+                AiLevelRequest.forward(upload);
+                assertEquals(ticket, upload.build().header("X-AI-Turn-Id"));
+            });
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+        worker.run();
+        var later = new HttpHeaders();
+        AiLevelRequest.forward(later);
+        assertNull(later.getFirst("X-AI-Turn-Id"));
+    }
+
+    @Test
     void sameRequestKeepsTurnAcrossSyncTransportAndServletFreeStreamWorker() {
         var request = new MockHttpServletRequest();
         request.addHeader("X-AI-Level", "高级");
