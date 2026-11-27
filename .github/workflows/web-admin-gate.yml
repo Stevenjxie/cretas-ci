@@ -235,7 +235,7 @@ jobs:
         if: ${{ needs.changes.outputs.run != 'false' }}
         working-directory: .
         env:
-          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
           I18N_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -243,6 +243,12 @@ jobs:
             # cat-file preserves parent IDs in the shallow checkout.
             [[ "$(git cat-file commit HEAD | sed -n '3s/^parent //p')" == "$I18N_PR_HEAD_SHA" ]]
             I18N_BASE_SHA=$(git cat-file commit HEAD | sed -n '2s/^parent //p')
+          elif [[ "$GITHUB_EVENT_NAME" == push ]] &&
+               [[ -z "$I18N_BASE_SHA" || "$I18N_BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            # A push without a before commit can only be checked against the
+            # tip's first parent. Comparing with origin/main could compare HEAD to itself.
+            git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)"
+            I18N_BASE_SHA=$(git merge-base HEAD HEAD^1)
           fi
           [[ "$I18N_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           git fetch --no-tags --depth=1 origin "$I18N_BASE_SHA"
