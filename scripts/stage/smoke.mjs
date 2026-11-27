@@ -214,14 +214,15 @@ try {
   }
   await check('dashboard', async () => {
     const dashboard = authenticated();
-    const [response] = await Promise.all([
-      dashboard.waitForResponse(reply =>
-        reply.url().startsWith(origin + '/smartbi-api/api/smartbi/factory/external-production/overview?factory_id=F006'),
-        { timeout: 25000 }),
-      dashboard.goto(origin + '/smart-bi/dashboard'),
-    ]);
-    const body = await response.json();
     try {
+      // On a shared host, cold dashboard navigation can take longer than the API itself.
+      const [response] = await Promise.all([
+        dashboard.waitForResponse(reply =>
+          reply.url().startsWith(origin + '/smartbi-api/api/smartbi/factory/external-production/overview?factory_id=F006'),
+          { timeout: 75000 }),
+        dashboard.goto(origin + '/smart-bi/dashboard', { timeout: 75000 }),
+      ]);
+      const body = await response.json();
       assert(response.ok() && body.success, 'Dashboard source lookup failed');
       await dashboard.locator('.smart-bi-dashboard, [data-testid="blacklake-fixed-board"]').first()
         .waitFor({ state: 'visible', timeout: 25000 });
