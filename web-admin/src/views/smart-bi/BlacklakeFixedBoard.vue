@@ -208,7 +208,7 @@ const collectedAt = computed(() => {
       <BlacklakeCostAnalysis v-else-if="isCost && current.cost" :data="current.cost" :factory-id="factoryId"
         :can-view-price="!current.cost.permissionMessage" :date-range="selection?.join('/')" />
       <section v-else-if="visibleCharts.length">
-        <nav class="group-nav"><a v-for="group in chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g))" :key="group" :href="`#blacklake-${group}`">{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</a></nav>
+        <nav v-if="props.module !== 'report'" class="group-nav"><a v-for="group in chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g))" :key="group" :href="`#blacklake-${group}`">{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</a></nav>
         <div class="charts"><BlacklakeFixedChart v-for="chart in featured" :key="chart.key" :chart="chart" /></div>
         <section v-for="group in (props.module === 'report' ? [] : chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g)))" :id="`blacklake-${group}`" :key="group" class="group">
           <h3>{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</h3>
