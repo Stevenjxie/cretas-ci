@@ -6,6 +6,7 @@ data source (``sources.load`` rows) and the LLM chain are replaced.
 import json
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -789,6 +790,59 @@ async def test_current_material_balances_keep_negative_and_zero_units(monkeypatc
     current = await ask("现在物料库存多少")
     assert today["facts"] == current["facts"]
     assert {(item["value"], item["unit"]) for item in today["facts"]} == {("-4", "kg"), ("0", "袋")}
+
+
+async def test_current_finished_goods_reports_signed_balances_and_missing_quantities(monkeypatch):
+    from .test_trusted_business_sources import FakePool
+
+    rows = []
+    for unit, shipped, available in [("袋", 14, -4), ("盒", 10, 0), ("kg", None, None), ("箱", 0, 10)]:
+        rows.append({"日期": TODAY, "成品批次ID": f"QA-{unit}", "产品ID": "A", "工厂ID": "F006",
+                     "产品": "演示产品A", "单位": unit, "状态": "AVAILABLE", "已生产数量": 10,
+                     "已发货数量": shipped, "已预留数量": 0, "抽样消耗数量": 0, "可用数量": available})
+    rows[1].update(已生产数量=Decimal("0.3"), 已发货数量=Decimal("0.2"), 抽样消耗数量=Decimal("0.1"))
+    rows[3].update(产品ID="B", 产品="演示产品B")
+    rows.append({**rows[0], "成品批次ID": "QA-small", "单位": "g", "已发货数量": Decimal("10.0001"),
+                 "可用数量": Decimal("-0.0001")})
+    for product, balance in [("C", "-0.1"), ("D", "-0.2"), ("E", "0.3")]:
+        amount = Decimal(balance)
+        rows.append({**rows[1], "成品批次ID": f"QA-{product}", "产品ID": product, "产品": f"演示产品{product}",
+                     "已生产数量": Decimal("1"), "抽样消耗数量": 0,
+                     "已发货数量": Decimal("1") - amount, "可用数量": amount})
+
+    async def get_pool():
+        return FakePool({"sales": [], "purchase": [], "shipment": [], "inventory": rows}, [])
+
+    async def stock_only(*args, **kwargs):
+        datasets, errors, gaps = await STOCK_LOADERS[trusted_business_sources](*args, **kwargs)
+        return [dataset for dataset in datasets if dataset.source.startswith("finished-goods-inventory")], errors, gaps
+
+    async def no_other_sources(*args, **kwargs):
+        return [], [], []
+
+    monkeypatch.setattr(config, "get_cretas_pool", get_pool)
+    monkeypatch.setattr(trusted_business_sources, "load", stock_only)
+    monkeypatch.setattr(sources, "load", no_other_sources)
+
+    result = await ask("现在成品库存多少")
+    facts = {(fact["unit"], fact["value"]): fact for fact in result["facts"]}
+    assert set(facts) == {("袋", "-4"), ("盒", "0"), ("箱", "10"), ("g", "-0.0001")}
+    assert all(fact["candidateId"] for fact in facts.values())
+    charts = {chart["id"]: chart for chart in result["recommendations"]}
+    assert charts[facts[("g", "-0.0001")]["candidateId"]]["kpis"][0]["value"] == "-0.0001"
+    assert charts[facts[("盒", "0")]["candidateId"]]["kpis"][0]["value"] == "0"
+    assert "-4袋" in result["answer"] and "0盒" in result["answer"]
+    assert "4 个成品批次可用量为负" in result["answer"]
+    assert "1 个成品批次数量缺失" in result["answer"]
+    assert "合计仅含可核验批次" in result["answer"]
+    subject_a = next(item["id"] for item in result["subjects"] if item["label"].startswith("演示产品A"))
+    subject_b = next(item["id"] for item in result["subjects"] if item["label"].startswith("演示产品B"))
+    scoped_a = await ask("现在成品库存多少", analysisSubject=subject_a)
+    assert scoped_a["analysisSubject"] and "1 个成品批次数量缺失" in scoped_a["answer"]
+    assert {fact["unit"] for fact in scoped_a["facts"]} == {"袋", "盒", "g"}
+    scoped_b = await ask("现在成品库存多少", analysisSubject=subject_b)
+    assert scoped_b["analysisSubject"] and scoped_b["limitations"] == []
+    assert {fact["unit"] for fact in scoped_b["facts"]} == {"箱"}
 
 
 async def test_mixed_stock_facts_link_only_to_same_unit_details():

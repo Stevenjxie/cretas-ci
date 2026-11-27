@@ -19,7 +19,7 @@ from typing import Any, Iterable
 import pandas as pd
 
 import smartbi.config as config
-from .engine import Dataset
+from .engine import Dataset, _subject_id
 from .operational_sources import reconcile_sales_rows
 
 
@@ -202,8 +202,8 @@ SELECT CURRENT_DATE AS "日期", fgb.id AS "成品批次ID", fgb.factory_id AS "
        fgb.unit AS "单位", fgb.produced_quantity AS "已生产数量",
        fgb.shipped_quantity AS "已发货数量", fgb.reserved_quantity AS "已预留数量",
        fgb.sample_consumed_quantity AS "抽样消耗数量",
-       (fgb.produced_quantity - COALESCE(fgb.shipped_quantity, 0)
-        - fgb.sample_consumed_quantity - COALESCE(fgb.reserved_quantity, 0)) AS "可用数量",
+       (fgb.produced_quantity - fgb.shipped_quantity
+        - fgb.sample_consumed_quantity - fgb.reserved_quantity) AS "可用数量",
        fgb.status AS "状态",
        fgb.ownership AS "所有权", fgb.owner_customer_id AS "所有客户ID",
        fgb.source_sales_order_id AS "来源订单快照ID",
@@ -212,9 +212,6 @@ FROM finished_goods_batches fgb
 LEFT JOIN product_types pt
   ON pt.id = fgb.product_type_id AND pt.factory_id = fgb.factory_id AND pt.deleted_at IS NULL
 WHERE fgb.factory_id = $1 AND fgb.deleted_at IS NULL AND fgb.status = 'AVAILABLE'
-  AND fgb.produced_quantity > 0
-  AND fgb.produced_quantity - COALESCE(fgb.shipped_quantity, 0)
-      - fgb.sample_consumed_quantity - COALESCE(fgb.reserved_quantity, 0) > 0
 ORDER BY fgb.id
 LIMIT 10001
 """
@@ -423,6 +420,8 @@ def qualify_finished_goods_rows(
     duplicate_ids = {batch_id for batch_id, count in id_counts.items() if count > 1}
     qualified: list[dict[str, Any]] = []
     reasons: defaultdict[str, int] = defaultdict(int)
+    by_subject: defaultdict[str, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
+    missing_quantity = "成品库存数量缺失或无效"
     for row in materialized:
         batch_id = row.get("成品批次ID")
         reason: str | None = None
@@ -438,15 +437,18 @@ def qualify_finished_goods_rows(
         reserved = _decimal(row.get("已预留数量"))
         sampled = _decimal(row.get("抽样消耗数量"))
         available = _decimal(row.get("可用数量"))
-        if (not unit or produced is None or shipped is None or reserved is None
-                or sampled is None or available is None):
-            reason = reason or "成品库存数量或单位缺失"
-        elif produced <= 0 or shipped < 0 or reserved < 0 or sampled < 0 or available <= 0:
-            reason = reason or "成品库存数量非正或负数"
+        if None in (produced, shipped, reserved, sampled, available):
+            reason = reason or missing_quantity
+        elif produced < 0 or shipped < 0 or reserved < 0 or sampled < 0:
+            reason = reason or "成品库存变动项为负数"
         elif produced - shipped - sampled - reserved != available:
             reason = reason or "成品库存余额未守恒到产出减发货减抽样消耗减预留"
+        if not unit:
+            reason = reason or "成品库存单位缺失"
         if reason:
             reasons[reason] += 1
+            if row.get("产品ID") and row.get("工厂ID") == factory_id:
+                by_subject[_subject_id("id", row["产品ID"])][reason] += 1
             continue
         clean = dict(row)
         clean["数量"] = available
@@ -454,8 +456,12 @@ def qualify_finished_goods_rows(
         clean["产品（单位）"] = _finished_goods_label(row, unit)
         clean["事实限定"] = "当前AVAILABLE成品批次余额；非历史倒推"
         qualified.append(clean)
-    gaps = ([{"id": "finished_goods.current_snapshot", "title": "当前独立成品库存",
-               "missing": [f"{count}行{reason}" for reason, count in reasons.items()]}]
+    def summarize(counts):
+        return {"missing": [f"{count}行{reason}" for reason, count in counts.items()],
+                "missingQuantityRows": counts.get(missing_quantity, 0)}
+
+    gaps = ([{"id": "finished_goods.current_snapshot", "title": "当前独立成品库存", **summarize(reasons),
+               "_bySubject": {subject: summarize(counts) for subject, counts in by_subject.items()}}]
              if reasons else [])
     return qualified, gaps
 

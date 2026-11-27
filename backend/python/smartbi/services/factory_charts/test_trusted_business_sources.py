@@ -1,5 +1,7 @@
+import os
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from urllib.parse import urlparse
 
 import pytest
 
@@ -31,7 +33,7 @@ def test_sql_contracts_keep_customer_source_distinct_and_bind_every_tenant():
     assert "mb.factory_id = pr.factory_id" in sources.PURCHASE_BATCH_LINEAGE_SQL
     assert "mb.deleted_at IS NULL" in sources.PURCHASE_BATCH_LINEAGE_SQL
     assert "fgb.status = 'AVAILABLE'" in sources.FINISHED_GOODS_INVENTORY_SQL
-    assert "produced_quantity - COALESCE(fgb.shipped_quantity, 0)" in sources.FINISHED_GOODS_INVENTORY_SQL
+    assert "fgb.produced_quantity - fgb.shipped_quantity\n        - fgb.sample_consumed_quantity - fgb.reserved_quantity" in sources.FINISHED_GOODS_INVENTORY_SQL
     assert "sales_delivery_item_batch_allocations" in sources.FINISHED_GOODS_SHIPMENT_SQL
     assert "sdr.status IN ('SHIPPED', 'DELIVERED')" in sources.FINISHED_GOODS_SHIPMENT_SQL
 
@@ -125,6 +127,48 @@ def test_current_finished_goods_snapshot_is_independent_and_conserving():
     assert [row["成品批次ID"] for row in qualified] == ["fg1"]
     assert any("余额未守恒" in item for item in gaps[0]["missing"])
     assert any("租户不一致" in item for item in gaps[0]["missing"])
+
+
+@pytest.mark.asyncio
+async def test_current_finished_goods_sql_reads_zero_negative_and_unknown_from_postgres():
+    import asyncpg
+
+    dsn = os.getenv("SMARTBI_PG_DSN") or os.getenv("COMMERCE_JOINT_TEST_PG_URL")
+    if not dsn:
+        pytest.skip("requires disposable loopback PostgreSQL")
+    target = urlparse(dsn)
+    assert target.hostname in {"127.0.0.1", "localhost"}
+    assert (target.username == "cretas_ci" and target.path == "/cretas_workflow_verify_test") or (
+        target.port == 55439 and target.path == "/postgres")
+    conn = await asyncpg.connect(dsn)
+    try:
+        await conn.execute('''
+            CREATE TEMP TABLE product_types (id text, factory_id text, name text, deleted_at timestamptz);
+            CREATE TEMP TABLE finished_goods_batches (
+                id text, factory_id text, batch_number text, product_type_id text, product_name text, unit text,
+                produced_quantity numeric, shipped_quantity numeric, reserved_quantity numeric,
+                sample_consumed_quantity numeric, status text, deleted_at timestamptz, ownership text,
+                owner_customer_id text, source_sales_order_id text, source_sales_order_item_id text
+            );
+            INSERT INTO finished_goods_batches (id, factory_id, product_type_id, unit, produced_quantity,
+                shipped_quantity, reserved_quantity, sample_consumed_quantity, status, deleted_at)
+            VALUES ('QA-positive','F006','QA-SKU','kg',10,1,2,3,'AVAILABLE',NULL),
+                   ('QA-zero','F006','QA-SKU','kg',0,0,0,0,'AVAILABLE',NULL),
+                   ('QA-negative','F006','QA-SKU','kg',10,8,4,2,'AVAILABLE',NULL),
+                   ('QA-null','F006','QA-SKU','kg',10,NULL,0,0,'AVAILABLE',NULL),
+                   ('QA-depleted','F006','QA-SKU','kg',10,10,0,0,'DEPLETED',NULL),
+                   ('QA-deleted','F006','QA-SKU','kg',10,0,0,0,'AVAILABLE',now());
+        ''')
+        rows = await conn.fetch(sources.FINISHED_GOODS_INVENTORY_SQL, 'F006')
+        assert {row['成品批次ID']: row['可用数量'] for row in rows} == {
+            'QA-positive': Decimal('4'), 'QA-zero': Decimal('0'), 'QA-negative': Decimal('-4'), 'QA-null': None,
+        }
+        assert await conn.fetch(sources.FINISHED_GOODS_INVENTORY_SQL, 'F007') == []
+        qualified, gaps = sources.qualify_finished_goods_rows(map(dict, rows), 'F006')
+        assert {row['成品批次ID'] for row in qualified} == {'QA-positive', 'QA-zero', 'QA-negative'}
+        assert gaps[0]['missingQuantityRows'] == 1
+    finally:
+        await conn.close()
 
 
 def test_finished_goods_missing_status_and_duplicate_ids_quarantine_all_rows():

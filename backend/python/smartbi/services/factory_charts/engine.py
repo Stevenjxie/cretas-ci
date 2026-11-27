@@ -105,14 +105,14 @@ _PRODUCT_ID_NAMES = {
 }
 
 
-def _product_columns(frame):
+def _product_columns(frame, source):
     """Return product name and identity columns without treating names as IDs."""
     # Trusted relationship frames may carry both the raw product label and a
     # display-safe ``产品（单位）`` dimension.  Prefer the exact raw label so
     # the catalogue remains subject-selectable instead of treating the
     # normalized aliases as an ambiguous duplicate.
     product_name = (next((column for column in frame.columns if str(column).strip() == '产品'), None)
-                    if frame.attrs.get('commerce_trusted') is True else None)
+                    if frame.attrs.get('commerce_trusted') is True or source == 'finished-goods-inventory' else None)
     product_name = product_name or columns(frame).get('product')
     identity = None
     for column in frame.columns:
@@ -146,10 +146,10 @@ def _blacklake_sku_source(source):
     return source in (SOURCE_KEY, COST_SOURCE_KEY)
 
 
-def _subject_columns(frame, material_stock):
+def _subject_columns(frame, material_stock, source):
     if material_stock:
         return ("原料" if "原料" in frame else None, "物料ID" if "物料ID" in frame else None)
-    return _product_columns(frame)
+    return _product_columns(frame, source)
 
 
 def _catalog_entries(datasets, can_price, *, material_stock=False):
@@ -164,7 +164,7 @@ def _catalog_entries(datasets, can_price, *, material_stock=False):
         if getattr(dataset, 'financial', False) and not can_price:
             continue
         blacklake_sku = _blacklake_sku_source(source)
-        name_col, id_col = _subject_columns(dataset.frame, material_stock)
+        name_col, id_col = _subject_columns(dataset.frame, material_stock, source)
         if not name_col or name_col not in dataset.frame:
             continue
         for _, row in dataset.frame.iterrows():
@@ -275,7 +275,7 @@ def scope_datasets(datasets, request, subjects, can_price, *, material_stock=Fal
             # External SKU identity is not a verified join to native products.
             excluded_sources.append(source)
             continue
-        product_col, identity_col = _subject_columns(dataset.frame, material_stock)
+        product_col, identity_col = _subject_columns(dataset.frame, material_stock, source)
         if source.startswith(_UNSCOPABLE_SUBJECT_SOURCES):
             # A product-scoped answer must not retain full-factory OEE/cash
             # frames: they cannot prove the selected product and would leak
@@ -482,7 +482,7 @@ def series_candidate(series, kind, optional=False):
         'reason': f'看{series.title}（{series.unit}）的变化，点图可查看原始明细',
         'source': series.source, 'unit': series.unit, 'findings': series.findings(),
         'chart': {'chartType': kind, 'echartsOption': _option(series, kind)},
-        'kpis': [] if total is None else [{'label': '累计口径' if series.aggregate != 'sum' else '合计', 'value': display(total), 'unit': series.unit}],
+        'kpis': [] if total is None else [{'label': '累计口径' if series.aggregate != 'sum' else '合计', 'value': series.display(total), 'unit': series.unit}],
         'tableData': [{'label': label, 'value': value} for label, value in series.points]}
     alert = ratio_alert(series)
     if alert:

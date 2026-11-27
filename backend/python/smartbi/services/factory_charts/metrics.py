@@ -34,8 +34,8 @@ def complete_manufacturing_cost(row) -> bool:
     return sum(amounts[:4], Decimal('0')) == amounts[4]
 
 
-def display(value: float) -> str:
-    return f'{value:,.2f}'.rstrip('0').rstrip('.')
+def display(value: Decimal | float, *, places: int = 2) -> str:
+    return f'{value:,.{places}f}'.rstrip('0').rstrip('.')
 
 
 HIGHER_IS_BETTER = ('production.quality', 'quality.pass', 'production.yield', 'production.oee')
@@ -53,9 +53,16 @@ class Series:
     aggregate: str = 'sum'
     numerator: Optional[float] = None
     denominator: Optional[float] = None
+    quantity_places: int = 2
+    quantity_total: Decimal | None = None
+
+    def display(self, value: Decimal | float) -> str:
+        return display(value, places=self.quantity_places)
 
     @property
     def total(self):
+        if self.quantity_total is not None:
+            return self.quantity_total
         if self.aggregate in ('flow', 'nonadditive'):
             return None
         if self.aggregate == 'cohort':
@@ -88,12 +95,12 @@ class Series:
         if self.total is not None:
             # A recorded total is neutral: larger cost, defects or expiry is not success.
             if self.aggregate == 'balance':
-                out['attention'].append(f'{self.title}期末 {display(self.total)}{self.unit}')
+                out['attention'].append(f'{self.title}期末 {self.display(self.total)}{self.unit}')
             elif self.aggregate == 'sum':
-                out['attention'].append(f'{self.title}合计 {display(self.total)}{self.unit}')
+                out['attention'].append(f'{self.title}合计 {self.display(self.total)}{self.unit}')
             else:
-                out['attention'].append(f'整体{self.title} {display(self.total)}{self.unit}')
-        out['attention'].append(f'最高为{high[0]} {display(high[1])}{self.unit}；最低为{low[0]} {display(low[1])}{self.unit}')
+                out['attention'].append(f'整体{self.title} {self.display(self.total)}{self.unit}')
+        out['attention'].append(f'最高为{high[0]} {self.display(high[1])}{self.unit}；最低为{low[0]} {self.display(low[1])}{self.unit}')
         action = ('核查不良记录、检验数量和对应批次' if self.domain == '质量' else
                   '核查成本归集、对应产量和计价单位' if self.domain == '成本' else
                   '核对批次余额、到期日并安排库存处理' if self.domain == '库存' else
@@ -102,9 +109,9 @@ class Series:
                   '核对批次、报工记录和实际单位')
         # Point the owner at the problem end of the range; the best day is not a problem.
         if self.key.startswith(HIGHER_IS_BETTER):
-            out['suggestions'].append(f'{action}；先回查最低的{low[0]}（{display(low[1])}{self.unit}）')
+            out['suggestions'].append(f'{action}；先回查最低的{low[0]}（{self.display(low[1])}{self.unit}）')
         elif self.key.startswith(LOWER_IS_BETTER):
-            out['suggestions'].append(f'{action}；先回查最高的{high[0]}（{display(high[1])}{self.unit}）')
+            out['suggestions'].append(f'{action}；先回查最高的{high[0]}（{self.display(high[1])}{self.unit}）')
         else:
             out['suggestions'].append(action)
         return out

@@ -591,14 +591,15 @@ def quantity_fact(label: str, source: str, row: Mapping[str, Any], candidate_id:
             "value": row["value"], "unit": row["unit"], "source": source}
 
 
-def render_stock_order(mode, balances, locale):
+def render_stock_order(mode, balances, locale, *, finished=False):
     from .metrics import display
 
+    format_quantity = native_period.display_finished_quantity if finished else display
     lines = []
     for unit, points in sorted(balances.items()):
         ordered = sorted(points, key=lambda item: (item[1] if mode == "least" else -item[1], item[0]))
         shown = ordered[:10] if mode == "rank" else [item for item in ordered if item[1] == ordered[0][1]]
-        amounts = [f"{name} {render_quantity(display(value), unit, locale)}" for name, value in shown]
+        amounts = [f"{name} {render_quantity(format_quantity(value), unit, locale)}" for name, value in shown]
         lines.append(("；" if locale == DEFAULT_AI_LOCALE else "; ").join(amounts))
     return "\n".join(lines)
 

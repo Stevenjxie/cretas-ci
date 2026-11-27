@@ -49,8 +49,12 @@ def _candidate(frame: pd.DataFrame, source: str, request: Any, key: str, title: 
                detail_unit_policy: str | None = None,
                kind: str = "bar_horizontal"):
     from .engine import series_candidate
+    from .trusted_business_sources import _decimal
 
-    series = Series(key, title, domain, unit, points, source)
+    finished = key.startswith("finished_goods.inventory.current@")
+    series = Series(key, title, domain, unit, points, source,
+                    quantity_places=4 if finished else 2,
+                    quantity_total=frame["数量"].map(_decimal).sum() if finished else None)
     candidate = series_candidate(series, kind)
     candidate["metadata"] = _metadata(source, request, unit, fact=fact, detail=detail,
                                        role=role, limitations=limitations)
@@ -284,19 +288,21 @@ def _finished_goods(frame: pd.DataFrame, source: str, request: Any, can_price: b
         return [], [_gap(source, "finished_goods.inventory.current", title, missing)]
     if frame["状态"].ne("AVAILABLE").any():
         return [], [_gap(source, "finished_goods.inventory.current", title, ["仅AVAILABLE成品批次"])]
-    amounts = {column: _numeric(frame, column)
-               for column in ("已生产数量", "已发货数量", "抽样消耗数量", "已预留数量", "可用数量")}
-    if any(value is None for value in amounts.values()):
+    from .trusted_business_sources import _decimal
+
+    amounts = {column: frame[column].map(_decimal)
+               for column in ("已生产数量", "已发货数量", "抽样消耗数量", "已预留数量", "可用数量", "数量")}
+    if any(values.isna().any() for values in amounts.values()):
         return [], [_gap(source, "finished_goods.inventory.current", title, ["生产/发货/抽样消耗/预留/可用数量必须为有限数"])]
-    valid = amounts["已生产数量"].gt(0) & amounts["已发货数量"].ge(0) & amounts["已预留数量"].ge(0)
-    valid &= amounts["可用数量"].gt(0) & amounts["抽样消耗数量"].ge(0)
+    valid = amounts["已生产数量"].ge(0) & amounts["已发货数量"].ge(0) & amounts["已预留数量"].ge(0)
+    valid &= amounts["抽样消耗数量"].ge(0)
     valid &= (amounts["已生产数量"].sub(amounts["已发货数量"]).sub(amounts["抽样消耗数量"])
               .sub(amounts["已预留数量"]).eq(amounts["可用数量"]))
-    valid &= _numeric(frame, "数量").eq(amounts["可用数量"])
+    valid &= amounts["数量"].eq(amounts["可用数量"])
     valid &= frame["数量单位"].eq(frame["单位"])
     if not valid.all() or frame["成品批次ID"].duplicated().any():
         return [], [_gap(source, "finished_goods.inventory.current", title,
-                          ["每个当前批次必须满足生产−发货−抽样消耗−预留=正可用余额且批次唯一"])]
+                          ["每个当前批次必须满足生产−发货−抽样消耗−预留=可用余额且批次唯一"])]
     candidates, unit_gaps = _quantity_candidates(
         frame, source, request, "finished_goods.inventory.current", title, "库存", "数量",
         "产品（单位）",

@@ -603,16 +603,24 @@ def stock_fingerprint(datasets: Iterable[Any]) -> str:
     return fingerprint(sorted(rows))
 
 
-def _unit_totals(frame: pd.DataFrame, quantity: str, unit: str) -> list[dict[str, Any]]:
+def display_finished_quantity(value: Decimal | float) -> str:
+    from .metrics import display
+
+    return display(value, places=4)
+
+
+def _unit_totals(frame: pd.DataFrame, quantity: str, unit: str, *, finished: bool = False) -> list[dict[str, Any]]:
     from .metrics import display, number
+    from .trusted_business_sources import _decimal
 
     if frame.empty or quantity not in frame or unit not in frame:
         return []
-    values = frame[quantity].map(number)
+    values = frame[quantity].map(_decimal if finished else number)
     units = frame[unit]
     if values.isna().any() or units.isna().any() or units.astype(str).str.strip().eq("").any():
         return []
-    return [{"value": display(group.sum()), "unit": str(actual_unit)}
+    format_quantity = display_finished_quantity if finished else display
+    return [{"value": format_quantity(group.sum()), "unit": str(actual_unit)}
             for actual_unit, group in values.groupby(units)]
 
 
@@ -635,7 +643,7 @@ def stock_totals(datasets: Iterable[Any]) -> tuple[list[dict[str, Any]], set[str
             # Terminal RETURNED rows can retain a positive ledger balance and
             # are not available for consumption.
             frame = frame.loc[frame["状态"].eq("AVAILABLE")]
-        readings = _unit_totals(frame, *columns[source])
+        readings = _unit_totals(frame, *columns[source], finished=source == "finished-goods-inventory")
         if not readings and not frame.empty:
             invalid_sources.add(source)
         balances.extend({"source": source, **reading} for reading in readings)
@@ -808,6 +816,21 @@ def stock_partial_notice(sources: set[str], locale: str) -> str:
     if locale == "it-IT":
         return f"Alcune quantità non sono disponibili o non sono verificabili: {names}."
     return f"部分库存数量暂不可用或无法核验：{names}。"
+
+
+def finished_stock_notices(stock: Mapping[str, Any], locale: str) -> list[str]:
+    notices = []
+    if count := stock.get("negativeFinishedRows"):
+        notices.append({
+            "en-US": f"Finished goods batches with negative available stock: {count}. Their balances are included.",
+            "it-IT": f"Lotti di prodotti finiti con disponibilità negativa: {count}. I loro saldi sono inclusi.",
+        }.get(locale, f"{count} 个成品批次可用量为负，已按实计入。"))
+    if count := stock.get("missingFinishedQuantityRows"):
+        notices.append({
+            "en-US": f"Finished goods batches with missing or invalid quantities: {count}. Totals include only verified batches.",
+            "it-IT": f"Lotti di prodotti finiti con quantità mancanti o non valide: {count}. I totali includono solo i lotti verificabili.",
+        }.get(locale, f"{count} 个成品批次数量缺失或无效，合计仅含可核验批次。"))
+    return notices
 
 
 def stock_empty_notice(sources: set[str], locale: str) -> str:
