@@ -1,12 +1,14 @@
-import request, { get, post } from './request';
+import request, { get, post, put } from './request';
 
 export const laborReviewStatuses = [
   'MATCHED', 'UNMATCHED_RULE', 'MISSING_HOURS', 'MISSING_UNIT',
-  'INCOMPARABLE_UNIT', 'MISSING_QUANTITY', 'INVALID_QUANTITY', 'RULE_DISABLED',
+  'INCOMPARABLE_UNIT', 'MISSING_QUANTITY', 'INVALID_QUANTITY', 'RULE_DISABLED', 'RULE_REVOKED',
 ] as const;
 
 export type LaborReviewStatus = typeof laborReviewStatuses[number];
 export type LaborReviewExternalStatus = 'NO_EXTERNAL_DATA';
+export type LaborRuleBasis = 'PIECE' | 'TIME';
+export type LaborRuleSource = 'COST_RULE' | 'PAYROLL_FALLBACK' | 'FACTORY_HOURLY_SETTINGS';
 
 export interface LaborReviewFilter {
   startDate: string;
@@ -27,7 +29,7 @@ export interface LaborReviewRow {
   orderNumber: string | null;
   reporterId: number | null;
   reporterName: string | null;
-  basis: 'PIECE' | 'TIME';
+  basis: LaborRuleBasis;
   goodQuantity: number | null;
   outputUnit: string | null;
   workMinutes: number | null;
@@ -37,6 +39,11 @@ export interface LaborReviewRow {
   ruleAmount: number | null;
   externalAmount: number | null;
   difference: number | null;
+  ruleSource?: LaborRuleSource;
+  costRuleId?: string | null;
+  costRuleVersion?: number | null;
+  revocationReason?: LaborRuleRevocationReason | null;
+  revocationDetail?: string | null;
 }
 
 export interface LaborReviewResult {
@@ -104,4 +111,75 @@ export function previewLaborImport(factoryId: string, file: File, signal: AbortS
 
 export function confirmLaborImport(factoryId: string, token: string, signal: AbortSignal) {
   return post<LaborImportConfirmation>(`${endpoint(factoryId)}/import/confirm`, { token }, { signal, _silent: true });
+}
+
+export const revocationReasons = [
+  'INCORRECT_RATE', 'PROCESS_CHANGED', 'PRODUCT_DISCONTINUED', 'NO_LONGER_APPLIES', 'OTHER',
+] as const;
+export type LaborRuleRevocationReason = typeof revocationReasons[number];
+
+export interface LaborRuleEdit {
+  expectedVersion: number | null;
+  name: string;
+  processId: string | null;
+  processStageType: string | null;
+  productTypeId: string | null;
+  basis: LaborRuleBasis;
+  rate: number | null;
+  unit: string;
+  priority: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
+export interface LaborRuleVersion extends Omit<LaborRuleEdit, 'expectedVersion' | 'priority' | 'effectiveFrom'> {
+  ruleId: string;
+  version: number;
+  priority: number | null;
+  effectiveFrom: string | null;
+  tier1Threshold: number | null;
+  tier2Threshold: number | null;
+  tier2Rate: number | null;
+  tier3Rate: number | null;
+  status: 'ACTIVE' | 'DISABLED' | 'REVOKED';
+  source: 'COPIED_FROM_PAYROLL' | 'MANUAL';
+  sourcePayrollRuleId: number | null;
+  revocationReason: LaborRuleRevocationReason | null;
+  revocationDetail: string | null;
+  createdBy: number;
+  createdAt: string;
+}
+
+interface LaborRuleList {
+  amountsMasked: boolean;
+  businessDate: string;
+  versions: LaborRuleVersion[];
+}
+
+interface LaborRuleCopyReceipt {
+  factoryId: string;
+  keyFields: string[];
+  copied: number;
+  skipped: number;
+}
+
+export function getLaborRules(factoryId: string, signal: AbortSignal) {
+  return get<LaborRuleList>(`${endpoint(factoryId)}/rules`, { signal, _silent: true });
+}
+
+export function saveLaborRule(factoryId: string, ruleId: string | null, data: LaborRuleEdit) {
+  const path = `${endpoint(factoryId)}/rules`;
+  return ruleId
+    ? put<LaborRuleVersion>(`${path}/${encodeURIComponent(ruleId)}`, data, { _silent: true })
+    : post<LaborRuleVersion>(path, data, { _silent: true });
+}
+
+export function revokeLaborRule(factoryId: string, ruleId: string,
+  data: { expectedVersion: number; reason: LaborRuleRevocationReason; detail: string | null }) {
+  return post<LaborRuleVersion>(`${endpoint(factoryId)}/rules/${encodeURIComponent(ruleId)}/revoke`,
+    data, { _silent: true });
+}
+
+export function copyLaborRules(factoryId: string) {
+  return post<LaborRuleCopyReceipt>(`${endpoint(factoryId)}/rules/copy-from-payroll`, undefined, { _silent: true });
 }

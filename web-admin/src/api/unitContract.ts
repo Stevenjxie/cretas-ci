@@ -1,6 +1,7 @@
 import { del, get, post, put } from './request';
 
-export type UnitDimension = 'MASS' | 'VOLUME' | 'LENGTH' | 'COUNT' | 'PACKAGE' | 'UNKNOWN';
+export type UnitDimension = 'MASS' | 'VOLUME' | 'LENGTH' | 'AREA' | 'COUNT' | 'PACKAGE'
+  | 'TIME' | 'TEMPERATURE' | 'RATIO' | 'UNKNOWN';
 
 export interface UnitCatalogItem {
   code: string;
@@ -8,6 +9,7 @@ export interface UnitCatalogItem {
   dimension: UnitDimension;
   baseCode: string;
   displayScale: number;
+  active?: boolean;
 }
 
 export type UnitConversionStatus =

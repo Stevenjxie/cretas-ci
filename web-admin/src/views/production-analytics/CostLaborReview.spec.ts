@@ -31,7 +31,7 @@ it.each([
       dataAsOf: `${date}T00:00:00Z`, currency: 'CNY', amountsMasked: false, protectedReportsExcluded: false,
       statusCounts: {
         MATCHED: 0, UNMATCHED_RULE: 0, MISSING_HOURS: 0, MISSING_UNIT: 0, INCOMPARABLE_UNIT: 0,
-        MISSING_QUANTITY: 0, INVALID_QUANTITY: 0, RULE_DISABLED: 0,
+        MISSING_QUANTITY: 0, INVALID_QUANTITY: 0, RULE_DISABLED: 0, RULE_REVOKED: 0,
       },
       externalStatusCounts: { NO_EXTERNAL_DATA: 0 },
       ruleTotal: null, externalTotal: null, differenceTotal: null, rows: [],

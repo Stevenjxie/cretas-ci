@@ -1,10 +1,12 @@
 package com.cretas.aims.service.yield.costview;
 
 import com.cretas.aims.dto.yield.CostLaborReport;
+import com.cretas.aims.entity.CostLaborRateRule;
 import com.cretas.aims.entity.PieceRateRule;
 import com.cretas.aims.entity.config.FactoryCostSettings;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.repository.CostLaborRateRuleRepository;
 import com.cretas.aims.repository.PieceRateRuleRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.config.FactoryCostSettingsRepository;
@@ -12,6 +14,7 @@ import com.cretas.aims.service.PieceRateRuleSelection;
 import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.service.processsecret.ProcessSecretAggregateExclusions;
 import com.cretas.aims.service.unit.CanonicalUnit;
+import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -27,12 +30,15 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -47,15 +53,19 @@ public class CostLaborReviewService {
     private final FactoryCostSettingsRepository settings;
     private final ProcessSecretAccessService secretAccess;
     private final ProcessSecretAggregateExclusions secretExclusions;
+    private final CostLaborRateRuleRepository costRules;
+    private final UnitContractService units;
 
     public enum Status {
         MATCHED, UNMATCHED_RULE, MISSING_HOURS, MISSING_UNIT, INCOMPARABLE_UNIT, MISSING_QUANTITY,
-        INVALID_QUANTITY, RULE_DISABLED
+        INVALID_QUANTITY, RULE_DISABLED, RULE_REVOKED
     }
 
     public enum ExternalStatus { NO_EXTERNAL_DATA }
 
     public enum Basis { PIECE, TIME }
+
+    public enum RuleSource { COST_RULE, PAYROLL_FALLBACK, FACTORY_HOURLY_SETTINGS }
 
     public record Filter(
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
@@ -72,7 +82,9 @@ public class CostLaborReviewService {
                       String productId, String productName, String orderId, String orderNumber,
                       Long reporterId, String reporterName, Basis basis, BigDecimal goodQuantity,
                       String outputUnit, Integer workMinutes, BigDecimal personHours, Status ruleStatus,
-                      ExternalStatus externalStatus, BigDecimal ruleAmount, BigDecimal externalAmount, BigDecimal difference) {}
+                      ExternalStatus externalStatus, BigDecimal ruleAmount, BigDecimal externalAmount,
+                      BigDecimal difference, RuleSource ruleSource, UUID costRuleId, Integer costRuleVersion,
+                      CostLaborRateRule.RevocationReason revocationReason, String revocationDetail) {}
 
     public record Result(Filter filter, Instant dataAsOf, String currency, boolean amountsMasked,
                          boolean protectedReportsExcluded, Map<Status, Long> statusCounts,
@@ -80,6 +92,33 @@ public class CostLaborReviewService {
                          BigDecimal externalTotal, BigDecimal differenceTotal, List<Row> rows) {}
 
     private record RuleKey(String stage, String productId, LocalDate date) {}
+
+    private record CostRuleKey(String processId, String stage, String productId, LocalDate date, Basis basis) {
+        private int selectionStep(CostLaborRateRule rule) {
+            boolean hasProcess = rule.getProcessId() != null || rule.getProcessStageType() != null;
+            boolean compatibleProcess = (rule.getProcessId() == null || rule.getProcessId().equals(processId))
+                    && (rule.getProcessStageType() == null || rule.getProcessStageType().equals(stage));
+            if ((processId != null || stage != null) && productId != null && compatibleProcess
+                    && (rule.getProductTypeId() == null || rule.getProductTypeId().equals(productId))) return 0;
+            if (hasProcess && compatibleProcess) return 1;
+            return 2;
+        }
+
+        private boolean coversScope(CostLaborRateRule rule) {
+            return (rule.getProcessId() == null || rule.getProcessId().equals(processId))
+                    && (rule.getProcessStageType() == null || rule.getProcessStageType().equals(stage))
+                    && (rule.getProductTypeId() == null || rule.getProductTypeId().equals(productId));
+        }
+    }
+
+    private record CostSelection(CostLaborRateRule applicable, CostLaborRateRule inactive) {
+        private Status unavailableStatus() {
+            if (inactive == null) return Status.UNMATCHED_RULE;
+            return inactive.getStatus() == CostLaborRateRule.Status.REVOKED ? Status.RULE_REVOKED : Status.RULE_DISABLED;
+        }
+    }
+
+    private record UnitPair(String reportUnit, String ruleUnit) {}
 
     private record Calculation(Status status, BigDecimal amount) {
         static Calculation unavailable(Status status) {
@@ -108,8 +147,15 @@ public class CostLaborReviewService {
             throw invalid("tooManyReports");
         }
 
-        List<PieceRateRule> disabledRules = source.isEmpty() ? List.of() : rules.findByFactoryIdAndIsActive(factoryId, false);
+        var versionsByRule = costRules.findByFactoryIdOrderByRuleIdAscRevisionDesc(factoryId).stream()
+                .collect(Collectors.groupingBy(CostLaborRateRule::getRuleId));
+        boolean hasCostRules = !versionsByRule.isEmpty();
+        List<PieceRateRule> disabledRules = hasCostRules || source.isEmpty()
+                ? List.of() : rules.findByFactoryIdAndIsActive(factoryId, false);
         Map<RuleKey, Optional<PieceRateRule>> selectedRules = new HashMap<>();
+        Map<CostRuleKey, CostSelection> selectedCostRules = new HashMap<>();
+        Map<LocalDate, List<CostLaborRateRule>> costRulesByDate = new HashMap<>();
+        Map<UnitPair, Boolean> equivalentUnits = new HashMap<>();
         BigDecimal hourlyRate = settings.findByFactoryId(factoryId)
                 .map(FactoryCostSettings::getLaborHourlyRate).orElse(null);
 
@@ -123,8 +169,29 @@ public class CostLaborReviewService {
             Long personMinutes = personMinutes(report);
             BigDecimal hours = personMinutes == null ? null : BigDecimal.valueOf(personMinutes)
                     .divide(MINUTES_PER_HOUR, 4, RoundingMode.HALF_UP);
-            Calculation rule = basis == Basis.PIECE ? piece(factoryId, report, selectedRules, disabledRules)
-                    : hourly(personMinutes, hourlyRate);
+            Calculation rule;
+            RuleSource ruleSource;
+            CostLaborRateRule costRule = null;
+            CostLaborRateRule revokedRule = null;
+            if (basis == Basis.TIME || hasCostRules) {
+                var effective = costRulesByDate.computeIfAbsent(report.reportDate(),
+                        date -> effectiveCostRules(versionsByRule, date));
+                var key = new CostRuleKey(report.processId(), stage(report), report.productId(), report.reportDate(), basis);
+                var selected = selectedCostRules.computeIfAbsent(key, lookup -> selectCostRule(effective, lookup));
+                costRule = selected.applicable();
+                if (basis == Basis.TIME) {
+                    rule = hourly(personMinutes, costRule == null ? hourlyRate : costRule.getRate());
+                    ruleSource = costRule == null ? RuleSource.FACTORY_HOURLY_SETTINGS : RuleSource.COST_RULE;
+                } else {
+                    ruleSource = RuleSource.COST_RULE;
+                    rule = costRule == null ? Calculation.unavailable(selected.unavailableStatus())
+                            : costPiece(factoryId, report, costRule, equivalentUnits);
+                    if (rule.status() == Status.RULE_REVOKED) revokedRule = selected.inactive();
+                }
+            } else {
+                rule = piece(factoryId, report, selectedRules, disabledRules);
+                ruleSource = RuleSource.PAYROLL_FALLBACK;
+            }
             counts.merge(rule.status(), 1L, Long::sum);
             // Blacklake's existing evidence is keyed by external project/task and has no verified
             // Java production-report ID mapping. A local recorded cost is not Blacklake evidence.
@@ -134,7 +201,11 @@ public class CostLaborReviewService {
             rows.add(new Row(report.id(), report.reportDate(), report.processId(), report.processName(),
                     report.productId(), report.productName(), report.orderId(), report.orderNumber(),
                     report.reporterId(), report.reporterName(), basis, report.goodQuantity(), report.outputUnit(),
-                    report.workMinutes(), hours, rule.status(), externalStatus, amount, null, null));
+                    report.workMinutes(), hours, rule.status(), externalStatus, amount, null, null,
+                    ruleSource, costRule == null ? null : costRule.getRuleId(),
+                    costRule == null ? null : costRule.getRevision(),
+                    revokedRule == null ? null : revokedRule.getRevocationReason(),
+                    revokedRule == null ? null : revokedRule.getRevocationDetail()));
         }
         return new Result(filter, dataAsOf, "CNY", maskAmounts, !protectedIds.isEmpty(), counts,
                 Map.of(ExternalStatus.NO_EXTERNAL_DATA, (long) rows.size()), ruleTotal,
@@ -170,8 +241,7 @@ public class CostLaborReviewService {
         } catch (ArithmeticException exception) {
             return Calculation.unavailable(Status.INVALID_QUANTITY);
         }
-        String stage = report.processCategory() == null ? report.processId() : report.processCategory();
-        var key = new RuleKey(stage, report.productId(), report.reportDate());
+        var key = new RuleKey(stage(report), report.productId(), report.reportDate());
         var selected = selectedRules.computeIfAbsent(key, lookup -> PieceRateRuleSelection.findApplicableRule(
                 rules, factoryId, lookup.stage(), lookup.productId(), lookup.date()));
         if (selected.isPresent()) {
@@ -189,6 +259,63 @@ public class CostLaborReviewService {
     private static boolean inPeriod(PieceRateRule rule, LocalDate date) {
         return (rule.getEffectiveFrom() == null || !date.isBefore(rule.getEffectiveFrom()))
                 && (rule.getEffectiveTo() == null || !date.isAfter(rule.getEffectiveTo()));
+    }
+
+    private static String stage(CostLaborReport report) {
+        return report.processCategory() == null ? report.processId() : report.processCategory();
+    }
+
+    private static List<CostLaborRateRule> effectiveCostRules(Map<UUID, List<CostLaborRateRule>> versionsByRule,
+                                                             LocalDate date) {
+        // Resolve the version before checking the end date to avoid reviving superseded versions.
+        return versionsByRule.values().stream()
+                .flatMap(history -> history.stream()
+                        .filter(rule -> rule.getEffectiveFrom() == null || !date.isBefore(rule.getEffectiveFrom()))
+                        .findFirst().stream())
+                .filter(rule -> rule.getEffectiveTo() == null || !date.isAfter(rule.getEffectiveTo()))
+                .toList();
+    }
+
+    private static CostSelection selectCostRule(List<CostLaborRateRule> versions, CostRuleKey key) {
+        // Match the three payroll query steps and PostgreSQL's default NULLS FIRST for DESC.
+        var ranking = Comparator.comparingInt(key::selectionStep)
+                .thenComparing(CostLaborRateRule::getPriority, Comparator.nullsFirst(Comparator.reverseOrder()))
+                .thenComparing(CostLaborRateRule::getSourcePayrollRuleId, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(CostLaborRateRule::getId);
+        CostLaborRateRule applicable = null;
+        CostLaborRateRule inactive = null;
+        for (var rule : versions) {
+            if (rule.getBasis() != key.basis()) continue;
+            if (key.basis() == Basis.TIME && !key.coversScope(rule)) continue;
+            if (rule.getStatus() == CostLaborRateRule.Status.ACTIVE) {
+                if (applicable == null || ranking.compare(rule, applicable) < 0) applicable = rule;
+            } else if (key.coversScope(rule) && (inactive == null || ranking.compare(rule, inactive) < 0)) {
+                inactive = rule;
+            }
+        }
+        return new CostSelection(applicable, inactive);
+    }
+
+    private Calculation costPiece(String factoryId, CostLaborReport report, CostLaborRateRule rule,
+            Map<UnitPair, Boolean> equivalentUnits) {
+        if (report.outputUnit() == null || report.outputUnit().isBlank()) {
+            return Calculation.unavailable(Status.MISSING_UNIT);
+        }
+        boolean comparable = rule.getSource() == CostLaborRateRule.Source.COPIED_FROM_PAYROLL
+                ? UnitContractServiceImpl.describeBuiltIn(report.outputUnit()).filter(PIECE_UNIT::equals).isPresent()
+                : equivalentUnits.computeIfAbsent(new UnitPair(report.outputUnit(), rule.getUnit()),
+                        pair -> units.areEquivalent(factoryId, pair.reportUnit(), pair.ruleUnit()));
+        if (!comparable) {
+            return Calculation.unavailable(Status.INCOMPARABLE_UNIT);
+        }
+        if (report.goodQuantity() == null) return Calculation.unavailable(Status.MISSING_QUANTITY);
+        if (report.goodQuantity().signum() < 0) return Calculation.unavailable(Status.INVALID_QUANTITY);
+        if (rule.getRate() == null) return Calculation.unavailable(Status.UNMATCHED_RULE);
+        try {
+            return Calculation.matched(rule.calculatePieceAmount(report.goodQuantity()).setScale(2, RoundingMode.HALF_UP));
+        } catch (ArithmeticException exception) {
+            return Calculation.unavailable(Status.INVALID_QUANTITY);
+        }
     }
 
     private static Calculation hourly(Long minutes, BigDecimal rate) {

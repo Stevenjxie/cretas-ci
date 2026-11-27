@@ -65,6 +65,7 @@ import type { ProductCostItem } from '@/api/smartbi/factoryGold';
 import { useExternalCost, useProductionDateScope } from '@/composables/useProductionGold';
 import BlacklakeCostAnalysis from './BlacklakeCostAnalysis.vue';
 import CostLaborReview from './CostLaborReview.vue';
+import CostLaborRateRules from './CostLaborRateRules.vue';
 import { i18n } from '@/i18n';
 import { useT } from '@/i18n-pilot/useT';
 
@@ -78,7 +79,7 @@ const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const external = useExternalCost(factoryId);
 const externalDateRange = ref('');
-const costTab = ref<'summary' | 'labor'>('summary');
+const costTab = ref<'summary' | 'labor' | 'rules'>('summary');
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
 // ── Date range ────────────────────────────────────────────────────────────────
@@ -631,12 +632,14 @@ onBeforeUnmount(() => {
     <el-tabs v-model="costTab">
       <el-tab-pane name="summary" :label="costTabLabel('production.costLaborReview.summaryTab')" />
       <el-tab-pane name="labor" :label="costTabLabel('production.costLaborReview.title')" />
+      <el-tab-pane name="rules" :label="costTabLabel('production.costLaborRules.title')" />
     </el-tabs>
     <template v-if="costTab === 'labor' && factoryId">
       <BlacklakeCostAnalysis v-if="external.data.value" :data="external.data.value" :factory-id="factoryId"
         :can-view-price="canViewPrice" :labor-review-dates="dateRange" />
       <CostLaborReview v-else :factory-id="factoryId" :dates="dateRange" />
     </template>
+    <CostLaborRateRules v-if="costTab === 'rules' && factoryId" :key="factoryId" :factory-id="factoryId" />
     <div v-show="costTab === 'summary'" v-loading="loading">
     <!-- ── 顶部工具栏 ─────────────────────────────────────── -->
     <div class="fca-toolbar">
