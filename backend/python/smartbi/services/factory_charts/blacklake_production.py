@@ -112,6 +112,20 @@ def build(dataset):
             return
         series = Series(key, title, "生产", unit, points, dataset.source, aggregate, *weights)
         candidate = series_candidate(series, kind)
+        if key.startswith("process.defects@"):
+            candidate['aiMetric'] = '全部工序的不良数量明细；未指定工序时用于查询不良有哪些，逐工序列示，不跨工序相加'
+            nonzero = [(stage, value) for stage, value in points if value != 0]
+            zeros = len(points) - len(nonzero)
+            candidate['kpis'] = [{'label': f'{stage}不良数量', 'value': series.display(value), 'unit': unit}
+                                 for stage, value in nonzero]
+            if zeros:
+                candidate['kpis'].append({'label': '不良数量为零的其余工序', 'value': str(zeros), 'unit': '道'})
+        elif key.startswith("finished.defects@"):
+            candidate['aiMetric'] = '仅成品入库工序的每日不良数量，不包含其他工序'
+        if key.startswith(("process.defect_rate@", "finished.defect_rate@")) and all(value == 0 for _, value in points):
+            # A recorded zero rate is neutral, not an exceptional high point.
+            candidate["findings"]["attention"] = []
+            candidate["findings"]["suggestions"] = []
         candidate["engine"] = {"pointDrilldown": False}
         if source_unit:
             candidate["engine"]["sourceQuantityUnit"] = source_unit

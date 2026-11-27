@@ -35,4 +35,9 @@ async def load(factory_id, request, can_price, http_request):
             datasets.append(costs)
         if error is not None:
             errors.append(error)
+        issues, error = await blacklake_cost.load_issues(factory_id, start, end, http_request)
+        if issues is not None:
+            datasets.append(issues)
+        if error is not None:
+            errors.append(error)
     return datasets, errors, gaps

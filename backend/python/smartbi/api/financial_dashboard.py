@@ -5,6 +5,8 @@ from common.process_secret_harness import with_process_secret_harness
 import json
 import copy
 from datetime import date
+from functools import partial
+from types import SimpleNamespace
 from typing import Optional, Dict, List, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -1384,6 +1386,16 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     if history_notice:
         answer = f'{answer}\n{history_notice}'
         limitations = [*limitations, history_notice]
+    if any(str(item.get('source', '')).split(' · ', 1)[0] in
+           {'blacklake-production', 'blacklake-cost', 'blacklake-material-issue'} for item in selected):
+        from smartbi.services.factory_charts import blacklake_gaps, sources
+        coverage_window = window or sources.dates(SimpleNamespace(**effective_scope))
+        if all(coverage_window):
+            coverage = await blacklake_gaps.coverage_notice(
+                factory_id, *coverage_window, partial(blacklake_ask.localized_text, locale))
+            if coverage:
+                answer += coverage
+                limitations.append(coverage.strip())
     conversation.touch_context(context, request.question, selected_ids, unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)
     follow_up_questions = factory_analysis_prompts(locale, 'quality', 'dimension', 'charts')

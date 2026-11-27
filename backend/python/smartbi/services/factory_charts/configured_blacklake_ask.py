@@ -534,6 +534,10 @@ async def answer(
         if not metric:
             if guard_fallback:
                 return ask_for_period(scope, unread_period)
+            if dated and not pending_period and not require_subject:
+                # Let the existing decision model select from the freshly
+                # authorized Blacklake catalogue for this turn.
+                return None
             message = tr("本次对话沿用黑湖生产范围，可查询产量、工单或成本。查看其他业务数据请新开分析。",
                          "This conversation covers Blacklake production quantities, work orders and costs. Start a new analysis for other business data.",
                          "Questa conversazione riguarda quantità prodotte, ordini di produzione e costi di Blacklake. Avvia una nuova analisi per gli altri dati aziendali.")
