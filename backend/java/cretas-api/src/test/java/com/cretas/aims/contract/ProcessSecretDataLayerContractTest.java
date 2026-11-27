@@ -175,7 +175,12 @@ class ProcessSecretDataLayerContractTest {
                             + "findYieldStandardSamples 只给标准出成自动计算 (内部); "
                             + "findParamCheckReports 只取报工的工艺参数判定快照 (偏离汇总), 服务层排除无权的保密产品及其计划, 路由带 ProcessSecretGuard; "
                             + "findForLaborReview 关联 WorkProcess, 按产品及计划排除保密报工, 只读工序 ID 和名称"),
-            Map.entry("repository/ProductionBatchRepository.java", "计数 / 生产周期 / 完工批次总量 (单批总量, 本单档允许)"),
+            Map.entry("repository/ProductionBatchRepository.java",
+                    "计数 / 生产周期 / 完工批次总量 (单批总量, 本单档允许); "
+                            + "结算撤回历史按工厂读取已软删批次并映射为 ProductionBatch 实体, PostLoad 照常触发"),
+            Map.entry("service/workprocess/TaskSoftReferences.java",
+                    "重钉工艺和整单撤回前, 检查工厂批次下任务是否仍被报工、在制品或打卡记录引用 (含历史行); "
+                            + "仅返回阻断用的引用类型, 不读取配方或报工内容"),
             Map.entry("repository/ProductionReportDefectItemRepository.java",
                     "按 factory_id 限定报工与不良项明细，按工序任务的工序 ID 汇总不良分布，不读取或返回配方内容"),
             Map.entry("scheduler/AnomalyDetectionScheduler.java", "厂级跨产品混合均值 (异常检测), 不按产品输出"),
