@@ -1,5 +1,6 @@
 package com.cretas.aims.repository;
 
+import com.cretas.aims.dto.yield.CostLaborReport;
 import com.cretas.aims.entity.ProductionReport;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +20,51 @@ import java.util.Optional;
 
 @Repository
 public interface ProductionReportRepository extends JpaRepository<ProductionReport, Long> {
+
+    @Query("""
+        select new com.cretas.aims.dto.yield.CostLaborReport(
+            r.id, r.reportDate, r.reportType, r.reportKind,
+            coalesce(t.workProcessId, nullif(r.processCategory, '')),
+            coalesce(cast(function('jsonb_extract_path_text', r.customFields, 'processEntryProcessName') as string),
+                wp.processName, nullif(r.processCategory, '')),
+            coalesce(nullif(r.processCategory, ''),
+                cast(function('jsonb_extract_path_text', r.customFields, 'processEntryProcessCategory') as string),
+                wp.processCategory),
+            coalesce(r.productTypeId, t.productTypeId, b.productTypeId, p.productTypeId),
+            coalesce(product.name, r.productName), p.id, p.planNumber, r.workerId, r.reporterName,
+            r.goodQuantity, r.outputUnit, r.totalWorkMinutes, r.totalWorkers, r.laborSegments)
+        from ProductionReport r
+        left join WorkProcessTask t on t.id = r.workProcessTaskId and t.factoryId = r.factoryId
+        left join WorkProcess wp on wp.id = t.workProcessId and wp.factoryId = r.factoryId
+        left join ProductionBatch b on b.id = coalesce(r.batchId, t.productionBatchId) and b.factoryId = r.factoryId
+        left join ProductionPlan p on p.id = b.productionPlanId and p.factoryId = r.factoryId
+        left join ProductType product on product.id = coalesce(r.productTypeId, t.productTypeId, b.productTypeId, p.productTypeId)
+            and product.factoryId = r.factoryId
+        where r.factoryId = :factoryId and r.deletedAt is null
+          and r.reportDate between :startDate and :endDate
+          and r.status in (SUBMITTED, APPROVED)
+          and r.reportType in ('HOURS', 'PROGRESS', 'YIELD')
+          and coalesce(r.reportKind, '') <> 'INPUT'
+          and (r.reportType <> 'YIELD' or r.reportKind is not null or r.outputQuantity is not null
+               or r.totalWorkMinutes is not null)
+          and (:process = '' or t.workProcessId = :process or wp.processName = :process
+               or r.processCategory = :process or wp.processCategory = :process
+               or cast(function('jsonb_extract_path_text', r.customFields, 'processEntryProcessName') as string) = :process
+               or cast(function('jsonb_extract_path_text', r.customFields, 'processEntryProcessCategory') as string) = :process)
+          and (:productId = '' or coalesce(r.productTypeId, t.productTypeId, b.productTypeId, p.productTypeId) = :productId)
+          and (:orderFilter = '' or p.id = :orderFilter or p.planNumber = :orderFilter)
+          and coalesce(r.productTypeId, '') not in (:excludedProducts)
+          and coalesce(t.productTypeId, '') not in (:excludedProducts)
+          and coalesce(b.productTypeId, '') not in (:excludedProducts)
+          and coalesce(p.productTypeId, '') not in (:excludedProducts)
+          and coalesce(b.productionPlanId, '') not in (:excludedPlans)
+        order by r.reportDate desc, r.id desc
+        """)
+    List<CostLaborReport> findForLaborReview(@Param("factoryId") String factoryId,
+            @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+            @Param("process") String process, @Param("productId") String productId,
+            @Param("orderFilter") String order, @Param("excludedProducts") List<String> excludedProducts,
+            @Param("excludedPlans") List<String> excludedPlans, Pageable limit);
 
     @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM ProductionReport r WHERE r.id = :id AND r.factoryId = :factoryId AND r.deletedAt IS NULL")

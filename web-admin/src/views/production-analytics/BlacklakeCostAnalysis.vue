@@ -7,9 +7,17 @@ import { effectiveLocale } from '@/i18n/preferences';
 import { fmtMoney, fmtPercent, fmtQty } from './costAnalysisFormat';
 import BlacklakeBarChart from './BlacklakeBarChart.vue';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
+import CostLaborReview from './CostLaborReview.vue';
 import { blacklakeInsightChart, sortBlacklakeRows, type BlacklakeSort } from './blacklakeChartData';
 
-const props = defineProps<{ data: ExternalCostData; canViewPrice: boolean; factoryId: string; dateRange?: string; detailsOnly?: boolean }>();
+const props = defineProps<{
+  data: ExternalCostData;
+  canViewPrice: boolean;
+  factoryId: string;
+  dateRange?: string;
+  detailsOnly?: boolean;
+  laborReviewDates?: [string, string];
+}>();
 const dataVersion = computed(() => JSON.stringify([
   props.data.costCollectedAt, props.data.issueCollectedAt, props.dateRange,
 ]));
@@ -222,7 +230,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section aria-label="黑湖生产成本分析" class="blacklake-cost">
+  <CostLaborReview v-if="laborReviewDates" :factory-id="factoryId" :dates="laborReviewDates" />
+  <section v-else aria-label="黑湖生产成本分析" class="blacklake-cost">
     <div class="source-details">
       <strong>数据来源　{{ data.sourceLabel }}</strong>
       <span v-for="{ label, at } in snapshots" :key="label">

@@ -198,27 +198,8 @@ public class WageCalculationService {
     private Optional<PieceRateRule> findApplicableRule(String factoryId,
             String processStageType, String productTypeId, LocalDate date) {
 
-        // 优先查找完全匹配的规则
-        if (processStageType != null && productTypeId != null) {
-            Optional<PieceRateRule> exactMatch = pieceRateRuleRepository
-                    .findBestMatchingRule(factoryId, processStageType, productTypeId, date);
-            if (exactMatch.isPresent()) {
-                return exactMatch;
-            }
-        }
-
-        // 其次查找工序匹配的规则
-        if (processStageType != null) {
-            List<PieceRateRule> processRules = pieceRateRuleRepository
-                    .findEffectiveRulesByProcessStage(factoryId, processStageType, date);
-            if (!processRules.isEmpty()) {
-                return Optional.of(processRules.get(0));
-            }
-        }
-
-        // 最后查找工厂通用规则
-        List<PieceRateRule> factoryRules = pieceRateRuleRepository.findEffectiveRules(factoryId, date);
-        return factoryRules.isEmpty() ? Optional.empty() : Optional.of(factoryRules.get(0));
+        return PieceRateRuleSelection.findApplicableRule(
+                pieceRateRuleRepository, factoryId, processStageType, productTypeId, date);
     }
 
     // ==================== 日效率记录 ====================

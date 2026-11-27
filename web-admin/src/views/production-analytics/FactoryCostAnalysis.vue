@@ -64,9 +64,12 @@ import { sortChartRows, tableSortBy, TABLE_SORT_ORDERS, type ChartSortMode } fro
 import type { ProductCostItem } from '@/api/smartbi/factoryGold';
 import { useExternalCost } from '@/composables/useProductionGold';
 import BlacklakeCostAnalysis from './BlacklakeCostAnalysis.vue';
+import CostLaborReview from './CostLaborReview.vue';
 import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
 
 const tx = (key: string): string => i18n.global.t(key);
+const { t: costTabLabel } = useT();
 
 // ── Stores ────────────────────────────────────────────────────────────────────
 
@@ -75,6 +78,7 @@ const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const external = useExternalCost(factoryId);
 const externalDateRange = ref('');
+const costTab = ref<'summary' | 'labor'>('summary');
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
 // ── Date range ────────────────────────────────────────────────────────────────
@@ -624,7 +628,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="fca-root" v-loading="loading">
+  <div class="fca-root">
+    <el-tabs v-model="costTab">
+      <el-tab-pane name="summary" :label="costTabLabel('production.costLaborReview.summaryTab')" />
+      <el-tab-pane name="labor" :label="costTabLabel('production.costLaborReview.title')" />
+    </el-tabs>
+    <template v-if="costTab === 'labor' && factoryId">
+      <BlacklakeCostAnalysis v-if="external.data.value" :data="external.data.value" :factory-id="factoryId"
+        :can-view-price="canViewPrice" :labor-review-dates="dateRange" />
+      <CostLaborReview v-else :factory-id="factoryId" :dates="dateRange" />
+    </template>
+    <div v-show="costTab === 'summary'" v-loading="loading">
     <!-- ── 顶部工具栏 ─────────────────────────────────────── -->
     <div class="fca-toolbar">
       <h2 class="fca-title">生产成本分析</h2>
@@ -905,6 +919,7 @@ onBeforeUnmount(() => {
         </el-table>
       </div>
     </template>
+    </div>
   </div>
 </template>
 

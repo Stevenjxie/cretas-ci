@@ -7,6 +7,7 @@ import { localeDate } from '@/i18n/format';
 import { useT } from '@/i18n-pilot/useT';
 import BlacklakeFixedChart from './BlacklakeFixedChart.vue';
 import BlacklakeCostAnalysis from '@/views/production-analytics/BlacklakeCostAnalysis.vue';
+import CostLaborReview from '@/views/production-analytics/CostLaborReview.vue';
 import { BLACKLAKE_MODULES, fixedBiSnapshot, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
 
 const props = defineProps<{ factoryId: string; module: FixedBiModule; defaultPeriod: Period | null; overview: ExternalProductionOverview | null }>();
@@ -14,6 +15,8 @@ const { t } = useT();
 const FactoryAnalysisChat = defineAsyncComponent(() => import('./FactoryAnalysisChat.vue'));
 const aiPanelOpen = ref(false);
 const costDetailsOpen = ref(false);
+const costTab = ref<'summary' | 'labor'>('summary');
+const initialReviewPeriod = recentCalendarRange(30);
 const dateRange = ref<Period | null>(null);
 const current = shallowRef<Snapshot>({ production: null, cost: null });
 const prior = shallowRef<Snapshot>({ production: null, cost: null });
@@ -37,7 +40,12 @@ const comparisonPeriod = computed<Period | null>(() => {
   return recentCalendarRange(days, start);
 });
 
-watch(() => props.factoryId, () => { dateRange.value = null; compareError.value = false; }, { flush: 'sync' });
+watch(() => props.factoryId, () => {
+  dateRange.value = null;
+  compareError.value = false;
+  costTab.value = 'summary';
+}, { flush: 'sync' });
+watch(() => props.module, () => { costTab.value = 'summary'; });
 watch([() => props.factoryId, selection, comparisonPeriod, needsProduction, needsCost, revision],
   async ([factoryId, period, before, production, cost], _, onCleanup) => {
     let active = true;
@@ -100,6 +108,16 @@ const collectedAt = computed(() => {
 
 <template>
   <section class="blacklake-board" data-testid="blacklake-fixed-board" :aria-label="t(module.titleKey)">
+    <el-tabs v-if="props.module === 'cost'" v-model="costTab">
+      <el-tab-pane name="summary" :label="t('production.costLaborReview.summaryTab')" />
+      <el-tab-pane name="labor" :label="t('production.costLaborReview.title')" />
+    </el-tabs>
+    <template v-if="props.module === 'cost' && costTab === 'labor'">
+      <BlacklakeCostAnalysis v-if="current.cost" :data="current.cost" :factory-id="factoryId"
+        :can-view-price="!current.cost.permissionMessage" :labor-review-dates="selection ?? initialReviewPeriod" />
+      <CostLaborReview v-else :factory-id="factoryId" :dates="selection ?? initialReviewPeriod" />
+    </template>
+    <div v-show="props.module !== 'cost' || costTab === 'summary'" class="board-summary">
     <header class="scope">
       <div><h2>{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
       <div class="filters">
@@ -139,6 +157,7 @@ const collectedAt = computed(() => {
           :date-range="selection?.join('/')" />
       </section>
     </template>
+    </div>
     <div class="related">
       <router-link to="/external-software">{{ t('common.blacklakeFixed.board.verifyExternal') }}</router-link>
       <el-button link type="primary" @click="aiPanelOpen = true">{{ t('common.blacklakeFixed.board.ask') }}</el-button>
@@ -151,6 +170,7 @@ const collectedAt = computed(() => {
 
 <style scoped>
 .blacklake-board { display: grid; gap: 16px; }
+.board-summary { display: grid; gap: 16px; }
 .scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 h2, h3, h4 { margin: 0; }
