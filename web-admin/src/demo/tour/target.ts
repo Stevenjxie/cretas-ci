@@ -1,10 +1,28 @@
-import { ANCHOR_TIMEOUT, easeInOutCubic } from './model';
+import { ANCHOR_TIMEOUT, easeInOutCubic, type TourStep } from './model';
 
-export type TargetResult = { kind: 'ready'; element: HTMLElement }
-  | { kind: 'denied' | 'route' | 'missing' | 'cancelled' }
+export type TargetResult = { kind: 'ready'; element: HTMLElement; focus: HTMLElement }
+  | { kind: 'denied' | 'no-data' | 'route' | 'missing' | 'cancelled' }
   | { kind: 'api'; status: string };
 
-export function inspectTarget(frame: HTMLIFrameElement | undefined, path: string, anchor: string): TargetResult | undefined {
+const visible = (element: HTMLElement) => {
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === 'visible';
+};
+
+function findMarker(root: ParentNode, marker: string): HTMLElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-tour]')).find(element => element.dataset.tour === marker && visible(element));
+}
+
+export function resolveFocus(anchor: HTMLElement, focus?: string): HTMLElement | undefined {
+  if (focus) return findMarker(anchor, focus);
+  return Array.from(anchor.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [role="tab"]')).find(visible)
+    ?? Array.from(anchor.querySelectorAll<HTMLElement>('*')).find(element =>
+      Array.from(element.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) && visible(element))
+    ?? (anchor.children.length === 0 && anchor.textContent?.trim() && visible(anchor) ? anchor : undefined);
+}
+
+export function inspectTarget(frame: HTMLIFrameElement | undefined, step: Pick<TourStep, 'route' | 'anchor' | 'focus' | 'requiresData'>): TargetResult | undefined {
+  const { route: path, anchor } = step;
   const doc = frame?.contentDocument;
   const state = doc?.documentElement.dataset;
   if (state?.tourRouteError) return { kind: 'route' };
@@ -13,10 +31,21 @@ export function inspectTarget(frame: HTMLIFrameElement | undefined, path: string
     return { kind: ['/403', '/404', '/login', '/mobile-only'].includes(state.tourRoute) ? 'denied' : 'route' };
   }
   if (state?.tourRoute !== path || !doc) return;
-  const element = doc.querySelector<HTMLElement>(`[data-tour="${CSS.escape(anchor)}"]`);
+  const element = findMarker(doc, anchor);
   if (!element) return;
-  const rect = element.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) return { kind: 'ready', element };
+  if (step.requiresData && element.dataset.tourData !== 'ready') {
+    if (element.dataset.tourData === 'empty') return { kind: 'no-data' };
+    return;
+  }
+  const focus = resolveFocus(element, step.focus);
+  if (focus) return { kind: 'ready', element, focus };
+}
+
+export function activateReadOnlyFocus(focus: HTMLElement): void {
+  const tab = focus.closest<HTMLElement>('[role="tab"]');
+  if (focus.dataset.tourAction === 'read-only-tab' && tab?.getAttribute('aria-disabled') !== 'true') {
+    tab?.click();
+  }
 }
 
 export function waitForTarget(
@@ -51,23 +80,31 @@ export type BubbleSide = 'top' | 'bottom' | 'left' | 'right';
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 
-export function measureHighlight(element: HTMLElement, frame: HTMLIFrameElement): Highlight | undefined {
+export function measureHighlight(element: HTMLElement, frame: HTMLIFrameElement, focus?: HTMLElement): Highlight | undefined {
   const viewport = frame.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
   const left = clamp(rect.left - 4, 4, viewport.width - 4);
-  const top = clamp(rect.top - 4, 4, viewport.height - 4);
+  const focusRect = focus?.getBoundingClientRect() ?? rect;
+  const oversized = rect.height > viewport.height * 0.75;
+  const top = clamp((oversized ? Math.max(rect.top, focusRect.top - 80) : rect.top) - 4, 4, viewport.height - 4);
   const right = clamp(rect.right + 4, left, viewport.width - 4);
   // A long panel would leave no room for the bubble or useful focus on its heading.
-  const targetBottom = rect.height > viewport.height * 0.75
-    ? Math.min(rect.bottom, rect.top + Math.min(260, viewport.height / 2))
+  const targetBottom = oversized
+    ? Math.min(rect.bottom, Math.max(focusRect.bottom + 50, top + Math.min(240, viewport.height / 2)))
     : rect.bottom;
   const bottom = clamp(targetBottom + 4, top, viewport.height - 4);
   if (right <= left || bottom <= top) return;
   return { x: viewport.left + left, y: viewport.top + top, width: right - left, height: bottom - top };
 }
 
+export function measureFocus(element: HTMLElement, frame: HTMLIFrameElement): Highlight {
+  const viewport = frame.getBoundingClientRect();
+  const rect = element.getBoundingClientRect();
+  return { x: viewport.left + rect.left, y: viewport.top + rect.top, width: rect.width, height: rect.height };
+}
+
 export function pointerDuration(from: Point, to: Point): number {
-  return clamp(600 + Math.hypot(to.x - from.x, to.y - from.y) * 0.9, 600, 1500);
+  return clamp(1200 + Math.hypot(to.x - from.x, to.y - from.y) * 2.1, 1200, 2500);
 }
 
 export function pointerPosition(from: Point, to: Point, fraction: number): Point {

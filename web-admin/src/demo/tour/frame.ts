@@ -17,6 +17,8 @@ export function tourReadAllowed(method: string, path: string): boolean {
   // The executive insights GET endpoints may generate when the cache is cold.
   return /^(GET|HEAD)$/i.test(method)
     && !/\/smart-bi\/dashboard\/executive\/insights(?:\/|$)/i.test(path)
+    // Loading the ledger reconciles pending work items on the server.
+    && !/\/digital-crew\/ledger\/?$/i.test(path)
     && !/\/(?:generate(?:[-/]|$)|refresh-insight|chart-insight|ai-ask|ask-stream)(?:[^/]*)(?:\/|$)/i.test(path);
 }
 

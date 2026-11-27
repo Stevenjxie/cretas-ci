@@ -98,6 +98,8 @@ describe('customer tour router and anchor contract', () => {
     expect(page?.redirect, `Step ${step.id}: point directly at the current route`).toBeUndefined();
     expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], step.anchor),
       `Step ${step.id}: component tree for ${step.route} lost data-tour="${step.anchor}"`).toBe(true);
+    expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], step.focus),
+      `Step ${step.id}: component tree for ${step.route} lost data-tour="${step.focus}"`).toBe(true);
     for (const messages of [zh, en, itLocale]) {
       expect(messages[step.title], `Step ${step.id}: missing translated title`).toBeTruthy();
       expect(messages[step.bubble], `Step ${step.id}: missing translated bubble`).toBeTruthy();
@@ -114,14 +116,21 @@ describe('customer tour router and anchor contract', () => {
     ['smart-bi/Dashboard.vue', 'dashboard.insight'],
     ['smart-bi/BlacklakeFixedBoard.vue', 'dashboard.kpi'],
     ['smart-bi/BlacklakeFixedBoard.vue', 'dashboard.insight'],
+    ['smart-bi/BlacklakeFixedBoard.vue', 'dashboard.finding'],
     ['smart-bi/BusinessAnalysisHub.vue', 'business.tabs'],
     ['smart-bi/FixedBiSourcePage.vue', 'business.tabs'],
+    ['smart-bi/FixedBiSourcePage.vue', 'business.trend'],
+    ['smart-bi/FixedBiSourcePage.vue', 'business.kpi'],
     ['smart-bi/AIQuery.vue', 'ask.input'],
     ['smart-bi/FactoryAnalysisChat.vue', 'ask.input'],
+    ['smart-bi/FactoryAnalysisChat.vue', 'ask.question'],
+    ['smart-bi/FactoryAnalysisChat.vue', 'ask.examples'],
     ['analytics/SupplyChainOverview.vue', 'supply.overview'],
     ['smart-bi/BlacklakeFixedBoard.vue', 'supply.overview'],
+    ['smart-bi/BlacklakeFixedBoard.vue', 'supply.flow'],
     ['warehouse/MaterialPriceTrendView.vue', 'supply.price'],
     ['smart-bi/BlacklakeFixedBoard.vue', 'supply.price'],
+    ['smart-bi/BlacklakeFixedBoard.vue', 'supply.price-filter'],
   ])('keeps alternate source %s anchored at %s', (page, anchor) => {
     expect(inspect(resolve(src, 'views', page)).anchors, `Source variant ${page} lost data-tour="${anchor}"`).toContain(anchor);
   });

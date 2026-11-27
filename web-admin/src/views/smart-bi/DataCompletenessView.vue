@@ -565,14 +565,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="data-completeness">
+  <div class="data-completeness" data-tour="data.quality"
+    :data-tour-data="loading ? 'loading' : completenessData.some(item => item.totalRecords > 0) ? 'ready' : 'empty'">
     <div class="page-header">
       <div class="header-left">
         <el-breadcrumb separator="/">
           <el-breadcrumb-item :to="{ path: '/smart-bi/dashboard' }">Smart BI</el-breadcrumb-item>
           <el-breadcrumb-item>数据完整度</el-breadcrumb-item>
         </el-breadcrumb>
-        <h2 data-tour="data.quality">数据完整度</h2>
+        <h2>数据完整度</h2>
       </div>
       <el-button @click="loadData" :loading="loading" :icon="Refresh">刷新</el-button>
     </div>
@@ -620,7 +621,7 @@ onUnmounted(() => {
     <div v-if="completenessData.length > 0" class="summary-bar">
       <div class="summary-item">
         <span class="summary-label">综合完整度</span>
-        <span class="summary-value" :style="{ color: getScoreColor(overallAverage) }">
+        <span data-tour="data.completeness-score" class="summary-value" :style="{ color: getScoreColor(overallAverage) }">
           {{ overallAverage }}%
         </span>
       </div>

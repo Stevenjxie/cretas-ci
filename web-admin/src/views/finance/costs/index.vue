@@ -148,7 +148,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
       title="财务概览暂时没取到，下方金额显示为「—」，请点右上角「刷新」重试。" />
 
     <!-- 财务概览 KPI: 取不到时显示「—」, 不显示 0 -->
-    <div class="kpi-row" data-tour="cost.kpi">
+    <div class="kpi-row" data-tour="cost.kpi" :data-tour-data="loading ? 'loading' : overview?.monthlyTransactionCount != null ? 'ready' : 'empty'">
       <div v-if="canViewPrice" class="kpi-card receivable" data-testid="kpi-receivable">
         <div class="kpi-label">应收总额</div>
         <div class="kpi-value">{{ formatMoney(overview?.totalReceivable) }}</div>
@@ -168,7 +168,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
           {{ overview ? formatMoney((overview.totalReceivable || 0) - (overview.totalPayable || 0)) : '—' }}
         </div>
       </div>
-      <div class="kpi-card count" data-testid="kpi-count">
+      <div data-tour="cost.transaction-count" class="kpi-card count" data-testid="kpi-count">
         <div class="kpi-label">本月交易笔数</div>
         <!-- ⛔ 不要 `|| 0`: 「后端没下发这个字段」和「本月一笔交易都没有」是两件事,
              而 `undefined || 0` 把前者翻译成了后者 (2026-08-28 实拍)。缺数据显示「—」。 -->
@@ -182,7 +182,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
         <h2>交易记录</h2>
         <span class="count">共 {{ pagination.total }} 条记录</span>
         <div class="head-actions">
-          <USelect v-model="searchType" :items="TYPE_ITEMS" class="w-40" data-testid="costs-type-filter" />
+          <USelect v-model="searchType" :items="TYPE_ITEMS" class="w-40" data-tour="cost.type-filter" data-testid="costs-type-filter" />
           <UButton icon="i-lucide-search" data-testid="costs-search" @click="handleSearch">搜索</UButton>
           <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" data-testid="costs-refresh" @click="handleRefresh">刷新</UButton>
         </div>

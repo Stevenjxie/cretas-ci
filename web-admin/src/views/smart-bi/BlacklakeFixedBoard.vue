@@ -197,10 +197,10 @@ const collectedAt = computed(() => {
       <CostLaborReview v-else :factory-id="factoryId" :dates="selection ?? initialReviewPeriod" />
     </template>
     <div v-show="props.module !== 'cost' || costTab === 'summary'" class="board-summary">
-    <header class="scope" data-tour="dashboard.kpi">
-      <div data-tour="supply.overview"><h2 data-tour="supply.price">{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
-      <div class="filters">
-        <el-date-picker :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
+    <header class="scope" data-tour="dashboard.kpi" data-tour-data="empty">
+      <div data-tour="supply.overview"><h2 data-tour="supply.flow">{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
+      <div class="filters" data-tour="supply.price">
+        <el-date-picker data-tour="supply.price-filter" :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
           :start-placeholder="t('common.blacklakeFixed.board.start')" :end-placeholder="t('common.blacklakeFixed.board.end')" @update:model-value="dateRange = $event" />
         <el-button @click="useComparisonPeriod">{{ t('common.blacklakeFixed.board.matchPeriod') }}</el-button>
       </div>
@@ -208,10 +208,10 @@ const collectedAt = computed(() => {
     </header>
     <div v-if="!loaded" role="status">{{ t('common.blacklakeFixed.board.loading') }}</div>
     <template v-else>
-      <section class="synthesis" data-tour="dashboard.insight" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
+      <section class="synthesis" data-tour="dashboard.insight" :data-tour-data="snapshot.charts.length ? 'ready' : 'empty'" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
         <h3>{{ t('common.blacklakeFixed.board.summary') }}</h3>
           <p v-if="selection">{{ selection[0] }} – {{ selection[1] }}</p>
-          <AnalysisSummaryList v-if="summaryItems.length" :items="summaryItems" :title="t('common.blacklakeFixed.board.summary')" />
+          <div v-if="summaryItems.length" data-tour="dashboard.finding"><AnalysisSummaryList :items="summaryItems" :title="t('common.blacklakeFixed.board.summary')" /></div>
           <p v-if="!conciseSynthesis.findings.length">{{ t('common.blacklakeFixed.board.noSnapshot') }}</p>
           <ul v-if="errors.length"><li v-for="error in errors" :key="error.key + error.period">{{ t(error.key, { period: t(error.period) }) }}</li></ul>
           <el-button v-if="errors.length" @click="revision++">{{ t('common.blacklakeFixed.board.retry') }}</el-button>

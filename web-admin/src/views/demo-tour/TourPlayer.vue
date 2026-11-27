@@ -10,7 +10,7 @@ import { useTourPlayer } from '@/demo/tour/useTourPlayer';
 const emit = defineEmits<{ exit: [origin: Pick<Progress, 'returnTo' | 'scrollTop'>] }>();
 const { t } = useI18n();
 const {
-  origin, index, step, mode, speed, paused, denied, previous, next, phase, failure, highlight, cursor, arrived,
+  origin, index, step, mode, speed, paused, denied, noData, previous, next, phase, failure, highlight, focusBox, cursor, arrived, pressed,
   frame, frameUrl, frameKey, reduceMotion, go, move, restart, togglePause,
 } = useTourPlayer(customerTour);
 
@@ -20,7 +20,9 @@ const contentsOpen = ref(false);
 const contentsTrigger = ref<HTMLButtonElement>();
 const contentsList = ref<HTMLElement>();
 const bubblePosition = ref<{ x: number; y: number; side: BubbleSide }>();
+const spotlight = computed(() => step.value.isolateTarget ? focusBox.value : highlight.value);
 const isDone = computed(() => phase.value === 'complete' || phase.value === 'empty');
+const skipLabel = (id: string) => t(noData.value.has(id) ? 'common.demoTour.noData' : 'common.demoTour.denied');
 const failureReason = computed(() => {
   const reason = failure.value;
   if (reason?.kind === 'api') return /^\d+$/.test(reason.status)
@@ -29,8 +31,8 @@ const failureReason = computed(() => {
 });
 
 watchPostEffect(() => {
-  if (!highlight.value || !bubble.value || !stage.value) return;
-  bubblePosition.value = placeBubble(highlight.value, bubble.value.getBoundingClientRect(), stage.value.getBoundingClientRect());
+  if (!spotlight.value || !bubble.value || !stage.value) return;
+  bubblePosition.value = placeBubble(spotlight.value, bubble.value.getBoundingClientRect(), stage.value.getBoundingClientRect());
 });
 
 function showContents(): void {
@@ -88,19 +90,23 @@ function keyboard(event: KeyboardEvent): void {
       <iframe v-if="frameUrl" :key="frameKey" ref="frame" :src="frameUrl" class="tour-frame"
         sandbox="allow-scripts allow-same-origin" :title="t('common.demoTour.frameTitle')"
         aria-hidden="true" tabindex="-1" inert />
-      <div v-if="highlight && phase === 'playing'" data-testid="tour-highlight" class="tour-highlight"
+      <div v-if="spotlight && phase === 'playing'" data-testid="tour-highlight" class="tour-highlight"
         :class="{ 'tour-isolate': step.isolateTarget }" :style="{
-          left: highlight.x + 'px', top: highlight.y + 'px', width: highlight.width + 'px', height: highlight.height + 'px',
+          left: spotlight.x + 'px', top: spotlight.y + 'px', width: spotlight.width + 'px', height: spotlight.height + 'px',
         }" />
       <div v-else class="tour-veil" :class="{ 'tour-isolate': step.isolateTarget }" />
-      <div v-if="highlight && phase === 'playing'" ref="bubble" data-testid="tour-bubble" class="tour-bubble"
+      <div v-if="spotlight && phase === 'playing'" ref="bubble" data-testid="tour-bubble" class="tour-bubble"
         aria-live="polite" :data-side="bubblePosition?.side" :style="{
           left: (bubblePosition?.x ?? 0) + 'px', top: (bubblePosition?.y ?? 0) + 'px', visibility: bubblePosition ? 'visible' : 'hidden',
         }">{{ t(step.bubble) }}</div>
-      <div v-if="cursor && phase === 'playing'" class="tour-cursor" :class="{ 'tour-fade': reduceMotion }"
-        :data-arrived="arrived" data-testid="tour-cursor" aria-hidden="true"
+      <div v-if="pressed && focusBox && phase === 'playing'" class="tour-focus-press" :class="{ 'tour-still': reduceMotion }"
+        data-testid="tour-focus-press" aria-hidden="true" :style="{
+          left: focusBox.x + 'px', top: focusBox.y + 'px', width: focusBox.width + 'px', height: focusBox.height + 'px',
+        }" />
+      <div v-if="cursor && phase === 'playing'" class="tour-cursor" :class="{ 'tour-fade': reduceMotion, 'tour-pressed': pressed }"
+        :data-arrived="arrived" :data-pressed="pressed" data-testid="tour-cursor" aria-hidden="true"
         :style="{ transform: `translate3d(${cursor.x}px,${cursor.y}px,0)` }">
-        <span v-if="arrived && step.action !== 'hover'" :key="step.id" class="tour-ripple" />
+        <span v-if="pressed && !reduceMotion" class="tour-ripple" />
         <svg viewBox="0 0 26 30" width="26" height="30" fill="none" aria-hidden="true">
           <path d="M2 2L2 23L8 18L13 27L17 25L12 16L23 15L2 2Z" fill="#14263d" stroke="white" stroke-width="2" stroke-linejoin="round"/>
         </svg>
@@ -159,9 +165,9 @@ function keyboard(event: KeyboardEvent): void {
         <ol>
           <li v-for="(item, candidate) in customerTour" :key="item.id">
             <button type="button" :disabled="denied.has(item.id)" :aria-current="candidate === index ? 'step' : undefined"
-              :aria-label="denied.has(item.id) ? `${t(item.title)} · ${t('common.demoTour.denied')}` : t(item.title)" @click="selectStep(candidate)">
+              :aria-label="denied.has(item.id) ? `${t(item.title)} · ${skipLabel(item.id)}` : t(item.title)" @click="selectStep(candidate)">
               <span>{{ candidate + 1 }}</span> {{ t(item.title) }}
-              <small v-if="denied.has(item.id)">{{ t('common.demoTour.denied') }}</small>
+              <small v-if="denied.has(item.id)">{{ skipLabel(item.id) }}</small>
             </button>
           </li>
         </ol>

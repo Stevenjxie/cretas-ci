@@ -509,7 +509,7 @@ function openIndividual(id: string) {
 
     <el-card shadow="never" class="content-card query-card">
       <div data-tour="trace.query" class="query-mode" role="tablist" aria-label="溯源入口">
-        <el-button :type="sourceMode === 'batch' ? 'primary' : 'default'" data-testid="mode-batch" @click="sourceMode = 'batch'">
+        <el-button :type="sourceMode === 'batch' ? 'primary' : 'default'" data-tour="trace.by-batch" data-testid="mode-batch" @click="sourceMode = 'batch'">
           按批次号
         </el-button>
         <el-button :type="sourceMode === 'sales-order' ? 'primary' : 'default'" data-testid="mode-sales-order" @click="sourceMode = 'sales-order'">
@@ -585,13 +585,15 @@ function openIndividual(id: string) {
       </div>
     </el-card>
 
-    <el-card v-if="sourceMode === 'batch'" shadow="never" class="content-card recent-batches" data-tour="trace.recent" data-testid="recent-batches">
+    <el-card v-if="sourceMode === 'batch'" shadow="never" class="content-card recent-batches" data-tour="trace.recent" :data-tour-data="recentBatchesStatus === 'loading' ? 'loading' : recentBatches.length ? 'ready' : 'empty'" data-testid="recent-batches">
       <div class="card-title">最近生产批次</div>
       <el-skeleton v-if="recentBatchesStatus === 'loading'" :rows="2" animated data-testid="recent-batches-loading" />
       <el-alert v-else-if="recentBatchesStatus === 'error'" type="error" :title="recentBatchesError" :closable="false" data-testid="recent-batches-error" />
       <el-empty v-else-if="recentBatches.length === 0" description="暂无最近批次" :image-size="60" data-testid="recent-batches-empty" />
       <el-table v-else :data="recentBatches" size="small" data-testid="recent-batches-table">
-        <el-table-column prop="batchNumber" label="批次号" min-width="170" />
+        <el-table-column prop="batchNumber" label="批次号" min-width="170">
+          <template #default="{ row }"><span data-tour="trace.batch-number">{{ row.batchNumber }}</span></template>
+        </el-table-column>
         <el-table-column label="产品" min-width="140">
           <template #default="{ row }">{{ traceProductName(row.productName) }}</template>
         </el-table-column>

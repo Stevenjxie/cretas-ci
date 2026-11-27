@@ -3517,11 +3517,12 @@ function handleKeydown(event: KeyboardEvent) {
       </div>
 
       <!-- 快捷问题 (hide when conversation has started to save space) -->
-      <div v-if="chatHistory.length <= 2" class="quick-questions">
+      <div v-if="chatHistory.length <= 2" class="quick-questions" data-tour="ask.examples" :data-tour-data="quickQuestions.length ? 'ready' : 'empty'">
         <span class="label">{{ t('common.ask.quick') }}</span>
         <div class="questions-list">
           <el-button
             v-for="(q, index) in quickQuestions"
+            data-tour="ask.example-question"
             :key="index"
             :size="uiBtnSize"
             round
@@ -3533,9 +3534,9 @@ function handleKeydown(event: KeyboardEvent) {
       </div>
 
       <!-- 输入区域 -->
-      <div class="input-area" :class="{ 'ai-std-input': !false }" data-testid="aiq-input-area">
+      <div class="input-area" :class="{ 'ai-std-input': !false }" data-testid="aiq-input-area" data-tour="ask.input">
         <el-autocomplete
-          data-tour="ask.input"
+          data-tour="ask.question"
           v-model="inputQuery"
           ref="inputRef"
           class="query-autocomplete"

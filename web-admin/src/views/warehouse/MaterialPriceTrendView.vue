@@ -323,15 +323,16 @@ onBeforeUnmount(() => {
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title" data-tour="supply.price">{{ t('warehouse.materialpricetrendview.text_1333cd2b5cfc') }}</span>
+            <span class="page-title">{{ t('warehouse.materialpricetrendview.text_1333cd2b5cfc') }}</span>
             <span class="data-count">{{ t('warehouse.materialpricetrendview.text_76e547a8fa54') }} {{ filteredData.length }} {{ t('warehouse.materialpricetrendview.text_daa5fa29876b') }}</span>
           </div>
         </div>
       </template>
 
       <!-- Search bar -->
-      <div class="search-bar">
+      <div class="search-bar" data-tour="supply.price">
         <CompatInput
+          data-tour="supply.price-filter"
           v-model="searchKeyword"
           :placeholder="t('warehouse.materialpricetrendview.placeholder_8b475ed78923')"
           :prefix-icon="Search"

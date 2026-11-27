@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANCHOR_TIMEOUT, easeInOutCubic, nextIndex, restoreProgress, selection, type TourStep } from '../model';
-import { inspectTarget, placeBubble, pointerDuration, pointerPosition, waitForTarget } from '../target';
+import { activateReadOnlyFocus, inspectTarget, placeBubble, pointerDuration, pointerPosition, resolveFocus, waitForTarget } from '../target';
 import { tourReadAllowed } from '../frame';
 import { clearTourProgress, loadTourProgress, rememberTourOrigin, saveTourProgress, takeTourOrigin } from '../storage';
 
@@ -25,8 +25,9 @@ describe('customer tour player', () => {
     expect(pointerPosition(from, to, 0)).toEqual(from);
     expect(pointerPosition(from, to, 1)).toEqual(to);
     expect(pointerPosition(from, to, 0.5).y).toBeLessThan(20);
-    expect(pointerDuration(from, from)).toBe(600);
-    expect(pointerDuration(from, { x: 5000, y: 20 })).toBe(1500);
+    expect(pointerDuration(from, from)).toBe(1200);
+    expect(pointerDuration(from, to)).toBeGreaterThan(1200);
+    expect(pointerDuration(from, { x: 5000, y: 20 })).toBe(2500);
   });
 
   it('goes back and jumps with the original query and skips inaccessible steps in both directions', () => {
@@ -45,7 +46,8 @@ describe('customer tour player', () => {
     const attempt = waitForTarget(lookup, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(ANCHOR_TIMEOUT);
     await expect(attempt).resolves.toEqual({ kind: 'missing' });
-    lookup.mockReturnValue({ kind: 'ready', element: document.createElement('div') });
+    const element = document.createElement('div');
+    lookup.mockReturnValue({ kind: 'ready', element, focus: element });
     await expect(waitForTarget(lookup, new AbortController().signal)).resolves.toMatchObject({ kind: 'ready' });
     expect(nextIndex(0, 1, steps, new Set())).toBe(1);
   });
@@ -60,10 +62,42 @@ describe('customer tour player', () => {
     try {
       const state = frame.contentDocument!.documentElement.dataset;
       state.tourRoute = '/403';
-      expect(inspectTarget(frame, '/inventory', 'inventory.tabs')).toEqual({ kind: 'denied' });
+      expect(inspectTarget(frame, steps[0])).toEqual({ kind: 'denied' });
       state.tourRouteError = 'true';
-      expect(inspectTarget(frame, '/inventory', 'inventory.tabs')).toEqual({ kind: 'route' });
+      expect(inspectTarget(frame, steps[0])).toEqual({ kind: 'route' });
     } finally { frame.remove(); }
+  });
+
+  it('chooses a visible focus child and never centers an empty container', () => {
+    const anchor = document.createElement('div');
+    anchor.innerHTML = '<p>Summary</p><button>Open</button><span data-tour="inventory.count">42</span>';
+    document.body.append(anchor);
+    for (const element of [anchor, ...anchor.children]) {
+      vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 20, 15));
+    }
+    try {
+      expect(resolveFocus(anchor, 'inventory.count')).toBe(anchor.lastElementChild);
+      expect(resolveFocus(anchor, 'inventory.removed')).toBeUndefined();
+      expect(resolveFocus(anchor)).toBe(anchor.querySelector('button'));
+      anchor.querySelector('button')?.remove();
+      expect(resolveFocus(anchor)).toBe(anchor.firstElementChild);
+      anchor.replaceChildren();
+      expect(resolveFocus(anchor)).toBeUndefined();
+    } finally { anchor.remove(); }
+  });
+
+  it('invokes only an explicitly marked read-only tab and ignores disabled tabs', () => {
+    const tab = document.createElement('button');
+    tab.role = 'tab';
+    const child = tab.appendChild(document.createElement('span'));
+    const click = vi.fn();
+    tab.addEventListener('click', click);
+    activateReadOnlyFocus(child);
+    child.dataset.tourAction = 'read-only-tab';
+    activateReadOnlyFocus(child);
+    tab.setAttribute('aria-disabled', 'true');
+    activateReadOnlyFocus(child);
+    expect(click).toHaveBeenCalledTimes(1);
   });
 
   it('restores the step, mode, speed, pause and original location from session storage', () => {
@@ -90,6 +124,8 @@ describe('customer tour player', () => {
   it('allows reads and blocks writes and GET-shaped AI generation', () => {
     expect(tourReadAllowed('GET', '/api/mobile/FACTORY/production/plans')).toBe(true);
     expect(tourReadAllowed('GET', '/api/mobile/FACTORY/smart-bi/dashboard/executive')).toBe(true);
+    expect(tourReadAllowed('GET', '/api/mobile/FACTORY/digital-crew/members')).toBe(true);
+    expect(tourReadAllowed('GET', '/api/mobile/FACTORY/digital-crew/ledger')).toBe(false);
     expect(tourReadAllowed('POST', '/smartbi-api/api/client-requirement/completeness/compute')).toBe(true);
     expect(tourReadAllowed('POST', '/smartbi-api/api/client-requirement/completeness/compute/other')).toBe(false);
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {

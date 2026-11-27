@@ -3,6 +3,8 @@ export interface TourStep {
   route: string;
   query?: Readonly<Record<string, string>>;
   anchor: string;
+  focus?: string;
+  requiresData?: boolean;
   title: string;
   bubble: string;
   holdSeconds?: number;
@@ -23,6 +25,8 @@ export interface Progress {
 
 export const ANCHOR_TIMEOUT = 8000;
 export const DEFAULT_HOLD_SECONDS = 5;
+export const BEFORE_PRESS_MS = 800;
+export const PRESS_FEEDBACK_MS = 550;
 
 export function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;

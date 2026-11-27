@@ -4440,7 +4440,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <div class="card-header">
           <div class="header-left">
             <span class="page-title">{{ t('production.plans_list.text_7f75c8c59ed2') }}</span>
-            <span data-tour="production.plans" class="data-count">{{ t('production.plans_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('production.plans_list.text_6016bf63b0ff') }}</span>
+            <span class="data-count">{{ t('production.plans_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('production.plans_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
             <input
@@ -4497,8 +4497,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </div>
       </template>
 
-      <div class="search-bar">
+      <div class="search-bar" data-tour="production.plans">
         <CompatInput
+          data-tour="production.plan-search"
           v-model="searchForm.keyword"
           :placeholder="t('production.plans_list.placeholder_83692df06975')"
           :prefix-icon="Search"

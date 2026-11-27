@@ -30,11 +30,20 @@
 .tour-bubble[data-side="top"]::before { bottom: -6px; left: calc(50% - 5px); transform: rotate(225deg); }
 .tour-bubble[data-side="right"]::before { left: -6px; top: calc(50% - 5px); transform: rotate(-45deg); }
 .tour-bubble[data-side="left"]::before { right: -6px; top: calc(50% - 5px); transform: rotate(135deg); }
+.tour-focus-press {
+  position: fixed; z-index: 2; pointer-events: none; box-sizing: border-box;
+  border: 3px solid #35a9ff; border-radius: 5px; background: rgb(53 169 255 / 24%);
+  box-shadow: 0 0 0 2px #fff, 0 0 12px #137bda; animation: tour-press-flash 550ms ease-out both;
+}
+.tour-focus-press.tour-still { animation: none; }
 .tour-cursor { position: fixed; top: 0; left: 0; z-index: 2; pointer-events: none; filter: drop-shadow(0 2px 4px #0e1b4480); }
-.tour-ripple { position: absolute; top: -13px; left: -13px; width: 28px; height: 28px; border: 3px solid #58b7ff; border-radius: 50%; animation: tour-ripple 640ms ease-out both; }
+.tour-cursor svg { display: block; translate: -2px -2px; transform-origin: 2px 2px; }
+.tour-pressed:not(.tour-fade) svg { animation: tour-pointer-press 420ms ease-out both; }
+.tour-ripple { position: absolute; top: -14px; left: -14px; width: 28px; height: 28px; box-sizing: border-box; border: 3px solid #58b7ff; border-radius: 50%; animation: tour-ripple 550ms ease-out both; }
 .tour-fade { animation: tour-fade 180ms ease-out both; }
-.tour-fade .tour-ripple { display: none; }
 @keyframes tour-ripple { from { opacity: 1; scale: .35; } to { opacity: 0; scale: 1.8; } }
+@keyframes tour-pointer-press { 0%, 28% { scale: .72; } 100% { scale: 1; } }
+@keyframes tour-press-flash { from { opacity: 1; } to { opacity: .25; } }
 @keyframes tour-fade { from { opacity: 0; } to { opacity: 1; } }
 .tour-status {
   position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%);

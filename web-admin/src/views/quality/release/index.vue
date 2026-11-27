@@ -224,7 +224,8 @@ onMounted(() => {
         </CompatTable>
       </CompatTabPane>
 
-      <CompatTabPane :label="t('quality.release_index.label_749b6929ce12')" name="records">
+      <CompatTabPane name="records">
+        <template #label><span data-tour="quality.release-records" data-tour-action="read-only-tab">{{ t('quality.release_index.label_749b6929ce12') }}</span></template>
         <CompatTable class="cs-table" v-loading="recordsLoading" :data="records" stripe>
           <template #empty><ListEmptyExplain empty-title="还没有放行记录" empty-hint="批次质检放行或拒绝后会在这里留下记录。" /></template>
           <CompatTableColumn :label="t('quality.release_index.label_14163a5df29f')" width="100">

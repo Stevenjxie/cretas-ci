@@ -62,13 +62,15 @@ function syncQuery(name: string | number) {
 <template>
   <div class="inventory-query-hub">
     <CompatTabs data-tour="inventory.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <CompatTabPane :label="t('warehouse.inventory_query_index.label_fdb1ec4c51a0')" name="by-warehouse" lazy>
+      <CompatTabPane name="by-warehouse" lazy>
+        <template #label><span data-tour="inventory.by-warehouse">{{ t('warehouse.inventory_query_index.label_fdb1ec4c51a0') }}</span></template>
         <InventoryByWarehouse />
       </CompatTabPane>
       <CompatTabPane :label="t('warehouse.inventory_query_index.label_1670cdbff090')" name="total" lazy>
         <WarehouseInventoryTotal />
       </CompatTabPane>
-      <CompatTabPane :label="t('warehouse.inventory_query_index.label_d2fb7cf4a763')" name="batch" lazy>
+      <CompatTabPane name="batch" lazy>
+        <template #label><span data-tour="inventory.by-batch">{{ t('warehouse.inventory_query_index.label_d2fb7cf4a763') }}</span></template>
         <WarehouseInventoryBatch />
       </CompatTabPane>
       <CompatTabPane :label="t('warehouse.inventory_query_index.label_11a92203a71e')" name="semi-finished" lazy>
