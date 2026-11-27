@@ -2,6 +2,25 @@
 
 Development regression only. It does not run the sealed acceptance set.
 
+## Local daily candidate recall
+
+On the local evaluator, set `FACTORY_AI_EVAL_RECALL_DIR` to the absolute private
+directory for the current run before invoking `bash scripts/cron/factory-ai-eval.sh`.
+Place `turns.jsonl`, `retrieval-snapshot.json`, `f006-catalog.json`, and the
+`sealed/` inputs in that directory. The daily runner writes `candidate-recall.json`
+next to the inputs and reports separate hit counts and denominators for actual,
+k5, k10 and k20. Missing inputs and zero eligible turns produce exit 2.
+
+Use `FACTORY_AI_EVAL_PYDIR` and `FACTORY_AI_EVAL_PYTHON` to point to the local
+Python service and interpreter. Set `FACTORY_AI_EVAL_ENV_PROD` to the shell-readable
+viewer credentials file and `FACTORY_AI_EVAL_ENV_TEST` to the private `.env.test`
+with the dedicated F006 preview credentials. On a fully local setup both settings
+can point to the same private `.env.test`. Set `FACTORY_AI_EVAL_LOG` and
+`FACTORY_AI_EVAL_ALERTS` to files in a private local log directory. The response
+log preserves full bodies with credential fields redacted. The alert file contains
+only verdicts for the existing digest. A failed run can leave a prior recall report
+on disk. Check the current runner verdict before using the report.
+
 - `decision_layer_eval.py` runs `ai.orchestrator.Orchestrator.match` from the checked-out source with real
   models, through `decision_eval_transport.py`:
   - the generative calls (purpose, shortlist, merged understanding) go to `gpt-5.4-mini`;

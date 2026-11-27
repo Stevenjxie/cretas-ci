@@ -41,7 +41,28 @@ def test_success_uses_unified_login_never_demo(monkeypatch):
 
     def ok(url, payload, **k):
         urls.append(url)
-        return {"data": {"token": "t", "factoryId": "F006"}}
+        return {"data": {"token": "t", "factoryId": "F006", "username": "u", "role": "viewer"}}
 
     assert fea.factory_login("http://x", ok) == {"Authorization": "Bearer t"}
     assert urls == ["http://x/api/mobile/auth/unified-login"]
+
+
+def test_preview_requires_independent_scoped_account(monkeypatch):
+    monkeypatch.setenv("FACTORY_EVAL_USERNAME", "viewer")
+    monkeypatch.setenv("FACTORY_EVAL_PREVIEW_USERNAME", "qa-preview")
+    monkeypatch.setenv("FACTORY_EVAL_PREVIEW_PASSWORD", "p")
+    data = {"token": "t", "factoryId": "F006", "username": "qa-preview", "role": "custom",
+            "modulePermissions": {"production": "rw"}}
+    assert fea.factory_login("http://x", lambda *_: {"data": data}, preview=True) == {"Authorization": "Bearer t"}
+    for changes in ({"factoryId": "LIUSHANMEN"}, {"username": "viewer"},
+                    {"modulePermissions": {"*": "rw"}}, {"modulePermissions": {"production": "r"}}):
+        assert fea.factory_login("http://x", lambda *_: {"data": {**data, **changes}}, preview=True) is None
+
+    monkeypatch.setenv("FACTORY_EVAL_PREVIEW_USERNAME", "Viewer")
+    seen = []
+
+    def unexpected(*_):
+        seen.append(True)
+
+    assert fea.factory_login("http://x", unexpected, preview=True) is None
+    assert seen == []

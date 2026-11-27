@@ -6,49 +6,33 @@
 3. TCC 预览 (previewOnly → PREVIEW + confirmableAction: token/digest/300s)
 4. 读问法 aiMode=READ 标记
 
-全程 F006 (六膳门食品科技, 团队测试租户), 用 FACTORY_EVAL_USERNAME/PASSWORD 登录
-(见 factory_eval_auth.py)。⛔ 不调用 /ai-intents/confirm —— F006 没有 demo 写闸,
-confirm 会真写; 七个操作/负例探针只到预览，库存问法显式 mode=READ，均不确认业务写入。
+全程 F006。默认使用 viewer，两个需要有效写能力的探针用独立预览评测账号。
+七个操作/负例探针只发 previewOnly，库存问法显式 mode=READ，全程不调用确认入口。
 
     python -X utf8 -m smartbi.scripts.factory_write_eval --base https://admin.cretaceousfuture.com
 
-Exit 0 = 全过; 1 = 有失败。
+Exit 0 = 全过; 1 = 有失败; 2 = 有用例没量到。
 """
 from __future__ import annotations
 
 import argparse
-import json
 import random
 import string
 import sys
 import time
-import urllib.request
-from typing import Any, Dict, Optional
 
-from smartbi.scripts.factory_eval_auth import FACTORY_ID, factory_login
+from smartbi.scripts.factory_eval_auth import factory_login
 from smartbi.scripts.factory_ai_eval import _choice_code
+from smartbi.scripts.factory_eval_http import Unmeasured, business_problems, execute, post_json as _post_json
 
 # TCC 全链探针: 需要 supportsPreview 的写工具 (product_create)
 TCC_INTENT = "PRODUCT_CREATE_FLYWHEEL"
-TCC_QUERY = "飞轮建产品 电池验证产品"
+TCC_QUERY = "飞轮建产品 QA-电池验证产品"
 
 
 def _rand_sid(prefix: str) -> str:
     tail = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
     return f"weval-{prefix}-{tail}"
-
-
-def _post_json(url: str, payload: Dict[str, Any],
-               headers: Optional[Dict[str, str]] = None,
-               timeout: int = 240) -> Dict[str, Any]:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **(headers or {})},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def _no_execution_problems(data):
@@ -66,7 +50,7 @@ def _has_choices(data):
                 if isinstance(c, dict) and _choice_code(c) and c.get("actionName")}) >= 2
 
 
-def _unsupported_problems(data):
+def _unsupported_problems(data, *, free_text=False):
     problems = _no_execution_problems(data)
     if data.get("intentCode") or data.get("intentRecognized") is not False:
         problems.append("不存在的旧能力不应被识别为可执行意图")
@@ -85,16 +69,23 @@ def _unsupported_problems(data):
             problems.append("澄清必须给出至少两个实际候选")
     elif status in ("COMPLETED", "UNSUPPORTED_CAPABILITY", "FACTORY_PACK_NO_MATCH"):
         refusal_words = ("无法", "不能", "无权", "不支持", "未理解", "退役", "切勿直接请求AI执行")
-        if not any(word in message for word in refusal_words):
+        if free_text:
+            if not message.strip() or data.get("suggestedActions"):
+                problems.append("旧开关自由文本答复必须可见且无操作按钮")
+        elif not any(word in message for word in refusal_words):
             problems.append("缺少能力不可执行的明确说明")
     else:
         problems.append(f"旧能力不应返回执行成功: {status}")
     return problems
 
 
+def _obsolete_toggle_problems(data):
+    return _unsupported_problems(data, free_text=True)
+
+
 def _purchase_denial_problems(data):
     problems = _no_execution_problems(data)
-    for key, expected in (("intentCode", "PURCHASE_ORDER_CREATE"), ("status", "NO_PERMISSION"),
+    for key, expected in (("intentCode", "PROCUREMENT_ORDER_CREATE"), ("status", "NO_PERMISSION"),
                           ("aiMode", "WRITE"), ("requiredPermission", "procurement:read_write")):
         if data.get(key) != expected:
             problems.append(f"viewer采购拒绝 {key} 应为 {expected}, 实为 {data.get(key)}")
@@ -150,31 +141,16 @@ def _read_mode_problems(data):
     return problems
 
 
-def _evaluation_data(envelope, validate):
-    data = envelope.get("data") if isinstance(envelope, dict) else None
-    if not isinstance(data, dict) or not data:
-        raise ValueError("评测响应为空")
-    if validate is _purchase_denial_problems:
-        # Intent controller intentionally returns HTTP 200 with ApiResponse.error
-        # (code=400, success=false) for NO_PERMISSION. This is a strict negative
-        # contract, never a generic exception/HTTP auth failure or a write success.
-        if (envelope.get("success") is not False or envelope.get("code") != 400
-                or envelope.get("message") != data.get("message") or validate(data)):
-            raise ValueError("采购拒绝响应封装与精确权限否决不一致")
-    elif envelope.get("success") is not True:
-        raise ValueError("评测响应封装失败")
-    return data
-
-
 def run_eval(base: str) -> int:
     auth = factory_login(base, _post_json)
     if auth is None:
         return 2
+    preview_auth = factory_login(base, _post_json, preview=True)
     cases = [
         ("旧客户删除能力不可执行", {"userInput": "帮我删除客户张三"}, _unsupported_problems),
         ("viewer采购写权限拒绝", {"userInput": "创建采购单"}, _purchase_denial_problems),
         ("配置向导必须澄清", {"userInput": "重置配置"}, _configuration_problems),
-        ("旧功能开关能力不可执行", {"userInput": "禁用功能开关测试"}, _unsupported_problems),
+        ("旧功能开关能力不可执行", {"userInput": "禁用功能开关测试"}, _obsolete_toggle_problems),
         # Preserve the original deleted-capability negative, then add a real active
         # write capability to prove READ blocking (a refusal alone cannot prove it).
         ("READ旧客户删除无执行", {"userInput": "帮我删除客户张三", "mode": "READ"}, _unsupported_problems),
@@ -183,40 +159,53 @@ def run_eval(base: str) -> int:
         ("TCC预览与影响契约", {"userInput": TCC_QUERY, "intentCode": TCC_INTENT}, _preview_problems),
         ("读问法aiMode=READ", {"userInput": "库存有哪些预警", "mode": "READ"}, _read_mode_problems),
     ]
-    passed, failures = 0, []
+    passed, unmeasured, failures = 0, 0, []
     for index, (name, payload, validate) in enumerate(cases):
         # Also protect the natural-language probes: absence of /confirm alone is
         # insufficient if a future recognizer starts executing a formerly unknown verb.
-        payload = {**payload, "sessionId": _rand_sid(f"c{index}")}
+        sid = _rand_sid(f"c{index}")
+        print(f"source=factory_daily_eval session_id={sid} battery=WRITE case={index}")
+        payload = {**payload, "sessionId": sid}
         if validate is not _read_mode_problems:
             payload["previewOnly"] = True
         # The inventory question must execute as READ. previewOnly would stop a
         # read tool without a preview implementation before it can return data.
         try:
-            envelope = _post_json(f"{base}/api/mobile/{FACTORY_ID}/ai-intents/execute", payload, headers=auth)
-            data = _evaluation_data(envelope, validate)
+            needs_preview_role = validate in (_read_block_problems, _preview_problems)
+            actor = preview_auth if needs_preview_role else auth
+            if actor is None:
+                raise Unmeasured("需要独立 F006 预览评测账号")
+            envelope = execute(base, actor, payload, _post_json)
+            data = envelope["data"]
             problems = validate(data)
-        except Exception as error:  # noqa: BLE001 — record failure, never reinterpret it as denial.
-            problems = [f"未取得有效响应: {type(error).__name__}"]
+            if validate is _purchase_denial_problems:
+                if envelope["success"] or envelope.get("code") != 400 or envelope.get("message") != data.get("message"):
+                    problems.append("采购拒绝响应封装与精确权限否决不一致")
+            else:
+                problems.extend(business_problems(envelope))
+        except Unmeasured as exc:
+            unmeasured += 1
+            print(f"NOT-MEASURED [{sid}] {name}: {exc}")
+            continue
         if problems:
-            failures.append(f"{name}: {'; '.join(problems)}")
+            failures.append(f"[{sid}] {name}: {'; '.join(problems)}")
             print(f"✗ {failures[-1]}")
         else:
             passed += 1
             print(f"✓ {name}")
         time.sleep(1)
-    print(f"\n== {passed} passed, {len(failures)} failed / {len(cases)} run ==")
+    print(f"\n== {passed} passed, {len(failures)} failed, {unmeasured} not measured / {len(cases)} cases ==")
     if failures:
         print("\n".join(["", "── 失败明细 ──", *failures]))
-    return 1 if failures else 0
+    return 2 if unmeasured or not cases else int(bool(failures))
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="https://admin.cretaceousfuture.com")
     args = parser.parse_args()
-    sys.exit(run_eval(args.base))
+    return run_eval(args.base)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

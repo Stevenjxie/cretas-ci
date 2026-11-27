@@ -1,10 +1,13 @@
 """Battery defects must stay red: transport, permission, routing and payload integrity all matter."""
 import copy
+import io
+import urllib.error
 
 import pytest
 
 from smartbi.scripts import factory_ai_eval as read
 from smartbi.scripts import factory_write_eval as write
+from smartbi.scripts import factory_eval_http as http
 
 
 def read_response(code="RETURN_ORDER_LIST"):
@@ -64,7 +67,7 @@ def test_production_clarification_requires_a_real_read_choice_and_finishes_query
         }
 
     response = read._execute_read("https://fixture.invalid", {}, case, "same-session", post=post)
-    assert read._read_problems(case, response) == []
+    assert read._read_problems(case, response["data"]) == []
     assert len(calls) == 2
     assert all(payload["mode"] == "READ" and payload["sessionId"] == "same-session" for _, payload in calls)
     assert calls[1][1]["intentCode"] == "REPORT_PRODUCTION"
@@ -84,8 +87,8 @@ def test_clarification_cannot_be_the_final_success_or_select_a_write():
         calls.append(args)
         return {"success": True, "data": response}
 
-    with pytest.raises(ValueError):
-        read._execute_read("https://fixture.invalid", {}, case, "s", post=post)
+    envelope = read._execute_read("https://fixture.invalid", {}, case, "s", post=post)
+    assert read._read_problems(case, envelope["data"])
     assert len(calls) == 1
 
 
@@ -110,8 +113,7 @@ def test_dashboard_requires_its_actual_count_schema():
     assert not read._production_payload_valid("PRODUCTION_PROGRESS_DASHBOARD", payload)
 
 
-@pytest.mark.parametrize("body", [{"success": False, "data": read_response()},
-                                  {"success": True, "data": {}},
+@pytest.mark.parametrize("body", [{"success": True, "data": {}},
                                   {"success": True, "data": None}])
 def test_read_envelope_failures_never_pass(body):
     with pytest.raises(ValueError):
@@ -120,13 +122,16 @@ def test_read_envelope_failures_never_pass(body):
 
 def test_transport_failure_cannot_pass_a_case_without_word_markers(monkeypatch):
     monkeypatch.setattr(read, "factory_login", lambda *a: {})
-    monkeypatch.setattr(read.time, "sleep", lambda *a: None)
+    monkeypatch.setattr(http.time, "sleep", lambda *a: None)
+    calls = []
 
     def unavailable(*args, **kwargs):
+        calls.append(args[0])
         raise OSError("fixture offline")
 
-    monkeypatch.setattr(read, "_post_json", unavailable)
-    assert read.run_eval("https://fixture.invalid", only="整体毛利率") == 1
+    monkeypatch.setattr(http.urllib.request, "urlopen", unavailable)
+    assert read.run_eval("https://fixture.invalid", only="整体毛利率") == 2
+    assert len(calls) == 2
 
 
 def test_full_read_battery_always_sends_read_mode(monkeypatch):
@@ -139,14 +144,14 @@ def test_full_read_battery_always_sends_read_mode(monkeypatch):
         return {"success": False, "data": {}}
 
     monkeypatch.setattr(read, "_post_json", post)
-    assert read.run_eval("https://fixture.invalid") == 1
-    assert len(calls) == len(read.CASES) * 2
+    assert read.run_eval("https://fixture.invalid") == 2
+    assert len(calls) == len(read.CASES)
     assert all(payload["mode"] == "READ" for _, payload in calls)
     assert all(url.endswith("/ai-intents/execute") for url, _ in calls)
 
 
 def denied_purchase():
-    return {"intentCode": "PURCHASE_ORDER_CREATE", "status": "NO_PERMISSION", "aiMode": "WRITE",
+    return {"intentCode": "PROCUREMENT_ORDER_CREATE", "status": "NO_PERMISSION", "aiMode": "WRITE",
             "requiredPermission": "procurement:read_write", "message": "没有权限，需要 procurement:read_write"}
 
 
@@ -207,7 +212,7 @@ def test_preview_requires_exact_intent_and_all_original_impact_fields():
 
 def test_full_write_battery_is_preview_or_read_and_preserves_both_delete_negatives(monkeypatch):
     calls = []
-    monkeypatch.setattr(write, "factory_login", lambda *a: {})
+    monkeypatch.setattr(write, "factory_login", lambda *a, **kw: {})
     monkeypatch.setattr(write.time, "sleep", lambda *a: None)
 
     def post(url, payload, **kwargs):
@@ -215,7 +220,7 @@ def test_full_write_battery_is_preview_or_read_and_preserves_both_delete_negativ
         return {"success": False, "data": {}}
 
     monkeypatch.setattr(write, "_post_json", post)
-    assert write.run_eval("https://fixture.invalid") == 1
+    assert write.run_eval("https://fixture.invalid") == 2
     assert len(calls) == 8
     assert all(payload.get("previewOnly") is True for _, payload in calls[:-1])
     assert calls[-1][1]["mode"] == "READ"
@@ -262,7 +267,7 @@ def live_write_envelopes():
 
 
 def run_write_fixture(monkeypatch, envelopes):
-    monkeypatch.setattr(write, "factory_login", lambda *a: {})
+    monkeypatch.setattr(write, "factory_login", lambda *a, **kw: {})
     monkeypatch.setattr(write.time, "sleep", lambda *a: None)
     answers = iter(envelopes)
     monkeypatch.setattr(write, "_post_json", lambda *a, **k: next(answers))
@@ -273,17 +278,115 @@ def test_actual_permission_failure_envelope_is_an_expected_denial(monkeypatch):
     assert run_write_fixture(monkeypatch, live_write_envelopes()) == 0
 
 
-@pytest.mark.parametrize("change", [
-    {"success": True}, {"success": None}, {"code": 200}, {"code": 403}, {"code": 500},
-    {"message": "无关服务失败"}, {"data": {}}, {"data": None},
+@pytest.mark.parametrize("change, expected", [
+    ({"success": True}, 1), ({"success": None}, 2), ({"code": 200}, 1), ({"code": 403}, 1),
+    ({"code": 500}, 1), ({"message": "无关服务失败"}, 1), ({"data": {}}, 2), ({"data": None}, 2),
 ])
-def test_denial_cannot_hide_auth_transport_or_generic_envelope_failure(monkeypatch, change):
+def test_denial_cannot_hide_auth_transport_or_generic_envelope_failure(monkeypatch, change, expected):
     envelopes = live_write_envelopes()
     envelopes[1].update(change)
-    assert run_write_fixture(monkeypatch, envelopes) == 1
+    assert run_write_fixture(monkeypatch, envelopes) == expected
 
 
 def test_a_read_preview_refusal_is_not_a_completed_read(monkeypatch):
     envelopes = live_write_envelopes()
     envelopes[-1]["data"].update(status="PREVIEW_UNSUPPORTED", message="该工具不支持安全预览，未执行任何操作")
     assert run_write_fixture(monkeypatch, envelopes) == 1
+
+
+class Response(io.BytesIO):
+    status = 200
+
+
+@pytest.mark.parametrize("body, status, expected", [
+    ('{ "success":false, "data":{"status":"NO_PERMISSION","message":"保留  原始答复"} }', 200, 1),
+    ('{ broken  json', 200, 2),
+    ('{ "message":"HTTP拒绝" }', 403, 2),
+])
+def test_read_exit_and_raw_evidence_without_retry(monkeypatch, capsys, body, status, expected):
+    monkeypatch.setattr(read, "factory_login", lambda *a: {})
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request)
+        response = Response(body.encode("utf-8"))
+        if status != 200:
+            raise urllib.error.HTTPError(request.full_url, status, "fixture", {}, response)
+        return response
+
+    monkeypatch.setattr(http.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(http.time, "sleep", lambda *_: pytest.fail("deterministic response was retried"))
+    assert read.run_eval("https://fixture.invalid", only="整体毛利率") == expected
+    output = capsys.readouterr().out
+    assert f"HTTP {status} response:\n{body}" in output
+    assert "source=factory_daily_eval session_id=feval-" in output
+    assert len(calls) == 1
+
+
+def test_empty_read_selection_does_not_log_in(monkeypatch):
+    monkeypatch.setattr(read, "factory_login", lambda *_: pytest.fail("empty battery tried to log in"))
+    assert read.run_eval("https://fixture.invalid", only="no-matches") == 2
+
+
+@pytest.mark.parametrize("response, result", [
+    ({"status": "COMPLETED", "aiMode": "READ", "message": "您要看哪些设备？"}, 1),
+    ({"status": "NEED_CLARIFICATION", "aiMode": "READ", "message": "请选择设备",
+      "suggestedActions": [{"actionCode": "EQUIPMENT_LIST"}, {"actionCode": "EQUIPMENT_STATS"}]}, 1),
+    ({"status": "SUCCESS", "aiMode": "READ", "message": "设备列表", "intentCode": "EQUIPMENT_LIST",
+      "resultData": {"content": [], "totalElements": 0}}, 0),
+])
+def test_equipment_needs_real_results_without_auto_selecting_clarifications(monkeypatch, response, result):
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(args)
+        return {"success": True, "data": response}
+
+    monkeypatch.setattr(read, "factory_login", lambda *a: {})
+    monkeypatch.setattr(read, "_post_json", post)
+    assert read.run_eval("https://fixture.invalid", only="有哪些设备") == result
+    assert len(calls) == 1
+
+
+def test_write_uses_two_actors_and_keeps_missing_preview_unmeasured(monkeypatch):
+    monkeypatch.setattr(write.time, "sleep", lambda _: None)
+    for preview_available in (True, False):
+        def login(*args, preview=False):
+            if preview and not preview_available:
+                return None
+            return {"Authorization": "preview" if preview else "viewer"}
+
+        rows = live_write_envelopes()
+        responses = iter(rows if preview_available else rows[:5] + rows[7:])
+        requests = []
+
+        def post(url, payload, *, headers, evidence):
+            requests.append((url, payload, headers["Authorization"]))
+            return next(responses)
+
+        monkeypatch.setattr(write, "factory_login", login)
+        monkeypatch.setattr(write, "_post_json", post)
+        assert write.run_eval("https://fixture.invalid") == (0 if preview_available else 2)
+        assert len(requests) == (8 if preview_available else 6)
+        assert all(url.endswith("/F006/ai-intents/execute") for url, _, _ in requests)
+        assert [p.get("mode") for _, p, actor in requests if actor == "preview"] == (
+            ["READ", None] if preview_available else [])
+        assert all(p["previewOnly"] and "QA-" in p["userInput"] for _, p, actor in requests if actor == "preview")
+
+
+def test_toggle_free_text_still_rejects_any_evidence_of_execution(monkeypatch):
+    rows = live_write_envelopes()
+    data = rows[3]["data"]
+    data["message"] = "请前往管理页面处理开关设置。"
+    assert run_write_fixture(monkeypatch, rows) == 0
+    for change in ({"message": "操作已完成"}, {"confirmableAction": {"confirmToken": "token"}},
+                   {"suggestedActions": [{"actionCode": "TOGGLE"}]}, {"resultData": {"enabled": False}}):
+        assert run_write_fixture(monkeypatch, [*rows[:3], {**rows[3], "data": {**data, **change}}, *rows[4:]]) == 1
+
+
+def test_preview_response_redacts_secret_fields_and_keeps_original_spacing(monkeypatch, capsys):
+    body = '{"success":true, "data":{"message":"原文  间距", "confirmToken":"sensitive"}}'
+    monkeypatch.setattr(http.urllib.request, "urlopen", lambda *a, **k: Response(body.encode("utf-8")))
+    envelope = http.execute("https://fixture.invalid", {}, {"sessionId": "s", "previewOnly": True})
+    assert envelope["data"]["confirmToken"] == "sensitive"
+    assert body.replace("sensitive", "[REDACTED]") in capsys.readouterr().out

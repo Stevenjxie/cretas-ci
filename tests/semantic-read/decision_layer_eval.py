@@ -24,7 +24,6 @@ import hashlib
 import json
 import pathlib
 import random
-import re
 import subprocess
 import sys
 import time
@@ -39,21 +38,14 @@ from ai.orchestrator import Orchestrator  # noqa: E402
 from decision_eval_transport import (TURN, UNDERSTOOD, BudgetStop, Ledger, SnapshotRerank, SnapshotRetriever,  # noqa: E402
                                      _usage_tokens, decision_type, load_llm_env, qwen_decision_type)
 
+from eval_catalog import load_catalog  # noqa: E402
+
 ROLE = 'factory_super_admin'
 
 
 class Empty:
     async def match(self, *args, **kwargs):
         return []
-
-
-def snake(k):
-    return re.sub(r'(?<!^)(?=[A-Z])', '_', k).lower()
-
-
-def load_catalog(path):
-    raw = json.loads(pathlib.Path(path).read_text('utf-8'))
-    return [{snake(k): v for k, v in r.items()} for r in raw if r.get('isActive') and not r.get('deletedAt')]
 
 
 def render_state(state, names):

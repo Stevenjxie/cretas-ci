@@ -12,16 +12,15 @@ Exit 0 = 全过; 1 = 有失败; 2 = 没量到 (登录/凭证) — cron/CI 可直
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import random
 import string
 import sys
 import time
-import urllib.request
 from typing import Any, Dict, List, Optional
 
-from smartbi.scripts.factory_eval_auth import FACTORY_ID, factory_login
+from smartbi.scripts.factory_eval_auth import factory_login
+from smartbi.scripts.factory_eval_http import Unmeasured, business_problems, execute, post_json as _post_json
 
 _FORBIDDEN_EVERYWHERE = [
     "暂未配置执行器",
@@ -33,7 +32,7 @@ _FORBIDDEN_EVERYWHERE = [
 
 CASES: List[Dict[str, Any]] = [
     {"q": "库存有哪些预警", "contains": ["库存"]},
-    {"q": "有哪些设备", "contains": ["设备"]},
+    {"q": "有哪些设备", "contains": ["设备"], "intents": ["EQUIPMENT_LIST"], "page": "设备"},
     # Broad production questions legitimately ask for a choice. Complete that choice;
     # clarification alone is never a passing data query.
     {"q": "今天的生产情况怎么样", "contains": [],
@@ -50,7 +49,7 @@ CASES: List[Dict[str, Any]] = [
     # The real page formatter can show counts without a Chinese heading. Assert its
     # exact route and actual page, not just a word that a wrong route could repeat.
     {"q": "最近的退货情况", "contains": [], "excludes": ["销售订单"],
-     "intents": ["RETURN_ORDER_LIST"], "page": True},
+     "intents": ["RETURN_ORDER_LIST"], "page": "退货"},
     # 2026-07-24 修: 销售订单误路由到生产仪表盘 → ORDER_LIST 补关键词
     {"q": "销售订单情况怎么样", "contains": ["订单"], "excludes": ["仪表盘总览"]},
     {"q": "销售订单有多少", "contains": ["订单"]},
@@ -60,19 +59,6 @@ CASES: List[Dict[str, Any]] = [
 def _rand_sid(prefix: str) -> str:
     tail = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
     return f"feval-{prefix}-{tail}"
-
-
-def _post_json(url: str, payload: Dict[str, Any],
-               headers: Optional[Dict[str, str]] = None,
-               timeout: int = 240) -> Dict[str, Any]:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **(headers or {})},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def _read_problems(case: Dict[str, Any], data: Dict[str, Any]) -> List[str]:
@@ -106,11 +92,11 @@ def _read_problems(case: Dict[str, Any], data: Dict[str, Any]) -> List[str]:
                 break
             page = page.get("data")
         if not isinstance(page, dict) or not isinstance(page.get("content"), list):
-            problems.append("缺少退货分页数据")
+            problems.append(f"缺少{case['page']}分页数据")
         else:
             total, content = page.get("totalElements"), page["content"]
             if type(total) is not int or total < len(content) or total < 0 or (total > 0 and not content):
-                problems.append("退货分页计数与数据不一致")
+                problems.append(f"{case['page']}分页计数与数据不一致")
     return problems
 
 
@@ -150,60 +136,53 @@ def _choice_code(choice):
 def _execute_read(base, auth, case, session_id, post=None):
     post = post or _post_json
 
-    def execute(payload):
-        envelope = post(f"{base}/api/mobile/{FACTORY_ID}/ai-intents/execute", payload, headers=auth)
-        data = envelope.get("data")
-        if envelope.get("success") is not True or not isinstance(data, dict) or not data:
-            raise ValueError("查询响应封装失败或为空")
-        return data
-
-    data = execute({"userInput": case["q"], "sessionId": session_id, "mode": "READ"})
-    if data.get("status") == "NEED_CLARIFICATION" and case.get("intents"):
+    envelope = execute(base, auth, {"userInput": case["q"], "sessionId": session_id, "mode": "READ"}, post)
+    data = envelope["data"]
+    if (envelope["success"] and data.get("status") == "NEED_CLARIFICATION" and case.get("structured")):
         choices = data.get("suggestedActions") or []
+        if not isinstance(choices, list):
+            return envelope
         codes = {_choice_code(choice) for choice in choices}
         if data.get("aiMode") != "READ" or len(codes - {None, ""}) < 2 or data.get("confirmableAction"):
-            raise ValueError("澄清响应缺少两个真实只读候选")
+            return envelope
         selected = next((choice for choice in choices if _choice_code(choice) in case["intents"]), None)
         if selected is None:
-            raise ValueError("澄清候选不含目标生产查询；不选择其他能力")
-        data = execute({"userInput": selected.get("actionName") or case["q"],
-                        "intentCode": _choice_code(selected), "sessionId": session_id, "mode": "READ"})
-    return data
+            return envelope
+        return execute(base, auth, {"userInput": selected.get("actionName") or case["q"],
+                                    "intentCode": _choice_code(selected), "sessionId": session_id,
+                                    "mode": "READ"}, post)
+    return envelope
 
 
 def run_eval(base: str, only: Optional[str] = None) -> int:
+    cases = [(idx, case) for idx, case in enumerate(CASES, 1) if not only or only in case["q"]]
+    if not cases:
+        print("NOT-MEASURED: READ 筛选命中 0 条用例")
+        return 2
     auth = factory_login(base, _post_json)
     if auth is None:
         return 2  # 没量到 (≠ 1 断言失败)
 
-    passed, failed = 0, 0
+    passed, failed, unmeasured = 0, 0, 0
     failures: List[str] = []
     latencies: List[float] = []
-    for idx, case in enumerate(CASES, 1):
+    for idx, case in cases:
         q = case["q"]
-        if only and only not in q:
+        started = time.monotonic()
+        sid = _rand_sid(f"c{idx}")
+        print(f"source=factory_daily_eval session_id={sid} battery=READ case={idx}")
+        try:
+            envelope = _execute_read(base, auth, case, sid)
+        except Unmeasured as exc:
+            unmeasured += 1
+            print(f"NOT-MEASURED [{sid}] {q}: {exc}")
             continue
-        problems: List[str] = []
-        started = time.time()
-        flat = ""
-        for attempt in (1, 2):  # 蓝绿切换窗瞬态失败重试一次
-            try:
-                data = _execute_read(base, auth, case, _rand_sid(f"c{idx}"))
-                message = str(data.get("message") or "")
-                problems = _read_problems(case, data)
-            except Exception as exc:  # noqa: BLE001
-                message = f"<TRANSPORT ERROR: {exc}>"
-                problems = ["查询未取得有效响应"]
-            flat = " ".join(message.split())
-            if not problems:
-                break
-            if attempt == 1:
-                time.sleep(20)
-        elapsed = time.time() - started
+        elapsed = time.monotonic() - started
         latencies.append(elapsed)
+        problems = business_problems(envelope) + _read_problems(case, envelope["data"])
         if problems:
             failed += 1
-            failures.append(f"[{idx:02d}] {q}\n     {'; '.join(problems)}\n     实际: {flat[:160]}")
+            failures.append(f"[{sid}] {q}\n     {'; '.join(problems)}")
             print(f"✗ [{idx:02d}] {elapsed:5.1f}s {q} — {'; '.join(problems)}")
         else:
             passed += 1
@@ -214,19 +193,19 @@ def run_eval(base: str, only: Optional[str] = None) -> int:
         p95 = ordered[max(0, int(len(ordered) * 0.95) - 1)]
         print(f"\n耗时: 平均 {sum(latencies)/len(latencies):.1f}s | 中位 "
               f"{ordered[len(ordered)//2]:.1f}s | p95 {p95:.1f}s | 最慢 {ordered[-1]:.1f}s")
-    print(f"== {passed} passed, {failed} failed / {passed + failed} run ==")
+    print(f"== {passed} passed, {failed} failed, {unmeasured} not measured / {len(cases)} cases ==")
     if failures:
         print("\n".join(["", "── 失败明细 ──", *failures]))
-    return 1 if failed else 0
+    return 2 if unmeasured else int(failed > 0)
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="https://admin.cretaceousfuture.com")
     parser.add_argument("--only", default="")
     args = parser.parse_args()
-    sys.exit(run_eval(args.base, args.only or None))
+    return run_eval(args.base, args.only or None)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
