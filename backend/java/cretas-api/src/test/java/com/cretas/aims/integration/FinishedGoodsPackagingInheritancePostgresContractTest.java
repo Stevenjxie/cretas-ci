@@ -22,6 +22,7 @@ import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.entity.inventory.WarehouseTransferMovement;
 import com.cretas.aims.entity.product.ProductPackagingSpec;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
@@ -43,6 +44,7 @@ import com.cretas.aims.support.FinishedGoodsPackagingFixture;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -69,6 +71,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = FinishedGoodsPackagingInheritancePostgresContractTest.Runtime.class,
@@ -141,8 +144,77 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
     @Autowired WarehouseTransferMovementRepository movements;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManager entityManager;
+    @Autowired JdbcTemplate jdbc;
 
     enum Sources { SINGLE, WITHOUT_SNAPSHOT, MATCHING, DIFFERENT }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void dispatchOfTwoBatchesWithALegacyNullUnitUsesProductUnitOrRollsBack(boolean productUnitKnown) {
+        String from = newFactory();
+        String to = newFactory();
+        String sku = newProduct(from);
+        var first = batches.saveAndFlush(source(from, sku, "UNIT-A", "4"));
+        var second = batches.saveAndFlush(source(from, sku, "UNIT-B", "6"));
+        String transferId = approvedTransfer(from, to, sku, first.getId());
+
+        jdbc.execute("ALTER TABLE finished_goods_batches ALTER COLUMN unit DROP NOT NULL");
+        try {
+            jdbc.update("UPDATE finished_goods_batches SET unit = NULL WHERE id = ?", second.getId());
+            if (!productUnitKnown) {
+                jdbc.update("UPDATE product_types SET unit = ' ' WHERE id = ?", sku);
+                assertThatThrownBy(() -> transfers.shipTransfer(from, transferId, OPERATOR))
+                        .isInstanceOfSatisfying(BusinessException.class, e ->
+                                assertThat(e.getErrorCode()).isEqualTo("TRANSFER_FINISHED_GOODS_UNIT_MISSING"));
+                assertThat(transferOrders.findById(transferId).orElseThrow().getStatus()).isEqualTo(TransferStatus.APPROVED);
+                assertThat(movements.findByTransferIdAndKindOrderByIdAsc(transferId, WarehouseTransferMovement.Kind.DISPATCH))
+                        .isEmpty();
+                for (var batch : java.util.List.of(first, second)) {
+                    assertThat(batches.findById(batch.getId()).orElseThrow().getShippedQuantity()).isZero();
+                }
+            } else {
+                assertThat(transfers.shipTransfer(from, transferId, OPERATOR).getStatus()).isEqualTo(TransferStatus.SHIPPED);
+                var shipped = batches.findById(second.getId()).orElseThrow();
+                assertThat(shipped.getUnit()).isEqualTo("g");
+                assertThat(shipped.getShippedQuantity()).isEqualByComparingTo("6");
+                assertThat(movements.findByTransferIdAndKindOrderByIdAsc(transferId, WarehouseTransferMovement.Kind.DISPATCH))
+                        .extracting(WarehouseTransferMovement::getSourceBatchId, WarehouseTransferMovement::getUnit)
+                        .containsExactly(org.assertj.core.groups.Tuple.tuple(first.getId(), "g"),
+                                org.assertj.core.groups.Tuple.tuple(second.getId(), "g"));
+            }
+        } finally {
+            jdbc.update("UPDATE finished_goods_batches SET unit = 'g' WHERE id = ?", second.getId());
+            jdbc.execute("ALTER TABLE finished_goods_batches ALTER COLUMN unit SET NOT NULL");
+        }
+    }
+
+    @Test
+    void oldMultiSourceShipmentWithOnlyTheFirstBatchIdInheritsItsPackaging() {
+        String from = newFactory();
+        String to = newFactory();
+        String sku = newProduct(from);
+        var historical = configureDifferentCurrentSpec(from, to, sku);
+        var first = source(from, sku, "LEGACY-A", "4");
+        setSnapshot(first, historical);
+        batches.saveAndFlush(first);
+        var second = source(from, sku, "LEGACY-B", "6");
+        setSnapshot(second, historical);
+        second.setPackagingFactor(new BigDecimal("24"));
+        batches.saveAndFlush(second);
+
+        String transferId = approvedTransfer(from, to, sku, first.getId());
+        transfers.shipTransfer(from, transferId, OPERATOR);
+        assertThat(batches.findById(second.getId()).orElseThrow().getShippedQuantity()).isEqualByComparingTo("6");
+        assertThat(jdbc.update("DELETE FROM warehouse_transfer_movements WHERE transfer_id = ?", transferId)).isEqualTo(2);
+        transfers.receiveTransfer(to, transferId, OPERATOR);
+        var confirmed = transfers.confirmTransfer(to, transferId, OPERATOR);
+
+        assertThat(confirmed.getStatus()).isEqualTo(TransferStatus.CONFIRMED);
+        assertThat(confirmed.getItems().getFirst().getSourceBatchId()).isEqualTo(first.getId());
+        var received = batches.findById(confirmed.getItems().getFirst().getTargetBatchId()).orElseThrow();
+        assertThat(received.getProducedQuantity()).isEqualByComparingTo("10");
+        FinishedGoodsPackagingFixture.assertSnapshot(received, historical);
+    }
 
     @ParameterizedTest
     @EnumSource(Sources.class)

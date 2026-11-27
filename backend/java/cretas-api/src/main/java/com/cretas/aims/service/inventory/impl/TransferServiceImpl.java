@@ -24,6 +24,7 @@ import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.entity.MaterialConsumption;
 import com.cretas.aims.repository.MaterialConsumptionRepository;
+import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.material.MaterialPackagingSpecRepository;
@@ -79,6 +80,8 @@ public class TransferServiceImpl implements TransferService {
     private final RawMaterialTypeRepository rawMaterialTypeRepository;
     @Autowired
     private WarehouseTransferMovementRepository warehouseMovementRepository;
+    @Autowired
+    private ProductTypeRepository productTypeRepository;
     @Autowired(required = false)
     private com.cretas.aims.repository.factory.FactoryWarehouseRepository factoryWarehouseRepository;
     @PersistenceContext
@@ -2058,6 +2061,12 @@ public class TransferServiceImpl implements TransferService {
                 if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
                 BigDecimal available = batch.getAvailableQuantity();
                 BigDecimal deduct = remaining.min(available);
+                String sourceUnit = batch.getUnit();
+                if (!intraFactory && deduct.signum() > 0 && !hasText(sourceUnit)) {
+                    sourceUnit = resolveLegacyFinishedGoodsUnit(batch);
+                    // Updating shippedQuantity validates the source batch as well as the movement.
+                    batch.setUnit(sourceUnit);
+                }
                 if (intraFactory) {
                     // MES↔ERP Fix #4: 同厂调拨 = 内部搬仓, 非销售. 减 producedQuantity (对齐
                     //   FinishedGoodsFeedServiceImpl / 报损 SCRAP), 绝不动 shippedQuantity → 不虚增
@@ -2071,7 +2080,7 @@ public class TransferServiceImpl implements TransferService {
                 if (batch.isDepleted()) batch.setStatus("DEPLETED");
                 finishedGoodsBatchRepository.save(batch);
                 if (sourceAllocations != null && deduct.signum() > 0) {
-                    sourceAllocations.add(new TransferSourceAllocation(batch.getId(), deduct, batch.getUnit(), null));
+                    sourceAllocations.add(new TransferSourceAllocation(batch.getId(), deduct, sourceUnit, null));
                 }
                 if (firstConsumedBatchId == null) firstConsumedBatchId = batch.getId();
                 remaining = remaining.subtract(deduct);
@@ -2568,6 +2577,15 @@ public class TransferServiceImpl implements TransferService {
             movement.setActorId(actorId);
             warehouseMovementRepository.save(movement);
         }
+    }
+
+    private String resolveLegacyFinishedGoodsUnit(FinishedGoodsBatch batch) {
+        return productTypeRepository.findById(batch.getProductTypeId())
+                .map(product -> trimToNull(product.getUnit()))
+                .orElseThrow(() -> new BusinessException(409,
+                        "成品批次 " + batch.getBatchNumber() + " 和对应产品均未设置单位，无法发运")
+                        .withCode("TRANSFER_FINISHED_GOODS_UNIT_MISSING")
+                        .withHint("请补齐成品批次或产品的库存单位后再发运"));
     }
 
     private void recordMaterialTransferEdges(InternalTransfer transfer, InternalTransferItem item,

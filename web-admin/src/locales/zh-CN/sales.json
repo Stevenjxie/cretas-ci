@@ -1,4 +1,5 @@
 {
+  "sales.orders_detail.cancelledWithBackgroundRelease": "订单已取消。如有成品预留，系统将在后台释放。",
   "sales.orders_detail.unlabeledBatch": "批次未标注",
   "sales.deliveryAllocation.batchNumber": "批次号",
   "sales.deliveryAllocation.productionDate": "生产日期",

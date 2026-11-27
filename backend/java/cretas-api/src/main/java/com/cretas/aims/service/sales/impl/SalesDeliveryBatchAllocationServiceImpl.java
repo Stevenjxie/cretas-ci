@@ -338,7 +338,12 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         boolean prestocked = isPrestockedCustomerStock(salesOrder);
         for (SalesDeliveryItemBatchAllocation allocation : allocations) {
             FinishedGoodsBatch batch = finishedGoodsBatchRepository
-                    .findById(allocation.getFinishedGoodsBatchId()).orElse(null);
+                    .findById(allocation.getFinishedGoodsBatchId())
+                    .filter(candidate -> factoryId.equals(candidate.getFactoryId()))
+                    .orElse(null);
+            if (batch != null) {
+                allocation.setProductionDate(batch.getProductionDate());
+            }
             boolean reserved = prestocked && batch != null
                     && reservationLedgerService.hasActiveReservation(salesOrder.getId(), batch.getId());
             try {

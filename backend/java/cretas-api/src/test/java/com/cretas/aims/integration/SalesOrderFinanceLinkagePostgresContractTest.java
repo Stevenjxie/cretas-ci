@@ -143,6 +143,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1030,7 +1031,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
         String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
         reserveFixture(id, batch, "6");
-        reservationWait("backgroundTimeout", Duration.ofMillis(300));
+        reservationWait("writeTimeout", Duration.ofMillis(300));
 
         whileHolding(() -> reservationLock.beforeMultiBatchWrite(factory), () -> {
             cancel(id);
@@ -1043,7 +1044,10 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         });
 
         assertThat(orderStatus(id)).isEqualTo("CANCELLED");
+        verify(ledger, times(3)).releaseAfterCancellation(factory, id);
         assertThat(batchReserved(batch)).isEqualByComparingTo("6");
+        assertThat(reservedFor(id)).isEqualByComparingTo("6");
+        assertThat(runtime.failures).isEmpty();
         assertThat(failedMethods()).containsExactly(SalesOrderReservationReleaseListener.class.getName() + ".onSalesOrderCancelled");
 
         var request = new MockHttpServletRequest();
@@ -1192,7 +1196,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         finish(retries);
         finish(shipped);
 
-        verify(ledger, times(2)).releaseAllForOrder(factory, id);
+        verify(ledger).releaseAllForOrder(factory, id);
+        verify(ledger).releaseAfterCancellation(factory, id);
         assertThat(reservationStates(id)).containsExactly("RELEASED");
         assertThat(reservationStates(active)).containsExactly("ACTIVE");
         assertThat(batchReserved(batch)).isEqualByComparingTo("4");
@@ -1374,6 +1379,45 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         } else {
             assertThat(actual).isNull();
         }
+    }
+
+    @Test
+    void cancellationRetriesAfterTheFirstAttemptRollsBack() throws Exception {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(id, batch, "6");
+        reservationWait("writeTimeout", Duration.ofMillis(300));
+        var retryEntered = new CountDownLatch(1);
+        var retryMayProceed = new CountDownLatch(1);
+        var attempts = new AtomicInteger();
+        var pending = new AtomicReference<List<Future<?>>>();
+        doAnswer(call -> {
+            if (attempts.incrementAndGet() == 2) {
+                retryEntered.countDown();
+                await(retryMayProceed);
+            }
+            return call.callRealMethod();
+        }).when(ledger).releaseAfterCancellation(factory, id);
+
+        try {
+            whileHolding(() -> reservationLock.beforeMultiBatchWrite(factory), () -> {
+                cancel(id);
+                assertThat(runtime.submitted).isNotEmpty();
+                pending.set(launchPending());
+                await(retryEntered);
+                assertThat(batchReserved(batch)).isEqualByComparingTo("6");
+                return null;
+            });
+        } finally {
+            retryMayProceed.countDown();
+        }
+
+        finish(pending.get());
+        assertThat(attempts.get()).isEqualTo(2);
+        assertThat(batchReserved(batch)).isZero();
+        assertThat(reservedFor(id)).isZero();
+        assertThat(asyncFailureCount()).isZero();
+        assertThat(runtime.failures).isEmpty();
     }
 
     @Test
@@ -2022,6 +2066,42 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(jdbc.queryForList("SELECT sales_order_item_id FROM fg_reservation_ledger "
                 + "WHERE sales_order_id = ? AND status = 'ACTIVE'", String.class, id))
                 .containsExactly(lines.getFirst().toString());
+    }
+
+    @Test
+    void explicitWarehouseRecommendationCanShipStockReservedByThisOrder() throws Exception {
+        String stock = batch(InventoryOwnership.COMPANY_OWNED, "6");
+        String id = order(SalesOrderStatus.PENDING_FINANCE_REVIEW, null, stockedProduct);
+        approveAndLink(id);
+        assertThat(batchReserved(stock)).isEqualByComparingTo("6");
+        String shipment = unallocated(id, "6");
+        jdbc.update("UPDATE sales_delivery_items SET source_warehouse_code = 'WH-LOG' WHERE delivery_record_id = ?",
+                shipment);
+        String item = itemOf(shipment);
+
+        assertThat(allocations.recommendFifo(factory, item, stockedProduct, new BigDecimal("6"), "kg", "WH-LOG"))
+                .singleElement().satisfies(pick -> {
+                    assertThat(pick.get("batchId")).isEqualTo(stock);
+                    assertThat((BigDecimal) pick.get("recommendedQuantity")).isEqualByComparingTo("6");
+                });
+        allocate(item, stock, "6");
+        sales.shipDelivery(factory, shipment, userId);
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("6");
+        assertThat(batchReserved(stock)).isZero();
+        assertThat(reservedFor(id)).isZero();
+    }
+
+    @Test
+    void savedAllocationReviewCarriesTheBatchProductionDate() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        LocalDate productionDate = LocalDate.of(2026, 10, 20);
+        jdbc.update("UPDATE finished_goods_batches SET production_date = ? WHERE id = ?", productionDate, batch);
+        String item = itemOf(shipment(batch, "4"));
+
+        assertThat(allocations.listForReview(factory, item)).singleElement().satisfies(review -> {
+            assertThat(review.getFinishedGoodsBatchId()).isEqualTo(batch);
+            assertThat(review.getProductionDate()).isEqualTo(productionDate);
+        });
     }
 
     @Test

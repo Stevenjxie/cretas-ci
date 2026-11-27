@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.hibernate.annotations.Where;
 
@@ -72,4 +73,7 @@ public class SalesDeliveryItemBatchAllocation extends BaseEntity {
     /** {@link #eligible} 为 false 时, 所有权闸给出的原话。 */
     @Transient
     private String ineligibleReason;
+
+    @Transient
+    private LocalDate productionDate;
 }

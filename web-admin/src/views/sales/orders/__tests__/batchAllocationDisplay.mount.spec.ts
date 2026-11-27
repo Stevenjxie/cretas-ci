@@ -30,7 +30,8 @@ it('shows names from the delivery and SKU catalog, with each date under the date
       { id: 'I2', productTypeId: 'P2', productName: 'Stored SKU', deliveredQuantity: 3, unit: 'kg' },
     ] };
     if (path.endsWith('/I2/batch-allocations')) data = [
-      { finishedGoodsBatchId: 'B2', batchNumber: 'LOT-OLD', allocatedQty: 3, unit: 'kg', eligible: true },
+      { finishedGoodsBatchId: 'B2', batchNumber: 'LOT-OLD', productionDate: '2026-11-24', allocatedQty: 3, unit: 'kg', eligible: true },
+      { finishedGoodsBatchId: 'B3', batchNumber: 'LOT-UNDATED', allocatedQty: 1, unit: 'kg', eligible: true },
     ];
     if (path.includes('/I1/batch-allocations/recommend-fifo?')) data = [
       { batchId: 'B1', batchNumber: 'LOT-NEW', productionDate: '2026-11-26', availableQuantity: 7, recommendedQuantity: 2, unit: '盒' },
@@ -56,13 +57,15 @@ it('shows names from the delivery and SKU catalog, with each date under the date
     expect(dialog).toBeDefined();
     expect(dialog!.text()).toContain('Catalog SKU');
     expect(dialog!.text()).toContain('Stored SKU');
-    const [recommended, stored] = dialog!.findAll('.el-table');
+    const [recommended, stored] = dialog!.findAll('table');
     expect(recommended!.findAll('thead th').map(cell => cell.text()))
       .toEqual(['批次号', '生产日期', '可用数量', '分配数量']);
     expect(recommended!.findAll('tbody td').slice(0, 3).map(cell => cell.text()))
       .toEqual(['LOT-NEW', '2026-11-26', '7盒']);
     expect(stored!.findAll('tbody td').slice(0, 3).map(cell => cell.text()))
-      .toEqual(['LOT-OLD', '-', '-']);
+      .toEqual(['LOT-OLD', '2026-11-24', '—']);
+    expect(stored!.findAll('tbody tr')[1]!.findAll('td').slice(0, 3).map(cell => cell.text()))
+      .toEqual(['LOT-UNDATED', '—', '—']);
     expect(stored!.get('input').attributes('aria-valuemax')).toBe('3');
   } finally {
     page.unmount();

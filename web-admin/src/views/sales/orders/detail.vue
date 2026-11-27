@@ -1210,7 +1210,9 @@ async function handleAction(action: string) {
   try {
     const res = await post(a.url);
     if (res.success) {
-      ElMessage.success(actionSuccessMessage(action, a.label, res));
+      ElMessage.success(action === 'cancel'
+        ? t('sales.orders_detail.cancelledWithBackgroundRelease')
+        : actionSuccessMessage(action, a.label, res));
       await Promise.all([loadOrder(), loadApprovalProgress()]);
     }
     else { ElMessage.error(res.message || `${a.label}失败，请重试`); }
@@ -1632,14 +1634,18 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
 
     const items: AllocItem[] = [];
     for (const it of rawItems) {
-      const productTypeId = it.productTypeId;
+      const productTypeId = String(it.productTypeId);
       const deliveredQuantity = Number(it.deliveredQuantity || 0);
-      const orderLine = it.salesOrderItemId == null ? undefined : (order.value?.items as TableRow[] | undefined)
-        ?.find(line => String(line.id) === String(it.salesOrderItemId));
-      const productName = it.productName?.trim()
-        || String(orderLine?.productName ?? '').trim()
+      const orderLines = (order.value?.items ?? []) as DeliveryAllocationLine[];
+      const orderLine = orderLines.find(line => String(line.id) === String(it.salesOrderItemId));
+      // 历史子发运行可能没有订单行 ID 或名称快照。同产品行的名称一致时可以按 SKU 回填。
+      const namesForSku = new Set(orderLines.filter(line => String(line.productTypeId) === productTypeId)
+        .map(line => line.productName?.trim()).filter(Boolean));
+      const productName = orderLine?.productName?.trim()
+        || (namesForSku.size === 1 ? namesForSku.values().next().value : undefined)
         || products.value.find(product => product.id === productTypeId)?.name.trim()
-        || '-';
+        || it.productName?.trim()
+        || productTypeId;
       const deliveryItemId = String(it.id || '');
       // 🔴 C1 (2026-07-05): 该行的计量单位 — 传给 recommend-fifo 让后端把跨单位的成品批次
       // (同产品一批记 kg 一批记 盒, F006 现场确认) 统一换算为该单位再比较/推荐, 不再裸相加.
@@ -1671,6 +1677,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
           allocations = existingRows.map(r => ({
             finishedGoodsBatchId: String(r.finishedGoodsBatchId || ''),
             batchNumber: String(r.batchNumber || ''),
+            productionDate: typeof r.productionDate === 'string' ? r.productionDate : undefined,
             allocationLimit: Number(r.allocatedQty || 0),
             allocatedQty: Number(r.allocatedQty || 0),
             unit: String(r.unit || unit || ''),
@@ -3086,31 +3093,38 @@ async function handleQuickPayFull() {
           title="物料无需分配批次"
           description="原料 / 辅料 / 包材在确认发货时按先进先出自动扣减物料库存，本行可直接提交。"
         />
-        <el-table v-else-if="item.allocations.length > 0" :data="item.allocations" border size="small">
-          <el-table-column prop="batchNumber" :label="t('sales.deliveryAllocation.batchNumber')" min-width="165">
-            <template #default="{ row }">{{ row.batchNumber || '-' }}</template>
-          </el-table-column>
-          <el-table-column prop="productionDate" :label="t('sales.deliveryAllocation.productionDate')" min-width="145">
-            <template #default="{ row }">{{ row.productionDate || '-' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('sales.deliveryAllocation.availableQuantity')" min-width="155" align="right">
-            <template #default="{ row }">
-              {{ row.availableQuantity == null ? '-' : `${row.availableQuantity}${localizedUnit(row.unit || item.unit)}` }}
-              <div v-if="row.batchNativeUnit && row.batchNativeUnit !== (row.unit || item.unit)" style="font-size: 12px; color: #909399;">
-                (批次入库单位: {{ localizedUnit(row.batchNativeUnit) }})
-              </div>
-              <div v-if="row.packagingMismatch" style="font-size: 12px; color: #e6a23c;">
-                规格不一致: 批次 {{ row.batchPackagingLabel }}, 本行 {{ row.linePackagingLabel }}
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('sales.deliveryAllocation.allocatedQuantity')" min-width="200" align="center">
-            <template #default="{ row }">
-              <el-input-number v-model="row.allocatedQty" :min="0" :max="row.allocationLimit" :precision="2" :step="1" size="small" style="width: 120px" />
-              <span style="margin-left: 4px;">{{ localizedUnit(row.unit || item.unit) }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div v-else-if="item.allocations.length > 0" class="allocation-table-scroll">
+          <table class="allocation-table">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('sales.deliveryAllocation.batchNumber') }}</th>
+                <th scope="col">{{ t('sales.deliveryAllocation.productionDate') }}</th>
+                <th scope="col">{{ t('sales.deliveryAllocation.availableQuantity') }}</th>
+                <th scope="col">{{ t('sales.deliveryAllocation.allocatedQuantity') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in item.allocations" :key="row.finishedGoodsBatchId">
+                <td>{{ row.batchNumber || '—' }}</td>
+                <td>{{ row.productionDate || '—' }}</td>
+                <td>
+                  {{ row.availableQuantity == null ? '—' : `${row.availableQuantity}${localizedUnit(row.unit || item.unit)}` }}
+                  <div v-if="row.batchNativeUnit && row.batchNativeUnit !== (row.unit || item.unit)" class="allocation-unit-note">
+                    (批次入库单位: {{ localizedUnit(row.batchNativeUnit) }})
+                  </div>
+                  <div v-if="row.packagingMismatch" class="allocation-packaging-note">
+                    规格不一致: 批次 {{ row.batchPackagingLabel }}, 本行 {{ row.linePackagingLabel }}
+                  </div>
+                </td>
+                <td>
+                  <el-input-number v-model="row.allocatedQty" :min="0" :max="row.allocationLimit" :precision="2" :step="1"
+                    size="small" style="width: 120px" :aria-label="`${row.batchNumber} ${t('sales.deliveryAllocation.allocatedQuantity')}`" />
+                  <span style="margin-left: 4px;">{{ localizedUnit(row.unit || item.unit) }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <el-alert
           v-else
           :type="item.stockWarehouses.length > 0 ? 'error' : 'warning'"
@@ -3242,6 +3256,53 @@ async function handleQuickPayFull() {
 </template>
 
 <style lang="scss" scoped>
+.allocation-table-scroll {
+  overflow-x: auto;
+}
+
+.allocation-table {
+  width: 100%;
+  min-width: 560px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--cs-text);
+
+  th, td {
+    padding: 8px 10px;
+    border: 1px solid var(--cs-border);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  th {
+    background: var(--cs-surface-subtle);
+  }
+
+  th:nth-child(2) {
+    width: 115px;
+  }
+
+  th:last-child {
+    width: 175px;
+  }
+
+  th:nth-child(3), td:nth-child(3) {
+    text-align: right;
+  }
+}
+
+.allocation-unit-note, .allocation-packaging-note {
+  font-size: 12px;
+}
+
+.allocation-unit-note {
+  color: var(--cs-muted);
+}
+
+.allocation-packaging-note {
+  color: var(--el-color-warning-dark-2);
+}
+
 .page-wrapper { height: 100%; width: 100%; display: flex; flex-direction: column; }
 .page-card { flex: 1; display: flex; flex-direction: column; }
 .page-body { flex: 1; overflow-y: auto; }

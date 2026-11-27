@@ -32,7 +32,7 @@ public class SalesOrderReservationReleaseListener {
         try {
             executor.execute(() -> {
                 try {
-                    release.release(factoryId, orderId);
+                    release.releaseAfterCancellation(factoryId, orderId);
                 } catch (Exception failure) {
                     release.recordFailure(factoryId, orderId, failure);
                 }

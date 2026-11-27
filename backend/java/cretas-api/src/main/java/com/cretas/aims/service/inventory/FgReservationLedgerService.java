@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -128,9 +129,21 @@ public class FgReservationLedgerService {
     @Transactional
     public BigDecimal releaseAllForOrder(String factoryId, String salesOrderId) {
         if (finishedGoodsReservationLock != null) {
-            // Cancellation releases after its commit; a shipment already holds this lock.
+            // Shipment and short-close already hold this lock.
             finishedGoodsReservationLock.beforeBackgroundMultiBatchWrite(factoryId);
         }
+        return releaseLockedReservations(factoryId, salesOrderId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void releaseAfterCancellation(String factoryId, String salesOrderId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
+        releaseLockedReservations(factoryId, salesOrderId);
+    }
+
+    private BigDecimal releaseLockedReservations(String factoryId, String salesOrderId) {
         // Shipment and approval use batch -> ledger as well. Lock all batch
         // rows first, including group-pool rows reserved by this order.
         var batches = finishedGoodsBatchRepository.lockStockReservedForOrder(factoryId, salesOrderId).stream()
