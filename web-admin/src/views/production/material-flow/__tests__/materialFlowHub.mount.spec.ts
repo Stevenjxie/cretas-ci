@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * 领料 hub —— 行为验收 (硬约束 9)。见 inventoryQueryHub.mount.spec.ts 头部说明
@@ -52,7 +53,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(MaterialFlowHub, { global: { plugins: [ElementPlus] } });
+  return mount(MaterialFlowHub, { global: { plugins: [ElementPlus], stubs: { UTabs: nuxtPilotStubs.UTabs, UAlert: nuxtPilotStubs.UAlert } } });
 }
 
 describe('领料 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
@@ -82,8 +83,8 @@ describe('领料 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN I
     mockRoute.query = { tab: 'requisitions' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const labels = outerHeader.findAll('.el-tabs__item').map((n) => n.text());
+    const outerHeader = wrapper.find('[data-slot="list"]');
+    const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['领料单', '退料记录']);
     wrapper.unmount();
   });
@@ -92,8 +93,8 @@ describe('领料 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN I
     mockRoute.query = { tab: 'requisitions' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('.el-tabs__header');
-    const returnsTabItem = outerHeader.findAll('.el-tabs__item')[1];
+    const outerHeader = wrapper.find('[data-slot="list"]');
+    const returnsTabItem = outerHeader.findAll('[role="tab"]')[1];
     await returnsTabItem.trigger('click');
     await flushPromises();
     expect(routerReplace).toHaveBeenCalledWith(

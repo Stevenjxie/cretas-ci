@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatTabPane, CompatTabs } from '@/components/compat';
+
 /**
  * 生产看板 —— 生产管理菜单收拢 (owner 拍板, 2026-09-02, LIUSHANMEN)
  *
@@ -40,17 +42,17 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="production-kanban-hub">
-    <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <el-tab-pane label="未完成计划队列" name="pending-queue" lazy>
+    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+      <CompatTabPane label="未完成计划队列" name="pending-queue" lazy>
         <ProductionPendingQueue />
-      </el-tab-pane>
-      <el-tab-pane label="备货看板" name="restock-board" lazy>
+      </CompatTabPane>
+      <CompatTabPane label="备货看板" name="restock-board" lazy>
         <RestockBoard />
-      </el-tab-pane>
-      <el-tab-pane label="交货预警" name="delivery-warnings" lazy>
+      </CompatTabPane>
+      <CompatTabPane label="交货预警" name="delivery-warnings" lazy>
         <ProductionDeliveryWarnings />
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 
@@ -59,7 +61,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep(.el-tabs__header) {
+.hub-tabs :deep([data-slot='list']) {
   margin-bottom: 12px;
 }
 </style>

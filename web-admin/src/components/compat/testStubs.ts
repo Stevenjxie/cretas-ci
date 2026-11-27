@@ -25,7 +25,7 @@ export const nuxtPilotStubs = {
   },
   UTabs: {
     props: ['items', 'modelValue'], emits: ['update:modelValue'],
-    template: '<div><button v-for="(item, index) in items" :key="item.value" role="tab" :disabled="item.disabled" @click="$emit(\'update:modelValue\', item.value)"><slot :item="item" :index="index">{{ item.label }}</slot></button><template v-for="(item, index) in items" :key="item.value"><section v-show="item.value === modelValue"><slot name="content" :item="item" :index="index" /></section></template></div>',
+    template: '<div><div data-slot="list" role="tablist"><button v-for="(item, index) in items" :key="item.value" role="tab" :data-tab="item.value" :aria-selected="item.value === modelValue" :disabled="item.disabled" @click="$emit(\'update:modelValue\', item.value)"><slot :item="item" :index="index">{{ item.label }}</slot></button></div><template v-for="(item, index) in items" :key="item.value"><section v-show="item.value === modelValue"><slot name="content" :item="item" :index="index" /></section></template></div>',
   },
   USwitch: {
     props: ['modelValue', 'disabled'], emits: ['update:modelValue'],

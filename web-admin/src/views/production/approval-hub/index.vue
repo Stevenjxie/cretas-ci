@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatTabPane, CompatTabs } from '@/components/compat';
+
 /**
  * 报工审批 —— 生产管理菜单收拢 (owner 拍板, 2026-09-02, LIUSHANMEN)
  *
@@ -50,14 +52,14 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="approval-hub">
-    <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <el-tab-pane v-if="showApprovalTab" label="报工审批" name="approval" lazy>
+    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+      <CompatTabPane v-if="showApprovalTab" label="报工审批" name="approval" lazy>
         <ProductionApproval />
-      </el-tab-pane>
-      <el-tab-pane label="撤回审批" name="reversal" lazy>
+      </CompatTabPane>
+      <CompatTabPane label="撤回审批" name="reversal" lazy>
         <ProductionReversals />
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 
@@ -66,7 +68,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep(.el-tabs__header) {
+.hub-tabs :deep([data-slot='list']) {
   margin-bottom: 12px;
 }
 </style>
