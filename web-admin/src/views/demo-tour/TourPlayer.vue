@@ -39,7 +39,7 @@ const failureReason = computed(() => {
 
 watchPostEffect(() => {
   if (!spotlight.value || !bubble.value || !stage.value) return;
-  bubblePosition.value = placeBubble(spotlight.value, bubble.value.getBoundingClientRect(), stage.value.getBoundingClientRect());
+  bubblePosition.value = placeBubble(spotlight.value, bubble.value.getBoundingClientRect(), stage.value.getBoundingClientRect(), step.value.bubbleSide);
 });
 
 function showContents(): void {

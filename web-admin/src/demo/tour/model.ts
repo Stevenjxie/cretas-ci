@@ -2,7 +2,7 @@ import { DEFAULT_READING_SPEED, type ReadingSpeed } from './timing';
 
 export type TourAction =
   | { type: 'click' | 'hover' | 'scroll' }
-  | { type: 'type'; text: string; from?: string }
+  | { type: 'type'; text: string; from?: string; prefixLength?: number }
   | { type: 'select'; nextDate?: boolean };
 
 export interface TourStep {
@@ -11,6 +11,8 @@ export interface TourStep {
   query?: Readonly<Record<string, string>>;
   anchor: string;
   focus?: string;
+  highlightWith?: string;
+  bubbleSide?: 'left' | 'right';
   requiresData?: boolean;
   dataAnchor?: string;
   scene?: string;

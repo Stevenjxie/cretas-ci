@@ -3,7 +3,7 @@
  * SmartBI 经营驾驶舱
  * 展示企业经营核心 KPI、排行榜、趋势图表和 AI 洞察
  */
-import { ref, computed, onMounted, watch, nextTick } from 'vue';
+import { ref, shallowRef, computed, onMounted, watch, nextTick } from 'vue';
 import { useChartResize } from '@/composables/useChartResize';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -35,6 +35,7 @@ import {
   Loading
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
+import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
 import { formatNumber, formatCount, formatAxisValue } from '@/utils/format-number';
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
@@ -545,6 +546,7 @@ const pieChartRef = ref<HTMLDivElement | null>(null);
 
 // 图表实例
 let trendChart: echarts.ECharts | null = null;
+const tourTrendChart = shallowRef<echarts.ECharts>();
 let pieChart: echarts.ECharts | null = null;
 const hasTrendData = ref(false);
 const hasPieData = ref(false);
@@ -813,20 +815,9 @@ function onDateRangeChange(range: [string, string] | null) {
 
 function showTourMonth() {
   const [start, end] = dateRangeShortcuts[0].value();
-  tourTrendPoint.value = undefined;
+  tourTrendChart.value = undefined;
   dateRange.value = [start, end];
   onDateRangeChange(dateRange.value);
-}
-
-const tourTrendPoint = ref<{ label: string; value: number }>();
-function showTourTrendValue() {
-  const config = trendInsightChart.value?.config;
-  const labels = (config?.xAxis as { data?: unknown[] } | undefined)?.data;
-  const series = config?.series?.[0]?.data;
-  if (!labels?.length || !Array.isArray(series)) return;
-  const index = Math.floor(labels.length / 2);
-  const value = series[index];
-  if (typeof value === 'number') tourTrendPoint.value = { label: String(labels[index]), value };
 }
 
 // WS follow-up (2026-06-03): 收窄后一键回到全部历史 — 清掉持久化的收窄区间 +
@@ -1436,6 +1427,7 @@ function initCharts(charts?: Record<string, AnyChartConfig>) {
 
 function initTrendChart(chartConfig?: ChartConfig) {
   if (!trendChartRef.value) return;
+  tourTrendChart.value = undefined;
 
   if (trendChart) {
     trendChart.dispose();
@@ -1486,6 +1478,11 @@ function initTrendChart(chartConfig?: ChartConfig) {
       tooltip: {
         trigger: 'axis',
         confine: true,
+        ...(isTourFrame() ? {
+          renderMode: 'html',
+          className: 'tour-chart-tooltip',
+          valueFormatter: (value: unknown) => typeof value === 'number' ? value.toLocaleString() : String(value),
+        } : {}),
         axisPointer: { type: 'cross' }
       },
       legend: {
@@ -1543,6 +1540,7 @@ function initTrendChart(chartConfig?: ChartConfig) {
     };
     enhanceChartDefaults(option as Record<string, unknown>);
     trendChart.setOption(option);
+    if (isTourFrame()) tourTrendChart.value = trendChart;
   }
 }
 
@@ -2145,12 +2143,9 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             </div>
           </template>
           <ChartSkeleton v-if="loading && !hasTrendData" type="chart" />
-          <div class="relative">
-            <div ref="trendChartRef" data-tour="dashboard.chart" class="chart-container" v-show="hasTrendData" @tour-hover="showTourTrendValue"></div>
-            <output v-if="tourTrendPoint" data-testid="tour-chart-value"
-              class="pointer-events-none absolute left-1/2 top-1/2 z-10 ml-5 rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow">
-              {{ tourTrendPoint.label }} · {{ tourTrendPoint.value.toLocaleString() }}
-            </output>
+          <div class="relative" data-tour="dashboard.chart">
+            <div ref="trendChartRef" class="chart-container" v-show="hasTrendData"></div>
+            <TourChartPoint v-if="isTourFrame()" :chart="tourTrendChart" />
           </div>
           <!-- U6: useChartInsight — Tier1 instant, Tier2 auto on null (飞轮接通) -->
           <ChartInsightProvider v-if="!isTourFrame()" :chart="trendInsightChart" :perms="dashboardInsightPermissions"

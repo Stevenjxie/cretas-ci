@@ -106,7 +106,7 @@ describe('customer tour router and anchor contract', () => {
     expect(page, `Step ${step.id}: missing route ${step.route}`).toBeDefined();
     expect(page?.path, `Step ${step.id}: route fell through to a redirect or catch-all`).toBe(step.route);
     expect(page?.redirect, `Step ${step.id}: point directly at the current route`).toBeUndefined();
-    const markers = [step.anchor, step.focus, step.dataAnchor, step.action?.type === 'type' ? step.action.from : undefined];
+    const markers = [step.anchor, step.focus, step.highlightWith, step.dataAnchor, step.action?.type === 'type' ? step.action.from : undefined];
     for (const marker of new Set(markers)) {
       if (marker) expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], marker),
         `Step ${step.id}: component tree for ${step.route} lost data-tour="${marker}"`).toBe(true);
@@ -123,6 +123,9 @@ describe('customer tour router and anchor contract', () => {
   });
 
   it.each([
+    ['smart-bi/Dashboard.vue', 'dashboard.chart'],
+    ['smart-bi/BlacklakeFixedChart.vue', 'dashboard.chart'],
+    ['demo-tour/TourChartPoint.vue', 'dashboard.chart-point'],
     ['smart-bi/Dashboard.vue', 'dashboard.kpi'],
     ['smart-bi/Dashboard.vue', 'dashboard.insight'],
     ['smart-bi/BlacklakeFixedBoard.vue', 'dashboard.kpi'],

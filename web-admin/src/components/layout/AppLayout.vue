@@ -198,11 +198,11 @@ function pinDraggedReference(event: DragEvent): void {
             -->
             <component v-if="isReferenceFrame || route.name === 'DemoTour'" :is="Component" />
             <WorkspaceRouteCache
-              v-if="!isReferenceFrame"
+              v-if="!isReferenceFrame && route.name !== 'DemoTour'"
               :key="workspaceScope"
-              :component="route.name === 'DemoTour' ? undefined : Component"
+              :component="Component"
               :cache-keys="workspaceCacheKeys"
-              :active-key="route.name === 'DemoTour' ? '' : workspace.cacheKeyFor(workspaceRouteKey({ path: route.path, query: route.query }))"
+              :active-key="workspace.cacheKeyFor(workspaceRouteKey({ path: route.path, query: route.query }))"
             />
           </router-view>
         </main>

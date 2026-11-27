@@ -17,7 +17,7 @@ export const customerTour: readonly TourStep[] = [
   ...scene('production', '/production/plans', [
     { id: 'plan-create', anchor: 'production.create', kind: 'transition', action: { type: 'click' } },
     { id: 'plan-product', anchor: 'production.product-picker', kind: 'transition', action: { type: 'click' } },
-    { id: 'plan-type', anchor: 'production.product-search', kind: 'read', action: { type: 'type', from: 'production.product-name', text: 'common.demoTour.productExample' } },
+    { id: 'plan-type', anchor: 'production.product-search', highlightWith: 'production.product-label', bubbleSide: 'left', kind: 'read', action: { type: 'type', from: 'production.product-name', text: '', prefixLength: 2 } },
     { id: 'plan-close-picker', anchor: 'production.product-picker', kind: 'transition', action: { type: 'click' } },
     { id: 'plan-date', anchor: 'production.date', kind: 'read', action: { type: 'select', nextDate: true } },
     { id: 'plan-save', anchor: 'production.save', kind: 'read' },
@@ -48,7 +48,7 @@ export const customerTour: readonly TourStep[] = [
   ]),
   ...scene('bi', '/smart-bi/dashboard', [
     { id: 'bi-period', anchor: 'dashboard.period', kind: 'transition', action: { type: 'click' } },
-    { id: 'bi-hover', inspectData: true, anchor: 'dashboard.chart', dataAnchor: 'dashboard.period', requiresData: true, kind: 'read', action: { type: 'hover' } },
+    { id: 'bi-hover', inspectData: true, anchor: 'dashboard.chart', focus: 'dashboard.chart-point', bubbleSide: 'left', dataAnchor: 'dashboard.period', requiresData: true, kind: 'read', action: { type: 'hover' } },
     { id: 'bi-analysis', inspectData: true, anchor: 'dashboard.analysis', dataAnchor: 'dashboard.insight', requiresData: true, kind: 'read', action: { type: 'click' } },
   ]),
   ...scene('cost', '/finance/costs', [
@@ -57,6 +57,6 @@ export const customerTour: readonly TourStep[] = [
   ]),
   ...scene('ask', '/smart-bi/analysis', [
     { id: 'ask-type', anchor: 'ask.input', query: { tab: 'query' }, isolateTarget: true, focus: 'ask.question', kind: 'read', action: { type: 'type', text: 'common.demoTour.questionExample' } },
-    { id: 'ask-review', anchor: 'ask.input', isolateTarget: true, focus: 'ask.question', kind: 'read', action: { type: 'hover' } },
+    { id: 'ask-review', anchor: 'ask.input', isolateTarget: true, focus: 'ask.question', kind: 'read' },
   ]),
 ];

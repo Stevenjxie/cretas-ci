@@ -1,10 +1,17 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { nextIndex, selection, type PlaybackMode, type TourStep } from './model';
 import { actionText, executeTourAction, setTourInput } from './actions';
-import { BEFORE_PRESS_MS, DEFAULT_READING_SPEED, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
+import { ANCHOR_TIMEOUT, BEFORE_PRESS_MS, DEFAULT_READING_SPEED, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
 import { TOUR_FRAME_PARAM } from './frame';
 import { loadTourProgress, saveTourProgress, takeTourOrigin } from './storage';
-import { inspectTarget, measureFocus, pointerDuration, pointerPosition, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
+import { findMarker, inspectTarget, measureFocus, pointerDuration, pointerPosition, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
+
+function combineBounds(first: Highlight, second: Highlight): Highlight {
+  const x = Math.min(first.x, second.x);
+  const y = Math.min(first.y, second.y);
+  return { x, y, width: Math.max(first.x + first.width, second.x + second.width) - x,
+    height: Math.max(first.y + first.height, second.y + second.height) - y };
+}
 
 export function useTourPlayer(steps: readonly TourStep[], translate: (key: string) => string) {
   const saved = loadTourProgress(steps);
@@ -71,7 +78,10 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
     const frameElement = frame.value;
     if (!frameElement) return;
     const current = step.value;
-    target.focus.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+    const companion = current.highlightWith && findMarker(target.focus.ownerDocument, current.highlightWith);
+    // A teleported input can extend beyond the dialog. Keep its field label in view.
+    (companion || target.focus).scrollIntoView({ behavior: 'instant',
+      block: current.action?.type === 'hover' ? 'center' : 'nearest', inline: companion ? 'center' : 'nearest' });
     const viewport = frameElement.getBoundingClientRect();
     const from = cursor.value ?? { x: viewport.left + viewport.width * 0.18, y: viewport.top + viewport.height * 0.28 };
     const center = ({ x, y, width, height }: Highlight): Point => ({ x: x + width / 2, y: y + height / 2 });
@@ -82,7 +92,10 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
     let nextCharacterAt = 0;
     let holdStart: number | undefined;
     const action = current.action;
-    const letters = action?.type === 'type' ? [...actionText(target.focus, { ...action, text: action.text ? translate(action.text) : '' })] : [];
+    const text = action?.type === 'type' ? actionText(target.focus, { ...action, text: action.text ? translate(action.text) : '' }) : '';
+    const letters = [...text];
+    const candidateMarker = action?.type === 'type' && action.prefixLength !== undefined ? action.from : undefined;
+    let candidateDeadline: number | undefined;
     let rect = measureFocus(target.focus, frameElement);
     const pressAt = duration + BEFORE_PRESS_MS;
     let last = performance.now();
@@ -110,7 +123,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
       }
       elapsed += dt;
       focusVisible.value = state?.kind === 'ready';
-      focusBox.value = rect;
+      focusBox.value = companion ? combineBounds(rect, measureFocus(companion, frameElement)) : rect;
       arrived.value = elapsed >= duration;
       cue.value = elapsed >= pressAt;
       cursor.value = pointerPosition(from, center(rect), duration ? Math.min(1, elapsed / duration) : 1);
@@ -123,6 +136,10 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
           nextCharacterAt = elapsed + characterDelayMs(0);
         } else {
           executeTourAction(state.focus, action);
+          if (action?.type === 'hover') {
+            const hoverFocus = state.focus;
+            signal.addEventListener('abort', () => hoverFocus.dispatchEvent(new Event('tour-hover-end')), { once: true });
+          }
         }
       }
       if (actionSent && written < letters.length && elapsed >= nextCharacterAt && !isPaused) {
@@ -130,6 +147,15 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
         nextCharacterAt = elapsed + characterDelayMs(written);
       }
       if (actionSent && written === letters.length) {
+        if (candidateMarker && holdStart === undefined) {
+          const candidate = findMarker(target.focus.ownerDocument, candidateMarker);
+          if (!text || !candidate?.textContent?.trim().startsWith(text)) {
+            candidateDeadline ??= elapsed + ANCHOR_TIMEOUT;
+            if (elapsed >= candidateDeadline) return fail({ kind: 'missing' });
+            animation = requestAnimationFrame(draw);
+            return;
+          }
+        }
         holdStart ??= elapsed;
         holding.value = true;
         if (!isPaused && mode.value === 'auto' && elapsed - holdStart >= holdMs(current, translate(current.bubble), speed.value)) {
@@ -187,7 +213,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
         const { text } = item.action;
         setTourInput(result.focus, actionText(result.focus, { ...item.action, text: text ? translate(text) : '' }));
       }
-      else executeTourAction(result.focus, item.action);
+      else if (item.action?.type !== 'hover') executeTourAction(result.focus, item.action);
       await nextTick();
     }
     if (controller.signal.aborted) return;

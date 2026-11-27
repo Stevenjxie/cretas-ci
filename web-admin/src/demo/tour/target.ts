@@ -117,7 +117,7 @@ export function pointerPosition(from: Point, to: Point, fraction: number): Point
   return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t - arc };
 }
 
-export function placeBubble(target: Highlight, bubble: DOMRect, area: DOMRect): Point & { side: BubbleSide } {
+export function placeBubble(target: Highlight, bubble: DOMRect, area: DOMRect, preferred?: 'left' | 'right'): Point & { side: BubbleSide } {
   const gap = 14;
   const xCenter = target.x + (target.width - bubble.width) / 2;
   const yCenter = target.y + (target.height - bubble.height) / 2;
@@ -127,7 +127,10 @@ export function placeBubble(target: Highlight, bubble: DOMRect, area: DOMRect): 
     { side: 'right', room: area.right - target.x - target.width - bubble.width, x: target.x + target.width + gap, y: yCenter },
     { side: 'left', room: target.x - area.left - bubble.width, x: target.x - bubble.width - gap, y: yCenter },
   ];
-  const chosen = options.find(option => option.room >= gap * 2)
+  const fits = (option: typeof options[number]) => option.room >= gap * 2;
+  const sideOptions = options.filter(option => option.side === 'left' || option.side === 'right');
+  const chosen = (preferred ? sideOptions.find(option => option.side === preferred && fits(option)) ?? sideOptions.find(fits) : undefined)
+    ?? options.find(fits)
     ?? options.reduce((best, option) => option.room > best.room ? option : best);
   return {
     side: chosen.side,

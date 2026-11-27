@@ -12,6 +12,7 @@ const { t } = useT();
 
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { isTourFrame } from '@/demo/tour/frame';
 import { pickSettlementEligibleWarehouses, summarizeStockByWarehouse } from './rawWarehousePicker';
 import { applyPickedMaterialBatchToLine, rawConsumptionDisplayLabel } from './settlementRawBatchDisplay';
 import UpstreamMissingHint from '@/components/common/UpstreamMissingHint.vue';
@@ -5501,11 +5502,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <!-- 以销定产 (2026-06-24): 来源=销售订单时, 产品/数量按所选产品行各自取, 不再手选单产品 → 隐藏 -->
         <!-- 完全匹配优先；无完全匹配时接受覆盖所选成品的最小联产超集。 -->
         <CompatFormItem v-if="planForm.sourceType !== 'CUSTOMER_ORDER'" :label="t('production.plans_list.label_f6469fb8876c')" required>
+          <template #label><span id="plan-product-label" data-tour="production.product-label">{{ t('production.plans_list.label_f6469fb8876c') }}</span></template>
           <CompatSelect
             v-model="planForm.targetFinishedGoodIds"
             data-tour="production.product-picker"
             data-tour-action="click"
-            :search-input-attrs="{ 'data-tour': 'production.product-search', 'data-tour-control': 'input', 'data-tour-action': 'type' }"
+            :search-input-attrs="{ 'data-tour': 'production.product-search', 'data-tour-control': 'input', 'data-tour-action': 'type', 'aria-labelledby': 'plan-product-label' }"
+            :teleported="isTourFrame()"
+            :menu-placement="isTourFrame() ? { side: 'right', align: 'start', sideOffset: 16 } : undefined"
             multiple
             filterable
             :placeholder="t('production.plans_list.placeholder_1ae0db7d32a2')"

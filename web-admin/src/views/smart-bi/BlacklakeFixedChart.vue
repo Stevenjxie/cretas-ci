@@ -9,6 +9,8 @@ import '@/utils/echarts';
 import { formatBiValue, type FixedChart } from './blacklakeFixedBi';
 import { askAiKey, drillEvidence, verifyPoints, zoomRange, type ChartFocus, type ZoomRange } from './chartFocus';
 import { useT } from '@/i18n-pilot/useT';
+import { isTourFrame } from '@/demo/tour/frame';
+import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
 
 const props = defineProps<{ chart: FixedChart; compact?: boolean }>();
 const { t } = useT();
@@ -19,18 +21,13 @@ const focusLabel = ref<string | null>(null);
 const zoom = ref<ZoomRange>(initialZoom());
 const drawerOpen = ref(false);
 watch(() => props.chart.points, () => { focusLabel.value = null; zoom.value = initialZoom(); });
-const tourPoint = ref<FixedChart['points'][number]>();
-
-function showTourValue() {
-  const dataIndex = Math.floor(Math.min(props.chart.points.length, 10) / 2);
-  tourPoint.value = props.chart.points[dataIndex];
-}
-
+const plot = ref<InstanceType<typeof VChart>>();
 const option = computed(() => {
   const { title, kind, points, unit } = props.chart;
   return {
     animation: false,
-    tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
+    tooltip: { trigger: 'axis', confine: true, renderMode: isTourFrame() ? 'html' : 'richText',
+      className: isTourFrame() ? 'tour-chart-tooltip' : undefined },
     grid: { top: 22, left: 20, right: 25, bottom: points.length > INITIAL_WINDOW ? 62 : 34, containLabel: true },
     xAxis: { type: 'category', data: points.map(point => point.label), axisLabel: { width: 130, overflow: 'truncate', hideOverlap: true },
       triggerEvent: true },
@@ -89,13 +86,10 @@ defineExpose({ selectPoint, clearFocus, onZoom });
 <template>
   <article class="blacklake-fixed-chart" data-testid="blacklake-fixed-chart">
     <h3>{{ chart.title }} <span>· {{ chart.unit }}</span></h3>
-    <div class="relative" data-tour="dashboard.chart" @tour-hover="showTourValue">
-      <VChart :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
+    <div class="relative" data-tour="dashboard.chart">
+      <VChart ref="plot" :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
         @click="onClick" @datazoom="onZoom" />
-      <output v-if="tourPoint" data-testid="tour-chart-value"
-        class="pointer-events-none absolute left-1/2 top-1/2 z-10 ml-5 rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow">
-        {{ tourPoint.label }} · {{ formatBiValue(tourPoint.value, chart.unit) }}
-      </output>
+      <TourChartPoint v-if="isTourFrame()" :chart="plot?.chart" />
     </div>
     <p class="drill-hint">{{ t('common.blacklakeFixed.drill.hint') }}</p>
     <section class="chart-analysis" data-testid="blacklake-chart-analysis" :aria-label="t('common.blacklakeFixed.chart.analysis')">
