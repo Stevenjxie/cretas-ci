@@ -42,6 +42,27 @@ function Get-StageSetting($Name) {
     $value
 }
 
+function Get-StageMavenCount {
+    @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
+        Where-Object CommandLine -match 'org\.codehaus\.plexus\.classworlds\.launcher\.Launcher').Count
+}
+
+function Get-StageBuildIdentity($Sha) {
+    $target = Join-Path $StageRoot 'backend/java/cretas-api/target'
+    $dist = Join-Path $StageRoot 'web-admin/dist'
+    if (!(Test-Path -LiteralPath (Join-Path $dist 'index.html')) -or !(Test-Path -LiteralPath $target)) { return }
+    $jars = @(Get-ChildItem -LiteralPath $target -Filter '*.jar' -File |
+        Where-Object Name -notmatch '(-sources|-javadoc|-tests)\.jar$')
+    if ($jars.Count -ne 1) { return }
+    $webFiles = @(Get-ChildItem -LiteralPath $dist -Recurse -File | Sort-Object FullName | ForEach-Object {
+        "$($_.FullName.Substring($dist.Length + 1))=$((Get-FileHash -LiteralPath $_.FullName).Hash)"
+    })
+    $digest = [Security.Cryptography.SHA256]::Create()
+    try { $webHash = [BitConverter]::ToString($digest.ComputeHash($StageUtf8.GetBytes(($webFiles -join "`n")))).Replace('-', '') }
+    finally { $digest.Dispose() }
+    [pscustomobject]@{ sha = $Sha; jar = $jars[0].FullName; jarSha256 = (Get-FileHash -LiteralPath $jars[0].FullName).Hash; webSha256 = $webHash }
+}
+
 function Get-StageSecret($Name) {
     $path = Join-Path $StageControl "$Name.dpapi"
     if (!(Test-Path -LiteralPath $path)) {
@@ -87,66 +108,79 @@ function Get-StageProcess($Entry) {
 }
 
 function Start-StageProcess($Name, $Executable, [string[]]$Arguments, $Working, $Run, $State, $Environment = @{}) {
-    $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = $Executable
     # All stage command arguments are controlled literals or paths. Quoted
     # Windows arguments cannot end in a backslash or contain an embedded quote.
-    $info.Arguments = ($Arguments | ForEach-Object {
+    $argumentLine = ($Arguments | ForEach-Object {
         if ($_ -match '["\r\n]|\\$') { throw 'Invalid stage process argument' }
         '"{0}"' -f $_
     }) -join ' '
-    $info.WorkingDirectory = $Working
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    foreach ($key in @($info.EnvironmentVariables.Keys)) {
+    $childEnvironment = @{}
+    foreach ($key in [Environment]::GetEnvironmentVariables('Process').Keys) {
         if ($key -match '^(SPRING_|VITE_|PG|POSTGRES_|FOOD_KB_|DB_|JWT_|CRETAS_|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|PYTHON|UVICORN_|SMARTBI_|REDIS|LLM_|DASHSCOPE_|OPENAI_|ANTHROPIC_|AWS_|OSS_|ALIYUN_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$)') {
-            $info.EnvironmentVariables.Remove($key)
+            $childEnvironment[$key] = $null
         }
     }
-    foreach ($key in $Environment.Keys) { $info.EnvironmentVariables[$key] = [string]$Environment[$key] }
-    # Use PowerShell as a log supervisor so redirected handles remain valid after up exits.
-    $info.EnvironmentVariables['STAGE_CHILD_EXE'] = $info.FileName
-    $info.EnvironmentVariables['STAGE_CHILD_ARGS'] = $info.Arguments
-    $info.EnvironmentVariables['STAGE_CHILD_OUT'] = Join-Path $Run "$Name.stdout.log"
-    $info.EnvironmentVariables['STAGE_CHILD_ERR'] = Join-Path $Run "$Name.stderr.log"
-    $info.EnvironmentVariables['STAGE_CHILD_PID_FILE'] = Join-Path $Run "$Name.pid"
-    Remove-Item -LiteralPath $info.EnvironmentVariables['STAGE_CHILD_PID_FILE'] -ErrorAction SilentlyContinue
-    $info.FileName = (Get-Command powershell.exe).Source
-    $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'process.ps1') + '"'
-    $supervisor = [Diagnostics.Process]::Start($info)
-    $State.processes[$Name] = @{ pid = $supervisor.Id; started = $supervisor.StartTime.ToUniversalTime().Ticks.ToString(); exe = $supervisor.Path }
+    foreach ($key in $Environment.Keys) { $childEnvironment[$key] = [string]$Environment[$key] }
+    $process = Start-Process -FilePath $Executable -ArgumentList $argumentLine -WorkingDirectory $Working `
+        -Environment $childEnvironment -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $Run "$Name.stdout.log") -RedirectStandardError (Join-Path $Run "$Name.stderr.log")
+    $State.processes[$Name] = @{ pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString(); exe = $Executable }
     Write-StageJson $StageState $State
 }
 
-function Stop-StageProcesses {
+function Stop-StagePostgres($State) {
+    $data = Join-Path $StageControl 'pgdata'
+    $pidPath = Join-Path $data 'postmaster.pid'
+    if (!(Test-Path -LiteralPath $pidPath)) { return }
+    $lines = @(Get-Content -LiteralPath $pidPath -TotalCount 4)
+    if ($lines.Count -ne 4 -or $lines[0] -notmatch '^\d+$' -or
+        [IO.Path]::GetFullPath($lines[1]) -ne [IO.Path]::GetFullPath($data) -or $lines[3] -ne "$StagePgPort") {
+        throw 'Stage PostgreSQL postmaster identity mismatch'
+    }
+    $server = Get-CimInstance Win32_Process -Filter "ProcessId = $($lines[0])"
+    if (!$server -or $server.Name -ne 'postgres.exe' -or $server.CommandLine.Replace('\','/') -notlike "*$($data.Replace('\','/'))*") {
+        throw 'PostgreSQL process is not owned by stage'
+    }
+    $pgCtl = Join-Path $State.pgBin 'pg_ctl.exe'
+    $log = Join-Path $StageEvidence 'postgres-stop.log'
+    Invoke-StageCommand $pgCtl @('stop', '-D', $data, '-m', 'fast', '-w') $log
+}
+
+function Stop-StageProcesses([ValidateSet('all', 'python')][string]$Component = 'all') {
     $state = Get-StageState
-    if (!$state) { return }
-    foreach ($name in @('web', 'python', 'java', 'postgres')) {
+    if (!$state) {
+        if ($Component -eq 'python') { throw 'An owned stage Python process is required' }
+        return
+    }
+    $names = if ($Component -eq 'python') { @('python') } else { @('web', 'python', 'java') }
+    if ($Component -eq 'python' -and (!$state.processes.python -or !(Get-StageProcess $state.processes.python) -or
+        !(Test-StageHealth python $state.sha))) { throw 'Stage Python must be healthy before the negative control' }
+    foreach ($name in $names) {
         $entry = $state.processes.$name
         if (!$entry) { continue }
         $process = Get-StageProcess $entry
         if ($process) {
-            if ($name -eq 'postgres' -and (Test-StagePort $StagePgPort)) {
-                $pgCtl = Join-Path $state.pgBin 'pg_ctl.exe'
-                $log = Join-Path $StageEvidence 'postgres-stop.log'
-                Invoke-StageCommand $pgCtl @('stop', '-D', (Join-Path $StageControl 'pgdata'), '-m', 'fast', '-w') $log
-                if ($process.WaitForExit(15000)) { continue }
-            }
             & taskkill.exe /PID $process.Id /T /F *> $null
             if (!$process.WaitForExit(15000)) { throw "Stage $name did not stop" }
         }
     }
-    foreach ($port in @($StagePorts.Values) + $StagePgPort) {
+    if ($Component -eq 'all' -and ($state.postgresPrepared -or $state.processes.postgres)) { Stop-StagePostgres $state }
+    $ports = if ($Component -eq 'python') { @($StagePorts.python) } else { @($StagePorts.Values) + $StagePgPort }
+    foreach ($port in $ports) {
         if (Test-StagePort $port) { throw "Port $port still has a listener. Runtime state preserved." }
     }
-    Remove-Item -LiteralPath $StageState
+    if ($Component -eq 'all') { Remove-Item -LiteralPath $StageState }
 }
 
 function Wait-StageComponent($Component, $Sha, $State, $Seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $entry = $State.processes[$Component]
     do {
-        if (!(Get-StageProcess $State.processes[$Component])) { throw "Stage $Component exited. See its logs." }
-        if (Test-StageHealth $Component $Sha) { return }
+        if (!(Get-Process -Id $entry.pid -ErrorAction SilentlyContinue)) { throw "Stage $Component exited. See its logs." }
+        if (Test-StageHealth $Component $Sha) {
+            if (!(Get-StageProcess $entry)) { throw "Stage $Component health process identity mismatch" }
+            return
+        }
         Start-Sleep -Seconds 2
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Stage $Component health timed out"

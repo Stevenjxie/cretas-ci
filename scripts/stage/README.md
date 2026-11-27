@@ -1,21 +1,34 @@
 # Windows local release stage
 
-Run these commands in PowerShell 7 from the orchestration worktree.
+Run these commands in PowerShell 7.4 or later from the orchestration worktree.
 
 ```powershell
 git fetch origin main
 $sha = git rev-parse origin/main
 ./scripts/stage/up.ps1 -Sha $sha
 ./scripts/stage/smoke.ps1 -Sha $sha
+./scripts/stage/down.ps1 -Component python
+./scripts/stage/smoke.ps1 -Sha $sha
 ./scripts/stage/down.ps1
 ./scripts/stage/follow-main.ps1 -Register
 ```
 
-The services listen only on loopback. Java uses port 11010 with a 2 GiB heap, Python uses port 18083 with a single worker, and the built Web Admin uses port 13010. The detached source tree is `C:/Users/Steve/cretas-stage`. Web dependencies are installed into that tree. The same machine's Redis uses logical database 15 for stage.
+The services listen only on loopback. Java uses port 11010 with a 2 GiB heap, Python uses port 18083 with a single worker, and the built Web Admin uses port 13010. The detached source tree is `C:/Users/Steve/cretas-stage`. Web dependencies are installed into that tree. The same machine's Redis uses logical database 15 for stage. The Windows Python launcher adapts the application's Unix leader file lock to a native Windows lock.
 
-Stage runs the local native PostgreSQL distribution on loopback port 15436 under an owned data directory. It creates and resets only `cretas_stage_db` and `smartbi_stage_db` in that cluster. `down.ps1` stops the tracked processes and retains both databases. Optional `CRETAS_STAGE_PG_BIN` selects a PostgreSQL installation with pgvector. `CRETAS_STAGE_PYTHON` can select an existing interpreter with the target checkout's Python requirements installed. The default Java and Node come from PATH. Startup defers when available host memory is below 8 GiB or both Maven slots are occupied.
+Stage runs the local native PostgreSQL distribution on loopback port 15436 under an owned data directory. It creates and resets only `cretas_stage_db` and `smartbi_stage_db` in that cluster. `down.ps1` stops the tracked processes and retains both databases. `-Component python` stops only the healthy stage Python worker for the negative control. Optional `CRETAS_STAGE_PG_BIN` selects a PostgreSQL installation with pgvector. `CRETAS_STAGE_PYTHON` can select an existing interpreter with the target checkout's Python requirements installed. The default Java and Node come from PATH. Startup defers below 8 GiB of available memory. If a build is needed, it also defers while both Maven slots are occupied. It can reuse a build for the exact stage checkout after verifying the JAR and all Web dist file hashes against its recorded build.
 
-Java loads the checked-in schema-only baseline and uses Spring Boot's Flyway at the target SHA. The synthetic F006 seed extends the repository's F006 test fixture. The SmartBI runner verifies migration filenames and SHA-256 against its existing tracker and applies pending files in filename order. SmartBI also needs its pre-runner schema. If a historical table is missing from the checked-in bootstrap sources, `CRETAS_STAGE_SMARTBI_BASELINE` may point to an approved, offline schema-only SQL file. It may include the SmartBI migration tracker metadata for migrations proven to be applied to that schema. Keep all customer rows out of the artifact. The runner rejects checksum drift and stops on the first SQL error.
+Java loads the checked-in schema-only baseline and uses Spring Boot's Flyway at the target SHA. The synthetic F006 seed extends the repository's F006 test fixture. The SmartBI runner checks migration filenames and SHA-256 against its tracker and applies pending files in filename order. It rejects checksum drift and stops at the first SQL error.
+
+To prepare the SmartBI historical prerequisite using an authorized source, run:
+
+```powershell
+./scripts/stage/capture-schema.ps1 -Database SmartBI
+./scripts/stage/capture-schema.ps1 -SmartBiLegacySharedLinks
+```
+
+Both calls use the existing SSH and PostgreSQL peer-authenticated path. They stream a read-only `pg_dump --schema-only --no-owner --no-privileges` to `D:/Temp/stage/baseline/`. The first records the current public schema for inspection. The second captures the definition and constraints of `smart_bi_shared_links` and removes the four policies and RLS activation that `V20260502_04` applies locally. Stage loads the targeted prerequisite before replaying the repository migrations. On a fresh database, it runs the benchmark table migration before the earlier-dated weather seed that depends on it. Keep all exports outside Git. `-Database Java` captures the Java public schema for investigation if needed.
+
+`CRETAS_STAGE_SMARTBI_BASELINE` may select an approved offline historical schema with a known migration boundary. Its tracker metadata must match that schema and contain only migrations proven to be applied there. A fresh production snapshot already contains later DDL and is unsuitable for historical replay in full.
 
 Model calls use the target commit's production allowlist and quota policy. Set `CRETAS_STAGE_LLM_APPROVED_DATE` to the current local date in `yyyy-MM-dd` format only after checking the accounts' current free-tier availability and stop-at-limit setting. Supply A and/or C credentials in `CRETAS_STAGE_LLM_ALIYUN_A_API_KEY` and `CRETAS_STAGE_LLM_ALIYUN_C_API_KEY`. The smoke records unmeasured questions when a ready, approved model configuration is unavailable. Stage database, JWT and fixture credentials are generated locally and protected with Windows DPAPI.
 

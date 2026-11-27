@@ -41,16 +41,15 @@ function Start-StageDatabase {
                 "--pwfile=$passwordFile") (Join-Path $run 'postgres-init.log')
         } finally { Remove-Item -LiteralPath $passwordFile }
     }
-    Start-StageProcess postgres (Join-Path $pgBin 'postgres.exe') @('-D', $data, '-h', '127.0.0.1',
-        '-p', "$StagePgPort", '-c', 'shared_buffers=128MB') $StageControl $run $state
-    $ready = Join-Path $pgBin 'pg_isready.exe'
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    do {
-        & $ready -q -h 127.0.0.1 -p $StagePgPort
-        if ($LASTEXITCODE -eq 0) { break }
-        if (!(Get-StageProcess $state.processes.postgres)) { throw 'Stage PostgreSQL exited' }
-        Start-Sleep -Seconds 1
-    } while ([DateTime]::UtcNow -lt $deadline)
+    $state.postgresPrepared = $true
+    Write-StageJson $StageState $state
+    $log = Join-Path $run 'postgres-server.log'
+    $options = '"-h 127.0.0.1 -p ' + $StagePgPort + ' -c shared_buffers=128MB"'
+    $pg = Start-Process -FilePath (Join-Path $pgBin 'pg_ctl.exe') -WorkingDirectory $StageControl `
+        -ArgumentList @('start', '-D', "`"$data`"", '-l', "`"$log`"", '-o', $options, '-w', '-t', '60') `
+        -WindowStyle Hidden -RedirectStandardOutput (Join-Path $run 'postgres-start.stdout.log') `
+        -RedirectStandardError (Join-Path $run 'postgres-start.stderr.log') -PassThru
+    if (!$pg.WaitForExit(70000) -or $pg.ExitCode -ne 0) { throw "Stage PostgreSQL failed to start. See $log" }
     $identity = Invoke-StageSql postgres @('-tAc', 'show data_directory')
     if ([IO.Path]::GetFullPath($identity) -ne [IO.Path]::GetFullPath($data)) { throw 'PostgreSQL data directory mismatch' }
 }
@@ -140,8 +139,31 @@ function Initialize-StageSmartBi {
     }
     $tracker = Join-Path $dir 'V20260507_01__smartbi_migrations_tracker.sql'
     Invoke-StageSql $database @('-q', '-f', $tracker) *> (Join-Path $run 'smartbi-tracker.log')
+    $sharedLinks = Join-Path $StageEvidence 'baseline/smartbi-legacy-shared-links.sql'
+    if (!$bootstrap -and (Test-Path -LiteralPath $sharedLinks)) {
+        $ddl = [IO.File]::ReadAllText($sharedLinks)
+        if ($ddl -notmatch '(?m)^CREATE TABLE public\.smart_bi_shared_links\b' -or
+            $ddl -match '(?im)^\s*(-- Data for Name:|COPY\b|INSERT\s+INTO\b|CREATE POLICY\b|\\c(?:onnect)?\s)') {
+            throw 'Expected the schema-only, pre-policy shared-links baseline'
+        }
+        Invoke-StageSql $database @('-q', '-f', $sharedLinks) *> (Join-Path $run 'smartbi-legacy-shared-links.log')
+    }
+    Invoke-StageSmartBiMigrations $dir
+}
+
+function Invoke-StageSmartBiMigrations($dir) {
+    $database = 'smartbi_stage_db'
     $files = @(Get-ChildItem -LiteralPath $dir -Filter 'V*.sql' -File | Sort-Object Name -CaseSensitive)
     if (!$files.Count) { throw 'No SmartBI migrations found' }
+    # The July weather seed refers to the benchmark tables first checked into
+    # the October migration. On a new database the prerequisite must run first.
+    $benchmark = $files | Where-Object Name -eq 'V20261004_05__external_benchmarks.sql'
+    if ($benchmark -and ($files.Name -contains 'V20260709_03__demo_rest_weather_seed.sql')) {
+        $files = @(foreach ($file in $files) {
+            if ($file.Name -eq 'V20260709_03__demo_rest_weather_seed.sql') { $benchmark }
+            if ($file.Name -ne $benchmark.Name) { $file }
+        })
+    }
     # Native equivalent of apply-smartbi-migrations.sh: lexical order, filename
     # identity, SHA-256 and transactional SQL+tracker insert. No broad backfill.
     $migrationLog = Join-Path $run 'smartbi-migrations.log'

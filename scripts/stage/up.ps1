@@ -26,11 +26,7 @@ try {
         flywayMaxVersion = $null; smartbiMaxVersion = $null; seedRows = $null
     }
     $freeMiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024
-    $existingMaven = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
-        Where-Object CommandLine -match 'org\.codehaus\.plexus\.classworlds\.launcher\.Launcher')
-    if ($freeMiB -lt 8192 -or $existingMaven.Count -ge 2) {
-        throw "Stage deferred for host capacity (free MiB=$([int]$freeMiB), Maven=$($existingMaven.Count))"
-    }
+    if ($freeMiB -lt 8192) { throw "Stage deferred for host memory (free MiB=$([int]$freeMiB))" }
     $pgBin = Find-StagePgBin
     $pythonExe = Get-StageSetting CRETAS_STAGE_PYTHON
     if (!$pythonExe) { $pythonExe = (Get-Command python.exe).Source }
@@ -49,6 +45,18 @@ try {
         $dirty = & git -C $StageRoot status --porcelain
         if ($LASTEXITCODE -or $dirty) { throw 'Stage worktree contains local changes' }
     }
+    $buildReceipt = Join-Path $run 'build.json'
+    $build = $null
+    if ((Test-Path -LiteralPath $buildReceipt) -and (Test-Path -LiteralPath $StageRoot) -and
+        (& git -C $StageRoot rev-parse HEAD) -ceq $commit) {
+        $prior = Get-Content -Raw -LiteralPath $buildReceipt | ConvertFrom-Json
+        $actual = Get-StageBuildIdentity $commit
+        if ($actual -and $prior.sha -ceq $commit -and $actual.jarSha256 -ceq $prior.jarSha256 -and
+            $actual.webSha256 -ceq $prior.webSha256 -and (Test-Path -LiteralPath (Join-Path $StageRoot 'web-admin/node_modules/@playwright/test'))) {
+            $build = $actual
+        }
+    }
+    if (!$build -and (Get-StageMavenCount) -ge 2) { throw 'Stage deferred because both Maven slots are occupied' }
     Stop-StageProcesses
     foreach ($port in @($StagePorts.Values) + $StagePgPort) {
         if (Test-StagePort $port) { throw "Stage port $port is already occupied" }
@@ -86,26 +94,30 @@ try {
     if (!$manifest.smartbiMaxVersion) { throw 'SmartBI migration tracker is empty' }
 
     $javaPath = Join-Path $StageRoot 'backend/java/cretas-api'
-    Push-Location $javaPath
-    try {
-        $oldOpts = $env:MAVEN_OPTS
-        $env:MAVEN_OPTS = '-Xmx2g'
-        Invoke-StageCommand mvn.cmd @('-B', '-Dmaven.test.skip=true', 'package') (Join-Path $run 'java-build.log')
-    } finally { $env:MAVEN_OPTS = $oldOpts; Pop-Location }
-    $jar = @(Get-ChildItem -LiteralPath (Join-Path $javaPath 'target') -Filter '*.jar' -File |
-        Where-Object Name -notmatch '(-sources|-javadoc|-tests)\.jar$')
-    if ($jar.Count -ne 1) { throw 'Expected exactly one Spring Boot JAR' }
-    Push-Location $web
-    try {
-        Invoke-StageCommand npm.cmd @('ci', '--prefer-offline', '--no-audit', '--no-fund') (Join-Path $run 'web-install.log')
-        Invoke-StageCommand npm.cmd @('run', 'build') (Join-Path $run 'web-build.log')
-    } finally { Pop-Location }
+    $manifest.reusedBuild = $null -ne $build
+    if (!$build) {
+        if ((Get-StageMavenCount) -ge 2) { $result = 2; throw 'Stage deferred because both Maven slots became occupied' }
+        Push-Location $javaPath
+        try {
+            $oldOpts = $env:MAVEN_OPTS
+            $env:MAVEN_OPTS = '-Xmx2g'
+            Invoke-StageCommand mvn.cmd @('-B', '-Dmaven.test.skip=true', 'package') (Join-Path $run 'java-build.log')
+        } finally { $env:MAVEN_OPTS = $oldOpts; Pop-Location }
+        Push-Location $web
+        try {
+            Invoke-StageCommand npm.cmd @('ci', '--prefer-offline', '--no-audit', '--no-fund') (Join-Path $run 'web-install.log')
+            Invoke-StageCommand npm.cmd @('run', 'build') (Join-Path $run 'web-build.log')
+        } finally { Pop-Location }
+        $build = Get-StageBuildIdentity $commit
+        if (!$build) { throw 'Expected one Spring Boot JAR and a built Web index' }
+        Write-StageJson $buildReceipt $build
+    }
 
     $javaEnvironment = @{
         SPRING_DATASOURCE_PASSWORD = $appPassword; SMARTBI_POSTGRES_PASSWORD = $smartPassword
         JWT_SECRET = $jwtSecret; CRETAS_JWT_SECRET = $jwtSecret; PYTHON_AI_BASE_URL = 'http://127.0.0.1:18083'
     }
-    $javaArguments = @('-Xmx2g', '-jar', $jar[0].FullName, '--spring.profiles.active=pg', '--server.address=127.0.0.1',
+    $javaArguments = @('-Xmx2g', '-jar', $build.jar, '--spring.profiles.active=pg', '--server.address=127.0.0.1',
         '--server.port=11010', '--management.server.port=11010',
         "--spring.datasource.url=jdbc:postgresql://127.0.0.1:$StagePgPort/cretas_stage_db?stringtype=unspecified",
         '--spring.datasource.username=cretas_user', '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
@@ -142,8 +154,7 @@ try {
         }
     }
     $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_A_API_KEY') -or $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
-    Start-StageProcess python $pythonExe @('-m', 'uvicorn', 'main:app', '--host', '127.0.0.1',
-        '--port', '18083', '--workers', '1') (Join-Path $StageRoot 'backend/python') $run $state $pythonEnvironment
+    Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) (Join-Path $StageRoot 'backend/python') $run $state $pythonEnvironment
     Wait-StageComponent python $commit $state 120
     $manifest.health.python = $true
     Start-StageProcess web $nodeExe @((Join-Path $PSScriptRoot 'web.mjs'), (Join-Path $web 'dist'), $commit) $web $run $state
@@ -154,7 +165,7 @@ try {
     Write-Host $_.Exception.Message
     if ($manifest) { $manifest.error = $_.Exception.Message }
     if ($mutating) {
-        if ($state -and $state.processes.postgres -and !$manifest.smartbiMaxVersion) {
+        if ($state -and $state.postgresPrepared -and !$manifest.smartbiMaxVersion -and (Test-StagePort $StagePgPort)) {
             try { $manifest.smartbiMaxVersion = Invoke-StageSql smartbi_stage_db @('-tAc', 'SELECT max(version) FROM smartbi_migrations') }
             catch { Write-Host 'No SmartBI tracker readback available' }
         }
