@@ -828,7 +828,7 @@ function isPriceHeader(header: string): boolean {
           <el-breadcrumb-item :to="{ path: '/smart-bi' }">Smart BI</el-breadcrumb-item>
           <el-breadcrumb-item>数据导入</el-breadcrumb-item>
         </el-breadcrumb>
-        <h1>Excel 数据导入</h1>
+        <h1 data-tour="data.import">Excel 数据导入</h1>
       </div>
       <div class="header-right">
         <el-button :icon="Download" @click="handleDownloadTemplate">下载模板</el-button>

@@ -572,7 +572,7 @@ onUnmounted(() => {
           <el-breadcrumb-item :to="{ path: '/smart-bi/dashboard' }">Smart BI</el-breadcrumb-item>
           <el-breadcrumb-item>数据完整度</el-breadcrumb-item>
         </el-breadcrumb>
-        <h2>数据完整度</h2>
+        <h2 data-tour="data.quality">数据完整度</h2>
       </div>
       <el-button @click="loadData" :loading="loading" :icon="Refresh">刷新</el-button>
     </div>

@@ -435,7 +435,7 @@ function salesStatusText(status: unknown): string {
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">进销存闭环总览</span>
+            <span class="page-title" data-tour="supply.overview">进销存闭环总览</span>
             <span class="subtitle">采购 → 入库 → 领用 → 生产 → 成品 → 出库 全流程追踪</span>
           </div>
           <div class="header-right">

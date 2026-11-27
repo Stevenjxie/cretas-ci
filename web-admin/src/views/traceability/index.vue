@@ -508,7 +508,7 @@ function openIndividual(id: string) {
     </div>
 
     <el-card shadow="never" class="content-card query-card">
-      <div class="query-mode" role="tablist" aria-label="溯源入口">
+      <div data-tour="trace.query" class="query-mode" role="tablist" aria-label="溯源入口">
         <el-button :type="sourceMode === 'batch' ? 'primary' : 'default'" data-testid="mode-batch" @click="sourceMode = 'batch'">
           按批次号
         </el-button>
@@ -585,7 +585,7 @@ function openIndividual(id: string) {
       </div>
     </el-card>
 
-    <el-card v-if="sourceMode === 'batch'" shadow="never" class="content-card recent-batches" data-testid="recent-batches">
+    <el-card v-if="sourceMode === 'batch'" shadow="never" class="content-card recent-batches" data-tour="trace.recent" data-testid="recent-batches">
       <div class="card-title">最近生产批次</div>
       <el-skeleton v-if="recentBatchesStatus === 'loading'" :rows="2" animated data-testid="recent-batches-loading" />
       <el-alert v-else-if="recentBatchesStatus === 'error'" type="error" :title="recentBatchesError" :closable="false" data-testid="recent-batches-error" />

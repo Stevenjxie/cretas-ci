@@ -54,7 +54,7 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="approval-hub">
-    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+    <CompatTabs data-tour="production.reporting" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
       <CompatTabPane v-if="showApprovalTab" :label="t('production.approval_hub_index.label_d1e768e8860f')" name="approval" lazy>
         <ProductionApproval />
       </CompatTabPane>

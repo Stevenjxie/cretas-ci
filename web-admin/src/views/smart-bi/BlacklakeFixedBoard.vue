@@ -197,8 +197,8 @@ const collectedAt = computed(() => {
       <CostLaborReview v-else :factory-id="factoryId" :dates="selection ?? initialReviewPeriod" />
     </template>
     <div v-show="props.module !== 'cost' || costTab === 'summary'" class="board-summary">
-    <header class="scope">
-      <div><h2>{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
+    <header class="scope" data-tour="dashboard.kpi">
+      <div data-tour="supply.overview"><h2 data-tour="supply.price">{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
       <div class="filters">
         <el-date-picker :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
           :start-placeholder="t('common.blacklakeFixed.board.start')" :end-placeholder="t('common.blacklakeFixed.board.end')" @update:model-value="dateRange = $event" />
@@ -208,7 +208,7 @@ const collectedAt = computed(() => {
     </header>
     <div v-if="!loaded" role="status">{{ t('common.blacklakeFixed.board.loading') }}</div>
     <template v-else>
-      <section class="synthesis" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
+      <section class="synthesis" data-tour="dashboard.insight" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
         <h3>{{ t('common.blacklakeFixed.board.summary') }}</h3>
           <p v-if="selection">{{ selection[0] }} – {{ selection[1] }}</p>
           <AnalysisSummaryList v-if="summaryItems.length" :items="summaryItems" :title="t('common.blacklakeFixed.board.summary')" />

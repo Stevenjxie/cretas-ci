@@ -183,7 +183,7 @@ onMounted(() => {
       <CompatButton :icon="Refresh" :loading="loading || recordsLoading" @click="loadPending(); loadRecords(); timeoutTabRef?.reload()">{{ t('quality.release_index.action_aee887434131') }}</CompatButton>
     </div>
 
-    <CompatTabs v-model="activeTab">
+    <CompatTabs data-tour="quality.release" v-model="activeTab">
       <CompatTabPane :label="`待检 (${pending.length})`" name="pending">
         <CompatAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb" />
         <CompatTable class="cs-table" v-loading="loading" :data="pending" stripe data-testid="qc-pending-table">

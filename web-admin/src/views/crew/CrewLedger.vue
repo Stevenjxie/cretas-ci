@@ -30,7 +30,7 @@ const t = (s?: string | null) => (s ? s.replace('T', ' ').slice(0, 16) : '');
 <template>
   <div class="crew-ledger" data-testid="crew-ledger">
     <header class="head">
-      <div><h1>工作记录与额度</h1>
+      <div><h1 data-tour="crew.ledger">工作记录与额度</h1>
         <p class="why">额度口径：每件「已办成」的事 1 个额度（确认执行后回读核实才算）；已交办、没办成、结果不明都不扣。按真实日期计数。额度和件数是全厂合计，所有人看到同一个数；下面的明细只列你有读权限的模块的事，最多最近 300 条。「办理中」超过 15 分钟没结果的，打开本页时会按回读凭据自动定为已办成 / 已交办 / 结果不明。</p></div>
       <UButton to="/crew" variant="ghost" color="neutral">回数字班组</UButton>
     </header>

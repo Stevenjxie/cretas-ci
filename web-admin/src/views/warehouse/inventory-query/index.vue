@@ -61,7 +61,7 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="inventory-query-hub">
-    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+    <CompatTabs data-tour="inventory.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
       <CompatTabPane :label="t('warehouse.inventory_query_index.label_fdb1ec4c51a0')" name="by-warehouse" lazy>
         <InventoryByWarehouse />
       </CompatTabPane>

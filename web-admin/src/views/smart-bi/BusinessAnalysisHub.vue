@@ -220,7 +220,7 @@ async function focusChart(key: string) {
           </el-card>
         </div>
 
-        <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+        <el-tabs data-tour="business.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
           <el-tab-pane label="财务" name="finance" lazy>
             <FinancialDashboardPBI />
           </el-tab-pane>

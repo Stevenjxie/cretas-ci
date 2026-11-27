@@ -1912,7 +1912,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
         <el-card class="kpi-card"><ChartSkeleton type="kpi" /></el-card>
       </el-col>
     </el-row>
-    <el-row v-else-if="!showSalesEmptyNotice" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
+    <el-row v-else-if="!showSalesEmptyNotice" data-tour="dashboard.kpi" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
       <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_revenue_month" :requires="['date', 'net_amount']" :force="isGoldMode">
         <el-card class="kpi-card revenue">
@@ -2147,7 +2147,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
     </el-row>
 
     <!-- AI 洞察区 -->
-    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
+    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
       <el-col :span="24">
         <el-card class="insight-card" v-loading="loading">
           <template #header>

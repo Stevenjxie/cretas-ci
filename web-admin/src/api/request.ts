@@ -11,6 +11,7 @@ import type { ApiData } from '@/types/api';
 import { markClientErrorReported, reportClientError, reportRequestFailure } from '@/utils/clientErrorReporter';
 import { currentActionId } from '@/utils/activityTracker';
 import { sandboxRequestUrl } from '@/demo/f006Sandbox';
+import { isTourFrame, recordTourApiFailure } from '@/demo/tour/frame';
 import { timeLimitWarningOf } from '@/utils/processTimeLimit';
 import {
   factoryViewTokenForRequest,
@@ -367,6 +368,7 @@ request.interceptors.response.use(
     // 如果响应已经是标准格式
     if (data && typeof data.success === 'boolean') {
       if (!data.success) {
+        recordTourApiFailure('response');
         // Respect _silent on success=false too (Apr 21 2026): previously
         // this branch unconditionally fired a red toast even when the
         // caller set _silent=true (e.g. workflow-designer optional
@@ -432,6 +434,7 @@ request.interceptors.response.use(
       _handledErrorCodes?: string[];
     };
     const status = error.response?.status;
+    if (status === 401 && isTourFrame()) return Promise.reject(error);
 
     // A view token is never refreshed with the platform session. Keep the
     // explicit expired state so subsequent calls fail closed as well.

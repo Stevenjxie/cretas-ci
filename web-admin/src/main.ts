@@ -17,6 +17,7 @@ import { registerEChartsTheme } from './utils/echarts-theme';
 import { installClientErrorReporter } from './utils/clientErrorReporter';
 import { installPlatformFactoryViewNetworkGuard } from './utils/platformFactoryViewNetwork';
 import { installSandboxNetworkBoundary } from './demo/f006SandboxNetwork';
+import { installTourFrameNetworkGuard, isTourFrame } from './demo/tour/frame';
 import { i18n, loadLocaleModule } from './i18n';
 import { installFetchLocale } from './i18n/network';
 import { bindLocaleIdentity } from './i18n/factoryPreference';
@@ -27,6 +28,8 @@ import { elementLocale } from './i18n/elementLocale';
 // cannot issue an unscoped request during initial route/component effects.
 installPlatformFactoryViewNetworkGuard();
 installSandboxNetworkBoundary();
+const tourFrame = isTourFrame();
+if (tourFrame) installTourFrameNetworkGuard();
 setLocaleContext();
 installFetchLocale();
 
@@ -132,7 +135,7 @@ async function bootstrap() {
   const { useAuthStore } = await import('./store/modules/auth');
   const authStore = useAuthStore();
   const waitForLocale = bindLocaleIdentity(authStore);
-  installClientErrorReporter(app, () => ({
+  if (!tourFrame) installClientErrorReporter(app, () => ({
     factoryId: authStore.factoryId,
     isAuthenticated: authStore.isAuthenticated,
     accessToken: localStorage.getItem('cretas_access_token'),
@@ -144,7 +147,7 @@ async function bootstrap() {
   const { setupRouterGuards } = routerModule;
 
   const { installActivityTracker } = await import('./utils/activityTracker');
-  installActivityTracker(router, () => ({
+  if (!tourFrame) installActivityTracker(router, () => ({
     factoryId: authStore.factoryId,
     userId: authStore.user?.id,
     isAuthenticated: authStore.isAuthenticated,
@@ -154,6 +157,12 @@ async function bootstrap() {
   router.beforeEach(waitForLocale);
   setupRouterGuards(router);
   router.beforeResolve(to => loadLocaleModule(to.path.split('/')[1]));
+  if (tourFrame) {
+    router.afterEach((to, _from, failure) => {
+      if (!failure) document.documentElement.dataset.tourRoute = to.path;
+    });
+    router.onError(() => { document.documentElement.dataset.tourRouteError = 'true'; });
+  }
   app.use(router);
 
   // 6. Register ECharts theme (fire-and-forget, lazy loads echarts off the critical path)
@@ -165,5 +174,6 @@ async function bootstrap() {
 
 // 启动应用
 bootstrap().catch((err) => {
+  if (tourFrame) document.documentElement.dataset.tourRouteError = 'true';
   console.error('Failed to bootstrap application:', err);
 });

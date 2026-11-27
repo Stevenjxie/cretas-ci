@@ -148,7 +148,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
       title="财务概览暂时没取到，下方金额显示为「—」，请点右上角「刷新」重试。" />
 
     <!-- 财务概览 KPI: 取不到时显示「—」, 不显示 0 -->
-    <div class="kpi-row">
+    <div class="kpi-row" data-tour="cost.kpi">
       <div v-if="canViewPrice" class="kpi-card receivable" data-testid="kpi-receivable">
         <div class="kpi-label">应收总额</div>
         <div class="kpi-value">{{ formatMoney(overview?.totalReceivable) }}</div>
@@ -177,7 +177,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
       </div>
     </div>
 
-    <section class="cs-card">
+    <section class="cs-card" data-tour="cost.detail">
       <header class="cs-card-head">
         <h2>交易记录</h2>
         <span class="count">共 {{ pagination.total }} 条记录</span>

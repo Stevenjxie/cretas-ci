@@ -487,7 +487,7 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
   <div class="page" data-testid="finance-arap-page">
     <section class="cs-card">
       <header class="cs-card-head">
-        <h2>应收应付管理</h2>
+        <h2 data-tour="finance.receivables">应收应付管理</h2>
         <div class="head-actions">
           <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" data-testid="arap-refresh" @click="refreshFinancialData">刷新</UButton>
         </div>

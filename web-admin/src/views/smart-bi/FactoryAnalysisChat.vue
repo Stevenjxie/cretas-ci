@@ -790,7 +790,7 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
     </el-card>
 
 
-      <el-input v-model="question" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" maxlength="1000" show-word-limit :disabled="pending" placeholder="例如：最近生产和质量表现有什么值得关注的变化？" data-testid="factory-analysis-input" />
+      <el-input data-tour="ask.input" v-model="question" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" maxlength="1000" show-word-limit :disabled="pending" placeholder="例如：最近生产和质量表现有什么值得关注的变化？" data-testid="factory-analysis-input" />
       <div class="composer__footer"><span>上下文：{{ contextId ? '已建立（仅限当前工厂、用户、角色和数据源）' : '新问题' }}</span><el-button type="primary" native-type="submit" :loading="pending" data-testid="factory-analysis-submit">发送问题</el-button></div>
     </form>
     <FactoryChartDetails v-if="detailsVisible" :key="detailsRenderKey" v-model="detailsVisible" :candidate="detailsCandidate" :point="detailsPoint" :refresh-scope="detailsScope" />

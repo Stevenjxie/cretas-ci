@@ -13,7 +13,7 @@ const auth = useAuthStore();
 <template>
   <div class="shipments-page">
     <h2>{{ t('sales.shipments_list.text_adada1b9e718') }}</h2>
-    <CompatTabs v-model="activeTab">
+    <CompatTabs data-tour="sales.deliveries" v-model="activeTab">
       <CompatTabPane :label="t('sales.shipments_list.label_f6ef92f88142')" name="formal"><FormalDeliveries v-if="activeTab === 'formal'" /></CompatTabPane>
       <CompatTabPane :label="t('sales.shipments_list.label_21bb69ccca2d')" name="legacy"><LegacyShipments v-if="activeTab === 'legacy'" :key="auth.factoryId" /></CompatTabPane>
     </CompatTabs>

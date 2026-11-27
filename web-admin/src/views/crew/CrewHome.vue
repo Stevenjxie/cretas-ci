@@ -44,7 +44,7 @@ const levelTone = (l: string) => (l === 'rw' ? 'success' : l === 'r' ? 'info' : 
       <template #actions><UButton color="error" variant="outline" @click="load">再试一次</UButton></template>
     </UAlert>
     <p v-else-if="loading" class="muted">读取中…</p>
-    <div class="grid">
+    <div class="grid" data-tour="crew.members">
       <article v-for="m in members" :key="m.key" class="card" :data-testid="`crew-member-${m.key}`" :data-enabled="m.enabled">
         <header>
           <ClayIllustration :name="`crew-${m.key}`" :width="48" :height="48" />

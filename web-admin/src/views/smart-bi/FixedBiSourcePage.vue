@@ -72,7 +72,7 @@ function selectKpi(sub: string | number) {
     </div>
     <template v-if="!nativeSelected">
       <template v-if="page === 'business'">
-        <el-tabs :model-value="businessTab" @tab-change="selectTab">
+        <el-tabs data-tour="business.tabs" :model-value="businessTab" @tab-change="selectTab">
           <el-tab-pane v-for="tab in businessTabs" :key="tab.key" :name="tab.key" :label="t(tab.labelKey)" />
         </el-tabs>
         <el-radio-group v-if="businessTab === 'kpi'" class="bi-source-control"

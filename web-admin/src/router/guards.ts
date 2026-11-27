@@ -3,6 +3,7 @@
  * 注意：不在顶层导入 store，避免在 pinia 初始化前访问
  */
 import type { RouteMeta, Router } from 'vue-router';
+import { isTourFrame } from '@/demo/tour/frame';
 import type { ModuleName } from '@/store/modules/permission';
 import type { User } from '@/types/auth';
 import { isDemoFactoryId, resolveLogisticsDemoRoute } from '@/views/demo/demoRoute';
@@ -245,7 +246,7 @@ export function setupRouterGuards(router: Router) {
       // mobile-only.vue 的「移动端支持的功能」整张清单是按 query.role 分支的,
       // 拿不到真实角色就只剩两条无条件项。守卫见 guards.mobileOnlyRole.spec.ts。
       const blockedRole = authStore.currentRole;
-      authStore.clearAuth();
+      if (!isTourFrame()) authStore.clearAuth();
       next({ path: '/mobile-only', query: { role: blockedRole } });
       return;
     }

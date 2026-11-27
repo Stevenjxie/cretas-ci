@@ -3535,6 +3535,7 @@ function handleKeydown(event: KeyboardEvent) {
       <!-- 输入区域 -->
       <div class="input-area" :class="{ 'ai-std-input': !false }" data-testid="aiq-input-area">
         <el-autocomplete
+          data-tour="ask.input"
           v-model="inputQuery"
           ref="inputRef"
           class="query-autocomplete"
