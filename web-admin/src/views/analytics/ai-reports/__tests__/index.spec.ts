@@ -64,6 +64,24 @@ describe('AI 经营报告页', () => {
     wrapper.unmount();
   });
 
+  it('存档摘要先于正文展示，无摘要时不编造结论', async () => {
+    auth.factoryId = 'LIUSHANMEN';
+    api.listAIReports.mockResolvedValue({ success: true, data: { reports: [{ ...row, summaryText: '存档摘要：产量偏少' }], total: 1 } });
+    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '第一段\n\n第二段' } });
+    const wrapper = mount(ReportsView, globalOptions);
+    await flushPromises();
+    const archive = wrapper.get('[data-testid="latest-archive"]');
+    expect(archive.get('[data-testid="archive-summary"]').text()).toContain('存档摘要：产量偏少');
+    expect(archive.text().indexOf('存档摘要：产量偏少')).toBeLessThan(archive.text().indexOf('第一段'));
+    expect(archive.get('[data-testid="archive-body"]').text()).toContain('第二段');
+    api.listAIReports.mockResolvedValue({ success: true, data: { reports: [row], total: 1 } });
+    await wrapper.get('header button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="archive-summary"]').exists()).toBe(false);
+    expect(api.generateAIReport).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('首次读取列表还没回来时不显示「暂无报告」，回来后显示行', async () => {
     let resolveList: (value: unknown) => void = () => {};
     api.listAIReports.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));

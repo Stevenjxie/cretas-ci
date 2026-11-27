@@ -136,6 +136,15 @@ describe('fixed Blacklake metrics match their original measures', () => {
     expect(result.charts.find(item => item.key === 'cost-product')?.finding).toContain('含黑湖测试单 1 张');
   });
 
+  it('explains test order cost below the matching finished-product ranking', () => {
+    const testRow = { ...row('2026-11-24', 1000, 0), productCode: 'CP1', productName: '测试产品' };
+    const order = { workOrderCode: 'WO', costDate: '2026-11-24', productCode: 'CP1', productName: '测试产品', outputUnit: 'KG', outputQty: 1000, materialCost: 20000, laborCost: 1430, totalCost: 21430, unitCost: 21.43, inputByUnit: [], yieldRate: null, yieldUnavailableReason: null } as const;
+    const snapshot = { production: { ...production, rows: [testRow] }, cost: { ...cost, workOrders: [order] } };
+    const product = fixedBiSnapshot('factory', snapshot, before).charts.find(item => item.key === 'products-KG')!;
+    expect(product.finding).toContain('含黑湖测试单 1 张，21,430 元');
+    expect(fixedBiSnapshot('factory', { ...snapshot, cost: { ...cost, workOrders: [] } }, before).charts.find(item => item.key === 'products-KG')!.finding).not.toContain('含黑湖测试单');
+  });
+
   it('warns for negative material cost even without a corroborating credit flag', () => {
     const order = { workOrderCode: 'WO', costDate: '2026-11-24', productCode: 'CP', productName: '产品', outputUnit: 'KG', outputQty: 1, materialCost: -10, laborCost: 0, totalCost: -10, unitCost: -10, inputByUnit: [], yieldRate: null, yieldUnavailableReason: null } as const;
     const sample = { ...cost, daily: [{ ...cost.daily[0], hasMaterialCredit: false }], workOrders: [order] };

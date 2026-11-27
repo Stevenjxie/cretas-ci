@@ -179,6 +179,12 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
             const semi = finished(rows, unit).filter(row => row.productCode.startsWith('BCP')).reduce((sum, row) => sum + row.goodQty, 0);
             const productChart = charts.find(item => item.key === `products-${unit}`);
             if (semi && productChart) productChart.finding += bi('chart.semiFinding', { value: formatBiValue(semi, unit) });
+            const codes = new Set(finished(rows, unit).filter(row => row.productName?.includes('测试')).map(row => row.productCode));
+            const orders = current.cost?.workOrders.filter(row => codes.has(row.productCode) && row.productName?.includes('测试')) ?? [];
+            if (productChart && orders.length && orders.every(row => row.totalCost !== null)) {
+              const value = orders.reduce((sum, row) => sum + (row.totalCost ?? 0), 0);
+              productChart.finding += bi('chart.testFinding', { count: orders.length, value: formatBiValue(value, bi('chart.yuan')) });
+            }
           }
         }
         break;
