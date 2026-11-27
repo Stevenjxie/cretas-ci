@@ -1,6 +1,9 @@
 package com.cretas.aims.security;
 
 import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
+import com.cretas.aims.ai.tool.impl.user.UserCreateTool;
+import com.cretas.aims.ai.tool.impl.user.UserRoleAssignTool;
+import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.audit.PlatformDataAccessLogWriter;
 import com.cretas.aims.config.DemoReadOnlyInterceptor;
@@ -13,8 +16,11 @@ import com.cretas.aims.controller.AiValueSummaryController;
 import com.cretas.aims.controller.MobileController;
 import com.cretas.aims.controller.ScheduledTaskController;
 import com.cretas.aims.controller.UserController;
+import com.cretas.aims.controller.WhitelistController;
 import com.cretas.aims.controller.share.ShareLinkController;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.Whitelist;
 import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.exception.AuthorizationException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
@@ -27,6 +33,7 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.cron.ScheduledTaskRepository;
 import com.cretas.aims.repository.cron.ScheduledTaskRunLogRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
 import com.cretas.aims.repository.bom.BomVersionRepository;
@@ -39,6 +46,7 @@ import com.cretas.aims.service.UserModuleAccessService;
 import com.cretas.aims.service.aivalue.AiValueSummaryService;
 import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.service.impl.UserServiceImpl;
+import com.cretas.aims.service.impl.WhitelistServiceImpl;
 import com.cretas.aims.service.mobile.WebLoginSessionService;
 import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.service.cron.DynamicSchedulerService;
@@ -61,6 +69,7 @@ import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactor
 import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.error.ErrorMvcAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
@@ -69,6 +78,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -81,6 +94,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -88,6 +102,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 「平台管理员不应该在工厂下面」, through real Tomcat and the real interceptor chain over a raw
@@ -99,9 +118,11 @@ import static org.mockito.Mockito.when;
         classes = PlatformRoleBoundaryEmbeddedTomcatContractTest.Harness.class,
         properties = {
                 "cretas.jwt.secret=embedded-tomcat-test-secret-0123456789-0123456789-0123456789",
+                "cretas.auth.phone-registration-enabled=true",
                 "spring.main.banner-mode=off"
         })
 @DisplayName("A platform role cannot sit under a factory")
+@AutoConfigureMockMvc
 class PlatformRoleBoundaryEmbeddedTomcatContractTest {
 
     @Configuration(proxyBeanMethods = false)
@@ -132,6 +153,8 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
             UserMapper.class,
             UserServiceImpl.class,
             UserController.class,
+            WhitelistController.class,
+            WhitelistServiceImpl.class,
             MobileController.class,
             ScheduledTaskController.class,
             ShareLinkController.class,
@@ -144,6 +167,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @MockBean private WebLoginSessionService webLoginSessionService;
     @MockBean private FactoryRepository factoryRepository;
     @MockBean private UserRepository userRepository;
+    @MockBean private WhitelistRepository whitelistRepository;
     @MockBean private PermissionService permissionService;
     @MockBean private FactoryConfigService factoryConfigService;
     @MockBean private UserModuleAccessService userModuleAccessService;
@@ -170,12 +194,14 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @MockBean private AiValueSummaryService aiValueSummaryService;
 
     @Autowired private JwtUtil jwtUtil;
+    @Autowired private MockMvc mvc;
     @Autowired private FactoryAccessValidator factoryAccessValidator;
     @Autowired private UserServiceImpl userService;
     @Autowired private ServletWebServerApplicationContext serverContext;
     @LocalServerPort private int port;
 
     private static final long ACTOR = 7001L;
+    private static final long FACTORY_ADMIN = 7002L;
     private static final long TARGET = 9001L;
     private static final long LEGACY = 9002L;
     private static final String RESET = "/api/mobile/auth/reset-password?username=victim&newPassword=Abc12345&factoryId=";
@@ -202,6 +228,10 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @BeforeEach
     void identities() {
         when(userRepository.findById(ACTOR)).thenReturn(Optional.of(user(ACTOR, "hr_admin")));
+        when(userRepository.findById(FACTORY_ADMIN)).thenReturn(Optional.of(user(FACTORY_ADMIN, "factory_super_admin")));
+        when(userRepository.findByIdAndFactoryId(ACTOR, "F001")).thenReturn(Optional.of(user(ACTOR, "hr_admin")));
+        when(userRepository.findByIdAndFactoryId(FACTORY_ADMIN, "F001"))
+                .thenReturn(Optional.of(user(FACTORY_ADMIN, "factory_super_admin")));
         when(userRepository.findById(TARGET)).thenReturn(Optional.of(user(TARGET, "operator")));
         when(userRepository.findById(LEGACY)).thenReturn(Optional.of(user(LEGACY, "platform_admin")));
         when(userRepository.save(any(User.class))).thenAnswer(call -> {
@@ -216,8 +246,10 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         when(userModuleAccessService.canAccessModule(any(), anyString())).thenReturn(true);
         when(dataScopeResolver.resolve(ACTOR)).thenReturn(
                 DataScopeContext.builder().factoryId("F001").scope(DataScope.ALL).build());
+        when(dataScopeResolver.resolve(FACTORY_ADMIN)).thenReturn(
+                DataScopeContext.builder().factoryId("F001").scope(DataScope.ALL).build());
         hrAdmin = jwtUtil.generateToken(ACTOR, "F001", "hr", "hr_admin");
-        factoryAdmin = jwtUtil.generateToken(ACTOR, "F001", "boss", "factory_super_admin");
+        factoryAdmin = jwtUtil.generateToken(FACTORY_ADMIN, "F001", "boss", "factory_super_admin");
         factoryHoldingPlatformRole = jwtUtil.generateToken(ACTOR, "F001", "legacy", "platform_admin");
         realPlatform = jwtUtil.generatePlatformToken(1L, "platform_probe", "super_admin");
     }
@@ -255,6 +287,185 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     private boolean received(Object mock, String value) {
         return Mockito.mockingDetails(mock).getInvocations().stream()
                 .anyMatch(invocation -> Arrays.asList(invocation.getArguments()).contains(value));
+    }
+
+    @Test
+    void accountCreationHonorsTheFactoryRoleCeiling() throws Exception {
+        String base = "{\"username\":\"role_fixture\",\"password\":\"Example!Pass9\",";
+        mvc.perform(post("/api/mobile/F001/users").header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(base + "\"roleCode\":\"factory_super_admin\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        mvc.perform(post("/api/mobile/F001/users").header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(base + "\"roleCode\":null,\"position\":\"factory_super_admin\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(userRepository, "save")).isZero();
+        for (String admin : new String[]{factoryAdmin, realPlatform}) {
+            mvc.perform(post("/api/mobile/F001/users").header("Authorization", "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON).content(base + "\"roleCode\":\"factory_super_admin\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.roleCode").value("factory_super_admin"));
+        }
+        mvc.perform(post("/api/mobile/F001/users").header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(base + "\"roleCode\":\"operator\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roleCode").value("operator"));
+        assertThat(calls(userRepository, "save")).isEqualTo(3);
+    }
+
+    @Test
+    void bothRoleChangeMethodsHonorTheFactoryRoleCeiling() throws Exception {
+        String path = "/api/mobile/F001/users/" + TARGET;
+        mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"factory_super_admin\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        mvc.perform(put(path + "/role").param("newRole", "factory_super_admin")
+                        .header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(userRepository, "save")).isZero();
+
+        mvc.perform(put(path).header("Authorization", "Bearer " + factoryAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"factory_super_admin\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roleCode").value("factory_super_admin"));
+        userRepository.findById(TARGET).orElseThrow().setRoleCode("viewer");
+        mvc.perform(put(path + "/role").param("newRole", "factory_super_admin")
+                        .header("Authorization", "Bearer " + factoryAdmin))
+                .andExpect(status().isOk());
+        assertThat(userRepository.findById(TARGET).orElseThrow().getRoleCode()).isEqualTo("factory_super_admin");
+
+        mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"viewer\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roleCode").value("viewer"));
+        mvc.perform(put(path + "/role").param("newRole", "operator")
+                        .header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isOk());
+        assertThat(userRepository.findById(TARGET).orElseThrow().getRoleCode()).isEqualTo("operator");
+        assertThat(calls(userRepository, "save")).isEqualTo(4);
+    }
+
+    @Test
+    void spreadsheetRoleDenialPrecedesAllWrites() throws Exception {
+        var ordinary = new com.cretas.aims.dto.user.UserExportDTO();
+        ordinary.setUsername("sheet_worker");
+        ordinary.setRoleDisplayName("操作员");
+        var admin = new com.cretas.aims.dto.user.UserExportDTO();
+        admin.setUsername("sheet_admin");
+        admin.setRoleDisplayName("工厂总监");
+        when(excelUtil.importFromExcel(any(java.io.InputStream.class),
+                org.mockito.ArgumentMatchers.eq(com.cretas.aims.dto.user.UserExportDTO.class)))
+                .thenReturn(java.util.List.of(ordinary, admin), java.util.List.of(ordinary, admin), java.util.List.of(ordinary));
+        var file = new MockMultipartFile("file", "users.xlsx", "application/octet-stream", new byte[]{0});
+        mvc.perform(multipart("/api/mobile/F001/users/import").file(file).header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(userRepository, "save")).isZero();
+        mvc.perform(multipart("/api/mobile/F001/users/import").file(file).header("Authorization", "Bearer " + factoryAdmin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.successCount").value(2));
+        mvc.perform(multipart("/api/mobile/F001/users/import").file(file).header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.successCount").value(1));
+        var saved = org.mockito.ArgumentCaptor.forClass(User.class);
+        Mockito.verify(userRepository, Mockito.times(3)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(User::getRoleCode)
+                .containsExactly("operator", "factory_super_admin", "operator");
+    }
+
+    @Test
+    void phoneInvitationRoleIsAuthorizedBeforeItCanBeUsedForRegistration() throws Exception {
+        when(mobileService.getUserFromToken(anyString())).thenReturn(
+                com.cretas.aims.dto.user.UserDTO.builder().id(ACTOR).build());
+        when(whitelistRepository.save(any(Whitelist.class))).thenAnswer(call -> call.getArgument(0));
+        String uri = "/api/mobile/F001/whitelist/batch";
+        String body = "{\"entries\":[{\"phoneNumber\":\"13800000000\"}],\"role\":\"%s\"}";
+        mvc.perform(post(uri).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted("factory_super_admin")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(whitelistRepository, "save")).isZero();
+        mvc.perform(post(uri).header("Authorization", "Bearer " + factoryAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted("factory_super_admin")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.successCount").value(1));
+        mvc.perform(post(uri).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted("operator")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.successCount").value(1));
+        var saved = org.mockito.ArgumentCaptor.forClass(Whitelist.class);
+        Mockito.verify(whitelistRepository, Mockito.times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(invitation -> invitation.getInvitedRoleCode().name())
+                .containsExactly("factory_super_admin", "operator");
+    }
+
+    @Test
+    void changingAnInvitationRoleUsesTheSameCeiling() throws Exception {
+        var invitation = Whitelist.builder().id(5).factoryId("F001").phoneNumber("13800000000").build();
+        when(whitelistRepository.findById(5)).thenReturn(Optional.of(invitation));
+        when(whitelistRepository.save(any(Whitelist.class))).thenAnswer(call -> call.getArgument(0));
+        String path = "/api/mobile/F001/whitelist/5";
+        mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"factory_super_admin\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(whitelistRepository, "save")).isZero();
+        mvc.perform(put(path).header("Authorization", "Bearer " + factoryAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"factory_super_admin\"}"))
+                .andExpect(status().isOk());
+        assertThat(invitation.getInvitedRoleCode().name()).isEqualTo("factory_super_admin");
+        mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"operator\"}"))
+                .andExpect(status().isOk());
+        assertThat(invitation.getInvitedRoleCode().name()).isEqualTo("operator");
+    }
+
+    @Test
+    void aiToolsReportTheServiceDenialAndSupportAuthorizedRoleWrites() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var create = new UserCreateTool();
+        var assign = new UserRoleAssignTool();
+        for (var tool : java.util.List.of(create, assign)) {
+            ReflectionTestUtils.setField(tool, "userService", userService);
+            ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        }
+        record Scenario(String caller, String target, boolean denied) {}
+        for (var scenario : java.util.List.of(
+                new Scenario("hr_admin", "factory_super_admin", true),
+                new Scenario("factory_super_admin", "factory_super_admin", false),
+                new Scenario("hr_admin", "operator", false))) {
+            long actorId = scenario.caller().equals("factory_super_admin") ? FACTORY_ADMIN : ACTOR;
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actorId, "F001", scenario.caller());
+            Map<String, Object> context = Map.of("factoryId", "F001", "userId", actorId);
+            String createArguments = mapper.writeValueAsString(Map.of(
+                    "username", "tool_fixture", "fullName", "测试员工", "role", scenario.target()));
+            String assignArguments = mapper.writeValueAsString(
+                    Map.of("userId", Long.toString(TARGET), "role", scenario.target()));
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+                var createCall = ToolCall.of("create", "user_create", createArguments);
+                var assignCall = ToolCall.of("assign", "user_role_assign", assignArguments);
+                var createResult = mapper.readTree(create.execute(createCall, context));
+                var assignResult = mapper.readTree(assign.execute(assignCall, context));
+                for (var result : java.util.List.of(createResult, assignResult)) {
+                    assertThat(result.path("success").asBoolean()).isEqualTo(!scenario.denied());
+                    if (scenario.denied()) assertThat(result.path("errorCode").asInt()).isEqualTo(403);
+                }
+                if (scenario.denied()) assertThat(calls(userRepository, "save")).isZero();
+            }
+        }
+        assertThat(calls(userRepository, "save")).isEqualTo(4);
+    }
+
+    @Test
+    void provisioningKeepsItsFixedRoleSet() {
+        var factory = new Factory();
+        factory.setId("NEW");
+        when(factoryRepository.findById("NEW")).thenReturn(Optional.of(factory));
+        assertThat(userService.provisionDefaultUsers("NEW"))
+                .extracting(user -> user.getRoleCode().name())
+                .containsExactly("factory_super_admin", "workshop_supervisor", "operator");
+        assertThat(calls(userRepository, "save")).isEqualTo(3);
     }
 
     @Test
@@ -367,11 +578,11 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         row.setUsername("imported");
         row.setPosition("super_admin");
         assertThatThrownBy(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                userService, "convertFromExportDTO", row, "F001"))
+                userService, "convertFromExportDTO", row, "F001", "operator"))
                 .hasMessageContaining("平台角色不能分配给工厂账号");
         row.setPosition("班组长");
         assertThatCode(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                userService, "convertFromExportDTO", row, "F001"))
+                userService, "convertFromExportDTO", row, "F001", "operator"))
                 .as("positive control: an ordinary job title imports").doesNotThrowAnyException();
     }
 
@@ -408,7 +619,11 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         when(excelUtil.importFromExcel(any(java.io.InputStream.class),
                 org.mockito.ArgumentMatchers.eq(com.cretas.aims.dto.user.UserExportDTO.class)))
                 .thenReturn(java.util.List.of(restricted, ordinary));
-        var result = userService.importUsersFromExcel("F001", new java.io.ByteArrayInputStream(new byte[0]));
+        com.cretas.aims.dto.common.ImportResult<com.cretas.aims.dto.user.UserDTO> result;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, ACTOR, "F001", "hr_admin"))) {
+            result = userService.importUsersFromExcel("F001", new java.io.ByteArrayInputStream(new byte[0]));
+        }
         assertThat(result.getFailureCount()).isEqualTo(1);
         assertThat(result.getSuccessCount()).isEqualTo(1);
         var saved = org.mockito.ArgumentCaptor.forClass(User.class);

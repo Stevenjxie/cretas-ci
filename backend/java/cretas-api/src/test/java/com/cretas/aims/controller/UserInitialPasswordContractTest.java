@@ -6,6 +6,8 @@ import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.mapper.UserMapper;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.impl.UserServiceImpl;
 import com.cretas.aims.utils.ExcelUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,13 +29,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class UserInitialPasswordContractTest {
+    private static final AuthenticatedActor HR =
+            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "hr_admin");
     private final UserRepository users = mock(UserRepository.class);
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final ObjectMapper mapper = new ObjectMapper();
@@ -41,6 +44,11 @@ class UserInitialPasswordContractTest {
 
     @BeforeEach
     void setup() {
+        var actor = new User();
+        actor.setFactoryId("F006");
+        actor.setRoleCode("hr_admin");
+        actor.setIsActive(true);
+        when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(java.util.Optional.of(actor));
         var service = new UserServiceImpl(users, mock(FactoryRepository.class), new UserMapper(),
                 passwordEncoder, mock(ExcelUtil.class));
         mvc = MockMvcBuilders.standaloneSetup(new UserController(service, null, null))
@@ -63,7 +71,8 @@ class UserInitialPasswordContractTest {
     void storesTheHashOfTheSuppliedPassword() throws Exception {
         String password = "Example!Pass9";
         when(users.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        mvc.perform(post("/api/mobile/F006/users").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/mobile/F006/users").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, HR)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(userBody(password)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.username").value("qa_password"));
@@ -74,12 +83,13 @@ class UserInitialPasswordContractTest {
     }
 
     private void assertRejected(String password, String code, String messageKey) throws Exception {
-        mvc.perform(post("/api/mobile/F006/users").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/mobile/F006/users").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, HR)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(userBody(password)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value(code))
                 .andExpect(jsonPath("$.message").value(ErrorMessages.text(messageKey)));
-        verifyNoInteractions(users);
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).save(any(User.class));
     }
 
     private String userBody(String password) throws Exception {

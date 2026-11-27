@@ -10,6 +10,7 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.WhitelistRepository;
+import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.service.WhitelistService;
 import com.cretas.aims.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,12 @@ public class WhitelistServiceImpl implements WhitelistService {
             // 关闭期间新建的邀请员工无法领取, 不让管理员以为发出去就能用
             throw new com.cretas.aims.exception.BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
                     .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
+        }
+        // Reject authorization failures before saving any of the invitations.
+        FactoryUserRole invitedRole = validRoleForAuthorization(request.getRole());
+        FactoryRoleAssignment.requireCurrent(userRepository, factoryId, invitedRole);
+        for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
+            FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, entry.getPosition(), null);
         }
         WhitelistDTO.BatchResult result = WhitelistDTO.BatchResult.builder()
                 .successCount(0)
@@ -149,6 +156,12 @@ public class WhitelistServiceImpl implements WhitelistService {
                 .filter(w -> w.getFactoryId().equals(factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("白名单记录不存在: " + id));
 
+        FactoryUserRole invitedRole = StringUtils.hasText(request.getRole()) ? parseInvitedRole(request.getRole()) : null;
+        FactoryRoleAssignment.requireCurrent(userRepository, factoryId, invitedRole);
+        if (StringUtils.hasText(request.getPosition())) {
+            FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, request.getPosition(), whitelist.getPosition());
+        }
+
         // 更新字段
         if (StringUtils.hasText(request.getName())) {
             whitelist.setName(request.getName());
@@ -164,7 +177,7 @@ public class WhitelistServiceImpl implements WhitelistService {
                 throw new BusinessException(409, "该手机号已完成开户，不能再修改邀请角色")
                         .withHint("请到用户管理中调整账号角色");
             }
-            whitelist.setInvitedRoleCode(parseInvitedRole(request.getRole()));
+            whitelist.setInvitedRoleCode(invitedRole);
         }
         if (StringUtils.hasText(request.getStatus())) {
             whitelist.setStatus(WhitelistStatus.fromCode(request.getStatus()));
@@ -422,6 +435,13 @@ public class WhitelistServiceImpl implements WhitelistService {
         String[] lines = csvData.split("\n");
         Long currentUserId = SecurityUtils.currentUserId();
 
+        for (int i = 1; i < lines.length; i++) {
+            String[] fields = lines[i].trim().split(",");
+            if (fields.length >= 4) {
+                FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, fields[3].trim(), null);
+            }
+        }
+
         // 跳过标题行
         for (int i = 1; i < lines.length; i++) {
             String line = lines[i].trim();
@@ -608,4 +628,14 @@ public class WhitelistServiceImpl implements WhitelistService {
         }
         return role;
     }
+
+    // Keep validation errors in the batch's existing row feedback. Authorization is batch-wide.
+    private FactoryUserRole validRoleForAuthorization(String roleCode) {
+        try {
+            return parseInvitedRole(roleCode);
+        } catch (BusinessException invalidRole) {
+            return null;
+        }
+    }
+
 }

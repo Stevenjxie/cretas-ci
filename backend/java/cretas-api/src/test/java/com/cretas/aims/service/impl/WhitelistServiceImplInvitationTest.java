@@ -8,6 +8,8 @@ import com.cretas.aims.entity.enums.WhitelistStatus;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.WhitelistRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -36,13 +38,21 @@ class WhitelistServiceImplInvitationTest {
 
     @Test
     void batchAddPersistsInvitedFactoryRole() {
+        var actor = new User();
+        actor.setFactoryId("LIUSHANMEN");
+        actor.setRoleCode("hr_admin");
+        actor.setIsActive(true);
+        when(userRepository.findByIdAndFactoryId(77L, "LIUSHANMEN")).thenReturn(Optional.of(actor));
         when(whitelistRepository.existsByFactoryIdAndPhoneNumber("LIUSHANMEN", "13800138035"))
                 .thenReturn(false);
         when(whitelistRepository.save(any(Whitelist.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         WhitelistServiceImpl service = service(true);
-        WhitelistDTO.BatchResult result = service.batchAdd(
+        WhitelistDTO.BatchResult result;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 77L, "LIUSHANMEN", "hr_admin"))) {
+            result = service.batchAdd(
                 "LIUSHANMEN",
                 77L,
                 WhitelistDTO.BatchAddRequest.builder()
@@ -53,6 +63,7 @@ class WhitelistServiceImplInvitationTest {
                         .role("yield_operator")
                         .department("production")
                         .build());
+        }
 
         ArgumentCaptor<Whitelist> saved = ArgumentCaptor.forClass(Whitelist.class);
         verify(whitelistRepository).save(saved.capture());
