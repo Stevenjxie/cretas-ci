@@ -1,6 +1,8 @@
 package com.cretas.aims.service.intent;
 
 import com.cretas.aims.ai.tool.BusinessTypeScope;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.dto.SemanticMatchResult;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -58,6 +60,7 @@ public class RoleAwareIntentRepicker {
 
     /** 写进 {@code timingMs} 的标记 (1 = 这次结果是重选出来的), 供日志/读数区分来源。 */
     public static final String REPICK_MARKER = "roleRepick";
+    public static final String AUTHORIZED_READ_OPTIONS = "authorizedReadOptions";
 
     /** 语义近邻取多少个短语 (按短语算, 同一意图多个短语会去重)。 */
     static final int SEMANTIC_TOP_K = 20;
@@ -83,6 +86,14 @@ public class RoleAwareIntentRepicker {
     @Autowired(required = false)
     @Lazy
     private SemanticIntentMatcher semanticMatcher;
+
+    @Autowired
+    @Lazy
+    private ToolRegistry toolRegistry;
+
+    @Autowired
+    @Lazy
+    private ToolRbacEnforcer toolRbacEnforcer;
 
     @Value("${cretas.ai.role-repick.enabled:true}")
     private boolean enabled = true;
@@ -142,16 +153,61 @@ public class RoleAwareIntentRepicker {
             log.info("[RoleRepick] role={} 不能用 {} → 改选 {} (证据: {}), input='{}'",
                     userRole, best.getIntentCode(), code, entry.getValue(),
                     userInput.length() <= 40 ? userInput : userInput.substring(0, 40));
-            Map<String, Long> timing = new LinkedHashMap<>();
-            if (result.getTimingMs() != null) {
-                timing.putAll(result.getTimingMs());
-            }
-            timing.put(REPICK_MARKER, 1L);
-            return result.toBuilder().bestMatch(candidate).timingMs(timing).build();
+            return markRepicked(result.toBuilder().bestMatch(candidate).build());
         }
         log.info("[RoleRepick] role={} 不能用 {}, 也没有它能用的读意图可选 (候选 {} 个), 交给执行门拒绝",
                 userRole, best.getIntentCode(), pool.size());
         return result;
+    }
+
+    public boolean needsAuthorizedReadDecision(IntentMatchResult result, Long userId, String userRole) {
+        if (!enabled || result == null || userId == null || userRole == null || userRole.isBlank()) {
+            return false;
+        }
+        AIIntentConfig best = result.getBestMatch();
+        return best != null && best.getRequiredPermission() != null && !best.getRequiredPermission().isBlank()
+                && !accessModeFilter.isWriteIntent(best) && deniedByExecutionGate(best, userId, userRole);
+    }
+
+    public List<String> authorizedReadCodes(String factoryId, Long userId, String userRole) {
+        if (factoryId.isBlank()) {
+            return List.of();
+        }
+        String businessDomain = businessDomainOf(factoryId);
+        return configService.getAllIntents(factoryId).stream()
+                .map(AIIntentConfig::getIntentCode)
+                .distinct()
+                // Resolve by code so a tenant override takes precedence over the platform row.
+                .map(code -> authorizedRead(factoryId, code, userId, userRole, businessDomain))
+                .flatMap(Optional::stream)
+                .map(AIIntentConfig::getIntentCode)
+                .toList();
+    }
+
+    public Optional<AIIntentConfig> authorizedRead(String factoryId, String code, Long userId, String userRole) {
+        return authorizedRead(factoryId, code, userId, userRole, businessDomainOf(factoryId));
+    }
+
+    private Optional<AIIntentConfig> authorizedRead(String factoryId, String code, Long userId, String userRole,
+                                                    String businessDomain) {
+        return resolve(factoryId, code)
+                .filter(cfg -> Boolean.TRUE.equals(cfg.getIsActive()) && cfg.getToolName() != null
+                        && BusinessTypeScope.isCompatible(cfg.getBusinessType(), businessDomain)
+                        && !accessModeFilter.isWriteIntent(cfg))
+                .filter(cfg -> cfg.getRequiredPermission() == null || cfg.getRequiredPermission().isBlank()
+                        ? configService.hasPermission(factoryId, code, userRole)
+                        : !deniedByExecutionGate(cfg, userId, userRole))
+                .filter(cfg -> toolRegistry.getExecutor(cfg.getToolName()).filter(tool -> toolRbacEnforcer.isAllowed(
+                        tool, Map.of("factoryId", factoryId, "userId", userId, "userRole", userRole))).isPresent());
+    }
+
+    public static IntentMatchResult markRepicked(IntentMatchResult result) {
+        Map<String, Long> timing = new LinkedHashMap<>();
+        if (result.getTimingMs() != null) {
+            timing.putAll(result.getTimingMs());
+        }
+        timing.put(REPICK_MARKER, 1L);
+        return result.toBuilder().timingMs(timing).build();
     }
 
     /**

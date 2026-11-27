@@ -114,6 +114,10 @@ async def _do_match(
     # 剔除无权限写意图。mode 为 None (老客户端) 时零行为变化。
     from ai.db import filter_rows_by_rw_mode
     visible_rows = filter_rows_by_rw_mode(visible_rows, body.mode, body.userPermissions)
+    allowed_reads = body.allowedReadIntentCodes
+    if allowed_reads is not None:
+        allowed = set(allowed_reads)
+        visible_rows = [row for row in visible_rows if row["intent_code"] in allowed]
     if (body.businessType or "").upper() == "RESTAURANT":
         # R30: RESTAURANT_OPS_* 分析家族已由 tiered-first 反转接管 —
         # LLM 候选里保留它们只会制造误匹配面 (审计 S 类: 该家族描述互相
@@ -132,7 +136,7 @@ async def _do_match(
 
     # B355-S1A: 请求带了 Java 验过的上传源才多一个 UPLOAD_ANALYSIS 候选 (读能力, 读写过滤之后加, 不是写意图);
     # 没带 = 候选集与改动前逐字相同。选不选由决策层定, 这里不判句子。
-    upload_candidate = body.uploadSource is not None
+    upload_candidate = body.uploadSource is not None and allowed_reads is None
     if upload_candidate:
         from ai.upload_candidate import has_upload_candidate, upload_analysis_row
         if not has_upload_candidate(visible_rows):
@@ -144,7 +148,7 @@ async def _do_match(
     min_confidence = options.minConfidence
     enable_llm = options.enableLlmFallback
 
-    return await orchestrator.match(
+    result = await orchestrator.match(
         query=body.query,
         factoryId=body.factoryId,
         businessType=body.businessType,
@@ -158,11 +162,14 @@ async def _do_match(
         # PR-4: 业务域表版本, 决策层按它决定要不要按业务域缩小候选
         catalog_version=body.catalogVersion,
         **({"phrase_candidate_codes": body.phraseCandidateCodes} if body.phraseCandidateCodes else {}),
-        **({"require_decision": True} if body.requireDecision else {}),
+        **({"require_decision": True} if body.requireDecision or allowed_reads is not None else {}),
         **({"upload_candidate": True} if upload_candidate else {}),
         min_confidence=min_confidence,
         enable_llm=enable_llm,
     )
+    if allowed_reads is not None:
+        result.timingMs = {**(result.timingMs or {}), "authorizedReadOptions": 1}
+    return result
 
 
 def option_set_hash(visible_rows) -> str:

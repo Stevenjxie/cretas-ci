@@ -22,7 +22,7 @@ import java.util.Map;
  * @see <code>backend/python/ai/dto.py</code> for the Pydantic source of truth
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -38,6 +38,9 @@ public class PythonIntentMatchRequest {
     private Options options;
     private List<String> phraseCandidateCodes;
     private Boolean requireDecision;
+
+    /** Options already checked by Java's intent and tool permission gates for a read decision retry. */
+    private List<String> allowedReadIntentCodes;
 
     /**
      * P1 读写分块: Python matcher 目录过滤参数 (P1-P 消费); null=不过滤。

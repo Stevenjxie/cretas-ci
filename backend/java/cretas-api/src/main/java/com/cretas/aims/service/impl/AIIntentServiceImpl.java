@@ -11,11 +11,13 @@ import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationTurn;
 import com.cretas.aims.service.AIIntentService;
+import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.cretas.aims.service.conversation.ConversationStateService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.service.intent.IntentFeedbackLearningService;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import com.cretas.aims.service.intent.RestaurantClarificationInputGuard;
+import com.cretas.aims.service.intent.RoleAwareIntentRepicker;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -104,7 +106,7 @@ public class AIIntentServiceImpl implements AIIntentService {
      * required=false 以免裸构造的单测被迫提供。
      */
     @Autowired(required = false)
-    private com.cretas.aims.service.intent.RoleAwareIntentRepicker roleRepicker;
+    private RoleAwareIntentRepicker roleRepicker;
 
     /**
      * 本厂 AI 先问档位 (Steve 2026-11-14): 随 Python 识别请求下发。required=false 以免裸构造的单测被迫提供;
@@ -451,15 +453,15 @@ public class AIIntentServiceImpl implements AIIntentService {
                 IntentMatchResult cached = bypassLegacyCache ? null
                         : intentResultCache.get(userInput, factoryId, role, businessType);
                 if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
-                    log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
                     cached = withCatalogAccess(cached, factoryId);
-                    recordStageHit("PYTHON_CACHE_HIT");
-                    exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
-                    // 缓存键不含 mode, 存的是未过滤结果 —— 过滤只能发生在返回前, 且必须产出副本,
-                    // 否则咨询 tab 的一次剔除会把缓存对象改掉, 串到操作 tab。
-                    return applyAccessModeFilter(
-                            applyRoleRepick(enforcePythonPurposeReadOnly(cached), userInput, factoryId, userId, userRole),
-                            factoryId, mode, userPermissions);
+                    if (!needsAuthorizedReadDecision(cached, userId, userRole)) {
+                        log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
+                        recordStageHit("PYTHON_CACHE_HIT");
+                        exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
+                        return applyAccessModeFilter(
+                                applyRoleRepick(enforcePythonPurposeReadOnly(cached), userInput, factoryId, userId, userRole),
+                                factoryId, mode, userPermissions);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("IntentResultCache.get failed (ignoring, will hit Python): {}", e.getMessage());
@@ -546,12 +548,14 @@ public class AIIntentServiceImpl implements AIIntentService {
                             || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
                     if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
-                        recordStageHit("PYTHON_CACHE_HIT");
                         cached = enforcePythonPurposeReadOnly(withCatalogAccess(cached, factoryId));
-                        return applyAccessModeFilter(
-                                applyRoleRepick(withLevelEvidence(cached, fallbackLevelEvidence),
-                                        userInput, factoryId, userId, userRole),
-                                factoryId, mode, userPermissions);
+                        if (!needsAuthorizedReadDecision(cached, userId, userRole)) {
+                            recordStageHit("PYTHON_CACHE_HIT");
+                            return applyAccessModeFilter(
+                                    applyRoleRepick(withLevelEvidence(cached, fallbackLevelEvidence),
+                                            userInput, factoryId, userId, userRole),
+                                    factoryId, mode, userPermissions);
+                        }
                     }
                 }
                 if (pyResult != null && verifiedUploadId != null) {
@@ -559,12 +563,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                     pyResult.setVerifiedUploadSourceId(verifiedUploadId);
                 }
                 if (pyResult != null) {
-                    // 原话用回真值; 澄清问题 / 对话回复 / 目标实体里的代号换回
-                    pyResult.setUserInput(userInput);
-                    pyResult.setClarificationQuestion(redacted.restore(pyResult.getClarificationQuestion()));
-                    pyResult.setConversationMessage(redacted.restore(pyResult.getConversationMessage()));
-                    pyResult.setTargetEntity(redacted.restore(pyResult.getTargetEntity()));
-                    pyResult = enforcePythonPurposeReadOnly(pyResult);
+                    pyResult = restorePythonMatch(pyResult, userInput, redacted);
                 }
                 if (pyResult != null && Long.valueOf(1L).equals(
                         pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("purposeConfirmationOnly"))) {
@@ -596,10 +595,12 @@ public class AIIntentServiceImpl implements AIIntentService {
                     }
                     recordStageHit("PYTHON_MATCH");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
-                    // 先缓存未过滤结果 (上面), 再对返回值做 mode 过滤 —— 顺序不能反。
-                    return applyAccessModeFilter(
-                            applyRoleRepick(pyResult, userInput, factoryId, userId, userRole),
-                            factoryId, mode, userPermissions);
+                    // The cache key omits user ID and mode. Keep permission-specific results out of it.
+                    IntentMatchResult selected = verifiedUploadId == null
+                            && needsAuthorizedReadDecision(pyResult, userId, userRole)
+                            ? retryForAuthorizedRead(pyResult, req, userId, userRole, userInput, redacted)
+                            : applyRoleRepick(pyResult, userInput, factoryId, userId, userRole);
+                    return applyAccessModeFilter(selected, factoryId, mode, userPermissions);
                 }
                 // 决策层明确判「以上都不是」(2026-10-03, 防曲解): 这是一个结论, 不是「没答出来」——
                 // 回落旧路径会让它去猜一个意图 (「先别入库」被猜成入库)。不缓存, 原样返回。
@@ -727,6 +728,51 @@ public class AIIntentServiceImpl implements AIIntentService {
             log.warn("角色重选失败, 回落原识别结果 (执行门照旧鉴权): err={}", e.getMessage());
             return result;
         }
+    }
+
+    private boolean needsAuthorizedReadDecision(IntentMatchResult result, Long userId, String userRole) {
+        return roleRepicker != null && roleRepicker.needsAuthorizedReadDecision(result, userId, userRole);
+    }
+
+    private IntentMatchResult retryForAuthorizedRead(IntentMatchResult original, PythonIntentMatchRequest request,
+                                                     Long userId, String userRole, String userInput,
+                                                     LlmEgressRedactor.Result redacted) {
+        String factoryId = request.getFactoryId();
+        try {
+            List<String> allowed = roleRepicker.authorizedReadCodes(factoryId, userId, userRole);
+            if (allowed.isEmpty()) {
+                return original;
+            }
+            IntentMatchResult retry = pythonClient.match(request.toBuilder()
+                    .allowedReadIntentCodes(allowed).requireDecision(true).build());
+            if (retry == null || !retry.hasMatch() || retry.getMatchMethod() != IntentMatchResult.MatchMethod.LLM
+                    || Boolean.TRUE.equals(retry.getRequiresConfirmation()) || retry.getTimingMs() == null
+                    || !Long.valueOf(1L).equals(retry.getTimingMs().get(RoleAwareIntentRepicker.AUTHORIZED_READ_OPTIONS))
+                    || !Long.valueOf(1L).equals(retry.getTimingMs().get("decisionLayer"))
+                    || Long.valueOf(1L).equals(retry.getTimingMs().get("decisionFallback"))) {
+                return original;
+            }
+            String code = retry.getBestMatch().getIntentCode();
+            if (!allowed.contains(code)) {
+                return original;
+            }
+            return roleRepicker.authorizedRead(factoryId, code, userId, userRole)
+                    .map(selected -> RoleAwareIntentRepicker.markRepicked(
+                            restorePythonMatch(retry.toBuilder().bestMatch(selected).build(), userInput, redacted)))
+                    .orElse(original);
+        } catch (RuntimeException e) {
+            log.warn("权限过滤后的读意图重选失败: factoryId={}, errorType={}", factoryId, e.getClass().getSimpleName());
+            return original;
+        }
+    }
+
+    private IntentMatchResult restorePythonMatch(IntentMatchResult result, String userInput,
+                                                 LlmEgressRedactor.Result redacted) {
+        result.setUserInput(userInput);
+        result.setClarificationQuestion(redacted.restore(result.getClarificationQuestion()));
+        result.setConversationMessage(redacted.restore(result.getConversationMessage()));
+        result.setTargetEntity(redacted.restore(result.getTargetEntity()));
+        return enforcePythonPurposeReadOnly(result);
     }
 
     /**

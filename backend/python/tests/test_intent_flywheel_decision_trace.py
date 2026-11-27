@@ -94,6 +94,21 @@ def test_real_match_entry_returns_decision_trace_with_option_set_hash(monkeypatc
     assert trace['optionSetHash'].startswith('os-sha256:')
 
 
+def test_authorized_read_retry_filters_visible_options_before_decision(monkeypatch):
+    report = dict(ROW, id='2', intent_code='REPORT_INVENTORY', intent_name='库存报表')
+    app = _app(monkeypatch, rows=[ROW, report])
+    unfiltered = _post(app, '查库存')
+    assert unfiltered['decisionTrace']['optionSetHash'] == api.option_set_hash([ROW, report])
+    assert 'authorizedReadOptions' not in unfiltered['timingMs']
+
+    filtered = _post(app, '查库存', allowedReadIntentCodes=['MATERIAL_BATCH_QUERY'],
+                     phraseCandidateCodes=['REPORT_INVENTORY'])
+    assert filtered['decisionTrace']['optionSetHash'] == api.option_set_hash([ROW])
+    assert filtered['timingMs']['authorizedReadOptions'] == 1
+    assert filtered['bestMatch']['intentCode'] == 'MATERIAL_BATCH_QUERY'
+    assert all(candidate['intentCode'] != 'REPORT_INVENTORY' for candidate in filtered['topCandidates'])
+
+
 def test_real_match_entry_trace_records_where_the_decision_fell_back(monkeypatch):
     data = _post(_app(monkeypatch, outage=True), '请查当前原料的可用库存')
     trace = data['decisionTrace']
