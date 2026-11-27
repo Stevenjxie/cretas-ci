@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -85,9 +86,7 @@ const columns = computed<TableColumn<TableRow>[]>(() => [
 const txnCount = (r: TableRow) => (Array.isArray(r.revertedTxnIds) ? r.revertedTxnIds.length : 0);
 const rejectReasonOther = ref('');
 
-onMounted(() => {
-  loadData();
-});
+useWorkspaceListRefresh(loadData);
 
 async function loadData() {
   if (!factoryId.value) return;

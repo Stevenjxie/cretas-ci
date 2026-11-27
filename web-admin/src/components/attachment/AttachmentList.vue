@@ -30,7 +30,7 @@
         </div>
       </el-card>
     </div>
-    <PrivateFilePreview ref="filePreview" />
+    <PrivateFilePreview :key="JSON.stringify([entityType, entityId, factoryId])" ref="filePreview" />
   </div>
 </template>
 
@@ -92,7 +92,13 @@ const filePreview = ref<InstanceType<typeof PrivateFilePreview>>();
 async function load(): Promise<void> {
   const version = ++loadVersion;
   thumbnails.value = {};
-  if (!props.entityId) return;
+  if (!props.entityId) {
+    list.value = [];
+    loading.value = false;
+    error.value = null;
+    emit('countChange', 0);
+    return;
+  }
   const { entityType, entityId, factoryId } = props;
   loading.value = true;
   error.value = null;
@@ -151,11 +157,11 @@ function isPdf(att: Attachment): boolean {
 
 function open(att: Attachment): void {
   const factoryId = props.factoryId;
-  const kind = isPhoto(att) ? 'image'
+  const kind = isPdf(att) ? 'pdf' : isPhoto(att) ? 'image'
     : att.fileCategory === 'VIDEO' ? 'video' : 'document';
   void filePreview.value?.open(att.fileName, kind, async () => {
     const response = await getAttachmentDownloadUrl(att.id, factoryId);
-    return response.data?.url ?? '';
+    return response.success ? response.data?.url ?? '' : '';
   });
 }
 

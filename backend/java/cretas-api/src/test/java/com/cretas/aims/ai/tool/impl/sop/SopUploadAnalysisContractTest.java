@@ -41,6 +41,7 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -135,7 +136,7 @@ class SopUploadAnalysisContractTest {
         ReflectionTestUtils.setField(updater, "skuComplexityRepository", complexities);
         ReflectionTestUtils.setField(updater, "eventPublisher", mock(ApplicationEventPublisher.class));
         when(complexities.save(any(SkuComplexity.class))).thenAnswer(call -> call.getArgument(0));
-        when(model.chatCompletionForVision(eq(FACTORY), any())).thenReturn(vision);
+        when(model.chatCompletionForSopVision(eq(FACTORY), any())).thenReturn(vision);
         when(vision.getContent()).thenReturn(STEPS);
         when(model.chat(anyString(), anyString()))
                 .thenReturn("{\"level\":2,\"reason\":\"Three steps\",\"stepCount\":3}");
@@ -161,7 +162,7 @@ class SopUploadAnalysisContractTest {
         assertThat(response.getAnalysisResult().getSuccess()).isTrue();
         assertThat(parseOutput(response).path("stepCount").asInt()).isEqualTo(3);
         assertThat(parseOutput(response).path("content").asText()).contains("Wash", "Cut", "Pack", "Vegetables");
-        verify(model).chatCompletionForVision(eq(FACTORY), any());
+        verify(model).chatCompletionForSopVision(eq(FACTORY), any());
         verify(model).chat(anyString(), contains("Pack"));
         verify(complexities).save(argThat(sku -> sku.getFactoryId().equals(FACTORY)
                 && sku.getSkuCode().equals("SKU1") && sku.getComplexityLevel() == 2 && sku.getStepCount() == 3));
@@ -186,12 +187,52 @@ class SopUploadAnalysisContractTest {
     }
 
     @Test
+    void selectablePageNumberDoesNotSuppressScanOcr() throws Exception {
+        var response = uploadPdf(PdfFixtures.scan(1, true));
+
+        assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
+        assertThat(capturedImages()).hasSize(1);
+        verify(complexities).save(any());
+    }
+
+    @Test
+    void manualForcedOcrRejectsAnUnapprovedStorageReferenceBeforeReading() throws Exception {
+        String stored = "https://unapproved.example/sop.pdf";
+        when(oss.signBusinessRead(FACTORY, stored, "files/sop", "images/sop"))
+                .thenThrow(new BusinessException(404, "SOP object not found"));
+        var args = Map.of("fileUrl", stored, "fileType", "PDF", "forceOcr", true);
+        var call = ToolCall.builder().id("forced-ocr").function(ToolCall.FunctionCall.builder()
+                .name(parser.getToolName()).arguments(mapper.writeValueAsString(args)).build()).build();
+
+        String result = parser.execute(call, Map.of("factoryId", FACTORY, "userId", UPLOADER.id()));
+
+        assertThat(mapper.readTree(result).path("success").asBoolean()).isFalse();
+        verify(oss).signBusinessRead(FACTORY, stored, "files/sop", "images/sop");
+        verify(parser, never()).openPdfStream(anyString());
+        verifyNoInteractions(model, complexities);
+    }
+
+    @Test
     void defaultLimitSendsOnlyFirstFiveOfSixPages() throws Exception {
         var response = uploadPdf(PdfFixtures.scan(6));
 
         assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
         assertThat(capturedImages()).hasSize(5);
-        assertThat(response.getMessage()).contains("前 5 页", "共 6 页");
+        assertThat(response.getMessage()).contains("前 5 页", "共 6 页", "SKU 复杂度未更新");
+        verifyNoInteractions(complexities);
+    }
+
+    @Test
+    void cannotConfigureAnUnboundedOcrPageCount() {
+        assertThatThrownBy(() -> parser.setPdfOcrMaxPages(11))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void reportsVisionUnavailabilitySeparatelyFromAnUnreadableScan() {
+        when(vision.hasError()).thenReturn(true);
+        assertPdfFailure(PdfFixtures.scan(1), "视觉分析服务暂时不可用", 503);
+        verifyNoInteractions(complexities);
     }
 
     @ParameterizedTest
@@ -224,7 +265,7 @@ class SopUploadAnalysisContractTest {
         assertThat(parsed.path("content").asText().strip()).isEqualTo(PdfFixtures.TEXT);
         assertThat(parsed.path("parseMethod").asText()).isEqualTo("PDFBox文本提取");
         verify(model).chat(contains("文档解析专家"), contains(PdfFixtures.TEXT));
-        verify(model, never()).chatCompletionForVision(anyString(), any());
+        verify(model, never()).chatCompletionForSopVision(anyString(), any());
     }
 
     @ParameterizedTest
@@ -260,7 +301,7 @@ class SopUploadAnalysisContractTest {
 
     private List<BufferedImage> capturedImages() throws Exception {
         var request = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        verify(model).chatCompletionForVision(eq(FACTORY), request.capture());
+        verify(model).chatCompletionForSopVision(eq(FACTORY), request.capture());
         assertThat(request.getValue().getModel()).isEqualTo(new DashScopeConfig().getVisionModel());
         String payload = mapper.writeValueAsString(request.getValue().getMessages());
         assertThat(payload).doesNotContain(READ_URL, STORAGE_URL, "synthetic");
@@ -506,7 +547,7 @@ class SopUploadAnalysisContractTest {
         SopUploadResponse response = upload("image/png", "sop.png", false);
 
         assertThat(response.getAnalysisResult()).isNull();
-        verify(model).chatCompletionForVision(eq(FACTORY), any());
+        verify(model).chatCompletionForSopVision(eq(FACTORY), any());
         verify(complexities).save(any());
     }
 
@@ -520,7 +561,7 @@ class SopUploadAnalysisContractTest {
                 .thenReturn(List.of(custom));
 
         assertThat(upload("image/png", "sop.png", false).getAnalysisResult()).isNull();
-        verify(model).chatCompletionForVision(eq(FACTORY), any());
+        verify(model).chatCompletionForSopVision(eq(FACTORY), any());
         verify(model, never()).chat(anyString(), anyString());
         verifyNoInteractions(complexities);
     }
@@ -567,14 +608,31 @@ class SopUploadAnalysisContractTest {
         private PdfFixtures() {}
 
         static byte[] scan(int pages) {
+            return scan(pages, false);
+        }
+
+        static byte[] scan(int pages, boolean pageNumber) {
             return write(document -> {
                 for (int i = 0; i < pages; i++) {
                     PDPage page = new PDPage(new PDRectangle(120, 100));
                     document.addPage(page);
+                    BufferedImage raster = new BufferedImage(120, 100, BufferedImage.TYPE_INT_RGB);
+                    var graphics = raster.createGraphics();
+                    try {
+                        graphics.setColor(i % 2 == 0 ? Color.RED : Color.BLUE);
+                        graphics.fillRect(0, 0, raster.getWidth(), raster.getHeight());
+                    } finally {
+                        graphics.dispose();
+                    }
                     try (var drawing = new PDPageContentStream(document, page)) {
-                        drawing.setNonStrokingColor(i % 2 == 0 ? Color.RED : Color.BLUE);
-                        drawing.addRect(0, 0, 120, 100);
-                        drawing.fill();
+                        drawing.drawImage(LosslessFactory.createFromImage(document, raster), 0, 0);
+                        if (pageNumber) {
+                            drawing.beginText();
+                            drawing.setFont(PDType1Font.HELVETICA, 12);
+                            drawing.newLineAtOffset(50, 50);
+                            drawing.showText("1");
+                            drawing.endText();
+                        }
                     }
                 }
             });

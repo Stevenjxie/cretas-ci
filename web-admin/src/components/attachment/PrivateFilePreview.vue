@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" :title="name" width="min(680px, 90vw)" @close="reset">
     <p v-if="loading" role="status">{{ t('common.attachmentlist.previewLoading') }}</p>
     <el-alert v-else-if="error" type="warning" :title="error" :closable="false" />
-    <template v-else-if="url">
+    <template v-else-if="visible && url">
       <template v-if="kind === 'image'">
         <button type="button" class="image-zoom" @click.capture.stop="openImageViewer">
           <el-image ref="imagePreview" :src="url" :alt="name" fit="contain" :preview-src-list="[url]"
@@ -11,6 +11,10 @@
       </template>
       <video v-else-if="kind === 'video'" :src="url" controls class="private-file-media" @error="showMediaError" />
       <audio v-else-if="kind === 'audio'" :src="url" controls class="private-file-media" @error="showMediaError" />
+      <template v-else-if="kind === 'pdf'">
+        <iframe :src="url" :title="name" class="private-file-pdf" referrerpolicy="no-referrer" />
+        <a :href="url" target="_blank" rel="noopener noreferrer">{{ t('common.attachmentlist.previewOpen') }}</a>
+      </template>
       <a v-else :href="url" target="_blank" rel="noopener noreferrer">{{ t('common.attachmentlist.previewOpen') }}</a>
     </template>
   </el-dialog>
@@ -28,7 +32,7 @@ const loading = ref(false);
 const url = ref('');
 const name = ref('');
 const error = ref('');
-const kind = ref<'image' | 'video' | 'audio' | 'document'>('document');
+const kind = ref<'image' | 'video' | 'audio' | 'pdf' | 'document'>('document');
 let requestVersion = 0;
 let resolveCurrentUrl: (() => Promise<string>) | undefined;
 let imageResolvedAt = 0;
@@ -137,5 +141,10 @@ defineExpose({ open });
   display: block;
   width: 100%;
   max-height: 65vh;
+}
+.private-file-pdf {
+  width: 100%;
+  height: 65vh;
+  border: 0;
 }
 </style>

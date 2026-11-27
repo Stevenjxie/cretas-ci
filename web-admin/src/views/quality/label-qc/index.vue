@@ -9,7 +9,8 @@ const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 
 import {
   Aim,
@@ -533,7 +534,9 @@ async function exportTrainingData() {
   ElMessage.success(t('quality.label_qc_index.text_afeac185a00d', { value1: String(response.data.length) }));
 }
 
-onMounted(load);
+useWorkspaceListRefresh(async () => {
+  if (!selectedPhotoTasks.value.length && !bulkBackupLoading.value) await load();
+});
 </script>
 
 <template>

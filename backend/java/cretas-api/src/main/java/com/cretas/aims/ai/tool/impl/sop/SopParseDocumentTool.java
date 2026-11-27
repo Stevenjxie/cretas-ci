@@ -34,6 +34,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.net.URLConnection;
@@ -87,6 +88,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
     static final String EGRESS_SITE = "sop-parse";
     private static final int DEFAULT_PDF_OCR_MAX_PAGES = 5;
+    private static final int HARD_PDF_OCR_MAX_PAGES = 10;
     private static final int MAX_PDF_MIB = 20;
     private static final int MAX_PDF_BYTES = MAX_PDF_MIB * 1024 * 1024;
     private static final float OCR_DPI = 150;
@@ -96,8 +98,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
     @Value("${cretas.sop.pdf.ocr-max-pages:" + DEFAULT_PDF_OCR_MAX_PAGES + "}")
     void setPdfOcrMaxPages(int maxPages) {
-        if (maxPages < 1) {
-            throw new IllegalArgumentException("cretas.sop.pdf.ocr-max-pages must be positive");
+        if (maxPages < 1 || maxPages > HARD_PDF_OCR_MAX_PAGES) {
+            throw new IllegalArgumentException("cretas.sop.pdf.ocr-max-pages must be between 1 and "
+                    + HARD_PDF_OCR_MAX_PAGES);
         }
         pdfOcrMaxPages = maxPages;
     }
@@ -165,13 +168,13 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         }
         String fileType = getString(params, "fileType");
         Boolean forceOcr = getBoolean(params, "forceOcr", false);
-        String readUrl = fileUrl;
+        boolean matchingUpload = false;
         Object source = context.get(SopUploadedEvent.class.getName());
         AuthenticatedActor uploader = null;
         if (source instanceof SopUploadedEvent upload && factoryId.equals(upload.getFactoryId())) {
             uploader = upload.getUploader();
-            if (fileUrl.equals(upload.getFileUrl())) {
-                readUrl = ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop");
+            matchingUpload = fileUrl.equals(upload.getFileUrl());
+            if (matchingUpload) {
                 if (fileType == null || fileType.isEmpty()) {
                     fileType = upload.getFileType();
                 }
@@ -188,7 +191,12 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
         // 根据文件类型选择解析策略
         SopParseResult result;
+        String readUrl = fileUrl;
         try (var scope = uploader == null ? null : AuthenticatedActor.trustedAsyncScope(uploader)) {
+            // PDFBox reads the bytes locally, so use only the factory's OSS SOP object.
+            if (matchingUpload || "PDF".equalsIgnoreCase(fileType)) {
+                readUrl = ossService.signBusinessRead(factoryId, storageUrl, "files/sop", "images/sop");
+            }
             result = parseDocument(factoryId, readUrl, fileType, forceOcr);
         }
         if (hasReadQuery(readUrl) && result.failed) {
@@ -281,7 +289,8 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             }
             if (!forceOcr) {
                 String text = extractPdfText(document);
-                if (StringUtils.hasText(text) && assessChineseExtractionQuality(text).score >= 0.3) {
+                if (StringUtils.hasText(text) && text.trim().length() >= 10
+                        && assessChineseExtractionQuality(text).score >= 0.3) {
                     return parsePdfText(fileUrl, factoryId, text);
                 }
             }
@@ -493,6 +502,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     // Package-visible for upload tests to substitute the signed object's bytes.
     InputStream openPdfStream(String fileUrl) throws IOException {
         URLConnection connection = new URL(fileUrl).openConnection();
+        if (connection instanceof HttpURLConnection http) {
+            http.setInstanceFollowRedirects(false);
+        }
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(15000);
         return connection.getInputStream();
@@ -642,19 +654,27 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                     .temperature(0.3)
                     .build();
 
-            ChatCompletionResponse response = dashScopeClient.chatCompletionForVision(factoryId, request);
+            ChatCompletionResponse response = dashScopeClient.chatCompletionForSopVision(factoryId, request);
 
             if (response.hasError()) {
                 log.error("Vision API 调用失败");
+                if (pdf) {
+                    throw new BusinessException(503, ErrorMessages.text("sop.pdf.visionUnavailable"));
+                }
                 return createEmptyResult(fileUrl, "Vision API 调用失败");
             }
 
             SopParseResult result = parseAiResponse(response.getContent(), fileUrl, pdf);
             result.setParseMethod(pdf ? "Vision AI OCR (PDF)" : "Vision AI OCR (图片)");
             return result;
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Vision OCR解析失败: {}", e.getClass().getSimpleName());
-            return createEmptyResult(fileUrl, pdf ? "Vision OCR解析失败" : "图片OCR解析失败");
+            if (pdf) {
+                throw new BusinessException(503, ErrorMessages.text("sop.pdf.visionUnavailable"));
+            }
+            return createEmptyResult(fileUrl, "图片OCR解析失败");
         }
     }
 

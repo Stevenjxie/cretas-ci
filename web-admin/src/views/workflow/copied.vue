@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 /** Personal OA "抄送我的": notify-node instances addressed to the current user or role. */
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { enumLabel } from '@/utils/enumDisplay';
 import { MODULE_LABELS } from './moduleLabels';
 import { useRouter } from 'vue-router';
@@ -99,7 +100,7 @@ function formatTime(iso: string | null): string {
 }
 
 
-onMounted(load);
+useWorkspaceListRefresh(load);
 </script>
 
 <template>

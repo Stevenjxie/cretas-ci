@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { CompatButton, CompatInput, CompatTag } from '@/components/compat';
 
 import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
@@ -88,10 +89,8 @@ async function loadData() {
 // ⛔ 不为此开 hr 权限; 解析口径与回退规则见 `@/composables/useUserDirectory` 头部。
 const { load: loadUserDirectory, personLabel } = useUserDirectory();
 
-onMounted(() => {
-  loadData();
-  loadUserDirectory(factoryId.value);
-});
+useWorkspaceListRefresh(loadData);
+onMounted(() => { loadUserDirectory(factoryId.value); });
 
 function handlePageChange(p: number) {
   pagination.value.page = p;

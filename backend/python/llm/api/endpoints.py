@@ -184,13 +184,33 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
     visual = is_vision_request(slot, req.messages)
+    sop_vision = req.caller == "sop.vision"
+    if sop_vision and slot != SLOT.VL:
+        raise HTTPException(status_code=400, detail="SOP vision requires the vision slot")
     if visual and not _egress_factory():
         return _missing_visual_factory()
     with llm_caller_context(req.caller or "llm_api.chat"), nullcontext() if visual else utterance_egress():
         try:
+            if sop_vision:
+                # VL candidates have already passed the vision registry. SOP only uses A/C.
+                return await call_chain(
+                    slot, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
+                    timeout=VL_ATTEMPT_TIMEOUT_S, total_timeout=VL_TOTAL_TIMEOUT_S,
+                )
             return await call_chain(slot, payload)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
+        except LLMChainExhausted as exc:
+            if not sop_vision:
+                raise
+            return JSONResponse(
+                status_code=503,
+                content=error_response(
+                    "No eligible SOP vision model responded",
+                    ErrorCode.SERVICE_UNAVAILABLE,
+                    data={"reason": "LLM_PROVIDERS_EXHAUSTED", "slot": exc.slot},
+                ),
+            )
 
 
 @router.post("/chat-stream", response_model=None)

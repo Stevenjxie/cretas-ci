@@ -268,7 +268,8 @@ public class SopController {
         return "sop_parse_document".equals(result.get("failedStep"))
                 && result.get("lastResult") instanceof Map<?, ?> step
                 && (Integer.valueOf(422).equals(step.get("errorCode"))
-                    || Integer.valueOf(413).equals(step.get("errorCode")))
+                    || Integer.valueOf(413).equals(step.get("errorCode"))
+                    || Integer.valueOf(503).equals(step.get("errorCode")))
                 && result.get("error") instanceof String;
     }
 

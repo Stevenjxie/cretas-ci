@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import SourceBlock from './SourceBlock.vue';
@@ -11,7 +12,7 @@ const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 const { T, reload } = useToday();
-onMounted(() => { void reload(); });
+useWorkspaceListRefresh(reload);
 watch(() => [auth.factoryId, auth.user?.id], () => { void reload(); });
 
 const tabId = computed<TodoTabId>(() => {

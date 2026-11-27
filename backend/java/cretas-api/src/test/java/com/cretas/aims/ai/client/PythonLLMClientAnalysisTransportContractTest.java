@@ -54,6 +54,31 @@ class PythonLLMClientAnalysisTransportContractTest {
     }
 
     @Test
+    void sopPagesUseTheRestrictedVisionCallerAndKeepTheirOrder() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody(REPLY));
+            var request = new ChatCompletionRequest();
+            request.setMessages(List.of(ChatMessage.builder().role("user").content(List.of(
+                    ChatMessage.ContentPart.image("cGFnZS0x"),
+                    ChatMessage.ContentPart.image("cGFnZS0y"))).build()));
+            var response = client(server.url("/").toString().replaceFirst("/$", ""))
+                    .chatCompletionForSopVision("F006", request);
+            var sent = server.takeRequest(1, TimeUnit.SECONDS);
+
+            assertThat(sent).isNotNull();
+            assertThat(sent.getPath()).isEqualTo("/api/llm/chat");
+            assertThat(sent.getHeader("X-Factory-Id")).isEqualTo("F006");
+            var body = new ObjectMapper().readTree(sent.getBody().readUtf8());
+            assertThat(body.path("caller").asText()).isEqualTo("sop.vision");
+            assertThat(body.path("slot").asText()).isEqualTo("vl");
+            var images = body.at("/messages/0/content");
+            assertThat(images.at("/0/image_url/url").asText()).endsWith(",cGFnZS0x");
+            assertThat(images.at("/1/image_url/url").asText()).endsWith(",cGFnZS0y");
+            assertThat(response.getContent()).isEqualTo("analysis result");
+        }
+    }
+
+    @Test
     void visionGetsTheLinkButRequestAndErrorLogsDoNotContainItsQuery() throws Exception {
         String image = "https://oss.example/document.png?test-signature=temporary";
         var logger = (Logger) LoggerFactory.getLogger(PythonLLMClient.class);

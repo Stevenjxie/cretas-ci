@@ -8,7 +8,8 @@
  * 数据来源：直接调用现有分页端点两次（PENDING + IN_PROGRESS），前端合并排序。
  * 后端无需任何修改。
  */
-import { ref, computed, onMounted } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
@@ -144,7 +145,7 @@ async function loadData() {
   }
 }
 
-onMounted(() => loadData());
+useWorkspaceListRefresh(loadData);
 
 // ==================== Status helpers ====================
 function getStatusType(status: string): '' | 'success' | 'warning' | 'info' | 'danger' {

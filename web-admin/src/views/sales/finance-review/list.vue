@@ -4,7 +4,8 @@
  *
  * 旧列表继续提供订单与成本入口，但审批动作统一在个人 OA 中执行。
  */
-import { ref, computed, onMounted } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { ElMessage } from 'element-plus';
@@ -59,7 +60,7 @@ function formatAmount(v: number | null | undefined): string {
   return `¥${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-onMounted(load);
+useWorkspaceListRefresh(load);
 </script>
 
 <template>

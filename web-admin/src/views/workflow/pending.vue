@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { MODULE_LABELS } from './moduleLabels';
@@ -618,10 +619,8 @@ function openApprovalDoc(target: string, moduleCode: string, entityId: string, l
 }
 
 
-onMounted(async () => {
-  mounted = true;
-  await loadPending();
-});
+useWorkspaceListRefresh(loadPending);
+onMounted(() => { mounted = true; });
 </script>
 
 <template>

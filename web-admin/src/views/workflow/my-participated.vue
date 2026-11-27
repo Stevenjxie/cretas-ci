@@ -16,7 +16,8 @@
  *
  * @since 2026-05-19 (Sprint 6 W1-B)
  */
-import { ref, onMounted, computed } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { ref, computed } from 'vue';
 import { enumLabel } from '@/utils/enumDisplay';
 import { MODULE_LABELS } from './moduleLabels';
 import { useRouter } from 'vue-router';
@@ -119,9 +120,7 @@ function formatTime(iso: string | null): string {
 }
 
 
-onMounted(() => {
-  load();
-});
+useWorkspaceListRefresh(load);
 </script>
 
 <template>

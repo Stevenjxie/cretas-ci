@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { useT } from '@/i18n-pilot/useT';
 const { t, zh } = useT();
 import { computed, onMounted, ref, watch } from 'vue';
@@ -1033,7 +1034,8 @@ function taskRowClass({ row }: { row: WarehouseReceivingTask }) {
     : 'pending-receive-row';
 }
 
-onMounted(() => { void loadTasks(); void loadManufacturerOptions(); });
+useWorkspaceListRefresh(loadTasks);
+onMounted(loadManufacturerOptions);
 defineExpose({ loadTasks });
 </script>
 

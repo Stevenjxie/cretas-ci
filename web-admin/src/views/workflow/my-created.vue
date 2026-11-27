@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 /**
  * 我发起的审批 — Sprint 5 Track A (C-MENU-PERSONAL-VIEW).
@@ -17,7 +18,7 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
  *
  * @since 2026-05-19 (Sprint 5 Track A)
  */
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { enumLabel } from '@/utils/enumDisplay';
 import { MODULE_LABELS } from './moduleLabels';
 import { useRouter } from 'vue-router';
@@ -122,9 +123,7 @@ function formatTime(iso: string | null): string {
 }
 
 
-onMounted(() => {
-  load();
-});
+useWorkspaceListRefresh(load);
 </script>
 
 <template>

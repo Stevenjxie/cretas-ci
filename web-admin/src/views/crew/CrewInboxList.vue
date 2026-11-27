@@ -5,7 +5,8 @@
  * 看过点「确认执行」才发确认请求；或者「不办」（选原因，记没办成，不扣额度）。
  * 能不能确认由服务端按登录人判；这里的按钮只是提示，没权限的事项服务端根本不返回。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
+import { computed, reactive, ref, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { crewApi, CREW_AVATARS, MODULE_CN, STATUS_TONE, type CrewConfirmableAction, type CrewInbox, type CrewItem, type CrewPreviewResponse } from '@/api/digitalCrew';
 import { previewRows } from '@/views/smart-bi/components/chat/aiWriteConfirmRows';
@@ -30,7 +31,7 @@ async function load() {
   catch (e) { inbox.value = null; error.value = `读取失败：${errText(e)}。没有执行任何写操作。`; }
   finally { loading.value = false; }
 }
-onMounted(load);
+useWorkspaceListRefresh(load);
 watch(() => auth.factoryId, () => { page.value = 0; load(); });
 const pages = computed(() => (inbox.value && inbox.value.size > 0 ? Math.ceil(inbox.value.totalMine / inbox.value.size) : 0));
 function go(p: number) { page.value = p; load(); }

@@ -27,7 +27,8 @@
  *
  * @since 2026-05-19 (Sprint 6 W1-B)
  */
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { enumLabel } from '@/utils/enumDisplay';
 import { MODULE_LABELS } from './moduleLabels';
 import { useRouter } from 'vue-router';
@@ -153,9 +154,9 @@ function pendingDays(iso: string | null): number {
   }
 }
 
-onMounted(() => {
+useWorkspaceListRefresh(async () => {
   if (isAdminEligible.value) {
-    load();
+    await load();
   }
 });
 </script>

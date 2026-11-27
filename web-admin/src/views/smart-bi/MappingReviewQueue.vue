@@ -14,6 +14,7 @@
  * - Rule 5: 队列空时友好空状态
  * - 4位一体错误: 后端 message 原样透传, error sticky (request.ts 已实现 duration:0)
  */
+import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get, post } from '@/api/request';
@@ -194,9 +195,13 @@ async function fetchCanonicalFields() {
   }
 }
 
-onMounted(async () => {
-  await Promise.all([fetchPending(), fetchCanonicalFields()]);
+useWorkspaceListRefresh(async () => {
+  const hasDraft = selectedIds.value.size > 0 || pendingItems.value.some(
+    row => row._confirmed_standard !== (row.detected_standard ?? undefined),
+  );
+  if (!hasDraft) await fetchPending();
 });
+onMounted(fetchCanonicalFields);
 
 // ==================== 行选择 ====================
 

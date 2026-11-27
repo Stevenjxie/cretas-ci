@@ -405,7 +405,8 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                     }
                     if ("sop_parse_document".equals(toolName)
                             && (Integer.valueOf(422).equals(result.get("errorCode"))
-                                || Integer.valueOf(413).equals(result.get("errorCode")))
+                                || Integer.valueOf(413).equals(result.get("errorCode"))
+                                || Integer.valueOf(503).equals(result.get("errorCode")))
                             && result.get("error") instanceof String reason) {
                         return Map.of("success", false, "error", reason,
                                 "failedStep", toolName, "lastResult", result);
@@ -418,6 +419,8 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 if ("sop_parse_document".equals(toolName) && result.get("data") instanceof Map<?, ?> parsed
                         && parsed.get("warning") instanceof String warning) {
                     parseWarning = warning;
+                    // Keep the parsed pages visible without deriving or persisting SKU metadata from a prefix.
+                    break;
                 }
                 log.info("工具执行完成: toolName={}, outputKey={}", toolName, step.getOutputKey());
 

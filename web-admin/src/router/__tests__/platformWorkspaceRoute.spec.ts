@@ -148,4 +148,8 @@ describe('platform workspace route boundary', () => {
   it.each(allowedFactoryPages)('keeps factory-view page %s accessible', async path => {
     expect(await navigateInFactoryView(path)).toBe(path);
   });
+
+  it('denies the production analysis hub in the reviewed factory-view scope', async () => {
+    expect(await navigateInFactoryView('/production/analysis-query')).toBe('/403');
+  });
 });

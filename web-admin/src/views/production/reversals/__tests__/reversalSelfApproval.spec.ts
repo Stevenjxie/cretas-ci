@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { h } from 'vue';
 import { expect, it, vi } from 'vitest';
 import ReversalList from '../list.vue';
+import WorkspaceRouteCache from '@/components/layout/WorkspaceRouteCache.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/api/request', () => api);
@@ -12,6 +13,36 @@ vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F001
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true }) }));
 
 const ownRequest = { id: 42, batchId: 19, submittedBy: 7, status: 'PENDING' };
+
+it('re-reads the cached list after a detail visit, with one request on first mount and none while away', async () => {
+  const fetchReversals = vi.fn().mockResolvedValueOnce({ success: true, data: [ownRequest] })
+    .mockResolvedValueOnce({ success: true, data: [ownRequest, { ...ownRequest, id: 43 }] });
+  api.get.mockImplementation((path: string) => path === '/F001/reversals'
+    ? fetchReversals() : Promise.resolve({ success: true, data: {} }));
+  const keys = ['list', 'detail'];
+  const wrapper = mount(WorkspaceRouteCache, {
+    props: { component: h(ReversalList), activeKey: 'list', cacheKeys: keys },
+    global: { stubs: {
+      USelect: true, UButton: true, UModal: true, UAlert: true, UTextarea: true,
+      UTable: { props: ['data'], template: '<div>{{ data.map(row => row.id).join(",") }}</div>' },
+    } },
+  });
+  try {
+    await flushPromises();
+    expect(fetchReversals).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('42');
+    expect(wrapper.text()).not.toContain('43');
+    await wrapper.setProps({ activeKey: 'detail', component: h('div', 'batch details') });
+    await flushPromises();
+    expect(fetchReversals).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ activeKey: 'list', component: h(ReversalList) });
+    await flushPromises();
+    expect(fetchReversals).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('42,43');
+  } finally {
+    wrapper.unmount();
+  }
+});
 
 it.each([false, true])('keeps cancellation and honors allowSelfApproval=%s', async (allowSelfApproval) => {
   api.put.mockReset().mockResolvedValue({ success: true });

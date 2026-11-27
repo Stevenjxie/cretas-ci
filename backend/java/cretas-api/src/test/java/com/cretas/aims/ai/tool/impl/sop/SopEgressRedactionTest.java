@@ -81,12 +81,20 @@ class SopEgressRedactionTest {
         }
     }
 
+    private void wirePdfRead(SopParseDocumentTool tool) throws IOException {
+        wire(tool);
+        OssService oss = mock(OssService.class);
+        ReflectionTestUtils.setField(tool, "ossService", oss);
+        String url = "https://oss.example/sop.pdf";
+        String signed = url + "?test-signature=temporary";
+        when(oss.signBusinessRead(FACTORY, url, "files/sop", "images/sop")).thenReturn(signed);
+        doReturn(pdfStream()).when(tool).openPdfStream(signed);
+    }
+
     @Test
     void pdfTextIsRedactedBeforeStructuringAndTheStepsShowRealNames() throws Exception {
         SopParseDocumentTool tool = spy(new SopParseDocumentTool());
-        wire(tool);
-        doReturn(pdfStream()).when(tool)
-                .openPdfStream("https://oss.example/sop.pdf");
+        wirePdfRead(tool);
         doReturn(SOP).when(tool).extractPdfText(any());
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         when(llm.chat(anyString(), sent.capture())).thenAnswer(inv -> {
@@ -107,9 +115,7 @@ class SopEgressRedactionTest {
     void pdfTextIsNotSentWhenSecretLookupFails() throws Exception {
         when(processSecret.protectedProductNames(FACTORY)).thenThrow(new IllegalStateException("db down"));
         SopParseDocumentTool tool = spy(new SopParseDocumentTool());
-        wire(tool);
-        doReturn(pdfStream()).when(tool)
-                .openPdfStream("https://oss.example/sop.pdf");
+        wirePdfRead(tool);
         doReturn(SOP).when(tool).extractPdfText(any());
 
         String out = tool.execute(call(tool.getToolName(), Map.of("fileUrl", "https://oss.example/sop.pdf",
@@ -134,7 +140,7 @@ class SopEgressRedactionTest {
         when(vision.getContent()).thenReturn("{\"steps\":[{\"name\":\"Valid step\",\"description\":\"" + escaped
                 + "\"}],\"metadata\":{\"fileUrl\":\"" + signed + "\",\"echo\":[\"" + escaped + "\"]}}");
         ArgumentCaptor<ChatCompletionRequest> sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        when(llm.chatCompletionForVision(eq(FACTORY), sent.capture())).thenReturn(vision);
+        when(llm.chatCompletionForSopVision(eq(FACTORY), sent.capture())).thenReturn(vision);
         SopUploadedEvent upload = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE",
                 "SKU1", null, new com.cretas.aims.security.AuthenticatedActor(
                         com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, FACTORY,

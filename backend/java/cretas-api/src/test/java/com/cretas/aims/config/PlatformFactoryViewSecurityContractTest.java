@@ -139,7 +139,8 @@ class PlatformFactoryViewSecurityContractTest {
         String token = jwt.generatePlatformFactoryViewToken(7L, "admin", "platform_admin", "F001");
         for (String suffix : java.util.List.of("/config/modules/finance/effective",
                 "/config/modules/production_report/effective", "/config/modules/quality_inspection/effective",
-                "/workflow-stats/finance", "/workflow-stats/inventory", "/workflow-stats")) {
+                "/workflow-stats/finance", "/workflow-stats/inventory", "/workflow-stats",
+                "/production-analytics/dashboard")) {
             assertDenied("GET", "/api/mobile/F001" + suffix, token, null);
         }
     }

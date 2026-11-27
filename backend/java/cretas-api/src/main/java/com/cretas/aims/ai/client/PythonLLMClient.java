@@ -126,6 +126,10 @@ public class PythonLLMClient {
         return chatCompletion(request, null, requireVisionFactory(factoryId, false));
     }
 
+    public ChatCompletionResponse chatCompletionForSopVision(String factoryId, ChatCompletionRequest request) {
+        return chatCompletion(request, null, requireVisionFactory(factoryId, false), "sop.vision");
+    }
+
     /** Dashboard and report model calls carry the same internal identity as their cache entry. */
     public ChatCompletionResponse chatCompletionForAnalysis(
             ChatCompletionRequest request, PythonAnalysisIdentity identity) {
@@ -134,7 +138,13 @@ public class PythonLLMClient {
 
     private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity,
                                                    String visionFactory) {
+        return chatCompletion(request, identity, visionFactory, null);
+    }
+
+    private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity,
+                                                     String visionFactory, String caller) {
         LlmRequest llmReq = buildLlmRequest(request, "chat");
+        llmReq.caller = caller;
         boolean media = llmReq.hasMedia();
         if (media && !Boolean.TRUE.equals(request.getEnableThinking())) {
             llmReq.slot = "vl";
@@ -1027,6 +1037,7 @@ public class PythonLLMClient {
                                     }));
         }
         public String slot = "chat";
+        public String caller;
         public Double temperature;
         public Integer max_tokens;
         public Boolean enable_thinking;

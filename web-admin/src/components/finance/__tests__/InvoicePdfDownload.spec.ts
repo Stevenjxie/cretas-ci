@@ -35,6 +35,19 @@ describe('private issued invoice PDF download', () => {
     vi.mocked(get).mockResolvedValue({ success: true, data: { url: '' } }); const w = open();
     await w.get('button').trigger('click'); await flushPromises(); expect(target.close).toHaveBeenCalledOnce(); expect(target.location.href).toBe(''); w.unmount();
   });
+  it('previews the signed F006 invoice in the dialog without opening a popup', async () => {
+    const wrapper = open();
+    try {
+      await wrapper.setProps({ factoryId: 'F006' });
+      await wrapper.findAll('button')[1].trigger('click');
+      await flushPromises();
+      expect(get).toHaveBeenCalledExactlyOnceWith('/F006/finance/invoices/INV-1/download-url');
+      expect(wrapper.get('iframe').attributes('src')).toBe('https://example.invalid/fresh.pdf');
+      expect(window.open).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('discards a link if factory context changes while the request is pending', async () => {
     let finish: (v: { success: boolean; data: { url: string } }) => void = () => {};
     vi.mocked(get).mockImplementation(() => new Promise(resolve => { finish = resolve; }));

@@ -33,10 +33,78 @@ describe('receipt attachment preview', () => {
     expect(wrapper.get('.thumb-icon').text()).toBe('PDF');
     await wrapper.get('.att-thumb').trigger('click');
     await flushPromises();
+    expect(wrapper.get('iframe').attributes('src')).toBe(signedUrl);
     expect(wrapper.get('a[target="_blank"]').attributes('href')).toBe(signedUrl);
     expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     expect(wrapper.emitted('countChange')).toEqual([[1]]);
     wrapper.unmount();
+  });
+
+  it('reopens an F006 customer-supplied invoice in the dialog and rejects a denied link', async () => {
+    const att = { ...attachment('invoice.pdf', 'application/pdf'), factoryId: 'F006',
+      entityType: 'CUSTOMER_SUPPLIED_RECEIPT', entityId: 'F006-RECEIPT-1' };
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [att] });
+    vi.mocked(getAttachmentDownloadUrl)
+      .mockResolvedValueOnce({ success: true, data: { url: signedUrl } })
+      .mockRejectedValueOnce(new Error('Attachment access denied'))
+      .mockResolvedValueOnce({ success: true, data: { url: 'https://example.invalid/invoice.pdf?sig=reopened' } });
+    const wrapper = mount(AttachmentList, {
+      props: { entityType: att.entityType, entityId: att.entityId, factoryId: att.factoryId, readonly: true },
+      global: { plugins: [ElementPlus], stubs: { transition: false } },
+    });
+    try {
+      await flushPromises();
+      expect(getAttachmentDownloadUrl).not.toHaveBeenCalled();
+      const show = async () => {
+        await wrapper.get('.att-thumb').trigger('click');
+        await flushPromises();
+      };
+      const close = async () => {
+        await wrapper.get('.el-dialog__headerbtn').trigger('click');
+        await vi.waitFor(() => expect(wrapper.find('iframe').exists()).toBe(false));
+      };
+      await show();
+      expect(wrapper.get('iframe').attributes('src')).toBe(signedUrl);
+      await close();
+      await show();
+      expect(wrapper.text()).toContain('Attachment access denied');
+      expect(wrapper.find('iframe').exists()).toBe(false);
+      await close();
+      await show();
+      expect(wrapper.get('iframe').attributes('src')).toContain('sig=reopened');
+      expect(getAttachmentDownloadUrl).toHaveBeenCalledTimes(3);
+      expect(getAttachmentDownloadUrl).toHaveBeenLastCalledWith(att.id, 'F006');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['R2', ''])('discards a late PDF link when the receipt context changes to "%s"', async entityId => {
+    const att = attachment('previous-receipt.pdf', 'application/pdf');
+    vi.mocked(listAttachments)
+      .mockResolvedValueOnce({ success: true, data: [att] })
+      .mockResolvedValueOnce({ success: true, data: [] });
+    let release: () => void = () => {};
+    vi.mocked(getAttachmentDownloadUrl).mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ success: true, data: { url: signedUrl } });
+    }));
+    const wrapper = mount(AttachmentList, {
+      props: { entityType: 'PURCHASE_RECEIPT', entityId: 'R1', factoryId: 'F1' },
+      global: { plugins: [ElementPlus] },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('.att-thumb').trigger('click');
+      expect(getAttachmentDownloadUrl).toHaveBeenCalledExactlyOnceWith(att.id, 'F1');
+      await wrapper.setProps({ entityId });
+      release();
+      await flushPromises();
+      expect(wrapper.find('iframe').exists()).toBe(false);
+      expect(wrapper.find('.el-dialog').exists()).toBe(false);
+      expect(wrapper.find('.att-thumb').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it('keeps image preview and its actual source for PHOTO PNG', async () => {
