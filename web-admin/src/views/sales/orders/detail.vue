@@ -1991,9 +1991,8 @@ const approvalTimeline = computed<Array<{
     nodes.push({
       type: isApproved ? 'success' : 'danger',
       title: isApproved ? 'OA 审批通过' : 'OA 审批驳回',
-      user: o.financeReviewedByName
-        ? String(o.financeReviewedByName)
-        : (o.financeReviewedBy ? `审批账号 ${o.financeReviewedBy}` : '系统自动审批'),
+      user: String(o.financeReviewedByName || '').trim()
+        || t(o.financeReviewedBy ? 'sales.orderEntry.reviewerUnavailable' : 'sales.orderEntry.systemReview'),
       time: String(o.financeReviewedAt),
       notes: o.financeReviewNotes ? String(o.financeReviewNotes) : undefined,
     });

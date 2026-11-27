@@ -43,7 +43,11 @@ describe('sales order detail display-unit contract', () => {
     // 无待处理时只在页签名后挂中性计数「（n）」, 有待处理才挂徽标
     expect(detailSource).toContain("!actionableDeliveries.value && deliveries.value.length ? `（${deliveries.value.length}）` : ''");
     expect(detailSource).toContain('{{ formatBusinessDateTime(node.time) }}');
-    expect(detailSource).toContain("'系统自动审批'");
+    const zhSales = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../../locales/zh-CN/sales.json'), 'utf8'));
+    expect(detailSource).toContain("t(o.financeReviewedBy ? 'sales.orderEntry.reviewerUnavailable' : 'sales.orderEntry.systemReview')");
+    expect(zhSales['sales.orderEntry.systemReview']).toBe('系统自动审批');
+    expect(zhSales['sales.orderEntry.reviewerUnavailable']).toBe('审批人姓名未记录');
+    expect(detailSource).not.toContain('审批账号 ${o.financeReviewedBy}');
     expect(detailSource).toContain('未填写（历史数据）');
     expect(detailSource).toContain('shipmentForm.deliveryMethod');
   });
