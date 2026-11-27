@@ -18,8 +18,38 @@ class FactoryRoleAssignmentContractTest {
     void ordinaryRolesAreBoundedByTheCallersLevel() {
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "workshop_supervisor");
         FactoryRoleAssignment.require(actor, "TEST", FactoryUserRole.team_leader);
-        FactoryRoleAssignment.require(actor, "TEST", FactoryUserRole.workshop_supervisor);
+        assertThatThrownBy(() -> FactoryRoleAssignment.require(actor, "TEST", FactoryUserRole.workshop_supervisor))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
         assertThatThrownBy(() -> FactoryRoleAssignment.require(actor, "TEST", FactoryUserRole.hr_admin))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+    }
+
+    @Test
+    void managementRequiresTargetRankCheck() {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "workshop_supervisor");
+        var target = new User();
+        target.setId(2L);
+        target.setFactoryId("TEST");
+        target.setRoleCode("workshop_supervisor");
+        FactoryRoleAssignment.requireManage(actor, target);
+
+        target.setRoleCode("hr_admin");
+        assertThatThrownBy(() -> FactoryRoleAssignment.requireManage(actor, target))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+    }
+
+    @Test
+    void legacyFactoryManagerCanManageOrdinaryUsersWithoutGainingRoleAssignmentAuthority() {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "factory_admin");
+        var target = new User();
+        target.setFactoryId("TEST");
+        target.setRoleCode("operator");
+        FactoryRoleAssignment.requireManage(actor, target);
+        assertThatThrownBy(() -> FactoryRoleAssignment.require(actor, "TEST", FactoryUserRole.operator))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+        target.setRoleCode("factory_super_admin");
+        assertThatThrownBy(() -> FactoryRoleAssignment.requireManage(actor, target))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
     }
 

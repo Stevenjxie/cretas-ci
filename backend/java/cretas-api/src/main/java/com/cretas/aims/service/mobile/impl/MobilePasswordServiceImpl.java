@@ -6,11 +6,14 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.mobile.MobilePasswordService;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +42,8 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     private final SessionRepository sessionRepository;
     private final PasswordEncoder passwordEncoder;
     private final TempTokenService tempTokenService;
+    @Autowired
+    private JdbcTemplate organizationJdbc;
 
     private static final String PASSWORD_RESET = "password_reset";
     private static final Set<String> VERIFICATION_TYPES = Set.of(PASSWORD_RESET, "phone_verify", "login_verify");
@@ -109,8 +114,10 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     @Override
     @Transactional
     public void resetPassword(String factoryId, String username, String newPassword) {
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         User user = userRepository.findByFactoryIdAndUsername(factoryId, username)
                 .orElseThrow(() -> new ResourceNotFoundException("用户不存在"));
+        FactoryRoleAssignment.requireManage(FactoryRoleAssignment.currentActor(userRepository), user);
 
         // 更新密码
         user.setPasswordHash(passwordEncoder.encode(newPassword));

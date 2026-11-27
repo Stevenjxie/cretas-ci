@@ -251,13 +251,13 @@ class UserDisableConfirmationContractTest {
 
         target.setIsActive(null);
         when(userRepository.findById(11L)).thenReturn(Optional.of(target));
-        assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+        assertThatThrownBy(() -> deactivateAsPlatform(service))
                 .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
                 .hasMessageContaining("状态");
 
         target.setIsActive(false);
         target.setDeletedAt(java.time.LocalDateTime.now());
-        assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+        assertThatThrownBy(() -> deactivateAsPlatform(service))
                 .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
     }
 
@@ -268,26 +268,26 @@ class UserDisableConfirmationContractTest {
         when(userRepository.deactivateIfEligible(eq("F-CONFIRM"), eq(11L), any())).thenReturn(0);
 
         when(userRepository.findById(11L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+        assertThatThrownBy(() -> deactivateAsPlatform(service))
                 .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
 
         target.setFactoryId("F-OTHER");
         when(userRepository.findById(11L)).thenReturn(Optional.of(target));
-        assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+        assertThatThrownBy(() -> deactivateAsPlatform(service))
                 .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
                 .hasMessageContaining("无权");
 
         target.setFactoryId("F-CONFIRM");
         target.setRoleCode("operator");
         target.setPosition(" 平台管理员 ");
-        assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+        assertThatThrownBy(() -> deactivateAsPlatform(service))
                 .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
                 .hasMessageContaining("保护");
 
         target.setPosition(null);
         target.setIsActive(false);
-        service.deactivateUser("F-CONFIRM", 11L);
-        verify(userRepository, times(4)).deactivateIfEligible(eq("F-CONFIRM"), eq(11L), any());
+        deactivateAsPlatform(service);
+        verify(userRepository).deactivateIfEligible(eq("F-CONFIRM"), eq(11L), any());
     }
 
     @Test
@@ -303,12 +303,12 @@ class UserDisableConfirmationContractTest {
                     .isProtectedFromFactoryDeactivation(normalizedAlias)).isTrue();
             target.setRoleCode(normalizedAlias);
             target.setPosition("operator");
-            assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+            assertThatThrownBy(() -> deactivateAsPlatform(service))
                     .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
                     .hasMessageContaining("保护");
             target.setRoleCode("operator");
             target.setPosition(normalizedAlias);
-            assertThatThrownBy(() -> service.deactivateUser("F-CONFIRM", 11L))
+            assertThatThrownBy(() -> deactivateAsPlatform(service))
                     .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
                     .hasMessageContaining("保护");
         }
@@ -320,7 +320,7 @@ class UserDisableConfirmationContractTest {
         }
         target.setRoleCode("permission_admin");
         target.setPosition(null);
-        service.deactivateUser("F-CONFIRM", 11L);
+        deactivateAsPlatform(service);
         verify(userRepository, never()).save(any());
     }
 
@@ -328,6 +328,8 @@ class UserDisableConfirmationContractTest {
     void realGatewayLeaseAndLedgerExecuteBoundTargetOnceThenReplayWithoutSecondBusinessWrite()
             throws Exception {
         stubValidActor();
+        when(userRepository.findByIdAndFactoryId(10L, "F-CONFIRM")).thenReturn(Optional.of(actor));
+        when(userRepository.findById(11L)).thenReturn(Optional.of(target));
         when(userRepository.deactivateIfEligible(eq("F-CONFIRM"), eq(11L), any())).thenReturn(1);
         UserServiceImpl actualService = new UserServiceImpl(userRepository,
                 mock(FactoryRepository.class), mock(UserMapper.class), mock(PasswordEncoder.class),
@@ -435,6 +437,14 @@ class UserDisableConfirmationContractTest {
 
     private ToolCall call(String arguments) {
         return ToolCall.of("confirmation-1", "user_disable", arguments);
+    }
+
+    private void deactivateAsPlatform(UserServiceImpl service) {
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 90L, null, "super_admin"))) {
+            service.deactivateUser("F-CONFIRM", 11L);
+        }
     }
 
     private void stubValidActor() {

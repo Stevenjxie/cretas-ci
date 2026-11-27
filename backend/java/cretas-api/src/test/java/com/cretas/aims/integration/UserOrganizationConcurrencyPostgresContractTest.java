@@ -5,6 +5,8 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.mapper.UserMapper;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.impl.UserServiceImpl;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.exception.BusinessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
@@ -34,9 +36,9 @@ class UserOrganizationConcurrencyPostgresContractTest {
             try {
                 var first=target(url,schema,"org_first_"+schema,user,secret,reachedSave,commitFirst);
                 var second=target(url,schema,secondApp,user,secret,null,null);
-                Future<?> a=executor.submit(()->first.tx.execute(s->{first.service.updateUser("F1",1L,request(2));return null;}));
+                Future<?> a=executor.submit(()->executeAsPlatform(first, ()->first.service.updateUser("F1",1L,request(2))));
                 assertThat(reachedSave.await(5,TimeUnit.SECONDS)).isTrue();
-                Future<?> b=executor.submit(()->second.tx.execute(s->{second.service.updateUser("F1",2L,request(1));return null;}));
+                Future<?> b=executor.submit(()->executeAsPlatform(second, ()->second.service.updateUser("F1",2L,request(1))));
                 long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);boolean waiting=false;
                 while(System.nanoTime()<deadline) {
                     try(PreparedStatement q=admin.prepareStatement("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=? AND wait_event_type='Lock' AND wait_event='advisory')")) {q.setString(1,secondApp);try(ResultSet rs=q.executeQuery()){rs.next();waiting=rs.getBoolean(1);}}
@@ -62,14 +64,14 @@ class UserOrganizationConcurrencyPostgresContractTest {
                 statement.execute("INSERT INTO "+schema+".users VALUES(12,'F1',true,NULL)");
                 if(!activeLeaf)statement.execute("UPDATE "+schema+".users SET is_active=false WHERE id=11");
                 var target=target(url,schema,"org_depth_"+schema,user,secret,null,null);
-                assertThatThrownBy(()->target.tx.execute(s->{target.service.updateUser("F1",1L,request(12));return null;}))
+                assertThatThrownBy(()->executeAsPlatform(target, ()->target.service.updateUser("F1",1L,request(12))))
                     .isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(400));
                 try(ResultSet rs=statement.executeQuery("SELECT reports_to FROM "+schema+".users WHERE id=1")){rs.next();assertThat(rs.getObject(1)).isNull();}
                 if(!activeLeaf){
-                    target.tx.execute(s->{target.service.activateUser("F1",11L);return null;});
+                    executeAsPlatform(target, ()->target.service.activateUser("F1",11L));
                     try(ResultSet rs=statement.executeQuery("SELECT is_active FROM "+schema+".users WHERE id=11")){rs.next();assertThat(rs.getBoolean(1)).isTrue();}
                 }
-                target.tx.execute(s->{target.service.updateUser("F1",2L,request(12));return null;});
+                executeAsPlatform(target, ()->target.service.updateUser("F1",2L,request(12)));
                 try(ResultSet rs=statement.executeQuery("SELECT reports_to FROM "+schema+".users WHERE id=2")){rs.next();assertThat(rs.getLong(1)).isEqualTo(12);}
             } finally {statement.execute("DROP SCHEMA "+schema+" CASCADE");}
         }
@@ -85,7 +87,7 @@ class UserOrganizationConcurrencyPostgresContractTest {
                 statement.execute("CREATE TABLE "+schema+".users(id bigint PRIMARY KEY,factory_id varchar,is_active boolean,reports_to bigint,deleted_at timestamp)");
                 statement.execute("INSERT INTO "+schema+".users VALUES(1,'F1',true,NULL,NULL),(2,'F1',true,NULL,CURRENT_TIMESTAMP)");
                 var target=target(url,schema,"soft_deleted_manager",login,secret,null,null);
-                assertThatThrownBy(()->target.tx.execute(s->{target.service.updateUser("F1",1L,request(2));return null;}))
+                assertThatThrownBy(()->executeAsPlatform(target, ()->target.service.updateUser("F1",1L,request(2))))
                         .isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(404));
                 try(var rows=statement.executeQuery("SELECT reports_to FROM "+schema+".users WHERE id=1")) {
                     assertThat(rows.next()).isTrue();assertThat(rows.getObject(1)).isNull();
@@ -94,6 +96,12 @@ class UserOrganizationConcurrencyPostgresContractTest {
         }
     }
     private record Target(UserServiceImpl service,TransactionTemplate tx) {}
+    private static void executeAsPlatform(Target target, Runnable action) {
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 90L, null, "super_admin"))) {
+            target.tx.executeWithoutResult(status -> action.run());
+        }
+    }
     private static Target target(String url,String schema,String app,String login,String secret,CountDownLatch reached,CountDownLatch release) {
         var ds=new DriverManagerDataSource(url+(url.contains("?")?"&":"?")+"currentSchema="+schema+"&ApplicationName="+app,login,secret);
         var jdbc=new JdbcTemplate(ds);var users=mock(UserRepository.class);

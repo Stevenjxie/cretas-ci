@@ -133,7 +133,7 @@ public class UserMapper {
         }
         // Apr 20 Bug BR-13 fix: roleCode 之前在此 mapper 被 ignore, 导致 /users/{id} PUT
         // 送 roleCode 无效 (用户 "角色变更保存, 更新失败"). 现补 update.
-        if (request.getRoleCode() != null) {
+        if (request.isRoleCodeProvided() && request.getRoleCode() != null) {
             com.cretas.aims.security.PlatformRoleBoundary.refuseOnFactoryUser(request.getRoleCode().name(), user.getRoleCode());
             user.setRoleCode(request.getRoleCode().name());
         }

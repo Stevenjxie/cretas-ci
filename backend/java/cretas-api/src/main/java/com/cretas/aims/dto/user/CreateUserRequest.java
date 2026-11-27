@@ -53,6 +53,14 @@ public class CreateUserRequest {
     @Schema(description = "角色代码", required = true)
     private FactoryUserRole roleCode = FactoryUserRole.unactivated;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean roleCodeProvided;
+
+    public void setRoleCode(FactoryUserRole roleCode) {
+        this.roleCode = roleCode;
+        this.roleCodeProvided = true;
+    }
+
     /**
      * 部门 —— 自由文本, ⛔ 不是枚举。
      *

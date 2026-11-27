@@ -6,6 +6,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.UserMapper;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.impl.UserServiceImpl;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,12 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class UserOrganizationContractTest {
+    private AuthenticatedActor.ActorScope actorScope;
+    @org.junit.jupiter.api.BeforeEach void bindActor() {
+        actorScope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 90L, null, "super_admin"));
+    }
+    @org.junit.jupiter.api.AfterEach void closeActor() { actorScope.close(); }
     private final UserRepository users=mock(UserRepository.class);
     private final Map<Long,User> rows=new HashMap<>();
     private final UserMapper mapper=new UserMapper();

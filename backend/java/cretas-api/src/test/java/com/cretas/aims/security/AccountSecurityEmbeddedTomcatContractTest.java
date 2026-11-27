@@ -305,6 +305,18 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(login("F001", "worker", "New-Pass-456").status()).isEqualTo(200);
     }
 
+    @Test
+    void hrCannotResetAHigherRankedAccountPassword() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        Reply caller = login("F001", "hr", PASSWORD);
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=boss&newPassword=" + query("New-Pass-456"),
+                access(caller), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(403);
+        assertThat(reset.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        assertThat(login("F001", "boss", PASSWORD).status()).isEqualTo(200);
+    }
+
     // ---------- helpers ----------
 
     private Reply phaseOne(String phone, String factoryId) {

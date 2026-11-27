@@ -103,6 +103,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -337,6 +338,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
                 .andExpect(status().isOk());
         assertThat(userRepository.findById(TARGET).orElseThrow().getRoleCode()).isEqualTo("factory_super_admin");
 
+        when(userRepository.findById(TARGET)).thenReturn(Optional.of(user(TARGET, "operator")));
         mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"viewer\"}"))
                 .andExpect(status().isOk())
@@ -346,6 +348,98 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
                 .andExpect(status().isOk());
         assertThat(userRepository.findById(TARGET).orElseThrow().getRoleCode()).isEqualTo("operator");
         assertThat(calls(userRepository, "save")).isEqualTo(4);
+    }
+
+    @Test
+    void higherRankedAccountRejectsEveryManagementWrite() throws Exception {
+        String path = "/api/mobile/F001/users/" + TARGET;
+        var target = user(TARGET, "factory_super_admin");
+        when(userRepository.findById(TARGET)).thenReturn(Optional.of(target));
+        for (var request : java.util.List.of(
+                put(path + "/role").param("newRole", "viewer"),
+                put(path).contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"viewer\"}"),
+                put(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roleCode\":\"factory_super_admin\",\"fullName\":\"测试员工\"}"),
+                put(path).contentType(MediaType.APPLICATION_JSON).content("{\"isActive\":false}"),
+                post(path + "/deactivate"),
+                delete(path))) {
+            mvc.perform(request.header("Authorization", "Bearer " + hrAdmin))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+        }
+        assertThat(target.getRoleCode()).isEqualTo("factory_super_admin");
+        assertThat(target.getIsActive()).isTrue();
+        assertThat(calls(userRepository, "save")).isZero();
+        assertThat(calls(userRepository, "deactivateIfEligible")).isZero();
+        assertThat(calls(userRepository, "delete")).isZero();
+
+        mvc.perform(put(path).header("Authorization", "Bearer " + factoryAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fullName\":\"授权编辑\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.roleCode").value("factory_super_admin"));
+        mvc.perform(put(path + "/role").header("Authorization", "Bearer " + realPlatform).param("newRole", "viewer"))
+                .andExpect(status().isOk());
+        assertThat(target.getRoleCode()).isEqualTo("viewer");
+        when(userRepository.deactivateIfEligible(org.mockito.ArgumentMatchers.eq("F001"),
+                org.mockito.ArgumentMatchers.eq(TARGET), any())).thenReturn(1);
+        mvc.perform(post(path + "/deactivate").header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isOk());
+        mvc.perform(delete(path).header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isOk());
+        assertThat(calls(userRepository, "save")).isEqualTo(2);
+        assertThat(calls(userRepository, "deactivateIfEligible")).isEqualTo(1);
+        assertThat(calls(userRepository, "delete")).isEqualTo(1);
+    }
+
+    @Test
+    void editingUnchangedRoleAndAssigningAnotherRoleHaveDistinctChecks() throws Exception {
+        String path = "/api/mobile/F001/users/" + TARGET;
+        var peer = user(TARGET, "hr_admin");
+        when(userRepository.findById(TARGET)).thenReturn(Optional.of(peer));
+        for (String role : java.util.List.of("permission_admin", "finance_manager", "production_manager")) {
+            mvc.perform(put(path + "/role").param("newRole", role).header("Authorization", "Bearer " + hrAdmin))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        }
+        for (var entry : Map.of(ACTOR, hrAdmin, FACTORY_ADMIN, factoryAdmin).entrySet()) {
+            String self = "/api/mobile/F001/users/" + entry.getKey();
+            mvc.perform(put(self + "/role").param("newRole", "viewer").header("Authorization", "Bearer " + entry.getValue()))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("SELF_ROLE_CHANGE_FORBIDDEN"));
+            mvc.perform(put(self).header("Authorization", "Bearer " + entry.getValue())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"viewer\"}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("SELF_ROLE_CHANGE_FORBIDDEN"));
+        }
+        assertThat(calls(userRepository, "save")).isZero();
+
+        for (String body : java.util.List.of("{\"roleCode\":\"hr_admin\",\"fullName\":\"授权编辑\"}",
+                "{\"fullName\":\"保留角色\"}")) {
+            mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.roleCode").value("hr_admin"));
+        }
+        assertThat(peer.getRoleCode()).isEqualTo("hr_admin");
+        assertThat(calls(userRepository, "save")).isEqualTo(2);
+    }
+
+    @Test
+    void csvInvitationAuthorizationRunsBeforeAnyRowSave() throws Exception {
+        when(whitelistRepository.save(any(Whitelist.class))).thenAnswer(call -> call.getArgument(0));
+        String path = "/api/mobile/F001/whitelist/import";
+        String ordinary = "phone,name,department,position\n13800000000,员工,车间,operator";
+        String mixed = ordinary + "\n13800000001,员工,管理,factory_super_admin";
+        mvc.perform(post(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.TEXT_PLAIN).content(mixed))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN"));
+        assertThat(calls(whitelistRepository, "save")).isZero();
+        mvc.perform(post(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.TEXT_PLAIN).content(ordinary))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.successCount").value(1));
+        mvc.perform(post(path).header("Authorization", "Bearer " + factoryAdmin)
+                        .contentType(MediaType.TEXT_PLAIN).content(mixed))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.successCount").value(2));
+        assertThat(calls(whitelistRepository, "save")).isEqualTo(3);
     }
 
     @Test
@@ -435,6 +529,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
                 new Scenario("hr_admin", "factory_super_admin", true),
                 new Scenario("factory_super_admin", "factory_super_admin", false),
                 new Scenario("hr_admin", "operator", false))) {
+            when(userRepository.findById(TARGET)).thenReturn(Optional.of(user(TARGET, "operator")));
             long actorId = scenario.caller().equals("factory_super_admin") ? FACTORY_ADMIN : ACTOR;
             var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actorId, "F001", scenario.caller());
             Map<String, Object> context = Map.of("factoryId", "F001", "userId", actorId);
@@ -487,7 +582,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     }
 
     @Test
-    @DisplayName("factory HR cannot turn a user into a platform role, but can edit one that already holds it")
+    @DisplayName("factory HR cannot assign platform roles or edit a legacy platform-role holder")
     void updateCannotGrant() throws IOException {
         assertThat(send("PUT", "/api/mobile/F001/users/" + TARGET, hrAdmin, "{\"roleCode\":\"platform_admin\"}").status())
                 .isEqualTo(403);
@@ -501,7 +596,10 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
                 .as("positive control: an ordinary role change works").isEqualTo(200);
         assertThat(send("PUT", "/api/mobile/F001/users/" + LEGACY, hrAdmin,
                 "{\"phone\":\"13800000001\",\"roleCode\":\"platform_admin\"}").status())
-                .as("keeping the value it already holds is not a grant").isEqualTo(200);
+                .isEqualTo(403);
+        assertThat(send("PUT", "/api/mobile/F001/users/" + LEGACY, factoryAdmin,
+                "{\"phone\":\"13800000001\",\"roleCode\":\"platform_admin\"}").status())
+                .as("an authorized factory administrator can keep the existing role").isEqualTo(200);
     }
 
     @Test
