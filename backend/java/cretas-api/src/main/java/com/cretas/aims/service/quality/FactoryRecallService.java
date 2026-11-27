@@ -263,7 +263,8 @@ public class FactoryRecallService {
         if (isBlank(reason)) {
             throw new BusinessException(400, "召回原因不能为空");
         }
-        ProductionBatch batch = loadBatch(factoryId, batchId, true);
+        ProductionBatch batch = QualityProductionBatchLock.lock(productionBatchRepository, entityManager, factoryId, batchId)
+                .orElseThrow(() -> new BusinessException(404, "生产批次不存在或不属于当前工厂"));
         RecallEvent existing = findActiveEventForBatch(factoryId, batchId);
         if (existing != null) {
             return eventView(factoryId, existing, batch);

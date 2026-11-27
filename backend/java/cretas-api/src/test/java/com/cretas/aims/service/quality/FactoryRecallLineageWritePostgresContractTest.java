@@ -4,6 +4,9 @@ import com.cretas.aims.dto.quality.FactoryRecallDTO;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
 import com.cretas.aims.entity.DisposalRecord;
 import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.service.QualityDispositionRuleService.DispositionAction;
 import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.QualityStatus;
@@ -97,7 +100,7 @@ import static org.mockito.Mockito.when;
 @Import({LinkArrayServiceImpl.class, ReturnOrderServiceImpl.class, FactoryRecallFollowUpService.class,
         QualityDispositionInventoryService.class, FinishedGoodsRecallGuard.class,
         FinishedGoodsFeedServiceImpl.class, IntermediateOwnershipGuard.class,
-        DisposalRecordService.class, DisposalCostAccountingService.class})
+        DisposalRecordService.class, DisposalCostAccountingService.class, QualityDispositionDecisionGuard.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class FactoryRecallLineageWritePostgresContractTest {
     private static final String FACTORY = "QA-RECALL-WRITE";
@@ -117,6 +120,8 @@ class FactoryRecallLineageWritePostgresContractTest {
     @Autowired private FactoryRecallService recall;
     @Autowired private FactoryRecallFollowUpService followUp;
     @Autowired private QualityDispositionInventoryService disposition;
+    @Autowired private QualityDispositionDecisionGuard decisionGuard;
+    @Autowired private ProductionBatchRepository productionBatches;
     @Autowired private FinishedGoodsFeedServiceImpl feed;
     @Autowired private DisposalRecordService disposals;
     @Autowired private FinishedGoodsBatchRepository finishedGoods;
@@ -859,6 +864,59 @@ class FactoryRecallLineageWritePostgresContractTest {
                 }
             } finally {
                 letFirstCommit.countDown();
+            }
+        }
+    }
+
+    @Test
+    void reviewedDispositionAndPassedBatchReleaseUseTheSamePlanLockOrder() throws Exception {
+        String plan = "QA-B326-PLAN";
+        String inspectionId = "QA-B326-INSPECTION";
+        Long low = tx(() -> {
+            var earlier = production("QA-B326-LOW", "QA-B326-SKU", "kg");
+            earlier.setProductionPlanId(plan);
+            earlier.setQualityStatus(QualityStatus.PASSED);
+            var later = production("QA-B326-HIGH", "QA-B326-SKU", "kg");
+            later.setProductionPlanId(plan);
+            later.setQualityStatus(QualityStatus.FAILED);
+            var inspection = new QualityInspection();
+            inspection.setId(inspectionId);
+            inspection.setFactoryId(FACTORY);
+            inspection.setProductionBatchId(later.getId());
+            inspection.setInspectorId(7L);
+            inspection.setInspectionDate(LocalDate.now());
+            inspection.setSampleSize(BigDecimal.ONE);
+            inspection.setPassCount(BigDecimal.ZERO);
+            inspection.setFailCount(BigDecimal.ONE);
+            inspection.setPassRate(BigDecimal.ZERO);
+            inspection.setResult("FAIL");
+            em.persist(inspection);
+            return earlier.getId();
+        });
+        var releasePid = new CompletableFuture<Integer>();
+        var proceed = new CountDownLatch(1);
+        var reviewedPid = new CompletableFuture<Integer>();
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var release = threads.submit(() -> tx(() -> {
+                productionBatches.findByIdAndFactoryIdForUpdate(low, FACTORY).orElseThrow();
+                waitBeforeCommit(releasePid, proceed);
+                return disposition.releaseHeldGoodsOfPassedBatch(FACTORY, low);
+            }));
+            try {
+                int blocker = releasePid.get(20, TimeUnit.SECONDS);
+                var reviewed = threads.submit(() -> tx(() -> {
+                    reviewedPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    var inspection = decisionGuard.lockInspection(FACTORY, em.find(QualityInspection.class, inspectionId));
+                    return disposition.applyDisposition(inspection, DispositionAction.SCRAP, true);
+                }));
+                int waiter = reviewedPid.get(20, TimeUnit.SECONDS);
+                await().atMost(Duration.ofSeconds(15)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, blocker, waiter)));
+                proceed.countDown();
+                assertThat(release.get(20, TimeUnit.SECONDS).getBatchQualityStatus()).isEqualTo("PASSED");
+                assertThat(reviewed.get(20, TimeUnit.SECONDS).getBatchQualityStatus()).isEqualTo("SCRAPPED");
+            } finally {
+                proceed.countDown();
             }
         }
     }

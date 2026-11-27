@@ -1133,6 +1133,10 @@ class FactoryRecallServiceContractTest {
 
     private void assertCreateAllowed(FactoryRecallDTO.RecallView preview) {
         assertNull(preview.getOperationBlockedReason());
+        if (batch.getProductionPlanId() != null) {
+            when(productionBatchRepository.lockAllIdsInPlan(FACTORY, batch.getProductionPlanId()))
+                    .thenReturn(List.of(BATCH_ID));
+        }
         when(recallEventRepository.saveAndFlush(any(RecallEvent.class))).thenAnswer(invocation -> {
             RecallEvent saved = invocation.getArgument(0);
             saved.setId(901L);
