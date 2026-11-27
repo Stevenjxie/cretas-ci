@@ -12,11 +12,14 @@ import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.AIAuditLogRepository;
 import com.cretas.aims.repository.AIQuotaUsageRepository;
 import com.cretas.aims.repository.config.AIQuotaConfigRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.cretas.aims.service.CacheService;
 import com.cretas.aims.service.reports.OperatingReportGenerator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -59,6 +62,13 @@ class AIEnterpriseServiceProcessSecretPromptTest {
     private ExecutorService sse;
     private final Map<Long, AIAnalysisResult> stored = new HashMap<>();
     private long nextId = 100L;
+
+    @AfterEach
+    void stopSse() {
+        if (sse != null) {
+            sse.shutdownNow();
+        }
+    }
 
     private AIEnterpriseService service(ProcessSecretLlmCostScope scope) throws Exception {
         AIAnalysisService basic = new AIAnalysisService();
@@ -404,6 +414,14 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         com.cretas.aims.service.reports.OperatingReportProjection projection =
                 new com.cretas.aims.service.reports.OperatingReportProjection(codec);
         ReflectionTestUtils.setField(projection, "secretScope", scope);
+        // These cases exercise process secrecy while holding the independent ledger decision fixed.
+        var ledger = mock(ArApAmountAccess.class);
+        when(ledger.current(FACTORY)).thenAnswer(invocation -> {
+            var actor = AuthenticatedActor.fromCurrentExecution().orElseThrow();
+            var ledgerScope = actor.isPlatformAdmin() ? ArApAmountAccess.Scope.DENIED : ArApAmountAccess.Scope.FACTORY;
+            return new ArApAmountAccess.Decision(FACTORY, actor, ledgerScope, List.of());
+        });
+        ReflectionTestUtils.setField(projection, "arApAmounts", ledger);
         ReflectionTestUtils.setField(service, "operatingProjection", projection);
         ReflectionTestUtils.setField(service, "operatingCodec", codec);
         when(results.findByFactoryIdAndExpiresAtAfterOrderByCreatedAtDesc(eq(FACTORY), any()))
@@ -482,6 +500,21 @@ class AIEnterpriseServiceProcessSecretPromptTest {
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getReportDetail(OTHER_FACTORY, id, true))
                     .hasMessageContaining("无权访问此报告");
         }
+    }
+
+    @Test
+    void processOwnerWithAnOwnerScopedLedgerCannotReadTheUnstructuredFinancialBody() throws Exception {
+        AIEnterpriseService service = readableService(protectedScope());
+        var projection = ReflectionTestUtils.getField(service, "operatingProjection");
+        var ledger = (ArApAmountAccess) ReflectionTestUtils.getField(projection, "arApAmounts");
+        doReturn(new ArApAmountAccess.Decision(FACTORY, owner(), ArApAmountAccess.Scope.OWNERS, List.of(OWNER)))
+                .when(ledger).current(FACTORY);
+        timeRangeAs(service, FACTORY, owner());
+        long id = stored.keySet().iterator().next();
+
+        assertThat(stored.get(id).getAnalysisText()).isEqualTo("新分析");
+        assertThat(detailAs(service, id, owner()).getReportAnalysis()).isNull();
+        assertThat(summaryAs(service, id, owner()).getFinancialSummaryText()).isNull();
     }
 
     @Test

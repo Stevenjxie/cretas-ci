@@ -497,7 +497,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceSensitiveJac
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/Sp9Sp10CostMaskingIT.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIAnalysisServiceProcessSecretPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIAnalysisServicePythonClientTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceProcessSecretPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamEgressTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceTenantForwardingTest.java
@@ -698,7 +697,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/CostCarryo
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/DisposalCostAccountingServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/FinancePaymentReferenceLockTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/FinanceReportExportTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/IncomeStatementPriceMaskingTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/IncomeStatementServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/InvoiceServiceImplAutoTodoTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/MonthCloseServiceTest.java
@@ -740,7 +738,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/hr/impl/SalaryItem
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/hr/impl/SalarySpecialDeductionServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/AIContextEndpointsProcessSecretTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/AIIntentServiceContextTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/AIIntentServiceImplPythonIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/AnalysisNumberProvenanceWiringTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ApprovalChainServiceCanvasCutoverTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ApprovalWorkflowServiceImplTest.java

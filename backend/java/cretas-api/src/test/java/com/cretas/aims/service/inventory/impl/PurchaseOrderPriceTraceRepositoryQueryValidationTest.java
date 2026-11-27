@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.inventory.TradeJpaQueryTestSupport;
@@ -177,7 +178,9 @@ class PurchaseOrderPriceTraceRepositoryQueryValidationTest extends TradeJpaQuery
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
         var mvc = MockMvcBuilders.standaloneSetup(new PurchaseController(service, null, mobile, permissions, users, null, null))
-                .setControllerAdvice(advice, new GlobalExceptionHandler()).build();
+                .setControllerAdvice(advice, new GlobalExceptionHandler())
+                .addFilters(new PriceSensitiveContextFilter())
+                .build();
 
         String line = lineJson("M1", "11");
         String path = "/api/mobile/" + FACTORY + "/purchase/orders";

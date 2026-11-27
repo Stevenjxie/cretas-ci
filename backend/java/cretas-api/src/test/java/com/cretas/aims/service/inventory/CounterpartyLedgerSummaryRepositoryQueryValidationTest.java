@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.CustomerController;
 import com.cretas.aims.controller.SupplierController;
 import com.cretas.aims.controller.finance.ArApController;
@@ -418,7 +419,9 @@ class CounterpartyLedgerSummaryRepositoryQueryValidationTest extends TradeJpaQue
         return MockMvcBuilders.standaloneSetup(new CustomerController(customer, null, null, null),
                         new SupplierController(supplier, null, null, null, null), arAp)
                 .addInterceptors(new DataScopeRouteInterceptor(resolver, config))
-                .setControllerAdvice(advice, new GlobalExceptionHandler()).build();
+                .setControllerAdvice(advice, new GlobalExceptionHandler())
+                .addFilters(new PriceSensitiveContextFilter())
+                .build();
     }
 
     private void assertHttpTotals(MockMvc mvc, long actorId, String role, CounterpartyType type, String id,

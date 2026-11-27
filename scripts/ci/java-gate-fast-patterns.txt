@@ -47,3 +47,6 @@ MaterialBatchServiceImplLowStockEventTest
 # 强制插单收尾 (并行网关按岗位推进节点): 并行分支用例写在引擎测试类里, 原先不在 PR 选择范围
 WorkflowEngineServiceImplTest
 PurchaseOrderPdfServiceImplTest
+IncomeStatementPriceMaskingTest
+AIEnterpriseServiceProcessSecretPromptTest
+AIIntentServiceImplPythonIntegrationTest

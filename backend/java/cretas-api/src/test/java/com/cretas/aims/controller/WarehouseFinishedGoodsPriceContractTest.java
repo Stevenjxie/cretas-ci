@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.entity.Factory;
@@ -62,6 +63,7 @@ class WarehouseFinishedGoodsPriceContractTest {
                 finishedGoodsBatchRepository, factoryWarehouseRepository,
                 materialBatchMapper, materialBatchService);
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                .addFilters(new PriceSensitiveContextFilter())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(
                         new ObjectMapper().registerModule(new JavaTimeModule()))).build();
     }

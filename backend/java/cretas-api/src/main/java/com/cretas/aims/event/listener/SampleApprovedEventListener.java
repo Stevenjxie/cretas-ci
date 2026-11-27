@@ -43,7 +43,7 @@ import java.util.Optional;
  * </ol>
  *
  * <p>@Async + @Transactional: listener 异步执行, 不阻塞 approveSample HTTP 响应.
- * Approve 主事务提交后才调度监听器，监听器内的写入在异步线程的新事务中完成。
+ * Approve 主事务内发布事件，提交后才调度监听器。监听器在异步线程的新事务中重读样品并完成写入。
  *
  * @author Cretas Team / Track F (Sprint 2)
  * @since 2026-05-15 (extended from QuotationTask-only listener)

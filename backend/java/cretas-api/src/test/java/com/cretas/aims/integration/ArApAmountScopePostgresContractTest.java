@@ -1,5 +1,9 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.PriceSensitiveContext;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -321,6 +325,7 @@ class ArApAmountScopePostgresContractTest {
                 new com.cretas.aims.controller.CustomerCreditController(creditService))
                 .setControllerAdvice(advice, new com.cretas.aims.exception.GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+                .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(permissionInterceptor)
                 .build();
         formatter = new ResultFormatterServiceImpl();
@@ -348,6 +353,9 @@ class ArApAmountScopePostgresContractTest {
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(overview.get("totalReceivable").isNull()).isTrue();
                 assertThat(overview.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+                assertThat(PriceSensitiveContext.shouldHide(PriceSensitive.PURCHASE))
+                        .as("the denied HTTP response must release its purchase price mask on this worker")
+                        .isFalse();
             }
             if (actor == finance) {
                 assertThat(report.get("totalRevenue").decimalValue()).isEqualByComparingTo("710.15");

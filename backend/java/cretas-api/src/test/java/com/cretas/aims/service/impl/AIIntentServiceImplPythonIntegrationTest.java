@@ -5,12 +5,16 @@ import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.service.intent.AiLevelIntentCachePolicy;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -22,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -99,6 +104,64 @@ class AIIntentServiceImplPythonIntegrationTest {
                 .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC)
                 .userInput(userInput)
                 .build();
+    }
+
+    @Test
+    void retriesUnverifiedExactAndBindsCatalogAccessToTheNewDecision() {
+        String query = "查询订单";
+        var shortcut = buildRealMatch("UNVERIFIED_EXACT", query).toBuilder()
+                .matchMethod(IntentMatchResult.MatchMethod.EXACT).build();
+        var decision = buildRealMatch("ORDER_STATUS", query);
+        stubFactoryAccess();
+        when(pythonClient.match(any())).thenAnswer(invocation -> {
+            PythonIntentMatchRequest request = invocation.getArgument(0);
+            return Boolean.TRUE.equals(request.getRequireDecision()) ? decision : shortcut;
+        });
+
+        var result = service.recognizeIntentWithConfidence(query, "F001", 3, 7L, "admin", null);
+
+        verify(pythonClient, times(2)).match(any());
+        verify(pipelineService, never()).recognizeIntentWithConfidence(query, "F001", 3, 7L, "admin", null);
+        assertCatalogAccess(result);
+    }
+
+    @Test
+    void configUnavailableUsesTheLegacyCacheWithCurrentCatalogAccess() throws Exception {
+        String query = "查询订单";
+        var levelPolicy = mock(AiLevelIntentCachePolicy.class);
+        when(levelPolicy.bypassLegacyCache("F001")).thenReturn(true);
+        setField(service, "levelCachePolicy", levelPolicy);
+        var level = Map.of("actualLevel", "legacy", "reason", "config_unavailable");
+        when(pythonClient.match(any())).thenReturn(IntentMatchResult.empty(query).toBuilder()
+                .decisionTrace(Map.of("aiLevel", level)).build());
+        var cached = buildRealMatch("ORDER_STATUS", query);
+        cached.getBestMatch().setRequiredPermission("sales:write");
+        cached.getBestMatch().setRequiredRoles("[\"viewer\"]");
+        when(cache.get(query, "F001", "admin", "FACTORY")).thenReturn(cached);
+        stubFactoryAccess();
+
+        var result = service.recognizeIntentWithConfidence(query, "F001", 3, 7L, "admin", null);
+
+        var order = org.mockito.Mockito.inOrder(pythonClient, cache);
+        order.verify(pythonClient).match(any());
+        order.verify(cache).get(query, "F001", "admin", "FACTORY");
+        verify(pipelineService, never()).recognizeIntentWithConfidence(query, "F001", 3, 7L, "admin", null);
+        assertEquals(level, result.getDecisionTrace().get("aiLevel"));
+        assertCatalogAccess(result);
+    }
+
+    private void stubFactoryAccess() {
+        var config = new AIIntentConfig();
+        config.setRequiredPermission("sales:read");
+        config.setRequiredRoles("[\"sales_manager\"]");
+        when(configService.getIntentByCode("F001", "ORDER_STATUS")).thenReturn(Optional.of(config));
+    }
+
+    private static void assertCatalogAccess(IntentMatchResult result) {
+        assertTrue(result.hasMatch());
+        assertEquals("ORDER_STATUS", result.getBestMatch().getIntentCode());
+        assertEquals("sales:read", result.getBestMatch().getRequiredPermission());
+        assertEquals("[\"sales_manager\"]", result.getBestMatch().getRequiredRoles());
     }
 
     /** Catalog filtering returns a safe copy, so compare the contract rather than object identity. */
