@@ -88,6 +88,7 @@ async function main() {
       expectedUsername: isLiushanmen ? username : process.env.E2E_EXPECTED_USERNAME || 'f006_admin',
       expectedFactoryId,
       factoryAnalysisQuestions,
+      operatingReportId: process.env.E2E_OPERATING_REPORT_ID,
       expectedRole: process.env.E2E_EXPECTED_ROLE || null,
       factoryAccessFactoryId: process.env.E2E_FACTORY_ACCESS_TARGET || null,
       factoryAccessCases: process.env.E2E_FACTORY_ACCESS_CASES ? JSON.parse(process.env.E2E_FACTORY_ACCESS_CASES) : null,

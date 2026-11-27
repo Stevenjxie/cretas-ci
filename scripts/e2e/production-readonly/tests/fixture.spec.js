@@ -319,6 +319,61 @@ test.describe('production read-only harness local fixture', () => {
     expect(businessWriteCount).toBe(0);
   });
 
+  for (const corrupt of [false, true]) {
+    test(`operating report downloads ${corrupt ? 'reject JSON served as PDF' : 'save both requested formats'}`, async ({ page }, testInfo) => {
+      await page.route('**/login', route => route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        // Keep the authentication response readable through the SPA transition.
+        body: pageHtml('/login').replace("location.href = '/dashboard';",
+          `history.pushState({}, '', '/dashboard');
+           document.body.innerHTML = '<div class="app-layout"><header class="app-header">首页驾驶舱</header>'
+             + '<aside class="app-sidebar"><div class="sidebar-logo"><span class="logo-title">${loginFactoryName}</span></div></aside></div>';`),
+      }));
+      await page.route('**/analytics/ai-reports/42', route => route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: `<main role="dialog"><article data-testid="report-body">
+          <h2>经营解读与建议</h2><ul><li>订单数：42单，建议检查本期订单履约情况及发货进度。</li></ul>
+          </article><button data-format="md">下载文本（.md）</button>
+          <button data-format="pdf">导出 PDF</button><button data-format="pptx">导出 PPT</button></main>
+          <script>for (const button of document.querySelectorAll('button')) button.onclick = async () => {
+            const format = button.dataset.format;
+            const blob = format === 'md' ? new Blob(['fixture report']) :
+              await (await fetch('/api/mobile/F006/ai/reports/42/export?format=' + format)).blob();
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'report-42.' + format;
+            link.click();
+            URL.revokeObjectURL(link.href);
+          };</script>`,
+      }));
+      await page.route('**/api/mobile/F006/ai/reports/42/export?format=*', route => {
+        const format = new URL(route.request().url()).searchParams.get('format');
+        const contentType = format === 'pptx'
+          ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          : corrupt ? 'application/json' : 'application/pdf';
+        return route.fulfill({ status: 200, contentType, body: contentType === 'application/json' ? '{}' : format });
+      });
+      const report = await runSuiteWithPage(page, {
+        baseUrl, evidenceDir: testInfo.outputPath('test-results'),
+        scenarios: ['operating-report-export-readonly'], operatingReportId: 42,
+        username: 'f006_admin', password: 'fixture-only', expectedFactoryId: 'F006',
+      });
+      expect(report.safetyPassed).toBe(true);
+      expect(businessWriteCount).toBe(0);
+      const [result] = report.scenarios;
+      if (corrupt) {
+        expect(result.result).toBe('TOOL_ERROR');
+        expect(result.pageEvidence).toContainEqual({ error: 'pdf export returned HTTP 200 or an unexpected media type' });
+      } else {
+        expect(result.result, JSON.stringify(result.pageEvidence)).toBe('PASS');
+        expect(result.pageEvidence).toContainEqual(expect.objectContaining({
+          reportId: 42, reportGraphics: 0, measures: expect.objectContaining({ count: 1 }),
+          pdfStatus: 200, pptxStatus: 200,
+        }));
+      }
+    });
+  }
+
   test('visual census records every bounded page without activating business controls', async ({ page }) => {
     test.setTimeout(120_000);
     const report = await runSuiteWithPage(page, {

@@ -73,6 +73,7 @@ const SCENARIOS = [
   require('../scenarios/finance-readonly'),
   require('../scenarios/supplier-readonly'),
   require('../scenarios/ai-readonly'),
+  require('../scenarios/operating-report-export-readonly'),
   require('../scenarios/workflow-readonly'),
   require('../scenarios/production-plan-routing-readonly'),
   require('../scenarios/material-consumption-price-mask-readonly'),
@@ -219,6 +220,7 @@ async function runSuiteWithPage(page, options = {}) {
         consoleRecorder,
         screenshot,
         evidenceDir,
+        operatingReportId: options.operatingReportId,
       };
       for (const scenario of selectedScenarios) {
         const before = mutationGuard.snapshot();

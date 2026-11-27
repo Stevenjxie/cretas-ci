@@ -198,6 +198,20 @@ node --env-file=.env.test scripts/e2e/production-readonly/cli-runner.mjs --heade
 CLI 全部通过退出 `0`，有回答但本批失败退出 `1`，全部题均未取得完成回答退出 `2`。安全失败优先退出 `1`。
 MCP 返回相同的 `exitCode`。使用这些结果与黑湖标准答案逐题对账。
 
+### Operating report export
+
+Use an existing successful Chinese F006 report with business measures and an analysis section. The scenario opens the report detail and uses the three download buttons. It saves the browser downloads under the evidence directory. Run both commands to verify the download flow, page measures, and full text in PDF and PPTX. The file checker uses Python with PyMuPDF installed.
+
+```powershell
+$env:E2E_OPERATING_REPORT_ID = '<existing F006 report ID>'
+$evidence = '.playwright-mcp/operating-report-export'
+node scripts/e2e/production-readonly/cli-runner.mjs --production-readonly `
+  --base-url https://admin.cretaceousfuture.com --scenario operating-report-export-readonly --evidence-dir "$evidence"
+python scripts/e2e/production-readonly/check-operating-report-export.py "$evidence/report-$env:E2E_OPERATING_REPORT_ID"
+```
+
+The checker covers the text-only report. Visual inspection in a PDF viewer and PowerPoint covers layout, and the files can contain internal business values. Keep downloads and screenshots in the gitignored evidence directory.
+
 ## Validation
 
 ```powershell
