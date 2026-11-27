@@ -1334,18 +1334,6 @@ async function tryJavaIntentChat(
   const idx = () => chatHistory.value.findIndex((m) => m.id === assistantId);
   const factoryId = authStore.factoryId;
   if (!factoryId) return 'fall-through';
-  // 问题 51: 咨询页选了数据源 ⇒ 整个跳过 Java 意图层, 直接走上传数据问答 (Python)。
-  // 否则 Java 会把「各产品的销售额占比」当成 indicator_code/操作类/生产看板吃掉。
-  // 操作页(有写权限)或没有数据源仍走 Java, 写操作预览/确认链不变。
-  const hasAnalysisData = hasUploadScope.value || currentData.value.length > 0;
-  if (!pageRequest && chooseAiQueryRoute({
-    tab: activeAiTab.value,
-    hasAnyWrite: hasAnyWrite.value,
-    hasAnalysisData,
-    question: query,
-  }) === 'upload-analysis') {
-    return 'fall-through';
-  }
   try {
     // AI 读写分离: 操作 tab 用独立 session (咨询会话不得污染操作 slot-filling)。
     const isOperateTab = activeAiTab.value === 'operate' && hasAnyWrite.value;
@@ -1730,7 +1718,7 @@ async function tryJavaIntentChat(
     const hasDataSource =
       currentData.value.length > 0 ||
       hasUploadScope.value;
-    if (!hasDataSource) {
+    if (isOperateTab || !hasDataSource) {
       msg.content = customerSafeAnswer(
         res.message || res.formattedText || t('common.ask.unrecognized'),
       );
@@ -1738,17 +1726,13 @@ async function tryJavaIntentChat(
       return 'handled';
     }
     return 'fall-through';
-  } catch (e) {
-    if (pageRequest) {
-      const msg = chatHistory.value[idx()];
-      if (msg) {
-        msg.content = t('common.ask.pageFailed');
-        msg.loading = false;
-      }
-      return 'handled';
+  } catch {
+    const msg = chatHistory.value[idx()];
+    if (msg) {
+      msg.content = pageRequest ? t('common.ask.pageFailed') : t('common.ask.serviceUnavailable');
+      msg.loading = false;
     }
-    console.warn('[ai-chat] Java intent failed, fall through to Python:', e);
-    return 'fall-through';
+    return 'handled';
   }
 }
 
@@ -1983,10 +1967,11 @@ async function sendMessage(
 
   isTyping.value = true;
 
-  // ── AI Chat Unification primary route: try Java AIIntentService first.
-  // Falls through to Python chatAnalysisStream only when Java didn't help
-  // AND user has a data source loaded.
-  const intentResult = templateCode || explicitlySelected
+  // An unbound factory turn goes through the same business decision as the panel.
+  const sourceBound = explicitlySelected || defaultUploadId.value !== null
+    || (selectedUploadId.value === null && currentData.value.length > 0);
+  const sourceRoute = chooseAiQueryRoute({ tab: activeAiTab.value, hasAnyWrite: hasAnyWrite.value, sourceBound });
+  const intentResult = !pageRequest && (templateCode || explicitlySelected || sourceRoute === 'upload-analysis')
     ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
@@ -2012,14 +1997,16 @@ async function sendMessage(
   // 统一入口恒为只读模式, 操作页的写类问题会被拦成「请切换到操作页」而死循环。
   // entrySessionId 只来自 pendingTurn (点选 / 打字回复), 用完回到聊天会话。
 
+  const autoSelectUpload = intentResult === 'fall-through' && !explicitlySelected;
   const requestParams = {
     query,
     templateCode,
-    data: currentData.value.length > 0 ? currentData.value : undefined,
-    fields: currentFields.value.length > 0 ? currentFields.value : undefined,
-    table_type: currentTableType.value || undefined,
-    uploadId: uploadId !== null ? String(uploadId) : undefined,
-    uploadExplicitlySelected: uploadId !== null ? explicitlySelected : undefined,
+    data: !autoSelectUpload && currentData.value.length > 0 ? currentData.value : undefined,
+    fields: !autoSelectUpload && currentFields.value.length > 0 ? currentFields.value : undefined,
+    table_type: autoSelectUpload ? undefined : currentTableType.value || undefined,
+    uploadId: !autoSelectUpload && uploadId !== null ? String(uploadId) : undefined,
+    uploadExplicitlySelected: !autoSelectUpload && uploadId !== null ? explicitlySelected : undefined,
+    ...(autoSelectUpload ? { autoSelectUpload: true } : {}),
     history: historyForContext.length > 0 ? historyForContext : undefined,
     sessionId: entrySessionId ?? getOrCreateChatSessionId(),
     turnId: createChatSessionId(),

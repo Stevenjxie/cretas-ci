@@ -151,8 +151,10 @@ export async function chatAnalysis(params: {
   table_type?: string;
   uploadId?: string;
   uploadExplicitlySelected?: boolean;
+  autoSelectUpload?: boolean;
   history?: AskHistory;
 }): Promise<AnalysisResult> {
+  if (params.autoSelectUpload) return { success: false };
   try {
     return await pythonFetch('/api/chat/general-analysis', {
       method: 'POST',
@@ -200,6 +202,7 @@ export function chatAnalysisStream(
     table_type?: string;
     uploadId?: string;
     uploadExplicitlySelected?: boolean;
+    autoSelectUpload?: boolean;
     // Fix 2 (Apr 23 2026): conversation history for pronominal/temporal
     // reference resolution. Send last 3 Q+A (6 messages) so backend LLM
     // can resolve "这个月" / "它" / "那家" from previous turns.
@@ -223,6 +226,7 @@ export function chatAnalysisStream(
     table_type: params.table_type,
     sheet_id: params.uploadId || undefined,
     upload_explicitly_selected: params.uploadExplicitlySelected,
+    auto_select_upload: params.autoSelectUpload || undefined,
     session_id: params.sessionId || undefined,
     turn_id: params.turnId,
     template_code: params.templateCode,

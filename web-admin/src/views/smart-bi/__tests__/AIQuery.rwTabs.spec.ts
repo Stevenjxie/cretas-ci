@@ -13,6 +13,7 @@ import { setExplicitLocale } from '@/i18n/preferences';
 const executeIntentMock = vi.fn();
 const confirmIntentActionMock = vi.fn();
 const chatAnalysisStreamMock = vi.fn(() => ({ abort: vi.fn() }));
+const getUploadHistoryMock = vi.fn();
 vi.mock('@/api/smartbi/intent-chat', () => ({
   executeIntent: (...args: unknown[]) => executeIntentMock(...args),
   confirmIntentAction: (...args: unknown[]) => confirmIntentActionMock(...args),
@@ -23,8 +24,8 @@ vi.mock('@/api/smartbi/intent-chat', () => ({
 vi.mock('@/api/smartbi', () => ({
   chatAnalysis: vi.fn(async () => ({ summary: '', charts: [] })),
   chatAnalysisStream: (...args: unknown[]) => chatAnalysisStreamMock(...args),
-  getUploadHistory: vi.fn(async () => []),
-  deduplicateUploads: vi.fn(async () => ({})),
+  getUploadHistory: (...args: unknown[]) => getUploadHistoryMock(...args),
+  deduplicateUploads: (rows: unknown[]) => rows,
   logFeedback: vi.fn(async () => ({})),
 }));
 
@@ -123,6 +124,8 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     executeIntentMock.mockReset();
     confirmIntentActionMock.mockReset();
     chatAnalysisStreamMock.mockReset();
+    getUploadHistoryMock.mockReset();
+    getUploadHistoryMock.mockResolvedValue([]);
     chatAnalysisStreamMock.mockImplementation(() => ({ abort: vi.fn() }));
   });
 
@@ -157,6 +160,29 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     await send(wrapper, '分析销售额的月度变化趋势，标注增长和下降的关键月份');
     expect(executeIntentMock).not.toHaveBeenCalled();
     expect((chatAnalysisStreamMock.mock.calls[0] as unknown[])[0]).toMatchObject({ uploadId: '77' });
+    wrapper.unmount();
+  });
+
+  it.each(['system', 'no match', 'transport failure'])('routes 全部数据 through READ first (%s)', async mode => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 77, fileName: '工时.xlsx', uploadStatus: 'COMPLETED', rowCount: 100 },
+    ] });
+    if (mode === 'transport failure') executeIntentMock.mockRejectedValue(new Error('offline'));
+    else if (mode === 'no match') executeIntentMock.mockResolvedValue({ status: 'NEED_CLARIFICATION', intentRecognized: false });
+    else executeIntentMock.mockResolvedValue({ ...successResponse, intentCode: 'ORDER_LIST', message: '19 张订单' });
+    const wrapper = await mountWithRole('factory_super_admin');
+    const vm = wrapper.vm as unknown as AIQueryVm;
+    expect(vm.selectedUploadId).toBe(0);
+    vm.setAnalysisContext([{ unrelated: 9 }], []);
+    await send(wrapper, '今天销售订单有几单');
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+    expect(executeIntentMock).toHaveBeenCalledWith('F001', '今天销售订单有几单', expect.objectContaining({ mode: 'READ' }));
+    if (mode === 'no match') {
+      expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+      expect(chatAnalysisStreamMock.mock.calls[0][0]).toMatchObject({ autoSelectUpload: true, data: undefined, uploadId: undefined });
+    } else {
+      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+    }
     wrapper.unmount();
   });
 

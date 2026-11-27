@@ -174,7 +174,20 @@ it.each([false, true])('marks an upload as explicit only after user selection (r
   };
   try {
     await flushPromises();
+    if (!restaurant) {
+      vi.mocked(executeIntent).mockResolvedValueOnce({
+        status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null,
+        intentName: null, message: '', formattedText: '',
+      });
+    }
     await send('结合销售收入和销量分析贡献');
+    if (restaurant) {
+      expect(executeIntent).not.toHaveBeenCalled();
+    } else {
+      expect(executeIntent).toHaveBeenCalledOnce();
+      expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
+    }
+    vi.mocked(executeIntent).mockReset();
     expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
       uploadId: restaurant ? '5246' : undefined,
       uploadExplicitlySelected: restaurant ? false : undefined,

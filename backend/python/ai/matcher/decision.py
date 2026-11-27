@@ -189,7 +189,8 @@ def _catalog_line(row: Dict[str, Any], n_keywords: int = 3) -> str:
     # 2026-10-02 history 段离线实测 (未命中精确表的 1,645 次): 候选召回 65.3% -> 74.0%。
     line = f"{row['intent_code']}｜{row.get('intent_name') or ''}"
     kws = _keywords(row)[:n_keywords]
-    return line + (f"（{'、'.join(kws)}）" if kws else "")
+    description = " ".join(str(row.get("description") or "").split())[:80]
+    return line + (f"（{'、'.join(kws)}）" if kws else "") + (f"｜{description}" if description else "")
 
 
 # 最近对话 (第 3b 步, 2026-10-03): 「好了」「就是六十箱」这种话离开上一句说不清。

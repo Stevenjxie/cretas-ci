@@ -625,6 +625,7 @@ class GeneralAnalysisRequest(BaseModel):
     """Request for general analysis (accepts both Python and Java field names)"""
     sheet_id: Optional[str] = Field(None, description="Sheet identifier (optional for standalone queries)")
     upload_explicitly_selected: bool = Field(False, description="True when the caller explicitly selected sheet_id")
+    auto_select_upload: bool = Field(False, description="Select an upload by model decision after the business lookup")
     query: Optional[str] = Field(None, description="Analysis query/question")
     message: Optional[str] = Field(None, description="Alias for query (Java compat)")
     data: Optional[List[Dict[str, Any]]] = Field(None, description="Data to analyze")
@@ -2160,6 +2161,44 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         request.sheet_id,
         trusted_factory_id,
     )
+    automatic_upload = None
+    if request.auto_select_upload:
+        from smartbi.config import get_pg_pool
+        from smartbi.services.upload_answer_binding import unavailable_upload_answer
+        from smartbi.services.upload_auto_select import decide_upload, load_candidates
+
+        if (request.sheet_id is not None or request.upload_explicitly_selected or request.data
+                or request.template_code or not request.allow_tenant_data_fallback):
+            raise HTTPException(status_code=422, detail="Automatic upload selection requires an unbound question")
+        source_reason = "no_source"
+        try:
+            pool = await get_pg_pool()
+            if pool is None:
+                source_reason = "provider_incomplete"
+            else:
+                async with pool.acquire() as conn:
+                    candidates = await load_candidates(conn, trusted_factory_id)
+                history = (request.context or {}).get("history")
+                automatic_upload = await decide_upload(
+                    request.effective_query, candidates, history=history if isinstance(history, list) else (),
+                )
+        except Exception:
+            source_reason = "provider_incomplete"
+            logger.warning("Automatic upload source decision failed", exc_info=True)
+        if automatic_upload is None:
+            async def no_upload_events():
+                answer = unavailable_upload_answer(locale, source_reason)
+                yield _sse_event("done", {"success": False, "answer": answer.text, "incompleteReason": answer.reason})
+
+            return _analysis_stream_response(http_request, no_upload_events(), prelocalized=True)
+        validated_upload_id = await _require_owned_upload_id(str(automatic_upload.upload_id), trusted_factory_id)
+        request = request.model_copy(update={"sheet_id": str(validated_upload_id), "upload_explicitly_selected": True})
+
+    def auto_source_event():
+        return _sse_event("data_source", {
+            "uploadId": automatic_upload.upload_id, "label": automatic_upload.label, "autoSelected": True,
+        })
+
     selected_upload = request.has_selected_upload(validated_upload_id)
     question_context = (
         _selected_upload_context(request.context, validated_upload_id) if selected_upload else request.context
@@ -2196,6 +2235,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     can_view_prices = await can_view_insight_prices(http_request)
     if not can_view_prices and not production_synthesis:
         async def restricted_events():
+            if automatic_upload is not None:
+                yield auto_source_event()
             progress = MESSAGES.get(locale, {}).get("progress", "正在分析可用的非金额经营数据…")
             yield _sse_event("status", progress)
             try:
@@ -2253,6 +2294,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             logger.warning("[chat-session] displayed turn writeback failed", exc_info=True)
 
     async def event_stream() -> AsyncGenerator[str, None]:
+        if automatic_upload is not None:
+            yield auto_source_event()
         async with AsyncExitStack() as leases:
             async for event in analysis_events(leases):
                 yield event

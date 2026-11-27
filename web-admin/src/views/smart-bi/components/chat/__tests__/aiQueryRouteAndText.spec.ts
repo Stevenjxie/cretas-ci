@@ -4,17 +4,17 @@ import { sanitizeFactoryAiText } from '../factoryAiText';
 
 describe('chooseAiQueryRoute (问题 51)', () => {
   it('咨询页 + 已选数据源 → 上传数据问答', () => {
-    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: true, hasAnalysisData: true })).toBe('upload-analysis');
-    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: false, hasAnalysisData: true })).toBe('upload-analysis');
+    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: true, sourceBound: true })).toBe('upload-analysis');
+    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: false, sourceBound: true })).toBe('upload-analysis');
   });
   it('没有数据源 → Java 意图层 (阴性对照)', () => {
-    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: true, hasAnalysisData: false })).toBe('java-intent');
+    expect(chooseAiQueryRoute({ tab: 'consult', hasAnyWrite: true, sourceBound: false })).toBe('java-intent');
   });
   it('操作页 (有写权限) → Java 意图层, 写操作确认链不变', () => {
-    expect(chooseAiQueryRoute({ tab: 'operate', hasAnyWrite: true, hasAnalysisData: true })).toBe('java-intent');
+    expect(chooseAiQueryRoute({ tab: 'operate', hasAnyWrite: true, sourceBound: true })).toBe('java-intent');
   });
   it('只读账号即使 tab 是 operate 也按咨询处理', () => {
-    expect(chooseAiQueryRoute({ tab: 'operate', hasAnyWrite: false, hasAnalysisData: true })).toBe('upload-analysis');
+    expect(chooseAiQueryRoute({ tab: 'operate', hasAnyWrite: false, sourceBound: true })).toBe('upload-analysis');
   });
 });
 

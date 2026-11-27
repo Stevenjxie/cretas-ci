@@ -111,6 +111,66 @@ async def post(client, body, *, factory="F006", stream=True, status=200):
     return dict(_parse_sse(response.text))["done"]
 
 
+@pytest.mark.parametrize("decision", ["table_1", "none", "tie", "unavailable"])
+async def test_auto_upload_sse_obeys_source_decision(route, monkeypatch, decision):
+    from common import llm_router
+    from common.process_secret_harness import PROCESS_SECRET_HARNESS
+
+    client, state, synthesize, legacy_pick, legacy_cache = route
+    catalogs = AsyncMock(return_value=[
+        upload_auto_select.UploadCandidate(UPLOAD, "产品经营", field_names=list(ROWS[0])),
+        upload_auto_select.UploadCandidate(5555, "工时", row_count=10_000, field_names=["日期", "工作分钟"]),
+    ])
+    monkeypatch.setattr(upload_auto_select, "load_candidates", catalogs)
+
+    async def choose(messages, choices, *, name):
+        assert name == "upload_table"
+        assert messages[0]["content"].startswith(PROCESS_SECRET_HARNESS)
+        context = json.loads(messages[-1]["content"])
+        assert context["question"] == QUESTION and set(context["tables"]) == {"table_1", "table_2"}
+        assert "工时" in messages[-1]["content"] and "系统当前" in messages[0]["content"]
+        assert "酱牛肉" not in messages[-1]["content"]
+        assert [key for key, _ in choices] == ["table_1", "table_2", "none"]
+        if decision == "unavailable":
+            raise llm_router.LLMChainExhausted("upload_table", ["fixture unavailable"])
+        if decision == "tie":
+            return {"table_1": 0.48, "table_2": 0.47, "none": 0.05}
+        return {key: 0.98 if key == decision else 0.01 for key, _ in choices}
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    fallback_choice = AsyncMock(
+        side_effect=llm_router.LLMChainExhausted("upload_table", ["fixture unavailable"]),
+    )
+    monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", fallback_choice)
+    response = await client.post("/api/chat/general-analysis-stream", json={"query": QUESTION, "auto_select_upload": True},
+                                 headers=headers("F006", stream=True))
+    assert response.status_code == 200
+    events = dict(_parse_sse(response.text))
+    catalogs.assert_awaited_once()
+    assert catalogs.await_args.args[1] == "F006"
+    synthesize.assert_not_awaited()
+    legacy_pick.assert_not_awaited()
+    legacy_cache.assert_not_awaited()
+    if decision == "unavailable":
+        fallback_choice.assert_awaited_once()
+        prompt, choices = fallback_choice.await_args.args
+        assert fallback_choice.await_args.kwargs == {"name": "upload_table"}
+        assert prompt.startswith(PROCESS_SECRET_HARNESS)
+        context = json.loads(prompt.rsplit("\n", 1)[1])
+        assert context["question"] == QUESTION and set(context["tables"]) == {"table_1", "table_2"}
+        assert [key for key, _ in choices] == ["table_1", "table_2", "none"]
+    else:
+        fallback_choice.assert_not_awaited()
+    if decision == "table_1":
+        assert events["data_source"] == {"uploadId": UPLOAD, "label": "产品经营", "autoSelected": True}
+        assert events["done"]["success"] and "酱牛肉" in events["done"]["answer"]
+        assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
+    else:
+        expected = "provider_incomplete" if decision == "unavailable" else "no_source"
+        assert events["done"]["success"] is False and events["done"]["incompleteReason"] == expected
+        assert "data_source" not in events and not state.reads
+
+
 @pytest.mark.parametrize("source", ["selected", "selected-with-inline-rows", "system", "page-default", "missing-marker"])
 async def test_original_question_preserves_system_and_default_routes(route, source):
     client, state, synthesize, auto_pick, legacy_cache = route

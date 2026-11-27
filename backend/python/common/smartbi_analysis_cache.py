@@ -20,7 +20,7 @@ from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 
 logger = logging.getLogger(__name__)
 
-UPLOAD_CALCULATION_SCHEMA_VERSION = "upload-calculation-schema-v3"
+UPLOAD_CALCULATION_SCHEMA_VERSION = "upload-calculation-schema-v4"
 _UPLOAD_CALCULATION_PROMPTS = frozenset({
     ("chat-row-grounded", "row-grounded-v1"),
     ("chat-row-grounded", "row-grounded-daily-v2"),

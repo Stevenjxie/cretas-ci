@@ -231,7 +231,9 @@ _OPERATION_PROMPT = """
 - share: numerator、denominator 各是 {col, filters?, window?}，分别求和后相除。同口径放 operation 的 filters/window，两侧独有条件只放各自作用域。
 - rate: 同 share 的两侧结构，另填 coverage ("independent" 分别合计有效值，"paired" 只合计双方都有值的同一行)，source_unit、output_unit（分子单位/分母单位）。
 - missing_count: col 为目标字段，predicate 为 is_null 或 present，filters 可带前提字段的 present；空串和空白为空，0 有值。
+- 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
 - calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。日合计的平均、最高或最低分别用 mean_day_total、max_day_total、min_day_total，bucket 为 none，自动保留并列日期。
+- 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
 - unsupported_calendar: 请求需要调休工作日历才可计算。
 filters 元素为 {col, op, value}，is_null/present 无 value。window 为 {col, start?, end?, weekdays?}，
 col 是日期字段，start/end 是 YYYY-MM-DD（含端点）；weekdays 用 ISO 1–7，周末填 [6,7]。
@@ -243,6 +245,7 @@ _PLAN_ANSWER_CONTRACT = """
 先检查主指标、单位、行粒度、日期区间、分组和筛选是否都与用户所问相符。
 只规划能够计算的主答案，不追加用户未问的均值、分组或其他指标。
 不确定主指标、范围或单位时不要声明 exact，也不要用相近口径代替。
+总产出与其中的合格产出是两个不同的指标。总量使用源表的总产出列；子集问题才使用对应子集列。
 有两个业务口径且用户没有指定其中一个时，可同时计算并用真实列名标示两种口径。
 按日期合并后求日均或找并列极值时，需要先按日期汇总，不可用逐行均值或单行极值。
 需完整展示分组排序的并列时，设置 include_ties=true。

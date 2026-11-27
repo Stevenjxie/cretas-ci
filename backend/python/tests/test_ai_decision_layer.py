@@ -382,6 +382,19 @@ def test_shortlist_catalog_lines_carry_three_common_phrases():
     assert "X_NO_KW｜无关键词\n" in system  # 没有关键词时不留空括号
 
 
+def test_shortlist_options_preserve_quantity_and_count_semantics():
+    from ai.matcher.decision import build_shortlist_messages
+
+    rows = [
+        {"intent_code": "PURCHASE_ORDER_LIST", "intent_name": "采购订单查询", "description": "统计筛选后采购订单单数或列明细"},
+        {"intent_code": "PRODUCTION_BATCH_COUNT_QUERY", "intent_name": "生产批次数", "description": "按创建日期计数，单位为批"},
+        {"intent_code": "REPORT_PRODUCTION", "intent_name": "生产报表", "description": "期间实际产出和重量"},
+    ]
+    system = build_shortlist_messages("本月生产批次有几个", "factory_super_admin", rows)[0]["content"]
+    for row in rows:
+        assert f"{row['intent_code']}｜{row['intent_name']}｜{row['description']}" in system
+
+
 # ---------------- 最近对话 (第 3b 步) ----------------
 
 TURNS = [{"role": "user", "content": "今天包装线的任务"},

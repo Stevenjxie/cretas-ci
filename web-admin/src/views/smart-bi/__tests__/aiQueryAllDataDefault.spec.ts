@@ -57,8 +57,10 @@ describe('问数据数据源下拉 (味美 B2/B3)', () => {
     expect(src).toContain('data-testid="ds-option-all"');
     expect(src).toContain('deduplicateUploads(onlyCompletedUploads(res.data))');
     expect(src).toContain('pickInitialDataSourceId(deduped, isRestaurantTenant.value)');
-    // 「全部数据」仍走上传数据问答, 不被 Java 意图层吃掉
-    expect(src).toMatch(/const hasAnalysisData = hasUploadScope\.value/);
+    // Java 放弃当前轮后才自动选表，且不会把全量数据绑定成已明确选择的表。
+    expect(src).toContain('hasUploadScope.value;');
+    expect(src).toContain("const autoSelectUpload = intentResult === 'fall-through' && !explicitlySelected;");
+    expect(src).toContain('uploadId: !autoSelectUpload && uploadId !== null ? String(uploadId) : undefined');
     expect(src).toContain('onDataSource(info');
     const api = readFileSync(resolve(__dirname, '../../../api/smartbi/analysis.ts'), 'utf-8');
     expect(api).toContain("case 'data_source':");
