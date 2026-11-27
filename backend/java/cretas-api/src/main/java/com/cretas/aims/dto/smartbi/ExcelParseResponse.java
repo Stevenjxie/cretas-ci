@@ -66,6 +66,16 @@ public class ExcelParseResponse {
      */
     private List<Map<String, Object>> previewData;
 
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private String direction;
+
+    /** Set only on the server's parser response, never deserialized from confirmation requests. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String reconHeaderSignature;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean reconUnprovenConfirmation;
+
     /**
      * 表格类型（由 Python TableClassifier 识别）
      * 可选值: index, data, summary, metadata, pivot, time_series, unknown 等
@@ -96,6 +106,7 @@ public class ExcelParseResponse {
     /**
      * 结构信息（由 Python StructureDetector 返回）
      */
+    @com.fasterxml.jackson.annotation.JsonAlias("structure")
     private StructureInfo structureInfo;
 
     /**

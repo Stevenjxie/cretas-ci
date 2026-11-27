@@ -2,8 +2,11 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
+import { useT } from '@/i18n-pilot/useT';
 import { useIssues } from './useIssues';
 import CloseIssueDialog from './CloseIssueDialog.vue';
+import ImportReconPanel from './ImportReconPanel.vue';
 import {
   CATEGORY_DEFS, RENDERED_CATEGORIES, SRC_IDS, categoryBadge, issueStatus,
   type Issue, type IssueCategory,
@@ -11,15 +14,27 @@ import {
 import { closeIssue, convertIssueToTodo, reopenIssue, type IssueConclusion, type IssueRef } from '@/api/issues';
 
 const auth = useAuthStore();
+const permissions = usePermissionStore();
+const { t } = useT();
 const route = useRoute();
 const router = useRouter();
 const { S, reload, applyDisposition } = useIssues();
 onMounted(() => { void reload(); });
 watch(() => auth.factoryId, () => { void reload(); });
 
-type Tab = IssueCategory | 'all';
+const canReadRecon = computed(() => !!auth.factoryId && (
+  permissions.canAccess('production') || permissions.canAccess('quality') || permissions.canAccess('finance')
+));
+const reconRefresh = ref(0);
+function refresh() {
+  void reload();
+  reconRefresh.value++;
+}
+
+type Tab = IssueCategory | 'all' | 'importRecon';
 const tab = computed<Tab>(() => {
   const q = String(route.query.source || '');
+  if (q === 'importRecon' && canReadRecon.value) return 'importRecon';
   return (RENDERED_CATEGORIES.some((c) => c.id === q) ? q : 'all') as Tab;
 });
 const setTab = (t: Tab) => { void router.replace({ path: '/issues', query: t === 'all' ? {} : { source: t } }); };
@@ -41,9 +56,13 @@ const list = computed(() => S.issues
     && (tab.value === 'all' ? !separateIds.has(i.category) : i.category === tab.value))
   .sort((a, b) => Number(status(a) === 'closed') - Number(status(b) === 'closed')));
 /** 本页签涉及的来源里读失败 / 不适用的，逐条写原因（G-2）。 */
-const srcNotes = computed(() => SRC_IDS.map((id) => S.src[id])
-  .filter((s) => (tab.value === 'all' ? !s.categories.every((c) => separateIds.has(c)) : s.categories.includes(tab.value))
-    && (s.state === 'error' || s.state === 'na' || (s.id === 'dataSuspect' && tab.value === 'suspect' && /只查了/.test(s.note)))));
+const srcNotes = computed(() => {
+  const selected = tab.value;
+  if (selected === 'importRecon') return [];
+  return SRC_IDS.map((id) => S.src[id])
+    .filter((s) => (selected === 'all' ? !s.categories.every((c) => separateIds.has(c)) : s.categories.includes(selected))
+      && (s.state === 'error' || s.state === 'na' || (s.id === 'dataSuspect' && selected === 'suspect' && /只查了/.test(s.note))));
+});
 
 const ref0 = (i: Issue): IssueRef => {
   if (i.sourceType === 'DATA_SUSPECT') throw new Error('数据疑点不能在这里关闭或转待办');
@@ -96,7 +115,7 @@ const conclusionText = (i: Issue) => {
         <h1>发现的问题</h1>
         <p class="why">系统发现、还没处理完的问题都在这一页，按来源分类。可以转成自己的待办；关闭要选结论再写一句。来源单据仍在各自页面处理，这里不改它们。</p>
       </div>
-      <el-button :loading="S.busy" data-testid="issues-refresh" @click="reload">刷新</el-button>
+      <el-button :loading="S.busy" data-testid="issues-refresh" @click="refresh">刷新</el-button>
     </header>
 
     <div class="tabs" role="tablist">
@@ -107,9 +126,14 @@ const conclusionText = (i: Issue) => {
         :class="{ on: tab === c.id }" :data-testid="`issues-tab-${c.id}`" @click="setTab(c.id)">
         {{ c.label }}<b v-if="badge(c.id) !== null" class="badge" :data-testid="`issues-tab-${c.id}-badge`">{{ badge(c.id) }}</b>
       </button>
+      <button v-if="canReadRecon" role="tab" :aria-selected="tab === 'importRecon'"
+        :class="{ on: tab === 'importRecon' }" data-testid="issues-tab-import-recon" @click="setTab('importRecon')">
+        {{ t('importRecon.tab') }}
+      </button>
     </div>
 
-    <el-card class="card" shadow="never">
+    <ImportReconPanel v-if="tab === 'importRecon'" :factory-id="String(auth.factoryId)" :refresh-key="reconRefresh" />
+    <el-card v-else class="card" shadow="never">
       <p v-if="cat" class="hint">{{ cat.hint }}</p>
       <p v-if="cat?.reason" class="reason" :data-testid="`issues-reason-${cat.id}`">{{ cat.reason }}</p>
       <p v-if="S.dispositionState === 'error'" class="bad" data-testid="issues-disposition-error">{{ S.dispositionNote }}</p>

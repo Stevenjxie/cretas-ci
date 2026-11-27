@@ -9,6 +9,7 @@ import com.cretas.aims.entity.smartbi.postgres.SmartBiPgExcelUpload;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.exception.PythonServiceUnavailableException;
+import com.cretas.aims.service.importrecon.ImportReconCapture;
 import com.cretas.aims.service.smartbi.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -76,6 +77,9 @@ public class SmartBIUploadController {
     private final ObjectMapper objectMapper;
     private final DynamicAnalysisService dynamicAnalysisService;
     private final SmartBiPgExcelUploadRepository pgUploadRepository;
+
+    @Autowired(required = false)
+    private ImportReconCapture importReconCapture;
 
     private ResponseEntity<ApiResponse<?>> rejectIfTooLarge(MultipartFile file) {
         if (file == null || file.getSize() <= MAX_UPLOAD_BYTES) return null;
@@ -259,6 +263,7 @@ public class SmartBIUploadController {
                 if (!asyncResult.isSuccess()) {
                     return ResponseEntity.ok(ApiResponse.error(asyncResult.getErrorMessage()));
                 }
+                if (importReconCapture != null) importReconCapture.wake(factoryId);
                 return ResponseEntity.ok(ApiResponse.success("大文件解析完成（异步路径）", asyncResult));
             } catch (Exception e) {
                 log.error("Async parse failed: {}", e.getMessage(), e);
@@ -270,6 +275,11 @@ public class SmartBIUploadController {
             SmartBIUploadFlowService.UploadFlowResult result = uploadFlowService.executeUploadFlow(
                     factoryId, file, dataType, sheetIndex, headerRow, Boolean.TRUE.equals(autoConfirm),
                     selectedRegionStart, selectedRegionEnd);
+            if (importReconCapture != null) {
+                importReconCapture.completedSingle(factoryId, file, excelParserService, sheetIndex, headerRow,
+                        Boolean.TRUE.equals(transpose) || !Integer.valueOf(1).equals(headerRowCount)
+                                || selectedRegionStart != null || selectedRegionEnd != null, result);
+            }
             if (result.isSuccess()) {
                 return ResponseEntity.ok(ApiResponse.success(result.getMessage(), result));
             } else {
@@ -315,6 +325,9 @@ public class SmartBIUploadController {
             SmartBIUploadFlowService.UploadFlowResult result = uploadFlowService.confirmAndPersist(
                     factoryId, request.getUploadId(), request.getParseResponse(), mappings, request.getDataType());
             if (result.isSuccess()) {
+                if (importReconCapture != null && result.getUploadId() != null) {
+                    importReconCapture.wake(factoryId);
+                }
                 return ResponseEntity.ok(ApiResponse.success(result.getMessage(), result));
             } else {
                 return ResponseEntity.ok(ApiResponse.error(result.getMessage()));
@@ -494,6 +507,7 @@ public class SmartBIUploadController {
 
         try {
             SmartBIUploadFlowService.UploadFlowResult result = uploadFlowService.retrySheetUpload(factoryId, uploadId);
+            if (importReconCapture != null) importReconCapture.changed(factoryId, uploadId);
 
             if (result.isSuccess()) {
                 Map<String, Object> data = new HashMap<>();

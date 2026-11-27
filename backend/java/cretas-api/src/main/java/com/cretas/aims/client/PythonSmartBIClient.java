@@ -358,7 +358,12 @@ public class PythonSmartBIClient {
                 .post(bodyBuilder.build())
                 .build();
 
-        return ParsedHeaderRestorer.restore(executeWithRetry(request, ExcelParseResponse.class));
+        ExcelParseResponse response = ParsedHeaderRestorer.restore(executeWithRetry(request, ExcelParseResponse.class));
+        if (response != null && response.isSuccess()) {
+            response.setReconHeaderSignature(
+                    com.cretas.aims.service.importrecon.ImportReconHeader.signature(response.getHeaders()));
+        }
+        return response;
     }
 
     // ==================== 大文件异步解析 ====================

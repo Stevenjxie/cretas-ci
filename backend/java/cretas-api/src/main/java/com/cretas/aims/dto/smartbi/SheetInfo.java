@@ -52,6 +52,10 @@ public class SheetInfo {
      */
     private java.util.List<String> previewHeaders;
 
+    /** Full first-row header identity for server-side reconciliation. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String reconHeaderSignature;
+
     /**
      * 检测到的表头行数（从 Python auto-parse 获取）
      * 用于多行表头的处理

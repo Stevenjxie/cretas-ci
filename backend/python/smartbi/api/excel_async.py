@@ -38,6 +38,7 @@ from smartbi.database.connection import SessionLocal
 from smartbi.database.models import SmartBiPgExcelUpload
 from smartbi.canonical.sheet_merger import run_sheet_merge, sheet_merger_enabled
 from smartbi.gold.dual_write import run_silver_dual_write, silver_dual_write_enabled
+from smartbi.services.import_recon_headers import workbook_header_signatures
 from smartbi.services.materialized_analytics.hooks import schedule_materialization
 
 router = APIRouter(prefix="/api/smartbi/excel", tags=["Excel Async"])
@@ -670,6 +671,13 @@ async def _async_worker_impl(
             "encoding": encoding or "utf-8",
             "headers": real_headers,  # so status endpoint can return them
         }
+        if _file_kind == "excel":
+            try:
+                upload.context_info["reconWorkbookSignatures"] = workbook_header_signatures(tmp_path)
+            except Exception as error:
+                upload.context_info["reconWorkbookUnproven"] = True
+                logger.warning("[stream-worker] upload_id=%s could not inspect raw workbook headers (%s)",
+                               upload_id, type(error).__name__)
         db.commit()
         try:
             from smartbi.database.models import SmartBiDynamicData

@@ -92,6 +92,10 @@ public interface SmartBIUploadFlowService {
          */
         private Long uploadId;
 
+        /** Server-side proof from Python's detected first-row structure before response trimming. */
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private boolean reconFullSheet;
+
         /**
          * 创建失败结果的便捷方法
          */

@@ -139,4 +139,8 @@ public interface ExcelDynamicParserService {
      * @return Sheet 信息列表
      */
     List<SheetInfo> listSheets(InputStream inputStream);
+
+    default List<SheetInfo> listSheetsForReconciliation(InputStream inputStream) {
+        return listSheets(inputStream);
+    }
 }

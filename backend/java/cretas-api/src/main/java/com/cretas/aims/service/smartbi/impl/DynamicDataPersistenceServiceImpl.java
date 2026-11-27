@@ -530,6 +530,9 @@ public class DynamicDataPersistenceServiceImpl implements DynamicDataPersistence
 
         // Build context info from data features
         Map<String, Object> contextInfo = new HashMap<>();
+        String headerSignature = parseResponse.getReconHeaderSignature();
+        if (headerSignature != null) contextInfo.put("reconHeaderSignature", headerSignature);
+        if (parseResponse.isReconUnprovenConfirmation()) contextInfo.put("reconWorkbookUnproven", true);
         if (parseResponse.getDataFeatures() != null) {
             List<Map<String, Object>> features = parseResponse.getDataFeatures().stream()
                     .map(this::featureToMap)

@@ -100,6 +100,9 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
     @Autowired(required = false)
     private SmartBiPgExcelUploadRepository pgUploadRepository;
 
+    @Autowired(required = false)
+    private com.cretas.aims.service.importrecon.ImportReconCapture importReconCapture;
+
     // Legacy MySQL upload metadata; do not use a same-ID PostgreSQL row as
     // ownership proof for the static-table path.
     @Autowired(required = false)
@@ -246,6 +249,8 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
                 return UploadFlowResult.builder()
                         .success(true)
                         .message("字段映射需要用户确认")
+                        .reconFullSheet(postgresEnabled && dynamicPersistenceService != null
+                                && com.cretas.aims.service.importrecon.ImportReconHeader.firstRowShape(parseResult))
                         .parseResult(trimForResponse(parseResult))
                         .requiresConfirmation(true)
                         .uploadId(prePersistUploadId)  // Bug #43: frontend passes back on confirm
@@ -351,6 +356,8 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
                     .success(true)
                     .message(String.format("成功上传并处理 %d 条%s数据",
                             persistResult.getSavedRows(), detectedType.getDisplayName()))
+                    .reconFullSheet(postgresEnabled && dynamicPersistenceService != null
+                            && com.cretas.aims.service.importrecon.ImportReconHeader.firstRowShape(parseResult))
                     .parseResult(trimForResponse(parseResult))
                     .persistResult(persistResult)
                     .detectedDataType(detectedTypeStr)
@@ -491,6 +498,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
             PersistenceResult persistResult;
             if (postgresEnabled && dynamicPersistenceService != null) {
                 log.info("使用 PostgreSQL 动态存储持久化确认后的数据");
+                parseResponse.setReconUnprovenConfirmation(true);
                 DynamicPersistenceResult dynamicResult = dynamicPersistenceService.persistDynamic(
                         factoryId, parseResponse, confirmedMappings);
                 persistResult = new PersistenceResult();
@@ -1719,7 +1727,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         // 获取 Sheet 信息列表
         List<SheetInfo> sheetInfoList;
         try {
-            sheetInfoList = excelParserService.listSheets(new ByteArrayInputStream(fileBytes));
+            sheetInfoList = batchSheetInventory(factoryId, fileBytes);
         } catch (Exception e) {
             log.error("获取 Sheet 列表失败: {}", e.getMessage(), e);
             return BatchUploadResult.builder()
@@ -1777,6 +1785,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         log.info("并行处理完成: {} 个 Sheet, 耗时 {} 秒", results.size(), elapsed / 1000.0);
 
         BatchUploadResult batchResult = BatchUploadResult.fromResults(results);
+        captureReconWorkbook(factoryId, fileName, fileBytes, sheetInfoList, sheetConfigs, results);
         log.info("批量上传完成: {}", batchResult.getMessage());
 
         return batchResult;
@@ -1849,7 +1858,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         // 获取 Sheet 信息列表
         List<SheetInfo> sheetInfoList;
         try {
-            sheetInfoList = excelParserService.listSheets(new ByteArrayInputStream(fileBytes));
+            sheetInfoList = batchSheetInventory(factoryId, fileBytes);
         } catch (Exception e) {
             log.error("获取 Sheet 列表失败: {}", e.getMessage(), e);
             safeCallback.accept(UploadProgressEvent.error("获取 Sheet 列表失败: " + e.getMessage()));
@@ -1914,6 +1923,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         // 从 Python 返回的 tableType 构建索引元数据
         IndexMetadata indexMetadata = buildIndexMetadataFromResults(results, sheetInfoRef);
         batchResult.setIndexMetadata(indexMetadata);
+        captureReconWorkbook(factoryId, fileName, fileBytes, sheetInfoList, sheetConfigs, results);
         if (indexMetadata.isHasIndex()) {
             log.info("检测到索引页: sheetIndex={}", indexMetadata.getIndexSheetIndex());
         }
@@ -1922,6 +1932,20 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         log.info("批量上传完成: {}", batchResult.getMessage());
 
         return batchResult;
+    }
+
+    private void captureReconWorkbook(String factoryId, String fileName, byte[] bytes, List<SheetInfo> inventory,
+                                      List<SheetConfig> configs, List<SheetUploadResult> results) {
+        if (importReconCapture != null) {
+            importReconCapture.completed(factoryId, fileName, () -> new ByteArrayInputStream(bytes),
+                    () -> inventory, configs, results);
+        }
+    }
+
+    private List<SheetInfo> batchSheetInventory(String factoryId, byte[] bytes) {
+        var stream = new ByteArrayInputStream(bytes);
+        return importReconCapture != null && importReconCapture.configured(factoryId)
+                ? excelParserService.listSheetsForReconciliation(stream) : excelParserService.listSheets(stream);
     }
 
     /**
@@ -2135,6 +2159,8 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
             UploadFlowResult flowResult = UploadFlowResult.builder()
                     .success(true)
                     .message(String.format("成功处理 %d 条%s数据", persistResult.getSavedRows(), detectedType.getDisplayName()))
+                    .reconFullSheet(postgresEnabled && dynamicPersistenceService != null
+                            && com.cretas.aims.service.importrecon.ImportReconHeader.firstRowShape(parseResult))
                     .parseResult(trimForResponse(parseResult))
                     .persistResult(persistResult)
                     .detectedDataType(detectedTypeStr)
@@ -2463,6 +2489,8 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
                     .success(true)
                     .message(String.format("成功处理 %d 条%s数据",
                             persistResult.getSavedRows(), detectedType.getDisplayName()))
+                    .reconFullSheet(postgresEnabled && dynamicPersistenceService != null
+                            && com.cretas.aims.service.importrecon.ImportReconHeader.firstRowShape(parseResult))
                     .parseResult(trimForResponse(parseResult))
                     .persistResult(persistResult)
                     .detectedDataType(detectedTypeStr)

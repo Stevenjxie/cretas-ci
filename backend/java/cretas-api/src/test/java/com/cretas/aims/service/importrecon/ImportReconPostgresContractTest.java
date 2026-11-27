@@ -1,0 +1,506 @@
+package com.cretas.aims.service.importrecon;
+
+import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.controller.SmartBIUploadController;
+import com.cretas.aims.dto.smartbi.ExcelParseResponse;
+import com.cretas.aims.dto.smartbi.SheetConfig;
+import com.cretas.aims.dto.smartbi.SheetInfo;
+import com.cretas.aims.dto.smartbi.SheetUploadResult;
+import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.service.smartbi.SmartBIUploadFlowService;
+import com.cretas.aims.service.smartbi.ChartTemplateService;
+import com.cretas.aims.service.smartbi.DynamicDataPersistenceService;
+import com.cretas.aims.service.smartbi.ExcelDataPersistenceService;
+import com.cretas.aims.service.smartbi.impl.ExcelDynamicParserServiceImpl;
+import com.cretas.aims.service.smartbi.impl.SmartBIFileStorageService;
+import com.cretas.aims.service.smartbi.impl.SmartBIUploadFlowServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.*;
+
+import static com.cretas.aims.service.importrecon.ImportReconEngine.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class ImportReconPostgresContractTest {
+    private static final String FACTORY = "F_RECON";
+    private static final String DATE = "2026-10-13";
+    private JdbcTemplate root;
+    private JdbcTemplate primary;
+    private JdbcTemplate smart;
+    private String coreSchema;
+    private String smartSchema;
+    private ImportReconStore store;
+    private ImportReconCapture capture;
+
+    @BeforeEach
+    void createSchemas() {
+        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        coreSchema = "recon_core_" + suffix;
+        smartSchema = "recon_smart_" + suffix;
+        root = new JdbcTemplate(source(url));
+        root.execute("CREATE SCHEMA " + coreSchema);
+        root.execute("CREATE SCHEMA " + smartSchema);
+        var coreSource = source(url + "?currentSchema=" + coreSchema);
+        var smartSource = source(url + "?currentSchema=" + smartSchema);
+        primary = new JdbcTemplate(coreSource);
+        smart = new JdbcTemplate(smartSource);
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261126_03__import_reconciliation.sql"))
+                .execute(coreSource);
+        primary.execute("""
+                CREATE TABLE product_types (factory_id text, code text, unit text,
+                  level1_unit text, box_conversion_coefficient numeric, deleted_at timestamp)
+                """);
+        smart.execute("""
+                CREATE TABLE smart_bi_pg_excel_uploads (id bigint PRIMARY KEY, factory_id text, sheet_name text,
+                  upload_status text, row_count integer, context_info jsonb, detected_table_type text)
+                """);
+        smart.execute("""
+                CREATE TABLE smart_bi_dynamic_data (upload_id bigint, factory_id text, row_index integer, row_data jsonb)
+                """);
+        store = new ImportReconStore(coreSource, new ObjectMapper().findAndRegisterModules());
+        ImportReconRows reader = new ImportReconRows(smartSource);
+        ReflectionTestUtils.setField(store, "liveRows", reader);
+        capture = new ImportReconCapture(store, reader);
+    }
+
+    private DriverManagerDataSource source(String url) {
+        return new DriverManagerDataSource(url, System.getenv("CRETAS_WORKFLOW_PG_USER"),
+                System.getenv("CRETAS_WORKFLOW_PG_PASSWORD"));
+    }
+
+    @AfterEach
+    void removeSchemas() {
+        if (root == null) return;
+        root.execute("DROP SCHEMA IF EXISTS " + smartSchema + " CASCADE");
+        root.execute("DROP SCHEMA IF EXISTS " + coreSchema + " CASCADE");
+    }
+
+    @Test
+    void noProfileDoesNotReadWorkbookOrCreateWork() {
+        capture.completed(FACTORY, "input.xlsx", () -> {
+            throw new AssertionError("Unconfigured factory must not read uploads");
+        }, () -> {
+            throw new AssertionError("Unconfigured factory must not inspect sheets");
+        }, List.of(), List.of());
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_CONFIGURED");
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_runs", Integer.class)).isZero();
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_workbooks", Integer.class)).isZero();
+    }
+
+    @Test
+    void completeDayRaisesDifferenceAndSameBytesDoNotDoubleIt() {
+        profiles();
+        rows(1, DATE, false, Map.of("24010", 0, "24001", 4));
+        rows(2, DATE, true, Map.of("24010", 5, "24001", 4));
+        upload("day.xlsx", "day bytes", sheet(DATE, "day", 2, 1L));
+        upload("lot.xlsx", "lot bytes", sheet(DATE, "lot", 2, 2L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24010");
+            assertThat(diff.difference()).isEqualByComparingTo("-5");
+            assertThat(diff.lot().lots()).containsExactly("261013");
+        });
+
+        rows(3, DATE, true, Map.of("24010", 5, "24001", 4));
+        upload("lot-copy.xlsx", "lot bytes", sheet(DATE, "lot", 2, 3L));
+        capture.poll();
+        assertThat(summary().differences()).singleElement()
+                .satisfies(diff -> assertThat(diff.difference()).isEqualByComparingTo("-5"));
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_workbooks", Integer.class)).isEqualTo(2);
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_diffs", Integer.class)).isEqualTo(1);
+        assertThat(store.summary("F_OTHER", null, null, null).differences()).isEmpty();
+    }
+
+    @Test
+    void missingSiblingBlocksOnlyItsKnownDate() {
+        profiles();
+        rows(1, DATE, false, Map.of("24010", 2));
+        rows(2, DATE, true, Map.of("24010", 5));
+        rows(3, "2026-10-14", false, Map.of("24010", 2));
+        rows(4, "2026-10-14", true, Map.of("24010", 5));
+        upload("day.xlsx", "day", sheet(DATE, "day", 1, 1L), sheet("2026-10-14", "day", 1, 3L),
+                sheet("2026年10月13日", "day", 1, null));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 1, 2L), sheet("2026-10-14", "lot", 1, 4L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("PARTIAL");
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().run().unchecked()).contains(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_DAY, Reason.INCOMPLETE_SOURCE));
+        assertThat(summary().differences()).extracting(Difference::date).containsExactly(LocalDate.parse("2026-10-14"));
+    }
+
+    @Test
+    void sameWorkbookCanBeReadAcrossSeparateSubmissions() {
+        profiles();
+        rows(1, DATE, false, Map.of("24010", 3));
+        rows(2, "2026年10月13日", false, Map.of("24010", 2));
+        rows(3, DATE, true, Map.of("24010", 5));
+        upload("day.xlsx", "same workbook", sheet(DATE, "day", 1, 1L), sheet("2026年10月13日", "day", 1, null));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 1, 3L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        upload("day.xlsx", "same workbook", sheet(DATE, "day", 1, null), sheet("2026年10月13日", "day", 1, 2L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().openCount()).isZero();
+    }
+
+    @Test
+    void differentFileForSameSourceAndDateBlocksEveryProduct() {
+        profiles();
+        rows(1, DATE, false, Map.of("24001", 2));
+        rows(2, DATE, true, Map.of("24001", 5, "24010", 5));
+        rows(3, DATE, false, Map.of("24010", 2));
+        upload("day.xlsx", "day", sheet(DATE, "day", 1, 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 2, 2L));
+        upload("day.xlsx", "different workbook same name", sheet(DATE, "day", 1, 3L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().run().unchecked()).containsExactly(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_DAY, Reason.DUPLICATE_SOURCE));
+        assertThat(summary().differences()).isEmpty();
+    }
+
+    @Test
+    void lessEvidenceCannotAutoCloseButEqualCompleteDayCan() {
+        profiles();
+        rows(1, DATE, false, Map.of("24010", 8));
+        rows(2, DATE, true, Map.of("24010", 5));
+        upload("day.xlsx", "day", sheet(DATE, "day", 1, 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 1, 2L));
+        capture.poll();
+        assertThat(summary().openCount()).isEqualTo(1);
+
+        // Incomplete workbook includes an apparently matching product in the sheet we did read.
+        removeUpload(1);
+        rows(3, DATE, false, Map.of("24010", 5));
+        upload("corrected.xlsx", "corrected", sheet(DATE, "day", 1, 3L),
+                sheet("2026年10月13日", "day", 1, null));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().openCount()).isEqualTo(1);
+        assertThat(summary().differences().getFirst().difference()).isEqualByComparingTo("3");
+
+        rows(4, "2026年10月13日", false, Map.of("24001", 2));
+        rows(5, DATE, true, Map.of("24010", 5, "24001", 2));
+        removeUpload(2);
+        upload("corrected.xlsx", "corrected", sheet(DATE, "day", 1, 3L), sheet("2026年10月13日", "day", 1, 4L));
+        upload("corrected-lot.xlsx", "corrected lot", sheet(DATE, "lot", 2, 5L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().openCount()).isZero();
+        assertThat(primary.queryForObject("SELECT open FROM import_recon_diffs WHERE factory_id = ?", Boolean.class, FACTORY))
+                .isFalse();
+    }
+
+    @Test
+    void lostPersistedRowIsUnknownEvenWhenUploadHeadClaimsExpectedCount() {
+        profiles();
+        rows(1, DATE, false, Map.of("24001", 1, "24010", 7));
+        rows(2, DATE, true, Map.of("24001", 4, "24010", 5));
+        smart.update("DELETE FROM smart_bi_dynamic_data WHERE upload_id = 1 AND row_index = 1");
+        upload("day.xlsx", "day", sheet(DATE, "day", 2, 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 2, 2L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().run().unchecked()).anyMatch(item -> item.reason() == Reason.INCOMPLETE_SOURCE);
+        assertThat(summary().openCount()).isZero();
+    }
+
+    @Test
+    void completeDayDoesNotCloseSameProductOnAnotherIncompleteDay() {
+        profiles();
+        String followingDay = "2026-10-14";
+        rows(1, DATE, false, Map.of("24010", 8));
+        rows(2, DATE, true, Map.of("24010", 5));
+        upload("day.xlsx", "old day", sheet(DATE, "day", 1, 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 1, 2L));
+        capture.poll();
+        assertThat(summary().openCount()).isEqualTo(1);
+        removeUpload(1);
+        rows(3, DATE, false, Map.of("24010", 5));
+        rows(4, followingDay, false, Map.of("24010", 5));
+        rows(5, followingDay, true, Map.of("24010", 5));
+        upload("day-read.xlsx", "new day", sheet(DATE, "day", 1, 3L), sheet("2026年10月13日", "day", 1, null),
+                sheet(followingDay, "day", 1, 4L));
+        upload("lot-14.xlsx", "new lot", sheet(followingDay, "lot", 1, 5L));
+        capture.poll();
+        assertThat(summary().run().checkedDays()).isEqualTo(1);
+        assertThat(summary().status()).isEqualTo("PARTIAL");
+        assertThat(summary().differences()).extracting(Difference::date).containsExactly(LocalDate.parse(DATE));
+    }
+
+    @Test
+    void uploadWithoutWorkbookProofPreventsAutoClose() {
+        profiles();
+        String rawSignature = ImportReconHeader.signature(List.of("code", "", "qty"));
+        assertThat(rawSignature).isNotEqualTo(ImportReconHeader.signature(List.of("code", "qty")));
+        primary.update("UPDATE import_recon_source_profiles SET header_signature = ? WHERE role = 'OUTPUT_BY_DAY'",
+                rawSignature);
+        rows(1, DATE, false, Map.of("24010", 8));
+        rows(2, DATE, true, Map.of("24010", 5));
+        upload("day.xlsx", "day", sheet(DATE, rawSignature, 1, 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", 1, 2L));
+        capture.poll();
+        assertThat(summary().openCount()).isEqualTo(1);
+
+        smart.update("""
+                INSERT INTO smart_bi_pg_excel_uploads
+                VALUES (9, ?, ?, 'COMPLETED', 0, '{"reconHeaderSignature":"unrelated"}', 'PRODUCTION')
+                """, FACTORY, DATE);
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        rows(3, DATE, false, Map.of("24010", 5));
+        smart.update("""
+                INSERT INTO smart_bi_pg_excel_uploads
+                VALUES (4, ?, ?, 'COMPLETED', 0,
+                        jsonb_build_object('reconWorkbookSignatures', jsonb_build_array(?::text), 'headers', '["code","qty"]'::jsonb),
+                        'PRODUCTION')
+                """, FACTORY, DATE, rawSignature);
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        removeUpload(1);
+        upload("day-corrected.xlsx", "day corrected", sheet(DATE, rawSignature, 1, 3L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().run().unchecked()).containsExactly(new Unchecked(null, null, Reason.UNVERIFIED_UPLOAD));
+        assertThat(summary().run().checkedDays()).isZero();
+        assertThat(summary().openCount()).isEqualTo(1);
+
+        smart.update("UPDATE smart_bi_pg_excel_uploads SET context_info = '{\"reconWorkbookUnproven\":true}' WHERE id = 4");
+        capture.wake(FACTORY);
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().openCount()).isEqualTo(1);
+    }
+
+    @Test
+    void xlsxUploadRouteFindsMissingLotProductInConfiguredUnit() throws Exception {
+        var parser = new ExcelDynamicParserServiceImpl(null);
+        var client = mock(PythonSmartBIClient.class);
+        when(client.isAvailable()).thenReturn(true);
+        var config = new PythonSmartBIConfig();
+        config.setEnabled(true);
+        var flow = mock(SmartBIUploadFlowService.class);
+        when(flow.executeUploadFlow(eq(FACTORY), any(), isNull(), eq(0), eq(0), eq(true), isNull(), isNull()))
+                .thenAnswer(call -> {
+                    org.springframework.web.multipart.MultipartFile actual = call.getArgument(1);
+                    boolean lot = "weekly.xlsx".equals(actual.getOriginalFilename());
+                    long id = lot ? 2L : 1L;
+                    rows(id, DATE, lot, lot ? Map.of("24001", 1, "24010", 5) : Map.of("24001", 2));
+                    return SmartBIUploadFlowService.UploadFlowResult.builder().success(true).uploadId(id)
+                            .reconFullSheet(true).build();
+                });
+        var controller = new SmartBIUploadController(parser, flow, client, config, new ObjectMapper(), null, null);
+        ReflectionTestUtils.setField(controller, "importReconCapture", capture);
+        MockMultipartFile day = workbook("capacity.xlsx", new String[][]{{"code", "qty"}, {"24001", "2"}});
+        MockMultipartFile lot = workbook("weekly.xlsx",
+                new String[][]{{"code", "lot", "qty"}, {"24001", "261013", "1"}, {"24010", "261013", "5"}});
+        String dayHeader = parser.listSheetsForReconciliation(day.getInputStream()).getFirst().getReconHeaderSignature();
+        String lotHeader = parser.listSheetsForReconciliation(lot.getInputStream()).getFirst().getReconHeaderSignature();
+        assertThat(dayHeader).matches("[0-9a-f]{64}").isNotEqualTo(lotHeader);
+        profiles();
+        primary.update("UPDATE import_recon_source_profiles SET header_signature = ?, unit = 'KG' WHERE role = 'OUTPUT_BY_DAY'",
+                dayHeader);
+        primary.update("UPDATE import_recon_source_profiles SET header_signature = ? WHERE role = 'OUTPUT_BY_LOT'", lotHeader);
+        primary.update("INSERT INTO product_types VALUES (?, '24001', 'kg', '箱', 2, NULL), (?, '24010', 'kg', 'box', 5.32, NULL)",
+                FACTORY, FACTORY);
+        for (MockMultipartFile file : List.of(day, lot)) {
+            var response = controller.uploadAndAnalyze(FACTORY, file, null, 0, 0, true, false, 0, 1, null, null);
+            assertThat(response.getBody()).isNotNull();
+            assertThat(response.getBody().getSuccess()).isTrue();
+        }
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24010");
+            assertThat(diff.day().quantity()).isNull();
+            assertThat(diff.lot().lots()).containsExactly("261013");
+            assertThat(diff.unit()).isEqualTo(Unit.KG);
+            assertThat(diff.difference()).isEqualByComparingTo("-26.6");
+        });
+    }
+
+    @Test
+    void realBatchAcceptsAutoDetectedFirstRowAndKeepsItsEmptyDatedSheet() throws Exception {
+        var parser = new ExcelDynamicParserServiceImpl(null);
+        var python = mock(PythonSmartBIClient.class);
+        when(python.isAvailable()).thenReturn(true);
+        var config = new PythonSmartBIConfig();
+        config.setEnabled(true);
+        var dynamic = mock(DynamicDataPersistenceService.class);
+        var legacy = mock(ExcelDataPersistenceService.class);
+        when(legacy.detectDataType(any())).thenReturn(ExcelDataPersistenceService.DataType.GENERAL);
+        var flow = new SmartBIUploadFlowServiceImpl(parser, legacy, mock(ChartTemplateService.class), null, null, null, null);
+        ReflectionTestUtils.setField(flow, "pythonClient", python);
+        ReflectionTestUtils.setField(flow, "pythonConfig", config);
+        ReflectionTestUtils.setField(flow, "postgresEnabled", true);
+        ReflectionTestUtils.setField(flow, "dynamicPersistenceService", dynamic);
+        ReflectionTestUtils.setField(flow, "fileStorageService", mock(SmartBIFileStorageService.class));
+        ReflectionTestUtils.setField(flow, "smartbiExecutor", (java.util.concurrent.Executor) Runnable::run);
+        ReflectionTestUtils.setField(flow, "importReconCapture", capture);
+        var lot = workbook("lot.xlsx", new String[][]{{"code", "lot", "qty"}, {"24010", "261013", "5"}});
+        var day = workbook("day.xlsx", new String[][]{{"date", "code", "qty"}, {"2026-10-13T00:00:00", "24010", "2"}});
+        var incomplete = workbook("incomplete.xlsx",
+                new String[][]{{"date", "code", "qty"}, {"2026-10-13T00:00:00", "24010", "5"}}, "2026年10月13日");
+        var mapper = new ObjectMapper();
+        when(python.parseExcel(any(), eq(FACTORY), isNull(), eq(0), eq(0))).thenAnswer(call ->
+                mapper.readValue("""
+                        {"success":true,"direction":"row","structure":{"headerRows":1,"dataStartRow":1}}
+                        """, ExcelParseResponse.class));
+        when(dynamic.persistDynamic(eq(FACTORY), any(), anyString())).thenAnswer(call -> {
+            String name = call.getArgument(2);
+            long id = switch (name) {
+                case "lot.xlsx" -> 1L;
+                case "day.xlsx" -> 2L;
+                default -> 3L;
+            };
+            rows(id, DATE, id == 1L, Map.of("24010", id == 2L ? 2 : 5));
+            if (id != 1L) {
+                smart.update("""
+                        UPDATE smart_bi_dynamic_data SET row_data = row_data || '{"date":"2026-10-13T00:00:00"}'
+                         WHERE upload_id = ?
+                        """, id);
+            }
+            return DynamicDataPersistenceService.DynamicPersistenceResult.success(id, "PRODUCTION", 1, List.of());
+        });
+        profiles();
+        String dayHeader = parser.listSheetsForReconciliation(day.getInputStream()).getFirst().getReconHeaderSignature();
+        String lotHeader = parser.listSheetsForReconciliation(lot.getInputStream()).getFirst().getReconHeaderSignature();
+        primary.update("UPDATE import_recon_source_profiles SET header_signature = ?, date_column = 'date' WHERE role = 'OUTPUT_BY_DAY'",
+                dayHeader);
+        primary.update("UPDATE import_recon_source_profiles SET header_signature = ? WHERE role = 'OUTPUT_BY_LOT'", lotHeader);
+        var sheetConfig = SheetConfig.builder().sheetIndex(0).headerRow(-1).autoConfirm(true).build();
+        for (MockMultipartFile file : List.of(day, lot)) {
+            var result = flow.executeBatchUploadWithProgress(FACTORY, file.getInputStream(), file.getOriginalFilename(),
+                    List.of(sheetConfig), null);
+            assertThat(result.getSuccessCount()).isEqualTo(1);
+        }
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().openCount()).isEqualTo(1);
+        removeUpload(2L);
+        var result = flow.executeBatchUploadWithProgress(FACTORY, incomplete.getInputStream(), incomplete.getOriginalFilename(),
+                List.of(sheetConfig), null);
+        assertThat(result.getSuccessCount()).isEqualTo(1);
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("NOT_MEASURED");
+        assertThat(summary().run().unchecked()).contains(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_DAY, Reason.INCOMPLETE_SOURCE));
+        assertThat(summary().openCount()).isEqualTo(1);
+    }
+
+    private MockMultipartFile workbook(String name, String[][] values, String... emptySheets) throws Exception {
+        try (var book = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+            var sheet = book.createSheet(DATE);
+            for (String empty : emptySheets) book.createSheet(empty);
+            for (int i = 0; i < values.length; i++) {
+                var row = sheet.createRow(i);
+                for (int column = 0; column < values[i].length; column++) {
+                    row.createCell(column).setCellValue(values[i][column]);
+                }
+            }
+            book.write(out);
+            return new MockMultipartFile("file", name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    out.toByteArray());
+        }
+    }
+
+    @Test
+    void capsStoredDifferencesButCountsAllOfThem() {
+        profiles();
+        Map<String, Integer> day = new TreeMap<>();
+        Map<String, Integer> lot = new TreeMap<>();
+        for (int i = 0; i < MAX_DIFFERENCES + 3; i++) {
+            day.put("P" + i, 1);
+            lot.put("P" + i, 2);
+        }
+        rows(1, DATE, false, day);
+        rows(2, DATE, true, lot);
+        upload("day.xlsx", "day", sheet(DATE, "day", day.size(), 1L));
+        upload("lot.xlsx", "lot", sheet(DATE, "lot", lot.size(), 2L));
+        capture.poll();
+        assertThat(summary().status()).isEqualTo("MEASURED");
+        assertThat(summary().run().differences()).isEqualTo(MAX_DIFFERENCES + 3);
+        assertThat(summary().run().omitted()).isEqualTo(3);
+        assertThat(summary().openCount()).isEqualTo(MAX_DIFFERENCES);
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_diffs", Integer.class)).isEqualTo(MAX_DIFFERENCES);
+    }
+
+    private void profiles() {
+        primary.update("""
+                INSERT INTO import_recon_source_profiles
+                (factory_id, header_signature, role, code_column, lot_column, quantity_column, unit, independent, enabled)
+                VALUES (?, 'day', 'OUTPUT_BY_DAY', 'code', NULL, 'qty', 'BOX', true, true),
+                       (?, 'lot', 'OUTPUT_BY_LOT', 'code', 'lot', 'qty', 'BOX', true, true)
+                """, FACTORY, FACTORY);
+    }
+
+    private record UploadSheet(String label, String signature, int count, Long id) {}
+
+    private UploadSheet sheet(String label, String signature, int count, Long id) {
+        return new UploadSheet(label, signature, count, id);
+    }
+
+    private void upload(String name, String bytes, UploadSheet... sheets) {
+        List<SheetInfo> inventory = new ArrayList<>();
+        List<SheetConfig> configs = new ArrayList<>();
+        List<SheetUploadResult> results = new ArrayList<>();
+        for (int index = 0; index < sheets.length; index++) {
+            UploadSheet sheet = sheets[index];
+            inventory.add(SheetInfo.builder().index(index).name(sheet.label()).rowCount(sheet.count() + 1)
+                    .reconHeaderSignature(sheet.signature()).build());
+            if (sheet.id() != null) {
+                configs.add(SheetConfig.builder().sheetIndex(index).build());
+                results.add(SheetUploadResult.success(index, sheet.label(), SmartBIUploadFlowService.UploadFlowResult.builder()
+                        .uploadId(sheet.id()).success(true).reconFullSheet(true).build()));
+            }
+        }
+        capture.completed(FACTORY, name, () -> new ByteArrayInputStream(bytes.getBytes(StandardCharsets.UTF_8)),
+                () -> inventory, configs, results);
+    }
+
+    private void rows(long id, String sheet, boolean lot, Map<String, Integer> quantities) {
+        smart.update("""
+                INSERT INTO smart_bi_pg_excel_uploads VALUES
+                (?, ?, ?, 'COMPLETED', ?, jsonb_build_object('reconHeaderSignature', ?::text), 'PRODUCTION')
+                """, id, FACTORY, sheet, quantities.size(), lot ? "lot" : "day");
+        int index = 0;
+        for (var row : new TreeMap<>(quantities).entrySet()) {
+            smart.update("""
+                    INSERT INTO smart_bi_dynamic_data VALUES (?, ?, ?,
+                    jsonb_build_object('code', ?::text, 'lot', ?::text, 'qty', ?::integer))
+                    """, id, FACTORY, index++, row.getKey(), lot ? "261013" : null, row.getValue());
+        }
+    }
+
+    private void removeUpload(long id) {
+        smart.update("DELETE FROM smart_bi_pg_excel_uploads WHERE id = ?", id);
+        capture.changed(FACTORY, id);
+    }
+
+    private ImportReconStore.Summary summary() {
+        return store.summary(FACTORY, null, null, null);
+    }
+}

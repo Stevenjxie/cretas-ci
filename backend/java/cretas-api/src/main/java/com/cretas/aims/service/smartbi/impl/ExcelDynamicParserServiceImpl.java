@@ -18,6 +18,7 @@ import com.cretas.aims.dto.smartbi.SheetInfo;
 import com.cretas.aims.service.smartbi.ExcelDynamicParserService;
 import com.cretas.aims.service.smartbi.LLMFieldMappingService;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -2040,6 +2041,15 @@ public class ExcelDynamicParserServiceImpl implements ExcelDynamicParserService 
 
     @Override
     public List<SheetInfo> listSheets(InputStream inputStream) {
+        return listSheets(inputStream, false);
+    }
+
+    @Override
+    public List<SheetInfo> listSheetsForReconciliation(InputStream inputStream) {
+        return listSheets(inputStream, true);
+    }
+
+    private List<SheetInfo> listSheets(InputStream inputStream, boolean reconcile) {
         log.info("开始获取 Excel Sheet 列表");
         List<SheetInfo> sheetInfoList = new ArrayList<>();
 
@@ -2056,6 +2066,7 @@ public class ExcelDynamicParserServiceImpl implements ExcelDynamicParserService 
 
                 // 获取预览表头（第一行）
                 List<String> previewHeaders = new ArrayList<>();
+                String reconHeaderSignature = null;
                 if (!isEmpty) {
                     Row firstRow = sheet.getRow(sheet.getFirstRowNum());
                     if (firstRow != null) {
@@ -2069,6 +2080,18 @@ public class ExcelDynamicParserServiceImpl implements ExcelDynamicParserService 
                                 previewHeaders.add("Column_" + j);
                             }
                         }
+                        if (reconcile && sheet.getFirstRowNum() == 0 && firstRow.getLastCellNum() <= 256) {
+                            List<String> headers = new ArrayList<>();
+                            for (int j = 0; j < firstRow.getLastCellNum(); j++) {
+                                Cell cell = firstRow.getCell(j);
+                                if (cell != null && cell.getCellType() != CellType.BLANK && cell.getCellType() != CellType.STRING) {
+                                    headers.clear();
+                                    break;
+                                }
+                                headers.add(getCellValueAsString(cell));
+                            }
+                            reconHeaderSignature = com.cretas.aims.service.importrecon.ImportReconHeader.signature(headers);
+                        }
                     }
                 }
 
@@ -2079,6 +2102,7 @@ public class ExcelDynamicParserServiceImpl implements ExcelDynamicParserService 
                         .columnCount(maxColumnCount)
                         .empty(isEmpty)
                         .previewHeaders(previewHeaders)
+                        .reconHeaderSignature(reconHeaderSignature)
                         .build();
 
                 sheetInfoList.add(sheetInfo);
