@@ -37,6 +37,8 @@ import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository;
+import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
 import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.processentry.ProcessSheetOutputGroup;
@@ -116,6 +118,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     private final SemiFinishedInventoryRepository wipRepo;
     private final SemiFinishedInventoryTransactionRepository txnRepo;
     private final FinishedGoodsBatchRepository fgbRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FinishedGoodsAdjustmentLogRepository finishedGoodsAdjustmentLogRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InternalTransferItemRepository internalTransferItemRepository;
     // BUG-4 修复: 批次加载用户姓名 (单次 IN query, 无 N+1)
     private final UserRepository userRepository;
     // BUG-1 联动: 整单撤回需复位 WorkProcessTask (COMPLETED → PENDING), 否则任务卡终态无法重报
@@ -678,6 +686,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 factoryId, log_.getPlanId(), involvedSfiIds);
         SettlementReversalScope settlementScope = validateSettlementReversalScopeIfPresent(
                 factoryId, batchId, log_.getPlanId());
+        boolean archiveSettlementBatch = settlementScope != null && shouldArchiveSettlementBatch(settlementScope);
+        List<FinishedGoodsBatch> settlementGoods = archiveSettlementBatch
+                ? lockUnusedSettlementGoods(factoryId, batchId, log_.getPlanId()) : List.of();
         // N1: 结单按逐道录入行扣掉的常驻半成品/成品投料, 撤回要原样还 —— 能不能还在任何改动之前判定
         //     (被撤那一道的行马上会被软删, 旧结单要靠它们才判得出「扣过但没记」)。
         // 存货生产 (SAFETY_STOCK) 的结单是从小结桥接出来的: 投料是小结扣的、戳是小结盖的, 都只归撤销小结管。
@@ -861,7 +872,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // 纪律排查 C5: 成品只挂计划 id; 以前按计划把全部成品都作废, 同计划别的批次 (没撤回) 的成品跟着作废。
         // 归属与质检放行同一份判据 (血缘优先, 没有血缘时单批计划 / 批号相同算确定); 分不清就拒绝, ⛔ 不整计划作废、不猜。
         if (log_.getPlanId() != null) {
-            List<FinishedGoodsBatch> fgbs = goodsProducedByThisBatch(factoryId, batchId,
+            List<FinishedGoodsBatch> fgbs = archiveSettlementBatch ? settlementGoods : goodsProducedByThisBatch(factoryId, batchId,
                     fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, log_.getPlanId()),
                     log_.getPlanId());
             for (FinishedGoodsBatch fgb : fgbs) {
@@ -901,13 +912,17 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.restoredSettlementScopeMissing"))
                         .withCode("REVERSAL_SCOPE_INVALID");
             }
-            reopenPlanAndBatchAfterSettlementReversal(settlementScope);
+            reopenPlanAndBatchAfterSettlementReversal(settlementScope, archiveSettlementBatch);
         }
 
         reverseClerkPoolOutputs(factoryId, log_, reversedRows, revertedTxnIds);
         recomputeClerkTaskProgress(factoryId, batchId, log_.getPlanId(), reversedRows, batchTasks);
-        // 结单撤回已复位原正式批次，后续重报和再结单仍使用该批次。
-        if (!settlementRestored) {
+        if (settlementRestored && archiveSettlementBatch) {
+            ProductionBatch archived = settlementScope.batch();
+            archived.setSettlementReversalLogId(logId);
+            archived.setDeletedAt(now);
+            batchRepo.save(archived);
+        } else if (!settlementRestored) {
             retireClerkMaterialization(factoryId, batchId, reversedRows, now);
         }
 
@@ -2885,7 +2900,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         if (validFormalBatches.size() != 1
                 || !Objects.equals(batchId, validFormalBatches.get(0).getId())) {
             throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementBatchAmbiguous"))
-                    .withCode("REVERSAL_SETTLEMENT_BATCH_SCOPE_INVALID");
+                    .withCode("REVERSAL_SETTLEMENT_BATCH_SCOPE_INVALID")
+                    .withHint(ErrorMessages.text("reportReversal.settlementBatchAmbiguousHint"));
         }
         ProductionBatch batch = batchRepo.findByIdAndFactoryIdForUpdate(batchId, factoryId).orElseThrow(() ->
                 new BusinessException(409, ErrorMessages.text("reportReversal.settlementBatchMissing"))
@@ -2924,8 +2940,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
      * Reopen only the plan/batch that were completed by the settlement being reversed.
      * Derived completion fields are cleared; immutable workflow/BOM/lineage fields are untouched.
      */
-    private void reopenPlanAndBatchAfterSettlementReversal(SettlementReversalScope scope) {
-        ProductionBatch batch = scope.batch();
+    private void reopenPlanAndBatchAfterSettlementReversal(SettlementReversalScope scope, boolean archiveBatch) {
         ProductionPlan plan = scope.plan();
         if (ProductionPlanStatus.COMPLETED == plan.getStatus()) {
             plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
@@ -2933,11 +2948,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             plan.setEndTime(null);
             productionPlanRepository.save(plan);
         }
-
+        ProductionBatch batch = scope.batch();
         // Only COMPLETED is a derived terminal state. An already-running batch may contain
         // legitimate partial output, so preserve its status, quantities, timestamps, and
         // immutable workflow/BOM/lineage fields.
-        if (ProductionBatchStatus.COMPLETED == batch.getStatus()) {
+        if (!archiveBatch && ProductionBatchStatus.COMPLETED == batch.getStatus()) {
             batch.setStatus(ProductionBatchStatus.IN_PROGRESS);
             batch.setActualQuantity(null);
             batch.setGoodQuantity(null);
@@ -2948,6 +2963,46 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     }
 
     private record SettlementReversalScope(ProductionBatch batch, ProductionPlan plan) {}
+
+    private boolean shouldArchiveSettlementBatch(SettlementReversalScope scope) {
+        ProductionPlan plan = scope.plan();
+        ProductionBatch batch = scope.batch();
+        return !settlementIsInterimMirror(plan)
+                && plan.getWorkflowSelectionMode() != ProductionBatch.WorkflowSelectionMode.WORKFLOW
+                && plan.getSelectedWorkflowId() == null
+                && batch.getWorkflowSelectionMode() != ProductionBatch.WorkflowSelectionMode.WORKFLOW
+                && batch.getSelectedWorkflowId() == null
+                && workflowInstanceRepository != null
+                && workflowInstanceRepository.findByFactoryIdAndProductionBatchId(
+                        batch.getFactoryId(), batch.getId()).isEmpty();
+    }
+
+    private List<FinishedGoodsBatch> lockUnusedSettlementGoods(String factoryId, Long batchId, String planId) {
+        List<FinishedGoodsBatch> goods = goodsProducedByThisBatch(factoryId, batchId,
+                fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId), planId);
+        for (FinishedGoodsBatch fg : goods.stream().sorted(Comparator.comparing(FinishedGoodsBatch::getId)).toList()) {
+            fgbRepo.findByIdAndFactoryIdForUpdate(fg.getId(), factoryId).orElseThrow(() ->
+                    new BusinessException(409, ErrorMessages.text("reportReversal.goodsOwnershipUnavailable"))
+                            .withCode("FG_OWNERSHIP_UNAVAILABLE")
+                            .withHint(ErrorMessages.text("reportReversal.retryOrContactHint")));
+            entityManager.refresh(fg);
+            refuseIfShipped(batchId, List.of(fg));
+            if (finishedGoodsAdjustmentLogRepository == null || internalTransferItemRepository == null) {
+                throw new BusinessException(503, ErrorMessages.text("reportReversal.goodsOwnershipUnavailable"))
+                        .withCode("FG_OWNERSHIP_UNAVAILABLE")
+                        .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
+            }
+            if ((fg.getReservedQuantity() != null && fg.getReservedQuantity().signum() > 0)
+                    || !internalTransferItemRepository.findIntraFactoryFinishedGoodsConsumers(fg.getId(), factoryId).isEmpty()
+                    || finishedGoodsAdjustmentLogRepository.hasOutstandingProductionFeed(factoryId, fg.getId())) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.finishedGoodsInUse",
+                        "batch", fg.getBatchNumber()))
+                        .withCode("FG_DOWNSTREAM_CONSUMED")
+                        .withHint(ErrorMessages.text("reportReversal.finishedGoodsInUseHint"));
+            }
+        }
+        return goods;
+    }
 
     /**
      * 这张结单是不是小结的镜像: 存货生产 (SAFETY_STOCK) 计划结单不扣逐道投料、不给行和报工消耗盖戳

@@ -44,6 +44,22 @@ async function openPage() {
 }
 function card(wrapper: VueWrapper) { return wrapper.findAll('.el-card').find(c => c.text().includes('成本明细'))!; }
 
+it('identifies an archived batch and skips the live cost and reversal controls', async () => {
+  access.canWrite = true;
+  state.get.mockImplementation((url: string) => Promise.resolve({
+    success: true,
+    data: url.endsWith('/processing/batches/17')
+      ? { ...legacy, settlementReversalLogId: 14, replacementSettlementNumber: 2 }
+      : [],
+  }));
+  const wrapper = await openPage();
+  expect(wrapper.text()).toContain('历史批次');
+  expect(wrapper.text()).toContain('已被第 2 次结单替代');
+  expect(wrapper.text()).not.toContain('撤回整单');
+  expect(wrapper.find('[data-testid="batch-cost-evidence"]').exists()).toBe(false);
+  expect(state.get.mock.calls.some(([url]) => String(url).endsWith('/cost-breakdown'))).toBe(false);
+});
+
 it('passes batch and actor context to the existing cost dialog and removes it when write permission is revoked', async () => {
   access.canWrite = true; const wrapper = await openPage();
   const dialog = wrapper.findComponent(SupplementalCostsDialog);

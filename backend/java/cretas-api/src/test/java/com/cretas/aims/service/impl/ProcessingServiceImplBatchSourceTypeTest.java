@@ -90,7 +90,7 @@ class ProcessingServiceImplBatchSourceTypeTest {
         plan.setPlanSourceType("SECONDARY");
 
         when(productionBatchRepository.findByIdAndFactoryId(100L, FACTORY)).thenReturn(Optional.of(batch));
-        when(productionPlanRepository.findById("PLAN-SECONDARY-1")).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdAndFactoryId("PLAN-SECONDARY-1", FACTORY)).thenReturn(Optional.of(plan));
 
         ProductionBatch result = service.getBatchById(FACTORY, "100");
 
@@ -114,7 +114,7 @@ class ProcessingServiceImplBatchSourceTypeTest {
         plan.setPlanSourceType("NORMAL");
 
         when(productionBatchRepository.findByIdAndFactoryId(101L, FACTORY)).thenReturn(Optional.of(batch));
-        when(productionPlanRepository.findById("PLAN-NORMAL-1")).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdAndFactoryId("PLAN-NORMAL-1", FACTORY)).thenReturn(Optional.of(plan));
 
         ProductionBatch result = service.getBatchById(FACTORY, "101");
 
@@ -151,7 +151,7 @@ class ProcessingServiceImplBatchSourceTypeTest {
         batch.setProductionPlanId("PLAN-DELETED");
 
         when(productionBatchRepository.findByIdAndFactoryId(103L, FACTORY)).thenReturn(Optional.of(batch));
-        when(productionPlanRepository.findById("PLAN-DELETED")).thenReturn(Optional.empty());
+        when(productionPlanRepository.findByIdAndFactoryId("PLAN-DELETED", FACTORY)).thenReturn(Optional.empty());
 
         ProductionBatch result = service.getBatchById(FACTORY, "103");
 

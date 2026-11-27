@@ -529,6 +529,15 @@ public class ProcessingServiceImpl implements ProcessingService {
         return toBatchDetail(findBatchEntity(factoryId, batchId));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public ProductionBatch getBatchDetail(String factoryId, String batchId) {
+        Long id = parseBatchId(batchId);
+        return toBatchDetail(productionBatchRepository.findByIdAndFactoryId(id, factoryId)
+                .or(() -> productionBatchRepository.findSettlementHistoryById(factoryId, id))
+                .orElseThrow(() -> new ResourceNotFoundException("批次不存在")));
+    }
+
     private ProductionBatch findBatchEntity(String factoryId, String batchId) {
         return productionBatchRepository.findByIdAndFactoryId(parseBatchId(batchId), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("批次不存在"));
@@ -538,7 +547,7 @@ public class ProcessingServiceImpl implements ProcessingService {
         // BUG-2 修复: 填充 batchSourceType (@Transient) 从关联计划的 planSourceType。
         // null-safe: productionPlanId 为 null 或计划已删除时 batchSourceType 保持 null。
         if (batch.getProductionPlanId() != null) {
-            productionPlanRepository.findById(batch.getProductionPlanId())
+            productionPlanRepository.findByIdAndFactoryId(batch.getProductionPlanId(), batch.getFactoryId())
                     .ifPresent(plan -> batch.setBatchSourceType(plan.getPlanSourceType()));
         }
         return enrichBatchDisplayFields(batch);

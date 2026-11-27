@@ -13,6 +13,12 @@ import java.util.Optional;
 
 @Repository
 public interface ProductionSettlementRepository extends JpaRepository<ProductionSettlement, String> {
+    @Query(value = """
+            SELECT COUNT(*) FROM production_settlements
+            WHERE factory_id = :factoryId AND production_plan_id = :planId
+            """, nativeQuery = true)
+    int countSettlementGenerations(@Param("factoryId") String factoryId, @Param("planId") String planId);
+
     Optional<ProductionSettlement> findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
             String factoryId, String productionPlanId);
 

@@ -3897,6 +3897,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         settlement.setSettledBy(settledBy);
         settlement.setSettledAt(LocalDateTime.now());
         settlement = productionSettlementRepository.save(settlement);
+        linkReplacementSettlement(factoryId, planId);
         // 先入半成品库再分摊产出成本: 转走的那笔成本要先落到结单上, 分摊时才不会算进成品
         if (semiStocking != null) {
             settlement.setSemiStockingDetail(
@@ -7008,6 +7009,39 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
     }
 
+    /** Called under the same plan lock that serializes the settlement and its reversal. */
+    private void linkReplacementSettlement(String factoryId, String planId) {
+        var archived = productionBatchRepository.findSettlementHistoryAwaitingReplacement(factoryId, planId);
+        if (archived.isEmpty()) {
+            return;
+        }
+        List<ProductionBatch> candidates = productionBatchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId)
+                .stream()
+                .filter(batch -> batch.getStatus() != ProductionBatchStatus.CANCELLED)
+                .toList();
+        if (candidates.size() != 1) {
+            throw replacementBatchRequired();
+        }
+        Long newBatchId = candidates.getFirst().getId();
+        boolean submitted = (processSheetRowRepository != null && processSheetRowRepository
+                .findByFactoryIdAndBatchId(factoryId, newBatchId).stream().anyMatch(this::isUsableProcessSheetRow))
+                || (productionReportRepository != null
+                && !productionReportRepository.findYieldReportsByBatch(factoryId, newBatchId).isEmpty());
+        if (!submitted) {
+            throw replacementBatchRequired();
+        }
+        ProductionBatch previous = archived.get();
+        previous.setReplacementBatchId(newBatchId);
+        previous.setReplacementSettlementNumber(
+                productionSettlementRepository.countSettlementGenerations(factoryId, planId));
+    }
+
+    private BusinessException replacementBatchRequired() {
+        return new BusinessException(409, ErrorMessages.text("productionSettlement.replacementBatchRequired"))
+                .withCode("RESETTLEMENT_BATCH_SCOPE_INVALID")
+                .withHint(ErrorMessages.text("productionSettlement.replacementBatchRequiredHint"));
+    }
+
     private int markReceiptProductionBatchesCompleted(String factoryId, String planId, ProductionSettlement settlement) {
         List<ProductionBatch> queriedBatches = productionBatchRepository
                 .findByFactoryIdAndProductionPlanId(factoryId, planId);
@@ -9462,6 +9496,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     private String finishedGoodsBatchNumber(ProductionSettlement settlement) {
         String planNumber = settlement.getPlanNumber() != null ? settlement.getPlanNumber() : settlement.getProductionPlanId();
         String raw = "FG-" + planNumber;
+        int generation = productionSettlementRepository.countSettlementGenerations(
+                settlement.getFactoryId(), settlement.getProductionPlanId());
+        if (generation > 1) {
+            String suffix = "-S" + generation + "-" + settlement.getId().substring(0, 8);
+            return raw.substring(0, Math.min(raw.length(), 64 - suffix.length())) + suffix;
+        }
         if (raw.length() <= 64) {
             return raw;
         }
