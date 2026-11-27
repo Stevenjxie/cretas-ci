@@ -83,8 +83,9 @@ function selectKpi(sub: string | number) {
       <el-tabs v-if="page === 'productionHub'" :model-value="productionTab" @tab-change="selectTab">
         <el-tab-pane v-for="tab in visibleProductionTabs" :key="tab.key" :name="tab.key" :label="t(tab.labelKey)" />
       </el-tabs>
-      <slot v-if="page === 'report'" />
-      <BlacklakeFixedBoard v-else :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
+      <!-- AI 存档报告按本系统的销售、财务、库存生成；黑湖厂在黑湖页签看黑湖报告板，存档留在「本系统」。 -->
+      <p v-if="page === 'report'" class="bi-report-archive-note" data-testid="report-archive-note">{{ t('common.blacklakeFixed.source.reportArchiveNative') }}</p>
+      <BlacklakeFixedBoard :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
     </template>
     <slot v-else />
   </div>
@@ -94,4 +95,5 @@ function selectKpi(sub: string | number) {
 <style scoped>
 .bi-source-control { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
 .bi-source-control span { color: var(--el-text-color-secondary); font-size: 13px; }
+.bi-report-archive-note { margin: 0 0 12px; color: var(--el-text-color-secondary); font-size: 13px; }
 </style>

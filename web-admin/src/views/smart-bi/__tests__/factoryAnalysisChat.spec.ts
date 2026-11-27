@@ -395,6 +395,21 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     expect(h.download).not.toHaveBeenCalled();
   });
 
+  it('打开页面时期间选择器发出的首次 change 不提示「期间已切换」；问过之后再切才提示', async () => {
+    h.post.mockResolvedValue(response());
+    const page = await mountChat();
+    const vm = page!.vm as unknown as { periodChanged: (value: { type: 'month'; year: number; value: string; compareEnabled: boolean }) => void };
+    vm.periodChanged({ type: 'month', year: 2026, value: '2026-11', compareEnabled: false });
+    await flushPromises();
+    expect(page!.text()).not.toContain('期间已切换');
+    await page!.get('[data-testid="factory-analysis-input"]').setValue('生产表现怎样？');
+    await page!.get('form.composer').trigger('submit');
+    await flushPromises();
+    vm.periodChanged({ type: 'month', year: 2026, value: '2026-10', compareEnabled: false });
+    await flushPromises();
+    expect(page!.text()).toContain('期间已切换');
+  });
+
   it('renders truthful unavailable and source-error states without fallback charts', async () => {
     h.post.mockResolvedValue(response({ status: 'unavailable', answer: 'AI图表规划暂不可用', recommendations: [], sourceErrors: [{ source: '业务系统', message: '读取失败' }] }));
     const page = await mountChat();

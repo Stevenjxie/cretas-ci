@@ -12,12 +12,17 @@ def classify(start, end, counts, collected_at, now, latest_day):
     stale = not missing and (now.astimezone(timezone.utc) - collected_at.astimezone(timezone.utc) > timedelta(hours=36)
                              or latest_day is None or (now.date() - latest_day).days > 2)
     result = defaultdict(list)
+    # 今天之后的日子还没到，不算缺口；快照采集当天及之后的日子是「快照还没覆盖」，不是「没有报工」。
+    last_day = min(end, now.date())
+    covered_until = None if missing else collected_at.astimezone(now.tzinfo).date() - timedelta(days=1)
     day = start
-    while day <= end:
+    while day <= last_day:
         if missing:
             state = 'missing'
         elif stale:
             state = 'stale'
+        elif day > covered_until:
+            state = 'pending'
         elif not counts.get(day, 0):
             state = 'empty'
         else:
@@ -49,11 +54,12 @@ def notice(start, end, collected, counts, now, tr):
     names = {
         'missing': tr('快照未采到', 'snapshot unavailable', 'snapshot non disponibile'),
         'stale': tr('快照过期', 'snapshot stale', 'snapshot non aggiornato'),
+        'pending': tr('快照还没采到', 'not yet in the snapshot', 'non ancora nello snapshot'),
         'empty': tr('没有报工', 'no reports', 'nessuna registrazione'),
         'low': tr('报工偏少', 'few reports', 'poche registrazioni'),
     }
     parts = [f"{', '.join(d.strftime('%m-%d') for d in states[key])} {names[key]}"
-             for key in ('missing', 'stale', 'empty', 'low') if states.get(key)]
+             for key in ('missing', 'stale', 'pending', 'empty', 'low') if states.get(key)]
     if not parts:
         return ''
     return tr(' 数据缺口：', ' Data gaps: ', ' Dati mancanti: ') + '; '.join(parts) + tr(
