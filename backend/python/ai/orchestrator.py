@@ -373,7 +373,7 @@ class Orchestrator:
             if probs is not None and ASK_UNAVAILABLE_KEY in probs:
                 timing["lunaPredicateUnavailable"] = 1
                 probs = {code: p for code, p in probs.items() if code != ASK_UNAVAILABLE_KEY} or None
-            if probs is None and not phrase_hints:
+            if probs is None:
                 luna_reason = exit_metrics.get_luna_failure_reason()  # None = 没启用 Luna
                 modes = {c: ("WRITE" if _is_write_row(by_code[c]) else "READ") for c in codes}
                 fallback = await run_fallback(self.decision_matcher, query, role, options, history, modes,
@@ -388,7 +388,8 @@ class Orchestrator:
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history)
         timing["decisionMs"] = int((time.time() - t) * 1000)
         purpose = await purpose_task if purpose_task is not None else None
-        if not probs and phrase_hints and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL):
+        if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
+                and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None
         result = None
         if fallback is not None:
@@ -405,10 +406,11 @@ class Orchestrator:
             result, fallback.choice_probs if fallback is not None else (probs or {}),
             codes, by_code, query, timing, t0, state, purpose,
             purpose_enabled=purpose_task is not None, purpose_ms=timing.get("requestPurposeMs"),
+            fallback=fallback,
         )
 
     def _resolve_decision(self, result, probabilities, codes, by_code, query, timing, t0, state,
-                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None):
+                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None):
         # Presentation candidates are not decisions. A business intent is selected
         # only when it wins the model's full distribution and actually reaches the result.
         model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
@@ -465,9 +467,12 @@ class Orchestrator:
         if selected is None:
             if result is None and not restricted and (merged is not None or not purpose_enabled):
                 return None  # Keep the configured fallback path on an unavailable matcher.
-            # Preserve the parent's genuine multi-choice clarification, including
-            # its UNRESOLVED exception. Coarse candidates and singleton guesses never qualify.
-            if result is not None and winner not in (None, NONE_KEY) and result.requiresConfirmation:
+            # Fallback's explicit ask signal has already passed its own threshold.
+            # Its Choice distribution ranks buttons independently of the winning label.
+            fallback_asks = (fallback is not None and fallback.outcome == "CLARIFY"
+                             and fallback.reason == "clarify_signal")
+            if (result is not None and result.requiresConfirmation
+                    and (fallback_asks or winner not in (None, NONE_KEY))):
                 candidates = [c for c in result.topCandidates if c.confidence and model_probs.get(c.intentCode, 0) > 0]
                 parent_buttons = purpose == RequestPurpose.UNRESOLVED and bool(timing.get("decisionClarify"))
                 if len(candidates) >= 2 and (not restricted or parent_buttons):

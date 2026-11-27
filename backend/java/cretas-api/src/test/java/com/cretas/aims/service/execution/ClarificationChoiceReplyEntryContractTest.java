@@ -10,6 +10,7 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.crm.CustomerPurchaseHistoryTool;
+import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.controller.AIIntentConfigController;
@@ -17,6 +18,7 @@ import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.cache.SemanticCacheHit;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -75,6 +77,8 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -237,6 +241,92 @@ public class ClarificationChoiceReplyEntryContractTest {
         assertThat(picked).isEmpty();
         assertThat(h.sessions.get(clarification.getSessionId()).getStatus())
                 .isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void capturedNoneWinnerStillOpensASessionAndReceivesTheNumberedReply(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        String first = "ORDER_LIST";
+        for (String[] option : new String[][]{{first, "订单列表"}, {HISTORY, "客户购买历史"}}) {
+            var config = AIIntentConfig.builder().intentCode(option[0]).intentName(option[1])
+                    .intentCategory("QUERY").businessType("COMMON").sensitivityLevel("LOW")
+                    .toolName(first.equals(option[0]) ? "order_list" : null)
+                    .requiredPermission("any:read").build();
+            config.setIsActive(true);
+            when(h.configService.getIntentByCode(FACTORY, option[0])).thenReturn(Optional.of(config));
+            when(h.recognizer.getIntentByCode(FACTORY, option[0])).thenReturn(Optional.of(config));
+            when(h.recognizer.hasPermission(option[0], ROLE)).thenReturn(true);
+            when(h.permissionGate.check(org.mockito.ArgumentMatchers.argThat(
+                    c -> c != null && option[0].equals(c.getIntentCode())), eq(USER), eq(ROLE)))
+                    .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        }
+        var orderList = mock(ToolExecutor.class);
+        when(orderList.getToolName()).thenReturn("order_list");
+        when(orderList.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor("order_list")).thenReturn(Optional.of(orderList));
+        when(h.toolDispatch.executeWithTool(eq(orderList), eq(FACTORY), any(), any(), eq(USER), eq(ROLE), any()))
+                .thenReturn(IntentExecuteResponse.builder().intentRecognized(true).intentCode(first).status("SUCCESS").build());
+
+        var rest = new RestTemplate();
+        var python = new PythonAiMatcherClient(rest, "http://python.fixture", "fixture-secret");
+        var stub = MockRestServiceServer.bindTo(rest).build();
+        stub.expect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .requestTo("http://python.fixture/api/ai/intent/match"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess("""
+                        {"success":true,"data":{"userInput":"这个客户的量给我弄一下","matchMethod":"LLM",
+                        "requiresConfirmation":true,"confidence":0.0,"topCandidates":[
+                          {"intentCode":"ORDER_LIST","intentName":"订单列表","confidence":0.12},
+                          {"intentCode":"CUSTOMER_PURCHASE_HISTORY","intentName":"客户购买历史","confidence":0.07},
+                          {"intentCode":"CUSTOMER_LIST","intentName":"客户列表","confidence":0.03}],
+                        "timingMs":{"decisionNone":1,"decisionClarify":1,"fallbackHop":1,"fallbackClarifyP":961,
+                          "purposeConfirmationOnly":1,"decisionMultiChoiceOnly":1,
+                          "requestPurposeUnresolved":1,"purposeUnresolvedButtons":1},
+                        "decisionTrace":{"decisionAttempts":[{"choice":"__NONE__","selectedIntent":null}]}}}
+                        """, MediaType.APPLICATION_JSON));
+        // OrdinaryEntryPipeline delegates a request with no previous turns to the 8-argument fixture.
+        when(h.recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
+                any(), any())).thenAnswer(call -> python.match(
+                        PythonIntentMatchRequest.builder().factoryId(FACTORY).query(call.getArgument(0)).build()));
+
+        var orchestrator = h.ordinary();
+        var pipeline = OrdinaryEntryPipeline.pipeline(orchestrator);
+        try {
+            var facade = new IntentExecutorServiceImpl(orchestrator, pipeline, null, null);
+            ReflectionTestUtils.setField(facade, "streamTurnCollector", new StreamTurnCollector(pipeline, orchestrator));
+            var jwt = mock(JwtUtil.class);
+            when(jwt.getUserIdFromToken("test-token")).thenReturn(USER);
+            when(jwt.getRoleFromToken("test-token")).thenReturn(ROLE);
+            var mvc = MockMvcBuilders.standaloneSetup(
+                    new AIIntentConfigController(h.recognizer, facade, null, null, null, jwt, h.configService))
+                    .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8),
+                            new MappingJackson2HttpMessageConverter(HTTP_JSON)).build();
+
+            JsonNode clarification = sendHttp(mvc, entry, CUSTOMER_QUESTION, null);
+            assertThat(clarification.path("status").asText()).as(clarification.toString())
+                    .isEqualTo("NEED_CLARIFICATION");
+            List<String> buttons = new ArrayList<>();
+            clarification.path("suggestedActions").forEach(action -> {
+                if ("SELECT_INTENT".equals(action.path("actionCode").asText())) {
+                    buttons.add(action.path("parameters").path("intentCode").asText());
+                }
+            });
+            assertThat(buttons).containsExactly(first, HISTORY);
+            String session = clarification.path("sessionId").asText();
+            assertThat(session).isNotBlank();
+            assertThat(h.sessions.get(session).getCandidates()).extracting(ConversationSession.CandidateIntent::getIntentCode)
+                    .containsExactly(first, HISTORY);
+            clearInvocations(h.recognizer);
+
+            JsonNode picked = sendHttp(mvc, entry, "1", session);
+            assertThat(picked.path("intentCode").asText()).as(picked.toString()).isEqualTo(first);
+            assertThat(picked.path("status").asText()).as(picked.toString()).isEqualTo("SUCCESS");
+            assertThat(h.sessions.get(session).getStatus()).isEqualTo(ConversationSession.SessionStatus.COMPLETED);
+            assertThat(recognitionCalls(h)).isEmpty();
+            stub.verify();
+        } finally {
+            pipeline.destroy();
+        }
     }
 
     // 两条 HTTP 路径共用真实澄清、分发、工具和客户服务，模型和存储边界用固定测试数据。

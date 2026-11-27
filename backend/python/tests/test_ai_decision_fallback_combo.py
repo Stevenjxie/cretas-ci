@@ -132,12 +132,13 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
 
-def _run(matcher, query="已完成的订单", cfg=CFG):
+def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
     orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(),
                         llm_matcher=LegacyMustNotRun(), decision_matcher=matcher,
                         candidate_retriever=FakeSemantic(), config=cfg)
     return asyncio.run(orch.match(query=query, factoryId=FACTORY, businessType="FACTORY", userId="u", role="operator",
-                                  visible_intents=ROWS, history=[], min_confidence=0.7, enable_llm=True))
+                                  visible_intents=rows, history=[], min_confidence=0.7, enable_llm=True,
+                                  phrase_candidate_codes=hints))
 
 
 NEW = {"NEW_TASK": 0.9, "NEED_CLARIFY": 0.05, "CHANGE_PARAM": 0.05}
@@ -308,6 +309,95 @@ def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
         attempt, = trace["decisionAttempts"]
         assert attempt["choice"] == NONE_KEY and attempt["selectedIntent"] is None
         assert attempt["probabilities"] == supplied
+    finally:
+        em._decision_trace.set(None)
+
+
+@pytest.mark.parametrize("which,hint,wanted,confirmation", [
+    ("read", "ORDER_STATUS", "ORDER_LIST", False),
+    ("write", "ORDER_LIST", "RETURN_ORDER_CREATE", True),
+    ("none", "ORDER_LIST", None, False),
+    ("unavailable", "ORDER_LIST", None, True),
+])
+def test_phrase_hints_do_not_skip_model_fallback_or_grant_a_write(
+        monkeypatch, _isolate, which, hint, wanted, confirmation):
+    dist = {
+        "read": ALI_READ,
+        "write": {"RETURN_ORDER_CREATE": .9, "ORDER_LIST": .04, NONE_KEY: .03, CLARIFY_KEY: .03},
+        "none": {"ORDER_LIST": .06, NONE_KEY: .9, CLARIFY_KEY: .04},
+    }
+    _luna(monkeypatch, raises=asyncio.TimeoutError())
+    measure = ScriptedMatcher(act=NEW, qwen_intent=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist=dist.get(which), raises=_boom("timeout") if which == "unavailable" else None)
+    result = _run(measure, hints=[hint])
+    assert _isolate["aliyun_calls"] == 1
+    assert (result.bestMatch.intentCode if result.bestMatch else None) == wanted
+    assert result.requiresConfirmation is confirmation
+    if which == "write":
+        assert result.timingMs["fallbackWriteHeld"] == 1
+    elif which == "none":
+        assert not result.topCandidates and result.timingMs["decisionNone"] == 1
+    elif which == "unavailable":
+        assert [c.intentCode for c in result.topCandidates] == [hint]
+        assert result.timingMs["purposeConfirmationOnly"] == 1
+
+
+@pytest.mark.parametrize("purpose,clarify,second,show_buttons", [
+    (RequestPurpose.UNRESOLVED, .961, .07, True),
+    (RequestPurpose.CURRENT, .961, .07, True),
+    (RequestPurpose.INFORMATION_ONLY, .961, .07, False),
+    (RequestPurpose.SOCIAL, .961, .07, False),
+    (RequestPurpose.CONSULTATION, .961, .07, False),
+    (None, .961, .07, False),
+    (RequestPurpose.UNRESOLVED, .199, .07, False),
+    (RequestPurpose.UNRESOLVED, .961, 0.0, False),
+])
+def test_refusal_fallback_explicit_clarification_ranks_real_buttons(
+        monkeypatch, _isolate, purpose, clarify, second, show_buttons):
+    # B428 production STREAM trace, 2026-11-25 09:01:14 SGT.
+    supplied = {
+        "CUSTOMER_STATS": .01, "SMART_INDICATOR_QUERY": .01, "CUSTOMER_LIST": .03,
+        "CUSTOMER_ACTIVE": .01, "ORDER_LIST": .12, "CUSTOMER_BY_TYPE": 0.0,
+        "SHIPMENT_STATS": .01, "CUSTOMER_PRIORITY_QUERY": .01,
+        "CUSTOMER_PURCHASE_HISTORY": second, "SALES_FORECAST_7DAY": 0.0,
+        NONE_KEY: .46, CLARIFY_KEY: .28,
+    }
+    if not second:
+        supplied = {code: p if code in (NONE_KEY, CLARIFY_KEY, "ORDER_LIST") else 0.0
+                    for code, p in supplied.items()}
+    rows = [dict(ROWS[0], id=str(i), intent_code=code, intent_name=code)
+            for i, code in enumerate(supplied) if code not in (NONE_KEY, CLARIFY_KEY)]
+
+    class CapturedMatcher(ScriptedMatcher):
+        async def shortlist(self, *args):
+            return [row["intent_code"] for row in rows]
+
+        async def request_purpose(self, *args):
+            return purpose
+
+    _luna(monkeypatch, raises=_boom("model_refusal"))
+    _aliyun(monkeypatch, _isolate, dist=supplied)
+    monkeypatch.setenv("AI_DECISION_FALLBACK_READ_THRESHOLD", "0.5")
+    trace = em.start_decision_trace()
+    try:
+        result = _run(CapturedMatcher(act={"NEED_CLARIFY": clarify, "NEW_TASK": 1 - clarify}),
+                      query="这个客户的量给我弄一下", rows=rows)
+        assert result.bestMatch is None
+        assert trace["fallback"]["outcome"] == "CLARIFY"
+        attempt, = trace["decisionAttempts"]
+        assert attempt["choice"] == NONE_KEY
+        assert attempt["selectedIntent"] is None
+        assert attempt["probabilities"] == supplied
+        if show_buttons:
+            assert result.requiresConfirmation is True
+            assert result.timingMs["purposeConfirmationOnly"] == 1
+            assert result.timingMs["decisionMultiChoiceOnly"] == 1
+            assert [candidate.intentCode for candidate in result.topCandidates[:3]] == [
+                "ORDER_LIST", "CUSTOMER_PURCHASE_HISTORY", "CUSTOMER_LIST",
+            ]
+        else:
+            assert not result.topCandidates
+            assert not result.timingMs.get("purposeConfirmationOnly")
     finally:
         em._decision_trace.set(None)
 

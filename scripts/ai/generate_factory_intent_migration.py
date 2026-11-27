@@ -29,14 +29,22 @@ POST_V51_INTENTS = frozenset({
 # Description before the B413 runtime catalog override. The applied payload keeps its original text.
 V51_PURCHASE_ORDER_LIST_DESCRIPTION = '查询采购订单列表 (我们向供应商下的采购单), 可按状态筛选: 草稿/已提交/审批中/已审批/待财务审核/财务已审核/财务驳回/部分到货/已完成/已取消/已关闭。不是销售订单 (客户下给我们的单请用订单列表)。触发: 查询采购订单 / 收货中的采购单 / 已取消的采购单。'
 
+# V20261126_428 updates the live catalog descriptions independently of V51.
+V51_DESCRIPTIONS = {
+    "PURCHASE_ORDER_LIST": V51_PURCHASE_ORDER_LIST_DESCRIPTION,
+    "MATERIAL_BATCH_QUERY": "查询原材料批次信息和库存",
+    "REPORT_INVENTORY": "生成库存统计报表",
+}
+
 
 def render() -> str:
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
     catalog["canonical_intents"] = [
         c for c in catalog["canonical_intents"] if c["intent_code"] not in POST_V51_INTENTS]
     for row in catalog["canonical_intents"]:
+        if row["intent_code"] in V51_DESCRIPTIONS:
+            row["description"] = V51_DESCRIPTIONS[row["intent_code"]]
         if row["intent_code"] == "PURCHASE_ORDER_LIST":
-            row["description"] = V51_PURCHASE_ORDER_LIST_DESCRIPTION
             row.pop("description_override", None)
     payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
     assert "$factory_catalog$" not in payload

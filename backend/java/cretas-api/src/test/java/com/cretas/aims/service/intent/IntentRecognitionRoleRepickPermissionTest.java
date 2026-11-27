@@ -4,7 +4,9 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolExecutor.AccessMode;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.impl.report.ReportInventoryTool;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentMatchingConfig;
 import com.cretas.aims.dto.SemanticMatchResult;
@@ -15,6 +17,7 @@ import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.service.SemanticIntentMatcher;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.impl.AIIntentServiceImpl;
 import com.cretas.aims.cache.IntentResultCache;
 import com.cretas.aims.client.PythonAiMatcherClient;
@@ -262,6 +265,30 @@ class IntentRecognitionRoleRepickPermissionTest {
 
     private static String code(IntentMatchResult r) {
         return r.getBestMatch() == null ? null : r.getBestMatch().getIntentCode();
+    }
+
+    @Test
+    void inventoryReportToolPermissionsApplyBeforeSelectingAnAuthorizedRead() {
+        var report = catalog.get("REPORT_INVENTORY");
+        report.setRequiredRoles(null);
+        // Mirrors the platform catalog permission installed by the B428 migration.
+        report.setRequiredPermission("finance:read,finance:read_write,procurement:price:view");
+        assertThat(IntentPermissionGate.splitCodes(report.getRequiredPermission()))
+                .containsExactlyInAnyOrderElementsOf(new ReportInventoryTool().getRequiredPermissions());
+
+        var rbac = mock(ToolRbacGuard.class);
+        when(rbac.hasAnyPermission(Map.of("userId", ADMIN_USER),
+                "finance:read", "finance:read_write", "procurement:price:view")).thenReturn(true);
+        var permission = new IntentPermissionGate();
+        ReflectionTestUtils.setField(permission, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(repicker, "permissionGate", permission);
+
+        IntentMatchResult admin = recognize("查库存", ADMIN_USER, "factory_super_admin");
+        IntentMatchResult warehouse = recognize("查库存", WAREHOUSE_USER, "warehouse_worker");
+
+        assertThat(code(admin)).isEqualTo("REPORT_INVENTORY");
+        assertThat(code(warehouse)).isEqualTo("MATERIAL_BATCH_QUERY");
+        assertThat(warehouse.getTimingMs()).containsEntry(RoleAwareIntentRepicker.REPICK_MARKER, 1L);
     }
 
     private static boolean repicked(IntentMatchResult r) {

@@ -193,8 +193,9 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
         r.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
     }
 
-    @Test
-    void monthlyCountUsesCreatedTimestampAndCountsEachBatchOnce() throws Exception {
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void monthlyCountUsesCreatedTimestampAndCountsEachBatchOnce(Entry entry) throws Exception {
         batch(1, FACTORY, "COMPLETED", "REGULAR", "2026-11-01 00:00:00", "2026-12-02 12:00:00", "kg", 10, false, null);
         batch(2, FACTORY, "PLANNED", "REGULAR", "2026-11-30 23:59:59.999999", null, "kg", 0, false, null);
         batch(3, FACTORY, "COMPLETED", "REGULAR", "2026-12-01 00:00:00", "2026-11-30 10:00:00", "kg", 10, false, null);
@@ -210,8 +211,8 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
                 """, FACTORY, FACTORY);
 
         var tool = new ProductionBatchCountTool(batches, access.modules, NOVEMBER_CLOCK);
-        JsonNode result = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", "本月生产批次有几个",
-                Map.of(), "2026-11-01", "2026-11-30");
+        JsonNode result = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", "本月一共做了多少批",
+                Map.of(), entry, true, "2026-11-01", "2026-11-30");
         assertThat(result.findValue("batchCount").asLong()).isEqualTo(2);
         var pageComparison = jdbc.queryForMap("""
                 WITH page_rows AS (
@@ -231,6 +232,32 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
         assertThat(result.findValue("endDate").asText()).isEqualTo("2026-11-30");
         assertThat(result.path("formattedText").asText())
                 .contains("2026-11-01", "2026-11-30", "按批次创建时间", "2 个", "内部在制", "批次页全部列表").doesNotContain("本周", "kg");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Entry.class, names = {"EXECUTE", "STREAM"})
+    void dailyBatchCountMatchesTheCreatedDateQuery(Entry entry) throws Exception {
+        batch(11, FACTORY, "COMPLETED", "REGULAR", "2026-11-25 00:00:00", null, "kg", 18, false, null);
+        batch(12, FACTORY, "PLANNED", "REGULAR", "2026-11-25 23:59:59.999999", null, "kg", 12, false, null);
+        batch(13, FACTORY, "CANCELLED", "REGULAR", "2026-11-25 04:00:00", null, "kg", 9, false, null);
+        batch(14, FACTORY, "PLANNED", "CLERK_WIP", "2026-11-25 05:00:00", null, "kg", 23, false, null);
+        batch(15, FACTORY, "PLANNED", "REGULAR", "2026-11-26 00:00:00", null, "kg", 10, false, null);
+        batch(16, "FOREIGN", "PLANNED", "REGULAR", "2026-11-25 08:00:00", null, "kg", 10, false, null);
+
+        Long expected = jdbc.queryForObject("""
+                SELECT count(*) FROM production_batches
+                WHERE factory_id = 'F006' AND deleted_at IS NULL
+                  AND status <> 'CANCELLED' AND batch_type <> 'CLERK_WIP'
+                  AND created_at >= TIMESTAMP '2026-11-25' AND created_at < TIMESTAMP '2026-11-26'
+                """, Long.class);
+        assertThat(expected).isEqualTo(2);
+        var tool = new ProductionBatchCountTool(batches, access.modules, NOVEMBER_CLOCK);
+        for (String question : List.of("今天生产了几批", "今天开了几个批次")) {
+            JsonNode result = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", question, Map.of(), entry, true,
+                    "2026-11-25", "2026-11-25");
+            assertThat(result.findValue("batchCount").asLong()).isEqualTo(expected);
+            assertThat(result.findValue("dateAxis").asText()).isEqualTo("createdAt");
+        }
     }
 
     @Test
