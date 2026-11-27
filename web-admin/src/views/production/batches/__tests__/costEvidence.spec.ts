@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
 const state = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }));
@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); });
 async function openPage() {
-  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true } } });
+  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true, RouterLink: RouterLinkStub } } });
   wrappers.push(wrapper); await flushPromises(); return wrapper;
 }
 function card(wrapper: VueWrapper) { return wrapper.findAll('.el-card').find(c => c.text().includes('成本明细'))!; }
@@ -49,15 +49,25 @@ it('identifies an archived batch and skips the live cost and reversal controls',
   state.get.mockImplementation((url: string) => Promise.resolve({
     success: true,
     data: url.endsWith('/processing/batches/17')
-      ? { ...legacy, settlementReversalLogId: 14, replacementSettlementNumber: 2 }
+      ? { ...legacy, settlementReversalLogId: 14, replacementBatchId: 29, replacementSettlementNumber: 2 }
       : [],
   }));
   const wrapper = await openPage();
   expect(wrapper.text()).toContain('历史批次');
   expect(wrapper.text()).toContain('已被第 2 次结单替代');
+  const replacement = wrapper.getComponent(RouterLinkStub);
+  expect(replacement.text()).toBe('查看替代批次');
+  expect(replacement.props('to')).toEqual({ name: 'ProductionBatchDetail', params: { id: '29' } });
   expect(wrapper.text()).not.toContain('撤回整单');
   expect(wrapper.find('[data-testid="batch-cost-evidence"]').exists()).toBe(false);
   expect(state.get.mock.calls.some(([url]) => String(url).endsWith('/cost-breakdown'))).toBe(false);
+});
+
+it('shows an awaiting-replacement history without a link', async () => {
+  state.get.mockResolvedValue({ success: true, data: { ...legacy, settlementReversalLogId: 14 } });
+  const wrapper = await openPage();
+  expect(wrapper.text()).toContain('等待重报和再结单');
+  expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false);
 });
 
 it('passes batch and actor context to the existing cost dialog and removes it when write permission is revoked', async () => {

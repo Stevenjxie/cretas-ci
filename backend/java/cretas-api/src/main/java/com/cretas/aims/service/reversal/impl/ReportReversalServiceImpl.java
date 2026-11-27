@@ -27,6 +27,7 @@ import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.ProductionSettlementConsumptionRepository;
+import com.cretas.aims.repository.ProductionSettlementOutputLineRepository;
 import com.cretas.aims.repository.ProductionSettlementRepository;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
 import com.cretas.aims.repository.ReportReversalLogRepository;
@@ -193,6 +194,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ProductionSettlementConsumptionRepository productionSettlementConsumptionRepository;
+
+    @Autowired(required = false)
+    private ProductionSettlementOutputLineRepository productionSettlementOutputLineRepository;
 
     /**
      * 逐道录入闭环: 正式报工除了写 {@link ProductionReport}，还会保留一条物化后的
@@ -371,6 +375,16 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             if (replay.isPresent()) {
                 return replay.get();
             }
+        }
+
+        // 先告诉申请人该批次不能换批。审批执行仍在锁内重新检查，覆盖申请后的运行时变化。
+        if (batch.getProductionPlanId() != null && productionSettlementRepository != null
+                && productionPlanRepository != null
+                && productionSettlementRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
+                        factoryId, batch.getProductionPlanId()).isPresent()) {
+            productionPlanRepository.findByIdAndFactoryId(batch.getProductionPlanId(), factoryId)
+                    .filter(plan -> !settlementIsInterimMirror(plan))
+                    .ifPresent(plan -> requireReplaceableSettlementRuntime(batch));
         }
 
         // 检查是否有报工数据
@@ -688,7 +702,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 factoryId, batchId, log_.getPlanId());
         boolean archiveSettlementBatch = settlementScope != null && shouldArchiveSettlementBatch(settlementScope);
         List<FinishedGoodsBatch> settlementGoods = archiveSettlementBatch
-                ? lockUnusedSettlementGoods(factoryId, batchId, log_.getPlanId()) : List.of();
+                ? lockUnusedSettlementGoods(factoryId, batchId, log_.getPlanId(), settlementScope) : List.of();
         // N1: 结单按逐道录入行扣掉的常驻半成品/成品投料, 撤回要原样还 —— 能不能还在任何改动之前判定
         //     (被撤那一道的行马上会被软删, 旧结单要靠它们才判得出「扣过但没记」)。
         // 存货生产 (SAFETY_STOCK) 的结单是从小结桥接出来的: 投料是小结扣的、戳是小结盖的, 都只归撤销小结管。
@@ -2918,7 +2932,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementPlanFactoryMismatch"))
                     .withCode("REVERSAL_SCOPE_INVALID");
         }
-        return new SettlementReversalScope(batch, plan);
+        return new SettlementReversalScope(batch, plan, settlement);
     }
 
     private void requireSettlementDependencies(String planId) {
@@ -2962,24 +2976,39 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         }
     }
 
-    private record SettlementReversalScope(ProductionBatch batch, ProductionPlan plan) {}
+    private record SettlementReversalScope(ProductionBatch batch, ProductionPlan plan, ProductionSettlement settlement) {}
 
     private boolean shouldArchiveSettlementBatch(SettlementReversalScope scope) {
-        ProductionPlan plan = scope.plan();
-        ProductionBatch batch = scope.batch();
-        return !settlementIsInterimMirror(plan)
-                && plan.getWorkflowSelectionMode() != ProductionBatch.WorkflowSelectionMode.WORKFLOW
-                && plan.getSelectedWorkflowId() == null
-                && batch.getWorkflowSelectionMode() != ProductionBatch.WorkflowSelectionMode.WORKFLOW
-                && batch.getSelectedWorkflowId() == null
-                && workflowInstanceRepository != null
-                && workflowInstanceRepository.findByFactoryIdAndProductionBatchId(
-                        batch.getFactoryId(), batch.getId()).isEmpty();
+        // 小结的镜像由撤销小结管理，不换正式结单批次。
+        if (settlementIsInterimMirror(scope.plan())) {
+            return false;
+        }
+        requireReplaceableSettlementRuntime(scope.batch());
+        return true;
     }
 
-    private List<FinishedGoodsBatch> lockUnusedSettlementGoods(String factoryId, Long batchId, String planId) {
+    private void requireReplaceableSettlementRuntime(ProductionBatch batch) {
+        if (workflowInstanceRepository == null) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementRuntimeUnavailable"))
+                    .withCode("REVERSAL_SETTLEMENT_RUNTIME_UNAVAILABLE")
+                    .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
+        }
+        // 画布 pin 由数据库写入每个正式批次。只有实例或任务才持有旧批次的执行状态。
+        if (workflowInstanceRepository.findByFactoryIdAndProductionBatchId(batch.getFactoryId(), batch.getId()).isPresent()
+                || workProcessTaskRepository.existsByFactoryIdAndProductionBatchId(batch.getFactoryId(), batch.getId())) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementRuntimeExists"))
+                    .withCode("REVERSAL_SETTLEMENT_RUNTIME_EXISTS")
+                    .withHint(ErrorMessages.text("reportReversal.settlementRuntimeExistsHint"));
+        }
+    }
+
+    private List<FinishedGoodsBatch> lockUnusedSettlementGoods(String factoryId, Long batchId, String planId,
+                                                              SettlementReversalScope scope) {
         List<FinishedGoodsBatch> goods = goodsProducedByThisBatch(factoryId, batchId,
                 fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId), planId);
+        boolean workflow = scope.plan().getWorkflowSelectionMode() == ProductionBatch.WorkflowSelectionMode.WORKFLOW;
+        Map<String, BigDecimal> receivedByBatch = workflow && !goods.isEmpty()
+                ? settlementReceiptQuantities(factoryId, scope.settlement()) : Map.of();
         for (FinishedGoodsBatch fg : goods.stream().sorted(Comparator.comparing(FinishedGoodsBatch::getId)).toList()) {
             fgbRepo.findByIdAndFactoryIdForUpdate(fg.getId(), factoryId).orElseThrow(() ->
                     new BusinessException(409, ErrorMessages.text("reportReversal.goodsOwnershipUnavailable"))
@@ -3000,8 +3029,40 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         .withCode("FG_DOWNSTREAM_CONSUMED")
                         .withHint(ErrorMessages.text("reportReversal.finishedGoodsInUseHint"));
             }
+            if (workflow && receiptStockChanged(fg, receivedByBatch.get(fg.getId()))) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementReceiptStockChanged",
+                        "batch", fg.getBatchNumber()))
+                        .withCode("REVERSAL_SETTLEMENT_RECEIPT_STOCK_CHANGED")
+                        .withHint(ErrorMessages.text("reportReversal.settlementReceiptStockChangedHint"));
+            }
         }
         return goods;
+    }
+
+    private Map<String, BigDecimal> settlementReceiptQuantities(String factoryId, ProductionSettlement settlement) {
+        Map<String, BigDecimal> received = new HashMap<>();
+        if (settlement.getFinishedGoodsBatchId() != null && settlement.getWarehouseReceivedQuantity() != null) {
+            received.put(settlement.getFinishedGoodsBatchId(), settlement.getWarehouseReceivedQuantity());
+        }
+        if (productionSettlementOutputLineRepository != null) {
+            productionSettlementOutputLineRepository
+                    .findByFactoryIdAndSettlementIdOrderByProductTypeIdAscReportedBatchNumberAsc(factoryId, settlement.getId())
+                    .forEach(line -> {
+                        if (line.getFinishedGoodsBatchId() != null && line.getReceivedQuantity() != null) {
+                            received.put(line.getFinishedGoodsBatchId(), line.getReceivedQuantity());
+                        }
+                    });
+        }
+        return received;
+    }
+
+    private boolean receiptStockChanged(FinishedGoodsBatch batch, BigDecimal received) {
+        // 多源同厂调拨会减每个来源的 producedQuantity，但调拨行只记首个来源批号。
+        return received == null || batch.getProducedQuantity() == null
+                || batch.getProducedQuantity().compareTo(received) != 0
+                || batch.outOfStockQuantity().signum() > 0
+                || finishedGoodsAdjustmentLogRepository.existsByFactoryIdAndBatchIdAndAdjustmentQuantityGreaterThan(
+                        batch.getFactoryId(), batch.getId(), BigDecimal.ZERO);
     }
 
     /**

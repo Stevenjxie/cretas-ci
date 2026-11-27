@@ -353,7 +353,7 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
     @Query(value = "SELECT AVG(EXTRACT(EPOCH FROM (end_time - start_time)) / 60.0) " +
            "FROM production_batches WHERE factory_id = :factoryId AND status = 'COMPLETED' " +
            "AND start_time IS NOT NULL AND end_time IS NOT NULL " +
-           "AND end_time >= start_time " +
+           "AND end_time >= start_time AND deleted_at IS NULL " +
            "AND start_time >= :startTime AND start_time < :endTime", nativeQuery = true)
     Double calculateAvgCycleTimeMinutes(@Param("factoryId") String factoryId,
                                         @Param("startTime") LocalDateTime startTime,

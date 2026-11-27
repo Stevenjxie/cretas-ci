@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -15,6 +16,9 @@ import java.util.List;
 public interface FinishedGoodsAdjustmentLogRepository extends JpaRepository<FinishedGoodsAdjustmentLog, Long> {
 
     List<FinishedGoodsAdjustmentLog> findByBatchIdOrderByCreatedAtDesc(String batchId);
+
+    boolean existsByFactoryIdAndBatchIdAndAdjustmentQuantityGreaterThan(
+            String factoryId, String batchId, BigDecimal adjustmentQuantity);
 
     @Query("""
             SELECT COALESCE(SUM(a.adjustmentQuantity), 0) < 0

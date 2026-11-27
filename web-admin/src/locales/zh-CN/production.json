@@ -2,6 +2,7 @@
   "production.batchHistory.archived": "历史批次",
   "production.batchHistory.awaitingReplacement": "原结单已撤回，等待重报和再结单。",
   "production.batchHistory.replaced": "已被第 {number} 次结单替代。",
+  "production.batchHistory.openReplacement": "查看替代批次",
   "production.byproductAnalysis.title": "副产品成本分摊",
   "production.byproductAnalysis.version": "配置版本",
   "production.byproductAnalysis.refresh": "刷新分摊",

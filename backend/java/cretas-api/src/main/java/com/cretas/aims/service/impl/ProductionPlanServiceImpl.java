@@ -10785,29 +10785,22 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 log.info("计划 {} 已有 {} 个批次, 直接复用 (幂等)", planId, existingBatches.size());
                 return existingBatches.get(0);
             }
-            // ⛔ 刻意**不**放行「IN_PROGRESS 且没有批次」去补建批次:
-            //   R6 并发守卫(ProductionPlanCancelConcurrencyTest)要求「并发第二个 create-batch
-            //   看到 IN_PROGRESS 就必须 409, 不许建出第二个批次」。放行会在第一笔事务尚未提交
-            //   批次时重新打开这个洞 —— 拿 UX 死锁换并发重复批次是亏的。
-            //
-            //   根因已在 2026-08-02 收敛: startProduction 现在持锁调用 materializeBatchForPlan,
-            //   新请求不会再生成「IN_PROGRESS 且无批次」。这里仍保留 fail-closed 分支, 只接住
-            //   V20261029_46 迁移前的存量或库外漂移; 不能自动补建, 否则会重开 R6 双批次并发洞。
-            //   删除条件: V20261029_46 已覆盖全部环境, 且连续一个发布周期的审计/遥测确认
-            //   IN_PROGRESS+无批次为 0 后, 可删专用提示并折叠为普通状态冲突。
-            if (plan.getStatus() == ProductionPlanStatus.IN_PROGRESS) {
-                // 「开工了但没有批次」—— 报工与结单都需要批次, 这个计划在 PC 端走不下去了。
-                // 说清楚处境比丢一句「只有待处理的计划可以转为批次」有用得多。
+            // 已撤回的正式结单留下待替换历史批。持同一把计划锁，仅为这类 Workflow
+            // 计划补建；随后进入的请求会读到上面已创建的新批次。
+            if (plan.getStatus() != ProductionPlanStatus.IN_PROGRESS) {
+                throw new BusinessException(409, "只有待处理的计划可以转为批次")
+                        .withHint("请刷新生产计划列表查看最新状态");
+            }
+            if (!isWorkflowPlan(plan) || productionBatchRepository
+                    .findSettlementHistoryAwaitingReplacement(factoryId, planId).isEmpty()) {
                 throw new BusinessException(409, "该计划已开工但没有生产批次，无法报工或结单")
                         .withHint("请用 APP 对该计划逐道报工（会自动建批次）；"
                                 + "若现场不用 APP，请取消该计划后重新创建并直接点「逐道录入」")
                         .withHintTarget("productionPlan");
             }
-            throw new BusinessException(409, "只有待处理的计划可以转为批次")
-                    .withHint("请刷新生产计划列表查看最新状态");
         }
 
-        // S4-08: 到这里计划一定是待处理, 转批次会把它翻成生产中 = 开工 —— 与 startProduction 过同一道缺料闸
+        // S4-08: 首次开工和撤回结单后补建批次都经过与 startProduction 相同的缺料闸。
         //    (2026-11-03 验收 D-S410-01: 网页「逐道录入」「下发 APP 报工」都先调 create-batch, 曾绕过闸)。
         //    startProduction 不经过这里 (它直接调 materializeBatchForPlan), 所以同一次开工不会被记两次。
         // 1551-11: 同理, 待审批的强制插单不能经这里开工

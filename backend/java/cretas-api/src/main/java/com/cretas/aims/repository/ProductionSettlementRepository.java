@@ -13,6 +13,7 @@ import java.util.Optional;
 
 @Repository
 public interface ProductionSettlementRepository extends JpaRepository<ProductionSettlement, String> {
+    /** 结单序号按同一计划的所有结单行计数，包含已软删的历史结单。 */
     @Query(value = """
             SELECT COUNT(*) FROM production_settlements
             WHERE factory_id = :factoryId AND production_plan_id = :planId

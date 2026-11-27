@@ -1050,6 +1050,11 @@ function goToReversalList() {
           {{ batch.replacementSettlementNumber == null
             ? evidenceText('production.batchHistory.awaitingReplacement')
             : evidenceText('production.batchHistory.replaced', { number: batch.replacementSettlementNumber }) }}
+          <RouterLink
+            v-if="batch.replacementBatchId != null"
+            :to="{ name: 'ProductionBatchDetail', params: { id: String(batch.replacementBatchId) } }"
+            class="ml-2 text-primary underline"
+          >{{ evidenceText('production.batchHistory.openReplacement') }}</RouterLink>
         </template>
       </el-alert>
 
