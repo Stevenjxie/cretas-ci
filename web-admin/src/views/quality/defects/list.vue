@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatSelect } from '@/components/compat';
+import { ElMessage, ElMessageBox } from 'element-plus';
+
 /**
  * Sprint4-H Q-PROCESS-1 — 工序质检不良记录列表 (PC).
  *
@@ -15,7 +18,7 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import { formatDateTime } from '@/utils/dateFormat';
@@ -410,10 +413,10 @@ onMounted(load);
     </section>
 
     <!-- 登记不良 dialog -->
-    <el-dialog v-model="showRecordDialog" title="登记质检不良" width="500px">
-      <el-form label-position="top">
-        <el-form-item label="质检来源" required>
-          <el-select
+    <CompatDialog v-model="showRecordDialog" title="登记质检不良" width="500px">
+      <CompatForm label-position="top">
+        <CompatFormItem label="质检来源" required>
+          <CompatSelect
             v-model="recordForm.qualityInspectionId"
             filterable
             clearable
@@ -422,55 +425,55 @@ onMounted(load);
             placeholder="选择真实质检来源"
             style="width: 100%"
           >
-            <el-option
+            <CompatOption
               v-for="source in inspectionSources"
               :key="source.id"
               :label="inspectionLabel(source)"
               :value="source.id"
             />
-          </el-select>
-          <el-alert v-if="sourceError" :title="sourceError" type="error" :closable="false" show-icon />
-          <el-alert
+          </CompatSelect>
+          <CompatAlert v-if="sourceError" :title="sourceError" type="error" :closable="false" show-icon />
+          <CompatAlert
             v-else-if="selectedSource"
             :title="`来源：${inspectionLabel(selectedSource)}`"
             :description="selectedSource.productName ? `品名：${selectedSource.productName}` : undefined"
             type="info"
             :closable="false"
           />
-        </el-form-item>
-        <el-form-item label="缺陷类型" required>
-          <el-select v-model="recordForm.defectType" style="width: 100%">
-            <el-option
+        </CompatFormItem>
+        <CompatFormItem label="缺陷类型" required>
+          <CompatSelect v-model="recordForm.defectType" style="width: 100%">
+            <CompatOption
               v-for="t in TYPE_OPTIONS"
               :key="t"
               :label="DEFECT_TYPE_LABELS[t]"
               :value="t"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="不良数量" required>
-          <el-input-number v-model="recordForm.quantity" :min="0.0001" :precision="4" :step="1" style="width: 200px" />
-        </el-form-item>
-        <el-form-item label="原因">
-          <el-input v-model="recordForm.cause" type="textarea" :rows="2" maxlength="500" show-word-limit />
-        </el-form-item>
-      </el-form>
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="不良数量" required>
+          <CompatInputNumber v-model="recordForm.quantity" :min="0.0001" :precision="4" :step="1" style="width: 200px" />
+        </CompatFormItem>
+        <CompatFormItem label="原因">
+          <CompatInput v-model="recordForm.cause" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="showRecordDialog = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleRecordSubmit">提交</el-button>
+        <UButton color="neutral" variant="outline" @click="showRecordDialog = false">取消</UButton>
+        <UButton color="primary" :loading="submitting" @click="handleRecordSubmit">提交</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 分派 / 闭环 dialog -->
-    <el-dialog
+    <CompatDialog
       v-model="showActionDialog"
       :title="actionMode === 'assign' ? '分派处理' : '闭环验证'"
       width="500px"
     >
-      <el-form label-position="top">
+      <CompatForm label-position="top">
         <template v-if="actionMode === 'assign'">
-          <el-form-item label="处置动作" required>
-            <el-input
+          <CompatFormItem label="处置动作" required>
+            <CompatInput
               v-model="actionForm.handlingAction"
               type="textarea"
               :rows="2"
@@ -478,9 +481,9 @@ onMounted(load);
               maxlength="500"
               show-word-limit
             />
-          </el-form-item>
-          <el-form-item label="处理人（可选）">
-            <el-select
+          </CompatFormItem>
+          <CompatFormItem label="处理人（可选）">
+            <CompatSelect
               v-model="actionForm.assignedTo"
               clearable
               filterable
@@ -489,32 +492,32 @@ onMounted(load);
               placeholder="选择本厂活跃人员"
               style="width: 100%"
             >
-              <el-option
+              <CompatOption
                 v-for="user in assigneeDirectory"
                 :key="user.id"
                 :label="assigneeLabel(user)"
                 :value="user.id"
               />
-            </el-select>
-            <el-alert
+            </CompatSelect>
+            <CompatAlert
               v-if="actionForm.assignedTo != null && !selectedAssigneeIsValid"
               title="当前处理人已失效或不属于当前工厂，请重新选择"
               type="error"
               :closable="false"
               show-icon
             />
-            <el-alert
+            <CompatAlert
               v-else-if="directoryError"
               :title="directoryError"
               type="error"
               :closable="false"
               show-icon
             />
-          </el-form-item>
+          </CompatFormItem>
         </template>
         <template v-else>
-          <el-form-item label="闭环备注 (验证结论)">
-            <el-input
+          <CompatFormItem label="闭环备注 (验证结论)">
+            <CompatInput
               v-model="actionForm.closeNotes"
               type="textarea"
               :rows="3"
@@ -522,14 +525,14 @@ onMounted(load);
               maxlength="500"
               show-word-limit
             />
-          </el-form-item>
+          </CompatFormItem>
         </template>
-      </el-form>
+      </CompatForm>
       <template #footer>
-        <el-button @click="showActionDialog = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleActionSubmit">提交</el-button>
+        <UButton color="neutral" variant="outline" @click="showActionDialog = false">取消</UButton>
+        <UButton color="primary" :loading="submitting" @click="handleActionSubmit">提交</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
       </el-tab-pane>
       <el-tab-pane :label="t('quality.defectDictionary.dictionary')" name="dictionary">
         <DefectDictionary v-if="activeTab === 'dictionary' && factoryId" :factory-id="factoryId" />

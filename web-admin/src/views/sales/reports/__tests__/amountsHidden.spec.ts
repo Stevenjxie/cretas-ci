@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { i18n } from '@/i18n';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import Daily from '../daily.vue';
 import Monthly from '../monthly.vue';
 import Yearly from '../yearly.vue';
@@ -12,14 +13,6 @@ vi.mock('@/api/smartbi/common', () => ({
   getFactoryId: () => 'F006',
 }));
 
-const stubs = {
-  'el-card': { template: '<div class="el-card"><slot /></div>' },
-  'el-alert': { props: ['title'], template: '<div role="alert">{{ title }}</div>' },
-  'el-date-picker': true,
-  'el-input-number': true,
-  'el-table': { props: ['data'], template: '<div class="el-table"><slot /></div>' },
-  'el-table-column': { props: ['label'], template: '<div class="col">{{ label }}<slot :row="{ taxableAmount: 0, totalAmountWithTax: 0, taxAmount: 0 }" /></div>' },
-};
 const counts = { date: '2026-10-01', yearMonth: '2026-10', year: 2026, orderCount: 7 };
 const money = (value: number | null) => ({ totalAmountWithTax: value, taxableAmount: value, taxAmount: value, paid: value, unpaid: value });
 const reply = (value: number | null, extra: object) => ({
@@ -35,7 +28,7 @@ afterEach(() => { wrapper?.unmount(); i18n.global.locale.value = initialLocale; 
 
 async function show(component: object, body: unknown): Promise<VueWrapper> {
   pythonFetchMock.mockResolvedValue(body);
-  wrapper = mount(component as never, { global: { stubs, directives: { loading: {} } } }) as VueWrapper;
+  wrapper = mount(component as never, { global: { stubs: nuxtPilotStubs, directives: { loading: {} } } }) as VueWrapper;
   await flushPromises();
   return wrapper;
 }

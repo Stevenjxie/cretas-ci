@@ -37,7 +37,10 @@ const layout: WarehouseLayout = {
 };
 
 async function mountPage() {
-  mocks.load.mockResolvedValue({ success: true, data: layout });
+  mocks.load.mockResolvedValue({ success: true, data: { ...layout, version: 6 } });
+  mocks.save.mockImplementation(async (_factory, saved: WarehouseLayout, version: number) => ({
+    success: true, data: { ...saved, version: version + 1 },
+  }));
   const wrapper = mount(StorageLocations, {
     global: {
       stubs: { ...nuxtPilotStubs, VueFlow: true, WarehouseFloorOverlay: true, AiUploadHint: true },
@@ -70,7 +73,7 @@ describe('warehouse map in resource locales', () => {
       expect(wrapper.text()).not.toMatch(/\p{Script=Han}/u);
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith('F1', expect.objectContaining({
         floors: [expect.objectContaining({ name: '1 层' })],
-      }));
+      }), 6);
     } finally {
       wrapper.unmount();
     }
@@ -98,7 +101,7 @@ describe('warehouse map in resource locales', () => {
       await flushPromises();
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith('F1', expect.objectContaining({
         floors: [expect.objectContaining({ name: '1 层' })],
-      }));
+      }), 6);
       expect(wrapper.text()).toContain('Piano 1');
     } finally {
       wrapper.unmount();
@@ -119,7 +122,7 @@ describe('warehouse map in resource locales', () => {
       expect(wrapper.text()).toContain('Scaffalatura 1');
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith('F1', expect.objectContaining({
         floors: [expect.objectContaining({ racks: [expect.objectContaining({ name: '1 号货架' })] })],
-      }));
+      }), 7);
     } finally {
       wrapper.unmount();
     }

@@ -16,11 +16,11 @@
 <template>
   <div class="customer-detail">
     <div class="customer-detail-nav">
-      <el-button :icon="ArrowLeft" @click="goBackCustomerList">返回客户列表</el-button>
-      <el-breadcrumb separator="/">
-        <el-breadcrumb-item><button class="breadcrumb-link" @click="goBackCustomerList">客户管理</button></el-breadcrumb-item>
-        <el-breadcrumb-item>{{ customer?.name || '客户详情' }}</el-breadcrumb-item>
-      </el-breadcrumb>
+      <CompatButton :icon="ArrowLeft" @click="goBackCustomerList">{{ t('sales.customers_detail.action_90bf51f99f42') }}</CompatButton>
+      <CompatBreadcrumb separator="/">
+        <CompatBreadcrumbItem><button class="breadcrumb-link" @click="goBackCustomerList">{{ t('sales.customers_detail.text_38840bfead29') }}</button></CompatBreadcrumbItem>
+        <CompatBreadcrumbItem>{{ customer?.name || t('sales.customers_detail.text_c1bfe0881fba') }}</CompatBreadcrumbItem>
+      </CompatBreadcrumb>
     </div>
     <CustomerHeader
       :customer="customer"
@@ -29,12 +29,12 @@
       :latest-order-salesperson="latestOrderSalesperson"
     />
 
-    <el-tabs
+    <CompatTabs
       v-model="activeTab"
       class="business-tabs"
       @tab-change="onTabChange"
     >
-      <el-tab-pane
+      <CompatTabPane
         v-for="t in TAB_DEFS"
         :key="t.key"
         :name="t.key"
@@ -57,15 +57,21 @@
             :action-tab-key="t.actionTabKey"
           />
         </KeepAlive>
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatBreadcrumb, CompatBreadcrumbItem, CompatButton, CompatTabPane, CompatTabs } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, computed, onMounted, watch, defineAsyncComponent, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+
 import { ArrowLeft } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { storeToRefs } from 'pinia';
@@ -129,62 +135,62 @@ async function loadLatestOrderSalesperson() {
 // 8 defer + 1 integration (priceMemory) have R5 next-action to tracking/quotes/returns.
 const TAB_DEFS: TabDef[] = [
   // 1 — real
-  { key: 'tracking', label: '跟踪记录',
+  { key: 'tracking', label: t('sales.customers_detail.label_507a7692b9dc'),
     component: defineAsyncComponent(() => import('./detail/tabs/TrackingTab.vue')) },
   // 2 — real (Sprint 6 W2-C-1: 微信手工补录 backend + UI)
-  { key: 'wechat', label: '微信记录',
+  { key: 'wechat', label: t('sales.customers_detail.label_f50f1b1297a2'),
     component: defineAsyncComponent(() => import('./detail/tabs/WechatRecordsTab.vue')) },
   // 3-6 — defer (R5 → tracking)
-  { key: 'call', label: '通话记录',
+  { key: 'call', label: t('sales.customers_detail.label_58a32667af6d'),
     status: '暂未对接呼叫中心', workaround: '当前请用「跟踪记录」tab 手工补录',
     actionText: '去跟踪记录', actionTabKey: 'tracking' },
-  { key: 'sms', label: '短信记录',
+  { key: 'sms', label: t('sales.customers_detail.label_1dfb27ddb1b5'),
     status: '尚未开放', workaround: '当前请用「跟踪记录」tab 手工补录',
     actionText: '去跟踪记录', actionTabKey: 'tracking' },
   // Sprint 6 W2-C-2 (2026-05-20): 通话记录 + 录音 backend wired (CallRecord entity + OSS + Whisper async).
-  { key: 'audio', label: '谈话录音',
+  { key: 'audio', label: t('sales.customers_detail.label_87870334f933'),
     component: defineAsyncComponent(() => import('./detail/tabs/AudioRecordingsTab.vue')) },
-  { key: 'email', label: '邮件列表',
+  { key: 'email', label: t('sales.customers_detail.label_39cbc5a75be0'),
     component: defineAsyncComponent(() => import('./detail/tabs/EmailsTab.vue')) },
   // 7-10 — real
-  { key: 'orders', label: '销售单',
+  { key: 'orders', label: t('sales.customers_detail.label_1fa1f762cd49'),
     component: defineAsyncComponent(() => import('./detail/tabs/OrdersTab.vue')) },
-  { key: 'samples', label: '样品单',
+  { key: 'samples', label: t('sales.customers_detail.label_9b82d5542c17'),
     component: defineAsyncComponent(() => import('./detail/tabs/SamplesTab.vue')) },
-  { key: 'quotes', label: '报价单',
+  { key: 'quotes', label: t('sales.customers_detail.label_9b563ffc4827'),
     component: defineAsyncComponent(() => import('./detail/tabs/QuotesTab.vue')) },
-  { key: 'products', label: '产品',
+  { key: 'products', label: t('sales.customers_detail.label_aea82737cc01'),
     component: defineAsyncComponent(() => import('./detail/tabs/ProductsTab.vue')) },
   // 11-12 — defer (R5 → tracking, CRM modules pending)
-  { key: 'campaign', label: '活动管理',
+  { key: 'campaign', label: t('sales.customers_detail.label_b07b3c02ac95'),
     status: 'CRM 模块尚未开放', workaround: '当前请在「跟踪记录」记录活动',
     actionText: '去跟踪记录', actionTabKey: 'tracking' },
-  { key: 'opportunity', label: '商机管理',
+  { key: 'opportunity', label: t('sales.customers_detail.label_09247af659ed'),
     status: '尚未开放', workaround: '当前请在「跟踪记录」记录商机',
     actionText: '去跟踪记录', actionTabKey: 'tracking' },
   // 13-14 — real
-  { key: 'itemStats', label: '商品统计',
+  { key: 'itemStats', label: t('sales.customers_detail.label_ebd6d40fcbdf'),
     component: defineAsyncComponent(() => import('./detail/tabs/ItemStatsTab.vue')) },
-  { key: 'shipAddr', label: '收件地址',
+  { key: 'shipAddr', label: t('sales.customers_detail.label_b84b2b30c3d1'),
     component: defineAsyncComponent(() => import('./detail/tabs/ShippingAddressTab.vue')) },
   // 15-17 — real
-  { key: 'invoices', label: '开票',
+  { key: 'invoices', label: t('sales.customers_detail.label_fb1c448c5346'),
     component: defineAsyncComponent(() => import('./detail/tabs/InvoicesTab.vue')) },
-  { key: 'payments', label: '收款',
+  { key: 'payments', label: t('sales.customers_detail.label_f24d697e58cc'),
     component: defineAsyncComponent(() => import('./detail/tabs/PaymentsTab.vue')) },
-  { key: 'returns', label: '退货',
+  { key: 'returns', label: t('sales.customers_detail.label_28ea9851fa65'),
     component: defineAsyncComponent(() => import('./detail/tabs/ReturnsTab.vue')) },
   // 18 — defer (R5 → returns)
-  { key: 'aftersales', label: '售后',
+  { key: 'aftersales', label: t('sales.customers_detail.label_0787a8b9c281'),
     status: '尚未开放', workaround: '当前请用「退货」tab 处理售后退货',
     actionText: '去退货', actionTabKey: 'returns' },
   // 19 — integration fallback (Chat B S-PRICE-1 pending; internal placeholder)
-  { key: 'priceMemory', label: '价格',
+  { key: 'priceMemory', label: t('sales.customers_detail.label_0f4371a7a9cf'),
     component: defineAsyncComponent(() => import('./detail/tabs/PriceMemoryTab.vue')) },
   // 20-21 — real (Phase D7, D5)
-  { key: 'salesUserHist', label: '业务员变更',
+  { key: 'salesUserHist', label: t('sales.customers_detail.label_3e16054f2269'),
     component: defineAsyncComponent(() => import('./detail/tabs/SalesUserHistoryTab.vue')) },
-  { key: 'attachments', label: '文件附件',
+  { key: 'attachments', label: t('sales.customers_detail.label_41e9fdbcc044'),
     component: defineAsyncComponent(() => import('./detail/tabs/AttachmentsTab.vue')) },
 ];
 
@@ -215,12 +221,12 @@ async function refreshCustomer() {
 
 onMounted(async () => {
   if (!customerId.value) {
-    ElMessage.error('客户 ID 缺失');
+    ElMessage.error(t('sales.customers_detail.message_787bc7b7becb'));
     router.replace(customerListTarget.value);
     return;
   }
   if (!factoryId.value) {
-    ElMessage.error('未登录或工厂信息缺失');
+    ElMessage.error(t('sales.customers_detail.message_e2643a0594be'));
     return;
   }
   customerLoading.value = true;
@@ -232,11 +238,11 @@ onMounted(async () => {
     const status = e?.code || e?.response?.status;
     const msg = e?.message || e?.response?.data?.message || '加载失败';
     if (status === 404) {
-      ElMessage.error('客户不存在');
+      ElMessage.error(t('sales.customers_detail.message_a3d9d46a3fe9'));
       router.replace(customerListTarget.value);
     } else if (status === 403) {
       ElMessage({
-        message: '无权访问此客户',
+        message: t('sales.customers_detail.message_e609fed215c8'),
         type: 'error',
         duration: 0,
         showClose: true,

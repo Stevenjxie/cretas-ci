@@ -2074,5 +2074,18 @@
   "production.restock_board.shippable_stock": "Shippable stock",
   "production.restock_board.finished_goods_scope": "Available company-owned finished products in boxes after shipments, sampling and reservations, excluding the R&D warehouse. Convertible batches are counted in boxes using their specifications.",
   "production.restock_board.shippable_stock_scope": "Stock in all saleable warehouses (boxes), counted the same way as sales shipments: finished products that are in the R&D warehouse, expired or reserved by orders are excluded.",
-  "production.restock_board.shippable_stock_compare": "When this is lower than total demand, the goods cannot be shipped immediately even if the period is fully covered."
+  "production.restock_board.shippable_stock_compare": "When this is lower than total demand, the goods cannot be shipped immediately even if the period is fully covered.",
+  "production.analysis_index.label_1115782be9ce": "Finished product release accounting",
+  "production.analysis_index.label_4d682a3defa6": "Production data analysis",
+  "production.analysis_index.label_e31a6eceb31d": "Live shop-floor production report",
+  "production.analysis_index.title_47f68685ba49": "External production data could not be verified",
+  "production.approval_hub_index.label_7e7cae6b6a2f": "Reversal approval",
+  "production.approval_hub_index.label_d1e768e8860f": "Production reporting approvals",
+  "production.kanban_index.label_c05d29dad85c": "Delivery warnings",
+  "production.kanban_index.label_eecdcc48deda": "Stock preparation board",
+  "production.kanban_index.label_f6fccf8954b3": "Unfinished plan queue",
+  "production.material_flow_index.label_17b4e90233e2": "Material requisition",
+  "production.material_flow_index.label_b2195b3972d2": "Material return records",
+  "production.process_hub_index.label_07ca11f4e121": "Production step management",
+  "production.process_hub_index.label_745959c8cf88": "Product–production step configuration"
 }

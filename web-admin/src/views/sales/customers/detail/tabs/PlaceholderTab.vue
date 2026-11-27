@@ -4,23 +4,25 @@
 -->
 <template>
   <div class="placeholder-tab">
-    <el-empty :image-size="120">
+    <CompatEmpty :image-size="120">
       <template #description>
         <p class="title">「{{ tabName }}」{{ status }}</p>
         <p v-if="workaroundHint" class="hint">{{ workaroundHint }}</p>
       </template>
-      <el-button
+      <UButton
         v-if="actionText"
-        type="primary"
+        color="primary"
         @click="onAction"
       >
         {{ actionText }}
-      </el-button>
-    </el-empty>
+      </UButton>
+    </CompatEmpty>
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatEmpty } from '@/components/compat';
+
 import { useRouter, useRoute } from 'vue-router';
 
 const props = defineProps<{

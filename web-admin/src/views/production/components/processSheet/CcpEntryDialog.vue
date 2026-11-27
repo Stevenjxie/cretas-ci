@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -58,7 +60,7 @@ defineExpose({ collect });
 </script>
 
 <template>
-  <el-dialog
+  <CompatDialog
     v-model="visible"
     :title="t('production.ccp_entry_dialog.text_e8fac12754d2', { value1: String(title) })"
     width="560px"
@@ -66,11 +68,11 @@ defineExpose({ collect });
     @close="resolver && finish(null)"
   >
     <p class="lead">{{ t('production.ccp_entry_dialog.text_dc8fbe3feae7') }}</p>
-    <el-form label-position="top">
-      <el-form-item v-for="cp in checkpoints" :key="cp.checkpointId" :label="`${cp.name}（${cp.checkpointCode}）`" required>
+    <CompatForm label-position="top">
+      <CompatFormItem v-for="cp in checkpoints" :key="cp.checkpointId" :label="`${cp.name}（${cp.checkpointCode}）`" required>
         <div class="limit">{{ t('production.ccp_entry_dialog.copy_023d7d33e38c') }}<b>{{ formatLimit(cp) }}</b></div>
         <div v-if="cp.monitoringProcedure" class="procedure">{{ t('production.ccp_entry_dialog.copy_d051e55b86bd', { method: cp.monitoringProcedure }) }}</div>
-        <el-input-number
+        <CompatInputNumber
           v-model="values[cp.checkpointId]"
           :precision="2"
           :controls="false"
@@ -87,25 +89,25 @@ defineExpose({ collect });
           {{ t('production.ccp_entry_dialog.text_6094ece7650d') }}
           <template v-if="cp.correctiveAction">{{ t('production.ccp_entry_dialog.copy_ad31dc4ed4fd', { action: cp.correctiveAction }) }}</template>
         </div>
-      </el-form-item>
-      <el-form-item :label="t('production.ccp_entry_dialog.label_b405227c7e3f')">
-        <el-input v-model="notes" maxlength="200" show-word-limit :placeholder="t('production.ccp_entry_dialog.placeholder_9258818c7fe8')" />
-      </el-form-item>
-    </el-form>
+      </CompatFormItem>
+      <CompatFormItem :label="t('production.ccp_entry_dialog.label_b405227c7e3f')">
+        <CompatInput v-model="notes" maxlength="200" show-word-limit :placeholder="t('production.ccp_entry_dialog.placeholder_9258818c7fe8')" />
+      </CompatFormItem>
+    </CompatForm>
     <template #footer>
       <span v-if="confirmDisabledReason" class="disabled-reason">{{ confirmDisabledReason }}</span>
       <span v-else-if="outOfLimit.length" class="warn">{{ t('production.ccp_entry_dialog.copy_016034d1a39d', { count: outOfLimit.length }) }}</span>
-      <el-button @click="finish(null)">{{ t('production.ccp_entry_dialog.text_3160fc9159f0') }}</el-button>
-      <el-button
-        type="primary"
+      <UButton color="neutral" variant="outline" @click="finish(null)">{{ t('production.ccp_entry_dialog.text_3160fc9159f0') }}</UButton>
+      <UButton
+        color="primary"
         :disabled="!!confirmDisabledReason"
         data-testid="ccp-confirm"
         @click="confirm"
       >
         {{ t('production.ccp_entry_dialog.text_9dc1a4707597') }}
-      </el-button>
+      </UButton>
     </template>
-  </el-dialog>
+  </CompatDialog>
 </template>
 
 <style scoped>

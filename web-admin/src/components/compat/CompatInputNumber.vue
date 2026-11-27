@@ -5,7 +5,7 @@ const { t } = i18n.global;
 const props = withDefaults(defineProps<{
   modelValue?: number | null; min?: number; max?: number; step?: number; precision?: number;
   controls?: boolean; controlsPosition?: 'right' | ''; stepStrictly?: boolean; disabled?: boolean; readonly?: boolean;
-  size?: string; placeholder?: string; clearable?: boolean; name?: string; id?: string; valueOnClear?: number | 'min' | 'max' | null;
+  size?: string; placeholder?: string; clearable?: boolean; name?: string; id?: string; ariaLabel?: string; valueOnClear?: number | 'min' | 'max' | null;
 }>(), { controls: true, step: 1 });
 const emit = defineEmits<{
   'update:modelValue': [value: number | undefined]; change: [value: number | undefined, previous: number | null | undefined];
@@ -34,7 +34,7 @@ defineExpose({ focus, blur });
   <div ref="root" class="inline-flex min-w-0 items-center gap-1">
     <slot name="prefix" />
     <UInputNumber class="min-w-0 grow" :model-value="modelValue ?? undefined" :min="min" :max="max" :step="step"
-      :step-snapping="stepStrictly" :format-options="formatOptions" :size="size" :placeholder="placeholder" :name="name" :id="id"
+      :step-snapping="stepStrictly" :format-options="formatOptions" :size="size" :placeholder="placeholder" :name="name" :id="id" :aria-label="ariaLabel"
       :orientation="controlsPosition === 'right' ? 'vertical' : 'horizontal'" :increment="controls" :decrement="controls"
       :disabled="disabled" :readonly="readonly" disable-wheel-change @update:model-value="update" />
     <slot name="suffix" />

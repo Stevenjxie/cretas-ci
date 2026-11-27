@@ -147,6 +147,12 @@ public class IntentMatchResult {
      */
     private Map<String, Object> decisionTrace;
 
+    /** Decision-only signal. A missing code means the requested write has no resolved catalog intent. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private ReadOnlyWriteRequest readOnlyWriteRequest;
+
+    public record ReadOnlyWriteRequest(String intentCode) {}
+
     // ==================== 查询预处理结果 (模块B) ====================
 
     /**

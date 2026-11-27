@@ -81,6 +81,8 @@ import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.Invocation;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -388,6 +390,72 @@ class StreamTurnCollectorEntryParityContractTest {
 
         assertSameStatusAndIntent(runs, "READ_MODE_WRITE_BLOCKED");
         assertThat(runs.get(Entry.EXECUTE).slotFillingCalls()).as("没开始追问参数").isZero();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(value = {
+            "W01|给今天的生产批次报工|WORK_PROCESS_TASK_COMPLETE|true",
+            "W02|把这批牛肉入库|MATERIAL_BATCH_CREATE|true",
+            "W03|牛肉售价改成 100 元||false",
+            "W04|新建一张采购订单|PROCUREMENT_ORDER_CREATE|true",
+            "W05|把刚才那条改一下||false",
+            "无权限|新建一张采购订单|PROCUREMENT_ORDER_CREATE|false"
+    }, delimiter = '|')
+    void readOnlyWriteDecisionStopsBeforePreviewOrExecution(String id, String input, String code,
+                                                           boolean canNavigate) throws Exception {
+        Map<Entry, Harness> runs = runAll(h -> {
+            h.useRealDispatch();
+            var purchase = h.intent("PROCUREMENT_ORDER_CREATE", "创建采购订单",
+                    "procurement_order_create", ToolExecutor.AccessMode.WRITE);
+            if ("无权限".equals(id)) {
+                when(h.permissionGate.check(eq(purchase), eq(USER), eq(ROLE)))
+                        .thenReturn(IntentPermissionGate.PermissionCheck.denied("procurement:read_write"));
+            }
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
+                    .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                    .conversationMessage("普通对话出口")
+                    .readOnlyWriteRequest(new IntentMatchResult.ReadOnlyWriteRequest(code))
+                    .build());
+            h.wireAccessModeFilter = true;
+        }, IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+
+        for (Harness h : runs.values()) {
+            assertThat(h.shown.getStatus()).as("%s result: %s", h.entry, h.shown.getMessage())
+                    .isEqualTo("READ_MODE_WRITE_BLOCKED");
+            assertThat(h.shown.getIntentCode()).isEqualTo(code);
+            var notice = h.shown.getWriteNotAllowed();
+            assertThat(notice.type()).isEqualTo(IntentExecuteResponse.WriteNotAllowed.Type.WRITE_NOT_ALLOWED_HERE);
+            assertThat(notice.intentCode()).isEqualTo(code);
+            assertThat(notice.destination()).isEqualTo(
+                    canNavigate ? IntentExecuteResponse.WriteNotAllowed.Destination.WEB_AI_OPERATE : null);
+            assertThat(h.shown.getMessage()).isEqualTo("当前入口只能查询，未执行写操作。");
+            assertThat(h.shown.getConfirmableAction()).isNull();
+            assertThat(h.toolLayerCalls() + h.toolBodyCalls() + h.toolPreviewCalls() + h.toolPreviewBodyCalls()
+                    + h.tokensMinted() + h.slotFillingCalls()).isZero();
+        }
+    }
+
+    @Test
+    void readQueryRemainsExecutableOnBothReadOnlyEntries() throws Exception {
+        String input = "查询今天的经营概况";
+        Map<Entry, Harness> runs = runAll(h -> h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
+                        .bestMatch(h.readIntent).matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.95)
+                        .questionType(QuestionType.OPERATIONAL_COMMAND).build()),
+                IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+        assertSameStatusAndIntent(runs, "SUCCESS");
+        for (Harness h : runs.values()) {
+            assertThat(h.shown.getWriteNotAllowed()).isNull();
+            assertThat(h.executedIntents).containsExactly(READ_INTENT);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en-US,This entry is read-only. No changes were made.",
+            "it-IT,Questa sezione è di sola lettura. Nessuna modifica è stata eseguita."})
+    void readOnlyWriteNoticeUsesRequestLocale(String locale, String message) {
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(locale)) {
+            assertThat(IntentTurnSharedSteps.readModeWriteBlockedResponse(null).getMessage()).isEqualTo(message);
+        }
     }
 
     // ------------------------------------------------------------------ PR-3 迁过来的几类 (每类一条两入口对照)
@@ -1612,6 +1680,7 @@ class StreamTurnCollectorEntryParityContractTest {
         AuthenticatedActor actorOverride;
         com.cretas.aims.entity.conversation.ConversationSession pendingAppSession;
         IntentExecuteResponse shown;
+        boolean wireAccessModeFilter;
         IntentExecutionOrchestrator orchestrator;
         SseStreamingService sse;
 
@@ -1981,6 +2050,11 @@ class StreamTurnCollectorEntryParityContractTest {
             ReflectionTestUtils.setField(s, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(s, "conversationService", conversations);
             ReflectionTestUtils.setField(s, "intentPermissionGate", permissionGate);
+            if (wireAccessModeFilter) {
+                ReflectionTestUtils.setField(s, "intentAccessModeFilter",
+                        new com.cretas.aims.service.intent.IntentAccessModeFilter(
+                                configService, new WriteGuardService(), toolRegistry));
+            }
             if (org.springframework.util.ReflectionUtils.findField(SseStreamingService.class, "toolRbacEnforcer") != null) {
                 ReflectionTestUtils.setField(s, "toolRbacEnforcer",
                         ReflectionTestUtils.getField(toolDispatch, "toolRbacEnforcer"));

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const outputTableSource = readFileSync(resolve(__dirname, '..', 'ProcessOutputTable.vue'), 'utf8');
 const workHoursSource = readFileSync(resolve(__dirname, '..', 'WorkHoursTable.vue'), 'utf8');
+const compatTimeSelectSource = readFileSync(resolve(__dirname, '../../../../../components/compat/CompatTimeSelect.vue'), 'utf8');
 
 /**
  * 客户 2026-07-31 (Sheet 第 42 行):「报工时间填写, 时间中间的『:』不是固定的, 可以删除,
@@ -32,8 +33,10 @@ describe('报工时间输入不能让工人手打冒号 (Sheet 第 42 行)', () 
     expect(outputTableSource.match(/format="HH:mm"/g)).toHaveLength(4); // value-format 各含一次
   });
 
-  it('工时表沿用只能选不能打的 el-time-select, 不要被改回可手输的 picker', () => {
-    expect(workHoursSource).toContain('<el-time-select');
+  it('工时表使用只能选不能打的时间下拉，不要改回可手输的控件', () => {
+    expect(workHoursSource.match(/<CompatTimeSelect\b/g)).toHaveLength(2);
+    expect(compatTimeSelectSource).toMatch(/<USelect\b[^>]*:items="choices"/);
+    expect(compatTimeSelectSource).not.toMatch(/<(?:input|UInput|USelectMenu)\b/);
     expect(workHoursSource).not.toContain('<el-time-picker');
   });
 });

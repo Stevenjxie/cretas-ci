@@ -5,6 +5,7 @@
  * 阴性对照: 总成本已知时不显示 costNote; 脱敏时显示「无采购价权限」而不是 costNote。
  */
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
@@ -28,7 +29,7 @@ async function mountWith(summary: Record<string, unknown>) {
   //    (仪器第一版就是这么坏的: 三条全红, 包括阴性对照 —— 那是仪器坏, 不是产品坏)。先 false 再翻 true。
   const wrapper = mount(ProductionSummaryDialog, {
     props: { modelValue: false, factoryId: 'LOCALUAT', planId: 'p1' },
-    global: { plugins: [ElementPlus] },
+    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
     attachTo: document.body,
   });
   await wrapper.setProps({ modelValue: true });

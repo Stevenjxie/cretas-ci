@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatRadioButton, CompatRadioGroup, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { ElMessage, ElMessageBox } from 'element-plus';
+
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put } from '@/api/request';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Plus, Search, Refresh, Check, Close } from '@element-plus/icons-vue';
 import { formatAmount, formatDateTimeCell } from '@/utils/tableFormatters';
 import type { TableRow } from '@/types/api';
@@ -198,7 +201,7 @@ async function loadData(expectedRequest = contextRequestSequence.value, expected
       if (expectedRequest === contextRequestSequence.value && expectedFg === scopedFinishedGoodsBatchId.value) {
         contextError.value = response.message || '加载报损记录失败';
       }
-      ElMessage.error(response.message || '加载数据失败');
+      ElMessage.error(response.message || t('quality.disposals_list.message_d1abfa54a4ac'));
     }
   } catch (error: any) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -256,7 +259,7 @@ async function loadBatches() {
     }
   } catch (error: any) {
     console.error('加载批次列表失败:', error);
-    if (!error?.actionHint) ElMessage.error('加载批次列表失败');
+    if (!error?.actionHint) ElMessage.error(t('quality.disposals_list.message_ec1c17253520'));
   }
 }
 
@@ -278,14 +281,14 @@ async function loadFgBatches(expectedRequest = contextRequestSequence.value, exp
       if (expectedRequest === contextRequestSequence.value && expectedFg === scopedFinishedGoodsBatchId.value) {
         contextError.value = response.message || '加载成品批次列表失败';
       }
-      ElMessage.error(response.message || '加载成品批次列表失败');
+      ElMessage.error(response.message || t('quality.disposals_list.message_71e8882c5a41'));
     }
   } catch (error: any) {
     console.error('加载成品批次列表失败:', error);
     if (expectedRequest === contextRequestSequence.value && expectedFg === scopedFinishedGoodsBatchId.value) {
       contextError.value = error instanceof Error ? error.message : '加载成品批次列表失败';
     }
-    if (!error?.actionHint) ElMessage.error('加载成品批次列表失败');
+    if (!error?.actionHint) ElMessage.error(t('quality.disposals_list.message_71e8882c5a41'));
   } finally {
     if (expectedRequest === contextRequestSequence.value && expectedFg === scopedFinishedGoodsBatchId.value) {
       fgLoading.value = false;
@@ -317,7 +320,7 @@ function handleSizeChange(size: number) {
 
 function handleCreate() {
   if (createDisabled.value) {
-    ElMessage.warning(contextError.value || '该成品批次已无可报损余量，不能新建报损申请');
+    ElMessage.warning(contextError.value || t('quality.disposals_list.message_031731eeb983'));
     return;
   }
   disposalForm.value = {
@@ -340,33 +343,33 @@ function handleCreate() {
 async function submitDisposal() {
   // 防呆: 字段级提示, 明确告诉用户缺哪个 (不再笼统 "请填写完整信息")
   if (!disposalForm.value.batchId) {
-    ElMessage.warning('请选择批次');
+    ElMessage.warning(t('quality.disposals_list.message_a426f8e3ed07'));
     return;
   }
   if (disposalForm.value.targetType === 'FINISHED'
       && (selectedBatchMax.value == null || selectedBatchMax.value <= 0)) {
-    ElMessage.warning('该成品批次已无可报损余量，请刷新后重新选择');
+    ElMessage.warning(t('quality.disposals_list.message_25f2ad4405b7'));
     return;
   }
   if (!disposalForm.value.disposalType) {
-    ElMessage.warning('请选择处置方式');
+    ElMessage.warning(t('quality.disposals_list.message_f303a8611851'));
     return;
   }
   if (!disposalForm.value.reasonCategory) {
-    ElMessage.warning('请选择原因类别');
+    ElMessage.warning(t('quality.disposals_list.message_3f1b99bdf64d'));
     return;
   }
   if (!disposalForm.value.quantity) {
-    ElMessage.warning('请输入废弃数量');
+    ElMessage.warning(t('quality.disposals_list.message_4a723b8f552c'));
     return;
   }
   if (!disposalForm.value.reason) {
-    ElMessage.warning('请输入废弃原因');
+    ElMessage.warning(t('quality.disposals_list.message_8b3f1a6e427b'));
     return;
   }
   // F-FP-1 防呆: 报废必须留证据 (转录硬约束). 至少 1 个证据 URL。
   if (!disposalForm.value.evidenceImages.trim()) {
-    ElMessage.warning('请上传/粘贴至少一张证据照片');
+    ElMessage.warning(t('quality.disposals_list.message_05657f081527'));
     return;
   }
   if (selectedCustomerOwned.value) {
@@ -380,7 +383,7 @@ async function submitDisposal() {
       return;
     }
     if (!disposalForm.value.customerConfirmationEvidence.trim()) {
-      ElMessage.warning(returningToCustomer.value ? '请上传客户签收单照片' : '请上传客户同意报废的凭证');
+      ElMessage.warning(returningToCustomer.value ? t('quality.disposals_list.message_c22d55aa4a51') : t('quality.disposals_list.message_378e307717dd'));
       return;
     }
   }
@@ -418,11 +421,11 @@ async function submitDisposal() {
   try {
     const response = await post(`/${factoryId.value}/disposal-records`, payload);
     if (response.success) {
-      ElMessage.success('创建成功，等待审批');
+      ElMessage.success(t('quality.disposals_list.message_2799445efd2a'));
       dialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '创建失败');
+      ElMessage.error(response.message || t('quality.disposals_list.message_7e6a71efbf63'));
     }
   } catch (error: any) {
     // Interceptor shows specific toast; dedupe fallback
@@ -448,8 +451,8 @@ async function handleApprove(row: TableRow) {
     await ElMessageBox.confirm(ctx, `审批确认 — ${action}`, {
       type: 'warning',
       dangerouslyUseHTMLString: true,
-      confirmButtonText: '确认批准',
-      cancelButtonText: '取消'
+      confirmButtonText: t('quality.disposals_list.confirmbuttontext_38034be43042'),
+      cancelButtonText: t('quality.disposals_list.cancelbuttontext_2cd0f3be8738')
     });
   } catch { return; }
   if (!isCurrent()) return;
@@ -459,13 +462,13 @@ async function handleApprove(row: TableRow) {
     const response = await put(`/${sourceFactory}/disposal-records/${row.id}/approve`, {});
     if (response.success) {
       if (!isCurrent()) return;
-      ElMessage.success('已批准');
+      ElMessage.success(t('quality.disposals_list.message_b42cb548c1d4'));
       await loadData(expectedRequest, expectedFg);
       if (expectedFg && expectedRequest === contextRequestSequence.value && expectedFg === scopedFinishedGoodsBatchId.value) {
         await loadFgBatches(expectedRequest, expectedFg);
       }
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('quality.disposals_list.message_0c3b4cf7aa25'));
     }
   } catch (e: any) {
     // Interceptor shows specific toast; dedupe fallback
@@ -481,11 +484,11 @@ const rejectDialogVisible = ref(false);
 const rejectRow = ref<TableRow | null>(null);
 const rejectForm = ref({ reasonCode: '', detail: '' });
 const REJECT_REASONS = [
-  { value: '证据不足', label: '证据不足' },
-  { value: '数量不符', label: '数量与实际不符' },
-  { value: '可返工/可销售', label: '可返工或仍可销售, 无需报废' },
-  { value: '需复核', label: '需现场复核' },
-  { value: '其他', label: '其他' }
+  { value: '证据不足', label: t('quality.disposals_list.label_237a052b92e3') },
+  { value: '数量不符', label: t('quality.disposals_list.label_27ea9159e453') },
+  { value: '可返工/可销售', label: t('quality.disposals_list.label_9c66a0b88c75') },
+  { value: '需复核', label: t('quality.disposals_list.label_af17e60e839f') },
+  { value: '其他', label: t('quality.disposals_list.label_d2909f1647e7') }
 ];
 
 function approvalContextHtml(row: TableRow): string {
@@ -513,12 +516,12 @@ function handleReject(row: TableRow) {
 
 async function submitReject() {
   if (!rejectForm.value.reasonCode) {
-    ElMessage.warning('请选择拒绝原因');
+    ElMessage.warning(t('quality.disposals_list.message_4cb2089d2209'));
     return;
   }
   // "其他" 必须补充说明
   if (rejectForm.value.reasonCode === '其他' && !rejectForm.value.detail.trim()) {
-    ElMessage.warning('请补充拒绝原因说明');
+    ElMessage.warning(t('quality.disposals_list.message_247a5bf3a816'));
     return;
   }
   const reason = rejectForm.value.reasonCode === '其他'
@@ -534,11 +537,11 @@ async function submitReject() {
       reason
     });
     if (response.success) {
-      ElMessage.success('已拒绝');
+      ElMessage.success(t('quality.disposals_list.message_f098218a3032'));
       rejectDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('quality.disposals_list.message_0c3b4cf7aa25'));
     }
   } catch (e: any) {
     console.error('[操作失败]', e);
@@ -616,7 +619,7 @@ async function uploadPhotoInto(event: Event, field: 'evidenceImages' | 'customer
   input.value = '';
   if (!file) return;
   if (!file.type.startsWith('image/')) {
-    ElMessage.error('请选择图片文件');
+    ElMessage.error(t('quality.disposals_list.message_35fc560913c0'));
     return;
   }
   evidenceUploading.value = true;
@@ -629,9 +632,9 @@ async function uploadPhotoInto(event: Event, field: 'evidenceImages' | 'customer
     const urls = disposalForm.value[field].split(',').map((url) => url.trim()).filter(Boolean);
     if (!urls.includes(response.data.fileUrl)) urls.push(response.data.fileUrl);
     disposalForm.value[field] = urls.join(',');
-    ElMessage.success('证据照片上传成功');
+    ElMessage.success(t('quality.disposals_list.message_6ca224db4ec7'));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '证据照片上传失败');
+    ElMessage.error(error instanceof Error ? error.message : t('quality.disposals_list.message_8263ae6cc3c7'));
   } finally {
     evidenceUploading.value = false;
   }
@@ -664,94 +667,94 @@ function getDisposalReason(row: TableRow): string {
 <template>
   <div class="page-wrapper">
     <PrivateFilePreview ref="photoPreview" />
-    <el-card class="page-card" shadow="never">
+    <UCard class="page-card" >
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">废弃处理</span>
-            <span class="data-count">共 {{ pagination.total }} 条记录</span>
+            <span class="page-title">{{ t('quality.disposals_list.text_7fd2c294abe3') }}</span>
+            <span class="data-count">{{ t('quality.disposals_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('quality.disposals_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
-            <el-button v-if="canWrite" data-activity-action="disposal.create.open" type="primary" :icon="Plus" :disabled="createDisabled || contextLoading || actionLoading" @click="handleCreate">
-              新建申请
-            </el-button>
+            <CompatButton v-if="canWrite" data-activity-action="disposal.create.open" type="primary" :icon="Plus" :disabled="createDisabled || contextLoading || actionLoading" @click="handleCreate">
+              {{ t('quality.disposals_list.action_c73a81586d96') }}
+            </CompatButton>
           </div>
         </div>
       </template>
 
-      <el-alert v-if="contextError" type="error" :closable="false" show-icon class="context-alert" :title="contextError" />
-      <el-alert v-if="validatedRecall" type="info" :closable="false" class="context-alert">
+      <CompatAlert v-if="contextError" type="error" :closable="false" show-icon class="context-alert" :title="contextError" />
+      <CompatAlert v-if="validatedRecall" type="info" :closable="false" class="context-alert">
         <template #title>
-          当前来自召回 {{ validatedRecall.eventCode }} · 批次 {{ validatedRecall.batchNumber }}
-          <el-button type="primary" link size="small" @click="openRecallContext">返回召回后续</el-button>
+          {{ t('quality.disposals_list.text_15172cf94c66') }} {{ validatedRecall.eventCode }} {{ t('quality.disposals_list.text_0c97510a69c7') }} {{ validatedRecall.batchNumber }}
+          <UButton color="primary" variant="link" size="sm" @click="openRecallContext">{{ t('quality.disposals_list.action_5f10fccdfa0d') }}</UButton>
         </template>
-      </el-alert>
+      </CompatAlert>
 
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchForm.keyword"
-          placeholder="搜索记录编号/批次号"
+          :placeholder="t('quality.disposals_list.placeholder_97c3d2cd2b40')"
           :prefix-icon="Search"
           clearable
           style="width: 280px"
           @keyup.enter="handleSearch"
         />
-        <el-select v-model="searchForm.status" placeholder="全部状态" clearable style="width: 150px">
-          <el-option label="待审批" value="PENDING" />
-          <el-option :label="t('quality.disposals.returned')" value="RETURNED" />
-          <el-option label="已批准" value="APPROVED" />
-          <el-option label="已拒绝" value="REJECTED" />
-          <el-option label="已完成" value="COMPLETED" />
-        </el-select>
-        <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">重置</el-button>
+        <CompatSelect v-model="searchForm.status" :placeholder="t('quality.disposals_list.placeholder_0a379c1e7398')" clearable style="width: 150px">
+          <CompatOption :label="t('quality.disposals_list.label_dcb49342a5e5')" value="PENDING" />
+          <CompatOption :label="t('quality.disposals.returned')" value="RETURNED" />
+          <CompatOption :label="t('quality.disposals_list.label_b42cb548c1d4')" value="APPROVED" />
+          <CompatOption :label="t('quality.disposals_list.label_f098218a3032')" value="REJECTED" />
+          <CompatOption :label="t('quality.disposals_list.label_f28461bb49c8')" value="COMPLETED" />
+        </CompatSelect>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('quality.disposals_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('quality.disposals_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" stripe border style="width: 100%">
+      <CompatTable class="cs-table" :data="tableData" v-loading="loading" stripe border style="width: 100%">
         <template #empty><ListEmptyExplain empty-title="还没有废弃/报废处理单" empty-hint="不良品或过期物料需要报废时，点右上角新建处理单，审批通过后才会扣减库存。" /></template>
-        <el-table-column label="记录编号" width="160">
+        <CompatTableColumn :label="t('quality.disposals_list.label_1de967ae1805')" width="160">
           <template #default="{ row }">
             {{ getRecordNumber(row) }}
           </template>
-        </el-table-column>
-        <el-table-column label="批次号" width="180" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('quality.disposals_list.label_cb5386f1a98a')" width="180" show-overflow-tooltip>
           <template #default="{ row }">
             {{ getBatchNumber(row) }}
           </template>
-        </el-table-column>
-        <el-table-column prop="disposalType" label="废弃类型" width="120" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="disposalType" :label="t('quality.disposals_list.label_5b7b75145971')" width="120" align="center">
           <template #default="{ row }">
             {{ getTypeText(row.disposalType) }}
           </template>
-        </el-table-column>
-        <el-table-column label="数量" width="100" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('quality.disposals_list.label_5e29d121dda0')" width="100" align="right">
           <template #default="{ row }">
             {{ getQuantityDisplay(row) }}
           </template>
-        </el-table-column>
-        <el-table-column label="废弃原因" min-width="200" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('quality.disposals_list.label_3b152a39c05f')" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             {{ getDisposalReason(row) }}
           </template>
-        </el-table-column>
-        <el-table-column label="申请人" width="120">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('quality.disposals_list.label_0a2a5c33dd5c')" width="120">
           <template #default="{ row }">
             {{ getApplicantName(row) }}
           </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="status" :label="t('quality.disposals_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)" size="small">
+            <CompatTag :type="getStatusType(row.status)" size="small">
               {{ getStatusText(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="createdAt" label="申请时间" width="180" :formatter="formatDateTimeCell" />
-        <el-table-column label="操作" width="180" fixed="right" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="createdAt" :label="t('quality.disposals_list.label_e9b5d944cc4b')" width="180" :formatter="formatDateTimeCell" />
+        <CompatTableColumn :label="t('quality.disposals_list.label_ed31fbb483ee')" width="180" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button data-activity-action="disposal.view" type="primary" link size="small" @click="handleView(row)">查看</el-button>
+            <UButton data-activity-action="disposal.view" color="primary" variant="link" size="sm" @click="handleView(row)">{{ t('quality.disposals_list.action_db8db0530432') }}</UButton>
             <DisposalResubmit v-if="canWrite && factoryId && row.status === 'RETURNED'" :factory-id="factoryId" :disposal="row" @done="loadData()" />
-            <el-button
+            <CompatButton
               v-if="canApprove && row.status === 'PENDING'"
               data-activity-action="disposal.approve"
               type="success"
@@ -760,8 +763,8 @@ function getDisposalReason(row: TableRow): string {
               :icon="Check"
               :disabled="actionLoading"
               @click="handleApprove(row)"
-            >批准</el-button>
-            <el-button
+            >{{ t('quality.disposals_list.action_8cbe697b1573') }}</CompatButton>
+            <CompatButton
               v-if="canApprove && row.status === 'PENDING'"
               data-activity-action="disposal.reject.open"
               type="danger"
@@ -770,13 +773,13 @@ function getDisposalReason(row: TableRow): string {
               :icon="Close"
               :disabled="actionLoading"
               @click="handleReject(row)"
-            >拒绝</el-button>
+            >{{ t('quality.disposals_list.action_136de7a8c46f') }}</CompatButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
       <div class="pagination-wrapper">
-        <el-pagination
+        <CompatPagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.size"
           :page-sizes="[10, 20, 50, 100]"
@@ -786,74 +789,74 @@ function getDisposalReason(row: TableRow): string {
           @size-change="handleSizeChange"
         />
       </div>
-    </el-card>
+    </UCard>
 
     <!-- 查看详情 -->
-    <el-dialog v-model="viewDialogVisible" title="废弃处理详情" width="560px" destroy-on-close>
-      <el-descriptions v-if="viewRecord" :column="1" border>
-        <el-descriptions-item label="记录编号">{{ getRecordNumber(viewRecord) }}</el-descriptions-item>
-        <el-descriptions-item label="批次号">{{ getBatchNumber(viewRecord) }}</el-descriptions-item>
-        <el-descriptions-item label="废弃类型">{{ getTypeText(viewRecord.disposalType) }}</el-descriptions-item>
-        <el-descriptions-item label="数量">{{ getQuantityDisplay(viewRecord) }}</el-descriptions-item>
-        <el-descriptions-item label="废弃原因">{{ getDisposalReason(viewRecord) }}</el-descriptions-item>
-        <el-descriptions-item label="申请人">{{ getApplicantName(viewRecord) }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(viewRecord.status)" size="small">{{ getStatusText(viewRecord.status) }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="实际报废损失">
+    <CompatDialog v-model="viewDialogVisible" :title="t('quality.disposals_list.title_2919b4f23d37')" width="560px" destroy-on-close>
+      <CompatDescriptions v-if="viewRecord" :column="1" border>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_1de967ae1805')">{{ getRecordNumber(viewRecord) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_cb5386f1a98a')">{{ getBatchNumber(viewRecord) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_5b7b75145971')">{{ getTypeText(viewRecord.disposalType) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_5e29d121dda0')">{{ getQuantityDisplay(viewRecord) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_3b152a39c05f')">{{ getDisposalReason(viewRecord) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_0a2a5c33dd5c')">{{ getApplicantName(viewRecord) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_6320b4a8722a')">
+          <CompatTag :type="getStatusType(viewRecord.status)" size="small">{{ getStatusText(viewRecord.status) }}</CompatTag>
+        </CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_877243068f8a')">
           {{ formatAmount(viewRecord.actualLoss) }}
-          <div v-if="viewRecord.finishedGoodsBatchId" style="font-size:12px;color:#909399">按报废数量和真实单位成本计算</div>
-        </el-descriptions-item>
-        <el-descriptions-item label="审批人">{{ viewRecord.approverName || viewRecord.approvedByName || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="审批时间">{{ formatDateTimeCell(null, null, viewRecord.approvedAt || viewRecord.approvalDate) }}</el-descriptions-item>
-        <el-descriptions-item v-if="viewRecord.customerConfirmedBy" label="客户确认">
+          <div v-if="viewRecord.finishedGoodsBatchId" style="font-size:12px;color:#909399">{{ t('quality.disposals_list.text_1032d70d06e5') }}</div>
+        </CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_13fec5c6bac2')">{{ viewRecord.approverName || viewRecord.approvedByName || '-' }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_85e9184c863c')">{{ formatDateTimeCell(null, null, viewRecord.approvedAt || viewRecord.approvalDate) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem v-if="viewRecord.customerConfirmedBy" :label="t('quality.disposals_list.label_7d11b1e1782e')">
           {{ viewRecord.customerConfirmedBy }} · {{ viewRecord.customerConfirmedAt || '-' }}
           <div v-for="(value, index) in evidenceEntries(viewRecord.customerConfirmationEvidence)" :key="index">
-            <el-button v-if="isOssStorageReference(value, factoryId)" link type="primary"
+            <UButton v-if="isOssStorageReference(value, factoryId)" variant="link" color="primary"
               @click="openDisposalPhoto(String(viewRecord.id), 'CONFIRMATION', index)">
               {{ t('common.attachmentlist.photo') }} {{ index + 1 }}
-            </el-button>
+            </UButton>
             <span v-else>{{ value }}</span>
           </div>
-        </el-descriptions-item>
-        <el-descriptions-item label="证据图片">
+        </CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_60d2e9d80876')">
           <template v-if="viewRecord.evidenceImages">
             <div v-for="(value, index) in evidenceEntries(viewRecord.evidenceImages)" :key="index">
-              <el-button v-if="isOssStorageReference(value, factoryId)" link type="primary"
+              <UButton v-if="isOssStorageReference(value, factoryId)" variant="link" color="primary"
                 @click="openDisposalPhoto(String(viewRecord.id), 'EVIDENCE', index)">
                 {{ t('common.attachmentlist.photo') }} {{ index + 1 }}
-              </el-button>
+              </UButton>
               <span v-else>{{ value }}</span>
             </div>
           </template>
           <span v-else>-</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="备注">
+        </CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('quality.disposals_list.label_daede9881787')">
           <template v-if="viewRecord.notes">
             <div style="white-space:pre-wrap;word-break:break-all">{{ viewRecord.notes }}</div>
           </template>
           <span v-else>-</span>
-        </el-descriptions-item>
-      </el-descriptions>
+        </CompatDescriptionsItem>
+      </CompatDescriptions>
       <DisposalVoucherLinks v-if="viewDialogVisible && viewRecord && factoryId && permissionStore.canAccess('finance')"
         :factory-id="factoryId" :disposal-id="String(viewRecord.id ?? viewRecord.recordId ?? '')" />
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 新建废弃申请对话框 -->
-    <el-dialog v-model="dialogVisible" title="新建废弃申请" width="500px">
-      <el-form :model="disposalForm" label-width="100px">
+    <CompatDialog v-model="dialogVisible" :title="t('quality.disposals_list.title_02f12be70707')" width="500px">
+      <CompatForm :model="disposalForm" label-width="100px">
         <!-- R12 防呆 Rule 3: 报损对象用单选, 切换批次数据源 (原料 / 成品)。 -->
-        <el-form-item label="报损对象" required>
-          <el-radio-group v-model="disposalForm.targetType" @change="handleTargetTypeChange">
-            <el-radio-button label="MATERIAL">原料批次</el-radio-button>
-            <el-radio-button label="FINISHED">成品批次</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="批次" required>
-          <el-select v-model="disposalForm.batchId" placeholder="选择批次" style="width: 100%"
+        <CompatFormItem :label="t('quality.disposals_list.label_cf6c71812edc')" required>
+          <CompatRadioGroup v-model="disposalForm.targetType" @change="handleTargetTypeChange">
+            <CompatRadioButton label="MATERIAL">{{ t('quality.disposals_list.text_89c47ef5e018') }}</CompatRadioButton>
+            <CompatRadioButton label="FINISHED">{{ t('quality.disposals_list.text_68742d730ccd') }}</CompatRadioButton>
+          </CompatRadioGroup>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_620226469b1a')" required>
+          <CompatSelect v-model="disposalForm.batchId" :placeholder="t('quality.disposals_list.placeholder_baf994f28d9a')" style="width: 100%"
             :loading="disposalForm.targetType === 'FINISHED' && fgLoading">
             <!-- 成品只显示可报损余量，不展示已发货量；原料批次显批次号 + 物料名。 -->
-            <el-option
+            <CompatOption
               v-for="item in currentBatches"
               :key="item.id"
               :label="disposalForm.targetType === 'FINISHED'
@@ -861,42 +864,42 @@ function getDisposalReason(row: TableRow): string {
                 : `${item.batchNumber} - ${item.materialName || item.materialTypeName || '物料'}`"
               :value="item.id"
             />
-          </el-select>
-        </el-form-item>
-        <el-alert v-if="selectedCustomerOwned" type="warning" :closable="false" show-icon style="margin-bottom:12px"
-          title="客户自有货（代加工）：只能退还客户，或经客户同意后报废/销毁；不计本厂损失，须登记客户确认" />
-        <el-form-item label="处置方式" required>
-          <el-select v-model="disposalForm.disposalType" placeholder="选择处置方式" style="width: 100%">
-            <el-option v-if="selectedCustomerOwned" label="退还客户" value="RETURN_TO_CUSTOMER" />
-            <el-option :label="selectedCustomerOwned ? '报废（客户同意）' : '报废'" value="SCRAP" />
-            <el-option :label="selectedCustomerOwned ? '销毁（客户同意）' : '销毁'" value="DESTROY" />
-          </el-select>
-        </el-form-item>
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatAlert v-if="selectedCustomerOwned" type="warning" :closable="false" show-icon style="margin-bottom:12px"
+          :title="t('quality.disposals_list.title_2e3852e8c0fa')" />
+        <CompatFormItem :label="t('quality.disposals_list.label_76f5c1395a23')" required>
+          <CompatSelect v-model="disposalForm.disposalType" :placeholder="t('quality.disposals_list.placeholder_400da2d06d10')" style="width: 100%">
+            <CompatOption v-if="selectedCustomerOwned" :label="t('quality.disposals_list.label_d159dc97b5a4')" value="RETURN_TO_CUSTOMER" />
+            <CompatOption :label="selectedCustomerOwned ? t('quality.disposals_list.label_df51d58c4d99') : t('quality.disposals_list.label_d392529f3b02')" value="SCRAP" />
+            <CompatOption :label="selectedCustomerOwned ? t('quality.disposals_list.label_12a963ca4664') : t('quality.disposals_list.label_f66cffa796e2')" value="DESTROY" />
+          </CompatSelect>
+        </CompatFormItem>
         <template v-if="selectedCustomerOwned">
-          <el-form-item :label="returningToCustomer ? '客户签收人' : '客户同意人'" required>
-            <el-input v-model="disposalForm.customerConfirmedBy" maxlength="100" placeholder="客户方联系人姓名" />
-          </el-form-item>
-          <el-form-item :label="returningToCustomer ? '签收日期' : '同意日期'" required>
-            <el-date-picker v-model="disposalForm.customerConfirmedAt" type="date" value-format="YYYY-MM-DD"
-              placeholder="选择日期" style="width: 100%" />
-          </el-form-item>
-          <el-form-item :label="returningToCustomer ? '签收单' : '同意凭证'" required>
+          <CompatFormItem :label="returningToCustomer ? t('quality.disposals_list.label_ff902510d0e4') : t('quality.disposals_list.label_a78ec154d5d6')" required>
+            <UInput v-model="disposalForm.customerConfirmedBy" maxlength="100" :placeholder="t('quality.disposals_list.placeholder_5758f7ea0f2c')" />
+          </CompatFormItem>
+          <CompatFormItem :label="returningToCustomer ? t('quality.disposals_list.label_aad03ea18741') : t('quality.disposals_list.label_0149f86bce71')" required>
+            <CompatDatePicker v-model="disposalForm.customerConfirmedAt" type="date" value-format="YYYY-MM-DD"
+              :placeholder="t('quality.disposals_list.placeholder_680c78ec60f4')" style="width: 100%" />
+          </CompatFormItem>
+          <CompatFormItem :label="returningToCustomer ? t('quality.disposals_list.label_86ec13f75322') : t('quality.disposals_list.label_7e4264c8286c')" required>
             <input ref="confirmationInput" type="file" accept="image/*" hidden @change="handleConfirmationPhotoChange" />
-            <el-button type="primary" plain :loading="evidenceUploading" @click="chooseConfirmationPhoto">上传照片</el-button>
-            <el-input v-model="disposalForm.customerConfirmationEvidence" type="textarea" :rows="2"
-              placeholder="可粘贴照片 URL（多张用逗号分隔）" />
-          </el-form-item>
+            <UButton color="primary" variant="outline" :loading="evidenceUploading" @click="chooseConfirmationPhoto">{{ t('quality.disposals_list.action_55c5a731513d') }}</UButton>
+            <CompatInput v-model="disposalForm.customerConfirmationEvidence" type="textarea" :rows="2"
+              :placeholder="t('quality.disposals_list.placeholder_dc9803e4defd')" />
+          </CompatFormItem>
         </template>
-        <el-form-item label="原因类别" required>
-          <el-select v-model="disposalForm.reasonCategory" placeholder="选择原因类别" style="width: 100%">
-            <el-option label="过期" value="过期" />
-            <el-option label="损坏" value="损坏" />
-            <el-option label="质量问题" value="质量问题" />
-            <el-option label="其他" value="其他" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="数量" required>
-          <el-input-number
+        <CompatFormItem :label="t('quality.disposals_list.label_8bbb1016545c')" required>
+          <CompatSelect v-model="disposalForm.reasonCategory" :placeholder="t('quality.disposals_list.placeholder_bc42c5a11506')" style="width: 100%">
+            <CompatOption :label="t('quality.disposals_list.label_97399bd88226')" value="过期" />
+            <CompatOption :label="t('quality.disposals_list.label_5a10fb749aed')" value="损坏" />
+            <CompatOption :label="t('quality.disposals_list.label_0f22786cfc73')" value="质量问题" />
+            <CompatOption :label="t('quality.disposals_list.label_d2909f1647e7')" value="其他" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_5e29d121dda0')" required>
+          <CompatInputNumber
             v-model="disposalForm.quantity"
             :min="0.01"
             :max="selectedBatchMax ?? undefined"
@@ -905,63 +908,63 @@ function getDisposalReason(row: TableRow): string {
             style="width: 100%"
           />
           <div v-if="selectedBatchMax != null" style="font-size:12px;color:#909399;margin-top:4px">
-            该批次可用量 {{ selectedBatchMax }}，报废数量不可超过此值
+            {{ t('quality.disposals_list.text_31bf7f9319ef') }} {{ selectedBatchMax }}{{ t('quality.disposals_list.text_47d767558378') }}
           </div>
-        </el-form-item>
-        <el-form-item label="废弃原因" required>
-          <el-input v-model="disposalForm.reason" type="textarea" :rows="2" placeholder="请输入废弃原因" />
-        </el-form-item>
-        <el-form-item label="证据留存" required>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_3b152a39c05f')" required>
+          <CompatInput v-model="disposalForm.reason" type="textarea" :rows="2" :placeholder="t('quality.disposals_list.placeholder_8b3f1a6e427b')" />
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_dc82a76cda0f')" required>
           <input ref="evidenceInput" type="file" accept="image/*" hidden @change="handleEvidencePhotoChange" />
-          <el-button type="primary" plain :loading="evidenceUploading" @click="chooseEvidencePhoto">选择照片并上传</el-button>
-          <span v-if="evidenceUploading" style="font-size:12px;color:#909399;margin-left:8px">上传中 {{ evidenceProgress }}%</span>
-          <el-input
+          <UButton color="primary" variant="outline" :loading="evidenceUploading" @click="chooseEvidencePhoto">{{ t('quality.disposals_list.action_5cb9c06330b2') }}</UButton>
+          <span v-if="evidenceUploading" style="font-size:12px;color:#909399;margin-left:8px">{{ t('quality.disposals_list.text_403b055e56f5') }} {{ evidenceProgress }}%</span>
+          <CompatInput
             v-model="disposalForm.evidenceImages"
             type="textarea"
             :rows="3"
-            placeholder="可继续粘贴照片 URL（多张用逗号分隔）"
+            :placeholder="t('quality.disposals_list.placeholder_ec73711c372b')"
           />
-          <div style="font-size:12px;color:#e6a23c;margin-top:4px">请上传现场照片证明，便于审批和留档（必填）</div>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="disposalForm.notes" type="textarea" :rows="2" />
-        </el-form-item>
-      </el-form>
+          <div style="font-size:12px;color:#e6a23c;margin-top:4px">{{ t('quality.disposals_list.text_31147f3fea1f') }}</div>
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_daede9881787')">
+          <CompatInput v-model="disposalForm.notes" type="textarea" :rows="2" />
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button data-activity-action="disposal.create.submit" type="primary" :loading="dialogLoading" @click="submitDisposal">提交申请</el-button>
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.disposals_list.action_2cd0f3be8738') }}</UButton>
+        <UButton data-activity-action="disposal.create.submit" color="primary" :loading="dialogLoading" @click="submitDisposal">{{ t('quality.disposals_list.action_9cc5e4d81ec2') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 拒绝报废对话框 (F-BUG-2 + 防呆 Rule 3: 标准原因 dropdown) -->
-    <el-dialog v-model="rejectDialogVisible" title="拒绝报废申请" width="480px" destroy-on-close>
-      <el-form label-width="90px">
-        <el-form-item label="报废记录">
+    <CompatDialog v-model="rejectDialogVisible" :title="t('quality.disposals_list.title_ccfe87cc3bc0')" width="480px" destroy-on-close>
+      <CompatForm label-width="90px">
+        <CompatFormItem :label="t('quality.disposals_list.label_83881cd20b30')">
           <span>{{ rejectRow ? getBatchDisplayName(rejectRow) : '-' }}
             <span v-if="rejectRow && getBatchNumber(rejectRow) !== '-'" style="color:#909399">
               ({{ getBatchNumber(rejectRow) }})
             </span>
           </span>
-        </el-form-item>
-        <el-form-item label="拒绝原因" required>
-          <el-select v-model="rejectForm.reasonCode" placeholder="选择拒绝原因" style="width: 100%">
-            <el-option v-for="r in REJECT_REASONS" :key="r.value" :label="r.label" :value="r.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="rejectForm.reasonCode === '其他' ? '说明' : '补充说明'">
-          <el-input
+        </CompatFormItem>
+        <CompatFormItem :label="t('quality.disposals_list.label_570043ae3396')" required>
+          <CompatSelect v-model="rejectForm.reasonCode" :placeholder="t('quality.disposals_list.placeholder_d0ae51bb01d3')" style="width: 100%">
+            <CompatOption v-for="r in REJECT_REASONS" :key="r.value" :label="r.label" :value="r.value" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="rejectForm.reasonCode === '其他' ? t('quality.disposals_list.label_4262c45dc797') : t('quality.disposals_list.label_6f3ebd2d3e87')">
+          <CompatInput
             v-model="rejectForm.detail"
             type="textarea"
             :rows="2"
-            :placeholder="rejectForm.reasonCode === '其他' ? '请填写具体拒绝原因（必填）' : '可选补充说明'"
+            :placeholder="rejectForm.reasonCode === '其他' ? t('quality.disposals_list.placeholder_f8bf6e0bd526') : t('quality.disposals_list.placeholder_5dffa84fdafd')"
           />
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="rejectDialogVisible = false">取消</el-button>
-        <el-button data-activity-action="disposal.reject.confirm" type="danger" :loading="actionLoading" @click="submitReject">确认拒绝</el-button>
+        <UButton color="neutral" variant="outline" @click="rejectDialogVisible = false">{{ t('quality.disposals_list.action_2cd0f3be8738') }}</UButton>
+        <UButton data-activity-action="disposal.reject.confirm" color="error" :loading="actionLoading" @click="submitReject">{{ t('quality.disposals_list.action_de45b8ac34f3') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

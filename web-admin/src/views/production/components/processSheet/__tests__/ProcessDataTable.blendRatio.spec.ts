@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 缺口 06 配比核对 (Steve 2026-10-25: 多主料偏离配方份额超 ±2 个百分点必须填原因, 填了就放行)。
  *
@@ -142,7 +143,7 @@ function mountTable(viewMode: 'card' | 'grid' = 'card', workflowContext: Workflo
       isFirstProcess: true, initialRows: [], upstreamItems: [], ownInventoryItems: [],
       viewMode, workflowContext,
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 
@@ -207,12 +208,12 @@ describe('ProcessDataTable 配比核对', () => {
     expect((saveDraftRow.mock.calls[0][2] as ProcessSheetRowRequest).blendRatio).toBeUndefined();
 
     // 选「其他」不写说明仍拦; 写了说明放行
-    panel.findComponent({ name: 'ElSelect' }).vm.$emit('update:model-value', '其他');
+    await panel.get('select').setValue('其他');
     await flushPromises();
     expect(button(wrapper, '正式报工').attributes('disabled')).toBeDefined();
-    const note = wrapper.find('[data-testid="blend-ratio-panel"]').findComponent({ name: 'ElInput' });
+    const note = wrapper.find('[data-testid="blend-ratio-panel"]').findComponent({ name: 'CompatInput' });
     expect(note.find('input').attributes('data-testid')).toBe('blend-ratio-note');
-    note.vm.$emit('update:model-value', '客户要求多加猪肉');
+    await note.get('input').setValue('客户要求多加猪肉');
     await flushPromises();
     expect(button(wrapper, '正式报工').attributes('disabled')).toBeUndefined();
 
@@ -232,13 +233,10 @@ describe('ProcessDataTable 配比核对', () => {
       props: { evaluation: ev, reason: '', note: '' },
       global: {
         plugins: [ElementPlus],
-        stubs: {
-          ElSelect: { template: '<div class="stub-select"><slot /></div>' },
-          ElOption: { props: ['label', 'value'], template: '<span class="stub-option">{{ value }}</span>' },
-        },
+        stubs: nuxtPilotStubs,
       },
     });
-    expect(panel.findAll('.stub-option').map((o) => o.text())).toEqual([...BLEND_REASONS]);
+    expect(panel.findAll('option').map((option) => option.attributes('value'))).toEqual([...BLEND_REASONS]);
   });
 
   it('工艺保密: 不显示配方份额, 但原因框一直在 (后端超差 409 时不卡死), 选了原因请求带 blendRatio', async () => {
@@ -255,7 +253,7 @@ describe('ProcessDataTable 配比核对', () => {
     expect(panel.find('[data-testid="blend-ratio-reason-area"]').exists()).toBe(true);
     expect(button(wrapper, '正式报工').attributes('disabled')).toBeUndefined();
 
-    panel.findComponent({ name: 'ElSelect' }).vm.$emit('update:model-value', '称重误差');
+    await panel.get('select').setValue('称重误差');
     await flushPromises();
     await button(wrapper, '正式报工').trigger('click');
     await flushPromises();

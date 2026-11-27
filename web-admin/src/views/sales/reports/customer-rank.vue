@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDatePicker, CompatInputNumber, CompatTable, CompatTableColumn } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, onMounted } from 'vue';
 import { reportErrorText } from './reportFormat';
 import { fetchCustomerRank, type CustomerRankRow } from '@/api/salesPreset';
@@ -34,40 +38,40 @@ onMounted(load);
 <template>
   <div class="customer-rank">
     <div class="header">
-      <h2>客户销售排行</h2>
+      <h2>{{ t('sales.reports_customer_rank.text_2dee7f8ee5e9') }}</h2>
       <div class="filter">
-        <el-date-picker
+        <CompatDatePicker
           v-model="dateRange"
           type="daterange"
           value-format="YYYY-MM-DD"
           range-separator="至"
-          start-placeholder="开始日期"
-          end-placeholder="结束日期"
+          :start-placeholder="t('sales.reports_customer_rank.start_placeholder_760506491eef')"
+          :end-placeholder="t('sales.reports_customer_rank.end_placeholder_895cd52fbbb6')"
         />
-        <el-input-number v-model="limit" :min="1" :max="100" controls-position="right" />
-        <el-button type="primary" @click="load">查询</el-button>
+        <CompatInputNumber v-model="limit" :min="1" :max="100" controls-position="right" />
+        <UButton color="primary" @click="load">{{ t('sales.reports_customer_rank.action_bcd6771e08ec') }}</UButton>
       </div>
     </div>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
-    <el-table v-loading="loading" :data="rows" stripe>
-      <el-table-column prop="rank" label="排名" width="80" />
-      <el-table-column prop="customerName" label="客户" min-width="200" />
-      <el-table-column prop="orderCount" label="订单数" width="100" />
-      <el-table-column label="含税销售额" width="160">
+    <CompatTable class="cs-table" v-loading="loading" :data="rows" stripe>
+      <CompatTableColumn prop="rank" :label="t('sales.reports_customer_rank.label_6570a98f2850')" width="80" />
+      <CompatTableColumn prop="customerName" :label="t('sales.reports_customer_rank.label_ad4af312dbc2')" min-width="200" />
+      <CompatTableColumn prop="orderCount" :label="t('sales.reports_customer_rank.label_e56cb275b315')" width="100" />
+      <CompatTableColumn :label="t('sales.reports_customer_rank.label_1b0b213a3af2')" width="160">
         <template #default="{ row }">{{ money(row.totalAmountWithTax) }}</template>
-      </el-table-column>
-      <el-table-column label="未税金额" width="160">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('sales.reports_customer_rank.label_f58a43633141')" width="160">
         <template #default="{ row }">{{ money(row.taxableAmount) }}</template>
-      </el-table-column>
-      <el-table-column label="税额" width="140">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('sales.reports_customer_rank.label_6b7628bb89b8')" width="140">
         <template #default="{ row }">{{ money(row.taxAmount) }}</template>
-      </el-table-column>
-      <el-table-column label="已收款" width="160">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('sales.reports_customer_rank.label_47bdb46b0bb1')" width="160">
         <template #default="{ row }">{{ money(row.paid) }}</template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
   </div>
 </template>
 

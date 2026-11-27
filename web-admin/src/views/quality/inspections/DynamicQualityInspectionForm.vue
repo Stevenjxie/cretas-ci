@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { CompatAlert, CompatForm, CompatFormItem, CompatInput, CompatRadioButton, CompatRadioGroup } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import { get, post } from '@/api/request';
 import {
   buildDynamicAnswers,
@@ -144,21 +150,21 @@ async function refreshStandard(): Promise<void> {
 
 <template>
   <div class="dynamic-quality-form">
-    <el-alert
-      title="当前产品质检标准"
+    <CompatAlert
+      :title="t('quality.inspections_dynamicqualityinspectionform.title_a15f2d16cdc5')"
       type="info"
       :closable="false"
       show-icon
     >
       <template #default>
-        <span>{{ props.productName || currentForm.productName || '当前批次' }} · {{ props.batchNumber || props.batchId }}</span>
-        <span class="dynamic-hint">填写实际测量值；超出范围会按真实结果记录为不合格，不会被前端拦截。</span>
+        <span>{{ props.productName || currentForm.productName || t('quality.inspections_dynamicqualityinspectionform.text_f75073262b7f') }} · {{ props.batchNumber || props.batchId }}</span>
+        <span class="dynamic-hint">{{ t('quality.inspections_dynamicqualityinspectionform.text_ba9fe9ae0d59') }}</span>
       </template>
-    </el-alert>
-    <div class="sample-size-note">本次记录 1 份样本，按当前动态质检表提交。</div>
+    </CompatAlert>
+    <div class="sample-size-note">{{ t('quality.inspections_dynamicqualityinspectionform.text_a83d4426824e') }}</div>
 
-    <el-form label-position="top" class="dynamic-fields" @submit.prevent="submit">
-      <el-form-item
+    <CompatForm label-position="top" class="dynamic-fields" @submit.prevent="submit">
+      <CompatFormItem
         v-for="(item, index) in currentForm.items"
         :key="item.bindingId"
         :label="`${index + 1}. ${item.label}${item.effectiveIsRequired ? '（必检）' : ''}`"
@@ -166,43 +172,43 @@ async function refreshStandard(): Promise<void> {
       >
         <div class="dynamic-field-meta">
           <span v-if="formatDynamicItemStandard(item)">{{ formatDynamicItemStandard(item) }}</span>
-          <span v-else>{{ item.unit || '无单位' }}</span>
-          <span v-if="item.effectiveStandardValue">标准 {{ item.effectiveStandardValue }}</span>
+          <span v-else>{{ item.unit || t('quality.inspections_dynamicqualityinspectionform.text_3be9bf13138e') }}</span>
+          <span v-if="item.effectiveStandardValue">{{ t('quality.inspections_dynamicqualityinspectionform.text_6bea77acefb3') }} {{ item.effectiveStandardValue }}</span>
         </div>
-        <el-radio-group
+        <CompatRadioGroup
           v-if="item.valueType === 'BOOLEAN'"
           :model-value="values[item.bindingId]"
-          @update:model-value="setValue(item.bindingId, $event)"
+          @update:model-value="setValue(item.bindingId, String($event))"
         >
-          <el-radio-button label="true">是</el-radio-button>
-          <el-radio-button label="false">否</el-radio-button>
-        </el-radio-group>
-        <el-input
+          <CompatRadioButton label="true">{{ t('quality.inspections_dynamicqualityinspectionform.text_b5141d3d19e9') }}</CompatRadioButton>
+          <CompatRadioButton label="false">{{ t('quality.inspections_dynamicqualityinspectionform.text_0c70665b6eb6') }}</CompatRadioButton>
+        </CompatRadioGroup>
+        <CompatInput
           v-else
           :model-value="values[item.bindingId] || ''"
           :type="isNumericValueType(item.valueType) ? 'number' : 'text'"
-          :placeholder="isNumericValueType(item.valueType) ? '填写实测值' : '填写检查结果'"
+          :placeholder="isNumericValueType(item.valueType) ? t('quality.inspections_dynamicqualityinspectionform.placeholder_b67a0f7f461e') : t('quality.inspections_dynamicqualityinspectionform.placeholder_49937a1d7e72')"
           clearable
           @update:model-value="setValue(item.bindingId, $event)"
         />
         <div v-if="itemIsOutOfRange(item, values[item.bindingId])" class="range-warning">
-          实测值超出标准范围，提交后将记录为不合格。
+          {{ t('quality.inspections_dynamicqualityinspectionform.text_a1d91232f67a') }}
         </div>
-      </el-form-item>
+      </CompatFormItem>
 
-      <el-form-item label="备注">
-        <el-input v-model="notes" type="textarea" :rows="2" placeholder="备注（可选）" />
-      </el-form-item>
-    </el-form>
+      <CompatFormItem :label="t('quality.inspections_dynamicqualityinspectionform.label_daede9881787')">
+        <CompatInput v-model="notes" type="textarea" :rows="2" :placeholder="t('quality.inspections_dynamicqualityinspectionform.placeholder_b405227c7e3f')" />
+      </CompatFormItem>
+    </CompatForm>
 
-    <el-alert v-if="requiredItems.length" :title="`还有 ${requiredItems.length} 项必检内容未填写`" type="warning" :closable="false" />
-    <el-alert v-if="outOfRangeItems.length" title="存在超出范围的实测值，提交后会记录为不合格" type="warning" :closable="false" />
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <CompatAlert v-if="requiredItems.length" :title="`还有 ${requiredItems.length} 项必检内容未填写`" type="warning" :closable="false" />
+    <CompatAlert v-if="outOfRangeItems.length" :title="t('quality.inspections_dynamicqualityinspectionform.title_52de46c1c3ec')" type="warning" :closable="false" />
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
 
     <div class="dynamic-actions">
-      <el-button @click="emit('cancel')">取消</el-button>
-      <el-button v-if="stale" type="warning" @click="refreshStandard">刷新标准（保留已填写答案）</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="submitting" @click="submit">提交质检结果</el-button>
+      <UButton color="neutral" variant="outline" @click="emit('cancel')">{{ t('quality.inspections_dynamicqualityinspectionform.action_2cd0f3be8738') }}</UButton>
+      <UButton v-if="stale" color="warning" @click="refreshStandard">{{ t('quality.inspections_dynamicqualityinspectionform.action_ace6a00c15c7') }}</UButton>
+      <UButton color="primary" :loading="submitting" :disabled="submitting" @click="submit">{{ t('quality.inspections_dynamicqualityinspectionform.action_44895e0efaeb') }}</UButton>
     </div>
   </div>
 </template>

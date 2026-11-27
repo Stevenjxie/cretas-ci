@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { describe, expect, it, vi } from 'vitest';
@@ -98,7 +99,7 @@ describe('质检表单渲染 (产品真实入口)', () => {
   function mountForm() {
     return mount(DynamicQualityInspectionForm, {
       props: { factoryId: 'F006', batchId: '11003', batchNumber: '11003', productName: 'QA成品', form },
-      global: { plugins: [ElementPlus] },
+      global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
     });
   }
 

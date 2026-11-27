@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import ElementPlus, { ElInputNumber } from 'element-plus';
+import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import CcpEntryDialog from '../CcpEntryDialog.vue';
 import { isOutOfLimit, type CcpStepCheckpoint } from '@/api/ccp';
 
@@ -22,7 +23,7 @@ function confirmBtn(): HTMLButtonElement {
 describe('CcpEntryDialog', () => {
   it('限值先显示; 少填不能确认; 超限提示后果; 填全后返回实测值', async () => {
     document.body.innerHTML = '';
-    const wrapper = mount(CcpEntryDialog, { global: { plugins: [ElementPlus] }, attachTo: document.body });
+    const wrapper = mount(CcpEntryDialog, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs }, attachTo: document.body });
     const pending = (wrapper.vm as unknown as { collect: (c: CcpStepCheckpoint[], t: string) => Promise<unknown> })
       .collect(cps, '卤煮 · CLK-W-1');
     await flushPromises();
@@ -31,12 +32,12 @@ describe('CcpEntryDialog', () => {
     expect(confirmBtn().disabled).toBe(true);
     expect(document.body.textContent).toContain('还差：中心温度、保温时间');
 
-    const inputs = wrapper.findAllComponents(ElInputNumber);
-    inputs[0].vm.$emit('update:modelValue', 70);
+    const inputs = wrapper.findAll('input[type="number"]');
+    await inputs[0].setValue(70);
     await flushPromises();
     expect(document.querySelector('[data-testid="ccp-out-CCP-T"]'), '70℃ 低于下限应当场提示').toBeTruthy();
     expect(confirmBtn().disabled, '还差保温时间').toBe(true);
-    inputs[1].vm.$emit('update:modelValue', 30);
+    await inputs[1].setValue(30);
     await flushPromises();
     expect(confirmBtn().disabled).toBe(false);
     confirmBtn().click();
@@ -49,7 +50,7 @@ describe('CcpEntryDialog', () => {
 
   it('取消 → collect 返回 null (调用方不提交报工)', async () => {
     document.body.innerHTML = '';
-    const wrapper = mount(CcpEntryDialog, { global: { plugins: [ElementPlus] }, attachTo: document.body });
+    const wrapper = mount(CcpEntryDialog, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs }, attachTo: document.body });
     const pending = (wrapper.vm as unknown as { collect: (c: CcpStepCheckpoint[], t: string) => Promise<unknown> })
       .collect(cps, '卤煮');
     await flushPromises();

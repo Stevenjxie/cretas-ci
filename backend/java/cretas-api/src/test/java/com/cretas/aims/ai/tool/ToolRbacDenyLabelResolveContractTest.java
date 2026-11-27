@@ -20,6 +20,8 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -91,6 +93,23 @@ class ToolRbacDenyLabelResolveContractTest {
         String msg = enforcer.check(tool("report_sku_gross_margin", Set.of("finance:read", "finance:read_write")), ctx()).getMessage();
         assertThat(msg).contains("「SKU毛利率查询」").contains("财务管理（查看）").contains("财务管理（操作）")
                 .doesNotContain("该功能");
+    }
+
+    @Test
+    void activeCustomerDenialDoesNotRecommendTheDeniedRoleOrRepeatAlternatives() {
+        var context = ctx();
+        var warehouseUser = new User();
+        warehouseUser.setId(UID);
+        warehouseUser.setFactoryId("F006");
+        warehouseUser.setRoleCode("warehouse_manager");
+        when(userRepository.findById(UID)).thenReturn(java.util.Optional.of(warehouseUser));
+        context.put("userRole", warehouseUser.getRoleCode());
+        var decision = enforcer.check(tool("customer_active",
+                Set.of("finance:read", "finance:read_write", "sales:read", "sales:read_write")), context);
+        verify(permissionService).hasAnyPermission(same(warehouseUser), any(String[].class));
+        assertThat(decision.isAllowed()).isFalse();
+        assertThat(decision.getMessage()).isEqualTo(
+                "您当前的角色（仓储主管）没有权限使用「活跃客户」。请联系工厂管理员开通权限。");
     }
 
     @Test

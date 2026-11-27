@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ElementPlus, { ElMessageBox } from 'element-plus';
@@ -73,7 +74,7 @@ function mountTable(
       viewMode: 'card', workflowContext: context,
       allowMultipleUpstreamSources: typedContext?.allowMultipleUpstreamSources ?? false,
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 
@@ -101,7 +102,7 @@ async function pickUpstreamBatch(
   scope: ReturnType<typeof mountTable> | ReturnType<ReturnType<typeof mountTable>['find']>,
   compositeKey: string,
 ) {
-  const select = scope.findComponent({ name: 'ElSelect' });
+  const select = scope.findComponent({ name: 'CompatSelect' });
   if (select.exists()) {
     select.vm.$emit('change', compositeKey);
     await flushPromises();
@@ -224,7 +225,7 @@ describe('ProcessDataTable finished-goods reporting contract', () => {
       setPrimaryOutput(wrapper, 5);
       await flushPromises();
 
-      expect(sourceLine.findComponent({ name: 'ElInputNumber' }).props('modelValue')).toBe(4.5);
+      expect(sourceLine.findComponent({ name: 'CompatInputNumber' }).props('modelValue')).toBe(4.5);
       await wrapper.findAll('button').find((item) => item.text().includes('正式报工'))!.trigger('click');
       await flushPromises();
 
@@ -261,7 +262,7 @@ describe('ProcessDataTable finished-goods reporting contract', () => {
     setPrimaryOutput(wrapper, 5);
     await flushPromises();
 
-    expect(sourceLine.findComponent({ name: 'ElInputNumber' }).props('modelValue')).toBe(3.25);
+    expect(sourceLine.findComponent({ name: 'CompatInputNumber' }).props('modelValue')).toBe(3.25);
     await wrapper.findAll('button').find((item) => item.text().includes('正式报工'))!.trigger('click');
     await flushPromises();
 

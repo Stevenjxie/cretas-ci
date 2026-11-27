@@ -12,7 +12,7 @@
  *  POST /finished-goods/{batchId}/adjust — 调整库存 (+/-)
  *  POST /finished-goods/{batchId}/void   — 作废批次
  */
-import { post, put } from './request';
+import { get, post, put } from './request';
 
 // ---- DTO types ----
 
@@ -71,7 +71,22 @@ export interface FgAdjustRequest {
   referenceType: FgAdjustmentReferenceType;
 }
 
+export interface FgAdjustmentRecord {
+  id: number;
+  adjustmentQuantity: number;
+  beforeProduced: number;
+  afterProduced: number;
+  reason?: string;
+  createdAt: string;
+}
+
 // ---- API functions ----
+
+export function listFgAdjustments(factoryId: string, batchId: string) {
+  return get<FgAdjustmentRecord[]>(`/${factoryId}/sales/finished-goods/${encodeURIComponent(batchId)}/adjustments`, {
+    _silent: true,
+  });
+}
 
 /**
  * POST /finished-goods/opening

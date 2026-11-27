@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
@@ -52,7 +53,8 @@ function mountPanel(inputPorts: WorkflowPortDescriptor[] = [plainPort]) {
     global: {
       plugins: [ElementPlus],
       stubs: {
-        ElTag: defineComponent({
+        ...nuxtPilotStubs,
+        CompatTag: defineComponent({
           props: { type: String },
           setup: (props, { slots }) => () => h('span', { 'data-tag-type': props.type }, slots.default?.()),
         }),

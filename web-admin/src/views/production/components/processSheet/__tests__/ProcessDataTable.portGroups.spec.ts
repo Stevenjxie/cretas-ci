@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { DOMWrapper } from '@vue/test-utils';
@@ -56,7 +57,7 @@ function mountTable(workflowContext: WorkflowProcessDescriptor, initialRows: Pro
       isFirstProcess: true, initialRows, upstreamItems: [], ownInventoryItems: [],
       viewMode: 'card', workflowContext,
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 
@@ -76,7 +77,7 @@ function fillOutputQuantity(line: DOMWrapper<Element>, value: number) {
 }
 
 async function selectLine(line: DOMWrapper<Element>, selected = true) {
-  line.findComponent({ name: 'ElCheckbox' }).vm.$emit('change', selected);
+  line.findComponent({ name: line.classes().includes('sp-src-line') ? 'CompatCheckbox' : 'ElCheckbox' }).vm.$emit('change', selected);
   await flushPromises();
 }
 
@@ -146,7 +147,7 @@ describe('ProcessDataTable port selection groups', () => {
     const inputs = wrapper.findAll('[data-testid="material-input-total"]');
     // legacy 端口没有选择组 = 没有选择余地。永远勾上、永远置灰的复选框只是噪声,
     // 还逼用户先点一下才能填数量 —— 现在直接不渲染。
-    expect(inputs.map((line) => line.findAllComponents({ name: 'ElCheckbox' }).length)).toEqual([0, 0]);
+    expect(inputs.map((line) => line.findAll('input[type="checkbox"]').length)).toEqual([0, 0]);
     fillQuantity(inputs[0], 5);
     fillOutputQuantity(wrapper.find('[data-testid="workflow-output-line"]'), 4);
     await flushPromises();
@@ -179,7 +180,7 @@ describe('ProcessDataTable port selection groups', () => {
           { batchNumber: 'UP-B', productTypeId: 'SEMI-2', produced: 10, used: 0, remaining: 10, status: 'ACTIVE' as const, unit: 'kg' },
         ],
       },
-      global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+      global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
     });
     await addRow(wrapper);
     const sources = wrapper.findAll('[data-testid="upstream-source-line"]');
@@ -188,8 +189,8 @@ describe('ProcessDataTable port selection groups', () => {
     // 客户 2026-07-30「只有一个批次时自动选中, 不要让用户多点一次」。
     // 意图不变: 勾了 UP-2 这一路, 提交的就必须是 UP-B。
     expect(sources[1].find('[data-testid="upstream-batch-fixed"]').text()).toContain('UP-B');
-    expect(sources[1].findComponent({ name: 'ElSelect' }).exists()).toBe(false);
-    sources[1].findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', 6);
+    expect(sources[1].find('[data-testid="upstream-batch-select"]').exists()).toBe(false);
+    await sources[1].get('input[type="number"]').setValue(6);
     fillOutputQuantity(wrapper.find('[data-testid="workflow-output-line"]'), 5);
     await flushPromises();
     await submit(wrapper);

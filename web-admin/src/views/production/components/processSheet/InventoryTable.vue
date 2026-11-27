@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 import { computed, ref, watch } from 'vue';
@@ -62,7 +64,7 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <el-alert
+  <CompatAlert
     v-if="errorMessage"
     type="error"
     show-icon
@@ -71,10 +73,10 @@ defineExpose({ refresh });
   >
     <template #default>
       <span>{{ errorMessage }}</span>
-      <el-button link type="primary" size="small" @click="refresh">{{ t('production.inventory_table.text_9e6320b91e09') }}</el-button>
+      <UButton variant="link" color="primary" size="sm" @click="refresh">{{ t('production.inventory_table.text_9e6320b91e09') }}</UButton>
     </template>
-  </el-alert>
-  <el-table
+  </CompatAlert>
+  <CompatTable class="cs-table"
     :data="displayRows"
     v-loading="loading"
     size="small"
@@ -82,29 +84,29 @@ defineExpose({ refresh });
     :empty-text="t('production.inventory_table.empty_text_02be53f8627b')"
     style="width:100%"
   >
-    <el-table-column prop="batchNumber" :label="t('production.inventory_table.label_cb5386f1a98a')" min-width="160" />
-    <el-table-column prop="produced" :label="t('production.inventory_table.label_fc59d2693952')" width="90" align="right" />
-    <el-table-column prop="used" :label="t('production.inventory_table.label_ed2b24a8ff2c')" width="90" align="right" />
-    <el-table-column prop="remaining" :label="t('production.inventory_table.label_83137cea0b82')" width="90" align="right">
+    <CompatTableColumn prop="batchNumber" :label="t('production.inventory_table.label_cb5386f1a98a')" min-width="160" />
+    <CompatTableColumn prop="produced" :label="t('production.inventory_table.label_fc59d2693952')" width="90" align="right" />
+    <CompatTableColumn prop="used" :label="t('production.inventory_table.label_ed2b24a8ff2c')" width="90" align="right" />
+    <CompatTableColumn prop="remaining" :label="t('production.inventory_table.label_83137cea0b82')" width="90" align="right">
       <template #default="{ row }">
         <span :style="{ color: row.remaining <= 0 ? 'var(--cs-danger)' : 'var(--cs-success)' }">
           {{ row.remaining }}
         </span>
       </template>
-    </el-table-column>
-    <el-table-column prop="unitPrice" :label="t('production.inventory_table.label_bc8d3ef315d2')" width="100" align="right">
+    </CompatTableColumn>
+    <CompatTableColumn prop="unitPrice" :label="t('production.inventory_table.label_bc8d3ef315d2')" width="100" align="right">
       <template #default="{ row }">
         {{ row.unitPrice ? row.unitPrice.toFixed(2) : '—' }}
       </template>
-    </el-table-column>
-    <el-table-column prop="status" :label="t('production.inventory_table.label_6320b4a8722a')" width="80" align="center">
+    </CompatTableColumn>
+    <CompatTableColumn prop="status" :label="t('production.inventory_table.label_6320b4a8722a')" width="80" align="center">
       <template #default="{ row }">
-        <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
+        <CompatTag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
           {{ row.status === 'ACTIVE' ? t('production.inventory_table.text_4d99c976beb8') : t('production.inventory_table.text_4f00787f5494') }}
-        </el-tag>
+        </CompatTag>
       </template>
-    </el-table-column>
-  </el-table>
+    </CompatTableColumn>
+  </CompatTable>
   <div v-if="rows.length === 0 && !loading && !errorMessage" style="text-align:center;color:var(--cs-muted);padding:12px;font-size:12px">
     {{ t('production.inventory_table.text_1213715c8bf6') }}
   </div>

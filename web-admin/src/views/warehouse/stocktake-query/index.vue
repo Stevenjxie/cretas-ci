@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatTabPane, CompatTabs } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 盘点 —— 仓储「库存盘点」菜单收拢 (owner 拍板, 2026-09-01, LIUSHANMEN)
  *
@@ -44,14 +48,14 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="stocktake-query-hub">
-    <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <el-tab-pane label="盘点与期初库存" name="main" lazy>
+    <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+      <CompatTabPane :label="t('warehouse.stocktake_query_index.label_be6be5e37311')" name="main" lazy>
         <WarehouseStocktakes />
-      </el-tab-pane>
-      <el-tab-pane label="半成品盘点" name="semi-finished" lazy>
+      </CompatTabPane>
+      <CompatTabPane :label="t('warehouse.stocktake_query_index.label_811dcca36db1')" name="semi-finished" lazy>
         <WarehouseSemiFinishedStocktakes />
-      </el-tab-pane>
-    </el-tabs>
+      </CompatTabPane>
+    </CompatTabs>
   </div>
 </template>
 
@@ -60,7 +64,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep(.el-tabs__header) {
+.hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
 </style>

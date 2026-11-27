@@ -4671,6 +4671,16 @@ public class SalesServiceImpl implements SalesService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<com.cretas.aims.entity.inventory.FinishedGoodsAdjustmentLog> getFinishedGoodsAdjustmentHistory(
+            String factoryId, String batchId) {
+        getFinishedGoodsBatchById(factoryId, batchId);
+        return finishedGoodsAdjustmentLogRepository.findByBatchIdOrderByCreatedAtDesc(batchId).stream()
+                .filter(record -> factoryId.equals(record.getFactoryId()))
+                .toList();
+    }
+
+    @Override
     public List<FinishedGoodsBatch> getAvailableBatches(String factoryId, String productTypeId) {
         // 老路径 — 维持 D5 WH-LOG 默认。委托给三参版本传 null sourceWarehouseCode 走 fallback.
         return getAvailableBatches(factoryId, productTypeId, null);

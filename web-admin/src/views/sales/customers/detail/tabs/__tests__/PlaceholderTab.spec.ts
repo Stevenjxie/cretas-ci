@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import PlaceholderTab from '../PlaceholderTab.vue';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 const routerReplace = vi.fn();
 
@@ -16,17 +17,7 @@ vi.mock('vue-router', () => ({
   }),
 }));
 
-const globalStubs = {
-  'el-empty': {
-    props: ['imageSize'],
-    template: '<div class="el-empty"><slot name="description" /><slot /></div>',
-  },
-  'el-button': {
-    props: ['type'],
-    template: '<button class="el-button" @click="$emit(\'click\')"><slot /></button>',
-    emits: ['click'],
-  },
-};
+const globalStubs = nuxtPilotStubs;
 
 describe('PlaceholderTab', () => {
   it('renders tab name + status text', () => {
@@ -55,7 +46,7 @@ describe('PlaceholderTab', () => {
       props: { tabName: '微信', status: 'TBD' },
       global: { stubs: globalStubs },
     });
-    expect(w.find('button.el-button').exists()).toBe(false);
+    expect(w.find('button').exists()).toBe(false);
   });
 
   it('shows action button + routes to actionTabKey on click (R5)', async () => {
@@ -69,7 +60,7 @@ describe('PlaceholderTab', () => {
       },
       global: { stubs: globalStubs },
     });
-    const btn = w.find('button.el-button');
+    const btn = w.find('button');
     expect(btn.exists()).toBe(true);
     expect(btn.text()).toContain('去跟踪记录');
     await btn.trigger('click');

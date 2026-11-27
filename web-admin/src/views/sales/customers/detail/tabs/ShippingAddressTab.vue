@@ -7,37 +7,41 @@
 <template>
   <div class="ship-addr-tab">
     <div class="toolbar">
-      <span class="title">收件 / 开票 地址</span>
-      <el-button type="primary" plain @click="goEdit">编辑客户信息</el-button>
+      <span class="title">{{ t('sales.customers_detail_tabs_shippingaddresstab.text_e916ed880391') }}</span>
+      <UButton color="primary" variant="outline" @click="goEdit">{{ t('sales.customers_detail_tabs_shippingaddresstab.action_b6247e815021') }}</UButton>
     </div>
 
-    <el-descriptions :column="1" border size="default">
-      <el-descriptions-item label="收件地址">
+    <CompatDescriptions :column="1" border size="default">
+      <CompatDescriptionsItem :label="t('sales.customers_detail_tabs_shippingaddresstab.label_b84b2b30c3d1')">
         <span v-if="customer?.shippingAddress">{{ customer.shippingAddress }}</span>
-        <el-tag v-else type="info" size="small">未填写</el-tag>
-      </el-descriptions-item>
-      <el-descriptions-item label="开票地址">
+        <UBadge variant="soft" v-else color="info" size="sm">{{ t('sales.customers_detail_tabs_shippingaddresstab.text_7f05190592e5') }}</UBadge>
+      </CompatDescriptionsItem>
+      <CompatDescriptionsItem :label="t('sales.customers_detail_tabs_shippingaddresstab.label_75bd433efe79')">
         <span v-if="customer?.billingAddress">{{ customer.billingAddress }}</span>
-        <el-tag v-else type="info" size="small">未填写</el-tag>
-      </el-descriptions-item>
-      <el-descriptions-item label="主要联系电话">
+        <UBadge variant="soft" v-else color="info" size="sm">{{ t('sales.customers_detail_tabs_shippingaddresstab.text_7f05190592e5') }}</UBadge>
+      </CompatDescriptionsItem>
+      <CompatDescriptionsItem :label="t('sales.customers_detail_tabs_shippingaddresstab.label_c6b032ab46eb')">
         {{ customer?.contactPhone || customer?.phone || '—' }}
-      </el-descriptions-item>
-      <el-descriptions-item label="主要联系人">
+      </CompatDescriptionsItem>
+      <CompatDescriptionsItem :label="t('sales.customers_detail_tabs_shippingaddresstab.label_b9e9412fb959')">
         {{ customer?.contactName || customer?.contactPerson || '—' }}
-      </el-descriptions-item>
-    </el-descriptions>
+      </CompatDescriptionsItem>
+    </CompatDescriptions>
 
-    <el-alert
+    <CompatAlert
       type="info"
       :closable="false"
       style="margin-top: 16px"
-      title="地址变更历史功能尚未开放 — 当前仅显示最新单值. 修改地址请前往客户主编辑页."
+      :title="t('sales.customers_detail_tabs_shippingaddresstab.title_47a38047268d')"
     />
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatDescriptions, CompatDescriptionsItem } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { useRouter } from 'vue-router';
 import type { Customer } from '@/api/customer';
 

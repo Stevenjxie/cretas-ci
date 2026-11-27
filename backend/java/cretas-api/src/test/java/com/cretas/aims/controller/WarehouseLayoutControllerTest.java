@@ -7,6 +7,7 @@ import com.cretas.aims.entity.FactoryFeatureConfig;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.when;
 class WarehouseLayoutControllerTest {
 
     @Mock private FactoryFeatureConfigRepository repository;
+    @Mock private FactoryFeatureMenuWriteLock writeLock;
     @Mock private FinishedGoodsBatchRepository finishedGoodsRepository;
     @Mock private PythonLLMClient visionClient;
     private WarehouseLayoutController controller;
@@ -45,7 +47,7 @@ class WarehouseLayoutControllerTest {
         controller = new WarehouseLayoutController(
                 repository, finishedGoodsRepository,
                 new com.cretas.aims.service.warehouse.WarehouseLocationCatalog(repository),
-                visionClient, new ObjectMapper());
+                visionClient, new ObjectMapper(), writeLock);
     }
 
     @Test
@@ -62,7 +64,7 @@ class WarehouseLayoutControllerTest {
                 .thenReturn(Optional.empty());
         Map<String, Object> layout = Map.of(
                 "zones", List.of(Map.of("id", "cold", "name", "冷藏区", "prefix", "LC")),
-                "locations", List.of(Map.of("zoneId", "cold", "code", "LC01")));
+                "locations", List.of(Map.of("zoneId", "cold", "code", "LC01")), "expectedVersion", 0);
 
         assertThat(controller.saveLayout("F006", layout).getData()).containsEntry("zones", layout.get("zones"));
         verify(repository).save(any(FactoryFeatureConfig.class));
@@ -188,7 +190,7 @@ class WarehouseLayoutControllerTest {
         return Map.of(
                 "zones", List.of(Map.of("id", "cold", "name", "冷冻库", "prefix", "LD")),
                 "locations", List.of(),
-                "floors", List.of(floor));
+                "floors", List.of(floor), "expectedVersion", 0);
     }
 
     /**
@@ -291,7 +293,7 @@ class WarehouseLayoutControllerTest {
         Map<String, Object> layout = Map.of(
                 "zones", List.of(Map.of("id", "cold", "name", "冷冻库", "prefix", "LD")),
                 "locations", List.of(),
-                "floors", List.of(legacy, orphan));
+                "floors", List.of(legacy, orphan), "expectedVersion", 0);
 
         assertThat(controller.saveLayout("F006", layout).getData()).containsEntry("floors", layout.get("floors"));
         verify(repository).save(any(FactoryFeatureConfig.class));

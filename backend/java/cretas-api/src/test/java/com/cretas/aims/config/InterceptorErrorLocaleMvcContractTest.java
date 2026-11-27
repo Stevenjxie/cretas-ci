@@ -4,6 +4,7 @@ import com.cretas.aims.annotation.RequireModule;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.controller.MobileController;
+import com.cretas.aims.controller.ReportController;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.User;
@@ -22,6 +23,7 @@ import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
 import com.cretas.aims.security.ProcessSecretGuardInterceptor;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.UserModuleAccessService;
@@ -327,6 +329,19 @@ class InterceptorErrorLocaleMvcContractTest {
 
     @ParameterizedTest
     @EnumSource(Language.class)
+    void financeReportDenialDisplaysLocalizedPricePermission(Language language) throws Exception {
+        String label = language.choose("查看价格", "view prices", "visualizzazione dei prezzi");
+        var request = bearer(get("/api/mobile/F006/reports/finance"))
+                .header(HttpHeaders.ACCEPT_LANGUAGE, language.responseLanguage());
+        mvc.perform(request)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(containsString(label)))
+                .andExpect(jsonPath("$.actionHint").value(containsString(label)))
+                .andExpect(jsonPath("$.meta.requiredPermissions[2].action").value("price:view"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
     void pricePermissionUsesAReadableLabelButKeepsThePermissionCode(Language language) throws Exception {
         String label = language.choose("查看价格", "view prices", "visualizzazione dei prezzi");
         mvc.perform(bearer(get(FACTORY + "/price-permission")).header(HttpHeaders.ACCEPT_LANGUAGE, language.responseLanguage()))
@@ -519,6 +534,9 @@ class InterceptorErrorLocaleMvcContractTest {
         }
 
         @Bean ObjectMapper objectMapper() { return new ObjectMapper(); }
+        @Bean ReportController reportController() {
+            return new ReportController(mock(ReportService.class), null, null, null, null);
+        }
         @Bean JwtUtil jwt() { return mock(JwtUtil.class); }
         @Bean CookieAuthHelper cookies() { return new CookieAuthHelper(); }
         @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }

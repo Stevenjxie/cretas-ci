@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 import type { StockShortagePresentation } from './processStockShortage';
@@ -7,7 +9,7 @@ defineProps<{ presentation: StockShortagePresentation }>();
 </script>
 
 <template>
-  <el-alert
+  <CompatAlert
     class="stock-shortage-alert"
     type="error"
     :closable="false"
@@ -32,7 +34,7 @@ defineProps<{ presentation: StockShortagePresentation }>();
         <span>{{ presentation.rawMessage }}</span>
       </details>
     </div>
-  </el-alert>
+  </CompatAlert>
 </template>
 
 <style scoped>

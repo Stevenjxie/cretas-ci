@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import Daily from '../daily.vue';
@@ -14,25 +15,20 @@ vi.mock('@/api/smartbi/common', () => ({
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn() } }));
 
 const stubs = {
-  'el-card': { template: '<div class="el-card"><slot /></div>' },
-  'el-alert': {
-    props: ['title', 'type', 'closable'],
-    template: '<div role="alert" :data-type="type" :data-closable="closable">{{ title }}</div>',
+  ...nuxtPilotStubs,
+  UCard: { template: '<div class="report-card-stub"><slot /></div>' },
+  UAlert: {
+    props: ['title', 'color', 'close'],
+    template: '<div role="alert" :data-type="color" :data-closable="close">{{ title }}</div>',
   },
-  'el-date-picker': { emits: ['change'], template: '<input class="retry" @change="$emit(\'change\')" />' },
-  'el-input-number': { emits: ['change'], template: '<input class="retry" @change="$emit(\'change\')" />' },
-  'el-button': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
-  'el-table': {
-    props: ['data'],
-    template: '<div class="el-table">{{ JSON.stringify(data) }}</div>',
-  },
-  'el-table-column': { template: '<div />' },
+  CompatDatePicker: { emits: ['change'], template: '<input class="retry" @change="$emit(\'change\')" />' },
+  CompatInputNumber: { emits: ['change'], template: '<input class="retry" @change="$emit(\'change\')" />' },
 };
 const success = {
   success: true, message: 'ok', data: {
     date: '2026-10-01', yearMonth: '2026-10', year: 2026, orderCount: 1,
     totalAmountWithTax: 123, taxableAmount: 100, taxAmount: 23, paid: 0, unpaid: 123,
-    daily: [], monthly: [], rank: [{ productName: 'PRODUCT_SENTINEL', customerName: 'CUSTOMER_SENTINEL' }],
+    daily: [], monthly: [], rank: [{ productName: 'PRODUCT_SENTINEL', customerName: 'CUSTOMER_SENTINEL', totalQty: 1 }],
   },
 };
 const cases = [
@@ -79,18 +75,18 @@ for (const report of cases) {
         .mockResolvedValueOnce(success);
       wrapper = mount(report.component, { global: { stubs, directives: { loading: {} } } });
       await flushPromises();
-      if (report.hasCards) expect(wrapper.findAll('.el-card').length).toBeGreaterThan(0);
-      else expect(wrapper.find('.el-table').text()).toContain('SENTINEL');
+      if (report.hasCards) expect(wrapper.findAll('.report-card-stub').length).toBeGreaterThan(0);
+      else expect(wrapper.find('table').text()).toContain('SENTINEL');
       await retry(wrapper);
       expect(pythonFetchMock).toHaveBeenCalledTimes(2);
       expect(wrapper.find('[role="alert"]').text()).toContain('权限');
-      expect(wrapper.findAll('.el-card')).toHaveLength(0);
+      expect(wrapper.findAll('.report-card-stub')).toHaveLength(0);
       expect(wrapper.text()).not.toContain('SENTINEL');
       await retry(wrapper);
       expect(pythonFetchMock).toHaveBeenCalledTimes(3);
       expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-      if (report.hasCards) expect(wrapper.findAll('.el-card').length).toBeGreaterThan(0);
-      else expect(wrapper.find('.el-table').text()).toContain('SENTINEL');
+      if (report.hasCards) expect(wrapper.findAll('.report-card-stub').length).toBeGreaterThan(0);
+      else expect(wrapper.find('table').text()).toContain('SENTINEL');
     });
   });
 }

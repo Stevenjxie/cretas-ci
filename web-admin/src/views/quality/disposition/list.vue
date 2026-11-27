@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { CompatAlert, CompatBadge, CompatButton, CompatDialog, CompatDivider, CompatForm, CompatFormItem, CompatInput, CompatOption, CompatRadioButton, CompatRadioGroup, CompatSelect, CompatTabPane, CompatTable, CompatTableColumn, CompatTabs, CompatTag } from '@/components/compat';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 // 不良品处置/放行 (Quality Disposition) —— 质量主管人工决策界面。
 //
@@ -15,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Refresh, WarningFilled } from '@element-plus/icons-vue';
 import { formatDateTimeCell } from '@/utils/tableFormatters';
 import type { TableRow } from '@/types/api';
@@ -90,8 +95,8 @@ async function handleReleaseHeld(row: HeldGoodsBatchDTO) {
         + (row.unclearOwnership > 0 ? `，${row.unclearOwnership} 个因分不清归属卡住（补齐血缘后才放得出）` : '')
         + '。\n'
         + '系统会按现在的数据重新核对（成品归属、召回、超时判废、同计划未处置的批次），能放的才放。',
-      '重新核对并放行成品',
-      { type: 'warning', confirmButtonText: '重新核对并放行', cancelButtonText: '取消', customStyle: { whiteSpace: 'pre-line' } },
+      t('quality.disposition_list.message_812ef52cd1a1'),
+      { type: 'warning', confirmButtonText: t('quality.disposition_list.confirmbuttontext_d8e1c374b46c'), cancelButtonText: t('quality.disposition_list.cancelbuttontext_2cd0f3be8738'), customStyle: { whiteSpace: 'pre-line' } },
     );
   } catch {
     return;
@@ -362,16 +367,16 @@ const requiresComment = computed(() => selectedAction.value !== '' && selectedAc
 
 async function submitDisposition() {
   if (!dispositionRow.value || !factoryId.value || currentUserId.value == null) {
-    ElMessage.error('当前登录用户身份不可用，请重新登录后再操作');
+    ElMessage.error(t('quality.disposition_list.message_1d2eb99d6207'));
     return;
   }
   const executorId = currentUserId.value;
   if (!selectedAction.value) {
-    ElMessage.warning('请选择处置动作');
+    ElMessage.warning(t('quality.disposition_list.message_fb91b3ff5740'));
     return;
   }
   if (requiresComment.value && !comment.value.trim()) {
-    ElMessage.warning('该处置动作请填写处置理由，便于审计与审批参考');
+    ElMessage.warning(t('quality.disposition_list.message_50ce9404bdc2'));
     return;
   }
   executing.value = true;
@@ -472,12 +477,12 @@ function openApproveDialog(row: PendingDispositionDTO) {
 
 async function submitApprove() {
   if (!approveRow.value || !factoryId.value || currentUserId.value == null) {
-    ElMessage.error('当前登录用户身份不可用，请重新登录后再操作');
+    ElMessage.error(t('quality.disposition_list.message_1d2eb99d6207'));
     return;
   }
   const approverId = currentUserId.value;
   if (!approveForm.value.approved && !approveForm.value.comment.trim()) {
-    ElMessage.warning('拒绝时请填写审批意见');
+    ElMessage.warning(t('quality.disposition_list.message_eaba46526bf7'));
     return;
   }
   if (isSelfApprove.value) {
@@ -527,39 +532,39 @@ onMounted(() => {
 
 <template>
   <div class="page-wrapper">
-    <el-alert v-if="contextError" :title="contextError" type="error" :closable="false" show-icon />
-    <el-alert v-else-if="scopedBatch" :title="`当前批次：${scopedBatch.batchNumber} · ${scopedBatch.productName || ''}`" type="info" :closable="false">
-      这里只显示本批待处置质检记录。
-      <el-button link type="primary" @click="returnToTrace">返回批次追溯</el-button>
-    </el-alert>
-    <el-card class="page-card" shadow="never">
+    <CompatAlert v-if="contextError" :title="contextError" type="error" :closable="false" show-icon />
+    <CompatAlert v-else-if="scopedBatch" :title="`当前批次：${scopedBatch.batchNumber} · ${scopedBatch.productName || ''}`" type="info" :closable="false">
+      {{ t('quality.disposition_list.text_a342820550e9') }}
+      <UButton variant="link" color="primary" @click="returnToTrace">{{ t('quality.disposition_list.action_dddb620e1a0b') }}</UButton>
+    </CompatAlert>
+    <UCard class="page-card" >
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">不良品处置</span>
+            <span class="page-title">{{ t('quality.disposition_list.text_53c63bad8b6a') }}</span>
           </div>
           <div class="header-right">
-            <el-button :icon="Refresh" @click="handleRefresh">刷新</el-button>
+            <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('quality.disposition_list.action_aee887434131') }}</CompatButton>
           </div>
         </div>
       </template>
 
-      <el-alert
+      <CompatAlert
         type="info"
         :closable="false"
         show-icon
         class="scope-alert"
       >
         <template #title>
-          批准放行或条件放行后，系统会按本次质检关联批次更新库存状态；本页不手工修改库存数量。返工、待定和特批继续保持隔离，返工需人工安排；成品报废仍需进入废弃或报损流程。
+          {{ t('quality.disposition_list.text_cd00f7ddd354') }}
         </template>
-      </el-alert>
+      </CompatAlert>
 
-      <el-alert v-if="heldError" type="error" :closable="false" show-icon style="margin-bottom: 12px"
+      <CompatAlert v-if="heldError" type="error" :closable="false" show-icon style="margin-bottom: 12px"
         :title="`成品隔离情况查不到：${heldError}`" />
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="待处置质检" name="inspections">
-          <el-table
+      <CompatTabs v-model="activeTab">
+        <CompatTabPane :label="t('quality.disposition_list.label_a1ba8efdd1e7')" name="inspections">
+          <CompatTable class="cs-table"
             :data="inspectionRows"
             v-loading="inspectionLoading"
             stripe
@@ -567,79 +572,79 @@ onMounted(() => {
             style="width: 100%"
           >
             <template #empty><ListEmptyExplain illustration="quality" empty-title="没有待处置的质检记录" empty-hint="质检不合格的批次会出现在这里等待处置；没有则说明暂无不合格批次。" /></template>
-            <el-table-column label="生产批次" min-width="200" show-overflow-tooltip>
+            <CompatTableColumn :label="t('quality.disposition_list.label_c675b0572236')" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">{{ batchLabel(row.productionBatchId) }}</template>
-            </el-table-column>
-            <el-table-column label="抽样/合格/不合格" width="150" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_cead58e8a929')" width="150" align="center">
               <template #default="{ row }">
                 {{ row.sampleSize ?? '-' }} / {{ row.passCount ?? '-' }} / {{ row.failCount ?? '-' }}
               </template>
-            </el-table-column>
-            <el-table-column label="合格率" width="90" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_fbffda229a2e')" width="90" align="center">
               <template #default="{ row }">{{ row.passRate != null ? Number(row.passRate).toFixed(1) + '%' : '-' }}</template>
-            </el-table-column>
-            <el-table-column label="缺陷率" width="90" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_12098898d6e5')" width="90" align="center">
               <template #default="{ row }">{{ row.defectRate != null ? Number(row.defectRate).toFixed(1) + '%' : '-' }}</template>
-            </el-table-column>
-            <el-table-column prop="qualityGrade" label="等级" width="70" align="center" />
-            <el-table-column label="检测结果" width="110" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn prop="qualityGrade" :label="t('quality.disposition_list.label_337717173807')" width="70" align="center" />
+            <CompatTableColumn :label="t('quality.disposition_list.label_a63cd6a7f26f')" width="110" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.result === 'PASS' ? 'success' : row.result === 'CONDITIONAL' ? 'warning' : 'danger'" size="small">
+                <CompatTag :type="row.result === 'PASS' ? 'success' : row.result === 'CONDITIONAL' ? 'warning' : 'danger'" size="small">
                   {{ getResultLabel(row.result) }}
-                </el-tag>
+                </CompatTag>
               </template>
-            </el-table-column>
-            <el-table-column prop="inspectionDate" label="检测日期" width="130" />
-            <el-table-column prop="notes" label="备注" min-width="150" show-overflow-tooltip />
-            <el-table-column label="操作" width="100" fixed="right" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn prop="inspectionDate" :label="t('quality.disposition_list.label_ce2e2c5dd676')" width="130" />
+            <CompatTableColumn prop="notes" :label="t('quality.disposition_list.label_daede9881787')" min-width="150" show-overflow-tooltip />
+            <CompatTableColumn :label="t('quality.disposition_list.label_ed31fbb483ee')" width="100" fixed="right" align="center">
               <template #default="{ row }">
-                <el-button
+                <UButton
                   v-if="canWrite"
-                  type="primary"
-                  link
-                  size="small"
+                  color="primary"
+                  variant="link"
+                  size="sm"
                   @click="openDispositionDialog(row)"
-                >处置</el-button>
+                >{{ t('quality.disposition_list.action_7df85adf25ec') }}</UButton>
                 <span v-else>-</span>
               </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
+            </CompatTableColumn>
+          </CompatTable>
+        </CompatTabPane>
 
-        <el-tab-pane name="approvals">
+        <CompatTabPane name="approvals">
           <template #label>
-            待审批处置
-            <el-badge v-if="approvalRows.length" :value="approvalRows.length" class="tab-badge" />
+            {{ t('quality.disposition_list.text_d20cc4b0374e') }}
+            <CompatBadge v-if="approvalRows.length" :value="approvalRows.length" class="tab-badge" />
           </template>
 
           <!-- 筛选: 处置动作(服务端) + 触发规则(按当前已加载数据动态生成, 前端本地过滤) -->
           <div class="filter-bar">
-            <el-select
+            <CompatSelect
               v-model="filterDecisionMade"
-              placeholder="全部处置动作"
+              :placeholder="t('quality.disposition_list.placeholder_0afd76faeaba')"
               clearable
               style="width: 160px"
               @change="handleApprovalFilterChange"
             >
-              <el-option
+              <CompatOption
                 v-for="opt in actionOptions"
                 :key="opt.actionCode"
                 :label="actionDisplayName(opt.actionCode)"
                 :value="opt.actionCode"
               />
-            </el-select>
-            <el-select
+            </CompatSelect>
+            <CompatSelect
               v-model="filterRuleConfigName"
-              placeholder="全部触发规则"
+              :placeholder="t('quality.disposition_list.placeholder_daa0ca54d738')"
               clearable
               style="width: 180px"
             >
-              <el-option v-for="name in ruleConfigNameOptions" :key="name" :label="name" :value="name" />
-            </el-select>
-            <el-button :icon="Refresh" @click="handleApprovalFilterReset">重置</el-button>
+              <CompatOption v-for="name in ruleConfigNameOptions" :key="name" :label="name" :value="name" />
+            </CompatSelect>
+            <CompatButton :icon="Refresh" @click="handleApprovalFilterReset">{{ t('quality.disposition_list.action_cb5d682bac3d') }}</CompatButton>
           </div>
 
-          <el-table
+          <CompatTable class="cs-table"
             :data="filteredApprovalRows"
             v-loading="approvalLoading"
             stripe
@@ -647,79 +652,79 @@ onMounted(() => {
             style="width: 100%"
           >
             <template #empty><ListEmptyExplain illustration="quality" empty-title="没有待审批的处置申请" empty-hint="提交处置申请后会出现在这里等待审批。" /></template>
-            <el-table-column label="生产批次" min-width="200" show-overflow-tooltip>
+            <CompatTableColumn :label="t('quality.disposition_list.label_c675b0572236')" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.batchNumber || batchLabel(row.productionBatchId) }}
               </template>
-            </el-table-column>
-            <el-table-column label="处置动作" width="130" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_7033f7026579')" width="130" align="center">
               <template #default="{ row }">
-                <el-tag :type="actionTagType(row.decisionMade)" size="small">
+                <CompatTag :type="actionTagType(row.decisionMade)" size="small">
                   {{ actionDisplayName(row.decisionMade) }}
-                </el-tag>
+                </CompatTag>
               </template>
-            </el-table-column>
-            <el-table-column prop="reason" label="处置原因" min-width="200" show-overflow-tooltip />
-            <el-table-column label="申请人" width="120">
-              <template #default="{ row }">{{ row.executorName || (row.executorId != null ? `编号 #${row.executorId}` : '未记录') }}</template>
-            </el-table-column>
-            <el-table-column label="审批级别" width="130" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn prop="reason" :label="t('quality.disposition_list.label_de1886a05b05')" min-width="200" show-overflow-tooltip />
+            <CompatTableColumn :label="t('quality.disposition_list.label_0a2a5c33dd5c')" width="120">
+              <template #default="{ row }">{{ row.executorName || (row.executorId != null ? `编号 #${row.executorId}` : t('quality.disposition_list.text_7450cc5b16e2')) }}</template>
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_a35850615cac')" width="130" align="center">
               <template #default="{ row }">{{ approvalLevelText(row.approvalLevel) }}</template>
-            </el-table-column>
-            <el-table-column prop="ruleConfigName" label="触发规则" width="140" show-overflow-tooltip />
-            <el-table-column prop="createdAt" label="申请时间" width="180" :formatter="formatDateTimeCell" />
-            <el-table-column label="操作" width="100" fixed="right" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn prop="ruleConfigName" :label="t('quality.disposition_list.label_42b1af7348e9')" width="140" show-overflow-tooltip />
+            <CompatTableColumn prop="createdAt" :label="t('quality.disposition_list.label_e9b5d944cc4b')" width="180" :formatter="formatDateTimeCell" />
+            <CompatTableColumn :label="t('quality.disposition_list.label_ed31fbb483ee')" width="100" fixed="right" align="center">
               <template #default="{ row }">
-                <el-button
+                <UButton
                   v-if="canWrite"
-                  type="primary"
-                  link
-                  size="small"
+                  color="primary"
+                  variant="link"
+                  size="sm"
                   @click="openApproveDialog(row)"
-                >审批</el-button>
+                >{{ t('quality.disposition_list.action_64d021080a5f') }}</UButton>
                 <span v-else>-</span>
               </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
+            </CompatTableColumn>
+          </CompatTable>
+        </CompatTabPane>
 
         <!-- 只在「已放行批次的计划里有按一下就有用的隔离成品」时出现 (Owner 2026-11-09, #1548 第二轮审查 6) -->
-        <el-tab-pane v-if="heldBatches.length > 0" name="heldGoods" :label="`成品仍在隔离 (${heldBatches.length})`">
-          <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
-            title="这些批次已经放行，但所在计划的成品当时没放。报废、召回、判废的货永远不放，不在这里计数；分不清归属的要先补齐血缘。" />
-          <el-table v-loading="heldLoading" :data="heldBatches" border stripe>
-            <el-table-column prop="batchNumber" label="生产批次" min-width="180" />
-            <el-table-column prop="productName" label="品名" min-width="140" />
-            <el-table-column prop="productionPlanId" label="生产计划" min-width="200" />
-            <el-table-column label="这次能放" width="110" align="right">
+        <CompatTabPane v-if="heldBatches.length > 0" name="heldGoods" :label="`成品仍在隔离 (${heldBatches.length})`">
+          <CompatAlert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+            :title="t('quality.disposition_list.title_6944479cbd28')" />
+          <CompatTable class="cs-table" v-loading="heldLoading" :data="heldBatches" border stripe>
+            <CompatTableColumn prop="batchNumber" :label="t('quality.disposition_list.label_c675b0572236')" min-width="180" />
+            <CompatTableColumn prop="productName" :label="t('quality.disposition_list.label_7d432cf3863b')" min-width="140" />
+            <CompatTableColumn prop="productionPlanId" :label="t('quality.disposition_list.label_d8393f4287a5')" min-width="200" />
+            <CompatTableColumn :label="t('quality.disposition_list.label_c638f8b0ed16')" width="110" align="right">
               <template #default="{ row }">{{ row.releasableNow }}</template>
-            </el-table-column>
-            <el-table-column label="分不清归属" min-width="220">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_1a5b25f79be8')" min-width="220">
               <template #default="{ row }">
-                <span v-if="row.unclearOwnership > 0">{{ row.unclearOwnership }} 个：{{ row.unclearReason }}</span>
+                <span v-if="row.unclearOwnership > 0">{{ row.unclearOwnership }} {{ t('quality.disposition_list.text_c43d604c48d1') }}{{ row.unclearReason }}</span>
                 <span v-else>-</span>
               </template>
-            </el-table-column>
-            <el-table-column label="操作" width="180" fixed="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('quality.disposition_list.label_ed31fbb483ee')" width="180" fixed="right">
               <template #default="{ row }">
-                <el-button
+                <UButton
                   v-if="canWrite"
                   data-testid="disposition-release-held-goods"
-                  type="primary"
-                  link
+                  color="primary"
+                  variant="link"
                   :loading="releasingHeldId === row.productionBatchId"
                   :disabled="releasingHeldId != null"
                   @click="handleReleaseHeld(row)"
-                >重新核对并放行成品</el-button>
+                >{{ t('quality.disposition_list.action_812ef52cd1a1') }}</UButton>
               </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-      </el-tabs>
-    </el-card>
+            </CompatTableColumn>
+          </CompatTable>
+        </CompatTabPane>
+      </CompatTabs>
+    </UCard>
 
     <!-- 处置对话框: 评估建议 → 人工决策 → 执行 -->
-    <el-dialog
+    <CompatDialog
       v-model="dispositionDialogVisible"
       :title="`不良品处置 — ${batchLabel(dispositionRow?.productionBatchId)}`"
       width="560px"
@@ -727,121 +732,121 @@ onMounted(() => {
     >
       <div v-if="dispositionRow" class="disposition-context">
         <div class="context-row">
-          <span>抽样 {{ dispositionRow.sampleSize ?? '-' }}</span>
-          <span>合格 {{ dispositionRow.passCount ?? '-' }}</span>
-          <span>不合格 {{ dispositionRow.failCount ?? '-' }}</span>
-          <span>合格率 {{ dispositionRow.passRate != null ? Number(dispositionRow.passRate).toFixed(1) + '%' : '-' }}</span>
+          <span>{{ t('quality.disposition_list.text_f4ddd25eec31') }} {{ dispositionRow.sampleSize ?? '-' }}</span>
+          <span>{{ t('quality.disposition_list.text_c84ad61b176d') }} {{ dispositionRow.passCount ?? '-' }}</span>
+          <span>{{ t('quality.disposition_list.text_08f69e042710') }} {{ dispositionRow.failCount ?? '-' }}</span>
+          <span>{{ t('quality.disposition_list.text_fbffda229a2e') }} {{ dispositionRow.passRate != null ? Number(dispositionRow.passRate).toFixed(1) + '%' : '-' }}</span>
         </div>
         <div class="context-row">
-          <el-tag :type="dispositionRow.result === 'PASS' ? 'success' : dispositionRow.result === 'CONDITIONAL' ? 'warning' : 'danger'" size="small">
+          <CompatTag :type="dispositionRow.result === 'PASS' ? 'success' : dispositionRow.result === 'CONDITIONAL' ? 'warning' : 'danger'" size="small">
             {{ getResultLabel(dispositionRow.result) }}
-          </el-tag>
+          </CompatTag>
           <span v-if="dispositionRow.notes" class="context-notes">{{ dispositionRow.notes }}</span>
         </div>
       </div>
 
-      <el-divider content-position="left">评估建议</el-divider>
+      <CompatDivider content-position="left">{{ t('quality.disposition_list.text_14990b71f837') }}</CompatDivider>
       <div v-loading="evaluating" style="min-height: 60px">
         <template v-if="evaluation">
           <div class="eval-row">
-            <span>推荐动作：</span>
-            <el-tag :type="actionTagType(evaluation.recommendedAction)" size="small">
+            <span>{{ t('quality.disposition_list.text_c7af8558dae3') }}</span>
+            <CompatTag :type="actionTagType(evaluation.recommendedAction)" size="small">
               {{ actionDisplayName(evaluation.recommendedAction) }}
-            </el-tag>
-            <span v-if="evaluation.confidence != null" class="eval-confidence">置信度 {{ Number(evaluation.confidence).toFixed(0) }}%</span>
+            </CompatTag>
+            <span v-if="evaluation.confidence != null" class="eval-confidence">{{ t('quality.disposition_list.text_b4f01cf8324d') }} {{ Number(evaluation.confidence).toFixed(0) }}%</span>
           </div>
           <div class="eval-reason">{{ evaluationReasonText(evaluation.reason, evaluation.recommendedAction) }}</div>
           <div v-if="evaluation.requiresApproval" class="eval-approval-hint">
-            <el-icon><WarningFilled /></el-icon>
-            此动作需要审批，提交后将进入"待审批处置"队列
+            <span><WarningFilled /></span>
+            {{ t('quality.disposition_list.text_2a1a595a0e2d') }}
           </div>
           <div v-if="evaluation.alternativeActions?.length" class="eval-alternatives">
-            备选：
-            <el-tag
+            {{ t('quality.disposition_list.text_afc751ed7a9f') }}
+            <UBadge
               v-for="alt in evaluation.alternativeActions"
               :key="alt.action"
               class="alt-tag"
-              size="small"
-              effect="plain"
+              size="sm"
+              variant="outline"
               @click="pickAlternative(alt.action)"
-            >{{ actionDisplayName(alt.action) }}</el-tag>
+            >{{ actionDisplayName(alt.action) }}</UBadge>
           </div>
         </template>
         <template v-else-if="!evaluating">
-          <span class="eval-empty">评估建议加载失败，可直接手动选择处置动作。</span>
+          <span class="eval-empty">{{ t('quality.disposition_list.text_8c353a5b0658') }}</span>
         </template>
       </div>
 
-      <el-form label-width="90px" class="disposition-form">
-        <el-form-item label="处置动作" required>
-          <el-select v-model="selectedAction" placeholder="选择处置动作" style="width: 100%">
-            <el-option
+      <CompatForm label-width="90px" class="disposition-form">
+        <CompatFormItem :label="t('quality.disposition_list.label_7033f7026579')" required>
+          <CompatSelect v-model="selectedAction" :placeholder="t('quality.disposition_list.placeholder_b6e110044b11')" style="width: 100%">
+            <CompatOption
               v-for="opt in actionOptions"
               :key="opt.actionCode"
               :label="`${actionDisplayName(opt.actionCode)} — ${opt.applicableCondition}`"
               :value="opt.actionCode"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="requiresComment ? '处置理由' : '备注'" :required="requiresComment">
-          <el-input
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="requiresComment ? t('quality.disposition_list.label_75ce260bd145') : t('quality.disposition_list.label_daede9881787')" :required="requiresComment">
+          <CompatInput
             v-model="comment"
             type="textarea"
             :rows="2"
-            :placeholder="requiresComment ? '请说明处置理由（必填），便于审计与审批参考' : '可选备注'"
+            :placeholder="requiresComment ? t('quality.disposition_list.placeholder_7998ed2e1521') : t('quality.disposition_list.placeholder_4050a88a6ead')"
           />
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+      </CompatForm>
 
       <template #footer>
-        <el-button @click="dispositionDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="executing" @click="submitDisposition">确认处置</el-button>
+        <UButton color="neutral" variant="outline" @click="dispositionDialogVisible = false">{{ t('quality.disposition_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="executing" @click="submitDisposition">{{ t('quality.disposition_list.action_1487d2fa792b') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 审批对话框 -->
-    <el-dialog v-model="approveDialogVisible" title="审批处置申请" width="480px" destroy-on-close>
+    <CompatDialog v-model="approveDialogVisible" :title="t('quality.disposition_list.title_197fefe06150')" width="480px" destroy-on-close>
       <div v-if="approveRow" class="disposition-context">
         <div class="context-row">
           <strong>{{ approveRow.batchNumber || batchLabel(approveRow.productionBatchId) }}</strong>
         </div>
         <div class="context-row">
-          <el-tag :type="actionTagType(approveRow.decisionMade)" size="small">
+          <CompatTag :type="actionTagType(approveRow.decisionMade)" size="small">
             {{ actionDisplayName(approveRow.decisionMade) }}
-          </el-tag>
-          <span v-if="approveRow.approvalLevel">审批级别：{{ approvalLevelText(approveRow.approvalLevel) }}</span>
+          </CompatTag>
+          <span v-if="approveRow.approvalLevel">{{ t('quality.disposition_list.text_ed7d04e92ea8') }}{{ approvalLevelText(approveRow.approvalLevel) }}</span>
         </div>
-        <div v-if="approveRow.reason" class="context-notes">原因：{{ approveRow.reason }}</div>
-        <div v-if="approveRow.executorName || approveRow.executorId != null" class="context-notes">申请人：{{ approveRow.executorName || `编号 #${approveRow.executorId}` }}</div>
+        <div v-if="approveRow.reason" class="context-notes">{{ t('quality.disposition_list.text_b9fbb8ede4cb') }}{{ approveRow.reason }}</div>
+        <div v-if="approveRow.executorName || approveRow.executorId != null" class="context-notes">{{ t('quality.disposition_list.text_3cfbf640a0c4') }}{{ approveRow.executorName || `编号 #${approveRow.executorId}` }}</div>
       </div>
 
-      <el-form label-width="90px" class="disposition-form">
-        <el-form-item label="审批决定" required>
-          <el-radio-group v-model="approveForm.approved">
-            <el-radio-button :label="true">批准</el-radio-button>
-            <el-radio-button :label="false">拒绝</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="approveForm.approved ? '审批意见' : '拒绝原因'" :required="!approveForm.approved">
-          <el-input
+      <CompatForm label-width="90px" class="disposition-form">
+        <CompatFormItem :label="t('quality.disposition_list.label_81c7e92fd982')" required>
+          <CompatRadioGroup v-model="approveForm.approved">
+            <CompatRadioButton :label="true">{{ t('quality.disposition_list.text_8cbe697b1573') }}</CompatRadioButton>
+            <CompatRadioButton :label="false">{{ t('quality.disposition_list.text_136de7a8c46f') }}</CompatRadioButton>
+          </CompatRadioGroup>
+        </CompatFormItem>
+        <CompatFormItem :label="approveForm.approved ? t('quality.disposition_list.label_97d012369eab') : t('quality.disposition_list.label_570043ae3396')" :required="!approveForm.approved">
+          <CompatInput
             v-model="approveForm.comment"
             type="textarea"
             :rows="2"
-            :placeholder="approveForm.approved ? '可选审批意见' : '请填写拒绝原因（必填）'"
+            :placeholder="approveForm.approved ? t('quality.disposition_list.placeholder_8673777b1233') : t('quality.disposition_list.placeholder_32b9ae81d625')"
           />
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+      </CompatForm>
       <SelfApprovalReasonField v-if="isSelfApprove" v-model="selfApprovalReason" action-label="审批" />
 
       <template #footer>
-        <el-button @click="approveDialogVisible = false">取消</el-button>
-        <el-button
+        <UButton color="neutral" variant="outline" @click="approveDialogVisible = false">{{ t('quality.disposition_list.action_2cd0f3be8738') }}</UButton>
+        <CompatButton
           :type="approveForm.approved ? 'primary' : 'danger'"
           :loading="approving"
           @click="submitApprove"
-        >{{ approveForm.approved ? '确认批准' : '确认拒绝' }}</el-button>
+        >{{ approveForm.approved ? t('quality.disposition_list.text_38034be43042') : t('quality.disposition_list.text_de45b8ac34f3') }}</CompatButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

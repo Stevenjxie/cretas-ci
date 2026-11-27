@@ -2,6 +2,9 @@ package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.ai.catalog.FactoryIntentCatalog;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.permission.PermissionModuleCatalog;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -151,16 +154,19 @@ public class ToolRbacGuard {
 
     /** 同上, 不需要实例 (澄清候选全被权限滤掉时按同一格式说明, 见 ClarificationCandidateService)。 */
     public static String standardDenyMessage(String userRole, String action, String... permissionCodes) {
-        String role = com.cretas.aims.ai.tool.RoleDisplay.of(userRole == null ? "" : userRole);
-        String need = permissionCodes == null || permissionCodes.length == 0 ? ""
-                : "需要的权限: " + java.util.Arrays.stream(permissionCodes).map(ToolRbacGuard::permissionLabel)
-                        .distinct().collect(java.util.stream.Collectors.joining("、"))
-                        // 写权限也走这里: 不说「可以查看」(复审 R2-M5)
-                        + "（拥有其中任一项权限的角色可以使用）。";
-        return String.format(
-                "您当前的角色 (%s) 没有权限使用「%s」。此操作涉及敏感数据/库存/资金, 需要授权角色。%s"
-                        + "建议: 请在系统对应页面由有权限的角色 (如仓储主管/财务/管理员) 操作, 或联系工厂管理员为您的账号开通权限。",
-                role, actionLabel(action), need);
+        String hint = ErrorMessages.text("guard.contactFactoryAdmin");
+        if (!SupportedLocale.DEFAULT.equals(RequestLocaleContext.currentLanguage())) {
+            return ErrorMessages.text("guard.toolPermissionDenied") + " " + hint;
+        }
+
+        String role = RoleDisplay.of(userRole == null ? "" : userRole);
+        var permissions = permissionCodes == null ? java.util.List.<String>of()
+                : java.util.Arrays.stream(permissionCodes).map(ToolRbacGuard::permissionLabel).distinct().toList();
+        // The guard already decided access. Keep long alternative lists out of the chat reply.
+        String need = permissions.isEmpty() || permissions.size() > 2 ? ""
+                : ErrorMessages.text("guard.toolPermissionRequired", "permissions", String.join("或", permissions));
+        return ErrorMessages.text("guard.toolPermissionDeniedNamed", "role", role, "action", actionLabel(action))
+                + need + hint;
     }
 
     /**

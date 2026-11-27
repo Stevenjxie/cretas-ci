@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDatePicker, CompatTable, CompatTableColumn } from '@/components/compat';
+
 import { ref, onMounted, computed } from 'vue';
 import { money, reportErrorText } from './reportFormat';
 import { i18n } from '@/i18n';
@@ -37,7 +39,7 @@ onMounted(load);
   <div class="monthly-report">
     <div class="header">
       <h2>销售额月报</h2>
-      <el-date-picker
+      <CompatDatePicker
         v-model="selectedMonth"
         type="month"
         value-format="YYYY-MM"
@@ -45,9 +47,9 @@ onMounted(load);
       />
     </div>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
-    <el-alert
+    <CompatAlert
       v-if="amountsHidden"
       type="info"
       :closable="false"
@@ -58,49 +60,49 @@ onMounted(load);
     />
 
     <div v-loading="loading" class="kpi-grid" v-if="data">
-      <el-card>
+      <UCard>
         <div class="label">月份</div><div class="value">{{ data.yearMonth }}</div>
-      </el-card>
-      <el-card>
+      </UCard>
+      <UCard>
         <div class="label">订单数</div><div class="value">{{ data.orderCount }}</div>
-      </el-card>
+      </UCard>
       <template v-if="!amountsHidden">
-      <el-card>
+      <UCard>
         <div class="label">含税销售额</div><div class="value primary">{{ money(data.totalAmountWithTax) }}</div>
-      </el-card>
-      <el-card>
+      </UCard>
+      <UCard>
         <div class="label">未税金额</div><div class="value">{{ money(data.taxableAmount) }}</div>
-      </el-card>
-      <el-card>
+      </UCard>
+      <UCard>
         <div class="label">税额</div><div class="value">{{ money(data.taxAmount) }}</div>
-      </el-card>
-      <el-card>
+      </UCard>
+      <UCard>
         <div class="label">已收款</div><div class="value success">{{ money(data.paid) }}</div>
-      </el-card>
-      <el-card>
+      </UCard>
+      <UCard>
         <div class="label">未收款</div><div class="value warning">{{ money(data.unpaid) }}</div>
-      </el-card>
+      </UCard>
       </template>
     </div>
 
-    <el-card v-if="dailyTable.length" class="daily-table">
+    <UCard v-if="dailyTable.length" class="daily-table">
       <h4>按日明细</h4>
-      <el-table :data="dailyTable" stripe size="small">
-        <el-table-column prop="date" label="日期" width="120" />
-        <el-table-column prop="orderCount" label="订单数" width="90" />
+      <CompatTable class="cs-table" :data="dailyTable" stripe size="small">
+        <CompatTableColumn prop="date" label="日期" width="120" />
+        <CompatTableColumn prop="orderCount" label="订单数" width="90" />
         <template v-if="!amountsHidden">
-        <el-table-column label="未税金额" width="140">
+        <CompatTableColumn label="未税金额" width="140">
           <template #default="{ row }">{{ money(row.taxableAmount) }}</template>
-        </el-table-column>
-        <el-table-column label="含税销售额" width="140">
+        </CompatTableColumn>
+        <CompatTableColumn label="含税销售额" width="140">
           <template #default="{ row }">{{ money(row.totalAmountWithTax) }}</template>
-        </el-table-column>
-        <el-table-column label="税额" width="120">
+        </CompatTableColumn>
+        <CompatTableColumn label="税额" width="120">
           <template #default="{ row }">{{ money(row.taxAmount) }}</template>
-        </el-table-column>
+        </CompatTableColumn>
         </template>
-      </el-table>
-    </el-card>
+      </CompatTable>
+    </UCard>
   </div>
 </template>
 

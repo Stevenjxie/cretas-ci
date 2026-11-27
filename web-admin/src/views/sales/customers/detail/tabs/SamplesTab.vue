@@ -9,21 +9,24 @@
 -->
 <template>
   <div class="samples-tab">
-    <el-empty :image-size="120">
+    <CompatEmpty :image-size="120">
       <template #description>
-        <p class="title">「样品单」当前未关联到此客户档案</p>
+        <p class="title">{{ t('sales.customers_detail_tabs_samplestab.text_4194ec821648') }}</p>
         <p class="hint">
-          ProductSample 数据模型目前通过 RD 需求单关联客户, 不直接挂客户档案.
-          客户级别的样品筛选尚未开放.
+          {{ t('sales.customers_detail_tabs_samplestab.text_0d6cb12d8718') }}
         </p>
-        <p class="hint">当前查阅样品请前往研发样品列表页面.</p>
+        <p class="hint">{{ t('sales.customers_detail_tabs_samplestab.text_d27fd13ec07d') }}</p>
       </template>
-      <el-button type="primary" plain disabled>敬请期待</el-button>
-    </el-empty>
+      <UButton color="primary" variant="outline" disabled>{{ t('sales.customers_detail_tabs_samplestab.action_483dc2130bcc') }}</UButton>
+    </CompatEmpty>
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatEmpty } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 defineProps<{
   customerId: string;
 }>();

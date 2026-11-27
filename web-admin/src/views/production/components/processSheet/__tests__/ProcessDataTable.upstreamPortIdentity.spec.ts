@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus, { ElMessageBox } from 'element-plus';
@@ -59,7 +60,7 @@ function mountTable(outputsCount: 1 | 2) {
       isFirstProcess: false, initialRows: [], upstreamItems, ownInventoryItems: [],
       viewMode: 'card', workflowContext: workflow(outputsCount),
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 
@@ -71,10 +72,10 @@ async function addAndExpand(wrapper: ReturnType<typeof mountTable>) {
 
 async function fillAndSubmit(wrapper: ReturnType<typeof mountTable>) {
   const sources = wrapper.findAll('[data-testid="upstream-source-line"]');
-  sources[0].findComponent({ name: 'ElSelect' }).vm.$emit('change', 'wip::A-001');
-  sources[0].findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', 10);
-  sources[1].findComponent({ name: 'ElSelect' }).vm.$emit('change', 'wip::B-001');
-  sources[1].findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', 1000);
+  sources[0].findComponent({ name: 'CompatSelect' }).vm.$emit('change', 'wip::A-001');
+  sources[0].findComponent({ name: 'CompatInputNumber' }).vm.$emit('update:model-value', 10);
+  sources[1].findComponent({ name: 'CompatSelect' }).vm.$emit('change', 'wip::B-001');
+  sources[1].findComponent({ name: 'CompatInputNumber' }).vm.$emit('update:model-value', 1000);
   const outputs = wrapper.findAll('[data-testid="workflow-output-line"]');
   outputs.forEach((output, index) => {
     output.find('[data-testid="output-quantity"]').findComponent({ name: 'ElInputNumber' }).vm.$emit('update:model-value', index + 1);

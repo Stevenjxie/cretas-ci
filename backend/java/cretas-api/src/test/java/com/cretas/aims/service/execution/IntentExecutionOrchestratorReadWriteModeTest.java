@@ -153,7 +153,11 @@ class IntentExecutionOrchestratorReadWriteModeTest {
         assertThat(response.getStatus()).isEqualTo("READ_MODE_WRITE_BLOCKED");
         assertThat(response.getAiMode()).isEqualTo("WRITE");
         assertThat(response.getIntentCode()).isEqualTo("MATERIAL_INBOUND_CREATE");
-        assertThat(response.getMessage()).isEqualTo("这是操作类请求，请切换到【操作】页处理。");
+        assertThat(response.getMessage()).isEqualTo("当前入口只能查询，未执行写操作。");
+        assertThat(response.getWriteNotAllowed().type())
+                .isEqualTo(IntentExecuteResponse.WriteNotAllowed.Type.WRITE_NOT_ALLOWED_HERE);
+        assertThat(response.getWriteNotAllowed().intentCode()).isEqualTo("MATERIAL_INBOUND_CREATE");
+        assertThat(response.getWriteNotAllowed().destination()).isNull();
         verify(dispatchService, never()).executeWithTool(any(), any(), any(), any(), any(), any(), any());
     }
 

@@ -7,7 +7,11 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.source.CreateSourceIndividualRequest;
 import com.cretas.aims.dto.source.RevokeSourceIndividualRequest;
 import com.cretas.aims.utils.TokenUtils;
+import java.io.IOException;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestHeader;
 import com.cretas.aims.dto.source.SourceIndividualDTO;
 import com.cretas.aims.dto.source.SourceIndividualDetailDTO;
@@ -52,7 +56,7 @@ public class SourceIndividualController {
 
     // ⚠️ 读权限那一组在下面**逐处展开**而不是抽成常量: 注解值必须是常量表达式,
     //    引用 String[] 变量编译不过(同 FormAssistantController 里那段说明)。
-    //    ⇒ 改读权限口径时四处(list / by-tag / {id} / {id}/detail)要一起改,
+    //    ⇒ 改读权限口径时列表、导出及详情要一起改,
     //    这是 Java 注解的硬限制, 不是疏忽。
 
     private final SourceIndividualService sourceIndividualService;
@@ -70,6 +74,16 @@ public class SourceIndividualController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String keyword) {
         return ApiResponse.success(sourceIndividualService.list(factoryId, page, size, keyword));
+    }
+
+    @RequirePermission({"warehouse:read", "warehouse:read_write", "inventory:read", "inventory:read_write"})
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> export(@PathVariable @NotBlank String factoryId,
+                                         @RequestParam(required = false) String keyword) throws IOException {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=source-individuals.xlsx")
+                .body(sourceIndividualService.export(factoryId, keyword));
     }
 
     /**

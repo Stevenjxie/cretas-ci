@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +43,7 @@ const detail = (stage = 'DETECTED', ownerUserId: number | null = null, resolutio
 function mountPanel(canWrite = true) {
   return mount(Panel, {
     props: { factoryId: 'F006', canWrite },
-    global: { plugins: [ElementPlus] },
+    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
     attachTo: document.body,
   });
 }
@@ -106,7 +107,7 @@ describe('ProcessParamCasePanel', () => {
       .mockResolvedValueOnce(ok(detail('DETECTED', 7)));
     await wrapper.find('[data-testid="param-case-open-case-1"]').trigger('click');
     await flushPromises();
-    wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 7);
+    wrapper.findAllComponents({ name: 'CompatSelect' })[0].vm.$emit('update:modelValue', 7);
     await flushPromises();
     await wrapper.find('[data-testid="param-case-assign"]').trigger('click');
     await flushPromises();
@@ -129,7 +130,7 @@ describe('ProcessParamCasePanel', () => {
     api.detail.mockResolvedValueOnce(ok(detail('EXECUTING', 7)));
     await wrapper.find('[data-testid="param-case-open-case-1"]').trigger('click');
     await flushPromises();
-    wrapper.findAllComponents({ name: 'ElSelect' }).at(-1)!.vm.$emit('update:modelValue', 'CORRECTED');
+    wrapper.findAllComponents({ name: 'CompatSelect' }).at(-1)!.vm.$emit('update:modelValue', 'CORRECTED');
     await flushPromises();
     await wrapper.find('[data-testid="param-case-note"]').setValue('已复核并纠正现场参数');
     api.resolve.mockRejectedValueOnce(new ApiError('异常已被别人更新, 请刷新后重试', 'CONFLICT', 409));
