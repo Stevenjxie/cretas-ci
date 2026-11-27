@@ -17,7 +17,10 @@ describe('PROTO-DEMO-LAST 追加：纯前端文案', () => {
     const gate = read('../../../../components/CapabilityGate.vue');
     expect(gate).not.toMatch(/:description="`/);
     expect(gate).not.toContain('${missing');
-    expect(gate).toContain('当前工厂暂未提供');
+    const key = 'common.dashboard.analysisNeedsUpload';
+    expect(gate).toContain(`:description="t('${key}')"`);
+    const zh = JSON.parse(read('../../../../locales/zh-CN/common.json'));
+    expect(zh[key]).toContain('当前工厂暂未提供');
     const dash = read('../../../smart-bi/Dashboard.vue');
     expect(dash).toContain("'门店数' : '销售网点数'");
     expect(dash).not.toContain("'门店数' : '网点数'");

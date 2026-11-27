@@ -1,4 +1,12 @@
 {
+  "common.dashboard.analysisNeedsUpload": "Carica i dati con i campi richiesti per visualizzare questa analisi.",
+  "common.chartInsightStatus.emptyPie": "Non ci sono valori da cui calcolare le quote.",
+  "common.chartInsightStatus.INSUFFICIENT_DATA": "Ci sono meno di due record confrontabili. Prova ad ampliare il periodo o ad allentare i filtri del grafico.",
+  "common.chartInsightStatus.BUDGET_EXHAUSTED": "Lo stabilimento ha raggiunto il limite di analisi automatica. Puoi comunque consultare i dati del grafico. Contatta l’amministratore per verificare l’utilizzo.",
+  "common.chartInsightStatus.RESULT_UNAVAILABLE": "Non è stato ancora possibile verificare un risultato. Puoi comunque consultare i dati e i dettagli del grafico.",
+  "common.chartInsightStatus.SERVICE_UNAVAILABLE": "L’analisi del grafico al momento non è disponibile. Consulta i dati del grafico o contatta l’amministratore.",
+  "common.chartInsightStatus.UNAUTHORIZED": "La sessione è scaduta. Accedi di nuovo per visualizzare l’analisi.",
+  "common.chartInsightStatus.PERMISSION_DENIED": "Il tuo account non può visualizzare l’analisi di questo grafico. Chiedi all’amministratore dello stabilimento di verificare le autorizzazioni.",
   "common.units.个": "unità",
   "common.units.只": "capo",
   "common.units.件": "articolo",

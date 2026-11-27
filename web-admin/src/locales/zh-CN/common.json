@@ -1,4 +1,12 @@
 {
+  "common.dashboard.analysisNeedsUpload": "该分析所需的数据维度当前工厂暂未提供，上传相关数据后即可查看",
+  "common.chartInsightStatus.emptyPie": "暂无可计算占比的数据。",
+  "common.chartInsightStatus.INSUFFICIENT_DATA": "当前只有一条或没有可比较的记录。可扩大日期范围，或放宽图表筛选条件。",
+  "common.chartInsightStatus.BUDGET_EXHAUSTED": "工厂的自动分析用量已达上限。可先查看图表数据，需要自动分析时请联系管理员确认用量。",
+  "common.chartInsightStatus.RESULT_UNAVAILABLE": "暂时没有可核实的分析结论。可先查看图表的数据和明细。",
+  "common.chartInsightStatus.SERVICE_UNAVAILABLE": "当前无法连接图表分析服务。可先查看图表数据，或联系管理员检查服务。",
+  "common.chartInsightStatus.UNAUTHORIZED": "登录已失效，请重新登录后查看分析。",
+  "common.chartInsightStatus.PERMISSION_DENIED": "当前账号无法查看这张图的分析，请联系工厂管理员核对权限。",
   "common.units.个": "个",
   "common.units.只": "只",
   "common.units.件": "件",

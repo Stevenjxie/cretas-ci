@@ -228,6 +228,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
 
     private String actionLabel(String action) {
         return switch (action) {
+            case "price:view" -> ErrorMessages.text("guard.permissionAction.priceView");
             case "read", "write", "read_write", "create", "approve" ->
                     ErrorMessages.text("guard.permissionAction." + action);
             default -> action;

@@ -3,6 +3,8 @@ package com.cretas.aims.service.smartbi;
 import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
@@ -12,8 +14,12 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 public final class DashboardInsightProjection {
-    private static final Map<String, String> OPERATING_METRICS = Map.of(
-            "ORDER_COUNT", "订单数", "bill_count", "账单数", "store_count", "门店数");
+    private record OperatingMetric(String promptLabel, String messageKey) {}
+
+    private static final Map<String, OperatingMetric> OPERATING_METRICS = Map.of(
+            "ORDER_COUNT", new OperatingMetric("订单数", "orders"),
+            "bill_count", new OperatingMetric("账单数", "bills"),
+            "store_count", new OperatingMetric("门店数", "stores"));
     private static final String NUMBER = "[0-9][0-9,.]*|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+";
     private static final String CURRENCY = "元|人民币|美元|港元|日元|欧元|CNY|RMB|USD|EUR|HKD|JPY|GBP|dollars?";
     private static final Pattern MONEY = Pattern.compile(
@@ -26,12 +32,17 @@ public final class DashboardInsightProjection {
     private DashboardInsightProjection() {}
 
     public static Map<String, BigDecimal> operatingCounts(DashboardResponse dashboard) {
+        return counts(dashboard, OperatingMetric::promptLabel);
+    }
+
+    private static Map<String, BigDecimal> counts(DashboardResponse dashboard,
+            java.util.function.Function<OperatingMetric, String> key) {
         var counts = new LinkedHashMap<String, BigDecimal>();
         if (dashboard.getKpiCards() != null) {
             for (KPICard card : dashboard.getKpiCards()) {
                 if (card != null && card.getKey() != null && card.getRawValue() != null
                         && OPERATING_METRICS.containsKey(card.getKey())) {
-                    counts.put(OPERATING_METRICS.get(card.getKey()), card.getRawValue());
+                    counts.put(key.apply(OPERATING_METRICS.get(card.getKey())), card.getRawValue());
                 }
             }
         }
@@ -39,10 +50,12 @@ public final class DashboardInsightProjection {
     }
 
     public static List<AIInsight> rules(DashboardResponse dashboard) {
-        return operatingCounts(dashboard).entrySet().stream()
-                .map(entry -> AIInsight.builder().level("INFO").category("经营概况")
-                        .message("本期" + entry.getKey() + "为 " + entry.getValue().stripTrailingZeros().toPlainString()
-                                + ("门店数".equals(entry.getKey()) ? " 家。" : " 单。"))
+        String language = RequestLocaleContext.currentLanguage();
+        String category = OutputMessages.render("dashboard-insights", language, "category");
+        return counts(dashboard, OperatingMetric::messageKey).entrySet().stream()
+                .map(entry -> AIInsight.builder().level("INFO").category(category)
+                        .message(OutputMessages.render("dashboard-insights", language, entry.getKey(),
+                                entry.getValue().stripTrailingZeros().toPlainString()))
                         .build())
                 .toList();
     }

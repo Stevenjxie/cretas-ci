@@ -93,4 +93,14 @@ describe('CapabilityGate', () => {
     expect(mountGate(['date', 'net_amount'], false)).toContain('上传相关数据');
     expect(mountGate(['customer_count'], true)).toContain('上传相关数据');
   });
+
+  it('keeps amount cards withheld even when upload capabilities are present', () => {
+    const wrapper = mount(CapabilityGate, {
+      props: { requires: ['amount'], cardId: 'test-card', amountsHidden: true, force: true },
+      slots: { default: 'AMOUNT CONTENT' },
+      global: { stubs: globalStubs },
+    });
+    expect(wrapper.text()).toContain('当前权限下不显示金额');
+    expect(wrapper.text()).not.toContain('AMOUNT CONTENT');
+  });
 });

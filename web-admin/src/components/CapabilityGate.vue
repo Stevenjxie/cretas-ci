@@ -25,12 +25,12 @@ const router = useRouter();
 const { hasAll, missingOf, available, loading, suggestions } = useCapability();
 
 const isLoading = computed(() => !props.force && loading.value && available.value === null);
-const satisfied = computed(() => props.force || hasAll(props.requires));
 const missing = computed(() => missingOf(props.requires));
 const fallbackMode = computed(() => props.fallback ?? 'placeholder');
 
 const hiddenByPermission = computed(() =>
   !!props.amountsHidden && props.requires.some(f => /amount|price|cost|revenue|profit/.test(f)));
+const satisfied = computed(() => !hiddenByPermission.value && (props.force || hasAll(props.requires)));
 
 /** spec v1.2: find the most specific unlock suggestion that would fix this card */
 const unlockHint = computed(() => {
@@ -60,7 +60,7 @@ function handleUnlock() {
     <el-empty v-if="hiddenByPermission" :description="t('common.dashboard.amountsHidden')" :image-size="80" />
     <el-empty
       v-else
-      description="该分析所需的数据维度当前工厂暂未提供，上传相关数据后即可查看"
+      :description="t('common.dashboard.analysisNeedsUpload')"
       :image-size="80"
     >
       <el-button

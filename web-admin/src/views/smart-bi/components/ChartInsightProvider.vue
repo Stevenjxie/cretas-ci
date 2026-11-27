@@ -40,7 +40,7 @@
   <ChartInsight :insight="insight" :loading="loading" :depth="depth" :factory-id="factoryId"
     :progressive="dataVersion !== undefined && chart !== null"
     :status-text="dataVersion !== undefined ? statusText : undefined" />
-  <p v-if="emptyPie" role="status">暂无可计算占比的数据。</p>
+  <p v-if="emptyPie" role="status">{{ t('common.chartInsightStatus.emptyPie') }}</p>
   <p v-else-if="(dataVersion === undefined || !chart) && statusText && !loading && !insight" role="status">{{ statusText }}</p>
 </template>
 
@@ -51,7 +51,8 @@ import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import ChartInsight from './ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
-import { extractPieSlices } from './chartInsight';
+import { extractPieSlices, hiddenChartMetric } from './chartInsight';
+import { useT } from '@/i18n-pilot/useT';
 import type { ChartWithMeta, UserPermissions } from './chartInsight';
 
 const props = withDefaults(
@@ -107,7 +108,9 @@ const props = withDefaults(
  * the parent v-for updates), this getter returns a new value and the composable's
  * deep watcher fires, re-evaluating insight state for this instance.
  */
+const { t } = useT();
 const emptyPie = computed(() => props.chart?.chartType?.toLowerCase() === 'pie'
+  && !hiddenChartMetric(props.chart, props.perms)
   && !extractPieSlices(props.chart.config).some(({ value }) => value > 0));
 const auth = getActivePinia() ? useAuthStore() : undefined;
 const permission = getActivePinia() ? usePermissionStore() : undefined;
@@ -128,22 +131,14 @@ const { insight, loading, unavailableReason } = useChartInsight(
   },
 );
 
-const unavailableMessages = new Map([
-  ['INSUFFICIENT_DATA', '当前只有一条或没有可比较的记录。可扩大日期范围，或放宽图表筛选条件。'],
-  ['BUDGET_EXHAUSTED', '工厂的自动分析用量已达上限。可先查看图表数据，需要自动分析时请联系管理员确认用量。'],
-  ['RESULT_UNAVAILABLE', '暂时没有可核实的分析结论。可先查看图表的数据和明细。'],
-  ['SERVICE_UNAVAILABLE', '当前无法连接图表分析服务。可先查看图表数据，或联系管理员检查服务。'],
-  ['UNAUTHORIZED', '登录已失效，请重新登录后查看分析。'],
-  ['PERMISSION_DENIED', '当前账号无法查看这张图的分析，请联系工厂管理员核对权限。'],
-]);
 const statusText = computed(() => {
   const reason = unavailableReason.value;
   if (props.hidePermissionDenied && reason === 'PERMISSION_DENIED') return undefined;
   if (reason) {
-    return unavailableMessages.get(reason) ?? unavailableMessages.get('RESULT_UNAVAILABLE');
+    return t(`common.chartInsightStatus.${reason}`);
   }
   if (props.requireTier2 && props.chart && !insight.value) {
-    return unavailableMessages.get('RESULT_UNAVAILABLE');
+    return t('common.chartInsightStatus.RESULT_UNAVAILABLE');
   }
   if (props.dataVersion !== undefined && insight.value) return undefined;
   return props.unavailableText;

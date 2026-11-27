@@ -27,6 +27,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
 import type { InsightResult, ChartWithMeta, UserPermissions } from '../chartInsight';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 // ─── Top-level mocks (hoisted by vitest) ──────────────────────────────────────
 
@@ -93,7 +94,25 @@ describe('ChartInsightProvider', () => {
   });
 
   afterEach(() => {
+    setExplicitLocale('zh-CN');
     vi.useRealTimers();
+  });
+
+  it.each([
+    ['en-US', 'Your account cannot view the analysis for this chart.', 'There are no values to calculate shares from.'],
+    ['it-IT', 'Il tuo account non può visualizzare l’analisi di questo grafico.', 'Non ci sono valori da cui calcolare le quote.'],
+  ] as const)('distinguishes restricted analysis from an empty pie in %s', async (locale, denied, empty) => {
+    setExplicitLocale(locale);
+    const pie: ChartWithMeta = { ...makeRankingChart(), chartType: 'pie', config: { series: [{ type: 'pie', data: [] }] } };
+    const wrapper = mount(ChartInsightProvider, {
+      props: { chart: { ...pie, amountsHidden: true }, perms: NO_FINANCE_PERMS },
+    });
+    expect(wrapper.get('[role="status"]').text()).toContain(denied);
+    expect(wrapper.text()).not.toContain(empty);
+    expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+    await wrapper.setProps({ chart: pie, perms: PERMS });
+    expect(wrapper.get('[role="status"]').text()).toContain(empty);
+    wrapper.unmount();
   });
 
   it.each([undefined, 'snapshot'])('only renders denial without the opt-out (%s)', async (dataVersion) => {

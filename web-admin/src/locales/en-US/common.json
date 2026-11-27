@@ -1,4 +1,12 @@
 {
+  "common.dashboard.analysisNeedsUpload": "Upload data with the required fields to view this analysis.",
+  "common.chartInsightStatus.emptyPie": "There are no values to calculate shares from.",
+  "common.chartInsightStatus.INSUFFICIENT_DATA": "There are fewer than two comparable records. Try expanding the date range or loosening the chart filters.",
+  "common.chartInsightStatus.BUDGET_EXHAUSTED": "This factory has reached its automatic analysis limit. You can still view the chart data. Contact your administrator to check usage.",
+  "common.chartInsightStatus.RESULT_UNAVAILABLE": "A finding could not be verified yet. You can still view the chart data and details.",
+  "common.chartInsightStatus.SERVICE_UNAVAILABLE": "Chart analysis is currently unavailable. View the chart data or contact your administrator.",
+  "common.chartInsightStatus.UNAUTHORIZED": "Your session has expired. Sign in again to view the analysis.",
+  "common.chartInsightStatus.PERMISSION_DENIED": "Your account cannot view the analysis for this chart. Ask your factory administrator to check your access.",
   "common.units.个": "unit",
   "common.units.只": "head",
   "common.units.件": "item",

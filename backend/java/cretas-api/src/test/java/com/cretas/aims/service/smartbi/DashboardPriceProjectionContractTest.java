@@ -1,5 +1,7 @@
 package com.cretas.aims.service.smartbi;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
+
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.controller.SmartBIAnalysisController;
 import com.cretas.aims.controller.SmartBIDashboardController;
@@ -219,6 +221,22 @@ class DashboardPriceProjectionContractTest {
             assertThat(data.path("departmentRanking")).isEmpty();
             assertThat(data.path("regionRanking")).isEmpty();
             assertThat(data.path("alerts").findValuesAsText("metric")).containsExactly("合格率");
+        }
+    }
+
+    @Test
+    void restrictedDashboardInsightsFollowTheRequestLanguageWithoutExposingAmounts() throws Exception {
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            String response = body(mvc, get(BASE + CUSTOM));
+            assertNoAmounts(response);
+            assertThat(mapper.readTree(response).path("data").path("aiInsights").findValuesAsText("message"))
+                    .containsExactly("Bills in this period: 45.", "Outlets in this period: 3.");
+        }
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            String response = body(mvc, get(BASE + CUSTOM));
+            assertNoAmounts(response);
+            assertThat(mapper.readTree(response).path("data").path("aiInsights").findValuesAsText("message"))
+                    .containsExactly("Conti nel periodo: 45.", "Punti vendita nel periodo: 3.");
         }
     }
 
