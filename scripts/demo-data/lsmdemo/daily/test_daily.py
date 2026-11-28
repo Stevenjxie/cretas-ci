@@ -117,7 +117,7 @@ class MasterDataTest(unittest.TestCase):
     master = {"productId": "sku", "customerId": "customer", "supplierId": "supplier", "rawWarehouseId": "raw-wh",
               "materialId": "raw", "packagingId": "pack", "workflowRevisionId": 850}
 
-    def preflight(self, revision, supplier_name, *, complete=True):
+    def preflight(self, revision, supplier_name, *, complete=True, supplier_id="supplier"):
         profile = {"kind": "workflow_revision", "id": revision, "status": "PUBLISHED",
                    "workflow_id": 708, "version": 2, "process_count": 6, "complete": complete}
         rows = [{"kind": "master", "type": key, "id": self.master[value]}
@@ -130,7 +130,7 @@ class MasterDataTest(unittest.TestCase):
         ]
         for ident in ("raw", "pack"):
             rows.extend(({"kind": "material", "id": ident},
-                         {"kind": "supplier_relation", "supplier_id": "supplier", "supplier_name": supplier_name,
+                         {"kind": "supplier_relation", "supplier_id": supplier_id, "supplier_name": supplier_name,
                           "active": True, "material_id": ident}))
         with tempfile.TemporaryDirectory() as directory:
             db = Mock()
@@ -150,6 +150,11 @@ class MasterDataTest(unittest.TestCase):
     def test_active_supplier_keeps_its_id_after_display_name_changes(self):
         chain = self.preflight(850, "供应商")
         self.assertEqual(chain.supplier_ids, {"supplier"})
+
+    def test_active_supplier_with_full_bom_coverage_can_replace_stale_pin(self):
+        chain = self.preflight(929, "覆盖全部物料的供应商", supplier_id="complete-supplier")
+        self.assertEqual(chain.supplier, "complete-supplier")
+        self.assertEqual(chain.supplier_ids, {"complete-supplier"})
 
     def test_incomplete_active_workflow_fails_closed(self):
         with self.assertRaisesRegex(DataProblem, "Published six-step workflow unavailable"):

@@ -202,7 +202,8 @@ class DailyChain(EXPAND["Expansion"]):
         if not rows:
             raise reads.EmptySample("Pinned-master preflight returned zero rows")
         observed = {row["type"]: row["id"] for row in rows if row["kind"] == "master"}
-        require(observed == {key: self.master[value] for key, value in keys.items() if key != "workflow"},
+        expected = {key: self.master[value] for key, value in keys.items() if key not in {"workflow", "supplier"}}
+        require(all(observed.get(key) == ident for key, ident in expected.items()),
                 "Pinned master ID no longer belongs to the active LSMDEMO tenant")
         boms = [row for row in rows if row["kind"] == "bom"]
         require(len(boms) == 1, "Expected one current BOM for the LSMDEMO SKU")
@@ -222,10 +223,12 @@ class DailyChain(EXPAND["Expansion"]):
         for row in rows:
             if row["kind"] == "supplier_relation" and row["active"]:
                 relations[row["supplier_id"]].add(row["material_id"])
-        self.supplier = self.master["supplierId"]
-        require(self.supplier in relations and relations[self.supplier] >= self.materials.keys(),
-                "Pinned active LSMDEMO supplier no longer covers the verified BOM")
-        self.supplier_ids = {self.supplier}
+        self.supplier_ids = {ident for ident, materials in relations.items() if materials >= self.materials.keys()}
+        require(self.supplier_ids, "No active LSMDEMO supplier covers the verified BOM")
+        preferred = self.master["supplierId"]
+        if self.ordinal:
+            require(preferred in self.supplier_ids, "Selected LSMDEMO supplier no longer covers the verified BOM")
+        self.supplier = preferred if preferred in self.supplier_ids else min(self.supplier_ids)
         self.workflows = [row["workflow"] for row in rows if row["kind"] == "approval"
                           and row["workflow"]["enabled"] and row["workflow"]["publish_status"] == "published"]
         require(not any(row["kind"] == "trigger_chain" and row["chain"]["enabled"] for row in rows), "An enabled trigger chain is in scope")

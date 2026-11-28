@@ -11,7 +11,7 @@ Aurora 于上海时间 23:00 读取 LSMDEMO 在用主数据与前七天摘要。
 任务目录为 `~/.local/share/cretas-lsmdemo-daily`，权限 `0700`。以下文件由运行账号持有且权限为 `0600`。
 
 - `credentials.env` 包含 `LSMDEMO_PREFLIGHT_PASSWORD` 和 `LSMDEMO_QUALITY_PASSWORD`，每行 `NAME=value`。读取时保留等号后原值。
-- `master-sample.json` 使用 P2 回执目录内确认的 LSMDEMO 主数据模板。客户和覆盖全部 BOM 的供应商按固定 ID 从在用主数据中核对。工艺随该 SKU 的当前 BOM 和已启用的发布修订核对。执行器验证新计划固定的版本，并从批次快照读取六道工序名称。
+- `master-sample.json` 使用 P2 回执目录内确认的 LSMDEMO 主数据模板。客户按固定 ID 核对，供应商按 LSMDEMO 归属、启用状态和 BOM 物料覆盖选取。工艺随该 SKU 的当前 BOM 和已启用的发布修订核对。执行器验证新计划固定的版本，并从批次快照读取六道工序名称。
 
 在两台机器部署同一份日跑源码和 #2319 执行器，Aurora 还要求同一检出树中的 `scripts/ops/aurora_chart_gateway.py`。用 Aurora 运行账号的 Python 虚拟环境安装 `requirements.txt`。推理期间检查 F006 套接字和内存压力，F006 开始工作时退出本次推理。
 
