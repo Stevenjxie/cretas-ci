@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/finetune"))
 
 import student_r2
-from student_curve import file_hash, prepare_evaluation, read, score, write
+from student_curve import file_hash, prepare_evaluation, read, resume_predictions, score, write
 from student_fingerprint import audit_split, ngram_report, split_for
 from student_gold_audit import gold_issues
 from student_luna import Luna, LunaStop
@@ -127,6 +127,24 @@ def test_prepare_zero_point_accepts_an_explicitly_resealed_50_48_split(tmp_path)
     prepare_evaluation(gold, out, frozen_counts=(50, 48))
     assert [row["id"] for row in read(out / "eval-input.jsonl")] == [row["id"] for row in held]
     assert read(out / "curve-manifest.jsonl")[0]["gold_sha256"] == file_hash(gold)
+
+
+def test_baseline_restart_pins_base_eval_gold_and_prediction_prefix(tmp_path):
+    checkpoint = tmp_path / "checkpoint.jsonl"
+    base = {"sha256": {"model": "base"}}
+    manifest = {"eval_sha256": "inputs", "gold_sha256": "gold", "points": {"0": None, "500": "train"}}
+    planned = [{"id": label} for label in ("a", "b")]
+    row = {"id": "a", "outcome": None}
+    write(checkpoint, [base, {**manifest, "points": {"0": None}}, row])
+    assert resume_predictions(checkpoint, base, manifest, planned) == [row]
+    for other_base, other_manifest, other_planned in (
+        ({"sha256": {"model": "other"}}, manifest, planned),
+        (base, {**manifest, "eval_sha256": "changed"}, planned),
+        (base, {**manifest, "gold_sha256": "changed"}, planned),
+        (base, manifest, planned[::-1]),
+    ):
+        with pytest.raises(ValueError, match="frozen test prefix"):
+            resume_predictions(checkpoint, other_base, other_manifest, other_planned)
 
 
 @pytest.mark.parametrize("family", [

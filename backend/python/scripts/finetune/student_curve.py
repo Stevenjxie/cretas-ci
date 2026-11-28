@@ -188,7 +188,18 @@ def verify_base(model, folder):
     return identity
 
 
-def run_mlx(folder, point, model, output, *, probe_steps=None):
+def resume_predictions(checkpoint, base, manifest, planned):
+    saved_base, saved_manifest, *predictions = read(checkpoint)
+    keys = ("eval_sha256", "gold_sha256")
+    ids = [row["id"] for row in predictions]
+    if (saved_base != base or any(saved_manifest[key] != manifest[key] for key in keys)
+            or not 0 < len(ids) < len(planned) or ids != [row["id"] for row in planned[:len(ids)]]
+            or any(set(row) != {"id", "outcome"} for row in predictions)):
+        raise ValueError("Baseline checkpoint does not match the model and frozen test prefix")
+    return predictions
+
+
+def run_mlx(folder, point, model, output, *, probe_steps=None, resume_zero=None):
     import platform
 
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -207,6 +218,8 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
         raise ValueError("Unprepared point or changed frozen evaluation prompt")
     if probe_steps is not None and (point != 500 or probe_steps != 100):
         raise ValueError("Use a 100-step readiness probe for the released 500-row point")
+    if resume_zero is not None and point:
+        raise ValueError("Only the untrained baseline can resume from predictions")
     adapter = None
     peak = None
     training_seconds = None
@@ -260,8 +273,10 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
             return
     network, tokenizer = load(str(model), adapter_path=str(adapter) if adapter else None)
     sampler = make_sampler(temp=0)
-    predictions = []
-    for row in read(eval_path):
+    planned = read(eval_path)
+    predictions = resume_predictions(resume_zero, base, manifest, planned) if resume_zero else []
+    resumed_count = len(predictions)
+    for row in planned[resumed_count:]:
         canada_clear()
         prompt = tokenizer.apply_chat_template(
             row["messages"], tokenize=False, add_generation_prompt=True, enable_thinking=False,
@@ -277,6 +292,7 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
         {"point": point, "backend": "mlx", "snapshot": model.name, "model": model.parent.parent.name,
          "eval_sha256": manifest["eval_sha256"], "gold_sha256": manifest["gold_sha256"],
          "base_sha256": base["sha256"], "inference_peak_bytes": memory(), "training_peak_bytes": peak,
+         "resumed_predictions": resumed_count,
          "training_seconds": training_seconds,
          "epochs": epochs,
          "max_sequence_length": max_length, "predictions_sha256": file_hash(output)},
@@ -403,6 +419,7 @@ def main():
     mode.add_argument("model", type=Path)
     mode.add_argument("out", type=Path)
     mode.add_argument("--probe-steps", type=int, choices=(100,))
+    mode.add_argument("--resume-zero", type=Path)
     mode = modes.add_parser("run-aurora-0")
     mode.add_argument("folder", type=Path)
     mode.add_argument("out", type=Path)
@@ -416,7 +433,8 @@ def main():
     elif args.mode == "prepare-zero":
         prepare_evaluation(args.gold, args.out, frozen_counts=args.frozen_counts)
     elif args.mode == "run-mlx":
-        run_mlx(args.folder, args.point, args.model, args.out, probe_steps=args.probe_steps)
+        run_mlx(args.folder, args.point, args.model, args.out,
+                probe_steps=args.probe_steps, resume_zero=args.resume_zero)
     elif args.mode == "run-aurora-0":
         run_aurora_0(args.folder, args.out)
     else:
