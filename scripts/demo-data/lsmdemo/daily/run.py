@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import signal
 import stat
 import sys
@@ -12,6 +13,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 import model
@@ -168,6 +170,7 @@ def business_run(db, state, day, evidence, *, execute):
         before = reads.counts(db)
         check_keys(db, directory, day)
         control.preflight()
+        evidence["workflow"] = control.workflow
         price, purchases = control.supplier_inputs()
         require(price * 96 < 5000, "Sales approval threshold may be exceeded")
         demands = {item["materialTypeId"]: item["quantity"] for item in purchases}
@@ -335,26 +338,34 @@ def run(args, configuration_error=None):
             raise configuration_error
         evidence["reason"] = measure_job(args, state, day, now, evidence)
         rc = 0
-    except (DataProblem, InvalidPlan) as error:
-        rc = 1
-        evidence["reason"] = str(error)
-    except (ConfigurationError, LoginUnavailable, model.ModelUnavailable, NoSample, reads.EmptySample,
-            ReadbackUnavailable) as error:
-        evidence["reason"] = str(error)
-    except (OSError, HTTPException, KeyboardInterrupt) as error:
-        evidence["reason"] = type(error).__name__
-    except Exception as error:
+    except (Exception, KeyboardInterrupt) as error:
         # Legacy chain assertions use RuntimeError/ValueError. Once the live identity
         # is established, preflight data failures are also business failures.
-        rc = 1 if evidence["stage"] in {"read_only_preflight", "model_plan", "pre_write_stock_check",
-                                       "run_daily_chains", "optional_events", "smartbi_etl", "complete"} else 2
-        evidence["reason"] = type(error).__name__
+        if isinstance(error, (DataProblem, InvalidPlan)):
+            rc = 1
+        elif not isinstance(error, (ConfigurationError, LoginUnavailable, model.ModelUnavailable, NoSample, reads.EmptySample,
+                                    ReadbackUnavailable, OSError, HTTPException, KeyboardInterrupt)):
+            rc = 1 if evidence["stage"] in {"read_only_preflight", "model_plan", "pre_write_stock_check",
+                                           "run_daily_chains", "optional_events", "smartbi_etl", "complete"} else 2
+        evidence["reason"] = failure_reason(error)
     finally:
         for secret in SECRETS:
             os.environ.pop(secret, None)
     with ledger:
         return finish(state, ledger, evidence, start, rc)
 
+
+def failure_reason(error):
+    if isinstance(error, HTTPError):
+        message = f"HTTP request failed with status {error.code}"
+    else:
+        message = str(error)
+    secrets = [os.environ[key] for key in SECRETS if os.environ.get(key)]
+    for value in sorted(secrets, key=len, reverse=True):
+        message = message.replace(value, "[redacted]")
+    message = re.sub(r"(?i)\bBearer\s+[^\s,'\"]+", "Bearer [redacted]", message)
+    message = re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]+", r"\1?[redacted]", message)
+    return f"{type(error).__name__}: {message[:500] or 'no additional details'}"
 
 class RunArguments(argparse.ArgumentParser):
     def error(self, message):

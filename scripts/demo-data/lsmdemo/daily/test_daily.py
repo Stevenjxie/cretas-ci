@@ -21,7 +21,7 @@ import reads
 import relay
 import run
 import schedule
-from chain import DailyChain, DailyTransport, EXPAND, TENANT
+from chain import DailyChain, DailyTransport, DataProblem, EXPAND, PILOT, TENANT
 from plan import InvalidPlan, unique_json, validate
 
 
@@ -111,6 +111,90 @@ class PlanTest(unittest.TestCase):
             model.generate(FRIDAY, CATALOG, [], [],
                            list_tags=lambda: {"pomelox-eval-qwen38-gsq-iq3s:20260910"}, infer=inference)
         inference.assert_not_called()
+
+
+class MasterDataTest(unittest.TestCase):
+    master = {"productId": "sku", "customerId": "customer", "supplierId": "supplier", "rawWarehouseId": "raw-wh",
+              "materialId": "raw", "packagingId": "pack", "workflowRevisionId": 850}
+
+    def preflight(self, revision, supplier_name, *, complete=True):
+        profile = {"kind": "workflow_revision", "id": revision, "status": "PUBLISHED",
+                   "workflow_id": 708, "version": 2, "process_count": 6, "complete": complete}
+        rows = [{"kind": "master", "type": key, "id": self.master[value]}
+                for key, value in PILOT["MASTER_VARS"].items() if key != "workflow"]
+        rows += [
+            {"kind": "workflow_revision", "id": 850, "status": "PUBLISHED", "process_count": 6, "complete": True},
+            {"kind": "bom", "recipe": {"id": "active-bom", "workflow_revision_id": revision, "status": "ACTIVE",
+                                      "unit": "盒", "net_content": 250, "net_unit": "g"}},
+            {"kind": "warehouse", "code": "WH-FG"},
+        ]
+        for ident in ("raw", "pack"):
+            rows.extend(({"kind": "material", "id": ident},
+                         {"kind": "supplier_relation", "supplier_id": "supplier", "supplier_name": supplier_name,
+                          "active": True, "material_id": ident}))
+        with tempfile.TemporaryDirectory() as directory:
+            db = Mock()
+            db.rows.side_effect = [rows, [profile]]
+            chain = DailyChain(Path(directory), FRIDAY, 0, db, {"started": 1}, self.master)
+            try:
+                chain.preflight()
+            finally:
+                chain.session.close()
+        return chain
+
+    def test_republished_workflow_matches_active_bom_instead_of_old_manifest_revision(self):
+        chain = self.preflight(929, "演示·供应商")
+        self.assertEqual(chain.workflow["id"], 929)
+        self.assertEqual(chain.workflow["version"], 2)
+
+    def test_active_supplier_keeps_its_id_after_display_name_changes(self):
+        chain = self.preflight(850, "供应商")
+        self.assertEqual(chain.supplier_ids, {"supplier"})
+
+    def test_incomplete_active_workflow_fails_closed(self):
+        with self.assertRaisesRegex(DataProblem, "Published six-step workflow unavailable"):
+            self.preflight(929, "供应商", complete=False)
+
+    def test_batch_uses_renamed_processes_from_the_verified_workflow(self):
+        config = {"productTypeId": "sku", "processes": [
+            {"processOrder": order, "processName": name}
+            for order, name in enumerate(("修油", "滚揉", "腌制", "熟制", "分切", "包装"), 1)
+        ]}
+        plan = {"selectedWorkflowId": 708, "selectedWorkflowVersion": 2}
+        # Exercise the real override on a lightweight chain with a verified preflight.
+        with tempfile.TemporaryDirectory() as directory:
+            real_chain = DailyChain(Path(directory), FRIDAY, 0, Mock(), {"started": 1}, self.master)
+            real_chain.workflow = {"workflow_id": 708, "version": 2}
+            self.addCleanup(real_chain.session.close)
+        with patch.object(EXPAND["Expansion"], "plan_and_batch", return_value=(plan, {}, config)):
+            self.assertEqual(real_chain.plan_and_batch({}, 94)[2], config)
+            with patch.dict(plan, {"selectedWorkflowVersion": 1}):
+                with self.assertRaisesRegex(DataProblem, "Plan did not pin the verified workflow"):
+                    real_chain.plan_and_batch({}, 94)
+            with patch.dict(config["processes"][0], {"processName": "演示·修油"}):
+                with self.assertRaisesRegex(DataProblem, "stale process name"):
+                    real_chain.plan_and_batch({}, 94)
+
+    def test_duplicate_display_names_do_not_hide_pinned_ids_or_required_materials(self):
+        rows = [{"kind": "clock", "day": FRIDAY.isoformat(), "started": 1}]
+        rows.extend({"kind": "prior", "day": n} for n in range(7))
+        rows.extend({"kind": kind, "id": ident, "name": name} for kind, ident, name in (
+            ("sku", "sku", "礼盒"), ("sku", "other-sku", "礼盒"),
+            ("customer", "customer", "餐饮"), ("customer", "other-customer", "餐饮"),
+            ("customer", "other-prefixed", "演示·其他"),
+            ("supplier", "supplier", "供应商"), ("supplier", "other-supplier", "供应商"),
+            ("material", "raw", "耗材"), ("material", "pack", "耗材"),
+            ("line", "line", "产线"), ("attendance", "worker", "员工"),
+        ))
+        _, catalog, mapping, _, _ = reads.load_catalog(
+            Mock(rows=Mock(side_effect=[rows, [{"enabled": 0}]])),
+            self.master, {"raw": {}, "pack": {}}, {"raw": 25, "pack": 94}, {"supplier"})
+        self.assertEqual(mapping["sku"], {"礼盒": "sku"})
+        self.assertEqual(mapping["customer"], {"餐饮": "customer"})
+        self.assertEqual(mapping["supplier"], {"供应商": "supplier"})
+        self.assertEqual(set(mapping["material"].values()), {"raw", "pack"})
+        self.assertEqual(mapping["material"][catalog["packaging"]], "pack")
+        self.assertEqual(list(catalog["demand_kg"].values()), [25])
 
 
 class SafetyTest(unittest.TestCase):
@@ -454,7 +538,7 @@ class SafetyTest(unittest.TestCase):
             for record in records:
                 self.assertEqual((record["exit_code"], record["chain_count"]), (2, 0))
                 status = json.loads((Path(temp) / f"status-{record['run_id']}.json").read_text())
-                self.assertEqual(status["reason"], "local model inventory unavailable")
+                self.assertEqual(status["reason"], "ModelUnavailable: local model inventory unavailable")
 
     def test_plist_targets_shanghai_23_in_both_aurora_seasons(self):
         state = HERE / "state"
@@ -527,6 +611,15 @@ class RunExitTest(unittest.TestCase):
             run.check_app_clock(Mock(gateway=lambda: {"app_business_date": "2026-11-28"}),
                                 {"day": FRIDAY.isoformat()}, evidence)
         self.measure(business, 1)
+
+    def test_failure_reason_keeps_class_and_message_without_credentials(self):
+        def business(_db, _state, _day, evidence, **_kwargs):
+            evidence["stage"] = "read_only_preflight"
+            raise RuntimeError("BOM assertion failed (test-secret)")
+
+        with patch.dict(os.environ, {"LSMDEMO_PREFLIGHT_PASSWORD": "test-secret"}):
+            status = self.measure(business, 1)
+        self.assertEqual(status["reason"], "RuntimeError: BOM assertion failed ([redacted])")
 
     def test_scheduled_skip_and_invalid_arguments_each_append_once(self):
         def cli(*argv):
