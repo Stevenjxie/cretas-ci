@@ -278,7 +278,7 @@ class ReportReversalMaterializationPostgresContractTest {
                     DROP COLUMN replacement_batch_id, DROP COLUMN replacement_settlement_number
                 """);
         new ResourceDatabasePopulator(new ClassPathResource(
-                "db/flyway/V20261127_91__settlement_batch_history.sql"))
+                "db/flyway/V20261128_75__settlement_batch_history.sql"))
                 .execute(java.util.Objects.requireNonNull(jdbc.getDataSource()));
         // Use the V83 body verbatim, with the function installed in this test's isolated schema.
         String v83 = new ClassPathResource("db/flyway/V20261029_83__revert_clerk_wip_allowance.sql")

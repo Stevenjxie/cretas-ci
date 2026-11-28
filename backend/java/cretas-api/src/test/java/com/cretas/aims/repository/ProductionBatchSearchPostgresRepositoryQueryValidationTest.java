@@ -103,7 +103,7 @@ class ProductionBatchSearchPostgresRepositoryQueryValidationTest {
                 )
                 """);
         new ResourceDatabasePopulator(new ClassPathResource(
-                "db/flyway/V20261127_91__settlement_batch_history.sql"))
+                "db/flyway/V20261128_75__settlement_batch_history.sql"))
                 .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         jdbcTemplate.execute("CREATE TABLE production_plans (id VARCHAR(191) PRIMARY KEY, factory_id VARCHAR(50) NOT NULL, plan_number VARCHAR(100) NOT NULL, planned_unit VARCHAR(32), deleted_at TIMESTAMP)");
         jdbcTemplate.execute("CREATE TABLE process_sheet_rows (id BIGSERIAL PRIMARY KEY, batch_id BIGINT, plan_id VARCHAR(191), deleted_at TIMESTAMP)");

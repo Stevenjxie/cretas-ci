@@ -145,7 +145,7 @@ class ProductionBatchRepositoryPostgresConcurrencyIT {
                 )
                 """);
         new ResourceDatabasePopulator(new ClassPathResource(
-                "db/flyway/V20261127_91__settlement_batch_history.sql"))
+                "db/flyway/V20261128_75__settlement_batch_history.sql"))
                 .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         jdbcTemplate.update("""
                 INSERT INTO production_batches
