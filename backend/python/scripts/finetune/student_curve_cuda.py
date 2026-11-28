@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import random
+import re
 import time
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def prompt_tokens(tokenizer, messages):
 def load_base(path):
     import bitsandbytes as bnb
     import torch
-    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Qwen3_5Config
 
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError("A BF16-capable CUDA GPU is required")
@@ -32,6 +33,8 @@ def load_base(path):
         llm_int8_skip_modules=["model.embed_tokens"],
     )
     config = AutoConfig.from_pretrained(path, local_files_only=True)
+    if not isinstance(config, Qwen3_5Config):
+        raise ValueError("Use the local Qwen3.5 architecture")
     # The upstream checkpoint includes a vision tower. Keep only the original text
     # weights, including the untied language-model head, for these text-only rows.
     model, loading = AutoModelForCausalLM.from_pretrained(
@@ -183,7 +186,14 @@ def main():
     import torch
 
     supplied = json.loads(args.base_manifest.read_text(encoding="utf-8"))
-    if supplied["model"] != "Qwen/Qwen3.5-9B" or args.model.name != supplied["revision"]:
+    config_path = args.model / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    text_config = config["text_config"]
+    shape = (text_config["hidden_size"], text_config["num_hidden_layers"], text_config["vocab_size"])
+    if (not re.fullmatch(r"[0-9a-f]{40}", supplied["revision"])
+            or args.model.name != supplied["revision"]
+            or file_hash(config_path) != supplied["sha256"]["config.json"]
+            or shape != (4096, 32, 248320)):
         raise ValueError("Use the pinned upstream Qwen3.5-9B snapshot")
     manifest, = read(args.curve / "curve-manifest.jsonl")
     eval_path = args.curve / "eval-input.jsonl"
