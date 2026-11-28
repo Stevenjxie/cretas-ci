@@ -9,8 +9,9 @@ def classify(start, end, counts, collected_at, now, latest_day):
     """Classify each calendar day using the previous 14 reporting days as baseline."""
     counts = {day: count or 0 for day, count in counts.items()}
     missing = collected_at is None
-    stale = not missing and (now.astimezone(timezone.utc) - collected_at.astimezone(timezone.utc) > timedelta(hours=36)
-                             or latest_day is None or (now.date() - latest_day).days > 2)
+    # 只有快照本身过期（采集超过 36 小时）才算 stale，与首页概览一致；
+    # 工厂最近几天没报工不能把已完整的历史区间标成过期。
+    stale = not missing and now.astimezone(timezone.utc) - collected_at.astimezone(timezone.utc) > timedelta(hours=36)
     result = defaultdict(list)
     # 今天之后的日子还没到，不算缺口；快照采集当天及之后的日子是「快照还没覆盖」，不是「没有报工」。
     last_day = min(end, now.date())
