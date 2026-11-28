@@ -216,9 +216,6 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
         train = folder / str(point) / "train.jsonl"
         if file_hash(train) != manifest["points"][str(point)]:
             raise ValueError("Prepared training rows changed")
-        # MLX requires validation rows. Use a fixed training-only loss probe,
-        # keeping all frozen evaluation prompts outside the trainer.
-        write(train.parent / "valid.jsonl", read(train)[:25])
         adapter = folder / str(point) / ("probe-adapter" if probe_steps else "adapter")
         if adapter.exists():
             raise ValueError("Point already has an adapter; use an isolated clean run directory")
