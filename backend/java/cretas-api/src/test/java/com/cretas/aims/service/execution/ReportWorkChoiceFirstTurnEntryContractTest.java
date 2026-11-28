@@ -77,6 +77,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
@@ -357,8 +358,24 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         @ValueSource(strings = {"/execute", "/execute/stream"})
         void modelSelectedReportResumesTheOriginalTaskAndStillRequiresWriteConfirmation(String endpoint)
                 throws Exception {
+            assertModelSelectionResumesOriginalReport(endpoint, true);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void lunaSelectionWithoutFallbackWriteHoldResumesTheOriginalTask(String endpoint) throws Exception {
+            assertModelSelectionResumesOriginalReport(endpoint, false);
+        }
+
+        private void assertModelSelectionResumesOriginalReport(String endpoint, boolean fallbackWriteHeld)
+                throws Exception {
             setupResumeHttp();
             String sessionId = suspendReportThroughHttp(endpoint);
+            if (!fallbackWriteHeld) {
+                when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(),
+                        any(), any(), any(), anyList(), anyMap()))
+                        .thenReturn(recognized(RESUME_TURN));
+            }
 
             JsonNode resumed = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
 
@@ -438,6 +455,30 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             assertThat(result.path("message").asText()).contains("production:read_write").doesNotContain("100");
             assertStillSuspended(result, sessionId);
             verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @Test
+        void platformActorWithTheSameNumericIdCannotResumeTheFactoryUsersReport() throws Exception {
+            setupResumeHttp();
+            String endpoint = "/execute/stream";
+            String sessionId = suspendReportThroughHttp(endpoint);
+            AuthenticatedActor platformActor = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN,
+                    USER, null, "platform_admin");
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), eq(null),
+                    eq(platformActor.role()), eq(null), any(), any()))
+                    .thenReturn(recognized(RESUME_TURN).toBuilder().requiresConfirmation(true)
+                            .timingMs(Map.of("fallbackWriteHeld", 1L)).build());
+            clearInvocations(repo);
+
+            // Omit the session ID so the turn reaches recognition instead of the earlier ownership rejection.
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, null, platformActor);
+
+            verify(aiIntentService).recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), eq(null),
+                    eq(platformActor.role()), eq(null), any(), any());
+            verify(repo, never()).findSuspendedByFactoryAndUser(F, USER);
+            assertThat(result.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
             verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
         }
 
@@ -532,11 +573,16 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         }
 
         private JsonNode httpTurn(String endpoint, String input, String sessionId, String role) throws Exception {
+            return httpTurn(endpoint, input, sessionId,
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, role));
+        }
+
+        private JsonNode httpTurn(String endpoint, String input, String sessionId, AuthenticatedActor actor)
+                throws Exception {
             IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(input).sessionId(sessionId).build();
-            AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, role);
             MvcResult result = mvc.perform(post("/api/mobile/{factoryId}/ai-intents" + endpoint, F)
                             .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
-                            .header("Authorization", "Bearer " + role).contentType(MediaType.APPLICATION_JSON)
+                            .header("Authorization", "Bearer " + actor.role()).contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(body)))
                     .andExpect(status().isOk()).andReturn();
             if (!endpoint.endsWith("/stream")) {

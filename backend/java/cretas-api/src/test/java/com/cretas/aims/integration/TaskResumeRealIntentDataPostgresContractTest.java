@@ -152,10 +152,9 @@ class TaskResumeRealIntentDataPostgresContractTest {
             assertThat(reportTask.suspend(LocalDateTime.now().minusMinutes(1))).isTrue();
             assertThat(spawnTask.suspend(LocalDateTime.now())).isTrue();
             when(sessions.findSuspendedByFactoryAndUser("F006", 1686L)).thenReturn(stack);
-            assertThat(service.tryResumeSelectedTask("F006", 1686L, null, "继续报工", false, intentNames, null))
-                    .as("只有目录关键词，模型没有选码").isEmpty();
-            assertThat(service.tryResumeSelectedTask("F006", 1686L, "REPORT_INVENTORY", "继续盘点", false,
-                    intentNames, null)).as("选了栈以外的意图").isEmpty();
+            assertThat(service.tryResumeSelectedTask("F006", 1686L, "REPORT_INVENTORY", "继续报工", false,
+                    intentNames, null)).as("即使原话包含真实目录的报工关键词，模型选了栈外意图也不能恢复").isEmpty();
+            assertThat(reportTask.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
             assertThat(service.tryResumeSelectedTask("F006", 1686L, report.getIntentCode(), "继续报工1830", false,
                     intentNames, null)).as("同码，但带新值").isEmpty();
             assertThat(service.tryResumeSelectedTask("F006", 1686L, report.getIntentCode(), "继续报工", false,

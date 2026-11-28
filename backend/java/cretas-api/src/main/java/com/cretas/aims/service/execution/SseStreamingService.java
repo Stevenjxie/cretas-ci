@@ -884,7 +884,7 @@ public class SseStreamingService {
             boolean needsClarification = conflictingWechatParameters || (explicitWechatNote.isEmpty()
                     && Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
                     && !Boolean.TRUE.equals(request.getForceExecute()));
-            boolean mayResumeSelectedTask = !openTaskAtStart && !negationVetoWrite
+            boolean mayResumeSelectedTask = trustedFactoryActor && !openTaskAtStart && !negationVetoWrite
                     && verifiedUpload == null && explicitWechatNote.isEmpty()
                     && !Boolean.TRUE.equals(request.getPreviewOnly()) && !Boolean.TRUE.equals(request.getSkipSlotFilling())
                     && mayResumeSelectedTask(matchResult, intent.getIntentCode(), taskState);
