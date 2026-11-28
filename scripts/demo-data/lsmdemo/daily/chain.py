@@ -106,7 +106,9 @@ class DailyTransport(EXPAND["ScopedHttp"]):
                 if isinstance(target, str) and re.fullmatch(ID_PART, target):
                     return target
         if method == "PUT" and url.netloc in STORAGE_HOSTS:
-            storage = re.fullmatch(rf"/({ID_PART})/attachments/record/PURCHASE_RECEIPT/[0-9a-f]{{64}}/[^/]+", url.path)
+            # Product-signed receipt keys can place date folders and a generated prefix before the file name.
+            storage = re.fullmatch(rf"/({ID_PART})/attachments/record/PURCHASE_RECEIPT/[0-9a-f]{{64}}/"
+                                   r"(?:[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9a-f]{16}_)?[^/]+", url.path)
             if storage:
                 return storage[1]
         return "unknown"

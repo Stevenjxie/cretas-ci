@@ -508,6 +508,28 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "window closed"):
             transport.open(Request("https://example.invalid/object", method="PUT"), timeout=1)
 
+    def test_dated_receipt_object_put_preserves_tenant_scope_before_send(self):
+        owner = Mock(spec=DailyChain)
+        owner.write_requests = []
+        transport = DailyTransport(owner)
+        origin = "https://cretas-media-a.oss-cn-shanghai.aliyuncs.com"
+        receipt = "/attachments/record/PURCHASE_RECEIPT/" + "a" * 64
+        suffix = "/2026/11/29/0123456789abcdef_LSM-20261129-01-simulated-receipt.pdf"
+        with patch.object(DailyTransport.__bases__[0], "open") as send:
+            try:
+                allowed = Request(origin + "/LSMDEMO" + receipt + suffix + "?signature=fixture", method="PUT")
+                transport.open(allowed, timeout=1)
+                for path in ("/F006" + receipt + suffix, "/LSMDEMO" + receipt + "/extra" + suffix,
+                             "/LSMDEMO" + receipt + suffix.replace("/11/", "/../"),
+                             "/LSMDEMO" + receipt + suffix.replace("29/", "29%2F")):
+                    with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "outside LSMDEMO"):
+                        transport.open(Request(origin + path, method="PUT"), timeout=1)
+                send.assert_called_once_with(allowed, 1)
+                self.assertEqual([record["target"] for record in owner.write_requests],
+                                 ["LSMDEMO", "F006", "unknown", "unknown", "unknown"])
+            finally:
+                transport.close()
+
     def test_alert_pull_requires_matching_ledger_status(self):
         row = dict.fromkeys(alerts.LEDGER_FIELDS)
         row.update(run_id="a" * 32, exit_code=2, mode="probe")
