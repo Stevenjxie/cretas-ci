@@ -38,6 +38,8 @@ class ExternalIntegrationMigrationPostgresContractTest {
 
     private static final String MIGRATION = "db/flyway/V20261115_51__factory_external_integrations.sql";
     private static final String COST_MIGRATION = "db/flyway/V20261121_01__external_snapshot_cost_datasets.sql";
+    private static final String PROCESS_LABOR_MIGRATION =
+            "db/flyway/V20261128_73__external_snapshot_process_labor_dataset.sql";
     private static final String HASH_A = "a".repeat(64);
 
     @Test
@@ -89,11 +91,20 @@ class ExternalIntegrationMigrationPostgresContractTest {
                     + "('F1', 'blacklake', 'project_cost', '2026-11-15 00:01', 1, '[]', '" + HASH_A + "')"));
             statement.execute(new String(new ClassPathResource(COST_MIGRATION).getInputStream().readAllBytes(),
                     StandardCharsets.UTF_8));
-            assertCheckListsExactly(connection, schema, "ck_ess_dataset", datasets);
+            assertCheckListsExactly(connection, schema, "ck_ess_dataset",
+                    List.of("report_output", "project_cost", "production_issue"));
             for (String dataset : List.of("project_cost", "production_issue")) {
                 assertDoesNotThrow(() -> statement.execute(snap + "('F1', 'blacklake', '" + dataset
                         + "', '2026-11-15 00:01', 1, '[]', '" + HASH_A + "')"));
             }
+            assertThrows(SQLException.class, () -> statement.execute(snap
+                    + "('F1', 'blacklake', 'project_cost_process', '2026-11-15 00:01', 1, '[]', '" + HASH_A + "')"),
+                    "工序人工迁移前不接收");
+            statement.execute(new String(new ClassPathResource(PROCESS_LABOR_MIGRATION).getInputStream().readAllBytes(),
+                    StandardCharsets.UTF_8));
+            assertCheckListsExactly(connection, schema, "ck_ess_dataset", datasets);
+            assertDoesNotThrow(() -> statement.execute(snap + "('F1', 'blacklake', 'project_cost_process',"
+                    + " '2026-11-15 00:01', 1, '[]', '" + HASH_A + "')"));
             assertThrows(SQLException.class, () -> statement.execute(snap
                     + "('F1', 'blacklake', 'report_output', '2026-11-15 00:01', 1, '[]', '" + HASH_A + "')"),
                     "同一采集时点只一行");

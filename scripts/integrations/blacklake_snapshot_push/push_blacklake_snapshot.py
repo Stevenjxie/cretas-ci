@@ -2,7 +2,7 @@
 
 采集仍在本机（计划任务 Cretas-Blacklake-Daily-0800 写 monitor.sqlite3），本脚本只做三件事：
   1. 只读打开 monitor.sqlite3，取最近一次 success 的采集轮；
-  2. 按白名单投影报工、工单成本和生产领料，只保留工单汇总人工成本；
+  2. 按白名单投影报工、工单成本、工单按工序人工（不含人员字段）和生产领料；
   3. 用平台签发的专用推送凭证 POST 到 47 的 /api/public/external-snapshots/push。
 
 凭据不出本机：推送凭证只存在本机 DPAPI 文件（当前 Windows 用户才能解开），⛔ 不进命令行参数、不进日志、不进仓库。
@@ -300,6 +300,44 @@ def project_work_order_cost(data: dict, projects: dict[str, dict]) -> list[dict]
     return sorted(rows, key=lambda row: row["workOrderCode"])
 
 
+# 黑湖 project_cost_detail 里 costType=2 是人工行（带 processName / outputDuration 秒）；材料行没有工序，不推。
+# 只投影非人员字段：明细 ID、工单号、工序名、人工金额、工时秒。
+_LABOR_COST_TYPE = "2"
+
+
+def _detail_id_key(value: str) -> tuple:
+    return (len(value), value)
+
+
+def project_process_labor(data: dict, work_orders: list[dict]) -> list[dict]:
+    """按工单拆工序的人工明细。只取已经进了 project_cost 数据集的工单（未删除、工单号不重复）。"""
+    by_cost_id = {}
+    pushed = {row["workOrderCode"]: row for row in work_orders}
+    for cost in _source_rows(data, "project_cost"):
+        if cost.get("deleted") is True or cost.get("projectCostId") is None:
+            continue
+        code = _text(cost.get("projectCode"), "projectCode")
+        if code in pushed:
+            by_cost_id[_text(cost.get("projectCostId"), "projectCostId")] = pushed[code]
+    rows = []
+    for detail in _source_rows(data, "project_cost_detail"):
+        if str(detail.get("costType")) != _LABOR_COST_TYPE or detail.get("projectCostId") is None:
+            continue
+        order = by_cost_id.get(_text(detail.get("projectCostId"), "projectCostId"))
+        if order is None:
+            continue
+        duration = _amounts(detail, {"durationSeconds": "outputDuration"})
+        rows.append({
+            "detailId": _text(detail.get("id"), "projectCostDetail.id"),
+            "costDate": order["costDate"],
+            "workOrderCode": order["workOrderCode"],
+            "processName": _text(detail.get("processName"), "processName"),
+            **_amounts(detail, {"laborAmount": "amount"}, required=("laborAmount",)),
+            **duration,
+        })
+    return sorted(rows, key=lambda row: (row["workOrderCode"], _detail_id_key(row["detailId"])))
+
+
 def project_production_issue(data: dict, projects: dict[str, dict]) -> list[dict]:
     rows = []
     for order in _source_rows(data, "stock_order"):
@@ -336,6 +374,8 @@ def build_request(config: dict, cycle: dict, payload: dict) -> dict:
     projects = _project_index(source) if "project_cost" in source or "stock_order" in source else {}
     if "project_cost" in source:
         datasets["project_cost"] = project_work_order_cost(source, projects)
+        if "project_cost_detail" in source:
+            datasets["project_cost_process"] = project_process_labor(source, datasets["project_cost"])
     if "stock_order" in source:
         datasets["production_issue"] = project_production_issue(source, projects)
     for name, rows in datasets.items():
