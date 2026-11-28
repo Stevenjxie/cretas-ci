@@ -108,6 +108,7 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
     if not candidates:
         raise ModelUnavailable("no approved local model installed")
     error = None
+    invalid_output = False
     for attempt in range(1, 4):
         if attempt > 1:
             # Ollama can still be unloading the previous keep_alive=0 request.
@@ -124,6 +125,7 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
             if len(candidates) > 1:
                 candidates.pop(0)
         except (TypeError, ValueError, ArithmeticError) as exc:
+            invalid_output = True
             error = str(exc) if isinstance(exc, InvalidPlan) else "malformed JSON"
         else:
             record["outcome"] = "validated"
@@ -131,4 +133,6 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
         finally:
             record["elapsed_seconds"] = round(time.monotonic() - started, 3)
         record["outcome"] = error
-    raise ModelUnavailable("no valid business plan after three local attempts")
+    if invalid_output:
+        raise InvalidPlan("no valid business plan after three local attempts")
+    raise ModelUnavailable("no usable local inference after three local attempts")

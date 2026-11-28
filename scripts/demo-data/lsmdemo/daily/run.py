@@ -10,12 +10,13 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import model
 import reads
-from chain import DailyChain, LoginUnavailable, PILOT, require, save
+from chain import DailyChain, DataProblem, LoginUnavailable, PILOT, check_request_scope, require, save
 from plan import InvalidPlan, validate
 from relay import ReadbackUnavailable, WindowsReads
 from schedule import FIRST_BUSINESS_DAY
@@ -24,7 +25,12 @@ from schedule import FIRST_BUSINESS_DAY
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / ".local/share/cretas-lsmdemo-daily"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+IS_POSIX = os.name == "posix"
 SECRETS = {"LSMDEMO_PREFLIGHT_PASSWORD", "LSMDEMO_QUALITY_PASSWORD"}
+UNAVAILABLE_EVENT_APIS = {
+    "cold_chain": "No factory-scoped API to submit temperature readings that can produce a cold-chain alert",
+    "attendance": "No factory-scoped API to create a late/missing-punch exception for a selected worker and day",
+}
 
 
 class NoSample(RuntimeError):
@@ -35,15 +41,11 @@ class ConfigurationError(RuntimeError):
     pass
 
 
-class ScopeChanged(RuntimeError):
+class StockConflict(DataProblem):
     pass
 
 
-class StockConflict(RuntimeError):
-    pass
-
-
-class IncompleteDay(RuntimeError):
+class IncompleteDay(DataProblem):
     pass
 
 
@@ -117,7 +119,7 @@ def check_scope(before, after, evidence):
                          if after[factory][table] != old} for factory in reads.OUTSIDE}
     if any(changes.values()):
         evidence["outside_changes"] = {factory: changes for factory, changes in changes.items() if changes}
-        raise ScopeChanged("outside-tenant table counts changed")
+    check_request_scope(evidence.get("write_requests", []))
 
 
 def check_app_clock(db, clock, evidence):
@@ -151,9 +153,12 @@ def peripherals(control, plan, event_targets):
 
 def business_run(db, state, day, evidence, *, execute):
     evidence["stage"] = "live_identity"
+    evidence["unavailable_event_apis"] = UNAVAILABLE_EVENT_APIS
     directory = state / day.isoformat()
     master = PILOT["read_master"](state / "master-sample.json")
-    control = DailyChain(directory / "control", day, 0, db, {"started": time.time()}, master, execute=execute)
+    requests = evidence.setdefault("write_requests", [])
+    control = DailyChain(directory / "control", day, 0, db, {"started": time.time()}, master,
+                         execute=execute, write_requests=requests)
     before = None
     try:
         control.login()
@@ -208,7 +213,7 @@ def business_run(db, state, day, evidence, *, execute):
             key = f"LSM-{day:%Y%m%d}-{ordinal:02d}"
             pins = {**master, "productId": mapping["sku"][item["sku"]], "supplierId": mapping["supplier"][item["supplier"]],
                     "customerId": mapping["customer"][item["customer"]]}
-            runner = DailyChain(directory / key, day, ordinal, db, clock, pins)
+            runner = DailyChain(directory / key, day, ordinal, db, clock, pins, write_requests=requests)
             try:
                 result = runner.execute_plan(item, catalog, mapping)
                 evidence["chains"].append({key: result[key] for key in (
@@ -216,7 +221,6 @@ def business_run(db, state, day, evidence, *, execute):
                     "raw_to_net_yield_pct", "rejected_boxes", "good_box_yield_pct")})
             finally:
                 runner.session.close()
-            check_scope(before, reads.counts(db), evidence)
         evidence["stage"] = "optional_events"
         evidence["event_ids"] = peripherals(control, plan, event_targets)
         evidence["stage"] = "smartbi_etl"
@@ -224,97 +228,150 @@ def business_run(db, state, day, evidence, *, execute):
         evidence["facts"] = reads.facts(db, day, [row["batch"] for row in evidence["chains"]])
         rows = db.rows((HERE.parent / "p2r2-side-effects.sql").read_text(encoding="utf-8"),
                        {"started": str(clock["started"])}, database="smartbi_prod_db")
+        if not rows:
+            raise NoSample("Cretas LLM audit returned zero rows")
         require(len(rows) == 1 and rows[0]["kind"] == "llm_usage" and rows[0]["count"] == 0,
                 "Cretas LLM audit did not read back zero")
         evidence["cretas_llm_count"] = rows[0]["count"]
         evidence["stage"] = "complete"
     finally:
         control.session.close()
+        check_request_scope(requests)
         if before:
-            after = reads.counts(db)
             evidence["before_counts"] = before
-            evidence["after_counts"] = after
-            check_scope(before, after, evidence)
-            evidence["outside_counts_unchanged"] = True
+            failed = sys.exc_info()[0] is not None
+            try:
+                after = reads.counts(db)
+            except ReadbackUnavailable:
+                if not failed:
+                    raise
+                evidence["after_counts_unavailable"] = True
+            else:
+                evidence["after_counts"] = after
+                check_scope(before, after, evidence)
     if evidence["stage"] == "complete":
         save(directory / "complete.json", {"run_id": evidence["run_id"], "facts": evidence["facts"]})
 
 
-def finish(state, evidence, started, rc):
+def check_state(state):
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = state.lstat()
+    if not stat.S_ISDIR(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700)):
+        raise ConfigurationError("state directory must be owner-only")
+
+
+def open_ledger(state):
+    check_state(state)
+    fd = os.open(state / "ledger.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    return os.fdopen(fd, "a", encoding="utf-8")
+
+
+def finish(state, ledger, evidence, started, rc):
     evidence.update(exit_code=rc, elapsed_seconds=round(time.monotonic() - started, 3), chain_count=len(evidence["chains"]))
-    save(state / f"status-{evidence['run_id']}.json", evidence)
+    try:
+        save(state / f"status-{evidence['run_id']}.json", evidence)
+    except OSError:
+        rc = rc or 2
+        evidence.update(exit_code=rc, reason=evidence["reason"] + " (status file unavailable)")
     line = {key: evidence[key] for key in ("run_id", "business_date", "batch_count", "chain_count", "elapsed_seconds",
-                                            "exit_code", "stage", "mode")}
-    with (state / "ledger.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line, ensure_ascii=True) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    print(json.dumps(line, ensure_ascii=True), flush=True)
+                                            "exit_code", "stage", "mode", "reason")}
+    record = json.dumps(line, ensure_ascii=True)
+    ledger.write(record + "\n")
+    ledger.flush()
+    os.fsync(ledger.fileno())
+    print(record, flush=True)
     return rc
 
 
-def run(args):
+def measure_job(args, state, day, now, evidence):
+    if args.mode == "scheduled":
+        if args.date or args.state != DEFAULT_STATE:
+            raise ConfigurationError("scheduled runs use the current day and canonical state")
+        if day < FIRST_BUSINESS_DAY or now.hour != 23 or now.minute >= 56:
+            evidence["stage"] = "schedule_skipped"
+            return "outside the Shanghai schedule window"
+        evidence["mode"] = "execute"
+    if args.mode == "probe":
+        evidence["stage"] = "forced_local_model_probe"
+        model.tags(args.probe_model_port)
+        raise NoSample("diagnostic endpoint unexpectedly answered; no write path exists")
+    execute = evidence["mode"] == "execute"
+    if execute and (sys.platform != "darwin" or state.resolve() != DEFAULT_STATE.resolve()):
+        raise ConfigurationError("production execution requires the Aurora runtime and canonical state directory")
+    if execute and (day < FIRST_BUSINESS_DAY or day != now.date()):
+        raise NoSample("execute requires an eligible current Shanghai business date")
+    if not IS_POSIX:
+        raise ConfigurationError("live runner requires a POSIX runtime")
+    os.environ["TZ"] = "Asia/Shanghai"
+    time.tzset()
+    with admission(state):
+        credentials(state)
+        with WindowsReads(state) as db:
+            business_run(db, state, day, evidence, execute=execute)
+    return "completed"
+
+
+def run(args, configuration_error=None):
     start = time.monotonic()
-    day = args.date or datetime.now(SHANGHAI).date()
-    state = args.state.expanduser().resolve()
+    now = datetime.now(SHANGHAI)
+    day = args.date or now.date()
     os.umask(0o077)
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
     evidence = {"run_id": uuid.uuid4().hex, "factory_id": "LSMDEMO", "business_date": day.isoformat(),
                 "mode": args.mode, "stage": "configuration", "started_at": datetime.now(timezone.utc).isoformat(),
                 "batch_count": 0, "chains": [], "model": []}
-    rc = 2
-    if os.name == "posix" and (state.stat().st_uid != os.getuid() or stat.S_IMODE(state.stat().st_mode) != 0o700):
-        print(json.dumps({**evidence, "exit_code": rc, "reason": "state directory must be owner-only"}), flush=True)
-        return rc
     try:
-        if args.mode == "probe":
-            evidence["stage"] = "forced_local_model_probe"
-            model.tags(args.probe_model_port)
-            raise NoSample("diagnostic endpoint unexpectedly answered; no write path exists")
-        if args.mode == "execute" and (sys.platform != "darwin" or state != DEFAULT_STATE.resolve()):
-            raise ConfigurationError("production execution requires the Aurora runtime and canonical state directory")
-        if args.mode == "execute" and (day < FIRST_BUSINESS_DAY or day != datetime.now(SHANGHAI).date()):
-            raise NoSample("execute requires an eligible current Shanghai business date")
-        if os.name != "posix":
-            raise ConfigurationError("live runner requires a POSIX runtime")
-        os.environ["TZ"] = "Asia/Shanghai"
-        time.tzset()
-        with admission(state):
-            credentials(state)
-            with WindowsReads(state) as db:
-                business_run(db, state, day, evidence, execute=args.mode == "execute")
+        state = args.state.expanduser().absolute()
+        ledger = open_ledger(state)
+    except (OSError, ConfigurationError, RuntimeError) as error:
+        configuration_error = ConfigurationError(
+            str(error) if isinstance(error, ConfigurationError) else "requested state or ledger is unavailable")
+        state = DEFAULT_STATE.with_name(DEFAULT_STATE.name + "-failures")
+        ledger = open_ledger(state)
+
+    rc = 2
+    try:
+        if configuration_error:
+            raise configuration_error
+        evidence["reason"] = measure_job(args, state, day, now, evidence)
         rc = 0
-    except (ScopeChanged, StockConflict, IncompleteDay) as error:
+    except (DataProblem, InvalidPlan) as error:
         rc = 1
         evidence["reason"] = str(error)
-    except (ConfigurationError, LoginUnavailable, model.ModelUnavailable, NoSample, reads.EmptyFacts,
+    except (ConfigurationError, LoginUnavailable, model.ModelUnavailable, NoSample, reads.EmptySample,
             ReadbackUnavailable) as error:
         evidence["reason"] = str(error)
+    except (OSError, HTTPException, KeyboardInterrupt) as error:
+        evidence["reason"] = type(error).__name__
     except Exception as error:
-        rc = 1 if evidence["stage"] in {"model_plan", "pre_write_stock_check", "run_daily_chains",
-                                       "optional_events", "smartbi_etl", "complete"} else 2
-        evidence["reason"] = str(error) if isinstance(error, InvalidPlan) else type(error).__name__
+        # Legacy chain assertions use RuntimeError/ValueError. Once the live identity
+        # is established, preflight data failures are also business failures.
+        rc = 1 if evidence["stage"] in {"read_only_preflight", "model_plan", "pre_write_stock_check",
+                                       "run_daily_chains", "optional_events", "smartbi_etl", "complete"} else 2
+        evidence["reason"] = type(error).__name__
     finally:
         for secret in SECRETS:
             os.environ.pop(secret, None)
-        finish(state, evidence, start, rc)
-    return rc
+    with ledger:
+        return finish(state, ledger, evidence, start, rc)
+
+
+class RunArguments(argparse.ArgumentParser):
+    def error(self, message):
+        raise ConfigurationError("invalid command-line arguments")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = RunArguments(description=__doc__)
     parser.add_argument("mode", choices=("preflight", "execute", "scheduled", "probe"))
     parser.add_argument("--date", type=date.fromisoformat)
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--probe-model-port", type=int, default=1)
-    args = parser.parse_args()
-    if args.mode == "scheduled":
-        if args.date or args.state != DEFAULT_STATE:
-            parser.error("scheduled runs use the current day and canonical state")
-        now = datetime.now(SHANGHAI)
-        if now.date() < FIRST_BUSINESS_DAY or now.hour != 23 or now.minute >= 56:
-            return 0
-        args.mode = "execute"
+    args = argparse.Namespace(mode="invalid")
+    try:
+        parser.parse_args(namespace=args)
+    except ConfigurationError as error:
+        return run(args, error)
 
     def interrupted(_signum, _frame):
         raise NoSample("run interrupted")

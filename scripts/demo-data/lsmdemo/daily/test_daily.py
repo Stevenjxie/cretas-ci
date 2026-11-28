@@ -1,11 +1,14 @@
 import copy
+import io
 import json
+import os
 import plistlib
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -86,7 +89,7 @@ class PlanTest(unittest.TestCase):
     def test_model_retries_twice_and_fails_closed(self):
         inference = Mock(return_value="not JSON")
         audit = []
-        with self.assertRaisesRegex(model.ModelUnavailable, "three local attempts"):
+        with self.assertRaisesRegex(InvalidPlan, "three local attempts"):
             model.generate(FRIDAY, CATALOG, [], audit, list_tags=lambda: set(model.MODELS), infer=inference)
         self.assertEqual(inference.call_count, 3)
         self.assertEqual([item["outcome"] for item in audit], ["malformed JSON"] * 3)
@@ -137,6 +140,7 @@ class SafetyTest(unittest.TestCase):
         factory.assert_called_once()
         generate.assert_not_called()
         control.mutation.assert_not_called()
+        self.assertEqual(set(evidence.get("unavailable_event_apis", {})), {"cold_chain", "attendance"})
 
     def test_pending_checkpoint_does_not_bypass_key_and_warehouse_checks_after_model(self):
         db = Mock()
@@ -224,14 +228,36 @@ class SafetyTest(unittest.TestCase):
                 chain.request("POST", path, body)
         chain.session.open.assert_not_called()
 
-    def test_foreign_tenant_delta_fails_closed(self):
+    def test_foreign_tenant_count_drift_and_script_write_have_different_exit_codes(self):
         before = {factory: {"sales_orders": 12} for factory in reads.OUTSIDE}
         after = copy.deepcopy(before)
-        after["F006"]["sales_orders"] += 1
-        status = {}
-        with self.assertRaises(run.ScopeChanged):
-            run.check_scope(before, after, status)
-        self.assertEqual(status["outside_changes"], {"F006": {"sales_orders": 1}})
+        after["LIUSHANMEN"]["sales_orders"] += 1
+
+        for requests, expected in (([], 0), ([{"method": "POST", "target": "LIUSHANMEN"}], 1)):
+            with self.subTest(expected=expected):
+                def measure(_db, _state, _day, evidence, **_kwargs):
+                    evidence["write_requests"] = requests
+                    run.check_scope(before, after if expected == 0 else before, evidence)
+
+                status = RunExitTest().measure(measure, expected)
+                if expected == 0:
+                    self.assertEqual(status["outside_changes"], {"LIUSHANMEN": {"sales_orders": 1}})
+                else:
+                    self.assertEqual(status["write_requests"], requests)
+
+    def test_transport_rejects_and_logs_foreign_write_before_send(self):
+        owner = Mock()
+        owner.write_requests = []
+        with patch.object(DailyTransport.__bases__[0], "open") as send:
+            transport = DailyTransport(owner)
+            try:
+                request = Request(run.PILOT["ORIGIN"] + "/api/mobile/LIUSHANMEN/sales/orders", method="POST")
+                with self.assertRaisesRegex(RuntimeError, "outside LSMDEMO"):
+                    transport.open(request, timeout=1)
+                self.assertEqual(owner.write_requests, [{"method": "POST", "target": "LIUSHANMEN"}])
+                send.assert_not_called()
+            finally:
+                transport.close()
 
     def test_application_business_date_must_agree_with_database(self):
         db = Mock()
@@ -364,6 +390,20 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "matching fact IDs"):
             alerts.verify(snapshot, now=now)
 
+    def test_alert_pull_uses_request_audit_for_new_success_rows(self):
+        row = dict.fromkeys(alerts.LEDGER_FIELDS)
+        row.update(run_id="c" * 32, exit_code=0, mode="execute", business_date="2026-11-27",
+                   chain_count=1, reason="completed")
+        status = {**row, "factory_id": "LSMDEMO", "chains": [{"batch": 42}], "facts": {"count": 1, "ids": ["42"]},
+                  "cretas_llm_count": 0, "outside_changes": {"LIUSHANMEN": {"sales_orders": 1}},
+                  "write_requests": [{"method": "POST", "target": "LSMDEMO"}]}
+        snapshot = {"ledger": [row], "status": status, "daily_evidence": status}
+        now = datetime(2026, 11, 28, 3, tzinfo=timezone.utc)
+        self.assertEqual(alerts.verify(snapshot, now=now), 0)
+        status["write_requests"][0]["target"] = "LIUSHANMEN"
+        with self.assertRaisesRegex(ValueError, "isolation evidence"):
+            alerts.verify(snapshot, now=now)
+
     def test_windows_rejects_unlisted_sql_and_write_sql_before_47(self):
         pg = Mock()
         approved = relay.queries()
@@ -389,9 +429,10 @@ class SafetyTest(unittest.TestCase):
 
     def test_zero_or_wrong_fact_ids_are_rejected(self):
         db = Mock()
-        db.rows.return_value = [{"count": 0, "ids": []}]
-        with self.assertRaises(reads.EmptyFacts):
-            reads.facts(db, FRIDAY, [42])
+        for response in ([], [{"count": 0, "ids": []}]):
+            db.rows.return_value = response
+            with self.subTest(response=response), self.assertRaises(reads.EmptyFacts):
+                reads.facts(db, FRIDAY, [42])
         db.rows.return_value = [{"count": 1, "ids": ["999"]}]
         with self.assertRaisesRegex(RuntimeError, "exact LSMDEMO batch ID"):
             reads.facts(db, FRIDAY, [42])
@@ -427,6 +468,133 @@ class SafetyTest(unittest.TestCase):
             self.assertEqual(event.hour, 23)
             self.assertEqual(event.astimezone(schedule.AURORA).hour, local_hour)
             self.assertEqual(schedule.next_trigger(event), event.replace(day=6))
+
+
+class RunExitTest(unittest.TestCase):
+    def assert_record(self, path, execute, expected):
+        ledger = path / "ledger.jsonl"
+        before = ledger.read_bytes().splitlines() if ledger.exists() else []
+        with redirect_stdout(io.StringIO()):
+            rc = execute()
+        self.assertEqual(rc, expected)
+        after = ledger.read_bytes().splitlines() if ledger.exists() else []
+        self.assertEqual(len(after) - len(before), 1)
+        self.assertEqual(after[:-1], before)
+        row = json.loads(after[-1])
+        self.assertEqual(row["exit_code"], rc)
+        self.assertTrue(row["reason"])
+        status = json.loads((path / f"status-{row['run_id']}.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["reason"], row["reason"])
+        return status
+
+    def measure(self, business, expected):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(run, "IS_POSIX", True, create=True), patch.object(run.time, "tzset", create=True),
+              patch.object(run, "admission", return_value=nullcontext()), patch.object(run, "credentials"),
+              patch.object(run, "WindowsReads"), patch.object(run, "business_run", side_effect=business)):
+            state = Path(directory)
+            if hasattr(os, "getuid"):
+                state.chmod(0o700)
+            with patch.object(run, "check_state", create=True):
+                return self.assert_record(state, lambda: run.run(Mock(date=FRIDAY, mode="preflight", state=state)), expected)
+
+    def test_one_ledger_row_for_business_outcomes(self):
+        cases = (
+            ("preflight_complete", None, 0),
+            ("read_only_preflight", run.StockConflict("stock"), 1),
+            ("read_only_preflight", run.IncompleteDay("unfinished"), 1),
+            ("model_plan", InvalidPlan("invalid"), 1),
+            ("live_identity", run.LoginUnavailable("positive control failed"), 2),
+            ("model_plan", model.ModelUnavailable("offline"), 2),
+            ("smartbi_etl", reads.EmptyFacts("zero facts"), 2),
+            ("smartbi_etl", relay.ReadbackUnavailable("relay"), 2),
+            ("run_daily_chains", TimeoutError("transport"), 2),
+            ("run_daily_chains", KeyboardInterrupt(), 2),
+            ("run_daily_chains", RuntimeError("conservation"), 1),
+            ("live_identity", RuntimeError("master input"), 2),
+        )
+        for stage, error, expected in cases:
+            with self.subTest(stage=stage, error=error):
+                def business(_db, _state, _day, evidence, **_kwargs):
+                    evidence["stage"] = stage
+                    if error:
+                        raise error
+                self.measure(business, expected)
+
+    def test_preflight_data_mismatch_returns_one(self):
+        def business(_db, _state, _day, evidence, **_kwargs):
+            evidence["stage"] = "read_only_preflight"
+            run.check_app_clock(Mock(gateway=lambda: {"app_business_date": "2026-11-28"}),
+                                {"day": FRIDAY.isoformat()}, evidence)
+        self.measure(business, 1)
+
+    def test_scheduled_skip_and_invalid_arguments_each_append_once(self):
+        def cli(*argv):
+            with patch.object(sys, "argv", ["run.py", *argv]):
+                try:
+                    return run.main()
+                except SystemExit as error:
+                    return error.code
+
+        with (tempfile.TemporaryDirectory() as directory, patch.object(run, "DEFAULT_STATE", Path(directory)),
+              patch.object(run.signal, "signal")):
+            state = Path(directory)
+            with patch.object(run, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 11, 28, 22, tzinfo=run.SHANGHAI)
+                self.assert_record(state, lambda: cli("scheduled"), 0)
+            self.assert_record(state, lambda: cli("scheduled", "--date", "2026-11-28"), 2)
+            self.assert_record(state, lambda: cli("bogus"), 2)
+
+    def test_pre_measurement_exits_each_append_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            probe = Mock(mode="probe", state=state, date=FRIDAY, probe_model_port=1)
+            preflight = Mock(mode="preflight", state=state, date=FRIDAY)
+            execute = Mock(mode="execute", state=state, date=FRIDAY)
+            cases = (
+                (probe, ((model, "tags", Mock(return_value=set())),), "unexpectedly answered"),
+                (execute, ((run.sys, "platform", "linux"),), "Aurora runtime"),
+                (execute, ((run.sys, "platform", "darwin"), (run, "DEFAULT_STATE", state)), "eligible current"),
+                (preflight, ((run, "IS_POSIX", False),), "POSIX runtime"),
+                (preflight, ((run, "admission", Mock(side_effect=run.NoSample("lock busy"))),), "lock busy"),
+                (preflight, ((run, "admission", Mock(return_value=nullcontext())),), "FileNotFoundError"),
+            )
+            for args, mocks, reason in cases:
+                with self.subTest(reason=reason), ExitStack() as stack:
+                    stack.enter_context(patch.object(run.time, "tzset", create=True))
+                    stack.enter_context(patch.object(run, "IS_POSIX", True, create=True))
+                    for obj, name, value in mocks:
+                        stack.enter_context(patch.object(obj, name, value, create=True))
+                    status = self.assert_record(state, lambda: run.run(args), 2)
+                    self.assertIn(reason, status["reason"])
+
+    def test_status_write_failure_still_appends_a_ledger_row(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(run, "save", side_effect=OSError):
+            state = Path(directory)
+            args = Mock(mode="probe", state=state, date=FRIDAY, probe_model_port=1)
+            with patch.object(model, "tags", return_value=set()), redirect_stdout(io.StringIO()):
+                self.assertEqual(run.run(args), 2)
+            rows = (state / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(rows), 1)
+            row = json.loads(rows[0])
+            self.assertEqual(row["exit_code"], 2)
+            self.assertIn("status file unavailable", row["reason"])
+
+    @unittest.skipUnless(hasattr(os, "getuid"), "POSIX ownership checks")
+    def test_unsafe_state_and_uncreatable_state_use_failure_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            unsafe = root / "unsafe"
+            unsafe.mkdir(mode=0o755)
+            unsafe.chmod(0o755)
+            blocked = root / "file"
+            blocked.touch()
+            failure_state = root / "canonical-failures"
+            with patch.object(run, "DEFAULT_STATE", root / "canonical"):
+                for state in (unsafe, blocked):
+                    with self.subTest(state=state):
+                        self.assert_record(failure_state, lambda: run.run(Mock(date=FRIDAY, mode="preflight", state=state)), 2)
+                self.assertFalse((unsafe / "ledger.jsonl").exists())
 
 
 if __name__ == "__main__":

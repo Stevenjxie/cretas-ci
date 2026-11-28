@@ -41,7 +41,11 @@ PACKAGING_CONSUMPTION_SQL = """
 """
 
 
-class EmptyFacts(RuntimeError):
+class EmptySample(RuntimeError):
+    pass
+
+
+class EmptyFacts(EmptySample):
     pass
 
 
@@ -112,6 +116,8 @@ def packaging_consumption(db, plan, batch):
 
 def load_catalog(db, master, material_rows, demands, supplier_ids):
     rows = db.rows((HERE / "catalog.sql").read_text(encoding="utf-8"))
+    if not rows:
+        raise EmptySample("LSMDEMO catalog query returned zero rows")
     groups = defaultdict(dict)
     duplicates = defaultdict(set)
     for row in rows:
@@ -151,6 +157,8 @@ def load_catalog(db, master, material_rows, demands, supplier_ids):
     clock, = [row for row in rows if row["kind"] == "clock"]
     history = [{key: float(value) if isinstance(value, Decimal) else value for key, value in row.items() if key != "kind"}
                for row in rows if row["kind"] == "prior"]
+    if not history:
+        raise EmptySample("Daily history returned zero date buckets")
     if len(history) != 7:
         raise RuntimeError("daily history did not yield seven date buckets")
     return clock, catalog, mapping, events, history
@@ -162,6 +170,8 @@ def facts(db, day, ids):
         FROM public.fact_production_batch f WHERE f.factory_id = 'LSMDEMO' AND f.stat_date = :'day'::date
           AND f.source_pk = ANY(string_to_array(:'ids', '_'));
     """, {"day": day.isoformat(), "ids": "_".join(map(str, ids))}, database="smartbi_prod_db")
+    if not rows:
+        raise EmptyFacts("SmartBI fact query returned zero rows")
     row, = rows
     if not ids or row["count"] == 0:
         raise EmptyFacts("SmartBI returned no same-day facts for the run")

@@ -27,11 +27,13 @@ EXPAND = runpy.run_path(str(PARENT / "p2r3-expand.py"))
 PILOT = EXPAND["PILOT"]
 AUTH = "/api/mobile/auth"
 FACTORY, TENANT, ORIGIN = (PILOT[key] for key in ("FACTORY", "TENANT", "ORIGIN"))
-save, require = (PILOT[key] for key in ("atomically_write", "require"))
+save = PILOT["atomically_write"]
 verify_balances = EXPAND["verify_balances"]
 verify_issued_lots = EXPAND["verify_issued_lots"]
 SAFE_REJECTIONS = {"数据已存在，请勿重复提交", "确认收货前必须上传供应商供货单或收货凭证"}
 ID_PART = r"[A-Za-z0-9_-]+"
+STORAGE_HOSTS = {"cretas-media-a.oss-cn-shanghai.aliyuncs.com", "cretas-media.oss-cn-shanghai.aliyuncs.com"}
+ETL_TRIGGER = "/api/smartbi/factory/etl/trigger"
 WRITES = {
     "POST": re.compile("|".join((
         r"/sales/orders", rf"/sales/orders/{ID_PART}/confirm", r"/purchase/orders",
@@ -52,19 +54,66 @@ class LoginUnavailable(RuntimeError):
     pass
 
 
+class DataProblem(RuntimeError):
+    pass
+
+
+class ScopeChanged(DataProblem):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise DataProblem(reason)
+
+
+def check_request_scope(requests):
+    if any(row["target"] != FACTORY for row in requests):
+        raise ScopeChanged("Business write request targeted a route outside LSMDEMO")
+
+
 class DailyTransport(EXPAND["ScopedHttp"]):
     def __init__(self, owner):
         super().__init__(ORIGIN, build_opener(ProxyHandler({}), PILOT["PREFLIGHT"]["NoRedirects"]()))
         self.owner = owner
 
     def open(self, request, timeout):
-        if request.get_method() != "GET" and urlsplit(request.full_url).netloc != self.origin:
-            self.owner.assert_write_day()
+        method = request.get_method()
+        url = urlsplit(request.full_url)
+        if method not in {"GET", "HEAD", "OPTIONS"}:
+            if url.netloc != self.origin:
+                self.owner.assert_write_day()
+            if not (method == "POST" and url.scheme == "https" and url.netloc == self.origin
+                    and url.path == AUTH + "/unified-login" and not url.query):
+                event = {"method": method, "target": self.write_target(method, url, request.data)}
+                self.owner.write_requests.append(event)
+                check_request_scope((event,))
         return super().open(request, timeout)
+
+    def write_target(self, method, url, data):
+        # Capture destination only. Auth headers, signed URLs and payloads never go in the request log.
+        if url.scheme != "https" or url.fragment or any(part in url.path for part in ("..", "\\", "%")):
+            return "unknown"
+        if url.netloc == self.origin:
+            mobile = re.fullmatch(rf"/api/mobile/({ID_PART})/.+", url.path)
+            if mobile:
+                return mobile[1]
+            if method == "POST" and url.path == ETL_TRIGGER and not url.query:
+                try:
+                    target = json.loads(data).get("factoryId")
+                except (ValueError, TypeError, AttributeError):
+                    return "unknown"
+                if isinstance(target, str) and re.fullmatch(ID_PART, target):
+                    return target
+        if method == "PUT" and url.netloc in STORAGE_HOSTS:
+            storage = re.fullmatch(rf"/({ID_PART})/attachments/record/PURCHASE_RECEIPT/[0-9a-f]{{64}}/[^/]+", url.path)
+            if storage:
+                return storage[1]
+        return "unknown"
 
 
 class DailyChain(EXPAND["Expansion"]):
-    def __init__(self, directory, day, ordinal, db, clock, master, *, execute=True):
+    def __init__(self, directory, day, ordinal, db, clock, master, *, execute=True, write_requests=None):
         self.directory = directory
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.master = master
@@ -76,6 +125,7 @@ class DailyChain(EXPAND["Expansion"]):
         self.db = db
         self.query = db.rows
         self.started = int(clock["started"])
+        self.write_requests = write_requests if write_requests is not None else []
         self.session = DailyTransport(self)
         self.bearer = None
         self.manifest = directory / "p2-created-ids.json"
@@ -149,6 +199,8 @@ class DailyChain(EXPAND["Expansion"]):
         keys = PILOT["MASTER_VARS"]
         rows = self.query((PARENT / "p2r2-pilot-preflight.sql").read_text(encoding="utf-8"),
                           {key: self.master[value] for key, value in keys.items()})
+        if not rows:
+            raise reads.EmptySample("Pinned-master preflight returned zero rows")
         observed = {row["type"]: row["id"] for row in rows if row["kind"] == "master"}
         require(observed == {key: self.master[value] for key, value in keys.items() if key != "workflow"},
                 "Pinned master ID no longer belongs to the active LSMDEMO tenant")
