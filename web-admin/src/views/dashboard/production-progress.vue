@@ -9,8 +9,9 @@ import { CS_TOKENS } from '@/styles/csTokens'
 import { ref, onMounted, onBeforeUnmount, computed, nextTick } from 'vue'
 import { useProductionProgress } from './useProductionProgress'
 import { useAuthStore } from '@/store/modules/auth'
-import { ElMessage } from 'element-plus'
+import { useCompatMessages } from '@/components/compat/messages'
 
+const { ElMessage } = useCompatMessages()
 const authStore = useAuthStore()
 const factoryId = computed(() => authStore.factoryId)
 const { loading, data, today, nowText, errorMsg, stale, lastSuccessText,
@@ -70,15 +71,14 @@ onBeforeUnmount(() => {
     <div class="header">
       <div class="header-left">
         <div class="title">生产进度数字看板</div>
-        <div class="subtitle">Production Progress Dashboard · B8</div>
       </div>
       <div class="header-center">
         <div class="date-big">{{ today }}</div>
         <div class="clock">{{ nowText }}</div>
       </div>
       <div class="header-right">
-        <el-button @click="toggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏展示' }}</el-button>
-        <el-button type="primary" :loading="loading" @click="refreshAll">刷新</el-button>
+        <UButton color="neutral" variant="outline" class="fullscreen-button" @click="toggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏展示' }}</UButton>
+        <UButton color="primary" :loading="loading" @click="refreshAll">刷新</UButton>
       </div>
     </div>
 
@@ -120,10 +120,9 @@ onBeforeUnmount(() => {
       <div class="summary-card overall">
         <div class="summary-label">整体进度</div>
         <div class="summary-value big-pct">{{ data.summary.overallProgressPct }}%</div>
-        <el-progress
-          :percentage="data.summary.overallProgressPct"
-          :stroke-width="12"
-          :show-text="false"
+        <UProgress
+          :model-value="data.summary.overallProgressPct"
+          :ui="{ base: 'wall-progress-track' }"
           :color="CS_TOKENS.primary"
         />
       </div>
@@ -151,10 +150,9 @@ onBeforeUnmount(() => {
           </div>
           <div class="plan-pct">{{ plan.progressPct }}%</div>
         </div>
-        <el-progress
-          :percentage="plan.progressPct"
-          :stroke-width="18"
-          :show-text="false"
+        <UProgress
+          :model-value="plan.progressPct"
+          :ui="{ base: 'wall-progress-track' }"
           :color="statusColor(plan.status)"
         />
         <div class="processes">
@@ -225,12 +223,6 @@ onBeforeUnmount(() => {
   color: #ffffff;
   letter-spacing: 2px;
 }
-.header-left .subtitle {
-  font-size: 14px;
-  color: #64748b;
-  margin-top: 4px;
-  letter-spacing: 1px;
-}
 .header-center {
   text-align: center;
 }
@@ -247,8 +239,16 @@ onBeforeUnmount(() => {
   margin-top: 4px;
 }
 .header-right {
-  min-width: 100px;
-  text-align: right;
+  display: flex;
+  gap: 8px;
+}
+.fullscreen-button {
+  color: #f8fafc;
+  background: #1e293b;
+  box-shadow: inset 0 0 0 1px #475569;
+}
+.fullscreen-button:hover {
+  background: #334155;
 }
 
 .summary-row {
@@ -299,8 +299,9 @@ onBeforeUnmount(() => {
 .summary-value.big-pct { color: var(--cs-primary); }
 .summary-card.done .summary-value { color: #67c23a; }
 .summary-card.progress .summary-value { color: var(--cs-primary); }
-.summary-card.overall :deep(.el-progress-bar__outer) {
+.summary-card.overall :deep(.wall-progress-track) {
   background-color: rgba(255,255,255,0.1);
+  height: 12px;
   margin-top: 10px;
 }
 
@@ -367,8 +368,9 @@ onBeforeUnmount(() => {
   color: var(--cs-primary);
   line-height: 1;
 }
-.plan-card :deep(.el-progress-bar__outer) {
+.plan-card :deep(.wall-progress-track) {
   background-color: rgba(255,255,255,0.08);
+  height: 18px;
 }
 .processes {
   display: flex;
