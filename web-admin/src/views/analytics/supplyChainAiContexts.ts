@@ -1,7 +1,8 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
-import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { plainNumber, summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { QuantitySummary } from './quantitySummary';
 import type { ListSource } from './supplyChainInsight';
+import { i18n } from '@/i18n';
 
 export interface SupplyChainAiInput {
   loaded: boolean;
@@ -25,7 +26,7 @@ export interface SupplyChainAiInput {
   statusText: { purchase: (s: string) => string; material: (s: string) => string; production: (s: string) => string; sales: (s: string) => string };
 }
 
-const n = (v: number, digits = 2) => Number(v).toLocaleString('zh-CN', { maximumFractionDigits: digits });
+const n = (v: number, digits = 2) => plainNumber(v, digits);
 const qtyText = (q: QuantitySummary) => (q.value !== null ? `${n(q.value)}${q.unit ?? ''}`
   : q.reason === 'mixed-units' ? '多单位，不能相加' : q.reason === 'missing-unit' ? '单位缺失，不能汇总' : '数据异常');
 const partial = (s: ListSource) => (s.total > s.listed ? `（只取了前 ${s.listed} 条，共 ${s.total} 条）` : '');
@@ -37,7 +38,7 @@ const partial = (s: ListSource) => (s.total > s.listed ? `（只取了前 ${s.li
 export function buildSupplyChainAiContexts(input: SupplyChainAiInput): AnalysisChartContext[] {
   const dataScope = input.dateRange?.[0] ? `${input.dateRange[0]} 至 ${input.dateRange[1]}` : '未选日期（各列表最近记录）';
   if (!input.loaded) {
-    return [{ key: 'supply-chain-flow', title: '供应链流向', dataSummary: '尚未加载', dataScope, unavailableMetrics: ['全部环节'] }];
+    return [{ key: 'supply-chain-flow', title: i18n.global.t('common.pageAiCtx.supplyChainFlow'), dataSummary: '尚未加载', dataScope, unavailableMetrics: ['全部环节'] }];
   }
   const { summary: s, sources } = input;
   const unavailableMetrics: string[] = [];
@@ -59,12 +60,12 @@ export function buildSupplyChainAiContexts(input: SupplyChainAiInput): AnalysisC
     if (sources.sales.ok) parts.push(`出库/销售额 ¥${n(s.salesTotal)}${partial(sources.sales)}`);
     else { parts.push('出库/销售额 读取失败'); unavailableMetrics.push('出库/销售额'); }
   }
-  const contexts: AnalysisChartContext[] = [{ key: 'supply-chain-flow', title: '供应链流向', dataSummary: parts.join('；'), dataScope, unavailableMetrics }];
+  const contexts: AnalysisChartContext[] = [{ key: 'supply-chain-flow', title: i18n.global.t('common.pageAiCtx.supplyChainFlow'), dataSummary: parts.join('；'), dataScope, unavailableMetrics }];
 
   if (sources.purchase?.ok) {
     contexts.push({
       key: 'purchase-orders',
-      title: '采购订单',
+      title: i18n.global.t('common.pageAiCtx.purchaseOrders'),
       dataSummary: summarizeRows(input.purchaseOrders, (o) => `${o.orderNumber} ${o.supplierName}${input.canViewPurchasePrice ? ` ${o.totalAmount == null ? '—' : `¥${n(o.totalAmount)}`}` : ''} ${input.statusText.purchase(o.status)}`, 8) || '没有采购订单',
       dataScope,
     });
@@ -72,7 +73,7 @@ export function buildSupplyChainAiContexts(input: SupplyChainAiInput): AnalysisC
   if (sources.material.ok) {
     contexts.push({
       key: 'material-receipts',
-      title: '入库记录',
+      title: i18n.global.t('common.pageAiCtx.inboundRecords'),
       dataSummary: summarizeRows(input.materialBatches, (b) => `${b.batchNumber} ${b.materialName ?? '—'} ${b.receiptQuantity == null ? '—' : n(b.receiptQuantity, 1)}${b.unit ? ` ${b.unit}` : ''} ${input.statusText.material(b.status)}`, 8) || '没有入库记录',
       dataScope,
     });
@@ -80,7 +81,7 @@ export function buildSupplyChainAiContexts(input: SupplyChainAiInput): AnalysisC
   if (sources.batches.ok) {
     contexts.push({
       key: 'production-batches',
-      title: '生产批次',
+      title: i18n.global.t('common.pageAiCtx.productionBatches'),
       dataSummary: summarizeRows(input.productionBatches, (b) => `${b.batchNumber} ${b.productTypeName || '—'} 计划 ${b.plannedQuantity ?? '-'}${b.unit ? ` ${b.unit}` : ''} 实际 ${b.actualQuantity ?? '-'}${b.actualQuantity != null && b.unit ? ` ${b.unit}` : ''} ${input.statusText.production(b.status)}`, 8) || '没有生产批次',
       dataScope,
     });
@@ -88,7 +89,7 @@ export function buildSupplyChainAiContexts(input: SupplyChainAiInput): AnalysisC
   if (sources.sales.ok) {
     contexts.push({
       key: 'sales-orders',
-      title: '出库/销售',
+      title: i18n.global.t('common.pageAiCtx.outboundSales'),
       dataSummary: summarizeRows(input.salesOrders, (o) => `${o.orderNumber} ${o.customerName}${input.canViewPrice ? ` ¥${n(o.totalAmount)}` : ''} ${input.statusText.sales(o.status)}`, 8) || '没有销售订单',
       dataScope,
     });

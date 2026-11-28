@@ -5,6 +5,7 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { LaborEfficiencyCompareDTO } from '@/api/laborEfficiency';
+import { i18n } from '@/i18n';
 
 export interface LaborEfficiencyAiInput {
   rows: readonly LaborEfficiencyCompareDTO[];
@@ -20,7 +21,7 @@ const money = (v: number | null | undefined) => (v == null ? '—' : `¥${v.toFi
 
 export function buildLaborEfficiencyAiContexts(input: LaborEfficiencyAiInput): AnalysisChartContext[] {
   const dataScope = `${input.startDate} 至 ${input.endDate}，${input.productName || '全部产品'}，实际 vs 报价人工成本`;
-  const base = { key: 'labor-cost-compare', title: '批次人工成本对比', dataScope };
+  const base = { key: 'labor-cost-compare', title: i18n.global.t('common.pageAiCtx.batchLaborCost'), dataScope };
   if (input.loadError) return [{ ...base, dataSummary: `加载失败：${input.loadError}`, unavailableMetrics: ['人工成本偏差'] }];
   if (!input.loaded) return [{ ...base, dataSummary: '尚未加载', unavailableMetrics: ['人工成本偏差'] }];
   if (!input.rows.length) return [{ ...base, dataSummary: '所选日期范围没有可对比的批次' }];

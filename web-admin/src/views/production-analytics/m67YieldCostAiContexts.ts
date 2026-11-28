@@ -4,6 +4,7 @@
  */
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { i18n } from '@/i18n';
 
 export interface M67StepInput {
   processName: string;
@@ -54,7 +55,7 @@ export function buildM67YieldCostAiContexts(input: M67YieldCostAiInput): Analysi
     : input.loading ? '加载中' : (!input.target || !input.hasData) ? '尚未选择订单或批次，还没有核算数据' : '';
   if (notReady) {
     return [
-      { key: 'm67-kpi', title: '核算指标', dataSummary: notReady, dataScope, unavailableMetrics: ['整批出成率', '单盒成本', '单盒人工', '产出盒数'] },
+      { key: 'm67-kpi', title: i18n.global.t('common.pageAiCtx.costingKpis'), dataSummary: notReady, dataScope, unavailableMetrics: ['整批出成率', '单盒成本', '单盒人工', '产出盒数'] },
     ];
   }
 
@@ -70,14 +71,14 @@ export function buildM67YieldCostAiContexts(input: M67YieldCostAiInput): Analysi
   const contexts: AnalysisChartContext[] = [
     {
       key: 'm67-kpi',
-      title: '核算指标',
+      title: i18n.global.t('common.pageAiCtx.costingKpis'),
       dataSummary: `整批出成率 ${yieldText}；单盒成本 ${input.singleBoxCost == null ? `未归集 (${input.missingCostItemCount} 项待处理)` : `${input.singleBoxCost.toFixed(2)} 元/盒`}；单盒人工 ${input.singleBoxLaborCost == null ? '未归集' : `${input.singleBoxLaborCost.toFixed(2)} 元/盒`}；产出盒数 ${input.boxCount == null ? '算不出 (缺克重换算)' : `${num1(input.boxCount)} 盒`}`,
       dataScope,
       unavailableMetrics: kpiUnavailable,
     },
     {
       key: 'm67-step-yield',
-      title: '逐道出成率 · 工序汇总',
+      title: i18n.global.t('common.pageAiCtx.stepYield'),
       dataSummary: input.steps.length
         ? summarizeRows(input.steps, (s) => `${s.processName} ${s.totalInput} ${s.inputUnit || 'kg'} → ${s.totalOutput} ${s.outputUnit || 'kg'}，出成率 ${s.avgYieldRate == null ? '算不出' : `${(s.avgYieldRate * 100).toFixed(1)}%`}`, 10)
         : '没有报工工序记录',
@@ -88,7 +89,7 @@ export function buildM67YieldCostAiContexts(input: M67YieldCostAiInput): Analysi
   const costUnavailable = input.costRows.filter((r) => !r.complete).map((r) => r.name);
   contexts.push({
     key: 'm67-box-cost',
-    title: '单盒成本拆解',
+    title: i18n.global.t('common.pageAiCtx.boxCostBreakdown'),
     dataSummary: input.costError
       ? `成本加载失败：${input.costError}`
       : `总成本 ${input.totalCost == null ? `未归集完整 (${input.missingCostItemCount} 项待处理)` : `¥${input.totalCost.toFixed(2)}`}；${input.costRows
@@ -102,7 +103,7 @@ export function buildM67YieldCostAiContexts(input: M67YieldCostAiInput): Analysi
     const r = input.recon;
     contexts.push({
       key: 'm67-aux-recon',
-      title: '辅料标准单价对账',
+      title: i18n.global.t('common.pageAiCtx.auxPriceRecon'),
       dataSummary: [
         r.overFeedRate == null ? '' : `首道多投率 ${(r.overFeedRate * 100).toFixed(1)}%`,
         r.auxOverCostTotal == null ? '' : `辅料超标成本 ¥${r.auxOverCostTotal.toFixed(2)}`,

@@ -3,6 +3,7 @@ import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import { PROCESS_SECRET_LABEL, isAnyProcessSecretHidden, isProcessSecretHidden } from '@/utils/processSecretField';
 import { costMoney } from './costMoney';
 import { costSummaryTotal } from './costSummaryTotal';
+import { i18n } from '@/i18n';
 
 export interface M67CostSummaryAiRow {
   orderNumber?: string;
@@ -49,5 +50,5 @@ export function buildM67CostSummaryAiContexts(input: M67CostSummaryAiInput): Ana
     const total = hasAnyCost ? `，合计总成本 ${costSummaryTotal([...input.rows], costMoney)}` : '';
     dataSummary = `${input.rows.length} 张订单${total}。${list}`;
   }
-  return [{ key: 'cost-summary-table', title: '成本汇总', dataSummary, dataScope, unavailableMetrics }];
+  return [{ key: 'cost-summary-table', title: i18n.global.t('common.pageAiCtx.costSummary'), dataSummary, dataScope, unavailableMetrics }];
 }

@@ -3,6 +3,7 @@
  */
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { i18n } from '@/i18n';
 
 export interface BomAchievementAiRow {
   batchNumber: string;
@@ -30,15 +31,15 @@ export function buildBomAchievementAiContexts(input: BomAchievementAiInput): Ana
   const notReady = input.loadError ? `加载失败：${input.loadError}` : (input.loaded ? '' : '尚未加载');
   if (notReady) {
     return [
-      { key: 'bom-kpi', title: '用量比指标', dataSummary: notReady, dataScope, unavailableMetrics: ['总批次数', '平均用量比', '用量偏差批次数', '最低用量比'] },
-      { key: 'bom-batches', title: '批次用量比明细', dataSummary: notReady, dataScope, unavailableMetrics: ['各批次用量比'] },
+      { key: 'bom-kpi', title: i18n.global.t('common.pageAiCtx.usageRatioKpis'), dataSummary: notReady, dataScope, unavailableMetrics: ['总批次数', '平均用量比', '用量偏差批次数', '最低用量比'] },
+      { key: 'bom-batches', title: i18n.global.t('common.pageAiCtx.batchUsageRatio'), dataSummary: notReady, dataScope, unavailableMetrics: ['各批次用量比'] },
     ];
   }
   if (!input.rows.length) {
     const empty = '所选时间段没有已完成批次';
     return [
-      { key: 'bom-kpi', title: '用量比指标', dataSummary: empty, dataScope },
-      { key: 'bom-batches', title: '批次用量比明细', dataSummary: empty, dataScope },
+      { key: 'bom-kpi', title: i18n.global.t('common.pageAiCtx.usageRatioKpis'), dataSummary: empty, dataScope },
+      { key: 'bom-batches', title: i18n.global.t('common.pageAiCtx.batchUsageRatio'), dataSummary: empty, dataScope },
     ];
   }
   const k = input.kpi;
@@ -54,14 +55,14 @@ export function buildBomAchievementAiContexts(input: BomAchievementAiInput): Ana
   return [
     {
       key: 'bom-kpi',
-      title: '用量比指标',
+      title: i18n.global.t('common.pageAiCtx.usageRatioKpis'),
       dataSummary: `总批次数 ${k.total}；平均用量比 ${rateText(k.avgRate)}；用量偏差批次数 (偏离计划 >5%) ${k.overConsumptionCount}；最低用量比 ${rateText(k.minRate)}${input.caliber ? `；口径：${input.caliber}` : ''}`,
       dataScope,
       unavailableMetrics: unavailable,
     },
     {
       key: 'bom-batches',
-      title: '批次用量比明细',
+      title: i18n.global.t('common.pageAiCtx.batchUsageRatio'),
       dataSummary: `按偏离程度排序：${summarizeRows(sorted, (r) => {
         const actual = r.actualTotal == null ? '实际含工艺保密物料未合计' : `实际 ${r.actualTotal}`;
         return `${r.batchNumber}(${r.productName || r.productTypeName || '未命名产品'}) 计划 ${r.plannedTotal ?? '—'} / ${actual}，用量比 ${rateText(r.achievementRate)}`;

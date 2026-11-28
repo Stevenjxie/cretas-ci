@@ -1,6 +1,7 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { IndicatorValueStatus } from '@/api/indicator';
+import { i18n } from '@/i18n';
 
 export interface IndicatorCenterAiIndicator {
   code: string;
@@ -40,20 +41,20 @@ export function buildIndicatorCenterAiContexts(input: IndicatorCenterAiInput): A
   const dataScope = input.periodLabel;
   if (input.periodError || (input.loading && !input.indicators.length) || !input.indicators.length) {
     const dataSummary = input.periodError ?? (input.loading ? '尚未加载' : '没有指标');
-    return [{ key: 'indicator-summary', title: '指标中心', dataSummary, dataScope, unavailableMetrics: input.periodError || input.loading ? ['指标值'] : [] }];
+    return [{ key: 'indicator-summary', title: i18n.global.t('common.pageAiCtx.indicatorCenter'), dataSummary, dataScope, unavailableMetrics: input.periodError || input.loading ? ['指标值'] : [] }];
   }
   const s = input.stats;
   const hiddenCodes = input.indicators.filter((i) => i.valueHidden).map((i) => i.name);
   return [
     {
       key: 'indicator-summary',
-      title: '指标中心',
+      title: i18n.global.t('common.pageAiCtx.indicatorCenter'),
       dataSummary: `总指标 ${s.total} 个${s.hidden ? `（其中 ${s.hidden} 个无权限查看）` : ''}；数据可用 ${s.available}；缺数 ${s.missing}；计算失败 ${s.failed}`,
       dataScope,
     },
     {
       key: 'indicator-list',
-      title: '指标列表',
+      title: i18n.global.t('common.pageAiCtx.indicatorList'),
       dataSummary: summarizeRows(input.indicators, (i) => `${i.name}：${valueText(i)}`, 12),
       dataScope,
       unavailableMetrics: hiddenCodes,

@@ -149,19 +149,19 @@ describe('buildSupplyChainAiContexts', () => {
   it('reports each stage reading with units and partial-list caveats', () => {
     const list = buildSupplyChainAiContexts(supplyInput());
     const flow = byKey(list, 'supply-chain-flow');
-    expect(flow.dataSummary).toContain('采购总额 ¥88,000');
+    expect(flow.dataSummary).toContain('采购总额 ¥88000');
     expect(flow.dataSummary).toContain('入库批次 12 批');
     expect(flow.dataSummary).toContain('领用数量 350kg');
     expect(flow.dataSummary).toContain('成品数量 多单位，不能相加');
-    expect(flow.dataSummary).toContain('出库/销售额 ¥56,000');
+    expect(flow.dataSummary).toContain('出库/销售额 ¥56000');
     expect(flow.dataScope).toBe('2026-11-01 至 2026-11-27');
     expect(byKey(list, 'production-batches').dataSummary).toContain('PB-1 牛肉丸 计划 100 kg 实际 96 kg B:COMPLETED');
   });
   it('hides purchase / sales amounts with the same permission switches as the page', () => {
     const text = allText(buildSupplyChainAiContexts(supplyInput({ canViewPrice: false, canViewPurchasePrice: false })));
     expect(text).not.toMatch(AMOUNT);
-    expect(text).not.toContain('88,000');
-    expect(text).not.toContain('56,000');
+    expect(text).not.toContain('88000');
+    expect(text).not.toContain('56000');
     expect(text).toContain('PO-1 牧场甲 P:APPROVED');
   });
   it('a failed stage is 读取失败, not 0', () => {

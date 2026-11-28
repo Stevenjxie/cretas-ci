@@ -2,6 +2,7 @@ import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { CostVarianceReport } from '@/api/costVariance';
 import { money, rate, reworkVarianceText, signedMoney } from './costVarianceFormat';
+import { i18n } from '@/i18n';
 
 export interface CostVarianceAiInput {
   report: CostVarianceReport | null;
@@ -19,7 +20,7 @@ export function buildCostVarianceAiContexts(input: CostVarianceAiInput): Analysi
   const r = input.report;
   if (!r) {
     const dataSummary = input.error ? `读取失败：${input.error}` : (input.loading ? '尚未加载' : '尚未加载（请点查询）');
-    return [{ key: 'cost-variance-summary', title: '成本差异', dataSummary, dataScope, unavailableMetrics: ['标准成本', '差异'] }];
+    return [{ key: 'cost-variance-summary', title: i18n.global.t('common.pageAiCtx.costVariance'), dataSummary, dataScope, unavailableMetrics: ['标准成本', '差异'] }];
   }
   const unavailableMetrics = ([
     ['标准成本', r.totalBomCost], ['差异', r.totalVariance], ['价格差', r.priceVariance], ['用量差', r.usageVariance],
@@ -39,7 +40,7 @@ export function buildCostVarianceAiContexts(input: CostVarianceAiInput): Analysi
   const plans = r.planVariances ?? [];
   const planText = summarizeRows(plans, (p) => `${p.planNumber || p.planId} ${p.productName || '—'}：标准 ${money(p.standardCost)}，实际 ${money(p.actualCost)}，差异 ${signedMoney(p.totalVariance)}（${rate(p.varianceRate)}）`, 8);
   return [
-    { key: 'cost-variance-summary', title: '成本差异汇总', dataSummary: summary, dataScope, unavailableMetrics },
-    { key: 'cost-variance-plans', title: '按计划成本差异', dataSummary: planText || '所选期间没有生产计划', dataScope },
+    { key: 'cost-variance-summary', title: i18n.global.t('common.pageAiCtx.costVarianceSummary'), dataSummary: summary, dataScope, unavailableMetrics },
+    { key: 'cost-variance-plans', title: i18n.global.t('common.pageAiCtx.planCostVariance'), dataSummary: planText || '所选期间没有生产计划', dataScope },
   ];
 }

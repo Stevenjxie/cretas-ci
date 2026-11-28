@@ -4,6 +4,7 @@
  */
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { i18n } from '@/i18n';
 
 export interface AlertSummaryInput {
   criticalCount?: number;
@@ -51,7 +52,7 @@ const SUMMARY_FIELDS: Array<[keyof AlertSummaryInput, string]> = [
 
 export function buildAlertDashboardAiContexts(input: AlertDashboardAiInput): AnalysisChartContext[] {
   let summaryCtx: AnalysisChartContext;
-  const summaryBase = { key: 'alert-summary', title: '告警汇总', dataScope: '全部告警的当前状态' };
+  const summaryBase = { key: 'alert-summary', title: i18n.global.t('common.pageAiCtx.alertSummary'), dataScope: '全部告警的当前状态' };
   if (input.summaryError) {
     summaryCtx = { ...summaryBase, dataSummary: `汇总读取失败：${input.summaryError}`, unavailableMetrics: SUMMARY_FIELDS.map(([, n]) => n) };
   } else if (!input.summaryLoaded) {
@@ -67,7 +68,7 @@ export function buildAlertDashboardAiContexts(input: AlertDashboardAiInput): Ana
 
   const listBase = {
     key: 'alert-list',
-    title: '告警列表',
+    title: i18n.global.t('common.pageAiCtx.alertList'),
     dataScope: `状态：${input.filterStatusLabel || '全部'}，级别：${input.filterLevelLabel || '全部'}，第 ${input.page} 页`,
   };
   let listCtx: AnalysisChartContext;

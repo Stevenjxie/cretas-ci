@@ -1,6 +1,7 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { CostDeviationCase, CostDeviationThresholds } from '@/api/costDeviationCases';
+import { i18n } from '@/i18n';
 
 export interface CostDeviationAiInput {
   cases: readonly CostDeviationCase[];
@@ -40,7 +41,7 @@ export function buildCostDeviationAiContexts(input: CostDeviationAiInput): Analy
       `${c.sourceLabel} ${c.planNumber ?? '未知计划'} ${c.productName ?? '未知'}：${c.summary}，差异金额 ${costDeviationAmountText(c)}，负责人 ${c.ownerName ?? '未指定'}，${c.stageLabel}`, 8);
   }
   return [
-    { key: 'deviation-thresholds', title: '告警阈值', dataSummary: thresholdText },
-    { key: 'deviation-cases', title: '成本损耗异常', dataSummary, dataScope, unavailableMetrics },
+    { key: 'deviation-thresholds', title: i18n.global.t('common.pageAiCtx.alertThreshold'), dataSummary: thresholdText },
+    { key: 'deviation-cases', title: i18n.global.t('common.pageAiCtx.costDeviation'), dataSummary, dataScope, unavailableMetrics },
   ];
 }

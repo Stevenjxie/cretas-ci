@@ -88,6 +88,16 @@ export function usePageAiContexts(
   onBeforeUnmount(off);
 }
 
+/**
+ * Locale-free number for AI context text (no grouping separators, at most `digits` decimals).
+ * The context is model input, not UI copy, so it must not switch to 1.234,5 under it-IT.
+ */
+export function plainNumber(value: number, digits = 2): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  return String(Number(n.toFixed(digits)));
+}
+
 /** Bounded one-line summary of table rows for a context (keeps page_context under the panel's 1900-char cap). */
 export function summarizeRows<T>(
   rows: readonly T[] | null | undefined,

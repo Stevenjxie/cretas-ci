@@ -1,6 +1,7 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { ChartWithMeta } from './components/chartInsight';
+import { i18n } from '@/i18n';
 
 export interface DashboardAiKpi {
   totalRevenue: number | null;
@@ -55,7 +56,7 @@ function seriesPoints(chart: ChartWithMeta | null): Array<{ label: string; value
     const obj = d !== null && typeof d === 'object' ? d as { name?: unknown; value?: unknown } : null;
     const value = obj ? obj.value : d;
     if (typeof value !== 'number' || !Number.isFinite(value)) return;
-    points.push({ label: obj?.name != null ? String(obj.name) : (labels[i] ?? `第${i + 1}项`), value });
+    points.push({ label: obj?.name != null ? String(obj.name) : (labels[i] ?? i18n.global.t('common.pageAiCtx.itemN', { n: i + 1 })), value });
   });
   return points;
 }
@@ -75,20 +76,20 @@ export function buildDashboardAiContexts(input: DashboardAiInput): AnalysisChart
   if (bl.data) {
     contexts.push({
       key: 'blacklake-production',
-      title: `${bl.data.sourceLabel}生产概况`,
+      title: i18n.global.t('common.pageAiCtx.sourceProductionOverview', { source: bl.data.sourceLabel }),
       dataSummary: `最近报工日 ${bl.data.latestReportDate ?? '未知'} 产出 ${outputText(bl.data.latestOutput)}；本周 ${outputText(bl.data.weekOutput)}${bl.data.stale ? '；外部数据可能过期' : ''}`,
       dataScope: `${bl.data.weekStart} 至 ${bl.data.weekEnd}`,
     });
   } else if (bl.error) {
-    contexts.push({ key: 'blacklake-production', title: '黑湖生产概况', dataSummary: `读取失败：${bl.error}`, unavailableMetrics: ['外部生产数据'] });
+    contexts.push({ key: 'blacklake-production', title: i18n.global.t('common.pageAiCtx.blacklakeOverview'), dataSummary: `读取失败：${bl.error}`, unavailableMetrics: ['外部生产数据'] });
   }
 
   if (input.error) {
-    contexts.push({ key: 'kpi', title: '核心指标', dataSummary: `读取失败：${input.error}`, dataScope, unavailableMetrics: ['核心指标'] });
+    contexts.push({ key: 'kpi', title: i18n.global.t('common.pageAiCtx.coreKpis'), dataSummary: `读取失败：${input.error}`, dataScope, unavailableMetrics: [i18n.global.t('common.pageAiCtx.coreKpis')] });
     return contexts;
   }
   if (!input.loaded) {
-    contexts.push({ key: 'kpi', title: '核心指标', dataSummary: '尚未加载', dataScope, unavailableMetrics: ['核心指标'] });
+    contexts.push({ key: 'kpi', title: i18n.global.t('common.pageAiCtx.coreKpis'), dataSummary: '尚未加载', dataScope, unavailableMetrics: [i18n.global.t('common.pageAiCtx.coreKpis')] });
     return contexts;
   }
 
@@ -108,7 +109,7 @@ export function buildDashboardAiContexts(input: DashboardAiInput): AnalysisChart
   slot(k.customerLabel || '活跃客户', k.customerCount, (v) => (k.customerUnit === '%' ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : input.count(v)));
   contexts.push({
     key: 'kpi',
-    title: '核心指标',
+    title: i18n.global.t('common.pageAiCtx.coreKpis'),
     dataSummary: (parts.join('；') || '没有可显示的指标') + (input.amountsHidden ? '（无价格查看权限，金额不显示）' : ''),
     dataScope,
     unavailableMetrics,
@@ -118,7 +119,7 @@ export function buildDashboardAiContexts(input: DashboardAiInput): AnalysisChart
   if (input.departmentRanking.length) {
     contexts.push({
       key: 'department-ranking',
-      title: '部门业绩排行',
+      title: i18n.global.t('common.pageAiCtx.deptRanking'),
       dataSummary: summarizeRows(input.departmentRanking, (d) => `${d.name} ${input.money(d.sales)}`, 8),
       dataScope,
     });
@@ -126,7 +127,7 @@ export function buildDashboardAiContexts(input: DashboardAiInput): AnalysisChart
   if (input.regionRanking.length) {
     contexts.push({
       key: 'region-sales',
-      title: '区域销售分布',
+      title: i18n.global.t('common.pageAiCtx.regionSales'),
       dataSummary: summarizeRows(input.regionRanking, (r) => `${r.name} ${input.money(r.value)}`, 8),
       dataScope,
     });

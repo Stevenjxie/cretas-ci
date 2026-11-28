@@ -3,6 +3,7 @@
  * 读数三态：null = 还没问到或读取失败 (印「—」)；数字 = 真读数 (含 0)。⛔ null 不翻成 0。
  */
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
+import { i18n } from '@/i18n';
 
 type Reading = number | null;
 
@@ -58,7 +59,7 @@ export function buildAnalyticsOverviewAiContexts(input: AnalyticsOverviewAiInput
     ], '当前设备状态'),
     {
       key: 'overview-sales-cost',
-      title: '销售 / 成本',
+      title: i18n.global.t('common.pageAiCtx.salesCost'),
       dataSummary: '这两张卡没有接数据来源，页面显示「—」，不是 0',
       unavailableMetrics: ['出货记录', '待发货', '今日成本', '平均成本'],
     },

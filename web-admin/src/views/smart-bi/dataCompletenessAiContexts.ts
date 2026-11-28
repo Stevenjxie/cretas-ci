@@ -1,5 +1,6 @@
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { i18n } from '@/i18n';
 
 export interface DataCompletenessAiModule {
   entityType: string;
@@ -27,22 +28,22 @@ export function buildDataCompletenessAiContexts<T extends DataCompletenessAiModu
     : input.error ? `读取失败：${input.error}`
       : (input.loading && !input.modules.length) ? '尚未加载' : '';
   if (notReady) {
-    return [{ key: 'completeness-overview', title: '数据完整度', dataSummary: notReady, unavailableMetrics: ['完整度'] }];
+    return [{ key: 'completeness-overview', title: i18n.global.t('common.pageAiCtx.dataCompleteness'), dataSummary: notReady, unavailableMetrics: ['完整度'] }];
   }
   if (!input.modules.length) {
-    return [{ key: 'completeness-overview', title: '数据完整度', dataSummary: '没有可检测的业务模块数据', unavailableMetrics: ['完整度'] }];
+    return [{ key: 'completeness-overview', title: i18n.global.t('common.pageAiCtx.dataCompleteness'), dataSummary: '没有可检测的业务模块数据', unavailableMetrics: ['完整度'] }];
   }
   const avg = Math.round(input.modules.reduce((sum, m) => sum + m.overallCompleteness, 0) / input.modules.length * 10) / 10;
   const records = input.modules.reduce((sum, m) => sum + m.totalRecords, 0);
   const contexts: AnalysisChartContext[] = [
     {
       key: 'completeness-overview',
-      title: '数据完整度',
+      title: i18n.global.t('common.pageAiCtx.dataCompleteness'),
       dataSummary: `平均完整度 ${avg}%；${input.modules.length} 个模块；共 ${records} 条记录`,
     },
     {
       key: 'completeness-modules',
-      title: '各模块完整度',
+      title: i18n.global.t('common.pageAiCtx.moduleCompleteness'),
       dataSummary: summarizeRows(input.modules, (m) => {
         const meta = input.moduleMeta(m);
         return `${input.entityLabel(m.entityType)} ${m.overallCompleteness.toFixed(1)}%（${m.totalRecords} 条${meta ? `，${meta}` : ''}）`;
@@ -53,7 +54,7 @@ export function buildDataCompletenessAiContexts<T extends DataCompletenessAiModu
     const fields = Object.entries(input.selected.fieldCompleteness).sort((a, b) => a[1] - b[1]);
     contexts.push({
       key: 'completeness-fields',
-      title: `${input.entityLabel(input.selected.entityType)} - 字段完整度`,
+      title: i18n.global.t('common.pageAiCtx.fieldCompleteness', { name: input.entityLabel(input.selected.entityType) }),
       dataSummary: summarizeRows(fields, ([field, v]) => `${input.fieldLabel(field)} ${v.toFixed(1)}%`, 12) || '没有字段数据',
       dataScope: `${input.selected.totalRecords} 条记录，按完整度从低到高`,
     });

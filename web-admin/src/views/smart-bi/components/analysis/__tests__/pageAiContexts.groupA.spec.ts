@@ -30,12 +30,12 @@ describe('车间实时生产报表', () => {
     });
     const chart = byKey(ctx, 'production-by-product');
     expect(chart.title).toBe('产品生产统计');
-    expect(chart.dataSummary).toContain('黑椒牛柳 1,250 kg');
+    expect(chart.dataSummary).toContain('黑椒牛柳 1250 kg');
     expect(chart.dataSummary).toContain('礼盒装 40 箱');
     expect(chart.dataScope).toContain('2026-11-01 至 2026-11-28');
     const summary = byKey(ctx, 'production-summary');
     expect(summary.dataSummary).toContain('产品种类 3 种');
-    expect(summary.dataSummary).toContain('2,080.5 kg + 40 箱');
+    expect(summary.dataSummary).toContain('2080.5 kg + 40 箱');
     expect(summary.dataSummary).toContain('最高产量产品 黑椒牛柳');
   });
   it('load failure → error text, no invented numbers', () => {

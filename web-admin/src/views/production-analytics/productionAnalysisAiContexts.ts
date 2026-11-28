@@ -7,6 +7,7 @@ import type { ProductCostItem, YieldTrendPoint } from '@/api/smartbi/factoryGold
 import type { AnalysisChartContext } from '@/views/smart-bi/components/analysis/analysisBullets';
 import { summarizeRows } from '@/views/smart-bi/components/analysis/pageAiChat';
 import type { ProcessPie } from './processPieByUnit';
+import { i18n } from '@/i18n';
 
 export const productLabel = (p: Pick<ProductCostItem, 'productTypeId' | 'productName'>): string =>
   p.productName?.trim() || p.productTypeId;
@@ -69,15 +70,15 @@ export function buildProductionAnalysisAiContexts(input: ProductionAnalysisAiInp
     : '';
 
   return [
-    { key: 'kpi', title: '生产 KPI', dataSummary: kpiSummary || pending, dataScope: `${period}，本系统报工` },
-    { key: 'trend', title: '日产出趋势', dataSummary: trendSummary || pending, dataScope: factoryScope },
-    { key: 'yield', title: '良品率趋势', dataSummary: yieldSummary || pending, dataScope: factoryScope },
+    { key: 'kpi', title: i18n.global.t('common.pageAiCtx.productionKpi'), dataSummary: kpiSummary || pending, dataScope: `${period}，本系统报工` },
+    { key: 'trend', title: i18n.global.t('common.pageAiCtx.dailyOutputTrend'), dataSummary: trendSummary || pending, dataScope: factoryScope },
+    { key: 'yield', title: i18n.global.t('common.pageAiCtx.yieldTrend'), dataSummary: yieldSummary || pending, dataScope: factoryScope },
     {
-      key: 'product', title: '产品实际产出对比', dataSummary: productSummary || pending,
+      key: 'product', title: i18n.global.t('common.pageAiCtx.productOutputCompare'), dataSummary: productSummary || pending,
       dataScope: `${period}，${productScope}`, unavailableMetrics: ['不良数量'],
     },
     {
-      key: 'process', title: '工序产出分布', dataSummary: processSummary || pending,
+      key: 'process', title: i18n.global.t('common.pageAiCtx.processOutput'), dataSummary: processSummary || pending,
       dataScope: `${period}，全厂${pie.unit ? `，单位 ${pie.unit}` : ''}（产品筛选不作用于此图）`,
     },
   ];
