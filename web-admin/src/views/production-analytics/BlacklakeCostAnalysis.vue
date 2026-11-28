@@ -97,6 +97,10 @@ const orderYield = (order: ExternalWorkOrderCost) => order.yieldUnavailableReaso
   ? t(`common.blacklakeCost.detail.yieldReason.${order.yieldUnavailableReason}`) : fmtPercent(order.yieldRate);
 const orderUnitCost = (order: ExternalWorkOrderCost) => order.unitCost === null
   ? t('common.blacklakeCost.detail.missing') : money(order.unitCost, 4);
+// 黑湖没记工时（缺失或 0 秒）显示「—」，⛔ 不显示 0。
+const processDuration = (seconds: number | null) =>
+  seconds == null || !(seconds > 0) ? '—' : `${fmtQty(seconds / 3600, 2)} h`;
+const processLabor = (order: ExternalWorkOrderCost) => order.processLabor ?? [];
 
 const costKeys = {
   totalCost: (row: ExternalCostMetrics | ExternalWorkOrderCost) => row.totalCost,
@@ -120,7 +124,7 @@ const orders = computed(() => testOrdersLast(sortBlacklakeRows(props.data.workOr
   unitCost: row => row.unitCost === null ? null : [row.outputUnit ?? '未提供单位', row.unitCost],
 })).slice((orderPage.value - 1) * pageSize, orderPage.value * pageSize));
 const orderCards = computed(() => orders.value.map(row => ({
-  code: row.workOrderCode, name: row.productName || row.productCode,
+  code: row.workOrderCode, name: row.productName || row.productCode, row,
   fields: [
     { label: t('common.blacklakeCost.detail.date'), value: row.costDate },
     { label: t('common.blacklakeCost.detail.output'), value: quantity(row.outputQty, row.outputUnit) },
@@ -358,11 +362,49 @@ onBeforeUnmount(() => {
                 <dd>{{ field.value }}</dd>
               </div>
             </dl>
+            <section class="process-labor" data-testid="blacklake-mobile-process-labor">
+              <h4>{{ t('common.blacklakeCost.detail.processLabor.heading') }}</h4>
+              <p v-if="!processLabor(order.row).length" class="basis">{{ t('common.blacklakeCost.detail.processLabor.none') }}</p>
+              <ul v-else>
+                <li v-for="process in processLabor(order.row)" :key="process.processName">
+                  <span>{{ process.processName }}</span>
+                  <span>{{ money(process.laborCost) }}</span>
+                  <span>{{ t('common.blacklakeCost.detail.processLabor.duration') }} {{ processDuration(process.durationSeconds) }}</span>
+                </li>
+              </ul>
+              <p v-if="order.row.processLaborMatchesOrder === false" class="basis mismatch">{{ t('common.blacklakeCost.detail.processLabor.mismatch') }}</p>
+            </section>
           </li>
         </ul>
         <el-table :data="orders" row-key="workOrderCode" max-height="460" stripe
           :class="{ 'desktop-cost-details': orderCards.length }"
           :empty-text="t('common.blacklakeCost.detail.empty')" @sort-change="sortOrders">
+          <el-table-column type="expand" width="36">
+            <template #default="{ row }">
+              <div class="process-labor" data-testid="blacklake-process-labor">
+                <h4>{{ t('common.blacklakeCost.detail.processLabor.heading') }} · {{ row.workOrderCode }}</h4>
+                <p v-if="!processLabor(row).length" class="basis">{{ t('common.blacklakeCost.detail.processLabor.none') }}</p>
+                <table v-else>
+                  <thead>
+                    <tr>
+                      <th>{{ t('common.blacklakeCost.detail.processLabor.process') }}</th>
+                      <th class="num">{{ t('common.blacklakeCost.detail.processLabor.laborCost') }}</th>
+                      <th class="num">{{ t('common.blacklakeCost.detail.processLabor.duration') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="process in processLabor(row)" :key="process.processName">
+                      <td>{{ process.processName }}</td>
+                      <td class="num">{{ money(process.laborCost) }}</td>
+                      <td class="num">{{ processDuration(process.durationSeconds) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-if="row.processLaborMatchesOrder === false" class="basis mismatch">{{ t('common.blacklakeCost.detail.processLabor.mismatch') }}</p>
+                <p v-if="processLabor(row).length" class="basis">{{ t('common.blacklakeCost.detail.processLabor.basis') }}</p>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="costDate" label="日期" width="105" sortable="custom" />
           <el-table-column prop="workOrderCode" label="工单号" min-width="132" sortable="custom">
             <template #default="{ row }">{{ row.workOrderCode }} <el-tag v-if="isBlacklakeTestOrder(row.workOrderCode)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></template>
@@ -435,6 +477,15 @@ h3 { margin: 0; }
 .cost-chart { height: 268px; }
 .el-pagination { margin-top: 12px; flex-wrap: wrap; }
 .mobile-cost-details { display: none; }
+.process-labor { padding: 4px 12px 8px; }
+.process-labor h4 { margin: 0 0 8px; font-size: 14px; }
+.process-labor table { border-collapse: collapse; min-width: min(420px, 100%); }
+.process-labor th, .process-labor td { padding: 4px 16px 4px 0; text-align: left; font-variant-numeric: tabular-nums; }
+.process-labor th { color: var(--el-text-color-secondary); font-weight: 500; }
+.process-labor .num { text-align: right; }
+.process-labor .mismatch { color: var(--el-color-warning); }
+.process-labor ul { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.process-labor li { display: flex; flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 768px) {
   .blacklake-cost :deep(.desktop-cost-details) { display: none; }
   .mobile-cost-details { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }

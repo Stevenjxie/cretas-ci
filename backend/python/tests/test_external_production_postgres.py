@@ -113,6 +113,7 @@ async def stores(monkeypatch):
                         "V20261104_01__distillation_secrecy_recheck_index.sql",
                         "V20261120_01__external_production_daily.sql",
                         "V20261120_02__external_production_cost.sql",
+                        "V20261128_01__external_process_labor_cost.sql",
                     ):
                         await silver_admin.execute((MIGRATIONS / filename).read_text(encoding="utf-8"))
                 finally:
@@ -614,6 +615,71 @@ async def test_external_cost_upsert_retains_history_on_partial_empty_and_failed_
         assert orders["WO-closed"]["yieldRate"] == 82.5
         await bronze.execute("UPDATE factory_external_integrations SET status = 'SUSPENDED' WHERE factory_id = $1", FACTORY)
         assert (await client.get(COST_ROUTE, headers=headers)).json()["data"] is None
+
+
+def _process(detail, order, process, amount, duration=None):
+    return dict(detailId=detail, costDate=DAY, workOrderCode=order, processName=process,
+                laborAmount=amount, durationSeconds=duration)
+
+
+@pytest.mark.asyncio
+async def test_process_labor_rounds_to_work_order_labor_with_rls_and_unknown_hours(stores, full_cost_access):
+    bronze, source, target = stores
+    for tenant in (FACTORY, "OTHER-BLACKLAKE"):
+        await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", tenant)
+    third = str(Decimal(10) / 3)
+    await _snapshot(bronze, FACTORY, COLLECTED, [
+        _work_order("WO-3", labor="10.00"), _work_order("WO-OFF", labor="5.00"),
+    ], dataset="project_cost")
+    await _snapshot(bronze, FACTORY, COLLECTED, [
+        _process("9", "WO-3", "烟熏", third, "5400"), _process("12", "WO-3", "腌制", third, "0"),
+        _process("13", "WO-3", "包装", third, None), _process("20", "WO-OFF", "腌制", "7.5", "60"),
+    ], dataset="project_cost_process")
+    await _snapshot(bronze, "OTHER-BLACKLAKE", COLLECTED, [_work_order("WO-3", labor="1")], dataset="project_cost")
+    await _snapshot(bronze, "OTHER-BLACKLAKE", COLLECTED, [_process("1", "WO-3", "OTHER-PROCESS", "1")],
+                    dataset="project_cost_process")
+    assert (await sync_external_cost(source, target, FACTORY))["snapshots"] == 2
+    assert (await sync_external_cost(source, target, "OTHER-BLACKLAKE"))["snapshots"] == 2
+
+    async with target.acquire() as conn:
+        # FORCE RLS: without the tenant setting the table reads empty even for its owner role.
+        assert await conn.fetchval("SELECT count(*) FROM fact_external_work_order_process_cost") == 0
+    async with _tenant(target, FACTORY) as conn:
+        assert await conn.fetchval("SELECT count(*) FROM fact_external_work_order_process_cost") == 4
+        with pytest.raises(asyncpg.PostgresError):
+            await conn.execute("""INSERT INTO fact_external_work_order_process_cost VALUES
+                ('OTHER-BLACKLAKE', 'blacklake', 'X', 'P', 1, 1, 1, NULL, 1, 1, now())""")
+    async with _tenant(target, FACTORY) as conn:
+        with pytest.raises(asyncpg.PostgresError):
+            await conn.execute("""INSERT INTO fact_external_work_order_process_cost VALUES
+                ($1, 'blacklake', 'X', 'P', 1, 1, 1, 0, 1, 1, now())""", FACTORY)
+
+    async with _client() as client:
+        headers = _headers(role="factory_super_admin")
+        payload = json.loads((await client.get(COST_ROUTE, headers=headers)).text, parse_float=Decimal)["data"]
+        orders = {row["workOrderCode"]: row for row in payload["workOrders"]}
+        assert orders["WO-3"]["processLabor"] == [
+            {"processName": "烟熏", "laborCost": Decimal("3.33"), "durationSeconds": 5400},
+            {"processName": "腌制", "laborCost": Decimal("3.33"), "durationSeconds": None},
+            {"processName": "包装", "laborCost": Decimal("3.34"), "durationSeconds": None},
+        ]
+        assert sum(p["laborCost"] for p in orders["WO-3"]["processLabor"]) == orders["WO-3"]["laborCost"]
+        assert orders["WO-3"]["processLaborMatchesOrder"] is True
+        assert orders["WO-OFF"]["processLabor"] == [
+            {"processName": "腌制", "laborCost": Decimal("7.50"), "durationSeconds": 60},
+        ]
+        assert orders["WO-OFF"]["processLaborMatchesOrder"] is False
+        assert "OTHER-PROCESS" not in json.dumps(payload, default=str, ensure_ascii=False)
+
+        # A later snapshot replaces that order's processes; orders absent from it keep their history.
+        await _snapshot(bronze, FACTORY, COLLECTED + timedelta(hours=1), [
+            _process("30", "WO-3", "烟熏", "4"), _process("31", "WO-3", "包装", "6", "30"),
+        ], dataset="project_cost_process")
+        assert (await sync_external_cost(source, target, FACTORY))["snapshots"] == 2
+        replaced = (await client.get(COST_ROUTE, headers=headers)).json()["data"]
+        orders = {row["workOrderCode"]: row for row in replaced["workOrders"]}
+        assert [(p["processName"], p["laborCost"]) for p in orders["WO-3"]["processLabor"]] == [("烟熏", 4), ("包装", 6)]
+        assert [p["processName"] for p in orders["WO-OFF"]["processLabor"]] == ["腌制"]
 
 
 @pytest.mark.asyncio

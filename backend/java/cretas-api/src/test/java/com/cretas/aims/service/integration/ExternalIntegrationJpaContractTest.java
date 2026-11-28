@@ -163,6 +163,52 @@ class ExternalIntegrationJpaContractTest {
         }
     }
 
+    private static Map<String, Object> processLabor(String detailId, Object duration) {
+        var row = new HashMap<String, Object>();
+        row.put("detailId", detailId);
+        row.put("costDate", "2026-11-14");
+        row.put("workOrderCode", "WO-01");
+        row.put("processName", "腌制");
+        row.put("laborAmount", "3.335");
+        row.put("durationSeconds", duration);
+        return row;
+    }
+
+    @Test
+    void processLaborDatasetPersistsOnlyAllowedFieldsAndRejectsPersonnelOrMissingAmount() throws Exception {
+        String token = authorize(LSM);
+        var rows = List.of(processLabor("9", "5400"), processLabor("12", null));
+        assertThat(service.push(token, costRequest("project_cost_process", rows)).datasets())
+                .singleElement().satisfies(result -> {
+                    assertThat(result.dataset()).isEqualTo("project_cost_process");
+                    assertThat(result.rowCount()).isEqualTo(2);
+                });
+        em.clear();
+        var saved = snapshots.findByFactoryIdAndSystemAndDatasetAndCollectedAt(
+                LSM, "blacklake", "project_cost_process", java.time.LocalDateTime.of(2026, 11, 15, 0, 1)).orElseThrow();
+        assertThat(new ObjectMapper().readTree(saved.getPayload())).isEqualTo(new ObjectMapper().valueToTree(rows));
+        assertThat(snapshots.findByFactoryIdAndSystemAndDatasetAndCollectedAt(
+                F6, "blacklake", "project_cost_process", saved.getCollectedAt())).isEmpty();
+
+        String other = "2026-11-15T00:02:00Z";
+        var withWorker = processLabor("13", null);
+        withWorker.put("workerName", "张三");
+        assertThatThrownBy(() -> service.push(token, new ExternalIntegrationService.PushRequest("blacklake", ORG,
+                other, "run-cost", Map.of("project_cost_process", List.of(withWorker)))))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("workerName");
+        var noAmount = processLabor("13", null);
+        noAmount.put("laborAmount", null);
+        assertThatThrownBy(() -> service.push(token, new ExternalIntegrationService.PushRequest("blacklake", ORG,
+                other, "run-cost", Map.of("project_cost_process", List.of(noAmount)))))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("laborAmount");
+        assertThatThrownBy(() -> service.push(token, new ExternalIntegrationService.PushRequest("blacklake", ORG,
+                other, "run-cost", Map.of("project_cost_process", List.of(processLabor("13", null),
+                        processLabor("13", "1"))))))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("detailId");
+        assertThat(snapshots.findAll()).singleElement()
+                .satisfies(snapshot -> assertThat(snapshot.getDataset()).isEqualTo("project_cost_process"));
+    }
+
     @Test
     void costSchemaRejectsPersonnelMalformedNumbersAndRepeatedIdentity() {
         String token = authorize(LSM);
