@@ -10,7 +10,7 @@ const origin = 'http://127.0.0.1:13010';
 const factory = '/api/mobile/F006';
 const password = process.env.STAGE_SMOKE_PASSWORD;
 const require = createRequire(path.join(root, 'web-admin', 'package.json'));
-const { chromium } = require('@playwright/test');
+const { chromium, expect } = require('@playwright/test');
 const { performUiLogin } = require(path.join(root, 'scripts/e2e/production-readonly/core/ui-login.js'));
 const cases = [];
 class Unmeasured extends Error {}
@@ -240,27 +240,35 @@ try {
     }
     await check(id, async () => {
       const query = authenticated();
-      await query.goto(origin + '/smart-bi/query');
-      const input = query.getByTestId('aiq-input-area').locator('textarea');
-      await input.fill(question);
-      const identity = `stage-ask-${randomUUID()}`;
-      const questionHash = createHash('sha256').update(question).digest('hex');
-      const offset = (await readFile(ask.observations)).length;
-      await query.setExtraHTTPHeaders({ 'X-Correlation-ID': identity });
-      const started = performance.now();
-      await input.press('Enter');
-      const answer = query.getByTestId('aiq-assistant-body').last();
-      await answer.locator('.ai-answer-markdown').waitFor({ state: 'visible', timeout: 90000 });
-      const text = (await answer.innerText()).trim();
-      const answerMs = Math.round(performance.now() - started);
-      const rows = (await readFile(ask.observations)).subarray(offset).toString('utf8').trim();
-      const models = [...new Set(rows.split('\n').filter(Boolean).map(row => JSON.parse(row))
-        .filter(row => row.identity === identity || row.identity === questionHash)
-        .map(row => row.model))];
-      await screenshot(query, `smartbi-${index + 1}`);
-      assert(/\d/.test(text) && !/超时|连接失败|暂不可用|请重试|无法回答|没有数据/.test(text), 'No measured numeric answer');
-      if (!models.length) throw new Unmeasured('No Python router model recorded for this question');
-      return { question, answer: text, models, answerMs };
+      try {
+        await query.goto(origin + '/smart-bi/query');
+        const area = query.getByTestId('aiq-input-area');
+        const input = area.getByLabel('AI 智能问答输入', { exact: true });
+        const send = area.getByRole('button', { name: '发送', exact: true });
+        await input.fill(question);
+        await expect(send).toBeEnabled();
+        const identity = `stage-ask-${randomUUID()}`;
+        const questionHash = createHash('sha256').update(question).digest('hex');
+        const offset = (await readFile(ask.observations)).length;
+        await query.setExtraHTTPHeaders({ 'X-Correlation-ID': identity });
+        const started = performance.now();
+        await send.click();
+        const answer = query.getByTestId('aiq-assistant-body').last();
+        await answer.locator('.ai-answer-markdown').waitFor({ state: 'visible', timeout: 90000 });
+        await expect(input).toBeEnabled({ timeout: 90000 });
+        const text = (await answer.innerText()).trim();
+        const answerMs = Math.round(performance.now() - started);
+        const rows = (await readFile(ask.observations)).subarray(offset).toString('utf8').trim();
+        const models = [...new Set(rows.split('\n').filter(Boolean).map(row => JSON.parse(row))
+          .filter(row => row.identity === identity || row.identity === questionHash)
+          .map(row => row.model))];
+        assert(/\d/.test(text) && !/超时|连接失败|暂不可用|请重试|无法回答|没有数据/.test(text), 'No measured numeric answer');
+        if (!models.length) throw new Unmeasured('No Python router model recorded for this question');
+        return { question, answer: text, models, answerMs };
+      } finally {
+        await query.setExtraHTTPHeaders({});
+        await screenshot(query, id);
+      }
     });
   }
   let productionBatchId;
