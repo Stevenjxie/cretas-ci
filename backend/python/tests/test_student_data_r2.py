@@ -40,6 +40,18 @@ from distill_leak_check import ProtectedIndex, fingerprint
      {}, "这期生产进度排第几", "这期生产推进到什么程度"),
     ("batch_detail_cannot_choose_expiry", "decision", {"action": "clarify"}, "MATERIAL_BATCH_QUERY",
      {"required_fields": ["site"]}, "快到期的原料批次有哪些", "按批次列一下库存余量"),
+    ("quality_summary_batch_not_grounded", "decision", {"action": "select"}, "QUALITY_CHECK_SUMMARY",
+     {}, "汇总质检结果", "汇总 B-235 这批的质检结果"),
+    ("customer_directory_cannot_group_dates", "decision", {"action": "clarify"}, "CUSTOMER_BY_TYPE",
+     {}, "查该类客户并按日期整理", "查该类客户有哪些"),
+    ("wip_detail_cannot_group_dates", "decision", {"action": "select"}, "MATERIAL_BATCH_WIP_QUERY",
+     {}, "按期间整理在制批次", "查看仍在制的批次"),
+    ("continuation_changes_customer_task", "decision", {"action": "continue"}, "CUSTOMER_LIST",
+     {}, "翻到下页，把客户购买记录发来", "把客户名录翻到下一页"),
+    ("expiry_alert_cannot_filter_record_id", "decision", {"action": "select"}, "MATERIAL_EXPIRING_ALERT",
+     {}, "查看快到期批次中关联栏是18的记录", "查看未来30天到期的批次"),
+    ("defect_list_cannot_filter_batch_number", "decision", {"action": "select"}, "QUALITY_DEFECT_QUERY",
+     {}, "查批次编号 A7K-294 有哪些缺陷", "列出待处理的质检缺陷"),
 ])
 def test_offline_gold_gate_rejects_only_the_unbacked_contract(issue, kind, target, intent, state, bad, good):
     columns = [{"name": name, "role": "measure"} for name in ("实际产量", "计划产量")]

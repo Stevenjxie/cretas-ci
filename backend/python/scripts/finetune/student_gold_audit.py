@@ -17,6 +17,12 @@ NON_RANKING = MATERIAL_BATCH_DETAIL | {
     "QUALITY_DEFECT_QUERY", "QUALITY_RETURN_QUERY", "QUALITY_CHECK_QUERY", "CUSTOMER_LIST",
     "CUSTOMER_BY_TYPE", "CUSTOMER_PURCHASE_HISTORY", "SHIPMENT_QUERY",
 }
+BATCH_REFERENCE = re.compile(r"\b(?:B|LOT|BATCH)[-－][A-Z0-9-]*\d[A-Z0-9-]*\b|批次(?:号|编号)\s*(?:为|是|[:：])?\s*[A-Z0-9-]*\d", re.I)
+CUSTOMER_DATE = re.compile(r"按(?:照)?(?:日期|时间|年月)|\d{4}\s*[年/-]|最近[一两三四五六七八九十\d]+[天周月年]")
+WIP_TIME_BUCKET = re.compile(r"按(?:照)?(?:期间|时段|日期|月份|时间段|班次)|分(?:月|期|时段)")
+CUSTOMER_HISTORY = re.compile(r"(?:购买|采购|订货|采购订单).{0,4}(?:记录|历史)|(?:历史|过往).{0,4}(?:购买|采购)")
+EXTRA_IDENTIFIER = re.compile(r"(?:关联栏|关联字段|关联列|记录号)\s*(?:为|是|[:：])?\s*[A-Za-z0-9-]*\d")
+DEFECT_BATCH = re.compile(r"批次(?:号|编号)\s*[:：]?[A-Z0-9-]*\d", re.I)
 
 
 def gold_issues(row):
@@ -45,6 +51,21 @@ def gold_issues(row):
             issues.append("decision_capability_cannot_rank")
         if intent in MATERIAL_BATCH_DETAIL and action in {"select", "clarify"} and EXPIRY_REQUEST.search(text):
             issues.append("batch_detail_cannot_choose_expiry")
+        if intent == "QUALITY_CHECK_SUMMARY" and action == "select" and not (
+            state.get("confirmed", {}).get("batchNumber") or BATCH_REFERENCE.search(text)
+        ):
+            issues.append("quality_summary_batch_not_grounded")
+        if intent in {"CUSTOMER_BY_TYPE", "CUSTOMER_LIST"} and action in {"select", "clarify"}:
+            if CUSTOMER_DATE.search(text):
+                issues.append("customer_directory_cannot_group_dates")
+        if intent == "MATERIAL_BATCH_WIP_QUERY" and action == "select" and WIP_TIME_BUCKET.search(text):
+            issues.append("wip_detail_cannot_group_dates")
+        if intent == "CUSTOMER_LIST" and action == "continue" and CUSTOMER_HISTORY.search(text):
+            issues.append("continuation_changes_customer_task")
+        if intent == "MATERIAL_EXPIRING_ALERT" and action == "select" and EXTRA_IDENTIFIER.search(text):
+            issues.append("expiry_alert_cannot_filter_record_id")
+        if intent == "QUALITY_DEFECT_QUERY" and action == "select" and DEFECT_BATCH.search(text):
+            issues.append("defect_list_cannot_filter_batch_number")
         return issues
     if action == "execute":
         result_unit = target["result"].get("unit")

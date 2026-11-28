@@ -225,6 +225,9 @@ def decision_scene(source, rng, family, *, selected=None):
     if family == "select" and intent in {"CUSTOMER_BY_TYPE", "CUSTOMER_PURCHASE_HISTORY"}:
         prefix = "CT" if intent == "CUSTOMER_BY_TYPE" else "CUS"
         scene["explicit_filter"] = f"{prefix}-{rng.randrange(12, 99)}"
+    elif family == "select" and intent == "QUALITY_CHECK_SUMMARY":
+        scene["workflow"] = "汇总这个指定批次的质检结果"
+        scene["explicit_filter"] = f"B-{rng.randrange(200, 999)}"
     return {"intent": intent, "action": family, "state": state}, scene
 
 
