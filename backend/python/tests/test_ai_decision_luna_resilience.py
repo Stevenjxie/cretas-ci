@@ -44,10 +44,11 @@ class Matcher(DecisionMatcher):
     async def request_purpose(self, query, role, history=None):
         return RequestPurpose.CURRENT
 
-    async def choose_qwen(self, query, role, options, history=None, special_options=False):
+    async def choose_qwen(self, query, role, options, history=None, special_options=False, *,
+                          free_logprobs_only=False):
         return {"ORDER_STATUS": 0.98, "ORDER_LIST": 0.02}
 
-    async def _call(self, payload, body_validator=None, content_validator=None):
+    async def _call(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
         assert "这句话在对话中是什么动作" in payload["messages"][1]["content"]
         top = [{"token": LETTERS[ACTS.index("NEW_TASK")], "logprob": 0.0}]
         return {"choices": [{"logprobs": {"content": [{"top_logprobs": top}]}}]}

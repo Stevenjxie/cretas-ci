@@ -562,7 +562,8 @@ class DecisionMatcher:
         self.k = min(k, len(LETTERS))
         self.shortlist_size = shortlist_size
 
-    async def _call(self, payload: Dict[str, Any], body_validator=None, content_validator=None) -> Dict[str, Any]:
+    async def _call(self, payload: Dict[str, Any], body_validator=None, content_validator=None,
+                    *, free_logprobs_only: bool = False) -> Dict[str, Any]:
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import SLOT, call_chain  # type: ignore
@@ -571,7 +572,8 @@ class DecisionMatcher:
         with llm_caller_context("ai_decision"), utterance_egress():
             return await call_chain(SLOT.DECISION, payload, timeout=self.timeout_s,
                                     total_timeout=self.timeout_s, body_validator=body_validator,
-                                    content_validator=content_validator)
+                                    content_validator=content_validator,
+                                    free_decision_logprobs_only=free_logprobs_only)
 
     async def _choose_native(self, messages: List[Dict[str, Any]], letters: str,
                              opts: List[Dict[str, Any]]) -> Optional[Dict[str, float]]:
@@ -749,7 +751,7 @@ class DecisionMatcher:
 
     async def choose_qwen(self, query: str, role: Optional[str], options: List[Dict[str, Any]],
                           history: Optional[List[Dict[str, Any]]] = None,
-                          special_options: bool = False) -> Dict[str, float]:
+                          special_options: bool = False, *, free_logprobs_only: bool = False) -> Dict[str, float]:
         """阿里云 qwen 读首 token logprobs (DECISION 链)。拿不到 -> 抛异常 (调用方计原因、走下一跳)。"""
         setup = self._choice_setup(query, options, special_options)
         if setup is None:
@@ -762,7 +764,7 @@ class DecisionMatcher:
 
         payload = {"messages": build_choice_messages(query, role, opts, history), "max_tokens": 1,
                    "logprobs": True, "top_logprobs": 5}
-        body = await self._call(payload, body_validator=has_probs)
+        body = await self._call(payload, body_validator=has_probs, free_logprobs_only=free_logprobs_only)
         return self._by_code(letter_probs(body, n) or {}, opts, n_special)
 
     async def choose(self, query: str, role: Optional[str], options: List[Dict[str, Any]],

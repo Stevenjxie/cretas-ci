@@ -7,6 +7,7 @@
 ⛔ OpenAI 一次都不调: autouse 夹具清掉出口与 key, 并在每条用例结束时断言假 Luna 之外没有任何 Decisions 请求。
 """
 import asyncio
+import datetime
 import math
 from itertools import islice, permutations
 
@@ -65,16 +66,18 @@ class ScriptedMatcher(DecisionMatcher):
     async def request_purpose(self, query, role, history=None):
         return RequestPurpose.CURRENT
 
-    async def _call(self, payload, body_validator=None, content_validator=None):
+    async def _call(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
         user = payload["messages"][1]["content"]
         if ACT_PROMPT_MARK in user:
+            assert free_logprobs_only
             self.calls["act"] += 1
             if isinstance(self.act, BaseException):
                 raise self.act
             return _act_body(self.act)
         raise AssertionError("unexpected _call: " + user[:80])
 
-    async def choose_qwen(self, query, role, options, history=None, special_options=False):
+    async def choose_qwen(self, query, role, options, history=None, special_options=False, *,
+                          free_logprobs_only=False):
         self.calls["qwen_intent"] += 1
         if isinstance(self.qwen_intent, BaseException):
             raise self.qwen_intent
@@ -453,6 +456,79 @@ class _Client:
             return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         finally:
             self.inflight -= 1
+
+
+@pytest.mark.parametrize("configured", [False, True], ids=["default-pool", "configured-pool"])
+@pytest.mark.parametrize("has_free_quota", [True, False], ids=["A-quota-exhausted-C-answers", "no-free-model"])
+def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, configured, has_free_quota):
+    from common import ai_level_context
+
+    for name in ("OPENAI", "ANTHROPIC", "ALIYUN_A", "ALIYUN_B", "ALIYUN_C"):
+        monkeypatch.setenv(f"LLM_{name}_API_KEY", f"fixture-{name}")
+    monkeypatch.setenv("LLM_EGRESS_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("LLM_PAID_GENERATIVE", "1")
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 28))
+    monkeypatch.setattr(llm_router, "_cb_should_skip", lambda _: False)
+    _aliyun(monkeypatch, _isolate, dist={}, enabled=False)
+
+    slot = llm_router.SLOT.DECISION
+    paid = ("openai", "gpt-4.1-mini")
+    anthropic = ("anthropic", "claude-haiku-5-5")
+    allowed_a = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+    allowed_c = ("aliyun_c_vl", "deepseek-v4.1-flash-1017")
+    unverified = ("aliyun_c_vl", "kimi-k3.1-pro")
+    pool = llm_router._build_chain(slot)
+    assert {paid, anthropic, allowed_a, allowed_c} <= set(pool)
+    assert all(llm_router._refuse_reason(*pair) is None for pair in (paid, anthropic, unverified))
+    monkeypatch.setitem(llm_router.SLOT_MODELS, slot, pool)
+    if configured:
+        # DB configuration can even put paid choices first or include A/C models
+        # that are not verified for logprobs.
+        override = (paid, anthropic, unverified, allowed_a, allowed_c)
+        monkeypatch.setattr(ai_level_context, "configured_chain", lambda _: override)
+
+    quota_checks = []
+
+    def quota_skip(key):
+        quota_checks.append(key)
+        return key.startswith("aliyun_") and key not in (
+            "/".join(unverified), "/".join(allowed_c) if has_free_quota else ""
+        )
+
+    monkeypatch.setattr(llm_router, "_quota_should_skip", quota_skip)
+    sent = []
+
+    class Client:
+        def __init__(self, account):
+            self.account = account
+
+        async def post(self, url, headers=None, json=None, timeout=None):
+            is_act = ACT_PROMPT_MARK in json["messages"][1]["content"]
+            sent.append((self.account, json["model"], "act" if is_act else "intent"))
+            return _Resp(200, _act_body(NEW if is_act else {fc.ACTS[0]: 1.0}))
+
+    monkeypatch.setattr(llm_router, "_client_for", Client)
+    result = asyncio.run(fc.run_fallback(
+        DecisionMatcher(), "查询订单", "operator",
+        ROWS[:1], [], {CODES[0]: "READ"},
+        fc.FallbackThresholds(),
+    ))
+    assert "/".join(allowed_a) in quota_checks
+    excluded = {"/".join(pair) for pair in (paid, anthropic, unverified)}
+    assert excluded.isdisjoint(quota_checks)
+    if has_free_quota:
+        assert sent == [(*allowed_c, "act"), (*allowed_c, "intent")]
+        assert result.hop == "qwen_only" and result.intent == CODES[0]
+    else:
+        assert sent == []
+        assert result.hop == "buttons" and result.reason == "no_model_signal"
+        assert {"qwen_act", "qwen_intent"} <= result.failures.keys()
+
+        # Same mixed pool, same payload shape and mocked network. An unrestricted
+        # DECISION call can still send to the paid candidate, so zero combo sends
+        # cannot be explained by an unconfigured provider or a broken fixture.
+        asyncio.run(DecisionMatcher().choose_qwen("查询订单", "operator", ROWS))
+        assert sent == [(*paid, "intent")]
 
 
 URL = "https://ws-test.example/compatible-mode/v1/systemone"
