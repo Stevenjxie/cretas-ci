@@ -1372,9 +1372,10 @@ class SalesOrderFinanceLinkagePostgresContractTest {
 
         assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
                 .isInstanceOfSatisfying(BusinessException.class, failure -> {
-                    assertThat(failure.getCode()).isEqualTo(409);
-                    assertThat(failure.getErrorCode()).isEqualTo("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED");
-                    assertThat(failure.getMessage()).contains("还差 1");
+                    assertThat(failure.getCode()).isEqualTo(400);
+                    assertThat(failure.getErrorCode()).isNull();
+                    assertThat(failure.getMessage()).contains("成品库存不足", "缺少数量=1");
+                    assertThat(failure.getActionHint()).contains("成品库存", "生产入库");
                 });
         assertThat(automaticLedger(batch)).isEqualTo(before);
         assertThat(batchReserved(batch)).isEqualByComparingTo("2");

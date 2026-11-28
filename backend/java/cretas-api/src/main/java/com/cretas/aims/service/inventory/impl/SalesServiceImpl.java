@@ -5323,7 +5323,6 @@ public class SalesServiceImpl implements SalesService {
         }
 
         // Pass 2: 仍不足时，只动用本单本行的台账预留和兼容的无主历史余额。
-        String ledgerBatchNumber = null;
         String blockedReservationBatchNumber = null;
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             String sourceOrderItemId = salesOrder != null && reservationLedgerService != null
@@ -5348,9 +5347,6 @@ public class SalesServiceImpl implements SalesService {
                     BigDecimal reservedInTargetUnit = convertBatchToDeliveryUnit(
                             physicalReserved, batch, item, gramsPerUnit);
                     if (reservedInTargetUnit != null && reservedInTargetUnit.signum() > 0) {
-                        if (ledgerBatchNumber == null) {
-                            ledgerBatchNumber = batch.getBatchNumber();
-                        }
                         if (physicalReserved.compareTo(fromReservedNative) > 0) {
                             blockedReservationBatchNumber = batch.getBatchNumber();
                         }
@@ -5387,10 +5383,8 @@ public class SalesServiceImpl implements SalesService {
         }
 
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            String reservationBatchNumber = blockedReservationBatchNumber != null
-                    ? blockedReservationBatchNumber : ledgerBatchNumber;
-            if (reservationBatchNumber != null) {
-                throw automaticShipmentReservationConflict(salesOrder, reservationBatchNumber, remaining, targetUnit);
+            if (blockedReservationBatchNumber != null) {
+                throw automaticShipmentReservationConflict(salesOrder, blockedReservationBatchNumber, remaining, targetUnit);
             }
             String warehouseDisplay = hasExplicitSource ? sourceCode : "全部可售仓库(除研发库)";
             String expiredNote = expiredBatchesSkipped > 0
