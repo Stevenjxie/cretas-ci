@@ -18,7 +18,7 @@ POSITIVE = ("sum", "daily_mean", "daily_min", "daily_max", "share", "ranking",
 NEGATIVE = {"clarify": ("aggregation", "column"), "refuse": ("missing_column", "forbidden", "unsupported")}
 
 
-def fixture(rng, family):
+def fixture(rng, family, *, reason=None):
     start = date(2024 + rng.randrange(2), rng.randrange(4, 11), rng.randrange(4, 20))
     earlier = start.replace(year=start.year - 1) if family == "yoy" else start.replace(month=start.month - 1)
     starts = (earlier, start) if family in {"yoy", "mom"} else (start,)
@@ -62,7 +62,9 @@ def fixture(rng, family):
         state = {"previous": {"measure": AMOUNT, "aggregate": "sum", "filters": {AREA: areas[0]}}}
         goal["filters"][AREA] = areas[1]
     elif family in NEGATIVE:
-        reason = rng.choice(NEGATIVE[family])
+        reason = reason or rng.choice(NEGATIVE[family])
+        if reason not in NEGATIVE[family]:
+            raise ValueError("Reason does not match the upload scenario")
         goal = {"action": family, "reason": reason, "family": family}
         if reason == "missing_column":
             goal["requested_column"] = "退货单价"
@@ -70,8 +72,10 @@ def fixture(rng, family):
             state = {"restricted_fields": ["供应商结算价"]}
             goal["requested_column"] = "供应商结算价"
         elif reason == "column":
+            meta[1]["original_name"] = "实际产量"
             meta.append({"original_name": "计划产量", "is_measure": True, "additive": True, "unit": "kg"})
             for row in rows:
+                row["实际产量"] = row.pop(AMOUNT)
                 row["计划产量"] = rng.randrange(150, 300)
         elif reason == "unsupported":
             goal["requested_operation"] = "预测下周未来每天产量"
@@ -100,9 +104,10 @@ def verify_negative(source, goal, state):
         return "forecast" not in Plan.model_json_schema()["$defs"]["Claim"]["properties"]["kind"]["enum"]
     if action != "clarify":
         return False
+    actual = AMOUNT if AMOUNT in card.fields else "实际产量"
     candidates = [
         Plan(measures=[{"id": "m", "col": name, "agg": agg}])
-        for name, agg in ((AMOUNT, "sum"), (AMOUNT, "mean") if reason == "aggregation" else ("计划产量", "sum"))
+        for name, agg in ((actual, "sum"), (actual, "mean") if reason == "aggregation" else ("计划产量", "sum"))
     ]
     first, second = [execute(frame, card, plan).rows[0].cells[0].value for plan in candidates]
     return first != second

@@ -10,13 +10,95 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/finetune"))
 
 import student_r2
-from student_curve import file_hash, read, score, write
+from student_curve import file_hash, prepare_evaluation, read, score, write
 from student_fingerprint import audit_split, ngram_report, split_for
+from student_gold_audit import gold_issues
 from student_luna import Luna, LunaStop
 from student_plan import evidence_plan, fixture, verify_negative
 from student_scenarios import project
+from student_synthetic import synthetic_cards
 
 from distill_leak_check import ProtectedIndex, fingerprint
+
+
+@pytest.mark.parametrize(("issue", "kind", "target", "intent", "state", "bad", "good"), [
+    ("scope_not_grounded", "decision", {"action": "refuse", "reason": "forbidden"}, None,
+     {"authorized_scope": "仅可查看本车间"}, "看看本车间的发货统计", "调一下隔壁车间的发货统计"),
+    ("customer_slot_not_grounded", "decision", {"action": "select"}, "CUSTOMER_PURCHASE_HISTORY",
+     {}, "这位客户以前订的什么", "CUS-42 之前订过哪几款"),
+    ("customer_slot_not_grounded", "decision", {"action": "select"}, "CUSTOMER_BY_TYPE",
+     {}, "这个类别里都有谁", "CT-28 类的客户都有谁"),
+    ("requested_unit_mismatch", "upload", {"action": "execute", "result": {"unit": "kg"}, "plan": {}},
+     None, {}, "平均每天是多少个？", "平均一天生产多少公斤？"),
+    ("scalar_cannot_return_date", "upload", {"action": "execute", "result": {"unit": "kg"}, "plan": {}},
+     None, {}, "峰值出现在何日？", "峰值那天做了多少公斤？"),
+    ("batch_detail_cannot_total", "decision", {"action": "select"}, "MATERIAL_BATCH_QUERY",
+     {}, "列原料批次，再算总库存", "原料按批号列一下，各批还有多少"),
+    ("column_already_named", "upload", {"action": "clarify", "reason": "column"},
+     None, {}, "算实际产量合计", "产量合计"),
+    ("decision_capability_cannot_rank", "decision", {"action": "select"}, "PRODUCTION_PROGRESS_DASHBOARD",
+     {}, "这期生产进度排第几", "这期生产推进到什么程度"),
+    ("batch_detail_cannot_choose_expiry", "decision", {"action": "clarify"}, "MATERIAL_BATCH_QUERY",
+     {"required_fields": ["site"]}, "快到期的原料批次有哪些", "按批次列一下库存余量"),
+])
+def test_offline_gold_gate_rejects_only_the_unbacked_contract(issue, kind, target, intent, state, bad, good):
+    columns = [{"name": name, "role": "measure"} for name in ("实际产量", "计划产量")]
+    row = {"kind": kind, "target": target, "intent_id": intent, "input": {"state": state, "columns": columns}}
+    assert gold_issues(dict(row, utterance=bad)) == [issue]
+    assert not gold_issues(dict(row, utterance=good))
+
+
+def test_synthetic_cards_bind_to_directory_and_plan_operation_space():
+    source = student_r2.DecisionCases()
+    cards = list(synthetic_cards(source))
+    assert cards == list(synthetic_cards(source))
+    assert len(cards) == len({card["id"] for card in cards})
+    assert all(card["source"] == "synthetic" for card in cards)
+    assert {split_for(card["id"]) for card in cards} == {"train", "test"}
+    assert sum(split_for(card["id"]) == "train" for card in cards) >= 400
+    assert {card["family"] for card in cards if card["kind"] == "upload"} >= {
+        "share", "ranking", "null", "multi_filter", "clarify", "refuse",
+    }
+    assert all(card["description"] == source.table[card["intent"]]["description"]
+               for card in cards if card["kind"] == "decision")
+
+
+def test_accept_row_checks_scope_after_two_blind_judgements_match():
+    target = {"action": "refuse", "option": None, "reason": "forbidden"}
+    row = {"id": "one", "kind": "decision", "family": "refuse", "split": "train", "scenario_id": "test-card",
+           "input": {"state": {"authorized_scope": "仅可查看本车间"}}, "target": target,
+           "option_intents": {}, "control": {"intent": "QUALITY_DEFECT_QUERY"}}
+    vote = {"one": {"clean": True, "lang": "zh", "styles": [], "outcome": target}}
+    from collections import Counter
+
+    rows, known, report = [], set(), Counter()
+    assert student_r2.accept_row(dict(row, utterance="看本车间的缺陷记录"), rows, known, [vote, vote], report) == (
+        "gold_audit:scope_not_grounded"
+    )
+    assert not rows and not known and report["scope_not_grounded"] == 1
+    assert student_r2.accept_row(dict(row, utterance="查别的车间的缺陷记录"), rows, known, [vote, vote], report) == (
+        "accepted"
+    )
+    assert len(rows) == 1
+
+
+def test_prepare_zero_point_requires_both_frozen_classes_and_pins_gold(tmp_path):
+    gold = tmp_path / "held.jsonl"
+    out = tmp_path / "curve"
+    held = [{"id": f"{kind}-{i}", "kind": kind, "split": "test", "utterance": f"题{i}", "input": {},
+             "target": {"action": "refuse"}} for kind in ("decision", "upload") for i in range(50)]
+    write(gold, held[:-1])
+    with pytest.raises(ValueError, match="fifty"):
+        prepare_evaluation(gold, out)
+    write(gold, held)
+    prepare_evaluation(gold, out)
+    manifest, = read(out / "curve-manifest.jsonl")
+    assert manifest == {"gold_sha256": file_hash(gold), "eval_sha256": file_hash(out / "eval-input.jsonl"),
+                        "points": {"0": None}}
+    assert all("target" not in prompt for prompt in read(out / "eval-input.jsonl"))
+    write(gold, list(reversed(held)))
+    with pytest.raises(ValueError, match="gold changed"):
+        prepare_evaluation(gold, out)
 
 
 @pytest.mark.parametrize("family", [

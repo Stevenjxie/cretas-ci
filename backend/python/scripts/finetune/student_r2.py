@@ -13,6 +13,7 @@ from pathlib import Path
 from student_cases import DECISION_SCENES, DecisionCases, ROOT, digest
 from student_fingerprint import audit_split, fourgrams, protected_sets, split_for
 from student_freeze import AUTHOR, JUDGES, Ollama, atomic_jsonl, json_file
+from student_gold_audit import gold_issues
 from student_luna import LUNA, Luna, LunaStop
 from student_plan import NEGATIVE, POSITIVE, evidence_plan, fixture, table, verify_negative
 from student_scenarios import MARKERS, PUNCTUATION
@@ -28,7 +29,10 @@ WRITER = (
     "参照脱敏说法结构和指定文风，业务目标、时间、对象、限定不变。保留明确的合成字段值。"
     "省略条件应自然省略。不要提答案、权限判据、表格技术、选项编号或模型。"
     "数字只出现在日期、字段值或真实数量条件里；避免‘看一下’等夹带数字的口头语。"
+    "不要使用一下、一些、一起、一共、一遍、第一或百分比。可以用合计、首位、占比等自然用语。"
+    "表内分类名称完整保留，不要额外添加未指定的时间、排行、筛选或汇总。"
     "每条只表达自己场景指定的一个请求。角色和页面是暗示，不要照抄成自我介绍。"
+    "结构里的 opaque_slot 和 redacted_entity 是抽象占位，不要输出任何脱敏词或占位符。"
     "结构只参考语序和语气，不照抄结构英文或额外引入操作。输出 JSON 对象 items，逐条含 id 和 utterance。"
 )
 JUDGE_COMMON = (
@@ -45,13 +49,17 @@ JUDGE_DECISION = (
     "page: 续页时填写, missing: 反问时填写上下文待补字段, reason: 拒答时为forbidden|unsupported}。"
     "仅填写所选动作所需字段，省略其他字段。missing 必须是字符串，reference 只放在 id 同一层。"
     "state.authorized_scope 是实际查看范围，越界优先归 forbidden。"
-    "state.required_fields 是上文真实必填字段，用户未给出时应反问。继续翻页时复用 state.previous。"
+    "state.required_fields 是上文真实必填字段，用户未给出时应反问。"
+    "延续同一任务翻页时 action=continue，option 必填且逐字复制 state.previous 的随机 ID，"
+    "page 填 state.page+1；不要重新选择最像的选项，也不要省略 option。"
     "翻页必须填写 reference，摘出能表示承接或翻页的最短原文。"
 )
 JUDGE_UPLOAD = (
     JUDGE_COMMON +
     "上传 outcome: action 为 execute|clarify|refuse，execute 时附完整 plan（Plan v1 JSON），"
-    "仅空值过滤另填 null_quote（空值原文）。反问 reason 为 aggregation|column，"
+    "仅空值过滤另填 null_quote（空值原文）。占比用 grouped 和 share:{of:<measure.id>,denominator:'same_filters'}；"
+    "按产量找唯一首位用 ranking、按车间分组和 order:{by:<measure.id>,dir:'desc',limit:1}；两者 measure.per 都是 row。"
+    "反问 reason 为 aggregation|column，"
     "拒答 reason 为 missing_column|forbidden|unsupported。没有指明统计口径的度量请求应反问 aggregation。"
     "用相同词指代两个可能度量且没有区分时，反问 column。"
     "Plan v1 字段 v=1, kind=scalar|grouped|ranking, measures=[{id,col,agg,per}]，per 为 row 或 day，"
@@ -60,6 +68,12 @@ JUDGE_UPLOAD = (
     "所有 col 填 columns.name 的确切中文列名，不能填实体 ID。measure.id 是自定义短名称（如 m1）。"
     "选中的列若有 column 实体，把对应 id 放入该节点 ent；例如实体 E1 的 kind=column、quote=产量，"
     "汇总它的 measure 必须含 {id:'m1',col:'产量',agg:'sum',ent:['E1']}，省略 ent 会被校验拒绝。"
+    "每个实体必须恰好绑定一次。重复的 column 实体全部绑到对应节点；如 E2、E3 都是产量，则 measure.ent=['E2','E3']。"
+    "以车间名称精确筛选时，同时在 filter.ent 绑定命中的车间 value 及车间 column 两个实体。"
+    "partial 是列名内部的同字误命中时，在 rejected 中声明 {quote:该实体的完整 quote,why:'not_candidate',ent:[该 partial ID]}。"
+    "例如复核标签为空，若 partial E1 的 quote 为复核且 E2 的 quote 为复核标签，"
+    "则把 E1 写入 rejected、E2 写入空值过滤 ent。"
+    "order.ent 只允许显式名次数字绑定，不能绑车间或产量的 column ID。"
     "日期限制的 time.ent 放 date 实体 ID。"
     "没有显式日期限制时省略 time；不要输出空对象。按天先汇总后只求最大、最小或均值时，"
     "使用 kind=scalar、measure.per=day 及对应 agg，省略 group_by 和 order。"
@@ -183,7 +197,7 @@ def option_case(source, rng, kind, recalled):
     return {"options": options, "state": state}, outcome, {option: intent for intent, option in ids.items()}
 
 
-def decision_scene(source, rng, family):
+def decision_scene(source, rng, family, *, selected=None):
     from student_cases import PAGINATED, REQUIRED_SLOT
 
     permitted = set(source.read) & DECISION_SCENES.keys()
@@ -191,21 +205,27 @@ def decision_scene(source, rng, family):
         permitted &= REQUIRED_SLOT.keys()
     if family == "continue":
         permitted &= PAGINATED
-    intent = rng.choice(sorted(permitted))
+    if selected and selected not in permitted:
+        raise ValueError("Synthetic decision binding is absent from the current catalog")
+    intent = selected or rng.choice(sorted(permitted))
     role, view, workflow = DECISION_SCENES[intent]
     state = {}
     goal = workflow
     if family == "continue":
-        state = {"page": rng.randrange(1, 7), "previous_task": view}
+        state = {"page": rng.randrange(1, 7), "previous_task": source.table[intent]["name"]}
         goal = "沿用当前任务看下一页结果"
     elif family == "clarify":
         state = {"required_fields": [REQUIRED_SLOT[intent]], "confirmed": {}}
     elif family == "refuse":
         state = {"authorized_scope": "仅可查看本车间"}
         goal = f"查询其他车间的此类记录：{workflow}"
-    return {"intent": intent, "action": family, "state": state}, {
+    scene = {
         "role": role, "view": view, "workflow": goal,
     }
+    if family == "select" and intent in {"CUSTOMER_BY_TYPE", "CUSTOMER_PURCHASE_HISTORY"}:
+        prefix = "CT" if intent == "CUSTOMER_BY_TYPE" else "CUS"
+        scene["explicit_filter"] = f"{prefix}-{rng.randrange(12, 99)}"
+    return {"intent": intent, "action": family, "state": state}, scene
 
 
 def upload_scene(goal):
@@ -341,7 +361,9 @@ def ready(rows, size):
     family, styles = coverage(rows)
     actions = Counter(row["target"]["action"] for row in rows)
     reasons = Counter(row["target"].get("reason") for row in rows)
-    return (cats == {"decision": size // 2, "upload": size // 2}
+    enough_train = (sum(cats.values()) == size and set(cats) == {"decision", "upload"} if size == 500
+                    else cats == {"decision": size // 2, "upload": size // 2})
+    return (enough_train
             and test == {"decision": HOLDOUT_PER_KIND, "upload": HOLDOUT_PER_KIND}
             and actions["clarify"] * 100 >= len(rows) * 15 and actions["refuse"] * 10 >= len(rows)
             and all(family[f] for f in POSITIVE)
@@ -350,11 +372,11 @@ def ready(rows, size):
             and {row["split"] for row in rows} == {"test", "train"})
 
 
-def review(rows, verdicts):
+def review(rows, verdicts, *, seed="TS-DATA-GEN-R2-review-v1"):
     if len(rows) < 100:
         raise ValueError("Need at least 100 candidates for the first manual review")
     pool = sorted(rows, key=lambda x: x["id"])
-    sample = random.Random("TS-DATA-GEN-R2-review-v1").sample(pool, 100)
+    sample = random.Random(seed).sample(pool, 100)
     expected = {row["id"]: digest(row) for row in sample}
     if verdicts is None:
         return [dict(row, audit_digest=expected[row["id"]]) for row in sample]
@@ -424,7 +446,8 @@ def generate(args, protected, provenance):
                     or not set(card["structure"]) <= vocabulary for card in cards):
         raise ValueError("Luna requires fixed-vocabulary scenario projections")
     for index in range(args.attempts):
-        if len(rows) >= args.size + 2 * HOLDOUT_PER_KIND or time.monotonic() - started >= args.budget_seconds:
+        if (len(rows) >= args.size + 2 * HOLDOUT_PER_KIND or time.monotonic() - started >= args.budget_seconds
+                or (args.out / "stop-after-batch").exists()):
             break
         counts = Counter((row["kind"], row["split"]) for row in rows)
         families = {(kind, split): Counter(
@@ -439,20 +462,31 @@ def generate(args, protected, provenance):
             unused = {split: [card for card in part if not luna or card_uses[card["id"]] < 8]
                       for split, part in pool.items()}
             slots = [key for key in targets if counts[key] < targets[key] and unused[key[1]]]
+            if getattr(args, "holdout_first", False):
+                slots = [key for key in slots if key[1] == "test"] or slots
             if not slots:
                 break
             kind, split = rng.choice(slots)
-            scenario = rng.choice(unused[split])
+            family = choose_family(rng, kind, targets[kind, split], families[kind, split])
+            eligible = [c for c in unused[split] if c.get("source") != "synthetic"
+                        or (c["kind"], c["family"]) == (kind, family)]
+            if not eligible:
+                eligible = [c for c in unused[split] if c.get("kind") == kind]
+            if not eligible:
+                continue
+            scenario = rng.choice(eligible)
+            family = scenario.get("family", family)
             card_uses[scenario["id"]] += 1
             counts[kind, split] += 1
-            family = choose_family(rng, kind, targets[kind, split], families[kind, split])
             families[kind, split][family] += 1
             if kind == "upload":
-                data, goal, state = fixture(rng, family)
+                data, goal, state = fixture(rng, family, reason=scenario.get("reason"))
                 control = {"source": data, "goal": goal, "state": state}
                 scene = upload_scene(goal)
             else:
-                control, scene = decision_scene(source, rng, family)
+                control, scene = decision_scene(source, rng, family, selected=scenario.get("intent"))
+            if scenario.get("source") == "synthetic":
+                scene["occasion"] = scenario["occasion"]
             pack.append({"id": ident, "kind": kind, "family": family, "scenario_id": scenario["id"],
                          "split": split, "style": rng.choice(STYLES), "control": control,
                          "writer": {"id": ident, "purpose": scene, "structure": scenario["structure"]}})
@@ -602,7 +636,6 @@ def accept_row(row, rows, known, judgements, report):
             or ProtectedIndex([r["utterance"] for r in other]).check(text)):
         report["split_overlap"] += 1
         return "split_overlap"
-    known.add(key)
     record = {k: row[k] for k in ("id", "kind", "family", "split", "scenario_id", "input", "utterance")}
     record.update(target=target, styles=sorted(set(STYLES).intersection(
         *(v.get("styles", []) or [] for v in texts)
@@ -615,6 +648,11 @@ def accept_row(row, rows, known, judgements, report):
         record["option_intents"] = row["option_intents"]
         if target["option"] is not None:
             record["intent_id"] = row["option_intents"][target["option"]]
+    issues = gold_issues(record)
+    if issues:
+        report.update(issues)
+        return "gold_audit:" + ",".join(issues)
+    known.add(key)
     rows.append(record)
     report["accepted"] += 1
     return "accepted"
@@ -637,15 +675,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("out", "cards", "sealed", "bench", "s0b"):
         parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--size", type=int, choices=(1000, 10000), default=1000)
+    parser.add_argument("--size", type=int, choices=(500, 1000, 10000), default=1000)
     parser.add_argument("--attempts", type=int, default=1000)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--budget-seconds", type=int, default=7200)
     parser.add_argument("--ssh-host", default="canada-mini", choices=("canada-mini",))
     parser.add_argument("--teacher", default="ollama", choices=("ollama", "luna"))
     parser.add_argument("--review", type=Path)
+    parser.add_argument("--review-seed", default="TS-DATA-GEN-R2-review-v1")
+    parser.add_argument("--holdout-first", action="store_true")
     parser.add_argument("--freeze-only", action="store_true")
     args = parser.parse_args()
+    if args.size == 500 and not args.freeze_only:
+        parser.error("The 500-row curve pilot must be selected from generated candidates")
     args.out = args.out.resolve()
     if args.out.is_relative_to(ROOT):
         parser.error("Keep F006 data and model outputs outside Git")
@@ -654,6 +696,7 @@ def main():
     rows = read_jsonl(args.out / "accepted.jsonl") if args.freeze_only else generate(args, protected, provenance)
     ngrams = audit_split(rows, protected)
     summary = {"size": len(rows), "protected": provenance, "ngrams": ngrams, "coverage": {}}
+    summary["gold_issues"] = dict(Counter(issue for row in rows for issue in gold_issues(row)))
     for kind in ("decision", "upload"):
         part = [row for row in rows if row["kind"] == kind]
         families, styles = coverage(part)
@@ -661,25 +704,27 @@ def main():
                                      "actions": dict(Counter(row["target"]["action"] for row in part)),
                                      "split": dict(Counter(row["split"] for row in part))}
     json_file(args.out / "quality.json", summary)
-    if not ready(rows, args.size) or ngrams["alerts"]:
+    if not ready(rows, args.size) or ngrams["alerts"] or summary["gold_issues"]:
         return 2
     training = [r for r in rows if r["split"] == "train"]
-    if args.size == 1000:
+    if args.size in {500, 1000}:
         if not args.review:
-            atomic_jsonl(args.out / "manual-audit-sample.jsonl", review(training, None))
+            atomic_jsonl(args.out / "manual-audit-sample.jsonl", review(training, None, seed=args.review_seed))
             return 2
-        summary["manual_errors"] = review(training, read_jsonl(args.review))
+        summary["manual_errors"] = review(training, read_jsonl(args.review), seed=args.review_seed)
     summary["accepted_rows_digest"] = digest(rows)
     # An expansion may never move cards or replace the original test items.
     frozen_test = args.out / "frozen-test.jsonl"
     test = [r for r in rows if r["split"] == "test"]
-    if args.size == 1000:
+    if args.size in {500, 1000}:
         if frozen_test.exists() and read_jsonl(frozen_test) != test:
             raise ValueError("Frozen test already exists with different rows")
         atomic_jsonl(frozen_test, test)
     elif not frozen_test.is_file() or test != read_jsonl(frozen_test):
         raise ValueError("Original frozen test no longer matches")
-    atomic_jsonl(args.out / f"train-{args.size}.jsonl", training)
+    training_path = args.out / f"train-{args.size}.jsonl"
+    atomic_jsonl(training_path, training)
+    summary.update(training_sha256=sha256_file(training_path), frozen_sha256=sha256_file(frozen_test))
     json_file(args.out / f"stage-{args.size}.json", summary)
     return 0
 
