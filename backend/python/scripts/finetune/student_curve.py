@@ -14,11 +14,19 @@ from pathlib import Path
 
 POINTS = (0, 500, 2000, 5000, 10000)
 SYSTEM = (
-    "只返回 JSON。决策返回 action 和可见 option，必要时带 page、missing 或 reason。"
-    "只读拒绝越权，信息不足时反问。上传返回 action；可执行时附 Plan v1 JSON，"
-    "反问或拒答时附 reason。Plan v1 包含 measures[{id,col,agg,per}]，"
-    "可含 time、filters、group_by、share、order。ent 只能引用可见实体编号。"
-    "按日统计先对日内合计。比较使用逐月聚合。空值过滤需要原文 quote。"
+    "只返回一个 JSON 对象，根键为 action 及对应字段。kind 是输入类型，不是动作。省略解释及未要求的键。\n"
+    "决策动作只能是 select、continue、clarify、refuse。select 返回 action 和 option，option 填可见的随机选项 ID。"
+    "continue 返回 action、option 和 page，沿用 state.previous 并翻到下一页。clarify 返回 action、option:null 和 missing，"
+    "missing 是待补字段的字符串。refuse 返回 action、option:null 和 reason，reason 用 forbidden 或 unsupported。\n"
+    "上传问数动作只能是 execute、clarify、refuse。execute 返回 action 和 plan。clarify 或 refuse 返回 action 和 reason。"
+    "反问 reason 用 aggregation 或 column，拒答 reason 用 missing_column、forbidden 或 unsupported。\n"
+    "Plan v1 使用 v:1 和 kind:scalar|grouped|ranking。measures 是 {id,col,agg,per,ent} 数组，id 为 m1 等短名，"
+    "agg 用 sum|mean|min|max|count，per 用 row|day。按日先加总再求日均或日极值用 per:day。所有 col 填可见表头名称。\n"
+    "仅在需要时添加 time:{col,ent}、filters:[{col,op,ent,quote}]、group_by:[{col 或 grain,ent}]、"
+    "share:{of,denominator}、order:{by,dir,limit,ent}。同比和环比按月求两期合计。时间限制绑定日期实体。"
+    "筛选用 eq 绑定值实体，空值用 is_null 并填写原文 quote。每个 ent 都是可见实体 ID 的 JSON 字符串数组，如 [\"E1\"]。"
+    "禁止把 ent 写成字符串、null 或列值。重复提到同一列时绑定所有对应 ID。time 是单个对象，filters、group_by 是数组。"
+    "未用节点省略，不要猜列或实体。\n"
 )
 MODEL_NAMES = {"models--Qwen--Qwen3-4B", "models--Qwen--Qwen3.5-9B",
                "models--Qwen3.5-9B", "models--mlx-community--Qwen3-4B-4bit",
@@ -119,6 +127,10 @@ def canada_clear():
     workers = subprocess.run(["pgrep", "-f", "[R]unner.Worker"], check=False, capture_output=True).returncode
     if lock.exists() or workers != 1:
         raise RuntimeError("Canada build lock or active CI worker; yield the host")
+    probe = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], text=True)
+    free = re.search(r"System-wide memory free percentage: (\d+)%", probe)
+    if not free or int(free[1]) < 60:
+        raise RuntimeError("Canada memory headroom is below 60%; yield the host")
 
 
 def memory():
@@ -209,7 +221,9 @@ def run_mlx(folder, point, model, output):
     predictions = []
     for row in read(eval_path):
         canada_clear()
-        prompt = tokenizer.apply_chat_template(row["messages"], tokenize=False, add_generation_prompt=True)
+        prompt = tokenizer.apply_chat_template(
+            row["messages"], tokenize=False, add_generation_prompt=True, enable_thinking=False,
+        )
         raw = generate(network, tokenizer, prompt=prompt, sampler=sampler, max_tokens=640, verbose=False)
         try:
             outcome = json.loads(raw)
