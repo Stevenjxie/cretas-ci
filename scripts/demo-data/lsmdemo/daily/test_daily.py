@@ -530,6 +530,18 @@ class SafetyTest(unittest.TestCase):
             finally:
                 transport.close()
 
+    def test_optional_equipment_alert_opens_a_fresh_connection_after_chains(self):
+        control = Mock(day=date(2026, 11, 29))
+
+        def send_alert(*_args, **_kwargs):
+            control.session.close.assert_called_once_with()
+            return {"equipmentId": 25, "id": 9}
+
+        control.mutation.side_effect = send_alert
+        with patch.object(reads, "equipment_alerts_are_local", return_value=True):
+            result = run.peripherals(control, {"events": {"equipment": "设备"}}, {"equipment": {"设备": "25"}})
+        self.assertEqual(result, {"equipment_alert": 9})
+
     def test_alert_pull_requires_matching_ledger_status(self):
         row = dict.fromkeys(alerts.LEDGER_FIELDS)
         row.update(run_id="a" * 32, exit_code=2, mode="probe")

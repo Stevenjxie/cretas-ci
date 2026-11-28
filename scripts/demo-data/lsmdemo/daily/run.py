@@ -144,6 +144,8 @@ def peripherals(control, plan, event_targets):
     if "equipment" in events:
         require(reads.equipment_alerts_are_local(control.db), "Equipment alerts would send an external device push")
         equipment = int(event_targets["equipment"][events["equipment"]])
+        # The control connection may have idled through every batch. A create cannot be retried on disconnect.
+        control.session.close()
         response = control.mutation("equipment-alert", "/equipment-alerts", {
             "equipmentId": equipment, "alertType": "MAINTENANCE_REMINDER", "level": "INFO",
             "message": "LSMDEMO 合成演示设备巡检", "details": f"LSM-{control.day:%Y%m%d}-EVENT",
