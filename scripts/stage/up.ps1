@@ -160,13 +160,29 @@ try {
     $approved = (Get-StageSetting CRETAS_STAGE_LLM_APPROVED_DATE) -eq (Get-Date -Format 'yyyy-MM-dd')
     $decisionUrl = $null
     $safeEndpoint = [uri]::TryCreate([string]$localSettings['LLM_ALIYUN_C_DECISION_URL'], [UriKind]::Absolute, [ref]$decisionUrl) -and
-        $decisionUrl.Scheme -eq 'https' -and $decisionUrl.Host -eq 'dashscope.aliyuncs.com' -and
+        $decisionUrl.Scheme -eq 'https' -and
+        ($decisionUrl.Host -eq 'dashscope.aliyuncs.com' -or $decisionUrl.Host -match '^ws-[a-z0-9]+\.cn-beijing\.maas\.aliyuncs\.com$') -and
         $decisionUrl.IsDefaultPort -and !$decisionUrl.UserInfo -and !$decisionUrl.Query -and !$decisionUrl.Fragment
     if (!$missing.Count -and $approved -and $safeEndpoint) {
         foreach ($name in $ask.environment) { $pythonEnvironment[$name] = $localSettings[$name] }
     }
+    # Production decides intent with Luna first (OpenAI Decisions API via LLM_EGRESS_PROXY), then the A/C chain.
+    # Luna is enabled only when its key is present and the proxy is a loopback SOCKS endpoint.
+    $choiceSettings = @{}
+    foreach ($name in $ask.choiceEnvironment) {
+        $value = Get-StageSetting $name
+        if (![string]::IsNullOrWhiteSpace($value)) { $choiceSettings[$name] = $value.Trim() }
+    }
+    $loopbackProxy = [string]$choiceSettings['LLM_EGRESS_PROXY'] -match '^socks5h://127\.0\.0\.1:\d{2,5}$'
+    $manifest.choiceConfigured = $false
+    if ($approved -and $choiceSettings.Count -eq @($ask.choiceEnvironment).Count -and $loopbackProxy) {
+        foreach ($name in $ask.choiceEnvironment) { $pythonEnvironment[$name] = $choiceSettings[$name] }
+        $manifest.choiceConfigured = $true
+    }
+    foreach ($option in $ask.decisionOptions.PSObject.Properties) { $pythonEnvironment[$option.Name] = [string]$option.Value }
     $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
-    $manifest.askModels = @(@($ask.fast) + @($ask.quality) + $ask.decision | Select-Object -Unique)
+    $manifest.askModels = @(@($ask.fast) + @($ask.quality) + $ask.decision + $(if ($manifest.choiceConfigured) { $ask.choice }) |
+        Where-Object { $_ } | Select-Object -Unique)
     $manifest.askMissingEnvironment = $missing
     $manifest.askConfigurationIssue = if ($missing.Count) { 'missing_local_environment' }
         elseif (!$approved) { 'model_quota_approval_missing' }

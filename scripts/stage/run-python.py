@@ -23,11 +23,13 @@ def configure_stage_models(app, router):
     fast = [(account, model) for model in settings["fast"] for account in accounts]
     quality = [(account, model) for model in settings["quality"] for account in accounts]
     decision = (accounts[1], settings["decision"])
-    allowed = set(fast + quality + [decision])
+    choice = ("openai", settings["choice"])
+    allowed = set(fast + quality + [decision, choice])
     parity = (
         [pair for pair in router._FREE_FAST if pair[0] in accounts] == fast
         and [pair for pair in router._FREE_QUALITY if pair[0] in accounts] == quality
         and router.ALIYUN_DECISION_PAIR == decision
+        and router.DECISION_CHOICE_PAIR == choice
         and router.is_paid_denied("qwen3.8-flash")
     )
     original_refusal = router._refuse_reason
