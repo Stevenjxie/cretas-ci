@@ -66,8 +66,7 @@ async function reportReceiveAndShip(page, recordBatch) {
   const run = 'local-stage-' + randomUUID();
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   const raw = { id: 'RMT-F006-001', name: 'Stage raw material', code: 'STAGE-RM' };
-  // The legacy demo batches have ACTIVE status. Establish reportable
-  // workshop stock through the current inventory entry point.
+  // Establish reportable workshop stock through the current inventory entry point.
   const workshop = 'd5914dcb-c797-42dd-964c-da639e1375aa';
   const packaging = 'RMT-F006-TEST-003';
   await api(page, factory + '/material-batches/opening', {

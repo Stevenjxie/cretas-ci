@@ -205,6 +205,18 @@ function Invoke-StageSmartBiMigrations($dir) {
     Invoke-StageSql $database @('-tAc', 'SELECT max(version) FROM smartbi_migrations')
 }
 
+function Convert-StageFixtureBatchStatuses([string]$Fixture) {
+    # The historical F006 fixture predates MaterialBatchStatus.AVAILABLE.
+    # Restrict the adaptation to its eight known synthetic batch rows.
+    $pattern = "(?m)^(\s*\('MB-F006-TEST-(\d{3})'[^\r\n]*?)'ACTIVE'(, v_wh_(?:log|wks),[^\r\n]*)$"
+    $matches = [regex]::Matches($Fixture, $pattern)
+    $ids = @($matches | ForEach-Object { $_.Groups[2].Value } | Sort-Object -Unique)
+    if ($matches.Count -ne 8 -or ($ids -join ',') -cne '001,002,003,004,005,006,007,008') {
+        throw 'F006 material batch fixture changed; refusing status adaptation'
+    }
+    [regex]::Replace($Fixture, $pattern, '$1''AVAILABLE''$3')
+}
+
 function Initialize-StageSeed {
     $fixturePath = Join-Path $StageRoot 'backend/java/cretas-api/src/main/resources/db/flyway/V20260603_01__seed_f006_test_data.sql'
     $fixture = [IO.File]::ReadAllText($fixturePath)
@@ -213,6 +225,7 @@ function Initialize-StageSeed {
         throw 'F006 test-fixture database guard changed'
     }
     $fixture = $fixture.Replace($oldGuard, "IF current_database() <> 'cretas_stage_db' THEN")
+    $fixture = Convert-StageFixtureBatchStatuses $fixture
     # This historical fixture predates main_category becoming required.
     $fixture = $fixture.Replace('min_stock, max_stock, is_abaca_packaging, created_at, updated_at',
         'min_stock, max_stock, is_abaca_packaging, main_category, created_at, updated_at')

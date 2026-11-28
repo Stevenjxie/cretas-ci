@@ -21,6 +21,8 @@ Stage runs the local native PostgreSQL distribution on loopback port 15436 under
 
 Java loads the checked-in schema-only baseline and uses Spring Boot's Flyway at the target SHA. The synthetic F006 seed extends the repository's F006 test fixture. The SmartBI runner checks migration filenames and SHA-256 against its tracker and applies pending files in filename order. It rejects checksum drift and stops at the first SQL error.
 
+The historical F006 fixture defines eight synthetic material batches with the obsolete `ACTIVE` status. Stage adapts those eight rows to `AVAILABLE` before loading, and fails if the expected fixture rows change; the original migration remains untouched.
+
 To prepare the SmartBI historical prerequisite using an authorized source, run:
 
 ```powershell
