@@ -264,6 +264,12 @@ public class SmartBIServiceImpl implements SmartBIService {
         return response;
     }
 
+    @Override
+    public DashboardResponse getExecutiveDashboardForRange(String factoryId, LocalDate startDate, LocalDate endDate) {
+        log.info("获取自定义区间驾驶舱: factoryId={}, {} 至 {}", factoryId, startDate, endDate);
+        return buildExecutiveDashboard(factoryId, DateRange.custom(startDate, endDate));
+    }
+
     private DashboardResponse buildExecutiveDashboard(String factoryId, DateRange range) {
         // 并行获取各维度数据 (每个 service 方法有自己的 @Transactional)
         //
