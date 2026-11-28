@@ -41,7 +41,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.annotation.Isolation;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -1699,7 +1698,9 @@ public class ProcessingServiceImpl implements ProcessingService {
     }
 
     @Override
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // ⛔ 不指定隔离级别: 生产 OSIV + Hikari autoCommit=false, 模块拦截器先查库让连接已在 PG 事务中,
+    //   这里再改隔离级别会 CannotCreateTransactionException -> 质检记录列表 500 (11-28 LSMDEMO; 同 #2051 抽检列表)。
+    @Transactional(readOnly = true)
     public PageResponse<Map<String, Object>> searchInspections(
             String factoryId, String batchId, List<String> results,
             LocalDate dateFrom, LocalDate dateTo, String keyword, List<String> batchNos,
