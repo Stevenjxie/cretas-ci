@@ -13,7 +13,7 @@ import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(),
   auth: { factoryId: 'F006', user: { id: 1 } },
-  perm: { canWrite: (_m?: string) => true, canViewPrice: true },
+  perm: { canWrite: (_m?: string) => true, canViewPrice: true, getPermissionLevel: vi.fn(), canAccess: vi.fn() },
   list: vi.fn(), del: vi.fn(), setDefault: vi.fn(),
 }));
 vi.mock('@/api/request', () => ({ get: mocks.get, post: mocks.post, default: { get: vi.fn() } }));
@@ -43,7 +43,8 @@ const confirmCancel = (w: ReturnType<typeof mount>) => w.get('[data-testid="sale
 beforeEach(() => {
   for (const m of [mocks.get, mocks.post, mocks.list, mocks.del, mocks.setDefault]) m.mockReset();
   mocks.auth = reactive({ factoryId: 'F006', user: { id: 1 } });
-  mocks.perm = reactive({ canWrite: () => true, canViewPrice: true });
+  mocks.perm = reactive({ canWrite: () => true, canViewPrice: true,
+    getPermissionLevel: vi.fn().mockReturnValue('rw'), canAccess: vi.fn().mockReturnValue(true) });
 });
 
 describe('ar-ap 应收应付', () => {
@@ -55,6 +56,44 @@ describe('ar-ap 应收应付', () => {
     if (url.endsWith('/finance/overview')) return { success: true, data: { totalReceivable: 1500, totalPayable: 800 } };
     if (url.endsWith('/finance/transactions')) return { success: true, data: { content: [apRow], totalElements: 1 } };
     return { success: true, data: [] };
+  });
+
+  it('待补账使用有权限的只读入口，未处理展示金额并可切换到已处理空列表', async () => {
+    mocks.perm.getPermissionLevel.mockReturnValue('r');
+    mocks.get.mockImplementation(async (url: string, config) => {
+      if (!url.endsWith('/ar-posting-pending')) return { success: true, data: {} };
+      const content = config.params.status === 'PENDING' ? [
+        { deliveryNumber: 'SHIP-01', amount: 1234.5, failureReason: '客户缺失', createdAt: '2026-11-27T03:04:00' },
+        { deliveryNumber: 'SHIP-02', amount: null, failureReason: '单价缺失' },
+      ] : [];
+      return { success: true, data: { content, totalElements: content.length } };
+    });
+    const w = mount(ArApPage, { global: { stubs } });
+    await flushPromises();
+    expect(mocks.get.mock.calls.filter(([url]) => url.endsWith('/ar-posting-pending'))).toHaveLength(0);
+    await btn(w, '待补账').trigger('click');
+    await flushPromises();
+    const panel = w.get('[data-testid="arap-pending-posting"]');
+    expect(panel.text()).toContain('SHIP-01');
+    expect(panel.text()).toContain('¥1,234.50');
+    expect(panel.text()).toContain('客户缺失');
+    expect(panel.text()).not.toContain('¥0.00');
+    await btn(w, '已处理').trigger('click');
+    await flushPromises();
+    expect(mocks.get).toHaveBeenLastCalledWith('/F006/finance/ar-posting-pending',
+      expect.objectContaining({ params: { status: 'RESOLVED', page: 1, size: 20 } }));
+    expect(panel.text()).toContain('当前状态下没有待补账记录');
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it.each([['-', true], ['rw', false]])('待补账须同时具备财务读和模块准入（%s / %s）', async (level, allowed) => {
+    setup();
+    mocks.perm.getPermissionLevel.mockReturnValue(level);
+    mocks.perm.canAccess.mockReturnValue(allowed);
+    const w = mount(ArApPage, { global: { stubs } });
+    await flushPromises();
+    expect(btn(w, '待补账')).toBeUndefined();
+    expect(mocks.get.mock.calls.filter(([url]) => url.endsWith('/ar-posting-pending'))).toHaveLength(0);
   });
 
   it('shows Chinese type and payment method, never the English codes', async () => {

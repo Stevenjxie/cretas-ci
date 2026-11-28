@@ -2,6 +2,7 @@ import type { Component } from 'vue';
 import dayjs from 'dayjs';
 import { Box, Goods, Operation, QuestionFilled, Van } from '@element-plus/icons-vue';
 import { isRawWorkflowOwnerAnchorName } from '@/constants/rawWorkflowOwnerAnchor';
+import { useT } from '@/i18n-pilot/useT';
 
 /**
  * 溯源页与个体抽屉共用的**显示**映射 —— 文案与 el-tag 色型的唯一出处。
@@ -119,16 +120,19 @@ export function traceProductName(name?: string | null): string {
 
 // ── 召回箱数缺口 ────────────────────────────────────────────────────────────
 
+const BOX_GAP_ACTION: Record<string, string> = {
+  BOX_PACKAGING_SNAPSHOT_UNKNOWN: 'common.recallBox.packaging',
+  BOX_UNIT_CONVERSION_UNKNOWN: 'common.recallBox.conversion',
+  SHIPMENT_DEDUCTION_UNKNOWN: 'common.recallBox.deductionQuantity',
+  SHIPMENT_EDGE_FACT_MISSING: 'common.recallBox.deduction',
+  SHIPMENT_DEDUCTION_INCOMPLETE: 'common.recallBox.reconcile',
+};
+
 const BOX_GAP_LABEL: Record<string, string> = {
-  BOX_PACKAGING_SNAPSHOT_UNKNOWN: '箱数未记录（缺少按箱的包装规格）',
-  BOX_UNIT_CONVERSION_UNKNOWN: '箱数无法折算（单位换算不上）',
   PHYSICAL_QUANTITY_UNKNOWN: '在库数量未记录',
   RESERVED_QUANTITY_UNKNOWN: '预留数量未记录',
-  SHIPMENT_DEDUCTION_UNKNOWN: '发货扣减数量未记录',
   SHIPMENT_LINE_FACT_MISSING: '发货明细未记录',
   FINISHED_BATCH_FACT_MISSING: '成品批次信息缺失',
-  SHIPMENT_EDGE_FACT_MISSING: '部分发货单没有成品扣减记录',
-  SHIPMENT_DEDUCTION_INCOMPLETE: '部分成品批次的发货扣减与已发数量不一致',
 };
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -139,6 +143,7 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
  */
 export function boxGapText(gap: { code?: string | null; message?: string | null }): string {
   const code = gap.code ?? '';
+  if (Object.hasOwn(BOX_GAP_ACTION, code)) return useT().t(BOX_GAP_ACTION[code]);
   if (Object.prototype.hasOwnProperty.call(BOX_GAP_LABEL, code)) return BOX_GAP_LABEL[code];
   const message = (gap.message ?? '').replace(UUID_RE, '').replace(/\s{2,}/g, ' ').trim();
   return message;

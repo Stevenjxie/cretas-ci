@@ -39,6 +39,7 @@ import {
   type TraceabilityListItem,
 } from '@/api/traceability';
 import { getSalesOrderDocumentTrace } from '@/api/documentTrace';
+import { useT } from '@/i18n-pilot/useT';
 import type { BusinessDocumentTrace, TraceDocument } from '@/types/businessDocumentTrace';
 import { documentTraceTarget, traceDocumentLabel } from '@/utils/documentTraceNavigation';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
@@ -384,6 +385,7 @@ async function loadRecallImpact() {
   }
 }
 watch(() => trace.value?.production.batchNumber, () => { void loadRecallImpact(); });
+const { t } = useT();
 function boxText(totals?: BoxTotals | null, kind: 'stock' | 'shipped' = 'stock'): string {
   if (!totals) return '无法折算：本次没有算出箱数';
   if (totals.complete && totals.totalBoxQuantity != null) return `${totals.totalBoxQuantity} 箱`;
@@ -396,7 +398,7 @@ function boxText(totals?: BoxTotals | null, kind: 'stock' | 'shipped' = 'stock')
   if (kind === 'shipped' && codes.has('SHIPMENT_SCOPE_EMPTY')) {
     return `无法折算（追溯范围内没有可核验的发货单）${known}`;
   }
-  return `无法折算（${totals.unknownSourceCount} 项缺少箱规或发货扣减数据）${known}`;
+  return t('common.recallBox.unknownSources', { count: totals.unknownSourceCount }) + known;
 }
 const boxGapMessages = computed(() => boxGapLines(recallImpact.value?.boxExposure?.gaps ?? []));
 

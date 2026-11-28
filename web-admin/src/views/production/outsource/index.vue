@@ -3,7 +3,7 @@
  * 委外单 (生产管理 → 生产过程; DECISIONS 第十九节, 不新增委外菜单组)。
  * 一张委外单 = 一个委外厂, 下面若干任务行 (工序委外挂工单工序 / 整单委外可不挂工单)。
  * 列表的筛选全部走服务端 (状态 / 单号), 不在当前页里 includes。
- * 详情三个页签: 任务行 / 委外厂结存 (物权仍是我方) / 收发明细。本页只读。
+ * 详情三个页签: 任务行 / 委外厂结存 (物权仍是我方) / 收发明细。
  * 组件全部是 Nuxt UI (UTable / USlideover / UTabs / UBadge / UInput / USelectMenu / UPagination) + --cs-*；
  * 详情整体用 USlideover，里面不放 Element 控件（Element 下拉放进 Nuxt UI 弹层点不了）。
  * 错误提示仍用 ElMessage（命令式服务，不是可视组件，不受弹层限制）。
@@ -13,8 +13,12 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/types/csTable';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
+import { useT } from '@/i18n-pilot/useT';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
+import CreateOutsourceDialog from './CreateOutsourceDialog.vue';
 import {
+  exportOutsourceOrders,
   getOutsourceOrder,
   listOutsourceOrders,
   LINE_STATUS_LABEL,
@@ -27,17 +31,26 @@ import {
   type OutsourceOrderDetail,
   type OutsourceOrderStatus,
   type OutsourceOrderSummary,
+  type OutsourceListQuery,
 } from '@/api/outsource';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const permissionStore = usePermissionStore();
+const { t } = useT();
 const factoryId = computed(() => authStore.factoryId || '');
+const canCreate = computed(() => permissionStore.hasFullAccess('production')
+  && permissionStore.canWrite('production') && permissionStore.canAccess('production_plan'));
+const createVisible = ref(false);
+const exporting = ref(false);
+watch([factoryId, () => authStore.user?.id, canCreate], () => { createVisible.value = false; });
 
 const STATUS_OPTIONS: OutsourceOrderStatus[] = ['DRAFT', 'RELEASED', 'CLOSED', 'CANCELLED'];
 
 const statusFilter = ref<OutsourceOrderStatus[]>(['DRAFT', 'RELEASED']);
 const keyword = ref('');
+const appliedFilters = ref<OutsourceListQuery>({ status: [...statusFilter.value] });
 const page = ref(1);
 const size = ref(20);
 const total = ref(0);
@@ -45,7 +58,7 @@ const rows = ref<OutsourceOrderSummary[]>([]);
 const loading = ref(false);
 const loadFailed = ref(false);
 const loadError = ref('');
-const hasFilter = computed(() => !!keyword.value.trim() || statusFilter.value.length > 0);
+const hasFilter = computed(() => !!appliedFilters.value.keyword || !!appliedFilters.value.status?.length);
 
 const detailVisible = ref(false);
 const detail = ref<OutsourceOrderDetail | null>(null);
@@ -139,7 +152,7 @@ async function load() {
   loadError.value = '';
   try {
     const res = await listOutsourceOrders(factoryId.value, {
-      status: statusFilter.value, keyword: keyword.value, page: page.value, size: size.value,
+      ...appliedFilters.value, page: page.value, size: size.value,
     });
     if (res.success && res.data) {
       rows.value = res.data.content ?? [];
@@ -159,8 +172,41 @@ async function load() {
 }
 
 function search() {
+  appliedFilters.value = { status: [...statusFilter.value], keyword: keyword.value.trim() };
   page.value = 1;
-  load();
+  return load();
+}
+
+async function downloadOrders() {
+  if (!factoryId.value || exporting.value) return;
+  const sourceFactory = factoryId.value;
+  const sourceUser = authStore.user?.id;
+  exporting.value = true;
+  try {
+    const file = await exportOutsourceOrders(sourceFactory, appliedFilters.value);
+    if (sourceFactory !== factoryId.value || sourceUser !== authStore.user?.id) return;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'outsource-orders.xlsx';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch {
+    ElMessage.error(t('production.outsource.exportError'));
+  } finally {
+    exporting.value = false;
+  }
+}
+
+function onCreated(order: OutsourceOrderDetail) {
+  if (!createVisible.value) return;
+  createVisible.value = false;
+  detail.value = order;
+  detailLoading.value = false;
+  detailError.value = '';
+  activeTab.value = 'lines';
+  detailVisible.value = true;
+  void load();
 }
 
 async function openDetail(orderId: string) {
@@ -210,6 +256,13 @@ watch(() => route.query.orderId, (q) => {
       <header class="cs-card-head">
         <h2>委外单</h2>
         <span class="count">共 {{ total }} 条记录</span>
+        <div class="ml-auto flex flex-wrap gap-2">
+          <UButton color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting"
+            :disabled="loading || loadFailed || !factoryId" @click="downloadOrders">{{ t('production.outsource.export') }}</UButton>
+          <UButton v-if="canCreate && factoryId" icon="i-lucide-plus" @click="createVisible = true">
+            {{ t('production.outsource.create') }}
+          </UButton>
+        </div>
       </header>
       <div class="filters">
         <UInput v-model="keyword" icon="i-lucide-search" placeholder="搜索委外单号" class="w-70" data-testid="outsource-keyword" @keyup.enter="search">
@@ -232,7 +285,7 @@ watch(() => route.query.orderId, (q) => {
             :load-error="loadError"
             :filtered="hasFilter"
             empty-title="还没有委外单"
-            empty-hint="需要把工序交给外部加工厂时，在生产计划的「委外工序」里发起委外，生成的委外单会出现在这里。"
+            :empty-hint="t(canCreate ? 'production.outsource.emptyCreateHint' : 'production.outsource.emptyHint')"
             @retry="load"
             @clear-filter="clearFilters"
           />
@@ -253,6 +306,9 @@ watch(() => route.query.orderId, (q) => {
         <UPagination v-model:page="page" :items-per-page="size" :total="total" show-edges :sibling-count="1" @update:page="load" />
       </div>
     </section>
+
+    <CreateOutsourceDialog v-if="createVisible && canCreate && factoryId" :factory-id="factoryId"
+      @close="createVisible = false" @created="onCreated" />
 
     <USlideover
       :open="detailVisible"

@@ -14,6 +14,8 @@ import type { CsTableColumn } from '@/types/csTable';
 import SalesConfirmModal from '@/views/sales/components/SalesConfirmModal.vue';
 import { getReturnFinancialFollowUp, validReturnOrderId } from '@/api/returnFinancialFollowUp';
 import { getReturnRefundByRequest } from '@/api/inventory';
+import { useT } from '@/i18n-pilot/useT';
+import PendingPosting from './PendingPosting.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -74,9 +76,16 @@ async function openSourceRefund(row: TableRow) {
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
+const { t } = useT();
 const factoryId = computed(() => authStore.factoryId);
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 const canWriteFinance = computed(() => permissionStore.canWrite('finance'));
+const canReadPendingPosting = computed(() => {
+  // 与 ArPostingPendingController 一致：财务读权限和应收模块准入分别检查。
+  const level = permissionStore.getPermissionLevel?.('finance');
+  return (level === 'r' || level === 'rw') && permissionStore.canAccess('finance_ar');
+});
+const pendingPosting = ref<InstanceType<typeof PendingPosting>>();
 
 const confirmRef = ref<InstanceType<typeof SalesConfirmModal>>();
 const settleDialogVisible = ref(false);
@@ -243,6 +252,10 @@ function refreshTransactionView() {
 }
 
 function refreshFinancialData() {
+  if (activeTab.value === 'pendingPosting') {
+    void pendingPosting.value?.load();
+    return;
+  }
   if (hasReturnContext.value) txTypeFilter.value = 'CUSTOMER';
   refreshTransactionView();
   if (!hasReturnContext.value) void loadAging();
@@ -293,6 +306,7 @@ onActivated(() => {
   if (activations++ === 0) return;
   if (hasReturnContext.value || activeTab.value === 'receivable' || activeTab.value === 'payable') refreshTransactionView();
   else if (activeTab.value === 'aging') void loadAging();
+  else if (activeTab.value === 'pendingPosting') void pendingPosting.value?.load();
   else void loadOverview();
 });
 
@@ -419,8 +433,14 @@ const TAB_ITEMS = computed(() => [
   ...(hasReturnContext.value ? [] : [
     { label: '应付账款', value: 'payable', slot: 'payable' as const },
     { label: '账龄分析', value: 'aging', slot: 'aging' as const },
+    ...(canReadPendingPosting.value
+      ? [{ label: t('common.pendingPosting.title'), value: 'pendingPosting', slot: 'pendingPosting' as const }]
+      : []),
   ]),
 ]);
+watch(canReadPendingPosting, (allowed) => {
+  if (!allowed && activeTab.value === 'pendingPosting') activeTab.value = 'overview';
+});
 
 type TxRow = TableRow;
 function typeKey(row: TxRow): string {
@@ -591,6 +611,14 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
           </template>
 
           <!-- 账龄 -->
+          <template #pendingPosting>
+            <PendingPosting
+              v-if="activeTab === 'pendingPosting' && canReadPendingPosting && factoryId"
+              :key="`${factoryId}:${authStore.user?.id}`"
+              ref="pendingPosting"
+              :factory-id="factoryId"
+            />
+          </template>
           <template #aging>
             <div class="tab-toolbar">
               <UButton :variant="agingType === 'CUSTOMER' ? 'solid' : 'outline'" :color="agingType === 'CUSTOMER' ? 'primary' : 'neutral'" data-testid="aging-customer" @click="agingType = 'CUSTOMER'; handleAgingTypeChange()">应收账龄</UButton>
