@@ -30,12 +30,14 @@ def configure_stage_models(app, router):
         and [pair for pair in router._FREE_QUALITY if pair[0] in accounts] == quality
         and router.ALIYUN_DECISION_PAIR == decision
         and router.DECISION_CHOICE_PAIR == choice
-        and router.is_paid_denied("qwen3.8-flash")
+        and bool(settings["banned"])
+        and all(router.is_paid_denied(name) for name in settings["banned"])
     )
     original_refusal = router._refuse_reason
 
     def refuse(account, model, today=None):
-        if not parity or (account, model) not in allowed or model.lower().startswith("qwen3.8-flash"):
+        if (not parity or (account, model) not in allowed or router.is_paid_denied(model)
+                or any(model.lower().startswith(name) for name in settings["banned"])):
             return "stage_model_not_approved"
         return original_refusal(account, model, today)
 
