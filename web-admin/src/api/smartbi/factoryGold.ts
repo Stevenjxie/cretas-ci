@@ -245,9 +245,11 @@ export interface ExternalProductionOverview {
   sourceLabel: string;
   snapshotCollectedAt: string | null;
   stale: boolean;
+  repeatedSnapshot?: boolean;
   latestReportDate: string | null;
   earliestActivityDate?: string | null;
   latestActivityDate?: string | null;
+  dailyReportCounts?: Array<{ date: string; count: number }>;
   latestOutput: Array<{ unit: string; quantity: number | string }>;
   weekOutput: Array<{ unit: string; quantity: number | string }>;
   weekStart: string;

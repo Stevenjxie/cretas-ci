@@ -920,7 +920,7 @@ describe('溯源查询页 — 验厂证据包导出与召回箱数', () => {
     expect(card).not.toMatch(/(^|[^\d])0 箱/);
   });
 
-  it('B8 追溯范围内没有成品批次 ⇒ 说缺的是成品入库批次, 不让人去补箱规; 阴性对照: 有别的缺口时仍是原话', async () => {
+  it('B8 追溯范围内没有成品批次时提示成品入库；B190 复验数据按缺口指向核对入口', async () => {
     const unknownTotals = { complete: false, totalBoxQuantity: null, knownBoxSubtotal: null, knownSourceCount: 0, unknownSourceCount: 1 };
     getRecallImpactMock.mockResolvedValue({
       rootType: 'PRODUCTION_BATCH', rootId: '8',
@@ -937,10 +937,20 @@ describe('溯源查询页 — 验厂证据包导出与召回箱数', () => {
     expect(stock).not.toContain('缺少箱规');
     getRecallImpactMock.mockResolvedValue({
       rootType: 'PRODUCTION_BATCH', rootId: '8',
-      boxExposure: { stock: unknownTotals, shipped: unknownTotals, gaps: [{ code: 'BOX_PACKAGING_SNAPSHOT_UNKNOWN', message: 'x' }] },
+      boxExposure: { stock: unknownTotals, shipped: { ...unknownTotals, unknownSourceCount: 2 }, gaps: [
+        { code: 'BOX_PACKAGING_SNAPSHOT_UNKNOWN', message: 'x' },
+        { code: 'SHIPMENT_EDGE_FACT_MISSING', message: 'y' },
+        { code: 'SHIPMENT_DEDUCTION_INCOMPLETE', message: 'z' },
+      ] },
     });
     const other = await loadBatch();
-    expect(other.get('[data-testid="recall-box-stock"]').text()).toContain('缺少箱规或发货扣减数据');
+    expect(other.get('[data-testid="recall-box-stock"]').text()).toContain('1 项资料不完整');
+    expect(other.get('[data-testid="recall-box-shipped"]').text()).toContain('2 项资料不完整');
+    const card = other.get('[data-testid="recall-box-card"]').text();
+    expect(card).toContain('在「SKU 管理」为该产品配置每箱数量');
+    expect(card).toContain('在销售订单详情的「发货记录」中按单号核对');
+    expect(card).toContain('对照成品库存与发运记录');
+    expect(card).not.toMatch(/(^|[^\d])0 箱/);
   });
 
   it('阴性对照: 影响面接口失败 ⇒ 显示取不到，不显示箱数', async () => {

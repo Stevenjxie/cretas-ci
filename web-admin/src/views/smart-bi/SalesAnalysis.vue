@@ -352,7 +352,6 @@ onMounted(async () => {
   }
   dateRange.value = [new Date(allHistory[0]), new Date(allHistory[1])];
 
-  loadSalesData();
   initCharts();
 });
 
@@ -369,7 +368,7 @@ watch([dateRange, dimensionType, categoryFilter], () => {
 // Issue #230: when /analysis/sales returns 410 (or any error), the 3 dimension
 // fallbacks would each re-hit the same broken endpoint and amplify console noise
 // + waste 3 more requests per filter change. Dedupe by skipping fan-out on failure.
-let overviewFailed = false;
+const overviewFailed = ref(false);
 
 async function loadSalesData() {
   // Cancel previous in-flight request
@@ -383,7 +382,7 @@ async function loadSalesData() {
   rankingLoading.value = true;
   trendLoading.value = true;
   pieLoading.value = true;
-  overviewFailed = false;
+  overviewFailed.value = false;
 
   if (!factoryId.value) {
     loadError.value = '未找到工厂ID，请重新登录';
@@ -404,7 +403,7 @@ async function loadSalesData() {
     // storm dedupe) since the 3 dimension calls hit the same endpoint and would
     // produce identical errors + 3× wasted requests + 3× console.warn spam.
     const tasks: Promise<void>[] = [];
-    if (!overviewFailed && !amountsHidden.value) {
+    if (!overviewFailed.value && !amountsHidden.value) {
       if (salesPersonRanking.value.length === 0) {
         tasks.push(loadRankingData());
       } else {
@@ -542,7 +541,7 @@ async function loadOverviewData(signal?: AbortSignal) {
       endDate: formatDate(dateRange.value[1]),
       groupBy: dimensionType.value, // daily/weekly/monthly
     };
-    const response = await get(`/${factoryId.value}/smart-bi/analysis/sales`, { params, signal, _silent: true } as never);
+    const response = await get(`/${factoryId.value}/smart-bi/analysis/sales`, { params, signal });
     if (response.success && response.data) {
       // Handle double-wrapped response: interceptor wraps {code,data:{...}} into {success,data:{code,data:{...}}}
       const raw = response.data as TableRow;
@@ -554,7 +553,7 @@ async function loadOverviewData(signal?: AbortSignal) {
       parseUnifiedResponse(actualData);
     } else {
       // Mark failure so fan-out is skipped (issue #230 dedupe)
-      overviewFailed = true;
+      overviewFailed.value = true;
       // Don't show error toast here, just log
       console.warn('Sales overview returned non-success:', response.message);
     }
@@ -565,12 +564,7 @@ async function loadOverviewData(signal?: AbortSignal) {
     // Mark failure so fan-out is skipped (issue #230 dedupe). Covers 410
     // SMARTBI_MIGRATED, 5xx, network error, etc — fan-out would just re-hit
     // the same endpoint with the same outcome.
-    overviewFailed = true;
-    // PR #468 §6 P1-A: surface error to user (previously silent → stale-data UX gap).
-    // 410 SMARTBI_MIGRATED + 401/403 are surfaced by axios interceptor already; this
-    // covers 5xx, network, parse errors. ElMessage dedupes by message + duration.
-    const msg = error instanceof Error ? error.message : '未知错误';
-    ElMessage.error(`加载销售概览失败: ${msg}`);
+    overviewFailed.value = true;
     console.warn('加载销售概览失败:', error);
   } finally {
     kpiLoading.value = false;
@@ -1190,7 +1184,7 @@ onUnmounted(() => {
     </el-alert>
 
     <el-alert
-      v-if="amountsHidden && !loading"
+      v-if="amountsHidden && !loading && !overviewFailed"
       type="info"
       :closable="false"
       show-icon
@@ -1201,7 +1195,7 @@ onUnmounted(() => {
 
     <!-- 系统数据为空提示 -->
     <el-alert
-      v-if="noSystemSalesData && !loading"
+      v-if="noSystemSalesData && !loading && !overviewFailed"
       type="info"
       :title="t('common.dashboard.analysis.sales.emptyTitle')"
       :description="t('common.dashboard.analysis.sales.emptyDesc')"
@@ -1216,7 +1210,7 @@ onUnmounted(() => {
         <el-card class="kpi-card"><ChartSkeleton type="kpi" /></el-card>
       </el-col>
     </el-row>
-    <el-row v-else :gutter="16" class="kpi-section">
+    <el-row v-else-if="!overviewFailed" :gutter="16" class="kpi-section">
       <el-col
         v-for="card in kpiCards"
         :key="card.key"
@@ -1259,7 +1253,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 销售员排行榜 (按金额排序, 看不到金额时整块不给; v-show 保留图容器) -->
-    <el-row v-show="!amountsHidden || useDynamicTrend" :gutter="16" class="content-section">
+    <el-row v-show="!overviewFailed && (!amountsHidden || useDynamicTrend)" :gutter="16" class="content-section">
       <el-col v-show="!amountsHidden" :xs="24" :lg="10">
         <el-card class="ranking-card" v-loading="rankingLoading">
           <template #header>
@@ -1347,7 +1341,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 产品占比图 -->
-    <el-row v-show="!amountsHidden || useDynamicPie" :gutter="16" class="pie-section">
+    <el-row v-show="!overviewFailed && (!amountsHidden || useDynamicPie)" :gutter="16" class="pie-section">
       <el-col :span="24">
         <el-card class="chart-card" v-loading="pieLoading">
           <template #header>

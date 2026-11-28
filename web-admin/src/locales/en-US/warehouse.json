@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "Blacklake material issue price trends",
+  "warehouse.blacklakeMaterial.basis": "{month} ranked by issue amount, grouped by material and unit.",
+  "warehouse.blacklakeMaterial.amount": "Issue amount",
+  "warehouse.blacklakeMaterial.trend": "Issue price records",
+  "warehouse.blacklakeMaterial.warning": "Unusual unit price; check Blacklake",
+  "warehouse.blacklakeMaterial.error": "Unable to load Blacklake data. Try again.",
   "warehouse.material_types_list.enum_raw_material": "Raw material",
   "warehouse.material_types_list.enum_packaging": "Packaging",
   "warehouse.material_types_list.enum_dry": "Dry goods",
@@ -821,5 +827,12 @@
   "warehouse.warehouseinventorypages.text_54ffb70feb25": "Inventory pages are incomplete or the total changed. Refresh and try again.",
   "warehouse.warehouseinventorypages.text_1f37c22fe4f9": "Duplicate batches or inconsistent factory IDs prevent showing the full stocktake.",
   "warehouse.warehouseinventorypages.text_8f32ccadde70": "Inventory pages are missing. The full stocktake cannot be shown.",
-  "warehouse.warehouseinventorypages.text_f1ac5109991b": "Inventory batches are outside the query scope. The full stocktake cannot be shown."
+  "warehouse.warehouseinventorypages.text_f1ac5109991b": "Inventory batches are outside the query scope. The full stocktake cannot be shown.",
+  "warehouse.inventory_query_index.label_11a92203a71e": "Semi-finished inventory",
+  "warehouse.inventory_query_index.label_1670cdbff090": "Total inventory inquiry",
+  "warehouse.inventory_query_index.label_d2fb7cf4a763": "Inventory batches",
+  "warehouse.inventory_query_index.label_ddd5c23f7b9e": "Finished product inventory",
+  "warehouse.inventory_query_index.label_fdb1ec4c51a0": "Inventory by warehouse",
+  "warehouse.stocktake_query_index.label_811dcca36db1": "Semi-finished product stocktake",
+  "warehouse.stocktake_query_index.label_be6be5e37311": "Stocktaking and opening inventory"
 }

@@ -87,6 +87,25 @@ describe('AnalysisChatPanel unified intent routing', () => {
 
   });
 
+  it('shows the structured read-only notice and links to the Operations tab', async () => {
+    mocks.askIntent.mockResolvedValue({
+      status: 'READ_MODE_WRITE_BLOCKED',
+      message: '当前入口只能查询，未执行写操作。',
+      writeNotAllowed: {
+        type: 'WRITE_NOT_ALLOWED_HERE', intentCode: 'MATERIAL_BATCH_CREATE', destination: 'WEB_AI_OPERATE',
+      },
+    });
+    const wrapper = mountPanel();
+    const vm = wrapper.vm as unknown as { sendMessage: (text: string) => Promise<void> };
+    await vm.sendMessage('把这批牛肉入库');
+    await flushPromises();
+
+    const notice = wrapper.get('[data-testid="ai-read-only-write-notice"]');
+    expect(notice.text()).toContain('当前入口只能查询，未执行写操作。');
+    expect(notice.get('a').attributes('href')).toBe('/smart-bi/query?operate=1');
+    expect(mocks.askIntent).toHaveBeenCalledOnce();
+  });
+
   it('keeps comprehensive answers and charts returned by the same orchestrator', async () => {
     mocks.askIntent.mockResolvedValue({
       status: 'SUCCESS',

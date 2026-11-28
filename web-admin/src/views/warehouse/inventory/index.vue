@@ -167,12 +167,12 @@ const columns: TableColumn<TableRow>[] = [
   { id: 'actions', header: '操作', meta: C },
 ];
 const historyColumns: TableColumn<TableRow>[] = [
-  { accessorKey: 'adjustmentType', header: '类型' },
-  { id: 'adjustmentQuantity', header: '数量', meta: R },
+  { accessorKey: 'typeLabel', header: '类型' },
+  { id: 'quantity', header: '数量', meta: R },
   { id: 'quantityBefore', header: '调前', meta: R },
   { id: 'quantityAfter', header: '调后', meta: R },
   { accessorKey: 'reason', header: '原因' },
-  { accessorKey: 'adjustmentTime', header: '时间' },
+  { accessorKey: 'occurredAt', header: '时间' },
 ];
 const sizeItems = [10, 20, 50, 100].map((v) => ({ label: `${v} 条/页`, value: v }));
 const adjustHistory = ref<TableRow[]>([]);
@@ -676,7 +676,7 @@ function getStatusText(status: string) {
         <div v-if="adjustHistory.length > 0" class="history">
           <div class="history-title">调整/使用记录</div>
           <UTable :data="adjustHistory" :columns="historyColumns" class="cs-table history-table" data-testid="inventory-history">
-            <template #adjustmentQuantity-cell="{ row }"><span class="num">{{ row.original.adjustmentQuantity }}</span></template>
+            <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity }}</span></template>
             <template #quantityBefore-cell="{ row }"><span class="num">{{ row.original.quantityBefore }}</span></template>
             <template #quantityAfter-cell="{ row }"><span class="num">{{ row.original.quantityAfter }}</span></template>
           </UTable>

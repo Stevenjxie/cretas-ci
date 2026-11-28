@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * Owner 2026-11-09: 已放行批次的计划里还有成品在隔离 (当时分不清归属等) —— 只在这种批次上给「重新核对并放行成品」,
  * 一个人点了就让后端按现在的数据重跑计划级放行; 还有成品留下时提示不能一闪而过。
@@ -36,7 +37,7 @@ beforeEach(() => {
 describe('成品仍在隔离的已放行批次', () => {
   it('没有这类批次时不出现这个页签', async () => {
     mocks.held.mockResolvedValue([]);
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).not.toContain('成品仍在隔离');
     expect(wrapper.find('[data-testid="disposition-release-held-goods"]').exists()).toBe(false);
@@ -47,7 +48,7 @@ describe('成品仍在隔离的已放行批次', () => {
     mocks.held.mockResolvedValue([row]);
     mocks.release.mockResolvedValue({ status: 'EXECUTED', finishedGoodsHeld: 1,
       message: '已重新核对: 放行 1 个成品批次；仍有 1 个成品批次在隔离中，不可销售（其中报废批次的成品 1 个）' });
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).toContain('成品仍在隔离 (1)');
     const button = wrapper.find('[data-testid="disposition-release-held-goods"]');
@@ -65,7 +66,7 @@ describe('成品仍在隔离的已放行批次', () => {
 
   it('#1548 审查 6: 查询失败要说出来, 不当成「没有」藏掉', async () => {
     mocks.held.mockRejectedValue(new Error('服务暂时不可用'));
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).toContain('成品隔离情况查不到：服务暂时不可用');
     wrapper.unmount();
@@ -74,24 +75,24 @@ describe('成品仍在隔离的已放行批次', () => {
   it('#1548 审查 6: 正开着这个页签时列表放空了 —— 切回默认页签, 不留空白', async () => {
     mocks.held.mockResolvedValueOnce([row]).mockResolvedValue([]);
     mocks.release.mockResolvedValue({ status: 'EXECUTED', finishedGoodsHeld: 0, message: '已重新核对: 放行 2 个成品批次' });
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
-    await wrapper.find('#tab-heldGoods').trigger('click');
+    await wrapper.get('[role="tab"][data-value="heldGoods"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('#tab-heldGoods').classes()).toContain('is-active');
+    expect(wrapper.get('[role="tab"][data-value="heldGoods"]').attributes('aria-selected')).toBe('true');
 
     await wrapper.find('[data-testid="disposition-release-held-goods"]').trigger('click');
     await flushPromises();
 
-    expect(wrapper.find('#tab-heldGoods').exists()).toBe(false);
-    expect(wrapper.find('#tab-inspections').classes()).toContain('is-active');
+    expect(wrapper.find('[role="tab"][data-value="heldGoods"]').exists()).toBe(false);
+    expect(wrapper.get('[role="tab"][data-value="inspections"]').attributes('aria-selected')).toBe('true');
     wrapper.unmount();
   });
 
   it('确认框说清这次能放几个、几个分不清归属', async () => {
     mocks.held.mockResolvedValue([{ ...row, releasableNow: 0, unclearOwnership: 3, unclearReason: '分不清归属' }]);
     mocks.release.mockResolvedValue({ status: 'EXECUTED', finishedGoodsHeld: 3, message: '放行 0 个' });
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).toContain('3 个：分不清归属');
     await wrapper.find('[data-testid="disposition-release-held-goods"]').trigger('click');
@@ -104,7 +105,7 @@ describe('成品仍在隔离的已放行批次', () => {
   it('没有写权限只看得到, 没有按钮', async () => {
     mocks.canWrite.value = false;
     mocks.held.mockResolvedValue([row]);
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).toContain('成品仍在隔离 (1)');
     expect(wrapper.find('[data-testid="disposition-release-held-goods"]').exists()).toBe(false);

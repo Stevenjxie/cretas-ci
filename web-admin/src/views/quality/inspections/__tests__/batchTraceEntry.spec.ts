@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
-import ElementPlus, { ElInputNumber, ElSelect, ElMessage } from 'element-plus';
+import ElementPlus, { ElMessage } from 'element-plus';
 
 const state = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), push: vi.fn(), canWrite: true }));
 const route = reactive<{ query: Record<string, string> }>({ query: {} });
@@ -12,13 +12,13 @@ vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => state.get(...args
 vi.mock('@/composables/useListSummary', () => ({ useListSummary: () => ({ summary: null, loading: false }) }));
 vi.mock('@/composables/useCreateAndReturn', () => ({ useCreateAndReturn: () => ({ goCreate: vi.fn() }) }));
 import Page from '../list.vue';
-import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 const batch = { id: 8, batchNumber: 'BOX-8', productName: '盒装产品' };
 const ok = (data: unknown) => ({ success: true, data });
 function mountPage() {
   return mount(Page, { global: { plugins: [ElementPlus], stubs: {
-    ...nuxtUiStubs, CanvasAwareWrapper: { template: '<div><slot /></div>' }, CanvasDynamicFields: true,
+    ...nuxtPilotStubs, CanvasAwareWrapper: { template: '<div><slot /></div>' }, CanvasDynamicFields: true,
     TableFooter: true, UpstreamMissingHint: true,
   } } });
 }
@@ -42,7 +42,7 @@ beforeEach(() => {
 describe('追溯进入既有质检页面', () => {
   it('固定抽样5份，连续修改合格数量时只平衡不合格数', async () => {
     const wrapper = mountPage(); await flushPromises(); await clickText(wrapper, '新建质检');
-    const inputs = wrapper.findAllComponents(ElInputNumber);
+    const inputs = wrapper.findAllComponents({ name: 'CompatInputNumber' });
     const change = async (index: number, value: number | null) => {
       inputs[index].vm.$emit('update:modelValue', value); inputs[index].vm.$emit('change', value);
       await flushPromises();
@@ -52,7 +52,7 @@ describe('追溯进入既有质检页面', () => {
     expect(inputs.map(input => input.props('modelValue'))).toEqual([5, 4, 1]);
     await change(2, 2);
     expect(inputs.map(input => input.props('modelValue'))).toEqual([5, 3, 2]);
-    const selects = wrapper.findAllComponents(ElSelect);
+    const selects = wrapper.findAllComponents({ name: 'CompatSelect' });
     selects.at(-1)!.vm.$emit('update:modelValue', 'FAIL'); await clickText(wrapper, '确定');
     expect(state.post).toHaveBeenCalledWith('/VISION-ENTRY-A/processing/quality/inspections?batchId=8',
       expect.objectContaining({ sampleSize: 5, passCount: 3, failCount: 2, result: 'FAIL' }));
@@ -60,7 +60,7 @@ describe('追溯进入既有质检页面', () => {
   });
   it('先填合格与不合格可计算抽样；清空抽样不篡改原结果，超量不能提交', async () => {
     const wrapper = mountPage(); await flushPromises(); await clickText(wrapper, '新建质检');
-    const inputs = wrapper.findAllComponents(ElInputNumber);
+    const inputs = wrapper.findAllComponents({ name: 'CompatInputNumber' });
     const change = async (index: number, value: number | null) => {
       inputs[index].vm.$emit('update:modelValue', value); inputs[index].vm.$emit('change', value);
       await flushPromises();
@@ -112,11 +112,11 @@ describe('追溯进入既有质检页面', () => {
     await clickText(wrapper, '返回批次追溯');
     expect(state.push).toHaveBeenCalledWith({ path: '/production/traceability', query: { batchNumber: 'BOX-8' } });
     await clickText(wrapper, '新建质检');
-    const inputs = wrapper.findAllComponents(ElInputNumber);
+    const inputs = wrapper.findAllComponents({ name: 'CompatInputNumber' });
     inputs[0].vm.$emit('update:modelValue', 5);
     inputs[1].vm.$emit('update:modelValue', 5);
     inputs[2].vm.$emit('update:modelValue', 0);
-    const selects = wrapper.findAllComponents(ElSelect);
+    const selects = wrapper.findAllComponents({ name: 'CompatSelect' });
     expect(selects[selects.length - 2].props('disabled')).toBe(true);
     selects[selects.length - 1].vm.$emit('update:modelValue', 'PASS');
     await clickText(wrapper, '确定');
@@ -140,11 +140,11 @@ describe('追溯进入既有质检页面', () => {
     const wrapper = mountPage();
     await flushPromises();
     await clickText(wrapper, '新建质检');
-    wrapper.findAllComponents(ElInputNumber).forEach((input, i) => input.vm.$emit('update:modelValue', [5, 5, 0][i]));
-    wrapper.findAllComponents(ElSelect).at(-1)!.vm.$emit('update:modelValue', 'PASS');
+    wrapper.findAllComponents({ name: 'CompatInputNumber' }).forEach((input, i) => input.vm.$emit('update:modelValue', [5, 5, 0][i]));
+    wrapper.findAllComponents({ name: 'CompatSelect' }).at(-1)!.vm.$emit('update:modelValue', 'PASS');
     await clickText(wrapper, '确定');
     expect(error).toHaveBeenCalledWith('抽样数与结果不一致');
-    expect(wrapper.findAllComponents(ElInputNumber)[0].props('modelValue')).toBe(5);
+    expect(wrapper.findAllComponents({ name: 'CompatInputNumber' })[0].props('modelValue')).toBe(5);
     wrapper.unmount();
     error.mockRestore();
   });

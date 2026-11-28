@@ -5,7 +5,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), dynamic: vi.fn(), uploads: vi.fn(), table: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(), dynamic: vi.fn(), uploads: vi.fn(), table: vi.fn(), errorToast: vi.fn(),
+}));
+vi.mock('element-plus', async (original) => ({
+  ...await original<typeof import('element-plus')>(),
+  ElMessage: { error: mocks.errorToast },
+}));
 vi.mock('echarts-wordcloud', () => ({}));
 vi.mock('@/utils/echarts', () => ({ default: { init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), on: vi.fn(), off: vi.fn(), clear: vi.fn() })), getInstanceByDom: vi.fn(), graphic: { LinearGradient: vi.fn() } } }));
 vi.mock('@/api/request', () => ({ get: mocks.get, post: vi.fn(), default: { get: vi.fn() } }));
@@ -26,6 +32,7 @@ vi.mock('@/composables/useCapability', async () => {
 import FinanceAnalysis from '../FinanceAnalysis.vue';
 import SalesAnalysis from '../SalesAnalysis.vue';
 import DashboardFinance from '@/components/dashboard/DashboardFinance.vue';
+import { ApiError } from '@/types/api';
 
 const NOTE = '[data-testid="amounts-hidden-note"]';
 const stubs = {
@@ -88,6 +95,20 @@ describe('FinanceAnalysis', () => {
 describe('SalesAnalysis', () => {
   const count = { key: 'ORDER_COUNT', title: '订单数', value: '0', rawValue: 0, unit: '单' };
 
+  it('requests the initial overview once and leaves its 403 notification to the shared request handler', async () => {
+    mocks.get.mockRejectedValue(new ApiError('权限不足', 'FORBIDDEN', 403));
+    const wrapper = mount(SalesAnalysis, { global: { stubs, directives: { loading: {} } } });
+    await flushPromises();
+    const sales = mocks.get.mock.calls.filter(([url]) => String(url).includes('/smart-bi/analysis/sales'));
+    expect(sales).toHaveLength(1);
+    expect(sales[0][1]).not.toHaveProperty('_silent', true);
+    expect(sales[0][1].params).not.toHaveProperty('dimension');
+    expect(mocks.errorToast).not.toHaveBeenCalled();
+    expect(wrapper.text()).not.toContain('所选期间没有销售数据');
+    expect(wrapper.get('.content-section').attributes('style')).toContain('display: none');
+    wrapper.unmount();
+  });
+
   it('shows counts with the note, keeps the system source and does not ask for an import', async () => {
     const w = await show(SalesAnalysis, { amountsHidden: true, overview: { kpiCards: [count], rankings: {}, charts: { 销售趋势: {} } } });
     expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
@@ -112,7 +133,7 @@ describe('SalesAnalysis', () => {
 
 describe('DashboardFinance', () => {
   it('shows dashes and the note, not 0.0', async () => {
-    const w = await show(DashboardFinance, { amountsHidden: true, totalRevenue: null, totalCost: null });
+    const w = await show(DashboardFinance, { amountsHidden: true, metrics: [], trendChart: {} });
     expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
     expect(w.findAll('.stat-value').map(v => v.text())).toEqual(['--', '--', '--', '--']);
     expect(w.get('.revenue-overview').text()).toContain('当前权限下不显示金额');
@@ -120,7 +141,10 @@ describe('DashboardFinance', () => {
   });
 
   it('keeps a real zero', async () => {
-    const w = await show(DashboardFinance, { totalRevenue: 20000, totalCost: 0, grossProfit: 20000, profitMargin: 100 });
+    const w = await show(DashboardFinance, {
+      trendChart: { data: [{ period: '2026-11', revenue: 20000, cost: 0 }] },
+      metrics: [{ metricCode: 'GROSS_PROFIT', value: 20000 }, { metricCode: 'GROSS_MARGIN', value: 100 }],
+    });
     expect(w.find(NOTE).exists()).toBe(false);
     expect(w.findAll('.stat-value').map(v => v.text().replace(/\s+/g, ''))).toEqual(['2.0万元', '0.0万元', '2.0万元', '100.0%']);
   });

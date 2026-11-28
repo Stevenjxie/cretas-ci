@@ -112,7 +112,13 @@ async def _do_match(
     )
     # P1 读写分块 (2026-07-23 spec §4.3): 咨询 tab 剔除写意图 / 操作 tab
     # 剔除无权限写意图。mode 为 None (老客户端) 时零行为变化。
-    from ai.db import filter_rows_by_rw_mode
+    from ai.db import _is_write_row, filter_rows_by_rw_mode
+    write_options = None
+    if (body.mode or "").upper() == "READ":
+        write_options = {
+            row["intent_code"]: row.get("intent_name") or row["intent_code"]
+            for row in visible_rows if _is_write_row(row)
+        }
     visible_rows = filter_rows_by_rw_mode(visible_rows, body.mode, body.userPermissions)
     allowed_reads = body.allowedReadIntentCodes
     if allowed_reads is not None:
@@ -164,6 +170,7 @@ async def _do_match(
         **({"phrase_candidate_codes": body.phraseCandidateCodes} if body.phraseCandidateCodes else {}),
         **({"require_decision": True} if body.requireDecision or allowed_reads is not None else {}),
         **({"upload_candidate": True} if upload_candidate else {}),
+        **({"write_options": write_options} if write_options is not None else {}),
         min_confidence=min_confidence,
         enable_llm=enable_llm,
     )

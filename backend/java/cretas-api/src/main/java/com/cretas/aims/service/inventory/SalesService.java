@@ -8,6 +8,7 @@ import com.cretas.aims.dto.inventory.SalesOrderReservationDTO;
 import com.cretas.aims.dto.inventory.UpdateSalesOrderRequest;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.FinishedGoodsAdjustmentLog;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
@@ -256,6 +257,8 @@ public interface SalesService {
      * @throws com.cretas.aims.exception.BusinessException 403 跨工厂访问
      */
     FinishedGoodsBatch getFinishedGoodsBatchById(String factoryId, String batchId);
+
+    List<FinishedGoodsAdjustmentLog> getFinishedGoodsAdjustmentHistory(String factoryId, String batchId);
 
     List<FinishedGoodsBatch> getAvailableBatches(String factoryId, String productTypeId);
 

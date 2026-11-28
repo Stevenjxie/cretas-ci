@@ -1,7 +1,7 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
-import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { i18n, loadLocaleModule } from '@/i18n';
 import type { ExternalProductionData } from '@/api/smartbi/factoryGold';
 
@@ -87,7 +87,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(ProductionAnalysisHub, { global: { plugins: [ElementPlus], stubs: { UTabs: nuxtPilotStubs.UTabs, UAlert: nuxtPilotStubs.UAlert } } });
+  return mount(ProductionAnalysisHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
 }
 
 describe('production comparison tab localization', () => {
@@ -103,7 +103,7 @@ describe('production comparison tab localization', () => {
     const wrapper = mountHub();
     try {
       await flushPromises();
-      expect(wrapper.findAll('.hub-tabs > [data-slot="list"] [role="tab"]').map(tab => tab.text())).toEqual(expected);
+      expect(wrapper.findAll('.hub-tabs > [role="tablist"] [role="tab"]').map(tab => tab.text())).toEqual(expected);
     } finally {
       wrapper.unmount();
       i18n.global.locale.value = 'zh-CN';
@@ -171,12 +171,64 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual([
       '车间实时生产报表', '生产数据分析', 'BOM用量对比',
       '工序投入产出对比', '人效双口径对比', '成品出厂核算',
     ]);
+    wrapper.unmount();
+  });
+
+  it('FACTORY 有外部来源时，无页签参数默认显示黑湖生产分析', async () => {
+    mockFactoryType = 'FACTORY';
+    mockRoute.query = {};
+    pythonFetch.mockResolvedValue(externalSource);
+    const wrapper = mountHub();
+    await flushPromises();
+    expect(wrapper.get('[role="tab"][data-value="data-analysis"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.getComponent(BlacklakeProductionAnalysis).text()).toContain('黑湖');
+    wrapper.unmount();
+  });
+
+  it('FACTORY 外部来源的工序页使用黑湖报工并提示缺少投入量，不请求本系统工序数据', async () => {
+    mockFactoryType = 'FACTORY';
+    mockRoute.query = { tab: 'process-io' };
+    pythonFetch.mockResolvedValue(externalSource);
+    const wrapper = mountHub();
+    await flushPromises();
+    expect(wrapper.findComponent(BlacklakeProductionAnalysis).exists()).toBe(true);
+    expect(wrapper.findComponent(ProcessIOComparison).exists()).toBe(false);
+    expect(wrapper.text()).toContain('黑湖报工未提供工序投入');
+    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('/production/yield/by-process'), expect.anything());
+    wrapper.unmount();
+  });
+
+  it('确认外部来源后明细读取失败时不回退到本系统生产数据', async () => {
+    mockFactoryType = 'FACTORY';
+    mockRoute.query = { tab: 'process-io' };
+    pythonFetch.mockImplementation((path: string) => path.includes('summaryOnly=true')
+      ? Promise.resolve(externalSource)
+      : Promise.resolve({ success: false, data: null, message: '读取失败' }));
+    const wrapper = mountHub();
+    await flushPromises();
+    expect(wrapper.text()).toContain('读取失败');
+    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('/production-analytics/dashboard'), expect.anything());
+    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('/production/yield/by-process'), expect.anything());
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['bom-achievement', '黑湖领料有实领数量，未同步 BOM 标准投入', '/processing/batches'],
+    ['labor-efficiency', '黑湖快照未提供实做工时', '/labor-efficiency/compare'],
+  ])('外部来源 %s 缺少计算依据时展示原因，不加载本系统旧数据', async (tab, explanation, endpoint) => {
+    mockFactoryType = 'FACTORY';
+    mockRoute.query = { tab };
+    pythonFetch.mockResolvedValue(externalSource);
+    const wrapper = mountHub();
+    await flushPromises();
+    expect(wrapper.text()).toContain(explanation);
+    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining(endpoint), expect.anything());
     wrapper.unmount();
   });
 
@@ -189,20 +241,20 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
       return new Promise<typeof externalSource>(resolve => { resolveSummary = resolve; });
     });
     const wrapper = mountHub();
-    expect(wrapper.find('.hub-tabs [role="tab"][data-tab="data-analysis"]').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="data-analysis"]').exists()).toBe(false);
     expect(pythonFetch).toHaveBeenCalledWith(
       '/api/smartbi/factory/external-production?factory_id=LIUSHANMEN&summaryOnly=true',
     );
 
     resolveSummary(externalSource);
     await flushPromises();
-    expect(wrapper.get('.hub-tabs [role="tab"][data-tab="data-analysis"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('[role="tab"][data-value="data-analysis"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.getComponent(BlacklakeProductionAnalysis).text()).toContain('黑湖');
     expect(pythonFetch).toHaveBeenCalledWith(expect.stringMatching(
       /^\/api\/smartbi\/factory\/external-production\?factory_id=LIUSHANMEN&startDate=.+&endDate=.+$/,
     ));
-    expect(wrapper.find('.hub-tabs [role="tab"][data-tab="workshop-report"]').exists()).toBe(false);
-    expect(wrapper.find('.hub-tabs [role="tab"][data-tab="yield-cost"]').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="workshop-report"]').exists()).toBe(false);
+    expect(wrapper.find('[role="tab"][data-value="yield-cost"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -212,10 +264,10 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'data-analysis' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['BOM用量对比', '工序投入产出对比', '人效双口径对比']);
-    expect(wrapper.get('.hub-tabs [role="tab"][data-tab="bom-achievement"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('[role="tab"][data-value="bom-achievement"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.findComponent(PAProduction).exists()).toBe(false);
     expect(wrapper.find('.external-source-warning').exists()).toBe(false);
     wrapper.unmount();
@@ -230,8 +282,8 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     pythonFetch.mockImplementation(fail);
     const wrapper = mountHub();
     await flushPromises();
-    expect(wrapper.find('.hub-tabs [role="tab"][data-tab="data-analysis"]').exists()).toBe(false);
-    expect(wrapper.get('.hub-tabs [role="tab"][data-tab="bom-achievement"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[role="tab"][data-value="data-analysis"]').exists()).toBe(false);
+    expect(wrapper.get('[role="tab"][data-value="bom-achievement"]').attributes('aria-selected')).toBe('true');
     expect(wrapper.get('.external-source-warning').text()).toContain('暂时无法核实外部生产数据');
     wrapper.unmount();
   });
@@ -241,7 +293,7 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['BOM用量对比', '工序投入产出对比', '人效双口径对比']);
     wrapper.unmount();
@@ -252,7 +304,7 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toContain('车间实时生产报表');
     expect(labels).toContain('生产数据分析');
@@ -265,7 +317,7 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'bom-achievement' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const processIoTabItem = outerHeader.findAll('[role="tab"]')
       .find((n) => n.text() === '工序投入产出对比')!;
     await processIoTabItem.trigger('click');

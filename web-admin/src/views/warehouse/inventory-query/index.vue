@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { CompatTabPane, CompatTabs } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 
 /**
  * 库存查询 —— 仓储「库存盘点」菜单收拢 (owner 拍板, 2026-09-01, LIUSHANMEN)
@@ -60,19 +62,19 @@ function syncQuery(name: string | number) {
 <template>
   <div class="inventory-query-hub">
     <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <CompatTabPane label="分仓库存查询" name="by-warehouse" lazy>
+      <CompatTabPane :label="t('warehouse.inventory_query_index.label_fdb1ec4c51a0')" name="by-warehouse" lazy>
         <InventoryByWarehouse />
       </CompatTabPane>
-      <CompatTabPane label="总库存查询" name="total" lazy>
+      <CompatTabPane :label="t('warehouse.inventory_query_index.label_1670cdbff090')" name="total" lazy>
         <WarehouseInventoryTotal />
       </CompatTabPane>
-      <CompatTabPane label="库存批次查询" name="batch" lazy>
+      <CompatTabPane :label="t('warehouse.inventory_query_index.label_d2fb7cf4a763')" name="batch" lazy>
         <WarehouseInventoryBatch />
       </CompatTabPane>
-      <CompatTabPane label="半成品库存" name="semi-finished" lazy>
+      <CompatTabPane :label="t('warehouse.inventory_query_index.label_11a92203a71e')" name="semi-finished" lazy>
         <WarehouseSemiFinished />
       </CompatTabPane>
-      <CompatTabPane v-if="showFinishedGoods" label="成品库存" name="finished-goods" lazy>
+      <CompatTabPane v-if="showFinishedGoods" :label="t('warehouse.inventory_query_index.label_ddd5c23f7b9e')" name="finished-goods" lazy>
         <FinishedGoodsInventory />
       </CompatTabPane>
     </CompatTabs>
@@ -84,7 +86,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep([data-slot='list']) {
+.hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
 </style>

@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +48,7 @@ describe('异常复核真实组件批次初始化', () => {
     });
     mocks.evaluate.mockResolvedValue({ recommendedAction: 'RELEASE', requiresApproval: true,
       reason: '隔离批次复检合格，须另一人审批', alternativeActions: [], inspectionSummary: {} });
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(mocks.get).toHaveBeenCalledWith('/VISION-ENTRY-A/processing/quality/inspections',
       { params: expect.objectContaining({ batchId: '7', result: 'FAIL,CONDITIONAL,PASS' }) });
@@ -64,7 +65,7 @@ describe('异常复核真实组件批次初始化', () => {
     mocks.get.mockImplementation((path: string, options?: { params?: { batchId?: string } }) => path.includes('/processing/batches/')
       ? Promise.resolve({ success: true, data: { id: 7, batchNumber: 'PB-7', qualityStatus: 'PASSED' } })
       : regularGet(path, options));
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(mocks.get).toHaveBeenCalledWith('/VISION-ENTRY-A/processing/quality/inspections',
       { params: expect.objectContaining({ batchId: '7', result: 'FAIL,CONDITIONAL' }) });
@@ -72,7 +73,7 @@ describe('异常复核真实组件批次初始化', () => {
   });
 
   it('首次从批次入口挂载即加载当前质检并自动打开，提交使用当前登录人', async () => {
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(mocks.get).toHaveBeenCalledWith('/VISION-ENTRY-A/processing/batches/7');
     expect(mocks.evaluate).toHaveBeenCalledWith('VISION-ENTRY-A', expect.objectContaining({ inspectionId: 'qi-7', productionBatchId: 7 }));
@@ -94,7 +95,7 @@ describe('异常复核真实组件批次初始化', () => {
       }
       return regularGet(path, options);
     });
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     route.query.batchId = '8';
     route.query.inspectionId = 'qi-8';

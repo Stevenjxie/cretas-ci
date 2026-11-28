@@ -9,11 +9,14 @@ import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.FinishedGoodsAdjustmentLog;
+import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.entity.product.ProductPackagingSpec;
 import com.cretas.aims.repository.BusinessLinkRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
@@ -21,6 +24,7 @@ import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.inventory.SalesPriceAdjustmentService;
 import com.cretas.aims.service.inventory.SalesService;
+import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
 import com.cretas.aims.service.pricing.EstimatePriceCheckService;
 import com.cretas.aims.service.pricing.GrossMarginRedlineService;
 import com.cretas.aims.service.product.ProductPackagingSpecService;
@@ -49,6 +53,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -114,6 +119,38 @@ class SalesFinishedGoodsPriceContractTest {
         source = org.mockito.Mockito.spy(sampleBatch());
         source.setFactory(factory);
         source.setProductType(productType);
+    }
+
+    @Test
+    void returnsOnlyCurrentFactoryAdjustmentsFromTheFinishedGoodsReadRoute() throws Exception {
+        var logs = mock(FinishedGoodsAdjustmentLogRepository.class);
+        var service = new SalesServiceImpl(salesOrderRepository,
+                mock(com.cretas.aims.repository.inventory.SalesOrderItemRepository.class),
+                mock(com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository.class),
+                finishedGoodsBatchRepository, mock(com.cretas.aims.repository.CustomerRepository.class),
+                productTypeRepository, mock(com.cretas.aims.service.finance.ArApService.class),
+                mock(org.springframework.context.ApplicationEventPublisher.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "finishedGoodsAdjustmentLogRepository", logs);
+        var mvc = MockMvcBuilders.standaloneSetup(new SalesController(service, mobileService, permissionService,
+                        userRepository, salesOrderRepository, businessLinkRepository, productTypeRepository,
+                        finishedGoodsBatchRepository, grossMarginRedlineService, estimatePriceCheckService,
+                        priceAdjustmentService, productPackagingSpecService))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var batch = new FinishedGoodsBatch();
+        batch.setFactoryId("F006");
+        when(finishedGoodsBatchRepository.findById("QA-FG")).thenReturn(Optional.of(batch));
+        when(logs.findByBatchIdOrderByCreatedAtDesc("QA-FG")).thenReturn(List.of(
+                FinishedGoodsAdjustmentLog.builder().factoryId("F007").reason("Other factory").build(),
+                FinishedGoodsAdjustmentLog.builder().factoryId("F006").batchId("QA-FG").reason("QA-count")
+                        .adjustmentQuantity(new BigDecimal("-2.5")).beforeProduced(new BigDecimal("8"))
+                        .afterProduced(new BigDecimal("5.5")).build()));
+
+        mvc.perform(get("/api/mobile/F006/sales/finished-goods/QA-FG/adjustments")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].reason").value("QA-count"))
+                .andExpect(jsonPath("$.data[0].adjustmentQuantity").value(-2.5));
+        mvc.perform(get("/api/mobile/F007/sales/finished-goods/QA-FG/adjustments")).andExpect(status().isForbidden());
+        verify(logs).findByBatchIdOrderByCreatedAtDesc("QA-FG");
     }
 
     @Test

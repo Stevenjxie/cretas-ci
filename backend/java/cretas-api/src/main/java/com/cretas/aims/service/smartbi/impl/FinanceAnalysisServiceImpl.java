@@ -265,32 +265,18 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
     public ChartConfig getProfitTrendChart(String factoryId, LocalDate startDate, LocalDate endDate, String period) {
         log.info("获取利润趋势图: factoryId={}, period={}", factoryId, period);
 
-        // 优先从 finance_data 获取 REVENUE + COST 记录（来自 Excel 自动提取）
-        // filterToLatestUpload: 只使用最新上传的数据，避免多 sheet 重复聚合
-        List<SmartBiFinanceData> revenueData = filterToLatestUpload(financeDataRepository
-                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.REVENUE, startDate, endDate));
-        List<SmartBiFinanceData> costData = filterToLatestUpload(financeDataRepository
-                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.COST, startDate, endDate));
-
         List<Map<String, Object>> chartData = new ArrayList<>();
-
-        if (!revenueData.isEmpty() || !costData.isEmpty()) {
-            // 使用 finance_data 中的 REVENUE/COST 数据
-            chartData = buildProfitChartFromFinanceData(revenueData, costData, period);
-            log.info("使用 finance_data REVENUE/COST 数据: revenue={}, cost={}", revenueData.size(), costData.size());
-        } else {
-            // 回退到销售数据
-            List<SmartBiSalesData> salesData = salesDataRepository.findByFactoryIdAndOrderDateBetween(
-                    factoryId, startDate, endDate);
-            Map<String, BigDecimal[]> aggregatedData = aggregateProfitByPeriod(salesData, period);
-            for (Map.Entry<String, BigDecimal[]> entry : aggregatedData.entrySet()) {
-                Map<String, Object> point = new LinkedHashMap<>();
-                point.put("period", entry.getKey());
-                point.put("grossProfit", entry.getValue()[0]);
-                point.put("netProfit", entry.getValue()[1]);
-                point.put("grossMargin", entry.getValue()[2]);
-                chartData.add(point);
-            }
+        for (var entry : profitPeriods(factoryId, startDate, endDate, period).entrySet()) {
+            ProfitPeriod amounts = entry.getValue();
+            BigDecimal gross = amounts.complete() ? amounts.revenue().subtract(amounts.cost()) : null;
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("period", entry.getKey());
+            point.put("revenue", displayAmount(amounts.revenue()));
+            point.put("cost", displayAmount(amounts.cost()));
+            point.put("grossProfit", displayAmount(gross));
+            point.put("netProfit", displayAmount(amounts.netProfit()));
+            point.put("grossMargin", displayAmount(grossMargin(gross, amounts.revenue())));
+            chartData.add(point);
         }
 
         // 配置图表选项
@@ -318,10 +304,26 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .build();
     }
 
-    /**
-     * 从 finance_data 的 REVENUE/COST 记录构建利润趋势图数据
-     */
-    private List<Map<String, Object>> buildProfitChartFromFinanceData(
+    private record ProfitPeriod(BigDecimal revenue, BigDecimal cost, BigDecimal netProfit) {
+        boolean complete() {
+            return revenue != null && cost != null;
+        }
+    }
+
+    private Map<String, ProfitPeriod> profitPeriods(String factoryId, LocalDate startDate,
+                                                    LocalDate endDate, String period) {
+        List<SmartBiFinanceData> revenue = filterToLatestUpload(financeDataRepository
+                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.REVENUE, startDate, endDate));
+        List<SmartBiFinanceData> cost = filterToLatestUpload(financeDataRepository
+                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.COST, startDate, endDate));
+        if (!revenue.isEmpty() || !cost.isEmpty()) {
+            return aggregateFinanceProfit(revenue, cost, period);
+        }
+        return aggregateProfitByPeriod(
+                salesDataRepository.findByFactoryIdAndOrderDateBetween(factoryId, startDate, endDate), period);
+    }
+
+    private Map<String, ProfitPeriod> aggregateFinanceProfit(
             List<SmartBiFinanceData> revenueData,
             List<SmartBiFinanceData> costData,
             String period) {
@@ -365,116 +367,68 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         Set<String> allPeriods = new TreeSet<>();
         allPeriods.addAll(revenueByPeriod.keySet());
         allPeriods.addAll(costByPeriod.keySet());
+        allPeriods.addAll(netProfitByPeriod.keySet());
 
-        List<Map<String, Object>> chartData = new ArrayList<>();
+        Map<String, ProfitPeriod> result = new TreeMap<>();
         for (String periodKey : allPeriods) {
-            BigDecimal revenue = revenueByPeriod.getOrDefault(periodKey, BigDecimal.ZERO);
-            BigDecimal cost = costByPeriod.getOrDefault(periodKey, BigDecimal.ZERO);
-            BigDecimal grossProfit = revenue.subtract(cost);
-            BigDecimal grossMarginRaw = revenue.compareTo(BigDecimal.ZERO) > 0
-                    ? grossProfit.divide(revenue, SCALE, ROUNDING_MODE).multiply(new BigDecimal("100"))
-                    : BigDecimal.ZERO;
-            // P0-1 Bug C: trendChart 毛利率与 getProfitMetrics 对齐 — >100% 或 <-100% 视为数据异常，置为 null
-            BigDecimal grossMargin = (grossMarginRaw.compareTo(new BigDecimal("100")) > 0
-                    || grossMarginRaw.compareTo(new BigDecimal("-100")) < 0)
-                    ? null : grossMarginRaw;
-            BigDecimal netProfit = netProfitByPeriod.getOrDefault(periodKey, grossProfit);
-
-            Map<String, Object> point = new LinkedHashMap<>();
-            point.put("period", periodKey);
-            point.put("revenue", revenue.setScale(DISPLAY_SCALE, ROUNDING_MODE));
-            point.put("cost", cost.setScale(DISPLAY_SCALE, ROUNDING_MODE));
-            point.put("grossProfit", grossProfit.setScale(DISPLAY_SCALE, ROUNDING_MODE));
-            point.put("netProfit", netProfit.setScale(DISPLAY_SCALE, ROUNDING_MODE));
-            point.put("grossMargin", grossMargin != null ? grossMargin.setScale(DISPLAY_SCALE, ROUNDING_MODE) : null);
-            chartData.add(point);
+            result.put(periodKey, new ProfitPeriod(revenueByPeriod.get(periodKey), costByPeriod.get(periodKey),
+                    netProfitByPeriod.get(periodKey)));
         }
+        return result;
+    }
 
-        return chartData;
+    private BigDecimal displayAmount(BigDecimal value) {
+        return value == null ? null : value.setScale(DISPLAY_SCALE, ROUNDING_MODE);
+    }
+
+    private BigDecimal grossMargin(BigDecimal gross, BigDecimal revenue) {
+        if (gross == null) return null;
+        BigDecimal margin = revenue.signum() > 0
+                ? gross.divide(revenue, SCALE, ROUNDING_MODE).movePointRight(2) : BigDecimal.ZERO;
+        return margin.abs().compareTo(BigDecimal.valueOf(100)) > 0 ? null : margin;
     }
 
     @Override
     public List<MetricResult> getProfitMetrics(String factoryId, LocalDate startDate, LocalDate endDate) {
         log.info("获取利润指标: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
 
-        // 优先从 finance_data 获取 REVENUE 数据
-        // filterToLatestUpload: 只使用最新上传的数据，避免多 sheet 重复聚合
-        List<SmartBiFinanceData> revenueRecords = filterToLatestUpload(financeDataRepository
-                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.REVENUE, startDate, endDate));
-        List<SmartBiFinanceData> costRecords = filterToLatestUpload(financeDataRepository
-                .findByFactoryIdAndRecordTypeAndRecordDateBetween(factoryId, RecordType.COST, startDate, endDate));
-
-        BigDecimal totalRevenue;
-        BigDecimal totalCost;
-        BigDecimal netProfit;
-        boolean hasFinanceData = !revenueRecords.isEmpty() || !costRecords.isEmpty();
-
-        if (hasFinanceData) {
-            // 从 REVENUE 记录中取"收入"类
-            totalRevenue = revenueRecords.stream()
-                    .filter(r -> r.getCategory() != null && r.getCategory().contains("收入"))
-                    .map(SmartBiFinanceData::getActualAmount)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-            // P0-1 Bug B: 历史数据可能存负值 cost (Excel 写入层 Bug A)，强制 .abs() 取正
-            totalCost = costRecords.stream()
-                    .map(r -> r.getTotalCost() != null ? r.getTotalCost() : r.getActualAmount())
-                    .filter(Objects::nonNull)
-                    .map(BigDecimal::abs)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-            // 从 REVENUE 记录中取"净利"类
-            netProfit = revenueRecords.stream()
-                    .filter(r -> r.getCategory() != null && r.getCategory().contains("净利"))
-                    .map(SmartBiFinanceData::getActualAmount)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-            log.info("使用 finance_data 计算利润指标: revenue={}, cost={}", totalRevenue, totalCost);
-        } else {
-            // 回退到销售数据
-            List<SmartBiSalesData> salesData = salesDataRepository.findByFactoryIdAndOrderDateBetween(
-                    factoryId, startDate, endDate);
-            totalRevenue = salesData.stream()
-                    .map(SmartBiSalesData::getAmount)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            // P0-1 Bug B: 同样防御性 .abs()，与 finance_data 路径对齐
-            totalCost = salesData.stream()
-                    .map(SmartBiSalesData::getCost)
-                    .filter(Objects::nonNull)
-                    .map(BigDecimal::abs)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            netProfit = null; // will calculate below
-        }
+        Map<String, ProfitPeriod> monthlyProfit = profitPeriods(factoryId, startDate, endDate, PERIOD_MONTH);
+        Collection<ProfitPeriod> periods = monthlyProfit.values();
+        List<String> costOnlyPeriods = monthlyProfit.entrySet().stream()
+                .filter(entry -> entry.getValue().revenue() == null && entry.getValue().cost() != null)
+                .map(Map.Entry::getKey)
+                .toList();
+        List<ProfitPeriod> matched = periods.stream().filter(ProfitPeriod::complete).toList();
+        boolean incomplete = (!periods.isEmpty() && matched.isEmpty())
+                || periods.stream().anyMatch(p -> p.revenue() != null && p.cost() == null);
+        BigDecimal totalRevenue = matched.stream().map(ProfitPeriod::revenue).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalCost = matched.stream().map(ProfitPeriod::cost).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var revenuePeriods = periods.stream().filter(p -> p.revenue() != null).toList();
+        BigDecimal netProfit = revenuePeriods.stream().anyMatch(p -> p.netProfit() == null)
+                ? null : periods.stream().map(ProfitPeriod::netProfit).filter(Objects::nonNull)
+                        .reduce(BigDecimal::add).orElse(null);
 
         List<MetricResult> metrics = new ArrayList<>();
 
-        BigDecimal grossProfit = totalRevenue.subtract(totalCost);
-        BigDecimal grossMarginRaw = totalRevenue.compareTo(BigDecimal.ZERO) > 0
-                ? grossProfit.divide(totalRevenue, SCALE, ROUNDING_MODE).multiply(new BigDecimal("100"))
-                : BigDecimal.ZERO;
-        // T1.1: 毛利率>100%属于异常数据（数据录入错误），设为null让前端显示N/A
-        BigDecimal grossMargin = (grossMarginRaw.compareTo(new BigDecimal("100")) > 0
-                || grossMarginRaw.compareTo(new BigDecimal("-100")) < 0)
-                ? null : grossMarginRaw;
+        BigDecimal grossProfit = incomplete ? null : totalRevenue.subtract(totalCost);
+        BigDecimal grossMargin = grossMargin(grossProfit, totalRevenue);
+        boolean warnAboutCoverage = incomplete || !costOnlyPeriods.isEmpty();
 
         // 毛利额
         metrics.add(MetricResult.builder()
                 .metricCode(MetricCalculatorService.GROSS_PROFIT)
                 .metricName("毛利额")
-                .value(grossProfit.setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .formattedValue(formatCurrency(grossProfit))
+                .value(displayAmount(grossProfit))
+                .formattedValue(grossProfit == null ? "N/A" : formatCurrency(grossProfit))
                 .unit("元")
-                .alertLevel(MetricResult.AlertLevel.GREEN.name())
+                .alertLevel(warnAboutCoverage ? MetricResult.AlertLevel.YELLOW.name() : MetricResult.AlertLevel.GREEN.name())
                 .description("销售收入减去销售成本")
+                .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
         // 毛利率
-        String marginAlertLevel = grossMargin != null
-                ? determineGrossMarginAlertLevel(grossMargin)
-                : MetricResult.AlertLevel.RED.name();
+        String marginAlertLevel = warnAboutCoverage ? MetricResult.AlertLevel.YELLOW.name()
+                : grossMargin != null ? determineGrossMarginAlertLevel(grossMargin) : MetricResult.AlertLevel.RED.name();
         metrics.add(MetricResult.builder()
                 .metricCode(MetricCalculatorService.GROSS_MARGIN)
                 .metricName("毛利率")
@@ -483,13 +437,15 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .unit("%")
                 .alertLevel(marginAlertLevel)
                 .description("毛利额占销售收入的比例")
+                .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
         // 净利润
         // T1.4: 无净利数据时，不虚构数据，设为null让前端显示N/A
         // netProfit remains null if not provided — do NOT fabricate from grossProfit * 0.70
-        BigDecimal netMarginRaw = (netProfit != null && totalRevenue.compareTo(BigDecimal.ZERO) > 0)
-                ? netProfit.divide(totalRevenue, SCALE, ROUNDING_MODE).multiply(new BigDecimal("100"))
+        BigDecimal netRevenue = revenuePeriods.stream().map(ProfitPeriod::revenue).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal netMarginRaw = (netProfit != null && netRevenue.signum() > 0)
+                ? netProfit.divide(netRevenue, SCALE, ROUNDING_MODE).movePointRight(2)
                 : null;
         // T1.1: 净利率超出合理范围（>100%或<-100%）视为数据异常，设为null
         BigDecimal netMargin = (netMarginRaw != null
@@ -523,17 +479,18 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .build());
 
         // ROI
-        BigDecimal roi = totalCost.compareTo(BigDecimal.ZERO) > 0
+        BigDecimal roi = incomplete ? null : totalCost.compareTo(BigDecimal.ZERO) > 0
                 ? grossProfit.divide(totalCost, SCALE, ROUNDING_MODE).multiply(new BigDecimal("100"))
                 : BigDecimal.ZERO;
         metrics.add(MetricResult.builder()
                 .metricCode(MetricCalculatorService.ROI)
                 .metricName("投入产出比")
-                .value(roi.setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .formattedValue(roi.setScale(DISPLAY_SCALE, ROUNDING_MODE) + "%")
+                .value(displayAmount(roi))
+                .formattedValue(roi == null ? "N/A" : displayAmount(roi) + "%")
                 .unit("%")
-                .alertLevel(determineRoiAlertLevel(roi))
+                .alertLevel(warnAboutCoverage ? MetricResult.AlertLevel.YELLOW.name() : determineRoiAlertLevel(roi))
                 .description("毛利额与成本的比率")
+                .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
         return metrics;
@@ -842,30 +799,32 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
     /**
      * 按周期聚合利润数据
      */
-    private Map<String, BigDecimal[]> aggregateProfitByPeriod(List<SmartBiSalesData> salesData, String period) {
-        Map<String, BigDecimal[]> result = new TreeMap<>();
-
-        for (SmartBiSalesData data : salesData) {
-            String key = getPeriodKey(data.getOrderDate(), period);
-            BigDecimal[] values = result.computeIfAbsent(key, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
-
-            BigDecimal revenue = data.getAmount() != null ? data.getAmount() : BigDecimal.ZERO;
-            BigDecimal cost = data.getCost() != null ? data.getCost() : BigDecimal.ZERO;
-            BigDecimal profit = revenue.subtract(cost);
-
-            values[0] = values[0].add(profit); // 毛利
-            values[3] = values[3].add(revenue); // 用于计算毛利率的收入累计
-        }
-
-        // 计算净利润和毛利率
-        for (BigDecimal[] values : result.values()) {
-            values[1] = values[0].multiply(new BigDecimal("0.70")); // 净利润 = 毛利 * 0.70 (假设费用率30%)
-            values[2] = values[3].compareTo(BigDecimal.ZERO) > 0
-                    ? values[0].divide(values[3], SCALE, ROUNDING_MODE).multiply(new BigDecimal("100"))
-                    : BigDecimal.ZERO; // 毛利率
-        }
-
+    private Map<String, ProfitPeriod> aggregateProfitByPeriod(List<SmartBiSalesData> salesData, String period) {
+        // PR #1809: a month of imported sales with all costs zero uses the legacy missing-cost
+        // interpretation. Separate months even when the same upload supplied both.
+        record UploadMonth(Long uploadId, YearMonth month) {}
+        Set<UploadMonth> withRecordedCost = salesData.stream()
+                .filter(row -> hasSalesAmount(row) && row.getCost() != null && row.getCost().signum() != 0)
+                .map(row -> new UploadMonth(row.getUploadId(), YearMonth.from(row.getOrderDate())))
+                .collect(Collectors.toSet());
+        Map<String, List<SmartBiSalesData>> groups = salesData.stream().collect(Collectors.groupingBy(
+                row -> getPeriodKey(row.getOrderDate(), period), TreeMap::new, Collectors.toList()));
+        Map<String, ProfitPeriod> result = new TreeMap<>();
+        groups.forEach((key, rows) -> {
+            boolean missingCost = rows.stream().anyMatch(row -> hasSalesAmount(row) && (row.getCost() == null
+                    || (row.getCost().signum() == 0 && !withRecordedCost.contains(
+                            new UploadMonth(row.getUploadId(), YearMonth.from(row.getOrderDate()))))));
+            BigDecimal revenue = rows.stream().map(SmartBiSalesData::getAmount).filter(Objects::nonNull)
+                    .reduce(BigDecimal::add).orElse(null);
+            BigDecimal cost = missingCost ? null : rows.stream().map(SmartBiSalesData::getCost)
+                    .filter(Objects::nonNull).map(BigDecimal::abs).reduce(BigDecimal::add).orElse(null);
+            result.put(key, new ProfitPeriod(revenue, cost, null));
+        });
         return result;
+    }
+
+    private boolean hasSalesAmount(SmartBiSalesData row) {
+        return row.getAmount() != null && row.getAmount().signum() != 0;
     }
 
     /**

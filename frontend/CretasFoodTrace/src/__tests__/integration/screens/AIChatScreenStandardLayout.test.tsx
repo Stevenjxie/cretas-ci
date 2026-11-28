@@ -113,6 +113,24 @@ beforeEach(() => {
 });
 afterEach(() => { jest.useRealTimers(); });
 
+it('renders a structured read-only refusal without a preview, choice or feedback control', async () => {
+  const notice = '当前入口只能查询，未执行写操作。';
+  replyWith({
+    status: 'READ_MODE_WRITE_BLOCKED',
+    message: notice,
+    intentCode: 'MATERIAL_BATCH_CREATE',
+    writeNotAllowed: { type: 'WRITE_NOT_ALLOWED_HERE', intentCode: 'MATERIAL_BATCH_CREATE', destination: 'WEB_AI_OPERATE' },
+  }, 'READ_MODE_WRITE_BLOCKED');
+  const view = render(<AIChatScreen />);
+  await send(view, '把这批牛肉入库');
+  expect(view.getByText(notice)).toBeTruthy();
+  expect(view.queryByTestId('ai-chat-feedback')).toBeNull();
+  expect(view.queryByTestId('suggested-action-0')).toBeNull();
+  expect(mockExecuteIntentStream).toHaveBeenCalledTimes(1);
+  expect(mockPreviewIntent).not.toHaveBeenCalled();
+  expect(mockConfirmIntent).not.toHaveBeenCalled();
+});
+
 describe('标准 L1/L3/L4: 助手回答全宽、无头像、无气泡、无时间戳', () => {
   it('1. 助手消息无头像: 正文列在, 树里没有 robot 图标 (对照: send 图标看得见, 说明这个查法找得到图标)', async () => {
     const view = render(<AIChatScreen />);

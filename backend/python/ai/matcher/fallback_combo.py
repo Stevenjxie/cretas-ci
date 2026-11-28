@@ -4,7 +4,7 @@
 
   combo       并行: 阿里云 decision-model-preview 选意图 ‖ qwen 读概率判对话动作, 动作答案里 NEED_CLARIFY 的
               概率 = 「是否先问」; 两边合成后按 v3 口径 (只读题按默认值直接办) 用 ``decide_v3`` 定结论。
-  qwen_only   阿里云没配 / 失败 ⇒ 整轮用 qwen: qwen 意图 (读 logprobs, 线上原来的 DECISION 链) + 同一个 qwen 动作。
+  qwen_only   阿里云 Choice 没配 / 失败 ⇒ 用 A/C 免费模型读 logprobs，分别判意图和动作。
   intent_ask  有意图分布但没有动作 (qwen 动作失败) ⇒ 保守先问: 一律出按钮, ⛔ 不直接执行。
   buttons     意图一边也拿不到 ⇒ 候选原样做成按钮让用户点 (置信度记 0, ⛔ 不编概率)。
 
@@ -189,7 +189,7 @@ async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str
 
     def has(body):
         return None if letter_probs(body, len(ACTS)) else 'no_option_letter_in_top_logprobs'
-    body = await matcher._call(payload, body_validator=has)
+    body = await matcher._call(payload, body_validator=has, free_logprobs_only=True)
     probs = letter_probs(body, len(ACTS)) or {}
     return {a: probs.get(L, 0.0) for L, a in zip(LETTERS, ACTS)}
 
@@ -239,8 +239,10 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     async def _qwen_intent():
         t = time.time()
         try:
-            return await asyncio.wait_for(matcher.choose_qwen(query, role, options, history, special_options=True),
-                                          thresholds.qwen_timeout_s)
+            return await asyncio.wait_for(
+                matcher.choose_qwen(query, role, options, history, special_options=True, free_logprobs_only=True),
+                thresholds.qwen_timeout_s,
+            )
         finally:
             timing['fallbackQwenIntentMs'] = int((time.time() - t) * 1000)
 

@@ -554,18 +554,7 @@ public class ToolDispatchService {
                     && (writeGuardService.isWriteTool(tool)
                         || (intent != null && writeGuardService.isWriteIntent(intent)))) {
                 log.info("READ 模式拦截写工具 (tool-dispatch): tool={}", tool.getToolName());
-                String readBlockedMsg = "这是操作类请求，请切换到【操作】页处理。";
-                return IntentExecuteResponse.builder()
-                        .intentRecognized(true)
-                        .intentCode(intent != null ? intent.getIntentCode() : null)
-                        .intentName(intent != null ? intent.getIntentName() : null)
-                        .intentCategory(intent != null ? intent.getIntentCategory() : null)
-                        .status("READ_MODE_WRITE_BLOCKED")
-                        .message(readBlockedMsg)
-                        .formattedText(readBlockedMsg)
-                        .aiMode("WRITE")
-                        .executedAt(LocalDateTime.now())
-                        .build();
+                return IntentTurnSharedSteps.readModeWriteBlockedResponse(intent);
             }
 
             // W0 write-guard (intent-w0) — SITE B: block a write tool unless safely previewed or confirmed.
@@ -912,6 +901,11 @@ public class ToolDispatchService {
 
             // Learned rules, LLM extraction and resolved references are all untrusted inputs.
             // Re-bind the authenticated principal immediately before hashing and Tool execution.
+            if (!boundConfirmation) {
+                params.put("userInput", userInputToUse);
+                if (originalInput != null) params.put("originalUserInput", originalInput);
+                else params.remove("originalUserInput");
+            }
             TrustedExecutionContext.enforcePrincipal(params, factoryId, userId, userRole);
 
             // This approved stock READ tool always needs Gateway identity, row and price scope,
@@ -962,6 +956,7 @@ public class ToolDispatchService {
             // scope can change between turns, and old entries predate voucher filtering.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
+                    && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !VOUCHER_REPORT_TOOLS.contains(tool.getToolName());
             if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {

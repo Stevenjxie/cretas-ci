@@ -11,9 +11,7 @@
  * #809 (2026-05-17): 切换到 PR #791 引入的 GET /sales/finished-goods/{id} endpoint,
  * 取消之前的 list-filter fallback. 大工厂 ( >200 batches) 之前会假报"未找到".
  *
- * T126 (Phase 1): 新增 调整库存 / 作废批次 操作 + 调整历史 section.
- * 注: GET /sales/finished-goods/{id}/adjustments 端点在后端 T126-A 未包含; Phase 1
- * 只展示批次当前状态 (可用/发货/预留). 调整历史 section 保留结构待后续补接.
+ * T126: 调整库存、作废批次及调整历史。
  */
 import { finishedGoodsAvailable, sampledQuantity } from '@/utils/finishedGoodsBalance';
 import { i18n } from '@/i18n';
@@ -29,7 +27,9 @@ import type { TableRow } from '@/types/api';
 import { ApiError } from '@/types/api';
 import {
   adjustFgBatch,
+  listFgAdjustments,
   voidFgBatch,
+  type FgAdjustmentRecord,
   type FgAdjustRequest,
   type FgAdjustmentReferenceType,
 } from '@/api/finishedGoods';
@@ -54,6 +54,10 @@ const canEdit = computed(
 
 const loading = ref(false);
 const batch = ref<TableRow | null>(null);
+const adjustments = ref<FgAdjustmentRecord[]>([]);
+const adjustmentsLoading = ref(false);
+const adjustmentsFailed = ref(false);
+const { t } = i18n.global;
 // Issue #761 价格历史 — 后端 endpoint 待接, 当前 fallback 显示 batch 自身的 unitPrice
 const priceHistory = ref<Array<{ date: string; price: number; source: string }>>([]);
 const priceHistoryLoading = ref(false);
@@ -70,6 +74,7 @@ async function loadBatch() {
     const res = await get<TableRow>(`/${factoryId.value}/sales/finished-goods/${batchId.value}`);
     if (res.success && res.data) {
       batch.value = res.data;
+      void loadAdjustments();
       await loadOwnerCustomers([res.data]);
       seedPriceHistory();
     } else {
@@ -85,6 +90,29 @@ async function loadBatch() {
     /* 其他错误已由 interceptor 处理 */
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadAdjustments() {
+  const factory = factoryId.value;
+  const id = batchId.value;
+  if (!factory || !id) return;
+  adjustments.value = [];
+  adjustmentsLoading.value = true;
+  adjustmentsFailed.value = false;
+  const isCurrent = () => factoryId.value === factory && batchId.value === id;
+  try {
+    const response = await listFgAdjustments(factory, id);
+    if (!isCurrent()) return;
+    if (!response.success || !Array.isArray(response.data)) {
+      adjustmentsFailed.value = true;
+      return;
+    }
+    adjustments.value = response.data;
+  } catch {
+    if (isCurrent()) adjustmentsFailed.value = true;
+  } finally {
+    if (isCurrent()) adjustmentsLoading.value = false;
   }
 }
 
@@ -339,23 +367,27 @@ async function handleVoidBatch() {
       </el-card>
 
       <!-- 调整历史 -->
-      <!-- T126 Phase 1 note: GET /sales/finished-goods/{id}/adjustments endpoint not
-           included in T126-A backend. Section shows placeholder pending Phase 2 wiring. -->
       <el-card class="section-card" shadow="never">
         <template #header>
           <div class="section-header">
-            <span class="section-title">调整历史</span>
-            <el-tag size="small" type="info">待接后端端点</el-tag>
+            <span class="section-title">{{ t('sales.finishedGoods.adjustmentHistory') }}</span>
           </div>
         </template>
         <el-alert
-          type="info"
+          v-if="adjustmentsFailed"
+          type="error"
           :closable="false"
           show-icon
-          style="margin-bottom: 12px"
-          title="调整历史待接"
-          description="GET /sales/finished-goods/{id}/adjustments 端点在 T126 Phase 1 后端未包含。调整记录将在后续 Phase 补接后显示。"
+          :title="t('sales.finishedGoods.adjustmentHistoryFailed')"
         />
+        <el-table v-else v-loading="adjustmentsLoading" :data="adjustments"
+          :empty-text="adjustmentsLoading ? '' : t('sales.finishedGoods.adjustmentHistoryEmpty')" row-key="id">
+          <el-table-column prop="createdAt" :label="t('sales.finishedGoods.adjustedAt')" min-width="160" />
+          <el-table-column prop="adjustmentQuantity" :label="t('sales.finishedGoods.adjustmentQuantity')" align="right" />
+          <el-table-column prop="beforeProduced" :label="t('sales.finishedGoods.beforeAdjustment')" align="right" />
+          <el-table-column prop="afterProduced" :label="t('sales.finishedGoods.afterAdjustment')" align="right" />
+          <el-table-column prop="reason" :label="t('sales.finishedGoods.adjustmentReason')" min-width="140" />
+        </el-table>
       </el-card>
 
       <!-- 价格历史 (canViewPrice gated) -->

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import InventoryTable from '../InventoryTable.vue';
 
 const getInventory = vi.fn();
@@ -27,7 +28,7 @@ describe('InventoryTable', () => {
       },
       global: {
         plugins: [ElementPlus],
-        stubs: { teleport: true, transition: false },
+        stubs: { ...nuxtPilotStubs, teleport: true, transition: false },
       },
     });
 
@@ -64,7 +65,7 @@ describe('InventoryTable', () => {
       },
       global: {
         plugins: [ElementPlus],
-        stubs: { teleport: true, transition: false },
+        stubs: { ...nuxtPilotStubs, teleport: true, transition: false },
       },
     });
 
@@ -90,7 +91,7 @@ describe('InventoryTable', () => {
     }] });
     const wrapper = mount(InventoryTable, {
       props: { factoryId: 'F006', planId: 'PLAN-001', processCode: 'mix', processOrder: 1 },
-      global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+      global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
     });
     await flushPromises();
     await nextTick();

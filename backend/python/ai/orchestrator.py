@@ -29,6 +29,7 @@ from ai.dto import (
     IntentMatchResultDto,
     MatchMethod,
     QuestionType,
+    ReadOnlyWriteRequestDto,
 )
 from ai.matcher import fusion as fusion_module
 from ai.matcher.candidates import BlendRetriever
@@ -41,7 +42,7 @@ def _option_set_hash(rows) -> str:
     return option_set_hash(rows)
 from ai.db import _is_write_row
 from ai.matcher.decision import (ASK_KEY, ASK_UNAVAILABLE_KEY, CLARIFY_KEY, DIALOGUE_ACTS,
-                                 NONE_KEY, NON_INTENT_KEYS, RequestPurpose,
+                                 NONE_KEY, NON_INTENT_KEYS, RequestPurpose, WriteRequest,
                                  intent_text, is_unique_choice_winner)
 from ai.matcher.fallback_combo import HOPS, FallbackDecision, FallbackThresholds, run_fallback
 from ai.ask_policy import AskTier, resolve as resolve_ask_tier
@@ -99,6 +100,7 @@ class Orchestrator:
         phrase_candidate_codes: Optional[List[str]] = None,
         require_decision: bool = False,
         upload_candidate: bool = False,
+        write_options: Optional[Dict[str, str]] = None,
     ) -> IntentMatchResultDto:
         """三层识别对开启的业态生效; 其余业态 (以及三层拿不到结果时) 走旧的 5-8 级。
 
@@ -148,7 +150,7 @@ class Orchestrator:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
                                                     catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints,
-                                                    upload_candidate=upload_candidate)
+                                                    upload_candidate=upload_candidate, write_options=write_options)
                 if (scope_state.get("used") and not scope_state.get("purposeRestricted")
                         and self._wants_wide_retry(result)):
                     # 业务域收窄后判成「以上都不是 / 先问清楚 / 没答出来」: 可能是域判错把对的意图挤掉了。
@@ -157,7 +159,7 @@ class Orchestrator:
                                                         history, task_state=task_state, ask_policy=ask_policy,
                                                         catalog_version=catalog_version, scope_state=scope_state,
                                                         widen=True, phrase_hints=hints,
-                                                        upload_candidate=upload_candidate)
+                                                        upload_candidate=upload_candidate, write_options=write_options)
                     if result is not None:
                         result.timingMs = {**(result.timingMs or {}), "domainRetryWide": 1}
             except Exception as ex:
@@ -226,6 +228,7 @@ class Orchestrator:
         widen: bool = False,
         phrase_hints: Optional[List[str]] = None,
         upload_candidate: bool = False,
+        write_options: Optional[Dict[str, str]] = None,
     ) -> Optional[IntentMatchResultDto]:
         """① 已审核精确表 → ② 读概率决策 → ③ 置信不够则 requiresConfirmation (Java 出按钮)。
 
@@ -241,7 +244,7 @@ class Orchestrator:
         if len(history) > len(turns or []):
             timing["taskState"] = 1
         by_code = {str(r.get("intent_code")): r for r in visible_intents}
-        if not by_code:
+        if not by_code and write_options is None:
             exit_metrics.set_decision_none_reason("decision_no_visible_intents")
             return None
 
@@ -295,7 +298,7 @@ class Orchestrator:
             use_scope()
             merged = await self._match_merged(query, factoryId, businessType, role, visible_intents, history,
                                               retriever, by_code, timing, t0, state, llm_visible=llm_visible,
-                                              upload_row=upload_row)
+                                              upload_row=upload_row, write_options=write_options)
             if merged is not None:
                 return merged
             # 合并调用拿不到合法输出 ⇒ 回落下面原来的分开调用 (留痕, 不猜)
@@ -303,14 +306,15 @@ class Orchestrator:
         # Determine the speech act separately from choosing a related function.
         # This generates a semantic disposition, not confidence or execution permission.
         # organizer 2026-10-09: 与候选召回、决策选择并行跑 (串行时 p50 684→1124ms); 只在用到结论时才 await。
-        async def measure_purpose() -> Optional[RequestPurpose]:
+        async def measure_purpose():
             started = time.perf_counter()
-            purpose = await self.decision_matcher.request_purpose(query, role, history)
+            purpose = await self.decision_matcher.request_purpose(
+                query, role, history, **({"write_options": write_options} if write_options is not None else {}))
             timing["requestPurposeMs"] = int((time.perf_counter() - started) * 1000)
             return purpose
 
         special = bool(getattr(self.config, "decision_special_options", False))
-        purpose_task = asyncio.create_task(measure_purpose()) if special else None
+        purpose_task = asyncio.create_task(measure_purpose()) if special or write_options is not None else None
 
         # ===== ② 候选 (重排路): 向量 Top-N → 微调重排 → 前 K, 0 token =====
         # 带对话历史的轮次不走这条: 重排只看这一句, LLM 粗选能看到前文。
@@ -388,6 +392,10 @@ class Orchestrator:
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history)
         timing["decisionMs"] = int((time.time() - t) * 1000)
         purpose = await purpose_task if purpose_task is not None else None
+        if isinstance(purpose, WriteRequest):
+            return self._blocked_write_result(query, timing, t0, state, purpose)
+        if not special:
+            purpose = None
         if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
                 and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None
@@ -405,7 +413,7 @@ class Orchestrator:
         return self._resolve_decision(
             result, fallback.choice_probs if fallback is not None else (probs or {}),
             codes, by_code, query, timing, t0, state, purpose,
-            purpose_enabled=purpose_task is not None, purpose_ms=timing.get("requestPurposeMs"),
+            purpose_enabled=special, purpose_ms=timing.get("requestPurposeMs"),
             fallback=fallback,
         )
 
@@ -524,7 +532,8 @@ class Orchestrator:
     async def _match_merged(self, query, factoryId, businessType, role, visible_intents, history,
                             retriever, by_code, timing, t0, state,
                             llm_visible: Optional[List[Dict[str, Any]]] = None,
-                            upload_row: Optional[Dict[str, Any]] = None) -> Optional[IntentMatchResultDto]:
+                            upload_row: Optional[Dict[str, Any]] = None,
+                            write_options: Optional[Dict[str, str]] = None) -> Optional[IntentMatchResultDto]:
         """合并理解 (1 次) → 只在需要时 Choice (第 2 次)。返回 None = 合并输出不可用, 调用方走分开调用。
 
         Choice 触发条件 (INTENT-DISTILL E, 门槛来由见 config / PR 回执):
@@ -540,7 +549,8 @@ class Orchestrator:
         sem_task = asyncio.ensure_future(retriever.match(query, factoryId=factoryId, businessType=businessType))
         # llm_visible: 按业务域缩小后给提示词的候选 (PR-4); 没给 = 全部可见意图
         u = await self.decision_matcher.understand(query, role, llm_visible if llm_visible is not None else visible_intents,
-                                                   history)
+                                                   history, **({"write_options": write_options}
+                                                               if write_options is not None else {}))
         timing["understandMs"] = int((time.time() - t) * 1000)
         if u is None:
             sem_task.cancel()
@@ -564,6 +574,8 @@ class Orchestrator:
         if upload_row is not None and codes:
             codes = upload_first(codes, self.config.decision_k)  # 与分开调用同一保证: 上传候选放最前、在截断之内
         timing["decisionMs"] = timing["understandMs"]
+        if u.write_request is not None and u.act != "CANCEL":
+            return self._blocked_write_result(query, timing, t0, state, u.write_request)
 
         def finish(result, probabilities):
             return self._resolve_decision(result, probabilities, codes, by_code, query, timing, t0, state,
@@ -606,6 +618,16 @@ class Orchestrator:
         result = self._build_result(query=query, top_candidates=[cand], method=MatchMethod.LLM,
                                     visible_intents=visible_intents, min_confidence=0.0, timing=timing)
         return finish(result, evidence)
+
+    def _blocked_write_result(self, query, timing, t0, state, write_request):
+        state["purposeRestricted"] = True  # A wider read catalog cannot make this operation executable.
+        exit_metrics.note_trace("requestPurpose", "WRITE_REQUEST")
+        timing["totalMs"] = int((time.time() - t0) * 1000)
+        result = IntentMatchResultDto.empty(userInput=query)
+        result.matchMethod = MatchMethod.LLM
+        result.timingMs = timing
+        result.readOnlyWriteRequest = ReadOnlyWriteRequestDto(intentCode=write_request.intent_code)
+        return result
 
     @staticmethod
     def _purpose_result(purpose: Optional[RequestPurpose], query: str, timing: Dict[str, int],

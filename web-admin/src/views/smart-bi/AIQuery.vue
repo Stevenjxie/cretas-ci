@@ -35,6 +35,7 @@ export function getOrCreateScopedChatSessionId(
  * 连接 Python SmartBI 服务获取真实分析结果
  */
 import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { displayWeimeiMaterialAnswer, displayWeimeiMaterialData } from '@/utils/weimeiMaterialDisplay';
 import { useChartResize } from '@/composables/useChartResize';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -43,6 +44,7 @@ import { chatAnalysis, chatAnalysisStream, getUploadHistory, deduplicateUploads,
 import { executeIntent, fetchCachedXlsx, submitIntentFeedback, type IntentExecuteResponse, type PageAction } from '@/api/smartbi/intent-chat';
 import { usePermissionStore } from '@/store/modules/permission';
 import AiOperationCard from './components/chat/AiOperationCard.vue';
+import AiReadOnlyWriteNotice from './components/chat/AiReadOnlyWriteNotice.vue';
 import { resolveColumnLabel, columnMinWidth } from './components/chat/aiTableColumns';
 import { listFactoryTemplates, type FactoryTemplate } from '@/api/smartbi/materialized';
 import { getTemplateTitle } from './composables/useTemplateMap';
@@ -1231,6 +1233,9 @@ watch(
 // 上下文污染操作 slot-filling。
 const activeAiTab = ref<'consult' | 'operate'>('consult');
 const hasAnyWrite = computed(() => permissionStore.hasAnyWriteAccess());
+watch([() => route.query?.operate, hasAnyWrite], ([openOperate, canWrite]) => {
+  if (openOperate === '1' && canWrite) activeAiTab.value = 'operate';
+}, { immediate: true });
 const operateSessionId = ref('');
 // 操作卡状态集合 (除 READ_MODE_WRITE_BLOCKED, 它渲染咨询 tab 拦截卡)
 const OPERATION_CARD_STATUSES = new Set([
@@ -1251,6 +1256,12 @@ function handleJumpToOperate(message: ChatMessage) {
     inputQuery.value = q;
     handleSendMessage();
   }
+}
+
+function openOperateDraft(message: ChatMessage) {
+  if (!hasAnyWrite.value) return;
+  activeAiTab.value = 'operate';
+  inputQuery.value = message.origQuery || '';
 }
 
 /**
@@ -2326,7 +2337,11 @@ function startAnalysisStream(
         msg.loading = false;
         msg.streaming = false;
         msg.origQuery = query;
-        if (res.intentCode === 'UPLOAD_ENTRY_OFF') {
+        if (res.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE') {
+          msg.operationResponse = res;
+          msg.content = '';
+          pendingTurn.value = null;
+        } else if (res.intentCode === 'UPLOAD_ENTRY_OFF') {
           // 入口设置在页面打开后变了: 三语固定文案, 重读开关 (之后的提问按新开关走)。
           msg.content = t('common.ask.uploadEntryChanged');
           msg.incompleteAnswer = true;
@@ -2620,7 +2635,7 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig, conc
         if (lastWidth === width && lastLocale === locale.value) return;
         lastWidth = width;
         lastLocale = locale.value;
-        const resolvedOption = processEChartsOptions(chartConfig.option as Record<string, unknown>);
+        const resolvedOption = processEChartsOptions(displayWeimeiMaterialData(chartConfig.option, factoryId.value) as Record<string, unknown>);
         normalizeChartLayout(resolvedOption, width, timeSeries, conclusion);
         chart.setOption(resolvedOption as echarts.EChartsOption);
       };
@@ -3069,8 +3084,16 @@ function handleKeydown(event: KeyboardEvent) {
               </div>
               <template v-else>
                 <!-- AI 读写分离: 咨询 tab 撞写意图 → 拦截卡 (前往操作页 / 只读提示) -->
+                <AiReadOnlyWriteNotice
+                  v-if="message.role === 'assistant' && message.operationResponse?.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE'"
+                  :message="message.operationResponse.message"
+                  :result="message.operationResponse.writeNotAllowed"
+                  :can-navigate="hasAnyWrite"
+                  in-query
+                  @operate="openOperateDraft(message)"
+                />
                 <div
-                  v-if="message.role === 'assistant' && isReadBlockedMessage(message)"
+                  v-else-if="message.role === 'assistant' && isReadBlockedMessage(message)"
                   class="read-blocked-card"
                 >
                   <div class="read-blocked-message">
@@ -3094,10 +3117,10 @@ function handleKeydown(event: KeyboardEvent) {
                 />
                 <!-- 非餐饮租户加载中: 状态文字已在骨架屏下面那一行, 不再把同一句话当正文渲染第二遍 -->
                 <template v-else-if="message.role === 'assistant' && message.loading && !false"></template>
-                <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ customerSafeAnswer(message.content) }}</div>
+                <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ displayWeimeiMaterialAnswer(customerSafeAnswer(message.content), factoryId) }}</div>
                 <AnswerBlocksView
                   v-else-if="message.role === 'assistant' && message.blocks"
-                  :blocks="message.blocks"
+                  :blocks="displayWeimeiMaterialData(message.blocks, factoryId)"
                   :chart-views="message.blocks.items.map((block, index) => block.type === 'table'
                     && message.blockCharts?.[index] ? tableChartView(block, message.blockCharts[index]) : undefined)"
                   :busy="isTyping"
@@ -3123,7 +3146,7 @@ function handleKeydown(event: KeyboardEvent) {
                     </div>
                   </template>
                 </AnswerBlocksView>
-                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(customerSafeAnswer(message.content))"></div>
+                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(displayWeimeiMaterialAnswer(customerSafeAnswer(message.content), factoryId))"></div>
                 <div v-else class="message-text">{{ message.content }}</div>
                 <!-- 「全部数据」问答的来源元数据 -->
                 <div
@@ -3256,7 +3279,7 @@ function handleKeydown(event: KeyboardEvent) {
 
                 <!-- 表格展示: 一列都不隐藏 (V3 只换表头文字); ≤ 8 列自适应列宽不横滚 (G1) -->
                 <div v-if="message.table" class="message-table" data-testid="aiq-table">
-                  <el-table :data="message.table.data" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
+                  <el-table :data="displayWeimeiMaterialData(message.table.data, factoryId)" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
                     <el-table-column
                       v-for="col in message.table.columns"
                       :key="col"

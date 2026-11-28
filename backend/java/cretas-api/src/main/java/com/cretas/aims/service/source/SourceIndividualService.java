@@ -7,20 +7,25 @@ import com.cretas.aims.dto.source.SourceIndividualLookupResult;
 import com.cretas.aims.dto.source.UpdateSourceIndividualRequest;
 import com.cretas.aims.entity.source.SourceIndividual;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.repository.source.SourceIndividualRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,6 +44,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SourceIndividualService {
 
+    private static final int EXPORT_PAGE_SIZE = 200;
+    private static final int EXPORT_ROW_LIMIT = 20_000;
+
     private final SourceIndividualRepository repository;
     private final OperationLogRepository operationLogRepository;
 
@@ -51,16 +59,58 @@ public class SourceIndividualService {
     public PageResponse<SourceIndividualDTO> list(String factoryId, int page, int size, String keyword) {
         int safePage = Math.max(page, 1);
         int safeSize = Math.min(Math.max(size, 1), 200);
-        PageRequest pageable = PageRequest.of(safePage - 1, safeSize,
-                Sort.by(Sort.Direction.DESC, "createdAt"));
-
-        Page<SourceIndividual> result = StringUtils.hasText(keyword)
-                ? repository.searchByKeyword(factoryId, keyword.trim(), pageable)
-                : repository.findByFactoryId(factoryId, pageable);
+        Page<SourceIndividual> result = search(factoryId, keyword, safePage - 1, safeSize);
 
         return PageResponse.of(
                 result.getContent().stream().map(SourceIndividualService::toDTO).toList(),
                 safePage, safeSize, result.getTotalElements());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public byte[] export(String factoryId, String keyword) throws IOException {
+        try (var workbook = new SXSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            try {
+                var sheet = workbook.createSheet(ErrorMessages.text("sourceIndividual.exportSheet"));
+                String[] columns = ErrorMessages.text("sourceIndividual.exportColumns").split("\\|", -1);
+                var header = sheet.createRow(0);
+                for (int i = 0; i < columns.length; i++) {
+                    header.createCell(i).setCellValue(columns[i]);
+                }
+                int rowNumber = 1;
+                Page<SourceIndividual> page = search(factoryId, keyword, 0, EXPORT_PAGE_SIZE);
+                if (page.getTotalElements() > EXPORT_ROW_LIMIT) {
+                    throw new BusinessException(400, ErrorMessages.text(
+                            "sourceIndividual.exportTooLarge", "limit", String.valueOf(EXPORT_ROW_LIMIT)))
+                            .withCode("SOURCE_INDIVIDUAL_EXPORT_TOO_LARGE");
+                }
+                while (true) {
+                    for (SourceIndividual individual : page) {
+                        var row = sheet.createRow(rowNumber++);
+                        Object[] values = {individual.getIndividualCode(), individual.getTagNumber(),
+                                individual.getIndividualType(), individual.getSpecies(), individual.getBreed(),
+                                individual.getSex(), individual.getBirthDate(), individual.getEntryDate(),
+                                individual.getOriginFarm(), individual.getDnaVerificationStatus()};
+                        // Explicit text cells preserve leading zeroes and treat formula-like identifiers as text.
+                        for (int i = 0; i < values.length; i++) {
+                            if (values[i] != null) row.createCell(i).setCellValue(values[i].toString());
+                        }
+                    }
+                    if (!page.hasNext()) break;
+                    page = search(factoryId, keyword, page.getNumber() + 1, EXPORT_PAGE_SIZE);
+                }
+                workbook.write(output);
+                return output.toByteArray();
+            } finally {
+                workbook.dispose();
+            }
+        }
+    }
+
+    private Page<SourceIndividual> search(String factoryId, String keyword, int page, int size) {
+        PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        return StringUtils.hasText(keyword)
+                ? repository.searchByKeyword(factoryId, keyword.trim(), pageable)
+                : repository.findByFactoryId(factoryId, pageable);
     }
 
     @Transactional(readOnly = true)

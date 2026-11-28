@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
@@ -26,13 +27,12 @@ vi.mock('element-plus', async () => {
 });
 
 const stubs = {
-  'el-table': { template: '<div><slot /></div>' },
-  'el-table-column': {
+  ...nuxtPilotStubs,
+  CompatTable: { template: '<div><slot /></div>' },
+  CompatTableColumn: {
     template: `<div><slot :row="{ id: 7, status: 'PENDING', disposalType: 'SCRAP' }" /></div>`,
   },
-  'el-button': { template: '<button><slot /></button>' },
-  'el-card': { template: '<div><slot name="header" /><slot /></div>' },
-  'el-dialog': { template: '<div />' },
+  CompatDialog: true,
   DisposalVoucherLinks: true,
 };
 

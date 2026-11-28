@@ -63,6 +63,21 @@ beforeEach(() => {
 });
 
 describe('黑湖数据需修正清单', () => {
+  it('仅外部报工时默认折叠对照，保留数据修正清单；有本系统报工时展示对照', async () => {
+    api.getDataIssues.mockResolvedValue({ success: true, data: issues({ total: 9, issues: [issue('ZERO_QTY', '数量为 0')] }) });
+    const base = { available: true, cretasTruncated: false, from: '2026-11-05', to: '2026-11-18' };
+    api.getReportComparison.mockResolvedValue({ success: true, data: { ...base, rows: [{ state: 'EXTERNAL_ONLY' }] } });
+    const only = await mountPage();
+    expect(only.text()).toContain('本厂生产数据来自黑湖');
+    expect(only.get('[data-testid="external-only-comparison"]').attributes('open')).toBeUndefined();
+    expect(only.text()).toContain('对照期间本厂未在 Cretas 报工');
+    expect(only.get('[data-testid="issues-summary"]').text()).toContain('9 条');
+    only.unmount();
+    api.getReportComparison.mockResolvedValue({ success: true, data: { ...base, rows: [{ state: 'CRETAS_ONLY' }] } });
+    const mixed = await mountPage();
+    expect(mixed.find('[data-testid="external-only-comparison"]').exists()).toBe(false);
+    expect(mixed.find('[data-testid="comparison-card"]').exists()).toBe(true);
+  });
   it('有问题: 汇总按类型计数, 表里是原值 + 怎么改 + 找谁改, 用词不带开发口径', async () => {
     api.getDataIssues.mockResolvedValue({
       success: true,

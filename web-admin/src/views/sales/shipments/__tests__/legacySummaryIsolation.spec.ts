@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { reactive } from 'vue';
 import { beforeEach, it, expect, vi } from 'vitest';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import Page from '../list.vue';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 const auth = reactive({ factoryId: 'A' });
@@ -18,7 +19,7 @@ beforeEach(() => {
   api.get.mockImplementation(async (url: string) => ({ success: true, data: { content: url.endsWith('/shipments') ? [{ id: url, shipmentNumber: 'RECORD-' + url.split('/')[1], status: 'SHIPPED' }] : [], totalElements: 1 } }));
 });
 async function legacy() {
-  const wrapper = mount(Page, { global: { plugins: [ElementPlus] } });
+  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
   await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('历史'))!.trigger('click');
   await flushPromises(); return wrapper;
 }

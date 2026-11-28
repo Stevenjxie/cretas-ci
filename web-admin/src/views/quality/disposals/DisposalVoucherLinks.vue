@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, watch, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { get } from '@/api/request';
@@ -53,18 +57,18 @@ onBeforeUnmount(()=>{active=false;++sequence;});
 </script>
 
 <template>
-  <section aria-label="对应财务凭证" v-loading="loading">
-    <h3>对应财务凭证</h3>
-    <p v-if="vouchers.some(v=>v.sourceBusinessType==='VOUCHER_REVERSAL')">原凭证与红字相抵；已过账的成本修订凭证记录重新核定的报废损失。</p>
-    <p v-else>已过账凭证记录核定的报废损失。</p>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon>
-      <el-button link type="primary" @click="load">重新读取凭证</el-button>
-    </el-alert>
-    <p v-else-if="!loading && !vouchers.length">尚无对应凭证，请核对审批和过账情况。</p>
+  <section :aria-label="t('quality.disposals_disposalvoucherlinks.aria_label_56b825a23ff0')" v-loading="loading">
+    <h3>{{ t('quality.disposals_disposalvoucherlinks.text_56b825a23ff0') }}</h3>
+    <p v-if="vouchers.some(v=>v.sourceBusinessType==='VOUCHER_REVERSAL')">{{ t('quality.disposals_disposalvoucherlinks.text_62398c67cdd5') }}</p>
+    <p v-else>{{ t('quality.disposals_disposalvoucherlinks.text_4f20febd889b') }}</p>
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon>
+      <UButton variant="link" color="primary" @click="load">{{ t('quality.disposals_disposalvoucherlinks.action_3f0d2af24bc0') }}</UButton>
+    </CompatAlert>
+    <p v-else-if="!loading && !vouchers.length">{{ t('quality.disposals_disposalvoucherlinks.text_cbcabf47032c') }}</p>
     <ul v-else>
       <li v-for="v in vouchers" :key="v.id">
         {{ label(v) }} · {{ VOUCHER_STATUS_LABEL[v.status]?.text || v.status }} · {{ formatAmount(v.totalDebit) }}
-        <el-button link type="primary" @click="open(v)">{{ v.voucherNumber }}</el-button>
+        <UButton variant="link" color="primary" @click="open(v)">{{ v.voucherNumber }}</UButton>
       </li>
     </ul>
   </section>

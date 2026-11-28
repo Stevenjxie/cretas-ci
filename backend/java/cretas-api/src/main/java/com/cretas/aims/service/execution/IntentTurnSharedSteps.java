@@ -7,6 +7,7 @@ import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.report.ArApReportProjection;
@@ -106,12 +107,21 @@ public final class IntentTurnSharedSteps {
     }
 
     static IntentExecuteResponse readModeWriteBlockedResponse(AIIntentConfig intent) {
-        String msg = "这是操作类请求，请切换到【操作】页处理。";
+        return readModeWriteBlockedResponse(intent, false);
+    }
+
+    static IntentExecuteResponse readModeWriteBlockedResponse(AIIntentConfig intent, boolean canOperate) {
+        String code = intent == null ? null : intent.getIntentCode();
+        String msg = ChatReadMessages.text("writeBlocked");
+        var destination = canOperate ? IntentExecuteResponse.WriteNotAllowed.Destination.WEB_AI_OPERATE : null;
         return IntentExecuteResponse.builder()
-                .intentRecognized(true).intentCode(intent.getIntentCode())
-                .intentName(intent.getIntentName()).intentCategory(intent.getIntentCategory())
-                .sensitivityLevel(intent.getSensitivityLevel())
+                .intentRecognized(intent != null).intentCode(code)
+                .intentName(intent == null ? null : intent.getIntentName())
+                .intentCategory(intent == null ? null : intent.getIntentCategory())
+                .sensitivityLevel(intent == null ? null : intent.getSensitivityLevel())
                 .status("READ_MODE_WRITE_BLOCKED").message(msg).formattedText(msg)
+                .writeNotAllowed(new IntentExecuteResponse.WriteNotAllowed(
+                        IntentExecuteResponse.WriteNotAllowed.Type.WRITE_NOT_ALLOWED_HERE, code, destination))
                 .aiMode("WRITE")
                 .executedAt(LocalDateTime.now()).build();
     }

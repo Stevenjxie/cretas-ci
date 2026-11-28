@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatOption, CompatSelect } from '@/components/compat';
+import { ElMessage } from 'element-plus';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t, zh } = useT();
 /**
@@ -11,7 +14,7 @@ const { t, zh } = useT();
  */
 import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+
 import { get } from '@/api/request';
 import {
   checkMaterialMerge,
@@ -184,17 +187,17 @@ async function handleConfirm(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="title" width="640px" destroy-on-close>
-    <el-alert
+  <CompatDialog v-model="visible" :title="title" width="640px" destroy-on-close>
+    <CompatAlert
       type="info"
       :closable="false"
       show-icon
       :title="t('warehouse.materialmergedialog.title_07387cf074fc')"
     />
 
-    <el-form label-width="100px" class="merge-form">
-      <el-form-item :label="t('warehouse.materialmergedialog.label_b2d6f12272dc')">
-        <el-select
+    <CompatForm label-width="100px" class="merge-form">
+      <CompatFormItem :label="t('warehouse.materialmergedialog.label_b2d6f12272dc')">
+        <CompatSelect
           v-model="masterId"
           filterable
           clearable
@@ -204,7 +207,7 @@ async function handleConfirm(): Promise<void> {
           data-test="merge-master"
           @change="onMasterChange"
         >
-          <el-option
+          <CompatOption
             v-for="m in masterOptions"
             :key="m.id"
             :value="m.id"
@@ -212,13 +215,13 @@ async function handleConfirm(): Promise<void> {
           >
             <span>{{ m.name }}</span>
             <span class="opt-meta">{{ m.code }} · {{ m.category }}</span>
-          </el-option>
-        </el-select>
-      </el-form-item>
-    </el-form>
+          </CompatOption>
+        </CompatSelect>
+      </CompatFormItem>
+    </CompatForm>
 
     <div v-loading="checking" class="merge-check">
-      <el-alert v-if="checkError" type="error" :closable="false" show-icon :title="checkError" data-test="merge-error" />
+      <CompatAlert v-if="checkError" type="error" :closable="false" show-icon :title="checkError" data-test="merge-error" />
 
       <template v-if="check">
         <div v-if="check.aliasesToAdd.length" class="merge-block" data-test="merge-aliases">
@@ -235,7 +238,7 @@ async function handleConfirm(): Promise<void> {
           </div>
         </div>
 
-        <el-alert
+        <CompatAlert
           v-for="(w, i) in check.warnings"
           :key="`w${i}`"
           class="merge-warning"
@@ -254,16 +257,16 @@ async function handleConfirm(): Promise<void> {
               <li v-for="(it, i) in b.items" :key="i">{{ it }}</li>
             </ul>
             <div class="blocker-hint">{{ b.hint }}</div>
-            <el-button
+            <UButton
               v-if="blockerLink(b)"
-              link
-              type="primary"
+              variant="link"
+              color="primary"
               :data-test="`blocker-link-${b.code}`"
               @click="goTo(blockerLink(b)!.path)"
-            >{{ blockerLink(b)!.label }}</el-button>
+            >{{ blockerLink(b)!.label }}</UButton>
           </div>
         </div>
-        <el-alert
+        <CompatAlert
           v-else-if="check.canMerge"
           type="success"
           :closable="false"
@@ -273,14 +276,14 @@ async function handleConfirm(): Promise<void> {
       </template>
     </div>
 
-    <el-form label-width="100px" class="merge-form">
-      <el-form-item :label="t('warehouse.materialmergedialog.label_53031aacb8a6')" required>
-        <el-select v-model="reason" :placeholder="t('warehouse.materialmergedialog.placeholder_9d68307d5906')" style="width: 100%" data-test="merge-reason">
-          <el-option v-for="key in mergeReasonKeys" :key="key" :label="t(key)" :value="zh(key)" />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="reason === REASON_OTHER" :label="t('warehouse.materialmergedialog.label_6f3ebd2d3e87')" required>
-        <el-input
+    <CompatForm label-width="100px" class="merge-form">
+      <CompatFormItem :label="t('warehouse.materialmergedialog.label_53031aacb8a6')" required>
+        <CompatSelect v-model="reason" :placeholder="t('warehouse.materialmergedialog.placeholder_9d68307d5906')" style="width: 100%" data-test="merge-reason">
+          <CompatOption v-for="key in mergeReasonKeys" :key="key" :label="t(key)" :value="zh(key)" />
+        </CompatSelect>
+      </CompatFormItem>
+      <CompatFormItem v-if="reason === REASON_OTHER" :label="t('warehouse.materialmergedialog.label_6f3ebd2d3e87')" required>
+        <CompatInput
           v-model="reasonText"
           type="textarea"
           :rows="2"
@@ -289,20 +292,20 @@ async function handleConfirm(): Promise<void> {
           :placeholder="t('warehouse.materialmergedialog.placeholder_5512089d4dee')"
           data-test="merge-reason-text"
         />
-      </el-form-item>
-    </el-form>
+      </CompatFormItem>
+    </CompatForm>
 
     <template #footer>
-      <el-button @click="visible = false">{{ t('warehouse.materialmergedialog.text_2cd0f3be8738') }}</el-button>
-      <el-button
-        type="primary"
+      <UButton color="neutral" variant="outline" @click="visible = false">{{ t('warehouse.materialmergedialog.text_2cd0f3be8738') }}</UButton>
+      <UButton
+        color="primary"
         :loading="submitting"
         :disabled="!canConfirm"
         data-test="merge-confirm"
         @click="handleConfirm"
-      >{{ t('warehouse.materialmergedialog.text_06669a1ab0c7') }}</el-button>
+      >{{ t('warehouse.materialmergedialog.text_06669a1ab0c7') }}</UButton>
     </template>
-  </el-dialog>
+  </CompatDialog>
 </template>
 
 <style scoped>

@@ -1,7 +1,7 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
-import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * 报工审批 hub —— 行为验收 (硬约束 9)。
@@ -71,7 +71,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(ApprovalHub, { global: { plugins: [ElementPlus], stubs: { UTabs: nuxtPilotStubs.UTabs, UAlert: nuxtPilotStubs.UAlert } } });
+  return mount(ApprovalHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
 }
 
 describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
@@ -103,7 +103,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'approval' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     expect(outerHeader.exists()).toBe(true);
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['报工审批', '撤回审批']);
@@ -114,7 +114,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'approval' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const reversalTabItem = outerHeader.findAll('[role="tab"]')[1];
     expect(reversalTabItem.text()).toBe('撤回审批');
     await reversalTabItem.trigger('click');
@@ -132,7 +132,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {}; // 无 tab query, 走默认回落
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('[data-slot="list"]');
+      const outerHeader = wrapper.find('[role="tablist"]');
       const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['撤回审批']);
       expect(labels).not.toContain('报工审批');
@@ -148,7 +148,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('[data-slot="list"]');
+      const outerHeader = wrapper.find('[role="tablist"]');
       const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).not.toContain('报工审批');
       wrapper.unmount();
@@ -159,7 +159,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('[data-slot="list"]');
+      const outerHeader = wrapper.find('[role="tablist"]');
       const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['报工审批', '撤回审批']);
       wrapper.unmount();
@@ -170,7 +170,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('[data-slot="list"]');
+      const outerHeader = wrapper.find('[role="tablist"]');
       const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toEqual(['报工审批', '撤回审批']);
       wrapper.unmount();
@@ -191,7 +191,7 @@ describe('报工审批 hub —— 2 个视角逐一挂载真实子页面 (LIUSHA
       mockRoute.query = {};
       const wrapper = mountHub();
       await flushPromises();
-      const outerHeader = wrapper.find('[data-slot="list"]');
+      const outerHeader = wrapper.find('[role="tablist"]');
       const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
       expect(labels).toContain('报工审批');
       wrapper.unmount();

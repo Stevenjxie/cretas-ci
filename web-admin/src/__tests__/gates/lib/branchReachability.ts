@@ -1663,7 +1663,7 @@ let harnessPromise: Promise<Harness> | null = null;
  *
  * 显式跳过权限加载，隔离真实接口与网络失败的拒绝行为。
  *    模型状态保持 `isDbLoaded === false && dbPermissions === null`，
- *    `buildHarness` 会逐个主体断言这一点。
+ *    `buildHarness` 会逐个主体断言这一点。L4 账号覆盖用独立主体和真实 store 建模。
  */
 export function buildHarness(): Promise<Harness> {
   if (harnessPromise) return harnessPromise;
@@ -1682,11 +1682,12 @@ export function buildHarness(): Promise<Harness> {
       .sort();
 
     const principals: Principal[] = [];
-    const mk = (role: string, factoryType: string, isPlatform: boolean): void => {
+    const mk = (role: string, factoryType: string, isPlatform: boolean, id = role + '@' + (factoryType || '-')) => {
       const pinia = createPinia();
       setActivePinia(pinia);
       const auth = authMod.useAuthStore() as unknown as PiniaAuthStore;
-      const perm = permMod.usePermissionStore() as unknown as PiniaPermissionStore;
+      const permissionStore = permMod.usePermissionStore();
+      const perm = permissionStore as unknown as PiniaPermissionStore;
       auth.user = syntheticUser(role, factoryType, isPlatform);
       // This analyzer models local role defaults, not an authoritative API load.
       perm.setRole(role, isPlatform ? '' : PROBE_FACTORY_ID, factoryType, 1, { skipDbLoad: true });
@@ -1696,7 +1697,7 @@ export function buildHarness(): Promise<Harness> {
       // permission predicates and the production guard itself remain real.
       perm.loadFromDb = async (): Promise<void> => undefined;
       principals.push({
-        id: role + '@' + (factoryType || '-'),
+        id,
         role,
         factoryType,
         isPlatform,
@@ -1704,14 +1705,26 @@ export function buildHarness(): Promise<Harness> {
         perm,
         pinia,
       });
+      return permissionStore;
     };
 
     for (const role of platformRoles) mk(role, '', true);
     for (const role of allFactoryRoles) {
       for (const ft of FACTORY_TYPES) mk(role, ft, false);
     }
+    // 账号级拒绝应收模块时，仍可进入使用 finance 主模块守卫的财务页面。
+    const financeArDenied = mk('finance_manager', 'FACTORY', false, 'finance_manager@FACTORY:finance_ar-DENY');
+    financeArDenied.applyUserModuleAccess([{
+      moduleCode: 'finance_ar',
+      displayName: '应收财务',
+      category: '财务',
+      permissionModule: 'finance',
+      roleDefaultAllowed: true,
+      override: 'DENY',
+      effectiveAllowed: false,
+    }]);
 
-    // 确认每个主体都停在「hardcoded 矩阵」这个明确隔离的模型上。
+    // 确认每个主体的 L1/L2 仍回落到 hardcoded 矩阵。
     await new Promise((r) => setTimeout(r, 0));
     for (const p of principals) {
       if (p.perm.isDbLoaded || p.perm.dbPermissions !== null) {

@@ -20,6 +20,7 @@
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import { ElButton, ElInput, ElMessage, ElRadioButton, ElRadioGroup } from 'element-plus';
 import ChatBubble from '../chat/ChatBubble.vue';
+import AiReadOnlyWriteNotice from '../chat/AiReadOnlyWriteNotice.vue';
 import { executeIntent } from '@/api/smartbi/intent-chat';
 import type { ChatTurn } from '@/types/smartbi-chat';
 import type { AnalysisChartContext } from './analysisBullets';
@@ -236,6 +237,7 @@ async function sendMessage(text?: string) {
         content: response.formattedText || response.message || '已完成分析',
         timestamp: Date.now(),
         source: response.status,
+        writeNotAllowed: response.writeNotAllowed,
       });
     }
   } catch (error: unknown) {
@@ -339,7 +341,12 @@ defineExpose({ setFocus, sendMessage, clearConversation });
       </div>
 
       <template v-for="turn in turns" :key="turn.id">
-        <ChatBubble :turn="turn" variant="standard">
+        <AiReadOnlyWriteNotice
+          v-if="turn.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE'"
+          :message="turn.content"
+          :result="turn.writeNotAllowed"
+        />
+        <ChatBubble v-else :turn="turn" variant="standard">
           <template #followups>
             <div
               v-if="turn.role === 'ai' && turn.followUpActions?.length"

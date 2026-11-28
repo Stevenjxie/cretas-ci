@@ -2,6 +2,7 @@
 import type { ExternalCostData, ExternalProductionOverview } from '@/api/smartbi/factoryGold';
 import { i18n } from '@/i18n';
 import { localeDate, localeNumber } from '@/i18n/format';
+import { blacklakeGapDays } from './blacklakeGapDays';
 
 defineProps<{
   data: ExternalProductionOverview | null;
@@ -19,6 +20,27 @@ const quantity = (value: number | string) => localeNumber(Number(value), { maxim
 
 function displayOutput(rows: ExternalProductionOverview['latestOutput']) {
   return rows.map(row => `${quantity(row.quantity)} ${row.unit}`).join(t('common.dashboard.blacklake.unitSeparator'));
+}
+
+function outputIsOutdated(reportDate: string | null, today: string): boolean {
+  if (!reportDate) return false;
+  const report = Date.parse(`${reportDate}T00:00:00Z`);
+  const current = Date.parse(`${today}T00:00:00Z`);
+  return Number.isFinite(report) && Number.isFinite(current) && current - report > 2 * 86400000;
+}
+
+// B524：采集当天及之后「尚未同步」，只有已同步且 0 条的日子才算没有报工（规则见 blacklakeGapDays）。
+function gapMessage(data: ExternalProductionOverview): string {
+  const gaps = blacklakeGapDays(data);
+  if (!gaps) return '';
+  const { missing, low, pending } = gaps;
+  const parts = [missing.length ? t('common.dashboard.blacklake.missingDays', { dates: missing.join(', ') }) : '',
+    low.length ? t('common.dashboard.blacklake.lowDays', { dates: low.join(', ') }) : '',
+    pending.length ? t('common.dashboard.blacklake.pendingDays', { dates: pending.join(', ') }) : ''].filter(Boolean);
+  if (!parts.length) return '';
+  return missing.length || low.length
+    ? t('common.dashboard.blacklake.gapSummary', { details: parts.join('; ') })
+    : t('common.dashboard.blacklake.pendingSummary', { details: parts.join('; ') });
 }
 </script>
 
@@ -43,6 +65,7 @@ function displayOutput(rows: ExternalProductionOverview['latestOutput']) {
         <time :datetime="data.snapshotCollectedAt">{{ dateTime(data.snapshotCollectedAt) }}</time> {{ t('common.dashboard.blacklake.timezone') }}
       </p>
       <p v-else class="snapshot">{{ t('common.dashboard.blacklake.notSynced') }}</p>
+      <p v-if="data.repeatedSnapshot" class="snapshot stale" role="status">{{ t('common.dashboard.blacklake.repeatedSnapshot') }}</p>
       <p v-if="!data.latestReportDate" class="report-note">
         {{ t('common.dashboard.blacklake.noFinishedGoodsReports') }}
       </p>
@@ -52,7 +75,9 @@ function displayOutput(rows: ExternalProductionOverview['latestOutput']) {
       <dl class="production-metrics">
         <div>
           <dt>{{ t('common.dashboard.blacklake.latestOutput') }}<span v-if="data.latestReportDate"> · {{ data.latestReportDate }}</span></dt>
+          <span v-if="outputIsOutdated(data.latestActivityDate ?? data.latestReportDate, data.weekEnd)" class="snapshot stale" role="status">{{ t('common.dashboard.blacklake.stale') }}</span>
           <dd>{{ displayOutput(data.latestOutput) || t('common.dashboard.blacklake.emptyOutput') }}</dd>
+          <p v-if="gapMessage(data)" class="report-note" role="status">{{ gapMessage(data) }}</p>
         </div>
         <div>
           <dt>{{ t('common.dashboard.blacklake.weekOutput', { start: data.weekStart, end: data.weekEnd }) }}</dt>

@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatInput, CompatOption, CompatRadioButton, CompatRadioGroup, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, onMounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import { Refresh } from '@element-plus/icons-vue';
 import { ApiError } from '@/types/api';
 import {
@@ -44,10 +50,10 @@ let detailSequence = 0;
 const CASE_PAGE_SIZE = 50;
 
 const resolutionOptions: Array<{ value: ProcessParamCaseResolution; label: string }> = [
-  { value: 'REASONABLE', label: '偏离合理，保留记录' },
-  { value: 'CORRECTED', label: '已纠正现场参数' },
-  { value: 'STANDARD_UPDATE', label: '需要更新标准' },
-  { value: 'DATA_ERROR', label: '报工数据错误' },
+  { value: 'REASONABLE', label: t('quality.param_deviation_processparamcasepanel.label_604de3ffed97') },
+  { value: 'CORRECTED', label: t('quality.param_deviation_processparamcasepanel.label_bd022815041c') },
+  { value: 'STANDARD_UPDATE', label: t('quality.param_deviation_processparamcasepanel.label_929225ec9f7a') },
+  { value: 'DATA_ERROR', label: t('quality.param_deviation_processparamcasepanel.label_4e64431b203a') },
 ];
 
 const isClosed = computed(() => detail.value?.caseView.stage === 'CLOSED');
@@ -217,7 +223,7 @@ async function assign(): Promise<void> {
       version,
     });
     if (!response.success) throw new Error(response.message || '指定负责人失败');
-    ElMessage.success('已指定负责人');
+    ElMessage.success(t('quality.param_deviation_processparamcasepanel.message_fd755e9dde97'));
     await refreshAfterAction(factoryId, caseId);
   } catch (error) {
     actionError.value = conflictText(error);
@@ -237,7 +243,7 @@ async function startVerify(): Promise<void> {
   try {
     const response = await startProcessParamCaseVerify(factoryId, caseId, { version });
     if (!response.success) throw new Error(response.message || '开始核查失败');
-    ElMessage.success('已开始核查');
+    ElMessage.success(t('quality.param_deviation_processparamcasepanel.message_b85e0510ba5e'));
     await refreshAfterAction(factoryId, caseId);
   } catch (error) {
     actionError.value = conflictText(error);
@@ -263,7 +269,7 @@ async function resolveCase(): Promise<void> {
       version,
     });
     if (!response.success) throw new Error(response.message || '提交处理结果失败');
-    ElMessage.success('异常已关闭');
+    ElMessage.success(t('quality.param_deviation_processparamcasepanel.message_42077382ee8e'));
     await refreshAfterAction(factoryId, caseId);
   } catch (error) {
     // Keep the note and selected resolution after a 409 so the user can refresh
@@ -289,122 +295,122 @@ onMounted(() => { void loadCases(); });
   <section class="case-panel" data-testid="process-param-case-panel">
     <div class="panel-header">
       <div>
-        <h3>普通工艺参数异常</h3>
-        <p>偏高 / 偏低单独记录、分派、核查；处理结果由负责人明确提交。</p>
+        <h3>{{ t('quality.param_deviation_processparamcasepanel.text_003d5b36d213') }}</h3>
+        <p>{{ t('quality.param_deviation_processparamcasepanel.text_e087b1a31a1b') }}</p>
       </div>
-      <el-button :icon="Refresh" :loading="loading" data-testid="param-case-refresh" @click="loadCases">刷新</el-button>
+      <CompatButton :icon="Refresh" :loading="loading" data-testid="param-case-refresh" @click="loadCases">{{ t('quality.param_deviation_processparamcasepanel.action_aee887434131') }}</CompatButton>
     </div>
 
     <div class="case-filter-row">
-      <span class="filter-label">显示范围</span>
-      <el-radio-group v-model="caseFilter" size="small" data-testid="param-case-filter" @change="changeCaseFilter">
-        <el-radio-button label="open">待处理</el-radio-button>
-        <el-radio-button label="all">全部历史</el-radio-button>
-      </el-radio-group>
+      <span class="filter-label">{{ t('quality.param_deviation_processparamcasepanel.text_ddba9bd90615') }}</span>
+      <CompatRadioGroup v-model="caseFilter" size="small" data-testid="param-case-filter" @change="changeCaseFilter">
+        <CompatRadioButton label="open">{{ t('quality.param_deviation_processparamcasepanel.text_999a459c3f3f') }}</CompatRadioButton>
+        <CompatRadioButton label="all">{{ t('quality.param_deviation_processparamcasepanel.text_9713a5277376') }}</CompatRadioButton>
+      </CompatRadioGroup>
     </div>
 
-    <el-alert v-if="loadError" type="error" :closable="false" data-testid="param-case-load-error">
+    <CompatAlert v-if="loadError" type="error" :closable="false" data-testid="param-case-load-error">
       {{ loadError }}
-      <el-button link type="danger" data-testid="param-case-retry" @click="loadCases">重试</el-button>
-    </el-alert>
-    <el-empty v-else-if="!loading && rows.length === 0" :description="emptyDescription" data-testid="param-case-empty" />
+      <UButton variant="link" color="error" data-testid="param-case-retry" @click="loadCases">{{ t('quality.param_deviation_processparamcasepanel.action_b8784c8dd563') }}</UButton>
+    </CompatAlert>
+    <UEmpty v-else-if="!loading && rows.length === 0" :description="emptyDescription" data-testid="param-case-empty" />
 
-    <el-table v-else v-loading="loading" :data="rows" stripe data-testid="param-case-table">
-      <el-table-column label="工序 / 参数" min-width="190">
+    <CompatTable class="cs-table" v-else v-loading="loading" :data="rows" stripe data-testid="param-case-table">
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_5d3997d3b6a1')" min-width="190">
         <template #default="{ row }">
           <div>{{ row.processName || '—' }}</div>
           <small>{{ row.paramLabel || row.paramKey }}<span v-if="row.unit">（{{ row.unit }}）</span></small>
         </template>
-      </el-table-column>
-      <el-table-column label="来源批次" min-width="140">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_a4152d73d258')" min-width="140">
         <template #default="{ row }">{{ row.batchNumber || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="偏离" width="85">
-        <template #default="{ row }"><el-tag :type="row.status === 'HIGH' ? 'danger' : row.status === 'OK' ? 'success' : 'warning'">{{ statusLabel(row.status) }}</el-tag></template>
-      </el-table-column>
-      <el-table-column label="阶段" width="105">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_6b404fc422f9')" width="85">
+        <template #default="{ row }"><CompatTag :type="row.status === 'HIGH' ? 'danger' : row.status === 'OK' ? 'success' : 'warning'">{{ statusLabel(row.status) }}</CompatTag></template>
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_59eb8d03efea')" width="105">
         <template #default="{ row }">{{ stageLabel(row) }}</template>
-      </el-table-column>
-      <el-table-column label="负责人" min-width="120">
-        <template #default="{ row }">{{ row.ownerName || '未指定' }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="100" fixed="right">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_a525346277ed')" min-width="120">
+        <template #default="{ row }">{{ row.ownerName || t('quality.param_deviation_processparamcasepanel.text_7409a608060f') }}</template>
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('quality.param_deviation_processparamcasepanel.label_ed31fbb483ee')" width="100" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" :data-testid="`param-case-open-${row.id}`" @click="openDetail(row)">查看</el-button>
+          <UButton variant="link" color="primary" :data-testid="`param-case-open-${row.id}`" @click="openDetail(row)">{{ t('quality.param_deviation_processparamcasepanel.action_db8db0530432') }}</UButton>
         </template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
 
     <div v-if="!loadError && !loading" class="case-pagination" data-testid="param-case-pagination">
-      <el-button size="small" :disabled="casePage === 0 || loading" data-testid="param-case-prev" @click="previousCasePage">上一页</el-button>
-      <span>第 {{ casePage + 1 }} 页</span>
-      <el-button size="small" :disabled="loading" data-testid="param-case-next" @click="nextCasePage">下一页</el-button>
+      <UButton color="neutral" variant="outline" size="sm" :disabled="casePage === 0 || loading" data-testid="param-case-prev" @click="previousCasePage">{{ t('quality.param_deviation_processparamcasepanel.action_c9b9ae7a6144') }}</UButton>
+      <span>{{ t('quality.param_deviation_processparamcasepanel.text_af50a0fe2a50') }} {{ casePage + 1 }} {{ t('quality.param_deviation_processparamcasepanel.text_d24d3c99460c') }}</span>
+      <UButton color="neutral" variant="outline" size="sm" :disabled="loading" data-testid="param-case-next" @click="nextCasePage">{{ t('quality.param_deviation_processparamcasepanel.action_8a8542f69648') }}</UButton>
     </div>
 
-    <el-dialog
+    <CompatDialog
       :model-value="detail != null || detailLoading || !!detailError"
-      title="工艺参数异常详情"
+      :title="t('quality.param_deviation_processparamcasepanel.title_c6c448b5ed2f')"
       width="640px"
       @close="detail = null; detailError = ''; actionError = ''"
     >
       <div v-if="detailLoading && !detail" v-loading="true" data-testid="param-case-detail-loading" style="min-height: 120px" />
-      <el-alert v-if="detailError" type="error" :closable="false" data-testid="param-case-detail-error">
+      <CompatAlert v-if="detailError" type="error" :closable="false" data-testid="param-case-detail-error">
         {{ detailError }}
-        <el-button link type="danger" data-testid="param-case-detail-retry" @click="refreshDetail">重试</el-button>
-      </el-alert>
+        <UButton variant="link" color="error" data-testid="param-case-detail-retry" @click="refreshDetail">{{ t('quality.param_deviation_processparamcasepanel.action_b8784c8dd563') }}</UButton>
+      </CompatAlert>
       <template v-if="detail">
         <div class="detail-toolbar">
-          <span>当前事实与版本需在操作前重新确认</span>
-          <el-button link type="primary" :loading="detailLoading" data-testid="param-case-detail-refresh" @click="refreshDetail">刷新当前事实</el-button>
+          <span>{{ t('quality.param_deviation_processparamcasepanel.text_605572a44a7a') }}</span>
+          <UButton variant="link" color="primary" :loading="detailLoading" data-testid="param-case-detail-refresh" @click="refreshDetail">{{ t('quality.param_deviation_processparamcasepanel.action_844dd4f9ca7d') }}</UButton>
         </div>
-        <el-descriptions :column="2" border size="small" data-testid="param-case-detail">
-          <el-descriptions-item label="工序">{{ detail.caseView.processName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="参数">{{ detail.caseView.paramLabel || detail.caseView.paramKey }}</el-descriptions-item>
-          <el-descriptions-item label="当前值">{{ valueText(detail.measuredValue, detail.caseView.unit) }}</el-descriptions-item>
-          <el-descriptions-item label="标准值">{{ valueText(detail.standardValue, detail.caseView.unit) }}</el-descriptions-item>
-          <el-descriptions-item label="标准范围">{{ detail.rangeMin ?? '—' }} ~ {{ detail.rangeMax ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="来源批次">{{ detail.caseView.batchNumber || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="当前阶段">{{ stageLabel(detail.caseView) }}</el-descriptions-item>
-          <el-descriptions-item label="版本">{{ detail.caseView.version }}</el-descriptions-item>
-        </el-descriptions>
+        <CompatDescriptions :column="2" border size="small" data-testid="param-case-detail">
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_648cd106a0b7')">{{ detail.caseView.processName || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_9634fb0832be')">{{ detail.caseView.paramLabel || detail.caseView.paramKey }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_1220fd233a03')">{{ valueText(detail.measuredValue, detail.caseView.unit) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_73fc8e224248')">{{ valueText(detail.standardValue, detail.caseView.unit) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_76cdbb839ed1')">{{ detail.rangeMin ?? '—' }} ~ {{ detail.rangeMax ?? '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_a4152d73d258')">{{ detail.caseView.batchNumber || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_30b7a5d7edaa')">{{ stageLabel(detail.caseView) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('quality.param_deviation_processparamcasepanel.label_5f76b2bf82dd')">{{ detail.caseView.version }}</CompatDescriptionsItem>
+        </CompatDescriptions>
 
-        <el-alert v-if="actionError" class="action-error" type="warning" :closable="false" data-testid="param-case-action-error">
+        <CompatAlert v-if="actionError" class="action-error" type="warning" :closable="false" data-testid="param-case-action-error">
           {{ actionError }}
-        </el-alert>
-        <el-alert v-if="!canWrite" class="action-error" type="info" :closable="false" data-testid="param-case-readonly">
-          当前账号没有处理权限，仅可查看。
-        </el-alert>
-        <el-alert v-if="isClosed" class="action-error" type="success" :closable="false" data-testid="param-case-closed">
-          该异常已关闭，只读查看历史处理结果。
-        </el-alert>
+        </CompatAlert>
+        <CompatAlert v-if="!canWrite" class="action-error" type="info" :closable="false" data-testid="param-case-readonly">
+          {{ t('quality.param_deviation_processparamcasepanel.text_615551ad1189') }}
+        </CompatAlert>
+        <CompatAlert v-if="isClosed" class="action-error" type="success" :closable="false" data-testid="param-case-closed">
+          {{ t('quality.param_deviation_processparamcasepanel.text_286089666a3d') }}
+        </CompatAlert>
 
         <div v-if="canAssign" class="case-actions" data-testid="param-case-actions">
-          <el-select
+          <CompatSelect
             v-model="selectedOwnerId"
-            placeholder="选择本厂有效负责人"
+            :placeholder="t('quality.param_deviation_processparamcasepanel.placeholder_002cea26709d')"
             :loading="assigneesLoading"
             :disabled="actionLoading"
             data-testid="param-case-owner"
           >
-            <el-option v-for="user in assignees" :key="user.id" :label="`${user.name} · ${user.role}`" :value="user.id" />
-          </el-select>
-          <el-button type="primary" :loading="actionLoading" :disabled="selectedOwnerId == null || !!assigneesError" data-testid="param-case-assign" @click="assign">指定负责人</el-button>
-          <el-button v-if="canStart" :loading="actionLoading" data-testid="param-case-start" @click="startVerify">开始核查</el-button>
+            <CompatOption v-for="user in assignees" :key="user.id" :label="`${user.name} · ${user.role}`" :value="user.id" />
+          </CompatSelect>
+          <UButton color="primary" :loading="actionLoading" :disabled="selectedOwnerId == null || !!assigneesError" data-testid="param-case-assign" @click="assign">{{ t('quality.param_deviation_processparamcasepanel.action_2bcdf764d3d1') }}</UButton>
+          <UButton color="neutral" variant="outline" v-if="canStart" :loading="actionLoading" data-testid="param-case-start" @click="startVerify">{{ t('quality.param_deviation_processparamcasepanel.action_d4d21a0afd26') }}</UButton>
         </div>
         <p v-if="assigneesError" class="inline-error" data-testid="param-case-assignee-error">{{ assigneesError }}</p>
 
         <div v-if="canResolve" class="resolve-form" data-testid="param-case-resolve-form">
-          <el-select v-model="resolution" placeholder="选择处理结果" data-testid="param-case-resolution">
-            <el-option v-for="option in resolutionOptions" :key="option.value" :label="option.label" :value="option.value" />
-          </el-select>
-          <el-input v-model="resolutionNote" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="填写处理说明（必填）" data-testid="param-case-note" />
-          <el-button type="primary" :loading="actionLoading" :disabled="!resolution || !resolutionNote.trim()" data-testid="param-case-resolve" @click="resolveCase">提交并关闭</el-button>
+          <CompatSelect v-model="resolution" :placeholder="t('quality.param_deviation_processparamcasepanel.placeholder_b1aade8f9687')" data-testid="param-case-resolution">
+            <CompatOption v-for="option in resolutionOptions" :key="option.value" :label="option.label" :value="option.value" />
+          </CompatSelect>
+          <CompatInput v-model="resolutionNote" type="textarea" :rows="3" maxlength="1000" show-word-limit :placeholder="t('quality.param_deviation_processparamcasepanel.placeholder_01a20f15fb57')" data-testid="param-case-note" />
+          <UButton color="primary" :loading="actionLoading" :disabled="!resolution || !resolutionNote.trim()" data-testid="param-case-resolve" @click="resolveCase">{{ t('quality.param_deviation_processparamcasepanel.action_82b4bff95246') }}</UButton>
         </div>
         <div v-else-if="detail.resolutionNote" class="resolution-readback" data-testid="param-case-resolution-readback">
-          处理结果：{{ resolutionOptions.find(option => option.value === detail?.resolutionCode)?.label || detail.resolutionCode || '—' }}；说明：{{ detail.resolutionNote }}
+          {{ t('quality.param_deviation_processparamcasepanel.text_5768dd0bb384') }}{{ resolutionOptions.find(option => option.value === detail?.resolutionCode)?.label || detail.resolutionCode || '—' }}{{ t('quality.param_deviation_processparamcasepanel.text_4326e71a0fe8') }}{{ detail.resolutionNote }}
         </div>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </section>
 </template>
 
@@ -425,7 +431,5 @@ onMounted(() => { void loadCases(); });
 .inline-error { margin: 8px 0 0; color: var(--cs-danger); font-size: 12px; }
 .resolution-readback { margin-top: 16px; padding: 10px 12px; color: var(--cs-muted); background: var(--cs-surface-subtle); border-radius: 4px; line-height: 1.6; }
 /* Element 表格对齐 cs 表格：表头 32 / 12px / 500 / 浅底，行内 13px */
-.case-panel :deep(.el-table th.el-table__cell) { height: 32px; padding: 0; background: var(--cs-surface-subtle); color: var(--cs-muted); font-size: var(--cs-font-small); font-weight: 500; }
-.case-panel :deep(.el-table td.el-table__cell) { padding: 0; height: var(--cs-row-height); font-size: 13px; color: var(--cs-text); border-color: var(--cs-border); }
 small { color: var(--cs-muted); }
 </style>

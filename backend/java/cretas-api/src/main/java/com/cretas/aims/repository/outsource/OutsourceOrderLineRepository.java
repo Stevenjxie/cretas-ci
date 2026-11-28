@@ -11,7 +11,7 @@ public interface OutsourceOrderLineRepository extends JpaRepository<OutsourceOrd
 
     List<OutsourceOrderLine> findByOrderIdOrderByLineNoAsc(String orderId);
 
-    List<OutsourceOrderLine> findByOrderIdInOrderByLineNoAsc(Collection<String> orderIds);
+    List<OutsourceOrderLine> findByFactoryIdAndOrderIdInOrderByLineNoAsc(String factoryId, Collection<String> orderIds);
 
     Optional<OutsourceOrderLine> findByIdAndFactoryId(String id, String factoryId);
 

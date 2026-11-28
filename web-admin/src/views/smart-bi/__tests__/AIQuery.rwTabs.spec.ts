@@ -249,6 +249,30 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     expect(executeIntentMock.mock.calls[1][2].mode).toBe('OPERATE');
   });
 
+  it.each(['WEB_AI_OPERATE', null])('renders the structured notice and only offers the supplied destination (%s)', async destination => {
+    executeIntentMock.mockResolvedValue({
+      ...successResponse,
+      status: 'READ_MODE_WRITE_BLOCKED',
+      message: '当前入口只能查询，未执行写操作。',
+      writeNotAllowed: { type: 'WRITE_NOT_ALLOWED_HERE', intentCode: 'PROCUREMENT_ORDER_CREATE', destination },
+    });
+    const wrapper = await mountWithRole('factory_super_admin');
+    const question = '新建一张采购订单';
+    await send(wrapper, question);
+
+    const notice = wrapper.get('[data-testid="ai-read-only-write-notice"]');
+    expect(notice.text()).toContain('当前入口只能查询，未执行写操作。');
+    if (destination) {
+      await notice.get('button').trigger('click');
+      const vm = wrapper.vm as unknown as AIQueryVm;
+      expect(vm.activeAiTab).toBe('operate');
+      expect(vm.inputQuery).toBe(question);
+    } else {
+      expect(notice.find('button').exists()).toBe(false);
+    }
+    expect(executeIntentMock).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the read-only hint (no jump button) when the account has no write access', async () => {
     executeIntentMock.mockResolvedValue({
       ...successResponse,

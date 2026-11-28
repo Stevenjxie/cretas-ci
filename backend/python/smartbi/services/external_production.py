@@ -129,15 +129,21 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
         raise RuntimeError("SmartBI database unavailable")
     async with pool.acquire() as conn, conn.transaction(readonly=True, isolation="repeatable_read"):
         await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory_id)
-        collected = await conn.fetchval(
-            """SELECT snapshot_collected_at FROM external_production_snapshot_state
+        state = await conn.fetchrow(
+            """SELECT snapshot_id, snapshot_collected_at FROM external_production_snapshot_state
                WHERE factory_id = $1 AND source_system = 'blacklake'""", factory_id,
         )
+        collected = state["snapshot_collected_at"] if state else None
         activity = await conn.fetchrow(
             """SELECT MIN(report_date) AS first_day, MAX(report_date) AS last_day FROM fact_external_production_daily
                WHERE factory_id = $1 AND source_system = 'blacklake' AND report_date <= $2""",
             factory_id, today,
         ) if collected else None
+        daily_counts = await conn.fetch(
+            """SELECT report_date, COUNT(*) AS row_count FROM fact_external_production_daily
+               WHERE factory_id = $1 AND source_system = 'blacklake' AND report_date <= $2
+               GROUP BY report_date ORDER BY report_date""", factory_id, today,
+        ) if collected else []
         totals = await conn.fetch(
             """WITH finished AS (
                    SELECT report_date, unit, good_qty FROM fact_external_production_daily
@@ -153,16 +159,43 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
             factory_id, FINISHED_PROCESS, monday, today,
         ) if collected else []
 
+    repeated = False
+    if state:
+        source_pool = await config.get_cretas_pool()
+        if source_pool is None:
+            raise RuntimeError("Cretas database unavailable")
+        async with source_pool.acquire() as source:
+            repeated = await source.fetchval(
+                """SELECT EXISTS (
+                       SELECT 1 FROM external_source_snapshots current_snapshot
+                       JOIN LATERAL (
+                           SELECT payload_sha256 FROM external_source_snapshots
+                           WHERE factory_id = $1 AND external_system = 'blacklake'
+                             AND dataset = 'report_output'
+                             AND collected_at::date = current_snapshot.collected_at::date - 1
+                           ORDER BY collected_at DESC, id DESC LIMIT 1
+                       ) previous_snapshot ON true
+                       WHERE current_snapshot.factory_id = $1 AND current_snapshot.id = $2
+                         AND current_snapshot.external_system = 'blacklake'
+                         AND current_snapshot.dataset = 'report_output'
+                         AND current_snapshot.payload_sha256 IS NOT NULL
+                         AND current_snapshot.payload_sha256 <> ''
+                         AND current_snapshot.payload_sha256 = previous_snapshot.payload_sha256
+                   )""", factory_id, state["snapshot_id"],
+            )
+
     def quantities(key):
         return [{"unit": row["unit"], "quantity": row[key]} for row in totals if row[key] is not None]
 
     return {
         "sourceSystem": "blacklake", "sourceLabel": SOURCE_LABEL,
         "snapshotCollectedAt": collected,
+        "repeatedSnapshot": repeated,
         "stale": ExternalProduction(collected, []).stale if collected else False,
         "latestReportDate": totals[0]["latest_date"] if totals else None,
         "earliestActivityDate": activity["first_day"] if activity else None,
         "latestActivityDate": activity["last_day"] if activity else None,
+        "dailyReportCounts": [{"date": row["report_date"], "count": row["row_count"]} for row in daily_counts],
         "latestOutput": quantities("latest_qty"), "weekOutput": quantities("week_qty"),
         "weekStart": monday, "weekEnd": today,
     }

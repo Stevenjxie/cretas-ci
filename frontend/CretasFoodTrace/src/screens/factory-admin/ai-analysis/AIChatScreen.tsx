@@ -204,6 +204,7 @@ interface Message {
   agentRunOwnerUserId?: string;
   /** 写操作确认卡 (W0 写闸拦下的写意图: 预览 → 确认执行 / 取消) */
   writeConfirm?: WriteConfirmState;
+  writeNotAllowed?: boolean;
   /** 可独立呈现的可恢复错误状态。 */
   error?: boolean;
   /** 服务端回的 result.status (仅流式回答); 澄清 / 追问 / 对话继续不算「完成的回答」, 不出反馈 (标准 F4) */
@@ -869,6 +870,15 @@ function AIChatScreenContent() {
         onResult: (result) => {
           if (!isCurrentStream()) return;
           resultData = result;
+          const blocked = result.writeNotAllowed;
+          if (blocked && typeof blocked === 'object' && 'type' in blocked
+              && blocked.type === 'WRITE_NOT_ALLOWED_HERE' && typeof result.message === 'string') {
+            streamedContent = result.message;
+            setMessages((prev) => prev.map((msg) => msg.id === assistantMessageId
+              ? { ...msg, content: streamedContent, writeNotAllowed: true }
+              : msg));
+            return;
+          }
           console.log('[AI Stream] Result status:', result.status);
           const nextLastAction = readLastAction(result.metadata);
           if (nextLastAction) {
@@ -1350,6 +1360,7 @@ function AIChatScreenContent() {
     const isCompletedAnswer = !message.isLoading
       && !message.error
       && !message.writeConfirm
+      && !message.writeNotAllowed
       && !(message.suggestedActions?.length)
       && !isPendingStatus(message.resultStatus)
       && Boolean(message.intentCode)

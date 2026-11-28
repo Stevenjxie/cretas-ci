@@ -200,7 +200,7 @@ _OBJECT_SOURCES = {
     "inventory": STOCK_EVIDENCE_SOURCES,
     "purchase": {"purchase", "purchase-batch-lineage"},
     "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
-    "outbound": {"finished-goods-shipment", "commerce-joint"},
+    "outbound": {"finished-goods-shipment", "commerce-joint", "blacklake-material-issue"},
     "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
     "cost": {"financial", "finance", "blacklake-cost", "external-cost"},
     "production": {"production"},

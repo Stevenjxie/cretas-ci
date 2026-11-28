@@ -45,6 +45,7 @@ dictionary_batch_import	CODES	analytics:read_write
 dictionary_list	CODES	analytics:read
 ecn_create	CODES	finance:read_write,production:read_write,rd:read_write
 efficiency_comparison	CODES	work_report:read
+employee_work_location_query	CODES	procurement:read,production:read,sales:read,scheduling:read
 equipment_analyze	CODES	equipment:read
 equipment_camera_start	ROLES	factory_super_admin,permission_admin,quality_manager
 equipment_ccp_monitor	CODES	equipment:read
@@ -68,6 +69,7 @@ finance_roa	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:an
 finance_roe	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
 finance_solvency	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
 finance_stats	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
+finished_goods_receipt_status	CODES	warehouse:read_write
 food_sample_create	CODES	quality:read_write
 food_sample_dispose	CODES	quality:read_write
 food_sample_query_pending_dispose	CODES	quality:read,quality:read_write
@@ -92,6 +94,7 @@ material_pending_quantity	CODES	inventory:read,inventory:read_write,warehouse:re
 material_rejection_reason	CODES	inventory:read,inventory:read_write,warehouse:read,warehouse:read_write
 material_stock_summary	CODES	inventory:read,inventory:read_write
 material_today_receiving_query	CODES	finance:read,inventory:write,procurement:read,procurement:read_write,sales:read,warehouse:read,warehouse:read_write
+my_wage_query	CODES	hr:self_wage:view
 notify_log_query	ROLES	factory_super_admin,permission_admin
 notify_send	ROLES	factory_super_admin,permission_admin
 notify_template_create	ROLES	factory_super_admin,permission_admin
@@ -117,6 +120,7 @@ pricing_strategy_list	ROLES	factory_super_admin,finance_manager,permission_admin
 pricing_strategy_toggle	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_strategy_update	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_test_calculate	ROLES	factory_super_admin,finance_manager,permission_admin,sales_manager
+product_sales_ranking	CODES	sales:read,sales:read_write
 production_line_output_rank	CODES	production:read,production:read_write
 production_plan_create	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 purchase_order_detail	CODES	finance:read,procurement:read,procurement:read_write,warehouse:read,warehouse:read_write

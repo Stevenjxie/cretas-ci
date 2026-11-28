@@ -92,7 +92,8 @@ class WarehouseLayoutRecognitionPermissionContractTest {
         ReflectionTestUtils.setField(auth, "factoryRepository", factories);
         ObjectMapper mapper = new ObjectMapper();
         WarehouseLayoutController controller = new WarehouseLayoutController(layouts, goods,
-                new WarehouseLocationCatalog(layouts), vision, mapper);
+                new WarehouseLocationCatalog(layouts), vision, mapper,
+                org.mockito.Mockito.mock(com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock.class));
         mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(auth,
                 new PermissionInterceptor(permissions, users, mapper), new RequireRoleInterceptor(mapper)).build();
         when(vision.visionChatWarehouse(eq(FACTORY), any(byte[].class), eq("image/png"), anyString()))

@@ -1,7 +1,7 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h as vh } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import ElementPlus, { ElOption, ElSelect } from 'element-plus';
+import ElementPlus from 'element-plus';
 import { i18n, loadLocaleModule } from '@/i18n';
 import MaterialMergeDialog from '../MaterialMergeDialog.vue';
 import MaterialAliasDialog from '../MaterialAliasDialog.vue';
@@ -49,16 +49,7 @@ function checkResult(over: Partial<MaterialMergeCheck> = {}): MaterialMergeCheck
   };
 }
 
-// el-dialog 会 teleport 到 body, 这里换成原地渲染的桩, 便于在 wrapper 内查找
-const DialogStub = defineComponent({
-  props: { modelValue: Boolean, title: { type: String, default: '' } },
-  setup(props, { slots }) {
-    return () => (props.modelValue
-      ? vh('div', { class: 'dialog-stub' }, [vh('h2', props.title), slots.default?.(), slots.footer?.()])
-      : null);
-  },
-});
-const globalOpts = { plugins: [ElementPlus], stubs: { ElDialog: DialogStub } };
+const globalOpts = { plugins: [ElementPlus], stubs: nuxtPilotStubs };
 
 const wrappers: VueWrapper[] = [];
 async function mountMerge() {
@@ -71,13 +62,13 @@ async function mountMerge() {
   return w;
 }
 async function chooseMaster(w: VueWrapper) {
-  const select = w.findAllComponents(ElSelect).find((s) => s.attributes('data-test') === 'merge-master')!;
+  const select = w.findAllComponents({ name: 'CompatSelect' }).find((s) => s.attributes('data-test') === 'merge-master')!;
   select.vm.$emit('update:modelValue', 'm2');
   select.vm.$emit('change', 'm2');
   await flushPromises();
 }
 async function chooseReason(w: VueWrapper, reason: string) {
-  const select = w.findAllComponents(ElSelect).find((s) => s.attributes('data-test') === 'merge-reason')!;
+  const select = w.findAllComponents({ name: 'CompatSelect' }).find((s) => s.attributes('data-test') === 'merge-reason')!;
   select.vm.$emit('update:modelValue', reason);
   await flushPromises();
 }
@@ -105,9 +96,9 @@ describe('合并重复物料弹窗', () => {
     h.mergeMaterial.mockResolvedValue({ success: true, data: { duplicateId: 'm1', masterId: 'm2', aliasesAdded: [] } });
     const w = await mountMerge();
     await chooseMaster(w);
-    const option = w.findAllComponents(ElOption).find(item => item.props('label') === label);
+    const option = w.findAll('option').find(item => item.text() === label);
     expect(option, label).toBeDefined();
-    await chooseReason(w, option!.props('value') as string);
+    await chooseReason(w, option!.attributes('value'));
     if (label === 'Altro') await w.find('[data-test="merge-reason-text"]').setValue(reason);
     await confirmBtn(w).trigger('click');
     await flushPromises();

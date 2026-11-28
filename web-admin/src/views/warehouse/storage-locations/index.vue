@@ -64,6 +64,8 @@ const mapFullscreenAriaLabel = computed(() => t('warehouse.storage_locations_ind
 const canMoveInventory = computed(() => permissions.canWrite('warehouse'));
 const loading = ref(false);
 const saving = ref(false);
+let layoutVersion: number | null = null;
+let pendingLayoutSave: Promise<void> = Promise.resolve();
 const activeTab = ref<'locations' | 'check' | 'map'>('locations');
 const layout = ref<WarehouseLayout>(normalizeWarehouseLayout(null));
 const batches = ref<InventoryBatch[]>([]);
@@ -390,6 +392,7 @@ async function loadWorkspace() {
   inventoryController?.abort();
   inventoryController = new AbortController();
   const signal = inventoryController.signal;
+  layoutVersion = null;
   loading.value = true;
   inventoryError.value = '';
   warehouseError.value = '';
@@ -400,6 +403,7 @@ async function loadWorkspace() {
     const stored = await getWarehouseLayout(currentFactoryId);
     if (signal.aborted) return;
     layout.value = normalizeWarehouseLayout(stored.data);
+    layoutVersion = stored.data?.version ?? 0;
     if (!selectedZoneId.value && layout.value.zones[0]) selectedZoneId.value = layout.value.zones[0].id;
     if (!selectedFloorId.value && layout.value.floors[0]) selectedFloorId.value = layout.value.floors[0].id;
     const loadPages = (path: string, size: number) => loadAllWarehouseBatches(currentFactoryId, async (page) => {
@@ -444,16 +448,31 @@ async function loadWorkspace() {
 }
 
 async function persist(showMessage = true) {
-  if (!canEditLayout.value || !factoryId.value) return;
+  const factory = factoryId.value;
+  const signal = inventoryController?.signal;
+  if (!canEditLayout.value || !factory || !signal || layoutVersion === null) return;
   saving.value = true;
-  try {
-    await saveWarehouseLayout(factoryId.value, layout.value);
+  const save = pendingLayoutSave.then(async () => {
+    if (signal.aborted || factoryId.value !== factory || layoutVersion === null) return;
+    const result = await saveWarehouseLayout(factory, layout.value, layoutVersion);
+    if (signal.aborted || factoryId.value !== factory) return;
+    if (!result?.success || !result.data) {
+      throw new Error(result?.message || t('warehouse.storage_locations_index.message_6309a3bb5ba4'));
+    }
+    layoutVersion = result.data.version ?? 0;
     if (showMessage) ElMessage.success(t('warehouse.storage_locations_index.message_1bd91a7d0c53'));
+  });
+  const completion = save.catch(() => {});
+  pendingLayoutSave = completion;
+  try {
+    await save;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_6309a3bb5ba4'));
+    if (!signal.aborted) {
+      ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_6309a3bb5ba4'));
+    }
     throw error;
   } finally {
-    saving.value = false;
+    if (pendingLayoutSave === completion) saving.value = false;
   }
 }
 

@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "Andamento prezzi materiali Blacklake",
+  "warehouse.blacklakeMaterial.basis": "{month} ordinato per importo, raggruppato per materiale e unità.",
+  "warehouse.blacklakeMaterial.amount": "Importo prelievi",
+  "warehouse.blacklakeMaterial.trend": "Prezzi dei prelievi",
+  "warehouse.blacklakeMaterial.warning": "Prezzo anomalo, verifica in Blacklake",
+  "warehouse.blacklakeMaterial.error": "Impossibile caricare i dati Blacklake. Riprova.",
   "warehouse.material_types_list.enum_raw_material": "Materia prima",
   "warehouse.material_types_list.enum_packaging": "Imballaggio",
   "warehouse.material_types_list.enum_dry": "Prodotti secchi",
@@ -821,5 +827,12 @@
   "warehouse.warehouseinventorypages.text_54ffb70feb25": "Le pagine delle scorte sono incomplete o il totale è cambiato. Aggiornare e riprovare.",
   "warehouse.warehouseinventorypages.text_1f37c22fe4f9": "Lotti duplicati o codici di stabilimento incoerenti impediscono di mostrare l’inventario completo.",
   "warehouse.warehouseinventorypages.text_8f32ccadde70": "Mancano pagine delle scorte. Non è possibile mostrare l’inventario completo.",
-  "warehouse.warehouseinventorypages.text_f1ac5109991b": "Alcuni lotti sono fuori dall’ambito della ricerca. Non è possibile mostrare l’inventario completo."
+  "warehouse.warehouseinventorypages.text_f1ac5109991b": "Alcuni lotti sono fuori dall’ambito della ricerca. Non è possibile mostrare l’inventario completo.",
+  "warehouse.inventory_query_index.label_11a92203a71e": "Scorte di semilavorati",
+  "warehouse.inventory_query_index.label_1670cdbff090": "Consultazione delle scorte totali",
+  "warehouse.inventory_query_index.label_d2fb7cf4a763": "Lotti in magazzino",
+  "warehouse.inventory_query_index.label_ddd5c23f7b9e": "Scorte di prodotti finiti",
+  "warehouse.inventory_query_index.label_fdb1ec4c51a0": "Scorte per magazzino",
+  "warehouse.stocktake_query_index.label_811dcca36db1": "Inventario dei semilavorati",
+  "warehouse.stocktake_query_index.label_be6be5e37311": "Inventario fisico e scorte iniziali"
 }

@@ -73,28 +73,34 @@ function syncQuery(name: string | number) {
     <CompatAlert
       v-if="!showAnalyticsTabs && externalSource === 'failed'"
       class="external-source-warning"
-      title="暂时无法核实外部生产数据"
+      :title="t('production.analysis_index.title_47f68685ba49')"
       type="warning"
       :closable="false"
       show-icon
     />
     <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <CompatTabPane v-if="showAnalyticsTabs" label="车间实时生产报表" name="workshop-report" lazy>
+      <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_e31a6eceb31d')" name="workshop-report" lazy>
         <ProductionReport />
       </CompatTabPane>
-      <CompatTabPane v-if="showDataAnalysis" label="生产数据分析" name="data-analysis" lazy>
+      <CompatTabPane v-if="showDataAnalysis" :label="t('production.analysis_index.label_4d682a3defa6')" name="data-analysis" lazy>
         <PAProduction />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
-        <BomAchievement />
+        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.bom')" type="warning" :closable="false" show-icon />
+        <BomAchievement v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
-        <ProcessIOComparison />
+        <template v-if="hasExternalSource">
+          <CompatAlert :title="t('common.blacklakeFixed.gap.process')" type="warning" :closable="false" show-icon />
+          <PAProduction force-external-source />
+        </template>
+        <ProcessIOComparison v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
-        <LaborEfficiency />
+        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.labor')" type="warning" :closable="false" show-icon />
+        <LaborEfficiency v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
-      <CompatTabPane v-if="showAnalyticsTabs" label="成品出厂核算" name="yield-cost" lazy>
+      <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_1115782be9ce')" name="yield-cost" lazy>
         <PAYieldCost />
       </CompatTabPane>
     </CompatTabs>
@@ -106,7 +112,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep([data-slot='list']) {
+.hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
 

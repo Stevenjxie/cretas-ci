@@ -247,11 +247,13 @@ public class OssServiceImpl implements OssService {
             int pathStart = storedValue.indexOf('/', 8);
             String authority = pathStart > 8 ? storedValue.substring(8, pathStart) : "";
             String endpoint = ossConfig.getEndpoint();
-            historical = authority.matches("(?i)cretas-(media|audio)\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
+            // 只有「当前配置的」media/audio 桶可签名; 旧桶名的链接只在它不是当前配置桶时才算历史附件
+            // (2026-11-28 Steve 定附件存储回到账号 B 的 cretas-media/cretas-audio)。
             if (authority.equalsIgnoreCase(ossConfig.getAudioBucket() + "." + endpoint)) {
                 bucket = ossConfig.getAudioBucket();
-            } else if (!historical && !authority.equalsIgnoreCase(bucket + "." + endpoint)) {
-                throw unreadableReference();
+            } else if (!authority.equalsIgnoreCase(bucket + "." + endpoint)) {
+                historical = authority.matches("(?i)cretas-(media|audio)\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
+                if (!historical) throw unreadableReference();
             }
             String[] parsed = parseOssUrl(storedValue);
             if (parsed == null) throw unreadableReference();
@@ -264,7 +266,7 @@ public class OssServiceImpl implements OssService {
                 || Arrays.stream(key.split("/", -1)).anyMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."))) {
             throw unreadableReference();
         }
-        if (historical || "cretas-media".equals(bucket) || "cretas-audio".equals(bucket)) {
+        if (historical) {
             throw historicalReference();
         }
         String relativeKey = key.substring(tenantPrefix.length());

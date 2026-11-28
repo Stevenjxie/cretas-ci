@@ -76,7 +76,7 @@ async def test_actual_recommendation_route_exposes_owner_bound_original_pages(mo
 @pytest.mark.asyncio
 @pytest.mark.parametrize('period_type,start_month,end_month,expected_label,expected_total', [
     ('all', 1, 12, '全部历史', 3),
-    ('month_range', 10, 10, '2026年10–10月', 2),
+    ('month_range', 10, 10, '2026年10月', 2),
     ('month_range', 9, 10, '2026年9–10月', 3),
 ])
 async def test_recommendation_and_detail_share_period_label_and_filtered_rows(

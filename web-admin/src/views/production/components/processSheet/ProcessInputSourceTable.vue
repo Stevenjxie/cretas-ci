@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatCheckbox, CompatInputNumber, CompatOption, CompatOptionGroup, CompatSelect } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 /**
  * 半成品/成品/在制 投入来源 —— 紧凑行式布局 (「选用 + 名称 + 数量 + 来源批次」)。
@@ -60,13 +62,13 @@ function gridStyle(): Record<string, string> {
     <div class="sp-src-title">
       <span><b>①</b> {{ t('production.process_input_source_table.input_source_count_d10d15159e18', { count: views.length }) }}</span>
       <span>{{ hint }}</span>
-      <el-button
+      <CompatButton
         v-if="showAddSource"
         size="small"
         :icon="Plus"
         :aria-label="addSourceLabel"
         @click="emit('add-source')"
-      >{{ addSourceLabel }}</el-button>
+      >{{ addSourceLabel }}</CompatButton>
     </div>
 
     <div class="sp-src-table">
@@ -87,13 +89,13 @@ function gridStyle(): Record<string, string> {
       >
         <div class="sp-src-row" :style="gridStyle()">
           <span v-if="withSelector()" class="sp-src-cell">
-            <el-checkbox
+            <CompatCheckbox
               v-if="view.selectorVisible"
               :model-value="view.source.selected"
               :disabled="view.selectorDisabled"
               data-testid="port-selected"
               :aria-label="t('production.process_input_source_table.text_089b06fbebfd', { value1: String(view.materialName) })"
-              @change="(selected: boolean) => emit('toggle-select', view.index, selected)"
+              @change="selected => emit('toggle-select', view.index, selected === true)"
             />
           </span>
 
@@ -103,7 +105,8 @@ function gridStyle(): Record<string, string> {
 
           <span class="sp-src-cell" data-testid="input-source-quantity">
             <span class="sp-inline-input" role="group" :aria-label="t('production.process_input_source_table.aria_label_b876a9596e4d')">
-              <el-input-number
+              <CompatInputNumber
+                class="sp-quantity-input"
                 v-model="view.source.feedQuantityKg"
                 :min="0"
                 :precision="2"
@@ -127,7 +130,7 @@ function gridStyle(): Record<string, string> {
               class="sp-fixed-batch"
               :title="view.soleBatchLabel"
             >{{ view.soleBatchLabel }}</span>
-            <el-select
+            <CompatSelect
               v-else
               :model-value="view.selectKey"
               :placeholder="batchPlaceholder"
@@ -142,25 +145,25 @@ function gridStyle(): Record<string, string> {
               @change="(key: string) => emit('select-batch', view.index, key)"
               @visible-change="(visible: boolean) => emit('batch-picker-visible', visible)"
             >
-              <el-option-group
+              <CompatOptionGroup
                 v-for="group in view.optionGroups"
                 :key="group.label"
                 :label="group.label"
               >
-                <el-option
+                <CompatOption
                   v-for="option in group.options"
                   :key="option.value"
                   :label="option.label"
                   :value="option.value"
                   :disabled="option.disabled"
                 />
-              </el-option-group>
-            </el-select>
+              </CompatOptionGroup>
+            </CompatSelect>
             <span v-if="view.remainingText" class="sp-src-remaining">{{ view.remainingText }}</span>
           </span>
 
           <span class="sp-src-cell sp-src-actions">
-            <el-button
+            <CompatButton
               v-if="view.canClear"
               link
               type="danger"
@@ -169,7 +172,7 @@ function gridStyle(): Record<string, string> {
               :aria-label="t('production.process_input_source_table.text_4a4ad096e10c', { value1: String(view.materialName) })"
               @click="emit('remove', view.index)"
             />
-            <el-button
+            <CompatButton
               v-if="view.canAddSameMaterial"
               link
               type="primary"
@@ -263,7 +266,7 @@ function gridStyle(): Record<string, string> {
 .sp-required { margin-right: 2px; color: var(--el-color-danger); font-style: normal; font-weight: 700; }
 
 .sp-inline-input { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.sp-inline-input :deep(.el-input-number) { flex: 1; min-width: 0; }
+.sp-inline-input .sp-quantity-input { flex: 1; min-width: 0; }
 .sp-fixed-unit {
   display: inline-flex;
   align-items: center;

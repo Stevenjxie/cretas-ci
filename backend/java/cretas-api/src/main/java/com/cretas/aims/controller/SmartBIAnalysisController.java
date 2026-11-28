@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
+import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.service.smartbi.*;
 import com.cretas.aims.util.DateRangeUtils;
@@ -314,8 +315,10 @@ public class SmartBIAnalysisController {
         if (metrics != null && !metrics.isEmpty()) {
             MetricResult grossProfit = metrics.stream()
                     .filter(m -> "GROSS_PROFIT".equals(m.getMetricCode())).findFirst().orElse(null);
-            if (grossProfit != null && grossProfit.getValue() != null) {
-                return String.format("During %s to %s, gross profit was %s yuan.",
+            if (grossProfit != null) {
+                String coverageNotice = ChatReadMessages.profitCoverageNotice(grossProfit);
+                if (coverageNotice != null) return coverageNotice;
+                return ChatReadMessages.text("finance.uploadedGrossProfit",
                         startDate, endDate, grossProfit.getValue().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
             }
         }

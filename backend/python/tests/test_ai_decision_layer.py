@@ -489,7 +489,7 @@ def test_special_options_off_by_default():
 def test_choose_appends_the_two_exits_after_the_shuffled_real_options():
     captured = {}
 
-    async def fake_call(self, payload, body_validator=None, content_validator=None):
+    async def fake_call(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
         captured["user"] = payload["messages"][1]["content"]
         n = len(ROWS) + 2
         # 真实选项各 0.1, 最后一个字母 (CLARIFY) 0.5, 倒数第二 (NONE) 0.2

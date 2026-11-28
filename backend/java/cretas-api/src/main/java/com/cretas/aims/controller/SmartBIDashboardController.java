@@ -365,7 +365,7 @@ public class SmartBIDashboardController {
         log.info("Get custom range dashboard: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
 
         try {
-            DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, startDate, endDate);
+            DashboardResponse dashboard = smartBIService.getExecutiveDashboardForRange(factoryId, startDate, endDate);
             return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
         } catch (Exception e) {
             log.error("Get custom range dashboard failed: {}", e.getMessage(), e);

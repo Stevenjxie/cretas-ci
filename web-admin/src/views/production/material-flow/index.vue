@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { CompatTabPane, CompatTabs } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 
 /**
  * 领料 —— 生产管理菜单收拢 (owner 拍板, 2026-09-02, LIUSHANMEN)
@@ -40,10 +42,10 @@ function syncQuery(name: string | number) {
 <template>
   <div class="material-flow-hub">
     <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <CompatTabPane label="领料单" name="requisitions" lazy>
+      <CompatTabPane :label="t('production.material_flow_index.label_17b4e90233e2')" name="requisitions" lazy>
         <FactoryMaterialRequisitions />
       </CompatTabPane>
-      <CompatTabPane label="退料记录" name="returns" lazy>
+      <CompatTabPane :label="t('production.material_flow_index.label_b2195b3972d2')" name="returns" lazy>
         <ProductionMaterialReturns />
       </CompatTabPane>
     </CompatTabs>
@@ -55,7 +57,7 @@ function syncQuery(name: string | number) {
   padding: 0;
 }
 
-.hub-tabs :deep([data-slot='list']) {
+.hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
 </style>

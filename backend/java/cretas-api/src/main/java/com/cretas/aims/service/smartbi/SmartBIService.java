@@ -58,6 +58,12 @@ public interface SmartBIService {
      */
     DashboardResponse getExecutiveDashboard(String factoryId, String period);
 
+    /**
+     * 按显式日期范围组装经营驾驶舱（与 period 路径同一套组装：销售概览 + 部门/区域排名 + 部门趋势图）。
+     * 不读写 period 缓存，不做无数据时的自动换区间。
+     */
+    DashboardResponse getExecutiveDashboardForRange(String factoryId, LocalDate startDate, LocalDate endDate);
+
     // ==================== 自然语言问答 ====================
 
     /**

@@ -981,6 +981,8 @@ def _build_dataset(dataset, request, can_price):
         charts, gaps = blacklake_production.build(dataset)
     elif source_key == blacklake_cost.SOURCE_KEY:
         charts, gaps = blacklake_cost.build(dataset) if can_price else ([], [])
+    elif source_key == blacklake_cost.ISSUE_SOURCE_KEY:
+        charts, gaps = blacklake_cost.build_issues(dataset) if can_price else ([], [])
     elif (dataset.source.startswith('purchase-batch-lineage ·')
           and {"批次已用数量", "批次预留数量", "批次入库数量", "批次数量单位"}
           .issubset({str(column) for column in dataset.frame.columns})):
@@ -1004,7 +1006,7 @@ def _build_dataset(dataset, request, can_price):
     business_source = trusted_source or source_key in {
         'production', 'sales', 'purchase', 'quality', 'process', 'inventory', 'historical-inventory',
         'production-inspection-fused', 'uploaded-production-inspection-fused', 'wip-plan-flow',
-        blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY,
+        blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY, blacklake_cost.ISSUE_SOURCE_KEY,
     }
     if not business_source:
         from .financial_addons import build as financial_addons

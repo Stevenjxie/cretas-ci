@@ -8,6 +8,7 @@ import { del, get, post, put } from '../request';
 import {
   DNA_STATUS_LABELS,
   createSourceIndividual,
+  exportSourceIndividuals,
   findSourceIndividualByTag,
   listSourceIndividuals,
   revokeSourceIndividual,
@@ -28,6 +29,17 @@ beforeEach(() => {
 });
 
 describe('source individual API client', () => {
+  it('downloads the filtered workbook and unwraps the binary response', async () => {
+    const workbook = new Blob(['workbook']);
+    mockedGet.mockResolvedValueOnce({ success: true, data: workbook, message: '' });
+    await expect(exportSourceIndividuals('F006', 'QA-')).resolves.toBe(workbook);
+    expect(mockedGet).toHaveBeenCalledWith('/F006/source-individuals/export', {
+      params: { keyword: 'QA-' },
+      responseType: 'blob',
+      _silent: true,
+    });
+  });
+
   it('builds tenant-bound paths under /{factoryId}/source-individuals', async () => {
     await listSourceIndividuals('F006', { page: 2, size: 50, keyword: 'SI-1' });
     expect(mockedGet).toHaveBeenCalledWith('/F006/source-individuals', {

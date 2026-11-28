@@ -89,6 +89,15 @@ async def test_defects_default_to_all_stages_and_list_only_non_zero(metric_app):
 
 
 @pytest.mark.asyncio
+async def test_metric_answer_includes_coverage_warning(metric_app, monkeypatch):
+    from . import blacklake_gaps
+    monkeypatch.setattr(blacklake_gaps, 'coverage_notice', AsyncMock(return_value=' 数据缺口：11-21、11-22 没有报工。'))
+    app, _ = metric_app
+    data = (await _post(app, {"metric": "good", **WEEK})).json()['data']
+    assert '11-21、11-22 没有报工' in data['answer']
+
+
+@pytest.mark.asyncio
 async def test_finished_scope_defects_say_zero_without_inventing_stage_numbers(metric_app):
     app, _ = metric_app
     data = (await _post(app, {"metric": "defects", "scope": "finished", **WEEK})).json()["data"]

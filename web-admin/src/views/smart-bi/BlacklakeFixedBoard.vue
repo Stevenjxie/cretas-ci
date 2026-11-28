@@ -2,20 +2,24 @@
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
 import { getExternalCost, getExternalProduction, type ExternalProductionOverview } from '@/api/smartbi/factoryGold';
 import { getReportComparison } from '@/api/externalIntegrations';
-import { recentCalendarRange } from '@/utils/dateFormat';
+import { recentCalendarRange, toUtcDateString } from '@/utils/dateFormat';
 import { localeDate } from '@/i18n/format';
 import { useT } from '@/i18n-pilot/useT';
 import BlacklakeFixedChart from './BlacklakeFixedChart.vue';
 import BlacklakeCostAnalysis from '@/views/production-analytics/BlacklakeCostAnalysis.vue';
 import CostLaborReview from '@/views/production-analytics/CostLaborReview.vue';
-import BlacklakeUnitCostChart from '@/views/production-analytics/BlacklakeUnitCostChart.vue';
-import { BLACKLAKE_MODULES, fixedBiSnapshot, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
+import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
+import { blacklakeSynthesis } from './blacklakeSynthesis';
+import { chartGroup, chartGroups, chartsForModule, featuredCharts, issueValueChart } from './blacklakeChartGroups';
 
 const props = defineProps<{ factoryId: string; module: FixedBiModule; defaultPeriod: Period | null; overview: ExternalProductionOverview | null }>();
 const { t } = useT();
 const FactoryAnalysisChat = defineAsyncComponent(() => import('./FactoryAnalysisChat.vue'));
 const aiPanelOpen = ref(false);
-const costDetailsOpen = ref(false);
+const synthesisOpen = ref(false);
+const expanded = ref<string[]>([]);
+const history = shallowRef<NonNullable<Snapshot['production']>['rows']>([]);
+const historyAvailable = ref(true);
 const costTab = ref<'summary' | 'labor'>('summary');
 const initialReviewPeriod = recentCalendarRange(30);
 const dateRange = ref<Period | null>(null);
@@ -29,11 +33,53 @@ const module = computed(() => BLACKLAKE_MODULES[props.module]);
 const selection = computed(() => dateRange.value?.[0] && dateRange.value?.[1] ? dateRange.value : props.defaultPeriod);
 const metrics = computed<readonly string[]>(() => module.value.metrics);
 const costMetrics = ['cost', 'materials', 'issuePrice'];
-const needsProduction = computed(() => metrics.value.some(metric => !costMetrics.includes(metric)));
-const needsCost = computed(() => metrics.value.some(metric => costMetrics.includes(metric)));
-const snapshot = computed(() => fixedBiSnapshot(props.module, current.value, prior.value));
-const hasUnitCostChart = computed(() => props.module === 'cost' && !current.value.cost?.permissionMessage
-  && current.value.cost?.products.some(product => product.unitCosts.length > 0));
+const needsProduction = computed(() => metrics.value.some(metric => !costMetrics.includes(metric)) ||
+  ['finance', 'cost', 'costVariance', 'costExceptions'].includes(props.module));
+const needsCost = computed(() => metrics.value.some(metric => costMetrics.includes(metric)) || ['kpi', 'indicator', 'trend'].includes(props.module));
+const snapshot = computed(() => fixedBiSnapshot(props.module === 'dashboard' ? 'factory' : props.module, current.value,
+  conciseSynthesis.value.incomplete ? { production: null, cost: null } : prior.value));
+const visibleCharts = computed(() => {
+  const charts = chartsForModule(snapshot.value.charts, props.module);
+  if (!['dashboard', 'factory', 'trend'].includes(props.module)) return charts;
+  const daily = props.module === 'trend';
+  const issues = (current.value.cost?.materialIssues ?? []).filter(row => !selection.value ||
+    (row.issueDate >= selection.value[0] && row.issueDate <= selection.value[1]));
+  const issue = issueValueChart(issues, daily,
+    t(daily ? 'common.blacklakeFixed.synthesis.issueDaily' : 'common.blacklakeFixed.synthesis.issueTop'),
+    t('common.blacklakeFixed.synthesis.issueBasis'), ({ total, peak, highest, missing }) => {
+      const yuan = t('common.blacklakeFixed.chart.yuan');
+      const text = t('common.blacklakeFixed.synthesis.issueFinding', { total: formatBiValue(total, yuan), peak, highest: formatBiValue(highest, yuan) });
+      return missing > 0 ? text + t('common.blacklakeFixed.synthesis.issueMissing', { count: missing }) : text;
+    });
+  return issue ? [...(props.module === 'dashboard' ? charts.filter(c => chartGroup(c.key) !== 'issues') : charts), issue] : charts;
+});
+const featured = computed(() => featuredCharts(visibleCharts.value, props.module));
+const isKpi = computed(() => ['kpi', 'indicator'].includes(props.module));
+const isCost = computed(() => ['cost', 'costVariance', 'costExceptions'].includes(props.module));
+const cards = computed(() => {
+  const rows = current.value.production?.rows ?? [];
+  const perUnit = (input: typeof rows, field: 'goodQty' | 'defectQty') => {
+    const totals = new Map<string, number>();
+    input.forEach(r => totals.set(r.unit, (totals.get(r.unit) ?? 0) + r[field]));
+    return [...totals].map(([unit, value]) => `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`).join(' / ') || '—';
+  };
+  const finished = rows.filter(r => r.processName === '成品入库');
+  const defectSteps = new Set(rows.filter(r => r.defectQty > 0).map(r => `${r.processName}\u0000${r.unit}`));
+  const rates = [...new Set(rows.map(r => r.unit))].filter(Boolean).map(unit => {
+    const same = rows.filter(r => r.unit === unit && defectSteps.has(`${r.processName}\u0000${r.unit}`));
+    const good = same.reduce((n, r) => n + r.goodQty, 0), defect = same.reduce((n, r) => n + r.defectQty, 0);
+    return good + defect ? `${unit}: ${(100 * defect / (good + defect)).toFixed(1)}%` : '';
+  }).filter(Boolean).join(' / ');
+  const summary = current.value.cost?.permissionMessage ? null : current.value.cost?.summary;
+  return [
+    ['finished', perUnit(finished, 'goodQty')], ['good', perUnit(rows, 'goodQty')],
+    ['defect', rates || '—'],
+    ['totalCost', summary?.totalCost == null ? '—' : formatBiValue(summary.totalCost, t('common.blacklakeFixed.chart.yuan'))],
+    ['unitCost', summary?.unitCosts?.map(c => formatBiValue(c.cost, t('common.blacklakeFixed.chart.yuanPerUnit', { unit: c.unit }))).join(' / ') || '—'],
+    ['issued', summary?.issuedMaterialCost == null ? '—' : formatBiValue(summary.issuedMaterialCost, t('common.blacklakeFixed.chart.yuan'))],
+    ...['revenue', 'margin', 'oee', 'yield'].map(key => [key, t('common.blacklakeFixed.synthesis.notProvided')]),
+  ];
+});
 const comparisonPeriod = computed<Period | null>(() => {
   if (!selection.value) return null;
   const start = new Date(`${selection.value[0]}T12:00:00`);
@@ -41,6 +87,12 @@ const comparisonPeriod = computed<Period | null>(() => {
   const days = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
   start.setDate(start.getDate() - 1);
   return recentCalendarRange(days, start);
+});
+const conciseSynthesis = computed(() => blacklakeSynthesis(current.value, props.overview, comparisonPeriod.value, t, history.value, historyAvailable.value));
+const displayedFindings = computed(() => {
+  const { findings, warning } = conciseSynthesis.value;
+  if (!isCost.value || !warning) return isCost.value ? findings.slice(0, 2) : findings;
+  return [...findings.filter(finding => finding !== warning).slice(0, 1), warning];
 });
 
 watch(() => props.factoryId, () => {
@@ -54,6 +106,8 @@ watch([() => props.factoryId, selection, comparisonPeriod, needsProduction, need
     let active = true;
     onCleanup(() => { active = false; });
     current.value = { production: null, cost: null };
+    history.value = [];
+    historyAvailable.value = true;
     prior.value = { production: null, cost: null };
     errors.value = [];
     loaded.value = !period || !before || (!production && !cost);
@@ -77,11 +131,16 @@ watch([() => props.factoryId, selection, comparisonPeriod, needsProduction, need
       };
     }
 
-    const [now, previous] = await Promise.all([
+    const historyStart = new Date(`${period[0]}T12:00:00Z`);
+    historyStart.setUTCDate(historyStart.getUTCDate() - 90);
+    const [now, previous, historical] = await Promise.all([
       load(period, 'common.blacklakeFixed.board.current'), load(before, 'common.blacklakeFixed.board.previous'),
+      production ? getExternalProduction({ factoryId, startDate: toUtcDateString(historyStart), endDate: period[1] }, false, true).catch((): null => null) : null,
     ]);
     if (!active) return;
     current.value = now;
+    history.value = historical?.success && historical.data ? historical.data.rows : now.production?.rows ?? [];
+    historyAvailable.value = !production || !!(historical?.success && historical.data);
     prior.value = previous;
     errors.value = [...now.errors, ...previous.errors];
     loaded.value = true;
@@ -134,32 +193,38 @@ const collectedAt = computed(() => {
     <template v-else>
       <section class="synthesis" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
         <h3>{{ t('common.blacklakeFixed.board.summary') }}</h3>
-        <p v-if="selection && comparisonPeriod">{{ t('common.blacklakeFixed.board.periodSummary', {
-          start: selection[0], end: selection[1], previousStart: comparisonPeriod[0], previousEnd: comparisonPeriod[1],
-        }) }}</p>
-        <p v-else>{{ t('common.blacklakeFixed.board.noSnapshot') }}</p>
-        <ul v-if="snapshot.charts.length">
-          <li v-for="chart in snapshot.charts" :key="chart.key">{{ chart.finding }}</li>
-        </ul>
-        <h4>{{ t('common.blacklakeFixed.board.warnings') }}</h4>
-        <ul v-if="overview?.stale || current.cost?.stale || snapshot.notices.length || errors.length">
-          <li v-if="overview?.stale || current.cost?.stale">{{ t('common.blacklakeFixed.board.stale') }}</li>
-          <li v-for="notice in snapshot.notices" :key="notice">{{ notice }}</li>
-          <li v-for="error in errors" :key="error.key + error.period">{{ t(error.key, { period: t(error.period) }) }}</li>
-        </ul>
-        <p v-else>{{ t('common.blacklakeFixed.board.noWarnings') }}</p>
-        <el-button v-if="errors.length" @click="revision++">{{ t('common.blacklakeFixed.board.retry') }}</el-button>
+          <p v-if="selection">{{ selection[0] }} – {{ selection[1] }}</p>
+          <ul v-if="conciseSynthesis.findings.length">
+            <li v-for="finding in displayedFindings" :key="finding">{{ finding }}</li>
+          </ul>
+          <p v-else>{{ t('common.blacklakeFixed.board.noSnapshot') }}</p>
+          <el-button link type="primary" :aria-expanded="synthesisOpen" @click="synthesisOpen = !synthesisOpen">{{ t(synthesisOpen ? 'common.blacklakeFixed.synthesis.collapse' : 'common.blacklakeFixed.synthesis.expand') }}</el-button>
+          <template v-if="synthesisOpen">
+            <ul><li v-for="chart in snapshot.charts" :key="chart.key">{{ chart.title }}: {{ chart.total.toLocaleString(undefined, { maximumFractionDigits: chart.unit === '%' || chart.unit.toUpperCase() === 'KG' ? 1 : 2 }) }} {{ chart.unit }}</li></ul>
+            <ul><li v-for="notice in snapshot.notices" :key="notice">{{ notice }}</li></ul>
+          </template>
+          <ul v-if="errors.length"><li v-for="error in errors" :key="error.key + error.period">{{ t(error.key, { period: t(error.period) }) }}</li></ul>
+          <el-button v-if="errors.length" @click="revision++">{{ t('common.blacklakeFixed.board.retry') }}</el-button>
       </section>
-      <div v-if="snapshot.charts.length" class="charts">
-        <BlacklakeFixedChart v-for="chart in snapshot.charts" :key="chart.key" :chart="chart" :compact="props.module === 'cost'" />
+      <p v-if="props.module === 'finance'">{{ t('common.blacklakeFixed.synthesis.noRevenue') }}</p>
+      <div v-if="isKpi" class="cards" data-testid="blacklake-kpis">
+        <article v-for="card in cards" :key="card[0]"><strong>{{ t(`common.blacklakeFixed.synthesis.kpi.${card[0]}`) }}</strong><p>{{ card[1] }}</p></article>
       </div>
-      <el-empty v-else-if="!hasUnitCostChart" :description="t('common.blacklakeFixed.board.noCharts')" />
-      <section v-if="props.module === 'cost' && current.cost && !current.cost.permissionMessage">
-        <BlacklakeUnitCostChart :data="current.cost" :factory-id="factoryId" :date-range="selection?.join('/')" />
-        <el-button class="cost-details-toggle" @click="costDetailsOpen = !costDetailsOpen">{{ t(costDetailsOpen ? 'common.blacklakeFixed.board.hideDetails' : 'common.blacklakeFixed.board.showDetails') }}</el-button>
-        <BlacklakeCostAnalysis v-if="costDetailsOpen" :data="current.cost" :factory-id="factoryId" can-view-price details-only
-          :date-range="selection?.join('/')" />
+      <BlacklakeCostAnalysis v-else-if="isCost && current.cost" :data="current.cost" :factory-id="factoryId"
+        :can-view-price="!current.cost.permissionMessage" :date-range="selection?.join('/')" />
+      <section v-else-if="visibleCharts.length">
+        <nav v-if="props.module !== 'report'" class="group-nav"><a v-for="group in chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g))" :key="group" :href="`#blacklake-${group}`">{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</a></nav>
+        <div class="charts"><BlacklakeFixedChart v-for="chart in featured" :key="chart.key" :chart="chart" /></div>
+        <section v-for="group in (props.module === 'report' ? [] : chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g)))" :id="`blacklake-${group}`" :key="group" class="group">
+          <h3>{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</h3>
+          <p>{{ t('common.blacklakeFixed.synthesis.groupSummary', { count: visibleCharts.filter(c => chartGroup(c.key) === group).length }) }}</p>
+          <router-link v-if="props.module === 'dashboard'" :to="`/smart-bi/analysis-hub?tab=factory#blacklake-${group}`">{{ t('common.blacklakeFixed.synthesis.viewAll') }}</router-link>
+          <template v-else><el-button @click="expanded = expanded.includes(group) ? expanded.filter(g => g !== group) : [...expanded, group]">{{ t(expanded.includes(group) ? 'common.blacklakeFixed.synthesis.collapse' : 'common.blacklakeFixed.synthesis.expandGroup', { count: visibleCharts.filter(c => chartGroup(c.key) === group).length }) }}</el-button>
+            <div v-if="expanded.includes(group)" class="charts"><BlacklakeFixedChart v-for="chart in visibleCharts.filter(c => chartGroup(c.key) === group && !featured.includes(c))" :key="chart.key" :chart="chart" /></div>
+          </template>
+        </section>
       </section>
+      <el-empty v-else-if="!isKpi && !isCost" :description="t('common.blacklakeFixed.board.noCharts')" />
     </template>
     </div>
     <div class="related">
@@ -188,5 +253,9 @@ h2 { font-size: 22px; }
 .synthesis ul { padding-inline-start: 20px; }
 .synthesis li { line-height: 1.65; }
 .charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); }
+.group-nav { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 14px; }
+.group { padding: 14px 0; border-bottom: 1px solid var(--el-border-color-light); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.cards article { padding: 16px; border: 1px solid var(--el-border-color-light); border-radius: 10px; }
 .related { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
 </style>

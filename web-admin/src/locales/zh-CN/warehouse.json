@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "黑湖领料单价趋势",
+  "warehouse.blacklakeMaterial.basis": "{month} 按领料金额排序，金额按物料及单位分别汇总。",
+  "warehouse.blacklakeMaterial.amount": "领料金额",
+  "warehouse.blacklakeMaterial.trend": "领料单价记录",
+  "warehouse.blacklakeMaterial.warning": "单价异常，请在黑湖核对",
+  "warehouse.blacklakeMaterial.error": "黑湖数据读取失败，请重试",
   "warehouse.material_types_list.enum_raw_material": "原料",
   "warehouse.material_types_list.enum_packaging": "包材",
   "warehouse.material_types_list.enum_dry": "干货",
@@ -821,5 +827,12 @@
   "warehouse.warehouseinventorypages.text_54ffb70feb25": "库存分页结果不完整或总数发生变化，请刷新重试",
   "warehouse.warehouseinventorypages.text_1f37c22fe4f9": "库存批次重复或所属工厂不一致，无法显示完整盘点",
   "warehouse.warehouseinventorypages.text_8f32ccadde70": "库存分页缺页，无法显示完整盘点",
-  "warehouse.warehouseinventorypages.text_f1ac5109991b": "库存批次超过本次查询范围，无法显示完整盘点"
+  "warehouse.warehouseinventorypages.text_f1ac5109991b": "库存批次超过本次查询范围，无法显示完整盘点",
+  "warehouse.inventory_query_index.label_11a92203a71e": "半成品库存",
+  "warehouse.inventory_query_index.label_1670cdbff090": "总库存查询",
+  "warehouse.inventory_query_index.label_d2fb7cf4a763": "库存批次查询",
+  "warehouse.inventory_query_index.label_ddd5c23f7b9e": "成品库存",
+  "warehouse.inventory_query_index.label_fdb1ec4c51a0": "分仓库存查询",
+  "warehouse.stocktake_query_index.label_811dcca36db1": "半成品盘点",
+  "warehouse.stocktake_query_index.label_be6be5e37311": "盘点与期初库存"
 }

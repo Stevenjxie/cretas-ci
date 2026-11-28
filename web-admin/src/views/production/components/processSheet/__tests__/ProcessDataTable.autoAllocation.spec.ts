@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
@@ -53,7 +54,7 @@ function mountTable(initialRows: Record<string, unknown>[] = []) {
       isFirstProcess: true, initialRows, upstreamItems: [], ownInventoryItems: [],
       viewMode: 'card', workflowContext,
     },
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, teleport: true, transition: false } },
   });
 }
 

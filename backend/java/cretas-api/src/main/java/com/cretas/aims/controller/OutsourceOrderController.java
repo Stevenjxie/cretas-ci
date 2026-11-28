@@ -4,12 +4,18 @@ import com.cretas.aims.annotation.RequireModule;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.outsource.OutsourceDtos.*;
+import com.cretas.aims.service.outsource.OutsourceOrderExport;
 import com.cretas.aims.service.outsource.OutsourceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -31,6 +37,7 @@ public class OutsourceOrderController {
 
 
     private final OutsourceService service;
+    private final OutsourceOrderExport orderExport;
 
     @GetMapping
     @RequirePermission({"production:read_write", "production:read"})
@@ -49,6 +56,20 @@ public class OutsourceOrderController {
         data.put("page", page);
         data.put("size", size);
         return ApiResponse.success(data);
+    }
+
+    @GetMapping("/export")
+    @RequirePermission({"production:read_write", "production:read"})
+    @Operation(summary = "导出筛选后的委外单列表")
+    public ResponseEntity<byte[]> export(@PathVariable String factoryId,
+                                         @RequestParam(required = false) String supplierId,
+                                         @RequestParam(required = false) List<String> status,
+                                         @RequestParam(required = false) String keyword) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename("outsource-orders.xlsx").build().toString())
+                .body(orderExport.export(factoryId, supplierId, status, keyword));
     }
 
     @GetMapping("/{orderId}")

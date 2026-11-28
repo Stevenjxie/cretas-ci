@@ -812,5 +812,12 @@
   "warehouse.warehouseinventorypages.text_54ffb70feb25": "54ffb70feb25462c5a76c4693c92001a92129c933e7fcdef4b35e3e8037ac7cd",
   "warehouse.warehouseinventorypages.text_1f37c22fe4f9": "1f37c22fe4f90fcb2a889ff2dd261f18eeee9701e634ffccfb6cd629d642b8c4",
   "warehouse.warehouseinventorypages.text_8f32ccadde70": "8f32ccadde7001dc36e69c374ea46165ee0f241963361642ff6d0b4be9aef39b",
-  "warehouse.warehouseinventorypages.text_f1ac5109991b": "f1ac5109991b73369d37ddb6b1ce9d8b1edcbeed0affd6e1b3a5f3afef50ba8b"
+  "warehouse.warehouseinventorypages.text_f1ac5109991b": "f1ac5109991b73369d37ddb6b1ce9d8b1edcbeed0affd6e1b3a5f3afef50ba8b",
+  "warehouse.inventory_query_index.label_11a92203a71e": "11a92203a71e3e892f36bd072eb0cd3dd7b21f1b5cc54d3f520073f97b38ca7b",
+  "warehouse.inventory_query_index.label_1670cdbff090": "1670cdbff09056b5329161b60633fc45713c745bd53c9f3abe4e3e96e92dbc65",
+  "warehouse.inventory_query_index.label_d2fb7cf4a763": "d2fb7cf4a763ff3158607be63de516ca9c044618cea6d101c9ec4a1329ebeebc",
+  "warehouse.inventory_query_index.label_ddd5c23f7b9e": "ddd5c23f7b9ed81509c764fef9585e64ec5d4926783a1779134981365d58afac",
+  "warehouse.inventory_query_index.label_fdb1ec4c51a0": "fdb1ec4c51a0445b68a9b2d85f4a4b63d85d2d60f93cd0f93035261c62c3b1b9",
+  "warehouse.stocktake_query_index.label_811dcca36db1": "811dcca36db15d79ebc557da9d49423299a87a669aa3412c897d604094942a77",
+  "warehouse.stocktake_query_index.label_be6be5e37311": "be6be5e373118c55205309c49b3828e32c85e5c559675f4bc178fb604885d615"
 }

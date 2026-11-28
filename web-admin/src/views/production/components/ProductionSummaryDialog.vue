@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+
 import { getProductionSummary } from '@/api/productionPlan'
 import type { ProductionSummaryDTO } from '@/api/productionPlan'
 import { handleCatchError } from '@/utils/errorToast'
@@ -105,7 +109,7 @@ function hasProcessData(): boolean {
 </script>
 
 <template>
-  <el-dialog
+  <CompatDialog
     :model-value="modelValue"
     :title="resolvedProductName() || resolvedPlanNumber()
       ? t('production.production_summary_dialog.text_699646983927', { value1: String(resolvedProductName()), value2: String(resolvedPlanNumber()) })
@@ -121,42 +125,42 @@ function hasProcessData(): boolean {
 
         <!-- Fix 6: empty state when no 逐道录入 data (no batches + no raw input) -->
         <template v-if="!hasProcessData()">
-          <el-empty :description="t('production.production_summary_dialog.description_bf8b991508f5')" />
+          <UEmpty :description="t('production.production_summary_dialog.description_bf8b991508f5')" />
         </template>
 
         <!-- Normal data view -->
         <template v-else>
           <!-- 5 核心指标 -->
-          <el-descriptions :column="2" border style="margin-bottom: 20px;">
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_167b0c9adcd9')" :span="1">
+          <CompatDescriptions :column="2" border style="margin-bottom: 20px;">
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_167b0c9adcd9')" :span="1">
               <!-- Fix 3: prefer props, fall back to summary -->
               {{ resolvedPlanNumber() }}
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_4198a6b3c066')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_4198a6b3c066')" :span="1">
               <!-- Fix 3: prefer props, fall back to summary -->
               {{ resolvedProductName() }}
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_357ac2ac6ca3')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_357ac2ac6ca3')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalRawInput.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }} kg
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_6b4f5e657ca6')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_6b4f5e657ca6')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalFinishedOutput.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_409c74e5954f')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_409c74e5954f')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalFinishedWeight != null
                   ? summary.totalFinishedWeight.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + ' kg'
                   : '—' }}
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_1824061e559b')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_1824061e559b')" :span="1">
               {{ summary.remainingSemiFinished.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }} kg
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_eca985ea298e')" :span="1">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_eca985ea298e')" :span="1">
               <span
                 v-if="summary.realYieldRate != null"
                 style="font-size: 16px; font-weight: 700;"
@@ -169,27 +173,27 @@ function hasProcessData(): boolean {
               <span v-else style="color: var(--cs-muted); font-size: 13px;">
                 {{ summary.yieldNote || '—' }}
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="t('production.production_summary_dialog.label_62a99c3d0282')" :span="2">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.production_summary_dialog.label_62a99c3d0282')" :span="2">
               <span
                 :style="{ color: summary.priceMasked ? 'var(--cs-muted)' : 'inherit', fontStyle: summary.priceMasked ? 'italic' : 'normal' }"
                 style="font-size: 15px; font-weight: 600;"
               >
                 {{ formatCost(summary.totalCost, summary.priceMasked) }}
               </span>
-              <el-tag v-if="summary.priceMasked" type="info" size="small" style="margin-left: 8px;">{{ t('production.production_summary_dialog.text_d17e65093d0e') }}</el-tag>
+              <UBadge variant="soft" v-if="summary.priceMasked" color="info" size="sm" style="margin-left: 8px;">{{ t('production.production_summary_dialog.text_d17e65093d0e') }}</UBadge>
               <!-- 2026-09-02: 后端不再把「成本未知」折成 ¥0, 这里把原因说出来, 别让「—」看起来像还没算 -->
               <span
                 v-else-if="summary.totalCost == null && summary.costNote"
                 data-testid="summary-cost-note"
                 style="margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--cs-warning);"
               >{{ summary.costNote }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
 
           <!-- 批次明细 -->
           <div style="margin-bottom: 8px; font-weight: 600; color: var(--cs-text);">{{ t('production.production_summary_dialog.batch_details_39d1b05d7ae8', { count: summary.batches.length }) }}</div>
-          <el-table
+          <CompatTable class="cs-table"
             :data="summary.batches"
             border
             size="small"
@@ -197,46 +201,46 @@ function hasProcessData(): boolean {
             :max-height="320"
             :empty-text="t('production.production_summary_dialog.empty_text_fb6be2937a27')"
           >
-            <el-table-column prop="batchNumber" :label="t('production.production_summary_dialog.label_5cbff62177f5')" min-width="140" />
-            <el-table-column :label="t('production.production_summary_dialog.label_648cd106a0b7')" min-width="100">
+            <CompatTableColumn prop="batchNumber" :label="t('production.production_summary_dialog.label_5cbff62177f5')" min-width="140" />
+            <CompatTableColumn :label="t('production.production_summary_dialog.label_648cd106a0b7')" min-width="100">
               <template #default="{ row }">
                 <span>{{ row.processName || t('production.production_summary_dialog.text_0125effe87d8', { value1: String(row.processOrder) }) }}</span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.production_summary_dialog.label_7f1897134f1b')" min-width="110" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.production_summary_dialog.label_7f1897134f1b')" min-width="110" align="right">
               <template #default="{ row }">
                 {{ row.produced.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }}
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.production_summary_dialog.label_cb92b6aa7903')" min-width="100" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.production_summary_dialog.label_cb92b6aa7903')" min-width="100" align="right">
               <template #default="{ row }">
                 {{ row.remaining.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }}
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.production_summary_dialog.label_a87227abddea')" min-width="110" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.production_summary_dialog.label_a87227abddea')" min-width="110" align="center">
               <template #default="{ row }">
                 <!-- Fix 1: cumulativeYieldRate also already a percent, no ×100 -->
                 {{ formatYieldRate(row.cumulativeYieldRate) }}
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.production_summary_dialog.label_6320b4a8722a')" min-width="90" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.production_summary_dialog.label_6320b4a8722a')" min-width="90" align="center">
               <template #default="{ row }">
                 <!-- Fix 7: now handles ACTIVE / DEPLETED -->
-                <el-tag :type="batchStatusType(row.status)" size="small">
+                <CompatTag :type="batchStatusType(row.status)" size="small">
                   {{ batchStatusLabel(row.status) }}
-                </el-tag>
+                </CompatTag>
               </template>
-            </el-table-column>
-          </el-table>
+            </CompatTableColumn>
+          </CompatTable>
         </template>
 
       </template>
 
-      <el-empty v-else-if="!loading && !summary" :description="t('production.production_summary_dialog.description_26eaef096424')" />
+      <UEmpty v-else-if="!loading && !summary" :description="t('production.production_summary_dialog.description_26eaef096424')" />
     </div>
 
     <template #footer>
-      <el-button @click="handleClose">{{ t('production.production_summary_dialog.text_3fd47edce45b') }}</el-button>
+      <UButton color="neutral" variant="outline" @click="handleClose">{{ t('production.production_summary_dialog.text_3fd47edce45b') }}</UButton>
     </template>
-  </el-dialog>
+  </CompatDialog>
 </template>

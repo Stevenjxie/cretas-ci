@@ -102,11 +102,14 @@ export interface RecognizedWarehouseLayout {
 }
 
 export function getWarehouseLayout(factoryId: string) {
-  return get<WarehouseLayout>(`/${factoryId}/warehouse/layout`);
+  return get<WarehouseLayout & { version: number }>(`/${factoryId}/warehouse/layout`);
 }
 
-export function saveWarehouseLayout(factoryId: string, layout: WarehouseLayout) {
-  return put<WarehouseLayout>(`/${factoryId}/warehouse/layout`, layout);
+export function saveWarehouseLayout(factoryId: string, layout: WarehouseLayout, expectedVersion: number) {
+  return put<WarehouseLayout & { version: number }>(`/${factoryId}/warehouse/layout`, {
+    ...layout,
+    expectedVersion,
+  });
 }
 
 export function recognizeWarehouseLayout(factoryId: string, imageBase64: string, contentType: string) {

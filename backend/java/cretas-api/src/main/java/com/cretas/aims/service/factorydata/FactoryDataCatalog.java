@@ -186,10 +186,12 @@ public final class FactoryDataCatalog {
                 && (jdbcType == Types.BOOLEAN || jdbcType == Types.BIT)) return false;
         if (isCredentialColumn(column)) return true;
         if (!TOKEN_LIKE_COLUMN.matcher(normalized).find()) return false;
+        // Temporal metadata is not the token itself. A text column with the
+        // same name still follows the conservative credential rule.
+        if ((normalized.endsWith("_issued_at") || normalized.endsWith("_expires_at"))
+                && (jdbcType == Types.TIMESTAMP || jdbcType == Types.TIMESTAMP_WITH_TIMEZONE)) return false;
         if ("scheduler_run_results".equals(tableName) && "token_usage_state".equals(normalized)
                 && jdbcType == Types.VARCHAR) return false;
-        if ("pos_connections".equals(tableName) && "token_expires_at".equals(normalized)
-                && (jdbcType == Types.TIMESTAMP || jdbcType == Types.TIMESTAMP_WITH_TIMEZONE)) return false;
         if (Set.of("ai_purchase_task_grants", "digital_crew_work_items").contains(tableName)
                 && "preview_token_id".equals(normalized)
                 && (jdbcType == Types.BIGINT || jdbcType == Types.INTEGER)) return false;

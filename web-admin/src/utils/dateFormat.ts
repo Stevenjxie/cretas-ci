@@ -10,6 +10,17 @@ export function toDateString(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * 按 UTC 取 "YYYY-MM-DD"。只用于日期已在 UTC 零点上做加减的场景
+ * （例如 Date.parse(`${day}T00:00:00Z`) + n 天），不要用来取「今天」这类本地日历日。
+ */
+export function toUtcDateString(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 /** Inclusive local calendar window ending on the given day. */
 export function recentCalendarRange(days: number, end = new Date()): [string, string] {
   const start = new Date(end);

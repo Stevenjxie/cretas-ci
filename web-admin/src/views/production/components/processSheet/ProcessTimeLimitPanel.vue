@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTag } from '@/components/compat';
+import { ElMessageBox } from 'element-plus';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -6,7 +9,7 @@ const { t } = useT();
  * 这里只显示和登记; 能不能投料由后端在保存时判定 (409 原话由请求拦截器常驻提示)。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ElMessageBox } from 'element-plus';
+
 import {
   endProcessTimeMark,
   getPlanTimeLimits,
@@ -219,7 +222,7 @@ defineExpose({ reload });
     </div>
     <p v-if="loadFailed" class="time-limit-failed" data-testid="time-limit-load-failed">
       {{ t('production.process_time_limit_panel.text_fb4247eb23a8') }}
-      <el-button link type="primary" size="small" @click="reload">{{ t('production.process_time_limit_panel.text_df7392cc96be') }}</el-button>
+      <UButton variant="link" color="primary" size="sm" @click="reload">{{ t('production.process_time_limit_panel.text_df7392cc96be') }}</UButton>
     </p>
     <p v-if="ownershipNotice" class="time-limit-owner-notice" data-testid="time-limit-owner-notice">
       {{ ownershipNotice }}
@@ -232,9 +235,9 @@ defineExpose({ reload });
         <tr v-for="row in rows" :key="rowKey(row)" data-testid="time-limit-row">
           <td>{{ row.batchNumber || '—' }}</td>
           <td>
-            <el-tag :type="timeLimitWarns(row) ? 'warning' : TIME_LIMIT_STATE_TAGS[row.state]" size="small" data-testid="time-limit-state">
+            <CompatTag :type="timeLimitWarns(row) ? 'warning' : TIME_LIMIT_STATE_TAGS[row.state]" size="small" data-testid="time-limit-state">
               {{ stateLabel(row) }}
-            </el-tag>
+            </CompatTag>
           </td>
           <td data-testid="time-limit-remaining">{{ timeText(row) ?? '—' }}</td>
           <td>
@@ -249,43 +252,43 @@ defineExpose({ reload });
             </div>
           </td>
           <td class="time-limit-actions">
-            <el-button
+            <UButton
               v-if="row.state === 'START_MISSING'"
-              size="small"
-              type="primary"
+              size="sm"
+              color="primary"
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-start-thaw"
               @click="startThaw(row)"
-            >{{ t('production.process_time_limit_panel.text_8ef1e6841871') }}</el-button>
-            <el-button
+            >{{ t('production.process_time_limit_panel.text_8ef1e6841871') }}</UButton>
+            <UButton
               v-if="row.state === 'START_MISSING'"
-              size="small"
-              link
-              type="primary"
+              size="sm"
+              variant="link"
+              color="primary"
               :disabled="busyKey === rowKey(row)"
               data-testid="time-limit-backfill-thaw"
               @click="openBackfill(row)"
-            >{{ t('production.process_time_limit_panel.text_6592a931c851') }}</el-button>
-            <el-button
+            >{{ t('production.process_time_limit_panel.text_6592a931c851') }}</UButton>
+            <UButton color="neutral" variant="outline"
               v-if="canPause(row)"
-              size="small"
+              size="sm"
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-start-cold"
               @click="startCold(row)"
-            >{{ t('production.process_time_limit_panel.text_419b2a922a89') }}</el-button>
-            <el-button
+            >{{ t('production.process_time_limit_panel.text_419b2a922a89') }}</UButton>
+            <UButton
               v-if="row.paused && row.pauseMarkId != null"
-              size="small"
-              type="primary"
+              size="sm"
+              color="primary"
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-end-cold"
               @click="endCold(row)"
-            >{{ t('production.process_time_limit_panel.text_b0cfec1f9f6f') }}</el-button>
+            >{{ t('production.process_time_limit_panel.text_b0cfec1f9f6f') }}</UButton>
           </td>
         </tr>
       </tbody>
     </table>
-      <el-dialog
+      <CompatDialog
       v-model="backfillVisible"
       :title="t('production.process_time_limit_panel.backfill_title_d4110b24e997', { value1: backfillRow?.batchNumber ?? t('production.process_time_limit_panel.fallback_batch_5a4dd048e270') })"
       width="420px"
@@ -295,9 +298,9 @@ defineExpose({ reload });
       <p class="time-limit-backfill-tip">
         {{ t('production.process_time_limit_panel.text_c2b18e4f4f7d') }}
       </p>
-      <el-form label-position="top">
-        <el-form-item :label="t('production.process_time_limit_panel.label_90ab32d22728')" required>
-          <el-date-picker
+      <CompatForm label-position="top">
+        <CompatFormItem :label="t('production.process_time_limit_panel.label_90ab32d22728')" required>
+          <CompatDatePicker
             v-model="backfillAt"
             type="datetime"
             value-format="YYYY-MM-DDTHH:mm:ss"
@@ -307,9 +310,9 @@ defineExpose({ reload });
             style="width: 100%"
             data-testid="time-limit-backfill-at"
           />
-        </el-form-item>
-        <el-form-item :label="t('production.process_time_limit_panel.label_b07435822604')" required>
-          <el-select
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.process_time_limit_panel.label_b07435822604')" required>
+          <CompatSelect
             v-model="backfillReason"
             filterable
             allow-create
@@ -318,21 +321,21 @@ defineExpose({ reload });
             style="width: 100%"
             data-testid="time-limit-backfill-reason"
           >
-            <el-option v-for="r in backfillReasons" :key="r.value" :label="r.label" :value="r.value" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+            <CompatOption v-for="r in backfillReasons" :key="r.value" :label="r.label" :value="r.value" />
+          </CompatSelect>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
         <span v-if="backfillDisabledReason" class="time-limit-backfill-tip">{{ backfillDisabledReason }}</span>
-        <el-button @click="backfillVisible = false">{{ t('production.process_time_limit_panel.text_2cd0f3be8738') }}</el-button>
-        <el-button
-          type="primary"
+        <UButton color="neutral" variant="outline" @click="backfillVisible = false">{{ t('production.process_time_limit_panel.text_2cd0f3be8738') }}</UButton>
+        <UButton
+          color="primary"
           :disabled="!!backfillDisabledReason"
           data-testid="time-limit-backfill-submit"
           @click="submitBackfill"
-        >{{ t('production.process_time_limit_panel.text_3cf1e4dc9adc') }}</el-button>
+        >{{ t('production.process_time_limit_panel.text_3cf1e4dc9adc') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </section>
 </template>
 

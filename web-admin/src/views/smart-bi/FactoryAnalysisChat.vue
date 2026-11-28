@@ -157,6 +157,19 @@ const pending = ref(false);
 const notice = ref('');
 const error = ref('');
 const turns = ref<ChatTurn[]>([]);
+const turnsElement = ref<HTMLElement | null>(null);
+const scopeOpen = ref(false);
+let followLatest = true;
+function trackScroll() {
+  const el = turnsElement.value;
+  if (el) followLatest = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
+}
+watch(turns, async () => {
+  if (!followLatest) return;
+  await nextTick();
+  const el = turnsElement.value;
+  if (el && followLatest) el.scrollTop = el.scrollHeight;
+}, { deep: true, flush: 'pre' });
 const contextId = ref<string | null>(null);
 const catalogOpen = ref(false);
 const catalogSearch = ref('');
@@ -187,7 +200,7 @@ function catalogChartTypeLabel(chartType: string): string {
   return chartTypeNames[chartType] || '图表类型未提供';
 }
 const businessSourceLabel = computed(() => props.blacklake ? t('common.blacklakeFixed.ask.source') : '业务系统');
-const sourceLabel = computed(() => source.value === 'business' ? businessSourceLabel.value : '上传报表');
+const sourceLabel = computed(() => source.value === 'business' ? businessSourceLabel.value : t('common.factoryChat.uploadReport'));
 const selectedJointUploads = computed<FactoryJointUploads | null>(() => {
   const value = { inspectionUploadId: inspectionUploadId.value, costUploadId: costUploadId.value };
   return source.value === 'upload' && jointMode.value && validJointUploads(value, uploadId.value) ? value : null;
@@ -387,9 +400,11 @@ function periodPayload(): Pick<FactoryAnalysisRequest, 'year' | 'periodType' | '
 }
 
 function periodChanged(value: PeriodSelection) {
+  // 期间选择器挂载时也会发一次 change；还没问过问题时没有要作废的上下文，不提示「请重新提问」。
+  const hadConversation = turns.value.length > 0 || pending.value || Boolean(contextId.value);
   period.value = value;
   detailsVisible.value = false;
-  resetConversation('期间已切换，请重新提问。');
+  resetConversation(hadConversation ? '期间已切换，请重新提问。' : '');
 }
 
 function onSubjectChange(value: string | null | undefined) {
@@ -684,12 +699,57 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       <el-button :icon="Refresh" :disabled="pending" @click="resetConversation('已开启新分析上下文。')">新分析</el-button>
     </header>
 
-    <el-card shadow="never" class="factory-analysis-chat__scope">
+    <el-alert v-if="notice" type="warning" show-icon :closable="false" class="state-alert">{{ notice }}</el-alert>
+    <el-alert v-if="error" type="error" show-icon :closable="false" class="state-alert">{{ error }}</el-alert>
+
+    <div ref="turnsElement" class="turns" data-testid="factory-analysis-turns" @scroll="trackScroll">
+      <template v-for="(turn, index) in turns" :key="turn.id">
+      <hr v-if="turn.role === 'user' && index > 0" class="turn-boundary" data-testid="factory-analysis-turn-boundary">
+      <article class="turn" :class="`turn--${turn.role}`">
+        <div v-if="turn.metadata" class="turn__scope" data-testid="factory-analysis-turn-scope">工厂{{ factoryId }} · {{ turn.metadata.sourceLabel }} · {{ turn.metadata.periodLabel }} · {{ turn.metadata.scopeLabel || '全厂范围' }}</div>
+        <div class="turn__text" :data-testid="turn.role === 'assistant' ? 'factory-analysis-answer' : 'factory-analysis-question'">{{ turn.text }}</div>
+        <el-skeleton v-if="turn.loading" :rows="2" animated />
+        <template v-if="turn.role === 'assistant' && !turn.loading">
+          <div v-if="turn.clarification && turn.clarificationHasSubjects" class="clarification-note">请从上方可搜索的产品目录中明确分析对象，再点击“按当前产品重试”。</div>
+          <div v-else-if="turn.clarification" class="clarification-note">请根据上方 AI 澄清提示输入有效期间后重新提问。</div>
+          <el-button v-if="turn.clarification && turn.clarificationHasSubjects && analysisSubject" size="small" type="primary" @click="sendClarification(turn.question || lastQuestion)">按当前产品重试</el-button>
+          <div v-if="turn.facts?.length" class="facts" data-testid="factory-analysis-facts">
+            <div v-for="fact in turn.facts" :key="fact.id" class="fact"><span>{{ fact.label }}</span><strong>{{ fact.value ?? '—' }} {{ fact.unit }}</strong><small>{{ fact.source }}</small></div>
+          </div>
+          <div v-if="turn.limitations?.length" class="limitations" data-testid="factory-analysis-limitations"><strong>限制与口径</strong><ul><li v-for="item in turn.limitations" :key="item">{{ item }}</li></ul></div>
+          <el-alert v-if="turn.sourceErrors?.length" type="warning" :closable="false" show-icon data-testid="factory-analysis-source-errors"><template #title>部分数据源读取失败</template><ul><li v-for="item in turn.sourceErrors" :key="`${item.source}-${sourceErrorText(item)}`">{{ sourceErrorText(item) }}</li></ul></el-alert>
+          <div v-if="turn.recommendations?.length" class="answer-tools"><span>本次显示 {{ turn.recommendations.length }} 张真实图表</span><el-button size="small" :loading="exportLoading === 'excel'" :icon="Download" @click="exportAnswer(turn, 'excel')">Excel</el-button><el-button size="small" :loading="exportLoading === 'pdf'" @click="exportAnswer(turn, 'pdf')">PDF</el-button><el-button size="small" :loading="exportLoading === 'ppt'" @click="exportAnswer(turn, 'ppt')">PPT</el-button></div>
+          <div v-if="turn.id === activeTurnId && turn.recommendations?.length" class="answer-charts">
+            <div v-for="item in turn.recommendations" :key="item.id" class="answer-chart" :data-testid="`factory-chart-card-${item.id}`">
+              <div class="answer-chart__heading"><strong>{{ item.title }}</strong><span>{{ catalogChartTypeLabel(item.chart.chartType) }} · {{ item.unit }}</span></div>
+              <FactoryChartCanvas :option="item.chart.echartsOption" full-category-labels
+                :product-category-labels="item.analysis?.familyId === 'blacklake-production.finished.ranking'
+                  || item.analysis?.familyId === 'blacklake-cost.work-order-total.product'"
+                @ready="markChartReady(turn, item)" @click="openDetails(item, $event, turn)" />
+              <el-button link type="primary" @click="openDetails(item, undefined, turn)">查看原始明细</el-button>
+              <p v-if="item.detailStatus" class="detail-status">{{ item.detailStatus.message }}</p>
+            </div>
+          </div>
+          <div v-if="turn.followUps?.length" class="followups"><el-button v-for="followUp in turn.followUps" :key="followUp" size="small" plain @click="sendFollowUp(followUp)">{{ followUp }}</el-button></div>
+          <div v-if="turn.cacheToken && turn.status === 'answered' && !turn.clarification">
+            <el-button v-if="turn.feedback !== 'sent'" link size="small" :loading="turn.feedback === 'sending'" @click="sendAnalysisFeedback(turn)">无帮助</el-button>
+            <small v-if="turn.feedback === 'sent'" role="status">感谢反馈</small>
+            <small v-if="turn.feedback === 'error'" role="status">反馈未提交，请重试</small>
+          </div>
+          <el-button v-if="retryQuestion && turn === turns[turns.length - 1]" size="small" type="primary" @click="retryExpired">重新发送</el-button>
+        </template>
+      </article>
+      </template>
+    </div>
+
+    <form class="composer" @submit.prevent="sendQuestion()">
+      <button type="button" class="scope-toggle" :aria-expanded="scopeOpen" @click="scopeOpen = !scopeOpen">{{ sourceLabel }} · {{ subjectLabel(analysisSubject) }} · {{ t('common.factoryChat.setPeriodAndProduct') }}</button>
+    <el-card shadow="never" v-show="scopeOpen" class="factory-analysis-chat__scope">
       <div class="scope-row">
         <label>数据源</label>
         <el-select :model-value="source" data-testid="factory-analysis-source" @update:model-value="onSourceChange">
           <el-option :label="businessSourceLabel" value="business" />
-          <el-option label="上传报表" value="upload" />
+          <el-option :label="t('common.factoryChat.uploadReport')" value="upload" />
         </el-select>
         <template v-if="source === 'upload'">
           <label>{{ jointMode ? '生产报表' : '报表' }}</label>
@@ -721,53 +781,13 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       <div class="scope-hint">{{ factoryId ? `当前工厂：${factoryId} · ${subjectLabel(analysisSubject)}` : '当前账号没有所属工厂' }}</div>
     </el-card>
 
-    <el-alert v-if="notice" type="warning" show-icon :closable="false" class="state-alert">{{ notice }}</el-alert>
-    <el-alert v-if="error" type="error" show-icon :closable="false" class="state-alert">{{ error }}</el-alert>
-
-    <div class="turns" data-testid="factory-analysis-turns">
-      <article v-for="turn in turns" :key="turn.id" class="turn" :class="`turn--${turn.role}`">
-        <div v-if="turn.metadata" class="turn__scope" data-testid="factory-analysis-turn-scope">工厂{{ factoryId }} · {{ turn.metadata.sourceLabel }} · {{ turn.metadata.periodLabel }} · {{ turn.metadata.scopeLabel || '全厂范围' }}</div>
-        <div class="turn__text" :data-testid="turn.role === 'assistant' ? 'factory-analysis-answer' : 'factory-analysis-question'">{{ turn.text }}</div>
-        <el-skeleton v-if="turn.loading" :rows="2" animated />
-        <template v-if="turn.role === 'assistant' && !turn.loading">
-          <div v-if="turn.clarification && turn.clarificationHasSubjects" class="clarification-note">请从上方可搜索的产品目录中明确分析对象，再点击“按当前产品重试”。</div>
-          <div v-else-if="turn.clarification" class="clarification-note">请根据上方 AI 澄清提示输入有效期间后重新提问。</div>
-          <el-button v-if="turn.clarification && turn.clarificationHasSubjects && analysisSubject" size="small" type="primary" @click="sendClarification(turn.question || lastQuestion)">按当前产品重试</el-button>
-          <div v-if="turn.facts?.length" class="facts" data-testid="factory-analysis-facts">
-            <div v-for="fact in turn.facts" :key="fact.id" class="fact"><span>{{ fact.label }}</span><strong>{{ fact.value ?? '—' }} {{ fact.unit }}</strong><small>{{ fact.source }}</small></div>
-          </div>
-          <div v-if="turn.limitations?.length" class="limitations" data-testid="factory-analysis-limitations"><strong>限制与口径</strong><ul><li v-for="item in turn.limitations" :key="item">{{ item }}</li></ul></div>
-          <el-alert v-if="turn.sourceErrors?.length" type="warning" :closable="false" show-icon data-testid="factory-analysis-source-errors"><template #title>部分数据源读取失败</template><ul><li v-for="item in turn.sourceErrors" :key="`${item.source}-${sourceErrorText(item)}`">{{ sourceErrorText(item) }}</li></ul></el-alert>
-          <div v-if="turn.recommendations?.length" class="answer-tools"><span>本次显示 {{ turn.recommendations.length }} 张真实图表</span><el-button size="small" :loading="exportLoading === 'excel'" :icon="Download" @click="exportAnswer(turn, 'excel')">Excel</el-button><el-button size="small" :loading="exportLoading === 'pdf'" @click="exportAnswer(turn, 'pdf')">PDF</el-button><el-button size="small" :loading="exportLoading === 'ppt'" @click="exportAnswer(turn, 'ppt')">PPT</el-button></div>
-          <div v-if="turn.id === activeTurnId && turn.recommendations?.length" class="answer-charts">
-            <div v-for="item in turn.recommendations" :key="item.id" class="answer-chart" :data-testid="`factory-chart-card-${item.id}`">
-              <div class="answer-chart__heading"><strong>{{ item.title }}</strong><span>{{ catalogChartTypeLabel(item.chart.chartType) }} · {{ item.unit }}</span></div>
-              <FactoryChartCanvas :option="item.chart.echartsOption" full-category-labels
-                :product-category-labels="item.analysis?.familyId === 'blacklake-production.finished.ranking'
-                  || item.analysis?.familyId === 'blacklake-cost.work-order-total.product'"
-                @ready="markChartReady(turn, item)" @click="openDetails(item, $event, turn)" />
-              <el-button link type="primary" @click="openDetails(item, undefined, turn)">查看原始明细</el-button>
-              <p v-if="item.detailStatus" class="detail-status">{{ item.detailStatus.message }}</p>
-            </div>
-          </div>
-          <div v-if="turn.followUps?.length" class="followups"><el-button v-for="followUp in turn.followUps" :key="followUp" size="small" plain @click="sendFollowUp(followUp)">{{ followUp }}</el-button></div>
-          <div v-if="turn.cacheToken">
-            <el-button v-if="turn.feedback !== 'sent'" link size="small" :loading="turn.feedback === 'sending'" @click="sendAnalysisFeedback(turn)">无帮助</el-button>
-            <small v-if="turn.feedback === 'sent'" role="status">感谢反馈</small>
-            <small v-if="turn.feedback === 'error'" role="status">反馈未提交，请重试</small>
-          </div>
-          <el-button v-if="retryQuestion && turn === turns[turns.length - 1]" size="small" type="primary" @click="retryExpired">重新发送</el-button>
-        </template>
-      </article>
-    </div>
-
-    <el-card shadow="never" class="catalog-card">
+    <el-card v-if="catalog.length" shadow="never" class="catalog-card">
       <div class="catalog-header"><strong>可查看的图表</strong><span>{{ catalog.length }} 项</span><el-button text @click="catalogOpen = !catalogOpen">{{ catalogOpen ? '收起目录' : '展开目录' }}</el-button></div>
       <div v-if="catalogOpen"><el-input v-model="catalogSearch" clearable :prefix-icon="Search" placeholder="搜索分析主题、领域、画法或单位" aria-label="搜索授权图表目录" /><div class="catalog-list"><div v-for="item in filteredCatalog" :key="item.id" class="catalog-item"><strong>{{ item.familyLabel?.trim() || '分析主题未提供' }}</strong><span>{{ item.domain || '领域未提供' }} · {{ catalogChartTypeLabel(item.chartType) }} · {{ item.unit || '单位未提供' }}</span></div><el-empty v-if="!filteredCatalog.length" description="没有匹配的授权候选" :image-size="50" /></div></div>
     </el-card>
 
-    <form class="composer" @submit.prevent="sendQuestion()">
-      <el-input v-model="question" type="textarea" :rows="3" maxlength="1000" show-word-limit :disabled="pending" placeholder="例如：最近生产和质量表现有什么值得关注的变化？" data-testid="factory-analysis-input" />
+
+      <el-input v-model="question" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" maxlength="1000" show-word-limit :disabled="pending" placeholder="例如：最近生产和质量表现有什么值得关注的变化？" data-testid="factory-analysis-input" />
       <div class="composer__footer"><span>上下文：{{ contextId ? '已建立（仅限当前工厂、用户、角色和数据源）' : '新问题' }}</span><el-button type="primary" native-type="submit" :loading="pending" data-testid="factory-analysis-submit">发送问题</el-button></div>
     </form>
     <FactoryChartDetails v-if="detailsVisible" :key="detailsRenderKey" v-model="detailsVisible" :candidate="detailsCandidate" :point="detailsPoint" :refresh-scope="detailsScope" />
@@ -775,7 +795,7 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
 </template>
 
 <style scoped lang="scss">
-.factory-analysis-chat { padding: 8px 0 28px; }
+.factory-analysis-chat { display:flex; flex-direction:column; height:calc(100vh - 180px); min-height:420px; padding:8px 0 0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
 .factory-analysis-chat__header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:16px; }
 .factory-analysis-chat__header h2 { display:flex; gap:8px; align-items:center; margin:0; font-size:20px; }
 .factory-analysis-chat__header p { margin:6px 0 0; color:var(--el-text-color-secondary); font-size:13px; }
@@ -792,11 +812,17 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 800px;
-  margin: 0 auto 16px;
-  padding: 0 16px;
+  width:100%;
+  flex:1 1 0;
+  min-height:0;
+  overflow-y:auto;
+  margin: 0;
+  padding: 0 16px 16px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
+.turn-boundary { width:100%; border:0; border-top:1px solid var(--el-border-color-lighter); margin:16px 0; }
+.turn__label { color:var(--el-text-color-secondary); font-size:13px; font-weight:600; margin-bottom:8px; }
+.scope-toggle { border:0; background:transparent; color:var(--el-color-primary); cursor:pointer; padding:8px 0; text-align:left; }
 .turn { box-sizing: border-box; min-width: 0; }
 .turn--assistant {
   width: 100%;
@@ -828,7 +854,7 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
 .catalog-header { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }.catalog-header span { color:var(--el-text-color-secondary); font-size:12px; }.catalog-header .el-button { margin-left:auto; }
 .catalog-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-top:10px; max-height:300px; overflow:auto; }
 .catalog-item { display:flex; flex-direction:column; gap:2px; padding:8px; border:1px solid var(--el-border-color-lighter); border-radius:6px; font-size:12px; }.catalog-item span,.catalog-item small { color:var(--el-text-color-secondary); }
-.composer { padding:12px; border:1px solid var(--el-border-color); border-radius:10px; background:var(--el-bg-color); }.composer__footer { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:8px; color:var(--el-text-color-secondary); font-size:12px; }
+.composer { position:sticky; bottom:0; flex:none; max-height:60%; overflow-y:auto; padding:12px; border:1px solid var(--el-border-color); border-radius:10px; background:var(--el-bg-color); }.composer__footer { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:8px; color:var(--el-text-color-secondary); font-size:12px; }
 @media (max-width:800px) { .answer-charts,.catalog-list { grid-template-columns:1fr; }.factory-analysis-chat__header { flex-direction:column; }.scope-row :deep(.period-selector) { min-width:100%; }.scope-row .el-select { flex:1; min-width:180px; } }
 @media (max-width: 420px) { .turn--user { max-width: min(78%, 320px); } }
 </style>

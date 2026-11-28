@@ -13,13 +13,13 @@ const option = computed(() => {
     animation: false,
     tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
     grid: { top: 22, left: 20, right: 25, bottom: points.length > 10 ? 62 : 34, containLabel: true },
-    xAxis: { type: 'category', data: points.map(point => point.label), axisLabel: { width: 130, overflow: 'truncate', hideOverlap: false } },
+    xAxis: { type: 'category', data: points.map(point => point.label), axisLabel: { width: 130, overflow: 'truncate', hideOverlap: true } },
     yAxis: { type: 'value', name: unit, scale: unit === '%' },
     dataZoom: points.length > 10 ? [{ type: 'slider', startValue: 0, endValue: 9 }] : [],
     series: [{ type: kind, name: title, data: points.map(point => point.value), color: '#0f766e', barMaxWidth: 32 }],
     ...(props.compact && { media: [
       { query: { maxWidth: 720 }, option: { xAxis: { axisLabel: { width: 72, hideOverlap: true } } } },
-      { option: { xAxis: { axisLabel: { width: 130, hideOverlap: false } } } },
+      { option: { xAxis: { axisLabel: { width: 130, hideOverlap: true } } } },
     ] }),
   };
 });

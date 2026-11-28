@@ -13,7 +13,7 @@ import java.util.Map;
  * B476/B478: 统一 AI 入口按「工厂数据在哪」分工。
  *
  * <p>工厂有 ACTIVE 黑湖授权 = 它的生产/不良/出成率在黑湖快照 (SmartBI 事实表), 不在本系统表里。
- * 生产类 Tool 用决策模型给的结构化参数 (指标/起止日期) 调 Python 结构化接口作答; 不读句子、不新建 IntentHandler。
+ * 生产类 Tool 用决策模型给的结构化参数 (指标/起止日期) 调 Python 结构化接口作答，不读句子。
  * Python 不可用 ⇒ 如实报错, ⛔ 不回 0、不回本系统空表 (0 当没数据是错数)。
  *
  * <p>结果用 {@link #KEY} 标记, {@code ResultFormatterServiceImpl.format} 最先识别并原样作为回答。

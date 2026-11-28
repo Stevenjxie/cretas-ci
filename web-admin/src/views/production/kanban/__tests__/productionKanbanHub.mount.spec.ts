@@ -1,7 +1,7 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
-import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * 生产看板 hub —— 行为验收 (硬约束 9)。见 inventoryQueryHub.mount.spec.ts 头部说明。
@@ -50,7 +50,7 @@ beforeEach(() => {
 });
 
 function mountHub() {
-  return mount(ProductionKanbanHub, { global: { plugins: [ElementPlus], stubs: { UTabs: nuxtPilotStubs.UTabs, UAlert: nuxtPilotStubs.UAlert } } });
+  return mount(ProductionKanbanHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
 }
 
 describe('生产看板 hub —— 3 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
@@ -105,7 +105,7 @@ describe('生产看板 hub —— 3 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'pending-queue' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['未完成计划队列', '备货看板', '交货预警']);
     wrapper.unmount();
@@ -115,7 +115,7 @@ describe('生产看板 hub —— 3 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'pending-queue' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const deliveryTabItem = outerHeader.findAll('[role="tab"]')[2];
     expect(deliveryTabItem.text()).toBe('交货预警');
     await deliveryTabItem.trigger('click');

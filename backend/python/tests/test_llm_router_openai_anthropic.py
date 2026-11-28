@@ -414,7 +414,7 @@ def test_matcher_choose_falls_back_to_logprobs_when_native_fails(monkeypatch):
     async def native_fails(*a, **k):
         raise llm_router.LLMChainExhausted("decision_choice", ["openai/gpt-6-luna: timeout"])
 
-    async def logprob_call(self, payload, body_validator=None, content_validator=None):
+    async def logprob_call(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
         calls.append(payload)
         top = [{"token": "A", "logprob": math.log(0.7)}, {"token": "B", "logprob": math.log(0.3)}]
         return {"choices": [{"message": {"content": "A"}, "logprobs": {"content": [{"top_logprobs": top}]}}]}

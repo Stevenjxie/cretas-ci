@@ -184,12 +184,12 @@ def test_counter_failure_never_changes_the_result(monkeypatch):
 ROWS2 = [{"intent_code": "INVENTORY", "intent_name": "库存"}, {"intent_code": "COLD", "intent_name": "冷库"}]
 
 
-async def _qwen_ok(self, payload, body_validator=None, content_validator=None):
+async def _qwen_ok(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
     top = [{"token": "A", "logprob": math.log(0.7)}, {"token": "B", "logprob": math.log(0.3)}]
     return {"choices": [{"message": {"content": "A"}, "logprobs": {"content": [{"top_logprobs": top}]}}]}
 
 
-async def _qwen_fails(self, payload, body_validator=None, content_validator=None):
+async def _qwen_fails(self, payload, body_validator=None, content_validator=None, *, free_logprobs_only=False):
     raise llm_router.LLMChainExhausted("decision", ["dashscope/qwen: quota 403"])
 
 

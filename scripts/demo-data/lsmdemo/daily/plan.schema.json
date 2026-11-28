@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["date", "batches"],
+  "properties": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "batches": {
+      "type": "array", "minItems": 1, "maxItems": 5,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["sku", "supplier", "customer", "planned_boxes", "yield_pct", "purchases", "sales_boxes", "quality"],
+        "properties": {
+          "sku": {"$ref": "#/$defs/name"},
+          "supplier": {"$ref": "#/$defs/name"},
+          "customer": {"$ref": "#/$defs/name"},
+          "planned_boxes": {"type": "integer", "minimum": 86, "maximum": 96},
+          "sales_boxes": {"type": "integer", "minimum": 86, "maximum": 96},
+          "yield_pct": {"type": "integer", "minimum": 86, "maximum": 96},
+          "purchases": {
+            "type": "array", "minItems": 2, "maxItems": 20,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["material", "quantity"],
+              "properties": {
+                "material": {"$ref": "#/$defs/name"},
+                "quantity": {"type": "number", "exclusiveMinimum": 0, "maximum": 120}
+              }
+            }
+          },
+          "quality": {
+            "type": "object", "additionalProperties": false, "required": ["finished_result", "rejected_boxes"],
+            "properties": {
+              "finished_result": {"const": "PASS"},
+              "rejected_boxes": {"type": "integer", "minimum": 0, "maximum": 8}
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "equipment": {"$ref": "#/$defs/name"},
+        "cold_chain": {"$ref": "#/$defs/name"},
+        "attendance": {"$ref": "#/$defs/name"}
+      }
+    }
+  },
+  "$defs": {"name": {"type": "string", "minLength": 1, "maxLength": 120}}
+}

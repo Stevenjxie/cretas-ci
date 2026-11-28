@@ -215,8 +215,9 @@ function pinDraggedReference(event: DragEvent): void {
       </div>
     </div>
 
-    <!-- Sprint 4 W1 C-INLINE-CS-1: 在线客服浮动入口 (固定右下角) -->
-    <InlineCustomerService v-if="!isReferenceFrame" :service-url="customerServiceUrl" />
+    <!-- Sprint 4 W1 C-INLINE-CS-1: 在线客服浮动入口 (固定右下角)。没配置客服地址时不显示：
+         否则客户点开只看到「客服系统尚未配置」和环境变量名，还挡住页面右下角。 -->
+    <InlineCustomerService v-if="!isReferenceFrame && customerServiceUrl.trim()" :service-url="customerServiceUrl" />
   </div>
 </template>
 

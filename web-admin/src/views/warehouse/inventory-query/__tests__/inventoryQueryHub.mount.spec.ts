@@ -1,7 +1,7 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
-import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * 库存查询 hub —— 行为验收 (硬约束 9)。
@@ -63,7 +63,7 @@ beforeEach(() => {
 
 function mountHub() {
   return mount(InventoryQueryHub, {
-    global: { plugins: [ElementPlus], stubs: { UTabs: nuxtPilotStubs.UTabs, UAlert: nuxtPilotStubs.UAlert } },
+    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
   });
 }
 
@@ -133,11 +133,11 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'by-warehouse' };
     const wrapper = mountHub();
     await flushPromises();
-    // 只看**最外层** [data-slot="list"] (第一个匹配), by-warehouse 页面自己内部
+    // 只看**最外层** .el-tabs__header (第一个匹配), by-warehouse 页面自己内部
     // 也有一层 el-tabs (原料库存/成品库存/总览), 那是嵌套的, 不算在本 hub 的
     // 顶层导航里 —— 用 findAll({name}) 会把嵌套的也数进来, 所以按 DOM 结构取
     // 第一个 header 再在它下面找 item。
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     expect(outerHeader.exists()).toBe(true);
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
     expect(labels).toEqual(['分仓库存查询', '总库存查询', '库存批次查询', '半成品库存', '成品库存']);
@@ -148,7 +148,7 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     mockRoute.query = { tab: 'by-warehouse' };
     const wrapper = mountHub();
     await flushPromises();
-    const outerHeader = wrapper.find('[data-slot="list"]');
+    const outerHeader = wrapper.find('[role="tablist"]');
     const totalTabItem = outerHeader.findAll('[role="tab"]')[1];
     expect(totalTabItem.text()).toBe('总库存查询');
     await totalTabItem.trigger('click');

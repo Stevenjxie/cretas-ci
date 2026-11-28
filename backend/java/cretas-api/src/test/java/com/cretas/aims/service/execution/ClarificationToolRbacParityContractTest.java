@@ -441,14 +441,21 @@ class ClarificationToolRbacParityContractTest {
     void executionSideGateInventoryIsPinned() throws Exception {
         Path dispatch = Path.of("src/main/java/com/cretas/aims/service/execution/ToolDispatchService.java");
         String src = java.nio.file.Files.readString(dispatch);
-        // 执行期的门 = executeWithToolInScope 本体 + 它委托的两个门方法 (PR-3b 把准入 / 旧角色检查的回复抽成一份,
-        // 预览出口也调它们); 三段拼起来数, 清单口径不变
+        // 执行期的门包括本体及它委托的准入、旧角色检查和只读写拦截回复；清单口径不变。
         String executeBody = methodBody(src, "    private IntentExecuteResponse executeWithToolInScope(");
         assertThat(count(executeBody, "admissionRefusalResponse(")).as("执行出口真的调准入门").isEqualTo(1);
         assertThat(count(executeBody, "legacyRoleDeniedResponse(")).as("执行出口真的调旧角色检查").isEqualTo(1);
+        assertThat(count(executeBody, "return IntentTurnSharedSteps.readModeWriteBlockedResponse(intent);"))
+                .as("执行出口真的返回共享的只读写拦截回复").isEqualTo(1);
+        String sharedSteps = java.nio.file.Files.readString(dispatch.resolveSibling("IntentTurnSharedSteps.java"));
+        String readModeDelegate = methodBody(sharedSteps,
+                "    static IntentExecuteResponse readModeWriteBlockedResponse(AIIntentConfig intent)");
+        assertThat(count(readModeDelegate, "return readModeWriteBlockedResponse(intent, false);"))
+                .as("工具执行出口委托给共享关口且不给出操作入口").isEqualTo(1);
         String body = executeBody
                 + methodBody(src, "    private IntentExecuteResponse admissionRefusalResponse(")
-                + methodBody(src, "    private IntentExecuteResponse legacyRoleDeniedResponse(");
+                + methodBody(src, "    private IntentExecuteResponse legacyRoleDeniedResponse(")
+                + methodBody(sharedSteps, "    static IntentExecuteResponse readModeWriteBlockedResponse(AIIntentConfig intent,");
 
         Map<String, Integer> statuses = new java.util.TreeMap<>();
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\.status\\(\"([A-Z_]+)\"\\)").matcher(body);
