@@ -1,0 +1,134 @@
+"""Call only the Aurora loopback Ollama daemon, yielding resources to F006."""
+
+import json
+import runpy
+import socket
+import threading
+import time
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+
+from plan import InvalidPlan, SCHEMA, prompt, unique_json, validate
+
+
+MODELS = ("qwen3.5:27b", "qwen3:14b")
+PORT = 11434
+GUARD_FILE = Path(__file__).resolve().parents[4] / "scripts/ops/aurora_chart_gateway.py"
+
+
+class ModelUnavailable(RuntimeError):
+    pass
+
+
+def tags(port=PORT):
+    conn = HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", "/api/tags")
+        with conn.getresponse() as response:
+            if response.status != 200:
+                raise ModelUnavailable("local model inventory rejected the request")
+            data = json.loads(response.read(256 * 1024))
+        return {item["name"] for item in data["models"]
+                if item.get("digest") and not item.get("remote_host") and not item.get("remote_model")}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        raise ModelUnavailable("local model inventory unavailable") from None
+    finally:
+        conn.close()
+
+
+def query(tag, message):
+    guard = runpy.run_path(str(GUARD_FILE))
+    deadline = time.monotonic() + 240
+    done = threading.Event()
+    interrupted = threading.Event()
+    conn = HTTPConnection("127.0.0.1", PORT, timeout=240)
+    watcher = None
+    try:
+        revision = guard["idle_gateway_revision"]()
+        guard["require_memory"](65)
+        guard["require_empty_ollama"]()
+        if guard["idle_gateway_revision"]() != revision:
+            raise ModelUnavailable("F006 admission state changed")
+        conn.connect()
+        upstream = conn.sock
+
+        def monitor():
+            while not done.wait(0.25):
+                try:
+                    guard["require_idle_f006_socket"]()
+                    guard["require_memory"](15)
+                    if time.monotonic() >= deadline or guard["idle_gateway_revision"]() != revision:
+                        raise ModelUnavailable("F006 admission changed or inference deadline expired")
+                except Exception:
+                    interrupted.set()
+                    try:
+                        upstream.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+
+        watcher = threading.Thread(target=monitor)
+        watcher.start()
+        body = {"model": tag, "messages": [{"role": "user", "content": message}], "format": SCHEMA,
+                "stream": True, "think": False, "keep_alive": 0,
+                "options": {"num_ctx": 4608, "num_batch": 32, "num_predict": 2400, "temperature": 0.3}}
+        conn.request("POST", "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        pieces = []
+        total = 0
+        with conn.getresponse() as response:
+            if response.status != 200:
+                raise ModelUnavailable("local model rejected inference")
+            while line := response.readline(64 * 1024):
+                total += len(line)
+                if total > 3 * 1024 * 1024:
+                    raise InvalidPlan("model response exceeded the output limit")
+                chunk = json.loads(line)
+                if chunk.get("model") != tag or chunk.get("error") or interrupted.is_set():
+                    raise ModelUnavailable("model identity or runtime guard failed")
+                pieces.append(chunk.get("message", {}).get("content", ""))
+                if chunk.get("done"):
+                    if chunk.get("done_reason") != "stop":
+                        raise InvalidPlan("model output did not complete")
+                    return "".join(pieces)
+        raise ModelUnavailable("local model stream ended without completion")
+    except (InvalidPlan, ModelUnavailable):
+        raise
+    except Exception:
+        raise ModelUnavailable("local inference unavailable or preempted") from None
+    finally:
+        done.set()
+        conn.close()
+        if watcher:
+            watcher.join()
+
+
+def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
+    installed = list_tags()
+    candidates = [tag for tag in MODELS if tag in installed]
+    if not candidates:
+        raise ModelUnavailable("no approved local model installed")
+    error = None
+    for attempt in range(1, 4):
+        if attempt > 1:
+            # Ollama can still be unloading the previous keep_alive=0 request.
+            time.sleep(2)
+        tag = candidates[0]
+        record = {"source": "Aurora loopback Ollama", "tag": tag, "attempt": attempt}
+        audit.append(record)
+        started = time.monotonic()
+        try:
+            content = infer(tag, prompt(day, catalog, history, error))
+            plan = validate(unique_json(content), day, catalog)
+        except ModelUnavailable:
+            error = "local inference unavailable"
+            if len(candidates) > 1:
+                candidates.pop(0)
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            error = str(exc) if isinstance(exc, InvalidPlan) else "malformed JSON"
+        else:
+            record["outcome"] = "validated"
+            return plan
+        finally:
+            record["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        record["outcome"] = error
+    raise ModelUnavailable("no valid business plan after three local attempts")

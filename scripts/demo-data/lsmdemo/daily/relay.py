@@ -1,0 +1,211 @@
+"""Windows reads 47 through its existing SSH identity; Aurora exchanges only scoped queries."""
+
+import argparse
+import base64
+import json
+import os
+import re
+import shlex
+import socket
+import stat
+import subprocess
+import sys
+import time
+from decimal import Decimal
+from pathlib import Path
+
+import reads
+from chain import EXPAND, PILOT, verify_gateway
+from p2r3_db import DATABASES, REMOTE, TOKEN
+
+
+STATE = Path.home() / ".local/share/cretas-lsmdemo-daily"
+SOCKET_NAME = "windows-readback.sock"
+REQUEST_BYTES = 64 * 1024
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
+               "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3")
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+class ReadbackUnavailable(RuntimeError):
+    pass
+
+
+def queries():
+    """Match the exact checked-in SQL before sending any request to 47."""
+    defaults = ("cretas_prod_db", "smartbi_prod_db")
+    sql = {name: defaults[0] for name in (
+        reads.read_statement(reads.COUNT_SQL),
+        reads.read_statement(reads.PACKAGING_LOTS_SQL),
+        reads.read_statement(reads.PACKAGING_CONSUMPTION_SQL),
+        (reads.HERE / "catalog.sql").read_text(encoding="utf-8"),
+        (reads.HERE.parent / "p2r2-pilot-preflight.sql").read_text(encoding="utf-8"),
+        (reads.HERE.parent / "p2r2-chain-readback.sql").read_text(encoding="utf-8"),
+    )}
+    for function in (reads.key_owners, reads.equipment_alerts_are_local, reads.workshop_packaging, reads.facts):
+        statement, = [value for value in function.__code__.co_consts
+                      if isinstance(value, str) and value.lstrip().startswith(("SELECT ", "WITH "))]
+        sql[reads.read_statement(statement)] = defaults[1] if function is reads.facts else defaults[0]
+    expansion = EXPAND["Expansion"]
+    for method in (expansion.reconcile_plan_before_creation, expansion.reconcile_delivery_collision,
+                   expansion.reconcile_receipt_collision, expansion.recover_committed_settlement,
+                   expansion.verify_yield):
+        statement, = [value for value in method.__code__.co_consts
+                      if isinstance(value, str) and value.startswith("BEGIN ") and "READ ONLY;" in value]
+        sql[statement] = defaults[0]
+    sql[(reads.HERE.parent / "p2r2-side-effects.sql").read_text(encoding="utf-8")] = defaults[1]
+    return sql
+
+
+class WindowsReads:
+    def __init__(self, state, *, connect_seconds=90):
+        self.path = state / SOCKET_NAME
+        self.connect_seconds = connect_seconds
+
+    def __enter__(self):
+        deadline = time.monotonic() + self.connect_seconds
+        while True:
+            self.conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.conn.settimeout(40)
+            try:
+                self.conn.connect(str(self.path))
+                self.stream = self.conn.makefile("rwb")
+                return self
+            except OSError:
+                self.conn.close()
+                if time.monotonic() >= deadline:
+                    raise ReadbackUnavailable("Windows readback relay unavailable") from None
+                time.sleep(1)
+
+    def __exit__(self, *_):
+        self.stream.close()
+        self.conn.close()
+
+    def request(self, packet):
+        try:
+            self.stream.write(json.dumps(packet).encode("ascii") + b"\n")
+            self.stream.flush()
+            result = json.loads(self.stream.readline())
+        except (OSError, ValueError):
+            raise ReadbackUnavailable("Windows readback relay interrupted") from None
+        if result.get("exit_code") != 0:
+            raise ReadbackUnavailable("Windows readback query failed")
+        return result["output"]
+
+    def rows(self, sql, variables=None, database="cretas_prod_db"):
+        output = self.request({"database": database, "sql": sql,
+                               "variables": {key: str(value) for key, value in (variables or {}).items()}})
+        return [json.loads(line, parse_float=Decimal) for line in output.splitlines() if line]
+
+    def gateway(self):
+        return json.loads(self.request({"gateway": True}))
+
+
+def listen(seconds):
+    import fcntl
+
+    os.umask(0o077)
+    path = STATE / SOCKET_NAME
+    with (STATE / "windows-readback.lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path.exists():
+            if not stat.S_ISSOCK(path.lstat().st_mode):
+                raise RuntimeError("Unexpected Windows readback socket path")
+            path.unlink()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            try:
+                listener.listen(1)
+                listener.settimeout(seconds)
+                print("READY", flush=True)
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rwb") as stream:
+                    conn.settimeout(1800)
+                    for line in iter(lambda: stream.readline(REQUEST_BYTES + 1), b""):
+                        if len(line) > REQUEST_BYTES or not line.endswith(b"\n"):
+                            raise ValueError("Invalid Windows readback packet")
+                        sys.stdout.buffer.write(line)
+                        sys.stdout.buffer.flush()
+                        response = sys.stdin.buffer.readline()
+                        if not response:
+                            raise ReadbackUnavailable("Missing Windows readback response")
+                        stream.write(response)
+                        stream.flush()
+            finally:
+                path.unlink()
+
+
+def respond(packet, allow, pg_stream, ssh):
+    if packet == {"gateway": True}:
+        return {"exit_code": 0, "output": json.dumps(verify_gateway("aliyun-new", ssh=ssh))}
+    sql, database, variables = packet["sql"], packet["database"], packet["variables"]
+    if (set(packet) != {"sql", "database", "variables"} or database not in DATABASES
+            or allow.get(sql) != database or not isinstance(variables, dict)
+            or set(variables) != set(re.findall(r":'([a-z_]+)'", sql))
+            or not all(TOKEN.fullmatch(key) and isinstance(value, str) and TOKEN.fullmatch(value)
+                       for key, value in variables.items())):
+        raise ValueError("Query outside the daily read-only allowlist")
+    pg_stream.stdin.write(json.dumps(packet).encode("ascii") + b"\n")
+    pg_stream.stdin.flush()
+    result = json.loads(pg_stream.stdout.readline())
+    # psql and SSH diagnostics stay out of cross-host packets and status.
+    return {"exit_code": result["exit_code"], "output": result["output"] if result["exit_code"] == 0 else ""}
+
+
+def serve(args):
+    allow = queries()
+    # The checked-in allowlist is the first restriction. PostgreSQL also defaults to read-only.
+    read_only = REMOTE.replace("'postgres', 'psql'", "'postgres', 'env', 'PGOPTIONS=-c default_transaction_read_only=on "
+                               "-c statement_timeout=25000', 'psql'", 1)
+    if read_only == REMOTE:
+        raise RuntimeError("Could not enforce read-only PostgreSQL sessions")
+    path = f"{args.source}/relay.py"
+    aurora = shlex.join((str(args.python), "-B", path, "listen", "--seconds", str(args.seconds)))
+    encoded = base64.b64encode(read_only.encode("utf-8")).decode("ascii")
+    pg = shlex.join(("python3", "-u", "-c", f"exec(__import__('base64').b64decode('{encoded}'))"))
+    options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                   creationflags=CREATE_NO_WINDOW)
+    with subprocess.Popen([args.ssh, *SSH_OPTIONS, "aurora-mini-pomelox", aurora], **options) as remote:
+        try:
+            if remote.stdout.readline() != b"READY\n":
+                return 2
+            with subprocess.Popen([args.ssh, *SSH_OPTIONS, "aliyun-new", pg], **options) as database:
+                try:
+                    for line in iter(lambda: remote.stdout.readline(REQUEST_BYTES + 1), b""):
+                        try:
+                            result = respond(json.loads(line), allow, database, args.ssh)
+                        except (OSError, RuntimeError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+                            result = {"exit_code": 2, "output": ""}
+                        remote.stdin.write(json.dumps(result).encode("ascii") + b"\n")
+                        remote.stdin.flush()
+                finally:
+                    database.stdin.close()
+                    if database.poll() is None:
+                        database.terminate()
+            return 0 if remote.wait(timeout=10) == 0 else 2
+        finally:
+            if remote.poll() is None:
+                remote.terminate()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("listen", "serve"))
+    parser.add_argument("--source")
+    parser.add_argument("--python")
+    parser.add_argument("--seconds", type=int, default=420)
+    parser.add_argument("--ssh", default="ssh")
+    args = parser.parse_args()
+    try:
+        if args.mode == "listen":
+            listen(args.seconds)
+            return 0
+        if not args.source or not args.python:
+            parser.error("Windows requires the Aurora source and interpreter paths")
+        return serve(args)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
