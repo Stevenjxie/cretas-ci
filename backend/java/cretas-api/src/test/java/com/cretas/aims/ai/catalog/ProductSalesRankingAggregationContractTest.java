@@ -30,6 +30,31 @@ class ProductSalesRankingAggregationContractTest {
             assertThat(result.get(1).getProductTypeId()).isEqualTo("B");
         }
     }
+
+    @Test
+    void quantityFoldsHistoricalAliasesAndKeepsUnlikeUnitsApart() {
+        var repo = mock(SalesOrderItemRepository.class);
+        var rows = List.of(quantity("box", "2"), quantity("盒", "3"), quantity("case", "4"), quantity("箱", "5"),
+                quantity("个", "6"), quantity("只", "7"));
+        when(repo.rankSalesQuantityByProduct(anyString(), any(), any(), any(), anyBoolean(), anyList()))
+                .thenReturn(rows);
+        var service = new ProductSalesRankingService(repo, mock(DataScopeResolver.class));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "platform_admin"))) {
+            assertThat(service.rankQuantity("F006", LocalDate.now(), LocalDate.now())).singleElement()
+                    .satisfies(result -> assertThat(result.getQuantitiesByUnit()).hasSize(4)
+                            .containsEntry("盒", new BigDecimal("5")).containsEntry("箱", new BigDecimal("9"))
+                            .containsEntry("个", new BigDecimal("6")).containsEntry("只", new BigDecimal("7")));
+        }
+    }
+
+    private SalesOrderItemRepository.SalesQuantityBucket quantity(String unit, String quantity) {
+        var bucket = mock(SalesOrderItemRepository.SalesQuantityBucket.class);
+        when(bucket.getProductTypeId()).thenReturn("A");
+        when(bucket.getUnit()).thenReturn(unit);
+        when(bucket.getQuantity()).thenReturn(new BigDecimal(quantity));
+        return bucket;
+    }
     private SalesOrderItemRepository.SalesRankingRow row(String product, String unit, String quantity, String amount) {
         var row = mock(SalesOrderItemRepository.SalesRankingRow.class);
         when(row.getProductTypeId()).thenReturn(product); when(row.getProductName()).thenReturn(product);

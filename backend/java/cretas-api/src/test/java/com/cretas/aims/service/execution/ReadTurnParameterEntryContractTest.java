@@ -648,31 +648,35 @@ class ReadTurnParameterEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
-    @DisplayName("口径 6「不是金额，是数量」: 开头说明暂时只能按金额排, 同时给出按金额的排行 (时间沿用上一轮)")
-    void unsupportedQuantityMetricStatesTheLimitAndStillRanksByAmount(Entry entry) throws Exception {
+    @DisplayName("「不是金额，是数量」按销量排名，并沿用上一轮日期")
+    void correctedQuantityMetricUsesThePreviousDateRange(Entry entry) throws Exception {
         Harness h = new Harness(entry);
+        String amountQuestion = "上个月产品销售数量和金额排行，按销售金额排";
         h.recognize("上个月产品销售排行", h.salesRanking);
         h.recognize("不是金额，是数量", h.salesRanking);
-        h.recognize("上个月产品销售数量和金额排行", h.salesRanking);
+        h.recognize(amountQuestion, h.salesRanking);
+        org.mockito.Mockito.doReturn(Map.of("metric", "quantity")).when(h.dispatch)
+                .extractParametersWithLLM(eq(FACTORY), eq("不是金额，是数量"), any(), anyMap());
+        org.mockito.Mockito.doReturn(Map.of("metric", "amount")).when(h.dispatch)
+                .extractParametersWithLLM(eq(FACTORY), org.mockito.ArgumentMatchers.contains("按销售金额排"), any(), anyMap());
 
         IntentExecuteResponse first = h.say("上个月产品销售排行");
         IntentExecuteResponse corrected = h.say("不是金额，是数量");
-        // 阴性对照: 同时点名金额 (按金额排、顺带看数量) 照常执行, 不加限制说明
-        IntentExecuteResponse both = h.say("上个月产品销售数量和金额排行");
+        IntentExecuteResponse both = h.say(amountQuestion);
 
         assertThat(first.getStatus()).as(first.getMessage()).isIn("SUCCESS", "COMPLETED");
         assertThat(corrected.getStatus()).as(corrected.getMessage()).isIn("SUCCESS", "COMPLETED");
-        assertThat(corrected.getMessage()).startsWith("「产品销售排行」暂时只能按金额排，不能按销售数量排");
-        assertThat(corrected.getFormattedText()).startsWith("「产品销售排行」暂时只能按金额排，不能按销售数量排");
-        assertThat(String.valueOf(corrected.getResultData())).contains("冻品A");
-        assertThat(notices(corrected)).singleElement().satisfies(notice -> assertThat(notice)
-                .containsEntry("kind", "UNSUPPORTED_OPTION").containsEntry("parameter", "metric")
-                .containsEntry("requested", "quantity").containsEntry("applied", "amount"));
+        assertThat(first.getMessage()).contains("按销售金额排序");
+        assertThat(corrected.getMessage()).contains("销售数量排行", "冻品A 10 kg");
+        assertThat(corrected.getFormattedText()).contains("销售数量排行", "冻品A 10 kg");
+        assertThat(String.valueOf(corrected.getResultData())).contains("冻品A", "rankingsByUnit");
+        assertThat(corrected.getMetadata()).doesNotContainKey("readNotices");
         assertThat(sources(corrected)).containsEntry("startDate", "INHERITED").containsEntry("endDate", "INHERITED");
         assertThat(both.getStatus()).as(both.getMessage()).isIn("SUCCESS", "COMPLETED");
         assertThat(both.getMetadata()).doesNotContainKey("readNotices");
-        assertThat(both.getMessage()).doesNotContain("暂时只能");
-        verify(h.ranking, times(3)).rank(eq(FACTORY), eq(lastMonthStart), eq(lastMonthEnd));
+        assertThat(both.getMessage()).contains("按销售金额排序").doesNotContain("暂时只能");
+        verify(h.ranking, times(2)).rank(eq(FACTORY), eq(lastMonthStart), eq(lastMonthEnd));
+        verify(h.ranking).rankQuantity(eq(FACTORY), eq(lastMonthStart), eq(lastMonthEnd));
     }
 
     // ------------------------------------------------------------------ 口径 1 / 7: 默认时间与默认条数
@@ -908,8 +912,11 @@ class ReadTurnParameterEntryContractTest {
             SalesOrderItemRepository.SalesRankingRow row = mock(SalesOrderItemRepository.SalesRankingRow.class);
             when(row.getProductName()).thenReturn("冻品A");
             when(row.getQuantity()).thenReturn(BigDecimal.TEN);
+            when(row.getProductTypeId()).thenReturn("SKU-A");
+            when(row.getQuantitiesByUnit()).thenReturn(Map.of("kg", BigDecimal.TEN));
             when(row.getAmount()).thenReturn(BigDecimal.valueOf(100));
             when(ranking.rank(anyString(), any(), any())).thenReturn(List.of(row));
+            when(ranking.rankQuantity(anyString(), any(), any())).thenReturn(List.of(row));
 
             orderList = intent("ORDER_LIST", "销售订单查询", "order_list");
             materialBatches = intent("MATERIAL_BATCH_QUERY", "原料批次查询", "material_batch_query");

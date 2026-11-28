@@ -40,7 +40,7 @@ public class OrderListTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "查询销售订单列表，数据来自 sales_orders；支持分页和销售订单状态筛选。";
+        return "查询销售订单列表，按记录创建时间从近到远排列；支持按下单日期范围、页码和销售订单状态筛选。";
     }
 
     @Override

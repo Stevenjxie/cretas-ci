@@ -901,6 +901,11 @@ public class ToolDispatchService {
 
             // Learned rules, LLM extraction and resolved references are all untrusted inputs.
             // Re-bind the authenticated principal immediately before hashing and Tool execution.
+            if (!boundConfirmation) {
+                params.put("userInput", userInputToUse);
+                if (originalInput != null) params.put("originalUserInput", originalInput);
+                else params.remove("originalUserInput");
+            }
             TrustedExecutionContext.enforcePrincipal(params, factoryId, userId, userRole);
 
             // This approved stock READ tool always needs Gateway identity, row and price scope,
@@ -951,6 +956,7 @@ public class ToolDispatchService {
             // scope can change between turns, and old entries predate voucher filtering.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
+                    && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !VOUCHER_REPORT_TOOLS.contains(tool.getToolName());
             if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {

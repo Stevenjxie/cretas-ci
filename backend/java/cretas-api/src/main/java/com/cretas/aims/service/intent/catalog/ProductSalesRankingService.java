@@ -7,8 +7,10 @@ import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,17 @@ public class ProductSalesRankingService {
     public List<SalesOrderItemRepository.SalesRankingRow> rank(String factoryId,
                                                                LocalDate startDate,
                                                                LocalDate endDate) {
+        return rank(factoryId, startDate, endDate, false);
+    }
+
+    @com.cretas.aims.annotation.DataScope("created_by")
+    public List<SalesOrderItemRepository.SalesRankingRow> rankQuantity(String factoryId, LocalDate startDate,
+                                                                       LocalDate endDate) {
+        return rank(factoryId, startDate, endDate, true);
+    }
+
+    private List<SalesOrderItemRepository.SalesRankingRow> rank(String factoryId, LocalDate startDate,
+                                                                LocalDate endDate, boolean includeUnpriced) {
         var actor = AuthenticatedActor.fromCurrentExecution().orElseThrow(
                 () -> new BusinessException(401, "缺少销售排名数据访问身份"));
         if (!actor.hasFactoryBypass() && (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))) {
@@ -53,8 +66,12 @@ public class ProductSalesRankingService {
                     : dataScopeResolver.resolveCreatedByChain(scope);
             if (owners == null || owners.isEmpty()) owners = List.of(scope.getUserId());
         }
-        var buckets = salesOrderItemRepository.rankSalesByProduct(factoryId, startDate, endDate,
-                OrderUsageWhitelists.SO_ALL, filtered, owners);
+        var buckets = includeUnpriced
+                ? salesOrderItemRepository.rankSalesQuantityByProduct(factoryId, startDate, endDate,
+                        OrderUsageWhitelists.SO_ALL, filtered, owners).stream()
+                        .map(ProductSalesRankingService::normalizeQuantity).toList()
+                : salesOrderItemRepository.rankSalesByProduct(factoryId, startDate, endDate,
+                        OrderUsageWhitelists.SO_ALL, filtered, owners);
         Map<String, java.util.List<SalesOrderItemRepository.SalesRankingRow>> products = new java.util.LinkedHashMap<>();
         for (var row : buckets) products.computeIfAbsent(row.getProductTypeId(), ignored -> new java.util.ArrayList<>()).add(row);
         java.util.List<SalesOrderItemRepository.SalesRankingRow> result = new java.util.ArrayList<>();
@@ -67,9 +84,12 @@ public class ProductSalesRankingService {
             }
             var total = amount;
             var units = java.util.Collections.unmodifiableMap(quantities);
+            String name = includeUnpriced ? rows.stream().map(SalesOrderItemRepository.SalesRankingRow::getProductName)
+                    .filter(value -> value != null && !value.isBlank()).min(String::compareTo).orElse(null)
+                    : rows.getFirst().getProductName();
             result.add(new SalesOrderItemRepository.SalesRankingRow() {
                 public String getProductTypeId() { return id; }
-                public String getProductName() { return rows.get(0).getProductName(); }
+                public String getProductName() { return name; }
                 public java.math.BigDecimal getAmount() { return total; }
                 public String getUnit() { return units.size() == 1 ? units.keySet().iterator().next() : null; }
                 public java.math.BigDecimal getQuantity() { return units.size() == 1 ? units.values().iterator().next() : null; }
@@ -79,5 +99,23 @@ public class ProductSalesRankingService {
         result.sort(java.util.Comparator.comparing(SalesOrderItemRepository.SalesRankingRow::getAmount).reversed()
                 .thenComparing(SalesOrderItemRepository.SalesRankingRow::getProductTypeId));
         return result;
+    }
+
+    private static SalesOrderItemRepository.SalesRankingRow normalizeQuantity(SalesOrderItemRepository.SalesQuantityBucket row) {
+        String quantityUnitCode = UnitContractServiceImpl.crossLanguageCode(row.getUnit());
+        String packagingUnitCode = UnitContractServiceImpl.crossLanguageCode(row.getPackagingUnit());
+        boolean converted = quantityUnitCode != null && !quantityUnitCode.isBlank()
+                && quantityUnitCode.equals(packagingUnitCode)
+                && row.getPackagingFactor() != null && row.getPackagingFactor().signum() > 0
+                && row.getPackagingBaseUnit() != null && !row.getPackagingBaseUnit().isBlank();
+        String baseUnit = converted ? UnitContractServiceImpl.crossLanguageCode(row.getPackagingBaseUnit()) : quantityUnitCode;
+        BigDecimal quantity = converted ? row.getQuantity().multiply(row.getPackagingFactor()) : row.getQuantity();
+        return new SalesOrderItemRepository.SalesRankingRow() {
+            public String getProductTypeId() { return row.getProductTypeId(); }
+            public String getProductName() { return row.getProductName(); }
+            public BigDecimal getAmount() { return BigDecimal.ZERO; }
+            public String getUnit() { return baseUnit == null || baseUnit.isBlank() ? null : baseUnit; }
+            public BigDecimal getQuantity() { return quantity; }
+        };
     }
 }
