@@ -14,6 +14,7 @@ import com.cretas.aims.entity.enums.CustomerStockFulfillmentMode;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.factory.FactoryStocktake;
@@ -376,6 +377,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     void stopWorkers() throws InterruptedException {
         workers.shutdownNow();
         assertThat(workers.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        ReflectionTestUtils.setField(sales, "batchAllocationService", allocations);
         runtime.submitted.clear();
         runtime.failures.clear();
         runtime.rejectSubmission = false;
@@ -1284,6 +1286,207 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(reservationStates(id)).containsExactly("ACTIVE");
         assertThat(reservedFor(id)).isEqualByComparingTo("2");
         assertThat(batchReserved(batch)).isEqualByComparingTo("2");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void automaticShipmentConsumesOnlyItsExactOrderLine() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "8");
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct, stockedProduct);
+        var lines = automaticOrderLines(order);
+        reserveAutomaticLine(order, lines.getFirst(), batch, "4");
+        reserveAutomaticLine(order, lines.getLast(), batch, "4");
+        String shipment = automaticShipment(order, lines.getLast(), "3");
+        var before = automaticLedger(batch);
+
+        assertThat(sales.shipDelivery(factory, shipment, userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+
+        var after = automaticLedger(batch);
+        assertThat(after).contains(before.stream()
+                .filter(row -> lines.getFirst().equals(row.get("sales_order_item_id"))).findFirst().orElseThrow());
+        var shippedLine = after.stream()
+                .filter(row -> lines.getLast().equals(row.get("sales_order_item_id"))).findFirst().orElseThrow();
+        assertThat(shippedLine)
+                .containsEntry("status", "ACTIVE");
+        assertThat((BigDecimal) shippedLine.get("reserved_qty")).isEqualByComparingTo("1");
+        assertThat(batchQuantity(batch, "shipped_quantity")).isEqualByComparingTo("3");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("5");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void automaticShipmentReservationShortfallRollsBackAllChanges() {
+        String fullyAttributedBatch = batch(InventoryOwnership.COMPANY_OWNED, "1");
+        jdbc.update("UPDATE finished_goods_batches SET production_date = CURRENT_DATE - 1 WHERE id = ?",
+                fullyAttributedBatch);
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct, stockedProduct);
+        String other = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        var lines = automaticOrderLines(order);
+        reserveAutomaticLine(order, lines.getFirst(), fullyAttributedBatch, "1");
+        reserveAutomaticLine(order, lines.getFirst(), batch, "2");
+        reserveAutomaticLine(order, lines.getLast(), batch, "3");
+        reserveFixture(other, batch, "4");
+        String shipment = automaticShipment(order, lines.getFirst(), "5");
+        var before = automaticLedger(batch);
+        var fullyAttributedBefore = automaticLedger(fullyAttributedBatch);
+        var availableBefore = available(batch);
+        var ownBefore = reservedFor(order);
+        var otherBefore = reservedFor(other);
+        assertThat(before).hasSize(3);
+        assertThat(availableBefore).isEqualByComparingTo("1");
+        String orderNumber = jdbc.queryForObject("SELECT order_number FROM sales_orders WHERE id = ?", String.class, order);
+        String number = jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?", String.class, batch);
+
+        try (var ignored = RequestLocaleContext.bind("zh-CN")) {
+            assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
+                    .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                        assertThat(failure.getCode()).isEqualTo(409);
+                        assertThat(failure.getErrorCode()).isEqualTo("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED");
+                        assertThat(failure.getMessage()).contains(orderNumber, number, "还差 1");
+                        assertThat(failure.getActionHint()).contains("请先到发货单分配批次");
+                    });
+        }
+        assertThat(available(batch)).isEqualByComparingTo(availableBefore);
+        assertThat(batchQuantity(batch, "shipped_quantity")).isZero();
+        assertThat(batchReserved(batch)).isEqualByComparingTo("9");
+        assertThat(batchQuantity(fullyAttributedBatch, "shipped_quantity")).isZero();
+        assertThat(batchReserved(fullyAttributedBatch)).isEqualByComparingTo("1");
+        assertThat(automaticLedger(fullyAttributedBatch)).isEqualTo(fullyAttributedBefore);
+        assertThat(reservedFor(order)).isEqualByComparingTo(ownBefore);
+        assertThat(reservedFor(other)).isEqualByComparingTo(otherBefore);
+        assertThat(automaticLedger(batch)).isEqualTo(before);
+        assertThat(sales.getDeliveryRecordById(factory, shipment).getStatus())
+                .isEqualTo(SalesDeliveryStatus.DRAFT);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void automaticShipmentReportsShortfallWhenOwnLedgerIsExhausted() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "2");
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(order, batch, "2");
+        String shipment = automaticShipment(order, automaticOrderLines(order).getFirst(), "3");
+        var before = automaticLedger(batch);
+
+        assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(409);
+                    assertThat(failure.getErrorCode()).isEqualTo("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED");
+                    assertThat(failure.getMessage()).contains("还差 1");
+                });
+        assertThat(automaticLedger(batch)).isEqualTo(before);
+        assertThat(batchReserved(batch)).isEqualByComparingTo("2");
+        assertThat(batchQuantity(batch, "shipped_quantity")).isZero();
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void automaticShipmentLeavesOtherOrderActiveLedgerUntouched() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "8");
+        String own = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(own, batch, "2");
+        reserveFixture(other, batch, "4");
+        // Two additional units have no corresponding ledger row.
+        jdbc.update("UPDATE finished_goods_batches SET reserved_quantity = 8 WHERE id = ?", batch);
+        var before = automaticLedger(batch);
+        String shipment = automaticShipment(own, automaticOrderLines(own).getFirst(), "4");
+
+        assertThat(sales.shipDelivery(factory, shipment, userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+
+        var after = automaticLedger(batch);
+        var untouchedRow = before.stream().filter(row -> other.equals(row.get("sales_order_id")))
+                .findFirst().orElseThrow();
+        assertThat(after).as("other order's persisted ledger row").contains(untouchedRow);
+        assertThat(reservationStates(own)).containsExactly("RELEASED");
+        assertThat(reservedFor(other)).isEqualByComparingTo("4");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("4");
+        assertThat(batchQuantity(batch, "shipped_quantity")).isEqualByComparingTo("4");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void automaticShipmentPreservesLegacyReservationWithoutLedger() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "8");
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        jdbc.update("UPDATE finished_goods_batches SET reserved_quantity = 8 WHERE id = ?", batch);
+        assertThat(automaticLedger(batch)).isEmpty();
+        assertThat(available(batch)).isZero();
+        String shipment = automaticShipment(order, automaticOrderLines(order).getFirst(), "4");
+
+        assertThat(sales.shipDelivery(factory, shipment, userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+
+        assertThat(batchQuantity(batch, "shipped_quantity")).isEqualByComparingTo("4");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("4");
+        assertThat(available(batch)).isZero();
+        assertThat(automaticLedger(batch)).isEmpty();
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void concurrentAutomaticShipmentsConsumeTheirOwnLedgerRows() throws Exception {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "8");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String second = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(first, batch, "3");
+        reserveFixture(second, batch, "5");
+        String firstShipment = automaticShipment(first, automaticOrderLines(first).getFirst(), "2");
+        String secondShipment = automaticShipment(second, automaticOrderLines(second).getFirst(), "3");
+        List<Future<SalesDeliveryRecord>> inFlight = new ArrayList<>();
+
+        tx().executeWithoutResult(status -> {
+            reservationLock.beforeMultiBatchWrite(factory);
+            inFlight.add(workers.submit(() -> sales.shipDelivery(factory, firstShipment, userId)));
+            inFlight.add(workers.submit(() -> sales.shipDelivery(factory, secondShipment, userId)));
+            try {
+                assertThat(waitForAdvisoryWaiters(2)).as("both shipments waiting in PostgreSQL").isTrue();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            }
+        });
+        for (var shipment : inFlight) {
+            assertThat(shipment.get(WAIT_SECONDS, TimeUnit.SECONDS).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+        }
+        assertThat(reservedFor(first)).isEqualByComparingTo("1");
+        assertThat(reservedFor(second)).isEqualByComparingTo("2");
+        assertThat(reservationStates(first)).containsExactly("ACTIVE");
+        assertThat(reservationStates(second)).containsExactly("ACTIVE");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("3");
+        assertThat(batchQuantity(batch, "shipped_quantity")).isEqualByComparingTo("5");
+        assertThat(available(batch)).isZero();
+    }
+
+    private List<String> automaticOrderLines(String order) {
+        return jdbc.queryForList("SELECT id::text FROM sales_order_items WHERE sales_order_id = ? ORDER BY id",
+                String.class, order);
+    }
+
+    private void reserveAutomaticLine(String order, String line, String batch, String quantity) {
+        tx().executeWithoutResult(status -> ledger.reserve(factory, order, line,
+                em.find(FinishedGoodsBatch.class, batch), new BigDecimal(quantity)));
+    }
+
+    private List<Map<String, Object>> automaticLedger(String batch) {
+        return jdbc.queryForList("SELECT id, sales_order_id, sales_order_item_id, reserved_qty, status "
+                + "FROM fg_reservation_ledger WHERE factory_id = ? AND finished_goods_batch_id = ? "
+                + "ORDER BY created_at, id", factory, batch);
+    }
+
+    private String automaticShipment(String order, String line, String quantity) {
+        String shipment = unallocated(order, quantity);
+        String item = itemOf(shipment);
+        assertThat(jdbc.update("UPDATE sales_delivery_items SET sales_order_item_id = ? WHERE id = ?",
+                Long.valueOf(line), Long.valueOf(item))).isEqualTo(1);
+        assertThat(allocations.listByDeliveryItem(factory, item)).isEmpty();
+        // Exercise the supported no-allocation path with the optional allocation bean absent.
+        ReflectionTestUtils.setField(sales, "batchAllocationService", null);
+        return shipment;
     }
 
     private String cancelWithLostRelease(String batch) {
