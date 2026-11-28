@@ -23,7 +23,7 @@ JSON layer uses camelCase regardless of Python convention).
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, Generic, List, Optional, TypeVar
+from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -446,6 +446,8 @@ class IntentMatchRequest(_CamelBase):
     # OPERATE+userPermissions 剔除无权限写意图; None=老客户端不过滤。
     mode: Optional[str] = None
     userPermissions: Optional[List[str]] = None
+    # Request-scoped Java registry and permission projection; absent rows never enter READ.
+    readCandidateModes: Optional[Dict[str, Literal["READ", "WRITE"]]] = None
     # Server-authorized read options for a permission-filtered decision retry.
     allowedReadIntentCodes: Optional[List[str]] = None
     # 本厂先问档位 (Steve 2026-11-14): Java 读 factory_thresholds ai.intent.ask_policy 后传来,

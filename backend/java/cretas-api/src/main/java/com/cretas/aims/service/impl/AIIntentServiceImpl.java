@@ -13,6 +13,7 @@ import com.cretas.aims.entity.conversation.ConversationTurn;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.cretas.aims.service.conversation.ConversationStateService;
+import com.cretas.aims.service.execution.ClarificationCandidateService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.service.intent.IntentFeedbackLearningService;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
@@ -23,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -99,6 +101,10 @@ public class AIIntentServiceImpl implements AIIntentService {
      */
     @Autowired(required = false)
     private com.cretas.aims.service.intent.IntentAccessModeFilter accessModeFilter;
+
+    @Autowired(required = false)
+    @Lazy
+    private ClarificationCandidateService clarificationCandidates;
 
     /**
      * 2026-10-07: 选中的意图执行门会拒绝这个人时, 在他能用的读意图里按同一句话重选
@@ -517,6 +523,9 @@ public class AIIntentServiceImpl implements AIIntentService {
                         // 但在此之前全仓库没有任何一处给它们赋过值 —— Python 侧目录过滤一直是死的。
                         .mode(mode)
                         .userPermissions(userPermissions == null ? null : List.copyOf(userPermissions))
+                        .readCandidateModes(clarificationCandidates != null && "READ".equalsIgnoreCase(mode)
+                                ? clarificationCandidates.matcherReadCatalog(factoryId, businessType, userId, userRole)
+                                : null)
                         .askPolicy(askPolicyResolver == null ? null : askPolicyResolver.resolve(factoryId))
                         // PR-4 业务域: 版本对上 Python 才按业务域缩小决策层候选 (只缩小给模型看的列表, 不授权任何东西)
                         .catalogVersion(com.cretas.aims.ai.catalog.IntentDomainTable.catalogVersion().orElse(null))

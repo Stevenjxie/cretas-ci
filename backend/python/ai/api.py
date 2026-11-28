@@ -21,7 +21,12 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from ai.db import filter_intents_for_request, get_current_snapshot
+from ai.db import (
+    filter_intents_for_request,
+    filter_operate_candidates,
+    get_current_snapshot,
+    partition_read_candidates,
+)
 from ai.dto import (
     ApiResponse,
     IntentMatchRequest,
@@ -110,16 +115,12 @@ async def _do_match(
         factoryId=body.factoryId,
         businessType=body.businessType,
     )
-    # P1 读写分块 (2026-07-23 spec §4.3): 咨询 tab 剔除写意图 / 操作 tab
-    # 剔除无权限写意图。mode 为 None (老客户端) 时零行为变化。
-    from ai.db import _is_write_row, filter_rows_by_rw_mode
     write_options = None
-    if (body.mode or "").upper() == "READ":
-        write_options = {
-            row["intent_code"]: row.get("intent_name") or row["intent_code"]
-            for row in visible_rows if _is_write_row(row)
-        }
-    visible_rows = filter_rows_by_rw_mode(visible_rows, body.mode, body.userPermissions)
+    mode = (body.mode or "").upper()
+    if mode == "READ":
+        visible_rows, write_options = partition_read_candidates(visible_rows, body.readCandidateModes or {})
+    elif mode == "OPERATE":
+        visible_rows = filter_operate_candidates(visible_rows, body.userPermissions)
     allowed_reads = body.allowedReadIntentCodes
     if allowed_reads is not None:
         allowed = set(allowed_reads)

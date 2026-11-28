@@ -126,7 +126,8 @@ def test_real_match_entry_only_offers_visible_phrase_codes_after_model_outage(mo
     other_tenant = {**ROW, 'id': '2', 'intent_code': 'CUSTOMER_SEARCH', 'factory_id': 'F007'}
     app = _app(monkeypatch, outage=True, rows=[ROW, other_tenant])
     data = _post(app, '这批原料还有多少库存？',
-                 phraseCandidateCodes=['CUSTOMER_SEARCH', 'MATERIAL_BATCH_QUERY'], mode='READ')
+                 phraseCandidateCodes=['CUSTOMER_SEARCH', 'MATERIAL_BATCH_QUERY'], mode='READ',
+                 readCandidateModes={'1::MATERIAL_BATCH_QUERY:': 'READ', '2::CUSTOMER_SEARCH:': 'READ'})
 
     assert data['bestMatch'] is None
     assert data['requiresConfirmation'] and data['timingMs']['purposeConfirmationOnly'] == 1

@@ -1,10 +1,13 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.BusinessTypeScope;
+import com.cretas.aims.ai.tool.ToolAccessModes;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.FrontlineReadAudience;
@@ -19,6 +22,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -477,6 +482,57 @@ public class ClarificationCandidateService {
         return callerDenial(config, factoryId, userId, userRole).isEmpty();
     }
 
+    /**
+     * Per-turn READ catalog for the internal Python matcher. A factory override
+     * shadows the platform row even when its binding is unknown or access is denied.
+     * Registered writes are available to the model only as switch-tab options.
+     */
+    public Map<String, ToolExecutor.AccessMode> matcherReadCatalog(
+            String factoryId, String businessType, Long userId, String userRole) {
+        Map<String, AIIntentConfig> scoped = new HashMap<>();
+        for (AIIntentConfig config : configService.getAllIntents(factoryId)) {
+            if (Boolean.TRUE.equals(config.getIsActive())
+                    && BusinessTypeScope.isCompatible(config.getBusinessType(), businessType)) {
+                scoped.merge(config.getIntentCode(), config, (first, next) ->
+                        first.getFactoryId() == null && next.getFactoryId() != null ? next : first);
+            }
+        }
+        Map<String, ToolExecutor.AccessMode> catalog = new HashMap<>();
+        for (AIIntentConfig config : scoped.values()) {
+            if (config.getId() == null) {
+                continue;
+            }
+            ToolExecutor.AccessMode mode = registeredAccessMode(config, factoryId);
+            if (mode == ToolExecutor.AccessMode.WRITE
+                    || (mode == ToolExecutor.AccessMode.READ && callerMayUse(config, factoryId, userId, userRole))) {
+                // Bind to the exact catalog row, revision and projected binding across deployment skew.
+                String key = config.getId() + ":" + Objects.toString(config.getConfigVersion(), "")
+                        + ":" + config.getIntentCode() + ":" + Objects.toString(config.getToolName(), "");
+                catalog.put(key, mode);
+            }
+        }
+        return catalog;
+    }
+
+    private ToolExecutor.AccessMode registeredAccessMode(AIIntentConfig config, String factoryId) {
+        String toolName = config.getToolName();
+        ToolExecutor.AccessMode mode;
+        if (toolName != null && !toolName.isBlank()) {
+            ToolExecutor tool = toolRegistry.getExecutor(toolName).orElse(null);
+            if (tool == null) {
+                return null;
+            }
+            mode = writeGuardService.isWriteTool(tool) ? ToolExecutor.AccessMode.WRITE : ToolExecutor.AccessMode.READ;
+        } else {
+            SkillDefinition skill = boundSkill(config, factoryId);
+            if (skill == null || !skill.isEnabled()) {
+                return null;
+            }
+            mode = ToolAccessModes.resolveSkill(skill, name -> toolRegistry.getExecutor(name).orElse(null));
+        }
+        return writeGuardService.isWriteIntent(config) ? ToolExecutor.AccessMode.WRITE : mode;
+    }
+
     /** 不出这个选项的原因。{@code permission}=true: 当前账号没有权限 (消息即执行期那句拒答); false: 其它原因。 */
     record Denial(boolean permission, String message) {
         static java.util.Optional<Denial> permission(String message) {
@@ -553,18 +609,22 @@ public class ClarificationCandidateService {
      * 没有对应 Skill ⇒ 执行期不会跑任何工具, 不按此过滤。Skill 存在但预检器缺失 ⇒ fail-closed。
      */
     private java.util.Optional<String> skillGateRefusal(AIIntentConfig config, String factoryId, Long userId, String userRole) {
-        if (skillRegistry == null) {
-            return java.util.Optional.empty();
-        }
-        String skillName = DynamicToolSelectionService.intentCodeToSkillName(config.getIntentCode());
-        if (skillName == null || skillName.isBlank()) {
-            return java.util.Optional.empty();
-        }
-        com.cretas.aims.dto.skill.SkillDefinition skill = skillRegistry.getSkillForFactory(factoryId, skillName);
+        SkillDefinition skill = boundSkill(config, factoryId);
         if (skill == null || !skill.isEnabled()) {
             return java.util.Optional.empty();
         }
         return skillPermissionRefusal(skill, factoryId, userId, userRole);
+    }
+
+    private SkillDefinition boundSkill(AIIntentConfig config, String factoryId) {
+        if (skillRegistry == null) {
+            return null;
+        }
+        String skillName = DynamicToolSelectionService.intentCodeToSkillName(config.getIntentCode());
+        if (skillName == null || skillName.isBlank()) {
+            return null;
+        }
+        return skillRegistry.getSkillForFactory(factoryId, skillName);
     }
 
     /**
