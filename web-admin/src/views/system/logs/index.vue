@@ -1,13 +1,19 @@
 <script setup lang="ts">
+import { CompatButton, CompatInput, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+import { useT } from '@/i18n-pilot/useT';
+import { navigationLabel, systemRuntimeLogTitle } from '@/i18n/navigation';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
-import { ElMessage } from 'element-plus';
+import { formatDateTimeCell } from '@/utils/tableFormatters';
 import { Search, Refresh } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
 
 const authStore = useAuthStore();
+const { ElMessage } = useCompatMessages();
+const { t } = useT();
 const factoryId = computed(() => authStore.factoryId);
 
 const loading = ref(false);
@@ -19,6 +25,11 @@ const pagination = ref({ page: 1, size: 20, total: 0 });
 // 这里按固定枚举给选项。操作人为模糊搜索 (ILIKE), 用输入框而非下拉。
 const LOG_TYPE_OPTIONS = ['INFO', 'WARNING', 'ERROR', 'AUDIT'];
 const LOG_LEVEL_OPTIONS = ['DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'];
+function actionLabel(_row: unknown, _column: unknown, action: string | undefined): string {
+  if (action === 'LOGIN') return t('common.login.submit');
+  if (action === 'LOGOUT') return t('common.header.logout');
+  return action || '—';
+}
 const filterLogType = ref('');
 const filterLogLevel = ref('');
 const filterUsername = ref('');
@@ -70,17 +81,17 @@ function handlePageChange(page: number) { pagination.value.page = page; loadData
 
 <template>
   <div class="page-container">
-    <el-card>
-      <template #header><span>操作日志</span></template>
+    <UCard :ui="{ body: 'min-w-0' }">
+      <template #header><span>{{ navigationLabel(systemRuntimeLogTitle) }}</span></template>
 
       <div class="filter-bar">
-        <el-select v-model="filterLogType" placeholder="全部日志类型" clearable style="width: 140px" @change="handleFilterChange">
-          <el-option v-for="t in LOG_TYPE_OPTIONS" :key="t" :label="t" :value="t" />
-        </el-select>
-        <el-select v-model="filterLogLevel" placeholder="全部日志级别" clearable style="width: 140px" @change="handleFilterChange">
-          <el-option v-for="l in LOG_LEVEL_OPTIONS" :key="l" :label="l" :value="l" />
-        </el-select>
-        <el-input
+        <CompatSelect v-model="filterLogType" placeholder="全部日志类型" clearable style="width: 140px" @change="handleFilterChange">
+          <CompatOption v-for="type in LOG_TYPE_OPTIONS" :key="type" :label="type" :value="type" />
+        </CompatSelect>
+        <CompatSelect v-model="filterLogLevel" placeholder="全部日志级别" clearable style="width: 140px" @change="handleFilterChange">
+          <CompatOption v-for="level in LOG_LEVEL_OPTIONS" :key="level" :label="level" :value="level" />
+        </CompatSelect>
+        <CompatInput
           v-model="filterUsername"
           placeholder="按操作人搜索"
           clearable
@@ -88,7 +99,7 @@ function handlePageChange(page: number) { pagination.value.page = page; loadData
           @keyup.enter="handleFilterChange"
           @clear="handleFilterChange"
         />
-        <el-input
+        <CompatInput
           v-model="filterKeyword"
           placeholder="按日志内容关键词搜索"
           :prefix-icon="Search"
@@ -97,19 +108,19 @@ function handlePageChange(page: number) { pagination.value.page = page; loadData
           @keyup.enter="handleFilterChange"
           @clear="handleFilterChange"
         />
-        <el-button type="primary" :icon="Search" @click="handleFilterChange">搜索</el-button>
-        <el-button :icon="Refresh" @click="handleFilterReset">重置</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleFilterChange">搜索</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleFilterReset">重置</CompatButton>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" stripe border>
+      <CompatTable :data="tableData" v-loading="loading" stripe border>
         <template #empty><ListEmptyExplain empty-title="所选条件下没有日志" empty-hint="系统日志按时间记录登录与关键操作；可放宽时间范围或清除筛选条件。" /></template>
-        <el-table-column prop="action" label="操作类型" width="140" show-overflow-tooltip />
-        <el-table-column prop="username" label="操作人" width="120" />
-        <el-table-column prop="message" label="描述" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="createdAt" label="时间" width="180" />
-      </el-table>
+        <CompatTableColumn prop="action" label="操作类型" width="140" :formatter="actionLabel" show-overflow-tooltip />
+        <CompatTableColumn prop="username" label="操作人" width="120" />
+        <CompatTableColumn prop="message" label="描述" min-width="200" show-overflow-tooltip />
+        <CompatTableColumn prop="createdAt" label="时间" width="180" :formatter="formatDateTimeCell" />
+      </CompatTable>
       <div style="display: flex; justify-content: flex-end; margin-top: 16px;">
-        <el-pagination
+        <CompatPagination
           :current-page="pagination.page"
           :page-size="pagination.size"
           :total="pagination.total"
@@ -117,7 +128,7 @@ function handlePageChange(page: number) { pagination.value.page = page; loadData
           @current-change="handlePageChange"
         />
       </div>
-    </el-card>
+    </UCard>
   </div>
 </template>
 

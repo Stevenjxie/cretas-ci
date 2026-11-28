@@ -2,44 +2,44 @@
   <div class="operation-log-page">
     <div class="page-header">
       <h2>系统操作日志</h2>
-      <el-button :icon="Refresh" @click="load" :loading="loading">刷新</el-button>
+      <CompatButton :icon="Refresh" @click="load" :loading="loading">刷新</CompatButton>
     </div>
 
     <!-- Filters -->
-    <el-card class="filter-card" shadow="never">
-      <el-form :inline="true" :model="filters" @submit.prevent>
-        <el-form-item label="模块">
-          <el-select v-model="filters.module" placeholder="全部模块" clearable filterable allow-create style="width: 170px">
-            <el-option label="库存变更" value="INVENTORY" />
-            <el-option label="业务请求" value="FACTORY_API" />
-            <el-option label="原料" value="MATERIAL" />
-            <el-option label="客户" value="CUSTOMER" />
-            <el-option label="供应商" value="SUPPLIER" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="操作">
-          <el-select v-model="filters.action" placeholder="全部" clearable style="width: 130px">
-            <el-option label="新增" value="CREATE" />
-            <el-option label="修改" value="UPDATE" />
-            <el-option label="删除" value="DELETE" />
-            <el-option label="导出" value="EXPORT" />
-            <el-option label="导入" value="IMPORT" />
-            <el-option label="其他操作" value="OTHER" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="用户 ID">
-          <el-input-number v-model="filters.userId" :min="1" controls-position="right" style="width: 130px" />
-        </el-form-item>
-        <el-form-item label="记录类型">
-          <el-select v-model="filters.entityType" placeholder="全部类型" clearable filterable allow-create style="width: 170px">
-            <el-option v-for="(label, value) in entityLabels" :key="value" :label="label" :value="value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="记录 ID">
-          <el-input v-model="filters.entityId" clearable style="width: 130px" />
-        </el-form-item>
-        <el-form-item label="时间范围">
-          <el-date-picker
+    <UCard class="filter-card">
+      <CompatForm :inline="true" :model="filters" @submit.prevent>
+        <CompatFormItem label="模块">
+          <CompatSelect v-model="filters.module" placeholder="全部模块" clearable filterable allow-create style="width: 170px">
+            <CompatOption label="库存变更" value="INVENTORY" />
+            <CompatOption label="业务请求" value="FACTORY_API" />
+            <CompatOption label="原料" value="MATERIAL" />
+            <CompatOption label="客户" value="CUSTOMER" />
+            <CompatOption label="供应商" value="SUPPLIER" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="操作">
+          <CompatSelect v-model="filters.action" placeholder="全部" clearable style="width: 130px">
+            <CompatOption label="新增" value="CREATE" />
+            <CompatOption label="修改" value="UPDATE" />
+            <CompatOption label="删除" value="DELETE" />
+            <CompatOption label="导出" value="EXPORT" />
+            <CompatOption label="导入" value="IMPORT" />
+            <CompatOption label="其他操作" value="OTHER" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="用户 ID">
+          <CompatInputNumber v-model="filters.userId" :min="1" controls-position="right" style="width: 130px" />
+        </CompatFormItem>
+        <CompatFormItem label="记录类型">
+          <CompatSelect v-model="filters.entityType" placeholder="全部类型" clearable filterable allow-create style="width: 170px">
+            <CompatOption v-for="(label, value) in entityLabels" :key="value" :label="label" :value="value" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="记录 ID">
+          <CompatInput v-model="filters.entityId" clearable style="width: 130px" />
+        </CompatFormItem>
+        <CompatFormItem label="时间范围">
+          <CompatDatePicker
             v-model="dateRange"
             type="datetimerange"
             range-separator="至"
@@ -48,65 +48,63 @@
             value-format="YYYY-MM-DDTHH:mm:ss"
             style="width: 360px"
           />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="onSearch">查询</el-button>
-          <el-button @click="onReset">重置</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+        </CompatFormItem>
+        <CompatFormItem>
+          <UButton color="primary" @click="onSearch">查询</UButton>
+          <UButton color="neutral" variant="outline" @click="onReset">重置</UButton>
+        </CompatFormItem>
+      </CompatForm>
+    </UCard>
 
     <!-- Table -->
-    <el-card shadow="never" style="margin-top: 12px">
-      <el-table :data="logs" stripe v-loading="loading" border>
+    <UCard :ui="{ body: 'min-w-0' }" style="margin-top: 12px">
+      <CompatTable :data="logs" row-key="id" stripe v-loading="loading" border>
         <template #empty><ListEmptyExplain empty-title="所选条件下没有操作日志" empty-hint="用户在系统内的新增、修改、删除等操作会记录在这里；可放宽时间范围或清除筛选条件。" /></template>
-        <el-table-column prop="createdAt" label="时间" width="220">
+        <CompatTableColumn prop="createdAt" label="时间" width="220">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="用户" width="140">
+        </CompatTableColumn>
+        <CompatTableColumn label="用户" width="140">
           <template #default="{ row }">
             <span v-if="row.username">{{ row.username }}</span>
-            <span v-else-if="row.userId" class="muted">#{{ row.userId }}</span>
             <span v-else class="muted">—</span>
           </template>
-        </el-table-column>
-        <el-table-column label="模块" width="130">
-          <template #default="{ row }">{{ moduleLabels[row.module] || row.module }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="100">
+        </CompatTableColumn>
+        <CompatTableColumn label="模块" width="130">
+          <template #default="{ row }">{{ moduleLabels[row.module] || '—' }}</template>
+        </CompatTableColumn>
+        <CompatTableColumn label="操作" width="100">
           <template #default="{ row }">
-            <el-tag :type="actionTagType(row.action)" size="small">{{ actionLabels[row.action] || row.action }}</el-tag>
+            <CompatTag :type="actionTagType(row.action)" size="small">{{ actionLabels[row.action] || actionLabels.OTHER }}</CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="业务记录" min-width="200">
+        </CompatTableColumn>
+        <CompatTableColumn label="业务记录" min-width="200">
           <template #default="{ row }">
             <span v-if="row.entityType">
-              <strong>{{ entityLabels[simpleName(row.entityType)] || simpleName(row.entityType) }}</strong>
-              <span v-if="row.entityId" class="muted"> #{{ row.entityId }}</span>
+              <strong>{{ entityLabels[simpleName(row.entityType)] || '—' }}</strong>
             </span>
             <span v-else class="muted">—</span>
           </template>
-        </el-table-column>
-        <el-table-column label="结果" width="80">
+        </CompatTableColumn>
+        <CompatTableColumn label="结果" width="80">
           <template #default="{ row }">
-            <el-tag v-if="row.success" type="success" size="small">成功</el-tag>
-            <el-tag v-else type="danger" size="small">失败</el-tag>
+            <UBadge variant="soft" v-if="row.success" color="success" size="sm">成功</UBadge>
+            <UBadge variant="soft" v-else color="error" size="sm">失败</UBadge>
           </template>
-        </el-table-column>
-        <el-table-column label="耗时" width="90">
+        </CompatTableColumn>
+        <CompatTableColumn label="耗时" width="90">
           <template #default="{ row }">
             <span v-if="row.elapsedMs != null">{{ row.elapsedMs }} ms</span>
             <span v-else class="muted">—</span>
           </template>
-        </el-table-column>
-        <el-table-column label="详情" width="100">
+        </CompatTableColumn>
+        <CompatTableColumn label="详情" width="100">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">查看</el-button>
+            <UButton variant="link" color="primary" @click="openDetail(row)">查看</UButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
-      <el-pagination
+      <CompatPagination
         v-model:current-page="pageNum"
         v-model:page-size="pageSize"
         :total="total"
@@ -116,22 +114,22 @@
         @current-change="load"
         @size-change="load"
       />
-    </el-card>
+    </UCard>
 
     <!-- Detail dialog -->
-    <el-dialog v-model="detailOpen" title="操作日志详情" width="780px" destroy-on-close>
-      <el-alert v-if="detail?.module === 'INVENTORY'" type="info" :closable="false" show-icon
+    <CompatDialog v-model="detailOpen" title="操作日志详情" width="780px" destroy-on-close>
+      <CompatAlert v-if="detail?.module === 'INVENTORY'" type="info" :closable="false" show-icon
         title="此记录随库存事务提交，展示已记录的业务字段变化；同一次操作可能涉及多个批次和单据。" style="margin-bottom: 16px" />
       <div v-if="detail" class="detail-grid">
         <div><strong>时间:</strong> {{ formatTime(detail.createdAt) }}</div>
         <div><strong>用户:</strong> {{ detail.username || (detail.userId ? '#' + detail.userId : '未关联用户') }}</div>
         <div><strong>模块:</strong> {{ moduleLabels[detail.module] || detail.module }}</div>
-        <div><strong>操作:</strong> <el-tag size="small">{{ actionLabels[detail.action] || detail.action }}</el-tag></div>
+        <div><strong>操作:</strong> <UBadge variant="soft" size="sm">{{ actionLabels[detail.action] || detail.action }}</UBadge></div>
         <div><strong>业务记录:</strong> {{ entityLabels[simpleName(detail.entityType || '')] || detail.entityType }} #{{ detail.entityId }}</div>
         <div><strong>结果:</strong>
-          <el-tag :type="detail.success ? 'success' : 'danger'" size="small">
+          <CompatTag :type="detail.success ? 'success' : 'danger'" size="small">
             {{ detail.success ? '成功' : '失败' }}
-          </el-tag>
+          </CompatTag>
         </div>
         <div><strong>耗时:</strong> {{ detail.elapsedMs == null ? '—' : detail.elapsedMs + ' ms' }}</div>
         <div><strong>IP:</strong> {{ detail.ipAddress || '—' }}</div>
@@ -141,51 +139,56 @@
         </div>
       </div>
 
-      <el-divider v-if="detail?.diff && detail.diff.length" />
+      <USeparator v-if="detail?.diff && detail.diff.length" />
 
       <div v-if="detail?.diff && detail.diff.length">
         <h4 style="margin: 0 0 12px">字段级变更 ({{ detail.diff.length }})</h4>
-        <el-table :data="detail.diff" border size="small">
-          <el-table-column label="字段" width="180">
+        <CompatTable :data="detail.diff" border size="small">
+          <CompatTableColumn label="字段" width="180">
             <template #default="{ row }">{{ fieldLabels[row.field] || row.field }}</template>
-          </el-table-column>
-          <el-table-column label="变更前">
+          </CompatTableColumn>
+          <CompatTableColumn label="变更前">
             <template #default="{ row }">
               <code class="diff-val">{{ formatValue(row.from) }}</code>
             </template>
-          </el-table-column>
-          <el-table-column label="变更后">
+          </CompatTableColumn>
+          <CompatTableColumn label="变更后">
             <template #default="{ row }">
               <code class="diff-val">{{ formatValue(row.to) }}</code>
             </template>
-          </el-table-column>
-        </el-table>
+          </CompatTableColumn>
+        </CompatTable>
       </div>
 
-      <el-divider v-if="detail?.oldValue || detail?.newValue" />
+      <USeparator v-if="detail?.oldValue || detail?.newValue" />
 
-      <el-collapse v-if="detail?.oldValue || detail?.newValue" accordion>
-        <el-collapse-item v-if="detail.oldValue" title="变更前已记录字段">
+      <CompatCollapse v-if="detail?.oldValue || detail?.newValue" accordion>
+        <CompatCollapseItem v-if="detail.oldValue" title="变更前已记录字段">
           <pre class="json-pre">{{ JSON.stringify(detail.oldValue, null, 2) }}</pre>
-        </el-collapse-item>
-        <el-collapse-item v-if="detail.newValue" title="变更后已记录字段">
+        </CompatCollapseItem>
+        <CompatCollapseItem v-if="detail.newValue" title="变更后已记录字段">
           <pre class="json-pre">{{ JSON.stringify(detail.newValue, null, 2) }}</pre>
-        </el-collapse-item>
-      </el-collapse>
-    </el-dialog>
+        </CompatCollapseItem>
+      </CompatCollapse>
+    </CompatDialog>
     <ActivityTimeline v-if="canViewActivity" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCollapse, CompatCollapseItem, CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
 import { i18n } from '@/i18n';
+import { formatDateTime } from '@/utils/dateFormat';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { operationLogApi, type OperationLog, type OperationLogFilters } from '@/api/dataCenter';
 import ActivityTimeline from './ActivityTimeline.vue';
+
+const { ElMessage } = useCompatMessages();
 
 const actionLabels: Record<string, string> = { CREATE: '新增', UPDATE: '修改', DELETE: '删除', EXPORT: '导出', IMPORT: '导入', OTHER: '其他操作' };
 const moduleLabels: Record<string, string> = { INVENTORY: '库存变更', FACTORY_API: '业务请求', MATERIAL: '原料', CUSTOMER: '客户', SUPPLIER: '供应商' };
@@ -226,7 +229,7 @@ const canViewActivity = computed(() => !!authStore.factoryId &&
 const loading = ref(false);
 const logs = ref<OperationLog[]>([]);
 const total = ref(0);
-const pageNum = ref(1);    // Element pagination is 1-based; backend is 0-based
+const pageNum = ref(1);    // 界面页码从 1 开始，接口从 0 开始。
 const pageSize = ref(50);
 
 const filters = ref<OperationLogFilters>({});
@@ -306,8 +309,7 @@ function simpleName(fqn: string): string {
 }
 
 function formatTime(s: string | null): string {
-  if (!s) return '—';
-  return s.replace('T', ' ');
+  return s ? formatDateTime(s) : '—';
 }
 
 function formatValue(v: unknown): string {
@@ -323,7 +325,7 @@ onMounted(load);
 .operation-log-page { padding: 16px; }
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .page-header h2 { margin: 0; font-size: 18px; }
-.filter-card :deep(.el-form-item) { margin-bottom: 8px; }
+.filter-card :deep([data-slot='container']) { min-width: 0; }
 .muted { color: #909399; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
 .detail-grid .span-2 { grid-column: span 2; }

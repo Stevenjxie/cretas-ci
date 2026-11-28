@@ -2,6 +2,7 @@ import type { ModuleName } from '@/store/modules/permission';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 import { processChecksRoles, processChecksTitle } from '@/router/processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from '@/router/sampleConsumptions';
+import { systemRuntimeLogTitle } from '@/i18n/navigation';
 // 菜单配置
 export interface MenuItem {
   path: string;
@@ -509,7 +510,7 @@ const rawMenuConfig: MenuItem[] = [
   {
     path: '/system', title: '系统管理', icon: 'Setting', module: 'system',
     children: [
-      { path: '/system/logs', title: '操作日志', icon: '', module: 'system', groupLabel: '系统运维' },
+      { path: '/system/logs', title: systemRuntimeLogTitle, icon: '', module: 'system', groupLabel: '系统运维' },
       { path: '/system/settings', title: '系统设置', icon: '', module: 'system', groupLabel: '工厂配置' },
       // 2026-08-28: 阈值参数中心工厂侧入口 —— owner 原话「得有一个模块专门去设置这个东西」。
       // ⚠️ groupLabel 只标记组的第一条 (见 childGroupLabels 测试), 沿用上一条 '工厂配置'
