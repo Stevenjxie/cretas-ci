@@ -192,6 +192,8 @@ class InventoryAuditTransactionContractTest {
         productionBatch.setStatus(ProductionBatchStatus.IN_PROGRESS);
         org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryId(batchId, taskFactory))
                 .thenReturn(java.util.Optional.of(productionBatch));
+        org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, taskFactory))
+                .thenReturn(java.util.Optional.of(productionBatch));
         org.mockito.Mockito.when(warehouseResolver.resolveWorkshopId(taskFactory)).thenReturn("WH-WORK");
 
         YieldReportRequest request = inputRequest(task.getId(), "reserve-failure-001");
@@ -268,6 +270,8 @@ class InventoryAuditTransactionContractTest {
         productionBatch.setStatus(ProductionBatchStatus.IN_PROGRESS);
         org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryId(batchId, factory))
                 .thenReturn(java.util.Optional.of(productionBatch));
+        org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factory))
+                .thenReturn(java.util.Optional.of(productionBatch));
         org.mockito.Mockito.when(warehouseResolver.resolveWorkshopId(factory)).thenReturn("WH-WORK");
         org.mockito.Mockito.when(recipeRepository.findActiveByFactoryIdAndWorkProcessId(factory, "legacy-process"))
                 .thenReturn(List.of());
@@ -324,6 +328,8 @@ class InventoryAuditTransactionContractTest {
         productionBatch.setFactoryId(factory);
         productionBatch.setStatus(ProductionBatchStatus.IN_PROGRESS);
         org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryId(batchId, factory))
+                .thenReturn(java.util.Optional.of(productionBatch));
+        org.mockito.Mockito.when(productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factory))
                 .thenReturn(java.util.Optional.of(productionBatch));
         org.mockito.Mockito.when(warehouseResolver.resolveWorkshopId(factory)).thenReturn("WH-WORK");
         org.mockito.Mockito.when(recipeRepository.findActiveByFactoryIdAndWorkProcessId(factory, "legacy-process"))

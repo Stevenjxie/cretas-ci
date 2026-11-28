@@ -58,10 +58,6 @@ import com.cretas.aims.utils.ReportAuthGuard;
 import com.cretas.aims.util.BackdateWindowValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityNotFoundException;
-import jakarta.persistence.LockModeType;
-import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -93,9 +89,6 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class YieldReportServiceImpl implements YieldReportService {
-
-    @PersistenceContext
-    private EntityManager entityManager;
 
     private static final String YIELD = "YIELD";
     private static final BigDecimal DEFAULT_TOLERANCE = new BigDecimal("0.30");
@@ -295,16 +288,10 @@ public class YieldReportServiceImpl implements YieldReportService {
                             .withCode("PRODUCTION_PLAN_CONFLICT")
                             .withHint("请刷新后重新打开该计划，确认状态再报工"));
         }
-        try {
-            // 重新读取锁内状态，避免使用等待撤回/结单之前读到的运行时。
-            entityManager.refresh(pb, LockModeType.PESSIMISTIC_WRITE);
-        } catch (EntityNotFoundException ex) {
-            throw archivedReportBatch();
-        }
-        if (pb.getDeletedAt() != null) {
-            throw archivedReportBatch();
-        }
-        ProductionBatchStatus st = pb.getStatus();
+        ProductionBatch lockedBatch = productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
+                .filter(batch -> batch.getDeletedAt() == null)
+                .orElseThrow(this::archivedReportBatch);
+        ProductionBatchStatus st = lockedBatch.getStatus();
         if (st == ProductionBatchStatus.PLANNED || st == ProductionBatchStatus.PLANNING) {
             throw new BusinessException(409, "批次尚未开始生产，无法" + action)
                     .withHint("请先由主管在该批次点击「开始生产」后再" + action);
@@ -313,7 +300,7 @@ public class YieldReportServiceImpl implements YieldReportService {
             throw new BusinessException(409, "批次已" + st.getDescription() + "，不可再" + action)
                     .withHint("如需调整请走撤回/重开流程");
         }
-        return pb;
+        return lockedBatch;
     }
 
     private BusinessException archivedReportBatch() {

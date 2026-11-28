@@ -120,8 +120,6 @@ class BatchCloseRequiresAllTasksTest {
                 new com.cretas.aims.service.yield.CostReconcileService(),
                 mock(ProcessSheetRowRepository.class)
         );
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "entityManager",
-                mock(jakarta.persistence.EntityManager.class));
     }
 
     private WorkProcessTask task(long id, int order, WorkProcessTask.Status status) {

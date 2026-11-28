@@ -131,7 +131,6 @@ class YieldReportServiceImplTest {
                 processSheetRowRepository);
         ReflectionTestUtils.setField(svc, "wipTransactionRepository", wipTransactionRepository);
         ReflectionTestUtils.setField(svc, "intermediateOwnershipGuard", org.mockito.Mockito.mock(com.cretas.aims.service.processentry.IntermediateOwnershipGuard.class));
-        ReflectionTestUtils.setField(svc, "entityManager", mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(svc, "workflowTaskPortRepository", workflowTaskPortRepository);
         ReflectionTestUtils.setField(svc, "workshopReservationService",
                 mock(com.cretas.aims.service.production.WorkshopReportReservationService.class));
@@ -4550,6 +4549,7 @@ class YieldReportServiceImplTest {
         pb.setId(batchId); pb.setFactoryId("F006");
         pb.setGoodQuantity(new BigDecimal("100"));
         when(productionBatchRepo.findByIdAndFactoryId(batchId, "F006")).thenReturn(Optional.of(pb));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(batchId, "F006")).thenReturn(Optional.of(pb));
         when(productionBatchRepo.save(any(ProductionBatch.class))).thenAnswer(i -> i.getArgument(0));
 
         YieldReportRequest req = new YieldReportRequest();
@@ -4678,6 +4678,7 @@ class YieldReportServiceImplTest {
         pb.setId(batchId); pb.setFactoryId("F006");
         pb.setGoodQuantity(new BigDecimal("50"));
         when(productionBatchRepo.findByIdAndFactoryId(batchId, "F006")).thenReturn(Optional.of(pb));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(batchId, "F006")).thenReturn(Optional.of(pb));
         when(productionBatchRepo.save(any(ProductionBatch.class))).thenAnswer(i -> i.getArgument(0));
 
         YieldReportRequest req = new YieldReportRequest();
@@ -4815,6 +4816,8 @@ class YieldReportServiceImplTest {
     void submitReport_onPlannedBatch_rejectsWithStartProductionHint() {
         when(productionBatchRepo.findByIdAndFactoryId(1L, "F006"))
                 .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.PLANNED)));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(1L, "F006"))
+                .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.PLANNED)));
         YieldReportRequest req = new YieldReportRequest();
         req.setWorkProcessTaskId(10L);
         req.setOutputQuantity(new BigDecimal("70"));
@@ -4836,6 +4839,8 @@ class YieldReportServiceImplTest {
     void submitReport_onCompletedBatch_rejects() {
         when(productionBatchRepo.findByIdAndFactoryId(1L, "F006"))
                 .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.COMPLETED)));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(1L, "F006"))
+                .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.COMPLETED)));
         YieldReportRequest req = new YieldReportRequest();
         req.setWorkProcessTaskId(10L);
         req.setOutputQuantity(new BigDecimal("70"));
@@ -4855,6 +4860,8 @@ class YieldReportServiceImplTest {
     void submitReport_onInProgressBatch_passesStartedGuard() {
         // IN_PROGRESS → 守卫放行; 用最小 happy-path stub 确认不因守卫被拦。
         when(productionBatchRepo.findByIdAndFactoryId(1L, "F006"))
+                .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.IN_PROGRESS)));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(1L, "F006"))
                 .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.IN_PROGRESS)));
         WorkProcessTask t = task(10L, 2, "WP-LU");
         when(taskRepo.findByFactoryIdAndId("F006", 10L)).thenReturn(Optional.of(t));
@@ -4878,6 +4885,8 @@ class YieldReportServiceImplTest {
     @Test
     void recordMaterialInput_onPlannedBatch_rejects() {
         when(productionBatchRepo.findByIdAndFactoryId(1L, "F006"))
+                .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.PLANNED)));
+        when(productionBatchRepo.findByIdAndFactoryIdForUpdate(1L, "F006"))
                 .thenReturn(Optional.of(batchWithStatus(ProductionBatchStatus.PLANNED)));
         MaterialInputRequest req = new MaterialInputRequest();
         req.setWorkProcessTaskId(10L);
