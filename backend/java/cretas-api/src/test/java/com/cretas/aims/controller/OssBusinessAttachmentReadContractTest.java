@@ -353,6 +353,25 @@ class OssBusinessAttachmentReadContractTest {
         verifyNoInteractions(sdk);
     }
 
+    @Test
+    void legacyBucketIsSignableOnceItIsTheConfiguredBucket() throws Exception {
+        // 回到账号 B: 配置桶 = cretas-media, 旧链接要能签; 此时 A 桶链接不是配置桶也不是历史桶名 => 404 不签
+        config.setMediaBucket("cretas-media");
+        config.setAudioBucket("cretas-audio");
+        String legacy = record.getFileUrl().replace("cretas-media-a.", "cretas-media.");
+        record.setFileUrl(legacy);
+        String signed = legacy + "?sig=b";
+        when(sdk.generatePresignedUrl(eq("cretas-media"), eq(KEY), any(Date.class)))
+                .thenReturn(URI.create(signed).toURL());
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.url").value(signed));
+        verify(sdk).generatePresignedUrl(eq("cretas-media"), eq(KEY), any(Date.class));
+
+        record.setFileUrl(MEDIA + "/" + KEY);
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isNotFound());
+        verifyNoMoreInteractions(sdk);
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
             "en-US,This historical attachment is temporarily unavailable.",
