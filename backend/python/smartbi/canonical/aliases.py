@@ -284,3 +284,21 @@ ALIAS_TO_ATTR: Dict[str, str] = {
 def to_canonical(raw_column: str) -> str | None:
     """中文/英文列名 → canonical. 无映射返 None."""
     return ALIAS_TO_ATTR.get(raw_column)
+
+
+# LSM-REGION-GATE-1129: 仅 capability(能力闸)使用的额外别名, 刻意不放进 ALIAS_TO_ATTR。
+# silver_writers/_helpers.canonical_value 会遍历 ALIAS_TO_ATTR 写 silver, 放进去会把
+# 「区域」写成 store_name、把毛利前的「销售额」写成 net_amount (语义不等价)。
+CAPABILITY_EXTRA_ALIASES: Dict[str, str] = {
+    "区域": "store_name",
+    "地区": "store_name",
+    "region": "store_name",
+    "sales_amount": "net_amount",
+    "销售额": "net_amount",
+    "amount": "net_amount",
+}
+
+
+def to_capability_canonical(raw_column: str) -> str | None:
+    """capability 专用: ALIAS_TO_ATTR 之外再认 CAPABILITY_EXTRA_ALIASES."""
+    return ALIAS_TO_ATTR.get(raw_column) or CAPABILITY_EXTRA_ALIASES.get(raw_column)
