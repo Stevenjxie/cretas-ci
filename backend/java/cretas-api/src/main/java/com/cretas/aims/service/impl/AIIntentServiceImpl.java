@@ -450,8 +450,9 @@ public class AIIntentServiceImpl implements AIIntentService {
             boolean levelResolutionRequired = levelCachePolicy != null && levelCachePolicy.bypassLegacyCache(factoryId);
             // B355-S1A: 服务端已验证的上传源随这一次识别请求走; 带上传源的请求不读不写按原话缓存 (缓存键不含上传源)
             Long verifiedUploadId = com.cretas.aims.service.execution.UploadRecognitionScope.current();
+            boolean readMode = "READ".equalsIgnoreCase(mode);
             boolean bypassLegacyCache = contextual || levelResolutionRequired || hasPhraseCandidates
-                    || verifiedUploadId != null || "READ".equalsIgnoreCase(mode);
+                    || verifiedUploadId != null || readMode;
             boolean legacyLevelAllowed = false;
                 // 1) Cache check — short-circuits both Python and legacy
                 //    带上下文的轮次跳过: 缓存键不含上下文, 读到的是别人上一次说同一句话的结果。
@@ -523,8 +524,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                         // 但在此之前全仓库没有任何一处给它们赋过值 —— Python 侧目录过滤一直是死的。
                         .mode(mode)
                         .userPermissions(userPermissions == null ? null : List.copyOf(userPermissions))
-                        .readCandidateModes(clarificationCandidates != null && "READ".equalsIgnoreCase(mode)
-                                ? clarificationCandidates.matcherReadCatalog(factoryId, businessType, userId, userRole)
+                        .readCandidateModes(clarificationCandidates != null && readMode
+                                ? clarificationCandidates.matcherReadCatalog(factoryId, businessType)
                                 : null)
                         .askPolicy(askPolicyResolver == null ? null : askPolicyResolver.resolve(factoryId))
                         // PR-4 业务域: 版本对上 Python 才按业务域缩小决策层候选 (只缩小给模型看的列表, 不授权任何东西)
@@ -552,7 +553,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                 // A worker can drop an assignment one refresh earlier than Java.
                 // A legacy response from that worker follows the legacy fallback.
                 legacyLevelAllowed = pythonTrace != null && !pythonTrace.containsKey("aiLevel");
-                if (levelResolutionRequired && !contextual && !hasPhraseCandidates && verifiedUploadId == null && pythonTrace != null
+                if (!readMode && levelResolutionRequired && !contextual && !hasPhraseCandidates
+                        && verifiedUploadId == null && pythonTrace != null
                         && (fallbackLevelEvidence == null
                             || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
@@ -608,10 +610,13 @@ public class AIIntentServiceImpl implements AIIntentService {
                     recordStageHit("PYTHON_MATCH");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                     // The cache key omits user ID and mode. Keep permission-specific results out of it.
-                    IntentMatchResult selected = verifiedUploadId == null
-                            && needsAuthorizedReadDecision(pyResult, userId, userRole)
-                            ? retryForAuthorizedRead(pyResult, req, userId, userRole, userInput, redacted)
-                            : applyRoleRepick(pyResult, userInput, factoryId, userId, userRole);
+                    // READ recognizes the requested capability, then Java authorizes that capability.
+                    IntentMatchResult selected = pyResult;
+                    if (!readMode) {
+                        selected = verifiedUploadId == null && needsAuthorizedReadDecision(pyResult, userId, userRole)
+                                ? retryForAuthorizedRead(pyResult, req, userId, userRole, userInput, redacted)
+                                : applyRoleRepick(pyResult, userInput, factoryId, userId, userRole);
+                    }
                     return applyAccessModeFilter(selected, factoryId, mode, userPermissions);
                 }
                 // 决策层明确判「以上都不是」(2026-10-03, 防曲解): 这是一个结论, 不是「没答出来」——
@@ -696,10 +701,11 @@ public class AIIntentServiceImpl implements AIIntentService {
                 factoryId, legacyResult, legacyReason);
         // legacy pipeline 也必须过滤: Python 分支默认关闭 (canary 白名单), 绝大多数流量走这里,
         // 只在 Python 侧过滤等于没接线。
-        return applyAccessModeFilter(
-                applyRoleRepick(withLevelEvidence(legacyResult, fallbackLevelEvidence),
-                        userInput, factoryId, userId, userRole),
-                factoryId, mode, userPermissions);
+        IntentMatchResult selected = withLevelEvidence(legacyResult, fallbackLevelEvidence);
+        if (!"READ".equalsIgnoreCase(mode)) {
+            selected = applyRoleRepick(selected, userInput, factoryId, userId, userRole);
+        }
+        return applyAccessModeFilter(selected, factoryId, mode, userPermissions);
     }
 
     private static boolean isExactShortcut(IntentMatchResult result) {

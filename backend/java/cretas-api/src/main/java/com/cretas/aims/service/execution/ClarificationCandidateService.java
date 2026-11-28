@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -484,11 +485,11 @@ public class ClarificationCandidateService {
 
     /**
      * Per-turn READ catalog for the internal Python matcher. A factory override
-     * shadows the platform row even when its binding is unknown or access is denied.
+     * shadows the platform row even when its binding is unknown.
+     * Caller authorization belongs to execution and clarification, after recognition.
      * Registered writes are available to the model only as switch-tab options.
      */
-    public Map<String, ToolExecutor.AccessMode> matcherReadCatalog(
-            String factoryId, String businessType, Long userId, String userRole) {
+    public Map<String, ToolExecutor.AccessMode> matcherReadCatalog(String factoryId, String businessType) {
         Map<String, AIIntentConfig> scoped = new HashMap<>();
         for (AIIntentConfig config : configService.getAllIntents(factoryId)) {
             if (Boolean.TRUE.equals(config.getIsActive())
@@ -503,8 +504,7 @@ public class ClarificationCandidateService {
                 continue;
             }
             ToolExecutor.AccessMode mode = registeredAccessMode(config, factoryId);
-            if (mode == ToolExecutor.AccessMode.WRITE
-                    || (mode == ToolExecutor.AccessMode.READ && callerMayUse(config, factoryId, userId, userRole))) {
+            if (mode != null) {
                 // Bind to the exact catalog row, revision and projected binding across deployment skew.
                 String key = config.getId() + ":" + Objects.toString(config.getConfigVersion(), "")
                         + ":" + config.getIntentCode() + ":" + Objects.toString(config.getToolName(), "");
@@ -512,6 +512,16 @@ public class ClarificationCandidateService {
             }
         }
         return catalog;
+    }
+
+    /** A recognized read must pass its existing tool or Skill gate before any continuation. */
+    Optional<String> registeredReadPermissionDenial(
+            AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        if (registeredAccessMode(config, factoryId) != ToolExecutor.AccessMode.READ) {
+            return Optional.empty();
+        }
+        return toolGateDenial(config, factoryId, userId, userRole)
+                .filter(Denial::permission).map(Denial::message);
     }
 
     private ToolExecutor.AccessMode registeredAccessMode(AIIntentConfig config, String factoryId) {

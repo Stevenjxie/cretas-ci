@@ -446,9 +446,9 @@ class IntentMatchRequest(_CamelBase):
     # OPERATE+userPermissions 剔除无权限写意图; None=老客户端不过滤。
     mode: Optional[str] = None
     userPermissions: Optional[List[str]] = None
-    # Request-scoped Java registry and permission projection; absent rows never enter READ.
+    # Request-scoped Java side effects. Absent rows never enter READ.
     readCandidateModes: Optional[Dict[str, Literal["READ", "WRITE"]]] = None
-    # Server-authorized read options for a permission-filtered decision retry.
+    # Server-authorized retry options for modes other than READ.
     allowedReadIntentCodes: Optional[List[str]] = None
     # 本厂先问档位 (Steve 2026-11-14): Java 读 factory_thresholds ai.intent.ask_policy 后传来,
     # CONSERVATIVE 保守 / AGGRESSIVE 激进; 没带 / 认不出 ⇒ 默认档并计数 (ai/ask_policy.py)。

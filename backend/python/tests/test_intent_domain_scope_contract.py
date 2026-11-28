@@ -366,7 +366,7 @@ class FakeBlend(BlendRetriever):
         super().__init__(pool=None)
         self.order = order
 
-    async def match(self, query, factoryId, businessType, top_k=None):
+    async def match(self, query, factoryId, businessType, top_k=None, *, eligible_codes=None, ranking_trace=None):
         return [CandidateIntentDto(intentCode=c, confidence=0.5, matchMethod=MatchMethod.SEMANTIC) for c in self.order]
 
 

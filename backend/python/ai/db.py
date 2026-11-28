@@ -251,7 +251,7 @@ def partition_read_candidates(
             reads.append({**row, "_java_verified_read": True})
         elif mode == "WRITE":
             write_options[code] = row.get("intent_name") or code
-        # Unresolved, stale and denied rows have no catalog entry.
+        # Unresolved and stale rows have no catalog entry.
     return reads, write_options
 
 

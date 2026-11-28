@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import Dict, List, Optional
 
 from ai.dto import CandidateIntentDto, MatchMethod
@@ -74,7 +75,9 @@ class BlendRetriever:
         self.blend = blend
 
     async def match(self, query: str, factoryId: str, businessType: str,
-                    top_k: Optional[int] = None) -> List[CandidateIntentDto]:
+                    top_k: Optional[int] = None, *,
+                    eligible_codes: Optional[Collection[str]] = None,
+                    ranking_trace: Optional[dict] = None) -> List[CandidateIntentDto]:
         global _missing_table_warned
         if self.pool is None:
             return []
@@ -104,13 +107,24 @@ class BlendRetriever:
         meta = desc_by_code
         scores = blend_scores({str(r["intent_code"]): (None if r["similarity"] is None else float(r["similarity"]))
                                for r in desc_rows}, ex_scores, self.blend)
-        ranked = sorted(scores.items(), key=lambda kv: -kv[1])[: (top_k or self.top_k)]
+        ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+        limit = top_k or self.top_k
+        if ranking_trace is not None:
+            ranking_trace["beforeEligibilityCodes"] = [code for code, _ in ranked]
+        if eligible_codes is not None:
+            ranked = [item for item in ranked if item[0] in eligible_codes]
+        if ranking_trace is not None:
+            ranking_trace.update({
+                "eligibleCount": len(ranked),
+                "limit": limit,
+                "poolCodes": [code for code, _ in ranked[:limit]],
+            })
         return [
             CandidateIntentDto(
                 intentCode=c, intentName=meta[c]["intent_name"], intentCategory=meta[c].get("intent_category"),
                 confidence=round(s, 4), matchMethod=MatchMethod.SEMANTIC, description=meta[c].get("description"),
             )
-            for c, s in ranked
+            for c, s in ranked[:limit]
         ]
 
 

@@ -109,7 +109,7 @@ _READ_ROWS = [
     pytest.param("read", {_INVENTORY_KEY: "READ", _RECEIPT_KEY: "READ", _WRITE_KEY: "WRITE"},
                  [_INVENTORY, _RECEIPT], [_WRITE], id="authorized-reads-exclude-write-and-unknown"),
     pytest.param("READ", {_RECEIPT_KEY: "READ", _WRITE_KEY: "WRITE"},
-                 [_RECEIPT], [_WRITE], id="denied-inventory"),
+                 [_RECEIPT], [_WRITE], id="missing-inventory-effect"),
     pytest.param("READ", {f"inventory:0:{_INVENTORY}:report_inventory": "READ",
                           f"receipt:1:{_RECEIPT}:other_tool": "READ"},
                  [], [], id="stale-revision-and-binding"),
@@ -140,6 +140,7 @@ def test_match_http_catalog(monkeypatch, mode, modes, expected_reads, expected_w
     response = TestClient(app).post("/api/ai/intent/match", json={
         "factoryId": "F006", "businessType": "FACTORY", "userId": "7", "role": "warehouse_manager",
         "mode": mode, "query": "查看库存和成品入库状态", "readCandidateModes": modes,
+        **({"userPermissions": [], "allowedReadIntentCodes": []} if mode else {}),
     })
     assert response.status_code == 200, response.text
     assert len(received) == 1
@@ -149,3 +150,6 @@ def test_match_http_catalog(monkeypatch, mode, modes, expected_reads, expected_w
     else:
         assert all(not _is_write_row(row) for row in received[0]["visible_intents"])
         assert list(received[0]["write_options"]) == expected_writes
+        assert response.json()["data"]["decisionTrace"]["readEligibility"] == {
+            "before": len(rows), "after": len(expected_reads),
+        }

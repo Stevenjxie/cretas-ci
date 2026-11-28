@@ -294,11 +294,18 @@ class Orchestrator:
             exit_metrics.note_trace("optionSetHash", _option_set_hash(llm_visible))
 
         retriever = self.candidate_retriever or self.semantic_matcher
+        eligible_codes = by_code.keys() if write_options is not None else None
+        trace = exit_metrics.get_decision_trace()
+        ranking_trace = None
+        if trace is not None and "readEligibility" in trace:
+            ranking_trace = {"widened": widen}
+            trace.setdefault("candidateRetrieval", []).append(ranking_trace)
         if getattr(self.config, "decision_merged", False) and not phrase_hints:
             use_scope()
             merged = await self._match_merged(query, factoryId, businessType, role, visible_intents, history,
                                               retriever, by_code, timing, t0, state, llm_visible=llm_visible,
-                                              upload_row=upload_row, write_options=write_options)
+                                              upload_row=upload_row, write_options=write_options,
+                                              eligible_codes=eligible_codes, ranking_trace=ranking_trace)
             if merged is not None:
                 return merged
             # 合并调用拿不到合法输出 ⇒ 回落下面原来的分开调用 (留痕, 不猜)
@@ -324,14 +331,16 @@ class Orchestrator:
             if turns:
                 timing["rerankSkippedHistory"] = 1
             else:
-                codes = await self._rerank_candidates(query, factoryId, businessType, retriever, by_code, timing)
+                codes = await self._rerank_candidates(query, factoryId, businessType, retriever, by_code, timing,
+                                                      eligible_codes=eligible_codes, ranking_trace=ranking_trace)
 
         # ===== ② 候选: LLM 粗选 ‖ 向量召回 (并行), 合并去重 =====
         t = time.time()
         if codes is None:
             use_scope()
             sem, short = await asyncio.gather(
-                retriever.match(query, factoryId=factoryId, businessType=businessType),
+                self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
+                                          ranking_trace=ranking_trace, phase="shortlistVector"),
                 self.decision_matcher.shortlist(query, role, llm_visible, history),
                 return_exceptions=True,
             )
@@ -348,6 +357,8 @@ class Orchestrator:
                     codes.append(c)
                 if len(codes) >= self.config.decision_k:
                     break
+        if ranking_trace is not None:
+            ranking_trace["beforePromptMergeCodes"] = codes
         if phrase_hints:
             limit = self.config.decision_k
             hint_limit = min(3, max(1, limit - 1))
@@ -355,6 +366,8 @@ class Orchestrator:
         if upload_row is not None and codes is not None:
             # 粗选 / 召回只认库里的意图: 上传候选由请求带来, 放最前、在截断之内, 决策层才一定看得到 (选不选仍由模型定)
             codes = upload_first(codes, self.config.decision_k)
+        if ranking_trace is not None:
+            ranking_trace["afterPromptMergeCodes"] = codes
         if not codes:
             exit_metrics.set_decision_none_reason("decision_no_candidates")
 
@@ -533,7 +546,9 @@ class Orchestrator:
                             retriever, by_code, timing, t0, state,
                             llm_visible: Optional[List[Dict[str, Any]]] = None,
                             upload_row: Optional[Dict[str, Any]] = None,
-                            write_options: Optional[Dict[str, str]] = None) -> Optional[IntentMatchResultDto]:
+                            write_options: Optional[Dict[str, str]] = None,
+                            eligible_codes=None,
+                            ranking_trace: Optional[dict] = None) -> Optional[IntentMatchResultDto]:
         """合并理解 (1 次) → 只在需要时 Choice (第 2 次)。返回 None = 合并输出不可用, 调用方走分开调用。
 
         Choice 触发条件 (INTENT-DISTILL E, 门槛来由见 config / PR 回执):
@@ -546,7 +561,9 @@ class Orchestrator:
         其余轮次直接按合并输出的 target 交给 Java; 权限过滤 / 读写判定 / 参数落地校验仍在 Java 侧照旧执行。
         """
         t = time.time()
-        sem_task = asyncio.ensure_future(retriever.match(query, factoryId=factoryId, businessType=businessType))
+        sem_task = asyncio.ensure_future(
+            self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
+                                      ranking_trace=ranking_trace, phase="mergedVector"))
         # llm_visible: 按业务域缩小后给提示词的候选 (PR-4); 没给 = 全部可见意图
         u = await self.decision_matcher.understand(query, role, llm_visible if llm_visible is not None else visible_intents,
                                                    history, **({"write_options": write_options}
@@ -571,8 +588,12 @@ class Orchestrator:
                 codes.append(c)
             if len(codes) >= self.config.decision_k:
                 break
+        if ranking_trace is not None:
+            ranking_trace["mergedBeforePromptMergeCodes"] = codes
         if upload_row is not None and codes:
             codes = upload_first(codes, self.config.decision_k)  # 与分开调用同一保证: 上传候选放最前、在截断之内
+        if ranking_trace is not None:
+            ranking_trace["mergedAfterPromptMergeCodes"] = codes
         timing["decisionMs"] = timing["understandMs"]
         if u.write_request is not None and u.act != "CANCEL":
             return self._blocked_write_result(query, timing, t0, state, u.write_request)
@@ -778,12 +799,22 @@ class Orchestrator:
         return self._build_result(query=query, top_candidates=candidates, method=MatchMethod.LLM,
                                   visible_intents=visible_intents, min_confidence=1.01, timing=timing)
 
-    async def _rerank_candidates(self, query, factoryId, businessType, retriever, by_code, timing):
+    async def _retrieve_candidates(self, retriever, query, factoryId, businessType, eligible_codes, *,
+                                   ranking_trace=None, phase, top_k=None):
+        if isinstance(retriever, BlendRetriever):
+            vector_trace = None if ranking_trace is None else ranking_trace.setdefault(phase, {})
+            return await retriever.match(query, factoryId=factoryId, businessType=businessType, top_k=top_k,
+                                         eligible_codes=eligible_codes, ranking_trace=vector_trace)
+        return await retriever.match(query, factoryId=factoryId, businessType=businessType)
+
+    async def _rerank_candidates(self, query, factoryId, businessType, retriever, by_code, timing, *,
+                                 eligible_codes=None, ranking_trace=None):
         """向量 Top-N → 重排 → 前 K 个意图码; 任何一步拿不到结果 → None (调用方走 LLM 粗选)。"""
         t = time.time()
         try:
-            pool = await retriever.match(query, factoryId=factoryId, businessType=businessType,
-                                         top_k=self.config.rerank_pool_k)
+            pool = await self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
+                                                   ranking_trace=ranking_trace, phase="rerankVector",
+                                                   top_k=self.config.rerank_pool_k)
         except Exception as ex:  # noqa: BLE001
             logger.warning("decision: rerank pool retrieval failed: %s", ex)
             pool = []
@@ -798,8 +829,16 @@ class Orchestrator:
             timing["rerankFallback"] = 1
             return None
         timing["rerankOk"] = 1
-        ranked = [c for c, _ in sorted(zip(pool_codes, scores), key=lambda kv: -kv[1])]
-        return ranked[: self.config.rerank_top_k]
+        ranked = sorted(zip(pool_codes, scores), key=lambda kv: -kv[1])
+        limit = self.config.rerank_top_k
+        if ranking_trace is not None:
+            boundary = ranked[limit - 1] if 0 < limit <= len(ranked) else None
+            ranking_trace["rerank"] = {
+                "scoredCount": len(ranked),
+                "limit": limit,
+                "boundary": {"code": boundary[0], "score": boundary[1]} if boundary else None,
+            }
+        return [code for code, _ in ranked[:limit]]
 
     async def _match_legacy(
         self,

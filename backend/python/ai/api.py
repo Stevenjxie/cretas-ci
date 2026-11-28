@@ -117,11 +117,14 @@ async def _do_match(
     )
     write_options = None
     mode = (body.mode or "").upper()
+    from ai.legacy_exit_metrics import note_trace
     if mode == "READ":
+        before = len(visible_rows)
         visible_rows, write_options = partition_read_candidates(visible_rows, body.readCandidateModes or {})
+        note_trace("readEligibility", {"before": before, "after": len(visible_rows)})
     elif mode == "OPERATE":
         visible_rows = filter_operate_candidates(visible_rows, body.userPermissions)
-    allowed_reads = body.allowedReadIntentCodes
+    allowed_reads = body.allowedReadIntentCodes if mode != "READ" else None
     if allowed_reads is not None:
         allowed = set(allowed_reads)
         visible_rows = [row for row in visible_rows if row["intent_code"] in allowed]
@@ -139,8 +142,6 @@ async def _do_match(
     # minConfidence default comes from the request envelope (0.70) which
     # mirrors AIConfig.min_confidence_default; honour caller's value as-is.
     # 意图飞轮: 这次给决策层的候选集合摘要 (同一句话候选集合变了, 蒸馏时不能当同一道题)
-    from ai.legacy_exit_metrics import note_trace
-
     # B355-S1A: 请求带了 Java 验过的上传源才多一个 UPLOAD_ANALYSIS 候选 (读能力, 读写过滤之后加, 不是写意图);
     # 没带 = 候选集与改动前逐字相同。选不选由决策层定, 这里不判句子。
     upload_candidate = body.uploadSource is not None and allowed_reads is None

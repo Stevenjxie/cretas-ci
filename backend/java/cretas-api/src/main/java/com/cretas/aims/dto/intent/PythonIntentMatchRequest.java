@@ -40,10 +40,10 @@ public class PythonIntentMatchRequest {
     private List<String> phraseCandidateCodes;
     private Boolean requireDecision;
 
-    /** Options already checked by Java's intent and tool permission gates for a read decision retry. */
+    /** Authorized retry options for modes other than READ. */
     private List<String> allowedReadIntentCodes;
 
-    /** Java's registered writes and caller-authorized reads, keyed by config row, revision and binding. */
+    /** Java's registered side effects, keyed by config row, revision and binding. */
     private Map<String, ToolExecutor.AccessMode> readCandidateModes;
 
     /**

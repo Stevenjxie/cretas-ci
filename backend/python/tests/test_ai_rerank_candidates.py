@@ -6,11 +6,14 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 
-from ai import registry
+from ai import api, registry
 from ai.config import AIConfig
+from ai.db import IntentSnapshot
 from ai.dto import CandidateIntentDto, MatchMethod
-from ai.matcher.candidates import BlendRetriever
+from ai.matcher.candidates import BlendRetriever, DESC_SQL
 from ai.matcher.rerank import RerankClient
 from ai.orchestrator import Orchestrator
 
@@ -36,7 +39,7 @@ class FakeBlend(BlendRetriever):
         super().__init__(pool=None)
         self.order, self.calls = order, []
 
-    async def match(self, query, factoryId, businessType, top_k=None):
+    async def match(self, query, factoryId, businessType, top_k=None, *, eligible_codes=None, ranking_trace=None):
         self.calls.append(top_k)
         return [CandidateIntentDto(intentCode=c, confidence=0.5, matchMethod=MatchMethod.SEMANTIC) for c in self.order]
 
@@ -123,6 +126,82 @@ def test_default_mode_never_calls_the_reranker():
     assert rr.calls == [] and dec.short_calls == 1
     assert ret.calls == [None]                                 # 旧路: 用构造时的 top_k
     assert "rerankOk" not in res.timingMs and "rerankFallback" not in res.timingMs
+
+
+@pytest.mark.parametrize("rerank_enabled", [True, False], ids=["rerank-pool", "shortlist-fill"])
+def test_read_entry_filters_before_vector_cutoff_and_reports_ranks(monkeypatch, rerank_enabled):
+    target = "REPORT_INVENTORY"
+    hint = "ORDER_TODAY"
+    write_codes = [f"TEST_WRITE_{i}" for i in range(58)]
+    codes = [*write_codes, hint, target]
+    rows = [
+        {"id": str(i), "intent_code": code, "intent_name": code, "description": code,
+         "tool_name": code.lower(), "business_type": "FACTORY", "is_active": True,
+         "config_version": 1, "required_permission": "inventory:read_write", "similarity": 1 - i / 100}
+        for i, code in enumerate(codes)
+    ]
+    modes = {
+        f"{i}:1:{code}:{code.lower()}": "WRITE" if code in write_codes else "READ"
+        for i, code in enumerate(codes)
+    }
+
+    class VectorPool:
+        def acquire(self):
+            return self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def fetch(self, sql, *args):
+            return rows if sql == DESC_SQL else []
+
+    async def embedding(_query):
+        return [1.0]
+
+    class ReadDecision(FakeDecision):
+        async def request_purpose(self, query, role, history, *, write_options):
+            return None
+
+    monkeypatch.setattr("ai.matcher.candidates.get_embedding_cached", embedding)
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=rows))
+    cfg = replace(CFG_RERANK, rerank_top_k=1) if rerank_enabled else CFG
+    rr, dec = FakeRerank([0.1, 0.9]), ReadDecision()
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.ai_orchestrator = _orch(BlendRetriever(VectorPool()), rr, cfg=cfg, dec=dec)
+
+    @app.middleware("http")
+    async def internal_request(request: Request, call_next):
+        request.state.auth_method = "internal"
+        request.state.factory_id = "F006"
+        return await call_next(request)
+
+    response = TestClient(app).post("/api/ai/intent/match", json={
+        "factoryId": "F006", "businessType": "FACTORY", "userId": "7", "role": "hr_admin",
+        "mode": "READ", "query": "库存汇总", "readCandidateModes": modes, "phraseCandidateCodes": [hint],
+    })
+    assert response.status_code == 200, response.text
+    assert dec.seen == [hint, target]
+    trace = response.json()["data"]["decisionTrace"]
+    assert trace["readEligibility"] == {"before": 60, "after": 2}
+    ranking, = trace["candidateRetrieval"]
+    vector = ranking["rerankVector" if rerank_enabled else "shortlistVector"]
+    assert vector["beforeEligibilityCodes"].index(target) + 1 == 60
+    assert vector["eligibleCount"] == 2
+    assert vector["limit"] == (50 if rerank_enabled else 20)
+    assert vector["poolCodes"] == [hint, target]
+    if rerank_enabled:
+        assert ranking["rerank"] == {"scoredCount": 2, "limit": 1, "boundary": {"code": target, "score": 0.9}}
+        assert ranking["beforePromptMergeCodes"] == [target]
+    else:
+        assert ranking["beforePromptMergeCodes"] == [hint, target]
+    assert ranking["afterPromptMergeCodes"] == [hint, target]
+    attempt, = trace["decisionAttempts"]
+    assert attempt["candidateCodes"] == dec.seen
+    assert attempt["choice"] == hint
 
 
 # ---------------- RerankClient ----------------
