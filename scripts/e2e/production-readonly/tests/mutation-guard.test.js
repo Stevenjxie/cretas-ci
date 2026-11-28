@@ -133,3 +133,41 @@ test('allows only the exact indicator query body on the shared AI endpoint', asy
   assert.equal(guard.blockedMutationAttempts.length, 1);
   await guard.dispose();
 });
+
+// B019: page-view telemetry used to trip the read-only guard (CBI-POSTDEPLOY-1122 stopped on it).
+const telemetryUrl = 'https://admin.example/api/mobile/LIUSHANMEN/activity-events';
+const telemetryBody = { events: [{ eventId: 'e-1', source: 'web', action: 'enter', route: '/smartbi/analysis', detail: {}, occurredAt: 1 }] };
+
+test('activity telemetry is aborted before send without failing the read-only run', async () => {
+  const context = new FakeContext();
+  const guard = await installMutationGuard(context, { scenarioRef: { value: 'probe' } });
+  const attempt = fakeRoute('POST', telemetryUrl, telemetryBody);
+  await context.handler(attempt.route);
+  assert.deepEqual(attempt.calls, ['abort:blockedbyclient']);
+  assert.equal(guard.blockedMutationAttempts.length, 0);
+  assert.equal(guard.suppressedTelemetryRequests.length, 1);
+  assert.equal(guard.suppressedTelemetryRequests[0].events, 1);
+  context.listeners.get('response')({ request: () => attempt.request, status: () => 200 });
+  assert.equal(guard.actualBusinessWrites, 0);
+  assert.equal(guard.snapshot().suppressedTelemetryRequests.length, 1);
+  await guard.dispose();
+});
+
+for (const [name, method, url, body] of [
+  ['extra top-level key', 'POST', telemetryUrl, { ...telemetryBody, userId: 1 }],
+  ['unknown event key', 'POST', telemetryUrl, { events: [{ ...telemetryBody.events[0], status: 'DONE' }] }],
+  ['empty batch', 'POST', telemetryUrl, { events: [] }],
+  ['DELETE verb', 'DELETE', telemetryUrl, telemetryBody],
+  ['look-alike path', 'POST', 'https://admin.example/api/mobile/LIUSHANMEN/activity-events/purge', telemetryBody],
+]) {
+  test(`activity-events ${name} still counts as a blocked mutation`, async () => {
+    const context = new FakeContext();
+    const guard = await installMutationGuard(context);
+    const attempt = fakeRoute(method, url, body);
+    await context.handler(attempt.route);
+    assert.deepEqual(attempt.calls, ['abort:blockedbyclient']);
+    assert.equal(guard.blockedMutationAttempts.length, 1);
+    assert.equal(guard.suppressedTelemetryRequests.length, 0);
+    await guard.dispose();
+  });
+}

@@ -28,6 +28,7 @@ function markdownReport(report) {
     `- Read-only POST requests: ${report.readonlyPostRequests.length}`,
     `- Blocked mutation attempts: ${report.blockedMutationAttempts.length}`,
     `- Actual business writes: ${report.actualBusinessWrites}`,
+    `- Suppressed activity telemetry (aborted before send): ${(report.suppressedTelemetryRequests || []).length}`,
     `- Console retained/raw: ${report.console.retainedCount}/${report.console.rawCount}`,
     `- HTTP errors: ${report.network.httpErrors.length}`,
     '',

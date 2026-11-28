@@ -274,6 +274,7 @@ async function runSuiteWithPage(page, options = {}) {
       blockedMutationAttempts: guardReport.blockedMutationAttempts,
       actualBusinessWriteRequests: guardReport.actualBusinessWriteRequests,
       actualBusinessWrites: guardReport.actualBusinessWrites,
+      suppressedTelemetryRequests: guardReport.suppressedTelemetryRequests,
       network: networkReport,
       console: consoleReport,
       priorities: options.priorities || { P0: [], P1: [], P2: [] },
