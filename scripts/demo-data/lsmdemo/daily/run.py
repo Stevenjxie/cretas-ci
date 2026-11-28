@@ -86,8 +86,8 @@ def known_documents(state, day):
         payload = json.loads(manifest.read_text(encoding="utf-8"))
         key = manifest.parent.name
         require(payload["factory_id"] == "LSMDEMO" and payload["key"] == key, "Mismatched day checkpoint")
-        for entity in ("sale", "purchase"):
-            step = payload["chains"].get(key, {}).get(entity + "-order", {})
+        for entity, checkpoint in (("sale", "sales-order"), ("purchase", "purchase-order")):
+            step = payload["chains"].get(key, {}).get(checkpoint, {})
             if ident := step.get("returned_id"):
                 known.add((key, entity, ident))
             elif step.get("status") == "pending":
