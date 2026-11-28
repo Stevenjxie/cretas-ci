@@ -21,6 +21,12 @@ describe('图表分组和页面分流', () => {
     else expect(chartsForModule(charts, module)).toHaveLength(0);
   });
   it('报告不超过三张', () => expect(featuredCharts(charts, 'report').length).toBeLessThanOrEqual(3));
+  it('趋势仅保留成品、成本和领料的按日图', () => {
+    const input = [...charts, { key: 'issues-daily', total: 1 } as FixedChart];
+    expect(chartsForModule(input, 'trend').map(chart => chart.key)).toEqual([
+      'finished-KG', 'cost-daily', 'issues-daily',
+    ]);
+  });
   it('领料按日及材料汇总金额，缺金额的行不当作零', () => {
     const rows = [
       { issueDate: '2026-11-01', materialName: 'A', materialCode: 'A', issueCost: 5 },
@@ -29,5 +35,17 @@ describe('图表分组和页面分流', () => {
     ] as Parameters<typeof issueValueChart>[0];
     expect(issueValueChart(rows, true, '', '')?.points).toEqual([{ label: '2026-11-01', value: 5 }, { label: '2026-11-02', value: 7 }]);
     expect(issueValueChart(rows, false, '', '')?.points).toEqual([{ label: 'A', value: 12 }]);
+  });
+  it('领料图下分析写出合计、最高项和缺金额条数，不再只重复口径说明', () => {
+    const rows = [
+      { issueDate: '2026-11-01', materialName: 'A', materialCode: 'A', issueCost: 5 },
+      { issueDate: '2026-11-01', materialName: 'B', materialCode: 'B', issueCost: null },
+      { issueDate: '2026-11-02', materialName: 'C', materialCode: 'C', issueCost: 9 },
+    ] as Parameters<typeof issueValueChart>[0];
+    const seen: unknown[] = [];
+    const chart = issueValueChart(rows, false, '', '口径', input => { seen.push(input); return 'described'; });
+    expect(seen).toEqual([{ total: 14, peak: 'C', highest: 9, missing: 1 }]);
+    expect(chart?.finding).toBe('described');
+    expect(chart?.basis).toBe('口径');
   });
 });

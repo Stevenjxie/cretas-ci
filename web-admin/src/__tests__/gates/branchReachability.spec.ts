@@ -11,7 +11,7 @@
  *
  * 分析器在 `lib/branchReachability.ts`，链是**算**出来的，不靠人追、不靠正则：
  *
- *   (角色, 工厂类型) → **真的跑一遍 `router/guards.ts` 的 beforeEach** → 能进哪些路由
+ *   (角色, 工厂类型, 账号模块覆盖) → **真的跑一遍 `router/guards.ts` 的 beforeEach** → 能进哪些路由
  *                   → 路由挂哪个 `.vue`（router 表里的动态 import）
  *                   → 那个 `.vue` 的 script + template 里有哪些权限分支
  *                   → **真的 pinia permission / auth store** 说该主体的权限是什么
@@ -451,6 +451,17 @@ describe('分支可达性（棘轮：空转的权限分支只许变少）', () =
     );
     expect(f?.verdict).toBe('EFFECTIVE');
     expect(RESULT.undecided.some((x) => /useWorkdesk(?:Intent|Request)/.test(x.key))).toBe(false);
+  });
+
+  it('真实用例：应收模块显式拒绝时，可进入应收应付页但不可读待补账', () => {
+    const finding = RESULT.findings.find((branch) =>
+      branch.relFile === 'views/finance/ar-ap/index.vue'
+      && branch.key.includes("perm.getPermissionLevel('finance')")
+      && branch.key.includes("perm.canAccess('finance_ar')"),
+    );
+    expect(finding?.verdict).toBe('EFFECTIVE');
+    expect(finding?.values['finance_manager@FACTORY']).toBe('T');
+    expect(finding?.values['finance_manager@FACTORY:finance_ar-DENY']).toBe('F');
   });
 
   // ==================== 棘轮 ====================

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # OSS/CDN publishing helpers for self-hosted Expo OTA bundles.
+# 调用方用 X="$(ota_upload_bundle_to_oss ...)": 命令替换里 set -e 不生效(在 || 语境里整个失效),
+# 所以每一步都显式 || return 1。2026-11-28 车30: key 失效, cp 全失败仍 rc=0, 公网 404。
 # shellcheck shell=bash
 
 set -euo pipefail
@@ -87,7 +89,7 @@ ota_upload_bundle_to_oss() {
     echo "ERROR: OTA OSS config missing: $OTA_OSS_CONFIG" >&2
     return 1
   }
-  ossutil="$(ota_resolve_ossutil)"
+  ossutil="$(ota_resolve_ossutil)" || return 1
   update_dest="oss://${OTA_OSS_BUCKET}/${OTA_OSS_UPDATE_PREFIX}/${runtime_version}/${channel}/${timestamp}"
   store_dest="oss://${OTA_OSS_BUCKET}/${OTA_OSS_STORE_PREFIX}"
 
@@ -95,26 +97,26 @@ ota_upload_bundle_to_oss() {
     "$ossutil" cp --config-file "$OTA_OSS_CONFIG" -r -f \
       --meta "Cache-Control:${OTA_ASSET_CACHE_CONTROL}" \
       --exclude "*.hbc" \
-      "$dist_dir/_expo/" "${update_dest}/_expo/" >/dev/null
+      "$dist_dir/_expo/" "${update_dest}/_expo/" >/dev/null || return 1
 
-    gzip_dir="$(ota_create_precompressed_hbc_dir "$dist_dir")"
+    gzip_dir="$(ota_create_precompressed_hbc_dir "$dist_dir")" || return 1
     while IFS= read -r -d '' file; do
       local relative_path="${file#"$gzip_dir"/}"
       "$ossutil" cp --config-file "$OTA_OSS_CONFIG" -f \
         --meta "Cache-Control:${OTA_ASSET_CACHE_CONTROL}#Content-Encoding:gzip#Content-Type:application/octet-stream" \
-        "$file" "${update_dest}/${relative_path}" >/dev/null
+        "$file" "${update_dest}/${relative_path}" >/dev/null || { rm -rf "$gzip_dir"; return 1; }
     done < <(find "$gzip_dir" -type f -name '*.hbc' -print0)
     rm -rf "$gzip_dir"
   else
     "$ossutil" cp --config-file "$OTA_OSS_CONFIG" -r -f \
       --meta "Cache-Control:${OTA_ASSET_CACHE_CONTROL}" \
-      "$dist_dir/_expo/" "${update_dest}/_expo/" >/dev/null
+      "$dist_dir/_expo/" "${update_dest}/_expo/" >/dev/null || return 1
   fi
 
   if [ -d "$dist_dir/assets" ]; then
     "$ossutil" cp --config-file "$OTA_OSS_CONFIG" -r -f \
       --meta "Cache-Control:${OTA_ASSET_CACHE_CONTROL}" \
-      "$dist_dir/assets/" "${store_dest}/" >/dev/null
+      "$dist_dir/assets/" "${store_dest}/" >/dev/null || return 1
   fi
 
   local launch_asset
@@ -125,7 +127,10 @@ ota_upload_bundle_to_oss() {
   }
   local launch_relative="${launch_asset#"$dist_dir"/}"
   "$ossutil" stat --config-file "$OTA_OSS_CONFIG" \
-    "${update_dest}/${launch_relative}" >/dev/null
+    "${update_dest}/${launch_relative}" >/dev/null || {
+    echo "ERROR: OSS stat failed for launch asset ${update_dest}/${launch_relative}" >&2
+    return 1
+  }
 
   printf '%s\n' "$update_dest"
 }

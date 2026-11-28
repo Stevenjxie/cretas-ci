@@ -22,6 +22,9 @@ describe('六膳门真实快照综合分析', () => {
     }
     const result = blacklakeSynthesis({ period: ['2026-11-10', '2026-11-10'], production: null, cost: null }, overview, null, t);
     expect(result.findings.join(' ')).toContain(t('common.blacklakeFixed.synthesis.gapUnavailable'));
+    const costOnly = blacklakeSynthesis({ period: ['2026-11-10', '2026-11-10'], production: null,
+      cost: { permissionMessage: null, summary: null, products: [], daily: [], workOrders: [], materialIssues: [] } as never }, overview, null, t);
+    expect(costOnly.findings.join(' ')).not.toContain(t('common.blacklakeFixed.synthesis.gapUnavailable'));
   });
   it('按真实报工数识别缺报和偏少，完整区间无提醒', () => {
     // Read-only SQL SUM(report_count), LIUSHANMEN, 2026-11-27.

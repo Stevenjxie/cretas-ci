@@ -96,4 +96,13 @@ describe('Blacklake board module rendering', () => {
     expect(keys).toContain('issues-value');
     w.unmount();
   });
+  it('report has no navigation to absent chart groups', async () => {
+    const w = await show('report');
+    expect(w.findAll('.test-chart').length).toBeGreaterThan(0);
+    expect(w.find('.group-nav').exists()).toBe(false);
+    const factory = await show('factory');
+    expect(factory.find('.group-nav').exists()).toBe(true);
+    w.unmount();
+    factory.unmount();
+  });
 });

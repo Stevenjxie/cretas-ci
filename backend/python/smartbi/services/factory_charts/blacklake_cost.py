@@ -12,6 +12,7 @@ from .metrics import Series
 
 SOURCE_KEY = "blacklake-cost"
 SOURCE_LABEL = "黑湖工单成本"
+ISSUE_SOURCE_KEY = "blacklake-material-issue"
 _LIMITS = [
     "按黑湖工单成本日期汇总，不含制费",
     "缺价和待核领料行不计入领料金额，有产出的零单价工单不计入平均单位成本",
@@ -19,6 +20,57 @@ _LIMITS = [
     "仅包含有黑湖总成本的工单",
 ]
 logger = logging.getLogger(__name__)
+
+
+async def load_issues(factory_id, start, end, auth_request):
+    """Expose dated issue facts only to roles with full cost access."""
+    try:
+        access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
+        if not access.is_full:
+            return None, None
+        data = await load_external_cost(factory_id, start, end, configured_source=True)
+        if not data:
+            return None, None
+        rows = [row for row in data.issues if row['issue_date'] is not None
+                and (start is None or row['issue_date'] >= start)
+                and (end is None or row['issue_date'] <= end)]
+        if not rows:
+            return None, None
+        return issue_dataset(rows), None
+    except Exception:
+        logger.warning("Blacklake material issue source unavailable", exc_info=True)
+        return None, {"source": "黑湖领料", "message": "暂时无法核实或读取本厂黑湖领料"}
+
+
+def issue_dataset(rows):
+    frame = pd.DataFrame([dict(日期=r['issue_date'].isoformat(), 物料编码=r['material_code'],
+                               物料=r['material_name'], 单位=r['unit'], 数量=r['quantity'],
+                               领料金额=r['issue_cost']) for r in rows])
+    return Dataset(frame, f"{ISSUE_SOURCE_KEY} · 黑湖领料", financial=True, currency="CNY")
+
+
+def build_issues(dataset):
+    frame = dataset.frame
+    if frame['数量'].isna().any():
+        return [], [{"id": "material-issue.incomplete", "title": "黑湖领料金额排行",
+                     "missing": ["所选期间领料数量不完整，无法可靠汇总"]}]
+    grouped = frame.groupby(['物料编码', '物料', '单位'], dropna=False, sort=True)[['数量', '领料金额']].sum(min_count=1)
+    grouped = grouped[grouped['领料金额'].notna()]
+    ranked = sorted(grouped.iterrows(), key=lambda item: (-item[1]['领料金额'], str(item[0])))
+    if not ranked:
+        return [], []
+    points = [(f"{name or code}（{qty['数量']:,.2f} {unit}）", float(qty['领料金额']))
+              for (code, name, unit), qty in ranked]
+    candidate = series_candidate(Series('material-issue.amount.ranking', '领料金额按物料排行',
+                                         '成本', '元', points, dataset.source), 'bar_horizontal')
+    candidate['kpis'] = [{'label': label, 'value': f'{amount:,.2f}', 'unit': '元'}
+                         for label, amount in points[:3]]
+    candidate['engine'] = {'pointDrilldown': False}
+    candidate['findings']['limitations'] = ['按领料日期、物料编码及单位汇总；不同单位不合并数量']
+    missing = int(frame['领料金额'].isna().sum())
+    if missing:
+        candidate['findings']['limitations'].append(f'按已记录金额排名；{missing} 条领料缺金额，未计入金额，排名可能不完整')
+    return [candidate], []
 
 
 async def load(factory_id, start, end, auth_request, *, configured_source=False):

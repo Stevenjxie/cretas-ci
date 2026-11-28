@@ -56,7 +56,7 @@ export interface FixedChart {
   finding: string;
 }
 
-export const formatBiValue = (value: number, unit: string) => `${localeNumber(value, { maximumFractionDigits: 6 })} ${unit}`;
+export const formatBiValue = (value: number, unit: string) => `${localeNumber(value, { maximumFractionDigits: 2 })} ${unit}`;
 const productLabel = (name: string | null, code: string) => {
   const label = name && name !== code ? `${name} · ${code}` : name || code || bi('chart.unknownProduct');
   return name?.includes('测试') ? `${label}${bi('chart.testOrderTag')}` : label;
@@ -179,6 +179,12 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
             const semi = finished(rows, unit).filter(row => row.productCode.startsWith('BCP')).reduce((sum, row) => sum + row.goodQty, 0);
             const productChart = charts.find(item => item.key === `products-${unit}`);
             if (semi && productChart) productChart.finding += bi('chart.semiFinding', { value: formatBiValue(semi, unit) });
+            const codes = new Set(finished(rows, unit).filter(row => row.productName?.includes('测试')).map(row => row.productCode));
+            const orders = current.cost?.workOrders.filter(row => codes.has(row.productCode) && row.productName?.includes('测试')) ?? [];
+            if (productChart && orders.length && orders.every(row => row.totalCost !== null)) {
+              const value = orders.reduce((sum, row) => sum + (row.totalCost ?? 0), 0);
+              productChart.finding += bi('chart.testFinding', { count: orders.length, value: formatBiValue(value, bi('chart.yuan')) });
+            }
           }
         }
         break;
@@ -280,7 +286,8 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
         const eligible = rows.filter(row => row.unit && row.materialCode && row.effectiveUnitPrice !== null && row.quantity > 0
           && (row.priceSource === 'reported' || row.priceSource === 'moving_avg'));
         const byMaterial = new Map(eligible.map(row => [key(row), row]));
-        const ranked = grouped(eligible, key, () => 1).sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
+        // 按领料金额排前 3（演示要看金额最大的牛腩类原料，而不是领料条数最多的包材）。
+        const ranked = grouped(eligible, key, row => row.issueCost ?? 0).sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
         if (ranked.length > 3) notices.push(bi('chart.priceLimit'));
         for (const { label } of ranked.slice(0, 3)) {
           const example = byMaterial.get(label);

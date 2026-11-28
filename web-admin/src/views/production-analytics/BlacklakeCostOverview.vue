@@ -28,14 +28,15 @@ const testProductCodes = computed(() => new Set(data.value?.workOrders
   .filter(row => row.workOrderCode === 'GD202611040010').map(row => row.productCode) ?? []));
 const products = computed(() => [...(data.value?.products ?? [])].sort((a, b) =>
   Number(testProductCodes.value.has(a.productCode)) - Number(testProductCodes.value.has(b.productCode))));
-const month = computed(() => data.value?.costCollectedAt?.slice(0, 7) ?? '');
+const month = computed(() => (data.value?.workOrders ?? [])
+  .map(row => row.costDate?.slice(0, 7) ?? '').filter(Boolean).sort().at(-1) ?? '');
 const unitCosts = computed(() => {
   const groups = new Map<string, { cost: number; output: number }>();
   for (const row of data.value?.workOrders ?? []) {
-    if (!row.costDate.startsWith(month.value) || !row.outputUnit) continue;
+    if (!row.costDate?.startsWith(month.value) || !row.outputUnit || row.totalCost == null || row.outputQty == null) continue;
     const group = groups.get(row.outputUnit) ?? { cost: 0, output: 0 };
-    group.cost += row.totalCost ?? 0;
-    group.output += row.outputQty ?? 0;
+    group.cost += row.totalCost;
+    group.output += row.outputQty;
     groups.set(row.outputUnit, group);
   }
   return [...groups].filter(([, group]) => group.output > 0).map(([unit, group]) => ({ unit, cost: group.cost / group.output }));

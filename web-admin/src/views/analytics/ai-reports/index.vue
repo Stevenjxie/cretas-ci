@@ -19,6 +19,7 @@ const router = useRouter();
 const reports = ref<AIReportSummary[]>([]);
 const report = ref<AIReportDetail | null>(null);
 const latestArchived = ref<AIReportDetail | null>(null);
+const latestArchiveSummary = ref('');
 const latestArchiveError = ref('');
 const loading = ref(false);
 // 首次读取完成前不许显示「暂无报告」: 列表还没回来时空表格会把空态文字露在加载遮罩下面 (E13: 首次打开像没有报告, 刷新才出现)
@@ -62,7 +63,7 @@ async function load() {
     if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.listFailed'));
     if (epoch === readEpoch && sequence === listSequence) {
       reports.value = response.data.reports; loaded.value = true;
-      latestArchived.value = null; latestArchiveError.value = '';
+      latestArchived.value = null; latestArchiveSummary.value = ''; latestArchiveError.value = '';
       const archiveList = factoryId.value === 'LIUSHANMEN' && filter.value
         ? await listAIReports(factoryId.value)
         : response;
@@ -73,7 +74,10 @@ async function load() {
         try {
           const detail = await getAIReport(factoryId.value, latest.id);
           if (!detail.success || !detail.data || !detail.data.success) throw new Error(detail.message || t('common.operatingReport.detailFailed'));
-          if (epoch === readEpoch && sequence === listSequence) latestArchived.value = detail.data;
+          if (epoch === readEpoch && sequence === listSequence) {
+            latestArchived.value = detail.data;
+            latestArchiveSummary.value = latest.summaryText || latest.financialSummaryText || '';
+          }
         } catch (failure) { if (epoch === readEpoch && sequence === listSequence) latestArchiveError.value = failureText(failure); }
       }
     }
@@ -142,7 +146,7 @@ function closeDetail() {
 }
 watch(filter, () => void load());
 watch(() => route.params.reportId, (id) => { if (id && Number.isSafeInteger(Number(id))) void openReport(Number(id), false); });
-watch([factoryId, () => auth.currentRole, () => auth.user?.id], () => { readEpoch += 1; detailSequence += 1; report.value = null; latestArchived.value = null; reports.value = []; loaded.value = false; detailOpen.value = false; void load(); });
+watch([factoryId, () => auth.currentRole, () => auth.user?.id], () => { readEpoch += 1; detailSequence += 1; report.value = null; latestArchived.value = null; latestArchiveSummary.value = ''; reports.value = []; loaded.value = false; detailOpen.value = false; void load(); });
 onMounted(() => { void load(); if (route.params.reportId) void openReport(Number(route.params.reportId), false); });
 </script>
 
@@ -156,7 +160,10 @@ onMounted(() => { void load(); if (route.params.reportId) void openReport(Number
     <section v-if="factoryId === 'LIUSHANMEN' && loaded && !error" data-testid="latest-archive">
       <h2>{{ t('common.operatingReport.latestArchive') }}</h2>
       <el-alert v-if="latestArchiveError" :title="latestArchiveError" type="error" :closable="false" />
-      <div v-else-if="latestArchived" class="report-body ai-answer-markdown" v-html="renderReportMarkdown(latestArchived.reportAnalysis ?? latestArchived.analysis ?? '')" />
+      <template v-else-if="latestArchived">
+        <div v-if="latestArchiveSummary" class="report-body ai-answer-markdown" data-testid="archive-summary" v-html="renderReportMarkdown(latestArchiveSummary)" />
+        <div class="report-body ai-answer-markdown" data-testid="archive-body" v-html="renderReportMarkdown(latestArchived.reportAnalysis ?? latestArchived.analysis ?? '')" />
+      </template>
       <p v-else-if="!loading">{{ t('common.operatingReport.notGenerated') }}</p>
     </section>
     <div class="report-toolbar">

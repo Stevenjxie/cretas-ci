@@ -8,6 +8,8 @@ import { ElMessage } from 'element-plus';
 import type { CsTableColumn } from '@/types/csTable';
 import { toDateString } from '@/utils/dateFormat';
 import { ApiError } from '@/types/api';
+import { i18n } from '@/i18n';
+import { summarizeProfitAnalysis, type ProfitAnalysisSummary } from '@/utils/financeProfitSummary';
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -41,22 +43,10 @@ const financeData = ref<{
 }>({});
 
 // 后端响应类型 (来自 GET /smart-bi/analysis/finance?analysisType=profit/cost)
-interface MetricResultDTO {
-  metricCode: string;
-  metricName: string;
-  value: number | null;
-  formattedValue?: string;
-  unit?: string;
-}
 interface ChartConfigDTO<T = Record<string, unknown>> {
   chartType?: string;
   title?: string;
   data?: T[];
-}
-interface ProfitAnalysisResponse {
-  metrics?: MetricResultDTO[];
-  // revenue/cost 缺数时为 null (旧后端销售回退路径直接不给这两个字段)
-  trendChart?: ChartConfigDTO<{ period: string; revenue?: number | null; cost?: number | null; grossProfit: number | null; netProfit?: number | null; grossMargin: number | null }>;
 }
 interface CostAnalysisResponse {
   structureChart?: ChartConfigDTO<{ category?: string; name?: string; value: number; percentage?: number }>;
@@ -200,7 +190,7 @@ async function loadFinanceData(): Promise<boolean> {
     // 后端返嵌套结构，前端需要 flat KPI 字段，所以双调用 + 字段映射
     const baseUrl = `/${factoryId.value}/smart-bi/analysis/finance?startDate=${startStr}&endDate=${endStr}`;
     const [profitRes, costRes] = await Promise.all([
-      get<ProfitAnalysisResponse>(`${baseUrl}&analysisType=profit`, { _silent: true }),
+      get<ProfitAnalysisSummary>(`${baseUrl}&analysisType=profit`, { _silent: true }),
       get<CostAnalysisResponse>(`${baseUrl}&analysisType=cost`, { _silent: true })
     ]);
 
@@ -234,58 +224,17 @@ async function loadFinanceData(): Promise<boolean> {
  *  - dailyStats ← profit.trendChart.data (字段重命名 period→date, grossProfit→profit)
  */
 function mapResponses(
-  profitData: ProfitAnalysisResponse | undefined,
+  profitData: ProfitAnalysisSummary | undefined,
   costData: CostAnalysisResponse | undefined
 ): typeof financeData.value {
-  const out: typeof financeData.value = {};
-
-  // --- Profit metrics (KPI cards) ---
-  const metrics = profitData?.metrics ?? [];
-  const findMetric = (code: string): number | null | undefined => {
-    const m = metrics.find(x => x.metricCode === code);
-    return m ? m.value : undefined;
-  };
-  // --- Profit trendChart → totalRevenue/totalCost/dailyStats ---
-  // 缺数 ≠ 0 (字段缺失或 null 都算缺数), 与后端 metrics 同一口径 (PR #1809 复审 M2):
-  //  - 任一期有收入没成本 → 总成本/毛利/利润率「—」, 总收入照常给出, 提示缺成本。
-  //  - 只有成本没有收入的期 → 不计入四张卡片 (后端毛利也只算收入、成本都有的期), 提示原因。
-  //  - 合计只加收入、成本都有的期, 所以 总收入 - 总成本 == 毛利。
-  // 2026-11-17: 后端销售回退路径曾不给 revenue/cost, 这里按 0 加总 → 总收入 0、总成本 0。
+  const out: typeof financeData.value = summarizeProfitAnalysis(profitData);
   const profitTrend = profitData?.trendChart?.data ?? [];
-  const costMissingPeriods = profitTrend.filter(p => p.revenue != null && p.cost == null);
-  const revenueMissingPeriods = profitTrend.filter(p => p.revenue == null && p.cost != null);
-  const matched = profitTrend.filter(p => p.revenue != null && p.cost != null);
-  const sum = (rows: typeof profitTrend, field: 'revenue' | 'cost') =>
-    rows.reduce((acc, p) => acc + Number(p[field]), 0);
-  out.costMissing = costMissingPeriods.length > 0;
-  out.revenueMissingPeriods = revenueMissingPeriods.map(p => p.period);
-  if (out.costMissing) {
-    const withRevenue = profitTrend.filter(p => p.revenue != null);
-    out.totalRevenue = sum(withRevenue, 'revenue');
-    out.totalCost = undefined;
-  } else if (matched.length > 0) {
-    out.totalRevenue = sum(matched, 'revenue');
-    out.totalCost = sum(matched, 'cost');
-  } else {
-    out.totalRevenue = undefined;
-    out.totalCost = undefined;
-  }
   out.dailyStats = profitTrend.map(p => ({
     date: p.period,
     revenue: p.revenue ?? null,
     cost: p.cost ?? null,
     profit: p.grossProfit ?? null,
   }));
-
-  // 毛利额 (元) / 毛利率 (%) — backend GROSS_PROFIT / GROSS_MARGIN。
-  // 只有收入、成本都有数时才显示, 保证四张卡片同一口径 (毛利 = 收入 - 成本);
-  // 否则毛利、利润率一律「—」, 不出现「收入 0 / 毛利 29,706 / 利润率 100%」。
-  // GROSS_MARGIN 也可能因 >100% 或 <-100% 被后端置 null (P0-1 Bug C)。
-  const totalsKnown = out.totalRevenue != null && out.totalCost != null;
-  const gp = findMetric('GROSS_PROFIT');
-  out.grossProfit = totalsKnown && gp != null ? Number(gp) : undefined;
-  const gm = findMetric('GROSS_MARGIN');
-  out.profitMargin = totalsKnown && gm != null ? Number(gm) : null;
 
   // --- Cost structureChart → materialCost/laborCost/equipmentCost/otherCost ---
   // 后端 PIE data items 来自 createPieDataItem(category, value, total) — 字段是 category/value/percentage
@@ -435,8 +384,8 @@ function handleExport() {
           </UTable>
           <p v-else class="empty" data-testid="reports-cost-empty">该期无成本细分数据 — 可在「成本分析」页面查看明细或检查 Excel 上传是否包含 原材料 / 人工 / 制造费用 列</p>
 
-          <UAlert color="info" variant="soft" icon="i-lucide-info" class="mt-4" title="数据说明"
-            description="当前显示的是所选日期范围内的财务汇总数据。详细的成本分析请前往「成本分析」页面查看。" />
+          <UAlert color="info" variant="soft" icon="i-lucide-info" class="mt-4" title="数据说明" data-testid="reports-data-description"
+            :description="i18n.global.t('common.dashboard.analysis.finance.uploadedGrossProfitDescription')" />
         </template>
         <p v-else class="empty" data-testid="reports-no-permission">您没有查看价格/财务数据的权限</p>
       </div>

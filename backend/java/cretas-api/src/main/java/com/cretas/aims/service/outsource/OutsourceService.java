@@ -57,6 +57,7 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -1438,10 +1439,11 @@ public class OutsourceService {
                 .toList();
         Page<OutsourceOrder> p = orderRepository.search(factoryId, trimToNull(supplierId),
                 st.isEmpty() ? List.of(OutsourceOrder.Status.DRAFT) : st, st.isEmpty(), trimToNull(keyword),
-                PageRequest.of(Math.max(0, page - 1), Math.max(1, Math.min(size, 200))));
+                PageRequest.of(Math.max(0, page - 1), Math.max(1, Math.min(size, 200)),
+                        Sort.by("id")));
         List<String> ids = p.getContent().stream().map(OutsourceOrder::getId).toList();
         Map<String, List<OutsourceOrderLine>> linesByOrder = ids.isEmpty() ? Map.of()
-                : lineRepository.findByOrderIdInOrderByLineNoAsc(ids).stream()
+                : lineRepository.findByFactoryIdAndOrderIdInOrderByLineNoAsc(factoryId, ids).stream()
                         .collect(Collectors.groupingBy(OutsourceOrderLine::getOrderId));
         Map<String, String> supplierNames = supplierNames(factoryId,
                 p.getContent().stream().map(OutsourceOrder::getSupplierId).collect(Collectors.toSet()));

@@ -1,17 +1,24 @@
 import type { FixedBiModule, FixedChart } from './blacklakeFixedBi';
 import type { ExternalMaterialIssue } from '@/api/smartbi/factoryGold';
 
-export function issueValueChart(rows: ExternalMaterialIssue[], daily: boolean, title: string, basis: string): FixedChart | null {
+export interface IssueFindingInput { total: number; peak: string; highest: number; missing: number }
+
+export function issueValueChart(rows: ExternalMaterialIssue[], daily: boolean, title: string, basis: string,
+  describe?: (input: IssueFindingInput) => string): FixedChart | null {
   const values = new Map<string, number>();
+  let missing = 0;
   for (const row of rows) {
-    if (row.issueCost == null) continue;
+    if (row.issueCost == null) { missing += 1; continue; }
     const label = daily ? row.issueDate : (row.materialName || row.materialCode);
     values.set(label, (values.get(label) ?? 0) + row.issueCost);
   }
   if (!values.size) return null;
   const points = [...values].map(([label, value]) => ({ label, value })).sort(daily ? (a, b) => a.label.localeCompare(b.label) : (a, b) => b.value - a.value).slice(0, daily ? undefined : 10);
+  const total = [...values.values()].reduce((sum, value) => sum + value, 0);
+  const highest = points.reduce((high, point) => point.value > high.value ? point : high);
+  const finding = describe ? describe({ total, peak: highest.label, highest: highest.value, missing }) : basis;
   return { key: daily ? 'issues-daily' : 'issues-value', title, unit: '元', kind: daily ? 'line' : 'bar', points,
-    total: points.reduce((sum, point) => sum + point.value, 0), previous: null, finding: basis, basis };
+    total: points.reduce((sum, point) => sum + point.value, 0), previous: null, finding, basis };
 }
 
 export type ChartGroup = 'finished' | 'cost' | 'quality' | 'stage' | 'issues';

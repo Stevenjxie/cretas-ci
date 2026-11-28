@@ -14,6 +14,7 @@ import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.WorkProcess;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.controller.OutsourceOrderController;
 import com.cretas.aims.controller.QualityReturnOrderController;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.repository.UserRepository;
@@ -48,6 +49,8 @@ import com.cretas.aims.service.lineage.LineageEdgeOutbox;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
 import com.cretas.aims.service.lineage.LineageEdgeWriter;
 import com.cretas.aims.service.outsource.OutsourceService;
+import com.cretas.aims.service.outsource.OutsourceOrderExport;
+import com.cretas.aims.utils.ExcelUtil;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.service.quality.release.MaterialBatchHoldService;
 import com.cretas.aims.service.quality.release.QcInspectionPolicy;
@@ -58,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -78,6 +82,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -137,7 +142,8 @@ class OutsourceClosedLoopPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({OutsourceService.class, LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
+    @Import({OutsourceService.class, OutsourceOrderExport.class, ExcelUtil.class,
+            LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
             FinishedBatchProductionAligner.class, WarehouseResolver.class, QcInspectionPolicy.class,
             ArApServiceImpl.class, QualityReturnOrderServiceImpl.class, MaterialBatchHoldService.class,
             UnitContractServiceImpl.class,
@@ -163,6 +169,7 @@ class OutsourceClosedLoopPostgresContractTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired OutsourceService outsource;
+    @Autowired OutsourceOrderExport orderExport;
     @Autowired FinishedGoodsBatchRepository finishedGoods;
     @Autowired ProductPackagingSpecRepository packagingSpecs;
     @Autowired QualityReturnOrderServiceImpl qualityReturns;
@@ -1062,6 +1069,70 @@ class OutsourceClosedLoopPostgresContractTest {
     }
 
     // ==================== helpers ====================
+
+    @Test
+    @Order(100)
+    void exportDownloadsEveryFilteredOrderFromCurrentFactory() throws Exception {
+        jdbc.update("""
+                INSERT INTO outsource_orders
+                    (id, factory_id, order_no, supplier_id, status, created_by, created_at, updated_at)
+                SELECT 'EX-A-' || LPAD(n::text, 3, '0'), ?, 'EX-MATCH-' || LPAD(n::text, 3, '0'), 'OS-SUP', 'DRAFT', ?,
+                       CASE WHEN n = 201 THEN TIMESTAMP '2026-11-27 17:00:00'
+                            ELSE TIMESTAMP '2026-11-27 16:00:00' END, NOW()
+                FROM generate_series(1, 201) n
+                """, F, USER);
+        jdbc.update("""
+                INSERT INTO outsource_orders
+                    (id, factory_id, order_no, supplier_id, status, created_by, created_at, updated_at)
+                VALUES ('EX-OTHER-FACTORY', ?, 'EX-MATCH-OTHER-FACTORY', 'OS-SUP', 'DRAFT', ?, NOW(), NOW()),
+                       ('EX-OTHER-SUPPLIER', ?, 'EX-MATCH-OTHER-SUPPLIER', 'EX-SUP', 'DRAFT', ?, NOW(), NOW()),
+                       ('EX-OTHER-STATUS', ?, 'EX-MATCH-OTHER-STATUS', 'OS-SUP', 'CANCELLED', ?, NOW(), NOW()),
+                       ('EX-OTHER-KEYWORD', ?, 'EX-OTHER-KEYWORD', 'OS-SUP', 'DRAFT', ?, NOW(), NOW())
+                """, OTHER, USER, F, USER, F, USER, F, USER);
+        jdbc.update("""
+                INSERT INTO outsource_order_lines
+                    (id, factory_id, order_id, line_no, outsource_type, output_kind, product_type_id,
+                     unit, planned_quantity, unit_fee, received_good_quantity, fee_amount, status)
+                VALUES ('EX-LINE-SAME', ?, 'EX-A-001', 1, 'WHOLE', 'FINISHED', 'OS-FIN', '包', 12, 2, 4, 8, 'OPEN'),
+                       ('EX-LINE-OTHER', ?, 'EX-A-001', 2, 'WHOLE', 'FINISHED', 'OS-FIN', '包', 99, 3, 99, 297, 'OPEN')
+                """, F, OTHER);
+        var permissionService = Mockito.mock(PermissionService.class);
+        var users = Mockito.mock(UserRepository.class);
+        var user = new User();
+        user.setId(USER);
+        user.setFactoryId(F);
+        Mockito.when(users.findById(USER)).thenReturn(java.util.Optional.of(user));
+        var mvc = MockMvcBuilders.standaloneSetup(new OutsourceOrderController(outsource, orderExport))
+                .addInterceptors(new PermissionInterceptor(permissionService, users, new com.fasterxml.jackson.databind.ObjectMapper()))
+                .build();
+        var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/mobile/{factoryId}/outsource-orders/export", F)
+                .requestAttr("userId", USER)
+                .param("supplierId", "OS-SUP").param("status", "DRAFT").param("keyword", "ex-match");
+        mvc.perform(request).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        Mockito.when(permissionService.hasAnyPermission(user, "production:read_write", "production:read")).thenReturn(true);
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader("Content-Disposition")).contains("outsource-orders.xlsx");
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("委外单号");
+            var orderNumbers = new java.util.ArrayList<String>();
+            for (int row = 1; row <= sheet.getLastRowNum(); row++) {
+                orderNumbers.add(sheet.getRow(row).getCell(0).getStringCellValue());
+            }
+            assertThat(orderNumbers).hasSize(201).doesNotContain("EX-MATCH-OTHER-FACTORY",
+                    "EX-MATCH-OTHER-SUPPLIER", "EX-MATCH-OTHER-STATUS", "EX-OTHER-KEYWORD");
+            assertThat(orderNumbers.getFirst()).isEqualTo("EX-MATCH-201");
+            assertThat(orderNumbers.subList(1, 201)).containsExactlyElementsOf(
+                    java.util.stream.IntStream.rangeClosed(1, 200).mapToObj(n -> "EX-MATCH-%03d".formatted(n)).toList());
+            var sameFactory = sheet.getRow(2);
+            assertThat(sameFactory.getCell(3).getNumericCellValue()).isEqualTo(1);
+            assertThat(sameFactory.getCell(4).getNumericCellValue()).isEqualTo(4);
+            assertThat(sameFactory.getCell(5).getNumericCellValue()).isEqualTo(12);
+            assertThat(sameFactory.getCell(7).getNumericCellValue()).isEqualTo(8);
+        }
+    }
 
     private void seed() {
         Supplier s = new Supplier();

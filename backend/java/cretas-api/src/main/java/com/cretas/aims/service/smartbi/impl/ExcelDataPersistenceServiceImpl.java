@@ -366,7 +366,7 @@ public class ExcelDataPersistenceServiceImpl implements ExcelDataPersistenceServ
                 .quantity(getDecimalValue(row, fieldMap, "quantity"))
                 .amount(amount)
                 .unitPrice(getDecimalValue(row, fieldMap, "unit_price"))
-                .cost(getDecimalValue(row, fieldMap, "cost"))
+                .cost(getNullableDecimalValue(row, fieldMap, "cost"))
                 .profit(getDecimalValue(row, fieldMap, "profit"))
                 .grossMargin(getDecimalValue(row, fieldMap, "gross_margin"))
                 .monthlyTarget(getDecimalValue(row, fieldMap, "monthly_target"))
@@ -454,6 +454,7 @@ public class ExcelDataPersistenceServiceImpl implements ExcelDataPersistenceServ
                     .productCategory(productCategory)
                     .customerName(customerName)
                     .amount(amount)
+                    .cost(null)
                     .build();
 
             results.add(entity);
@@ -794,9 +795,14 @@ public class ExcelDataPersistenceServiceImpl implements ExcelDataPersistenceServ
     }
 
     private BigDecimal getDecimalValue(Map<String, Object> row, Map<String, String> fieldMap, String standardField) {
+        BigDecimal value = getNullableDecimalValue(row, fieldMap, standardField);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private BigDecimal getNullableDecimalValue(Map<String, Object> row, Map<String, String> fieldMap, String standardField) {
         Object value = getFieldValue(row, fieldMap, standardField);
         if (value == null) {
-            return BigDecimal.ZERO;
+            return null;
         }
 
         try {
@@ -805,11 +811,11 @@ public class ExcelDataPersistenceServiceImpl implements ExcelDataPersistenceServ
                     .trim();
 
             if (strValue.isEmpty()) {
-                return BigDecimal.ZERO;
+                return null;
             }
             return new BigDecimal(strValue);
         } catch (NumberFormatException e) {
-            return BigDecimal.ZERO;
+            return null;
         }
     }
 

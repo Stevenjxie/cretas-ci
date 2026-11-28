@@ -400,9 +400,11 @@ function periodPayload(): Pick<FactoryAnalysisRequest, 'year' | 'periodType' | '
 }
 
 function periodChanged(value: PeriodSelection) {
+  // 期间选择器挂载时也会发一次 change；还没问过问题时没有要作废的上下文，不提示「请重新提问」。
+  const hadConversation = turns.value.length > 0 || pending.value || Boolean(contextId.value);
   period.value = value;
   detailsVisible.value = false;
-  resetConversation('期间已切换，请重新提问。');
+  resetConversation(hadConversation ? '期间已切换，请重新提问。' : '');
 }
 
 function onSubjectChange(value: string | null | undefined) {

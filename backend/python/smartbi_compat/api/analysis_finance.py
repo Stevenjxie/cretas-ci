@@ -1350,6 +1350,7 @@ def _new_metric_result_dict(
     alert_level: Optional[str] = None,     # GREEN / YELLOW / RED
     dimension_value: Optional[str] = None,
     description: Optional[str] = None,
+    cost_only_periods: Optional[list[str]] = None,
 ) -> dict:
     """Mirror MetricResult.java @Data getters (11 fields, all emit per Lombok).
 
@@ -1374,6 +1375,7 @@ def _new_metric_result_dict(
         "alertLevel": alert_level,
         "dimensionValue": dimension_value,
         "description": description,
+        **({"costOnlyPeriods": cost_only_periods} if cost_only_periods else {}),
     }
 
 
@@ -1969,6 +1971,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
     # 毛利用的收入/成本 (只含两者都有数的月份); None 表示同上面 total_* 一致
     gross_revenue: Optional[Decimal] = None
     gross_cost: Optional[Decimal] = None
+    cost_only_periods: list[str] = []
 
     if has_finance_data:
         # 与趋势图同一份按月聚合 (period 固定 MONTH, 同 controller line 246)
@@ -1976,6 +1979,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             revenue_records, cost_records, "MONTH"
         )
         matched = [pk for pk in rev_by if pk in cost_by]
+        cost_only_periods = sorted(cost_by.keys() - rev_by.keys())
         # 任一月有收入没成本 → 成本缺数; 一个收入月都对不上成本 → 收入缺数
         cost_known = all(pk in cost_by for pk in rev_by)
         revenue_known = bool(matched)
@@ -2043,6 +2047,14 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         # Java line 404: netProfit explicitly null in fallback metrics path.
         # 趋势图的销售回退也是 null (销售数据里没有费用, 不再输出 Java 的 毛利×0.70)。
         net_profit = None
+        sales_periods = _sales_profit_amounts_by_period(sales_rows, "MONTH")
+        cost_only = {
+            pk: cost for pk, (revenue, cost) in sales_periods.items() if revenue is None and cost is not None
+        }
+        cost_only_periods = sorted(cost_only)
+        if cost_only_periods:
+            gross_cost = total_cost - sum(cost_only.values(), Decimal("0"))
+            gross_revenue = total_revenue
 
     # Java line 409-416 — gross profit + margin clamp
     # Rule 10: Java BigDecimal.divide(scale=4, HALF_UP).multiply(K) — divide
@@ -2100,7 +2112,8 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         roi = Decimal("0")
 
     # Alert levels
-    if gross_incomplete:
+    warn_about_coverage = gross_incomplete or bool(cost_only_periods)
+    if warn_about_coverage:
         # 缺数不是「毛利率偏低」: 不给 RED, 否则 insights 会编出「当前毛利率为 N/A，低于行业标准15%」
         gross_margin_alert = "YELLOW"
     else:
@@ -2112,7 +2125,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         net_profit_alert = "GREEN"
     else:
         net_profit_alert = "GREEN" if net_profit >= Decimal("0") else "RED"
-    roi_alert = _determine_roi_alert(roi) if roi is not None else "YELLOW"
+    roi_alert = "YELLOW" if warn_about_coverage else _determine_roi_alert(roi)
     missing_desc = "所选期间缺少收入或成本数据，无法计算"
 
     return [
@@ -2125,8 +2138,9 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             formatted_value=_format_currency(gross_profit) if gross_profit is not None else "N/A",
             unit="元",
-            alert_level="GREEN" if gross_profit is not None else "YELLOW",
+            alert_level="YELLOW" if warn_about_coverage else "GREEN",
             description="销售收入减去销售成本" if not gross_incomplete else missing_desc,
+            cost_only_periods=cost_only_periods,
         ),
         _new_metric_result_dict(
             metric_code="GROSS_MARGIN",
@@ -2142,6 +2156,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             unit="%",
             alert_level=gross_margin_alert,
             description="毛利额占销售收入的比例" if not gross_incomplete else missing_desc,
+            cost_only_periods=cost_only_periods,
         ),
         _new_metric_result_dict(
             metric_code="NET_PROFIT",
@@ -2185,6 +2200,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             unit="%",
             alert_level=roi_alert,
             description="毛利额与成本的比率",
+            cost_only_periods=cost_only_periods,
         ),
     ]
 
@@ -2374,32 +2390,34 @@ def _aggregate_profit_by_period_sales(
 
     Period aggregation via TreeMap → Python `sorted(by_period.keys())`.
     """
-    by_period: dict[str, dict] = {}
+    amounts = _sales_profit_amounts_by_period(sales_rows, period)
+    return [
+        _new_profit_point(key, *amounts[key], None, net_defaults_to_gross=False)
+        for key in sorted(amounts)
+    ]
+
+
+def _sales_profit_amounts_by_period(
+    sales_rows: list[dict], period: str
+) -> dict[str, tuple[Optional[Decimal], Optional[Decimal]]]:
+    revenue_by_period: dict[str, Decimal] = {}
+    cost_by_period: dict[str, Decimal] = {}
+    periods_with_missing_cost: set[str] = set()
     for r, cost_missing in zip(sales_rows, _sales_cost_missing_flags(sales_rows)):
         if r.get("order_date") is None:
             continue
         key = _get_period_key(r["order_date"], period)
-        slot = by_period.setdefault(
-            key, {"revenue": Decimal("0"), "cost": Decimal("0"), "cost_missing": False}
-        )
         if r.get("amount") is not None:
-            slot["revenue"] += _to_decimal(r["amount"])
+            revenue_by_period[key] = revenue_by_period.get(key, Decimal("0")) + _to_decimal(r["amount"])
         if cost_missing:
-            slot["cost_missing"] = True
+            periods_with_missing_cost.add(key)
         elif r.get("cost") is not None:
-            # Bug B 防御: 历史数据可能存负成本, 与 metrics 路径一致取 abs
-            slot["cost"] += abs(_to_decimal(r["cost"]))
+            cost_by_period[key] = cost_by_period.get(key, Decimal("0")) + abs(_to_decimal(r["cost"]))
 
-    return [
-        _new_profit_point(
-            key,
-            by_period[key]["revenue"],
-            None if by_period[key]["cost_missing"] else by_period[key]["cost"],
-            None,
-            net_defaults_to_gross=False,
-        )
-        for key in sorted(by_period.keys())
-    ]
+    return {
+        key: (revenue_by_period.get(key), None if key in periods_with_missing_cost else cost_by_period.get(key))
+        for key in revenue_by_period.keys() | cost_by_period.keys()
+    }
 
 
 async def _get_profit_trend_chart(

@@ -1,9 +1,9 @@
 /**
  * 委外单 (DECISIONS 第十九节): 独立委外单 (按委外厂) + 任务行 (工单 / 工序可空)。
  * 发退料、收货、退货、损耗都挂在任务行上; 物权仍是我方, 委外厂结存 = 委外仓里本单的批次。
- * 后端: /api/mobile/{factoryId}/outsource-orders (OutsourceOrderController)。本文件只放读接口。
+ * 后端: /api/mobile/{factoryId}/outsource-orders (OutsourceOrderController)。
  */
-import { get } from './request';
+import { get, post } from './request';
 import type { ApiResponse } from '@/types/api';
 
 export type OutsourceOrderStatus = 'DRAFT' | 'RELEASED' | 'CLOSED' | 'CANCELLED';
@@ -143,13 +143,42 @@ export interface OutsourceListQuery {
 
 const base = (factoryId: string) => `/${factoryId}/outsource-orders`;
 
-export function listOutsourceOrders(factoryId: string, q: OutsourceListQuery): Promise<ApiResponse<OutsourcePage>> {
+function listFilters(q: OutsourceListQuery) {
   // status 多值: 后端 @RequestParam List<String> 认逗号分隔
-  const params: Record<string, string | number> = { page: q.page ?? 1, size: q.size ?? 20 };
+  const params: Record<string, string> = {};
   if (q.supplierId) params.supplierId = q.supplierId;
   if (q.status && q.status.length) params.status = q.status.join(',');
   if (q.keyword && q.keyword.trim()) params.keyword = q.keyword.trim();
-  return get(base(factoryId), { params });
+  return params;
+}
+
+export function listOutsourceOrders(factoryId: string, q: OutsourceListQuery): Promise<ApiResponse<OutsourcePage>> {
+  return get(base(factoryId), { params: { ...listFilters(q), page: q.page ?? 1, size: q.size ?? 20 } });
+}
+
+export interface CreateOutsourceOrder {
+  supplierId: string;
+  expectedReturnDate?: string;
+  remark?: string;
+  lines: {
+    outsourceType: 'WHOLE';
+    outputKind: 'FINISHED' | 'SEMI';
+    productTypeId: string;
+    plannedQuantity: number;
+    unitFee: number;
+  }[];
+}
+
+export function createOutsourceOrder(factoryId: string, body: CreateOutsourceOrder) {
+  return post<OutsourceOrderDetail>(base(factoryId), body, { _silent: true });
+}
+
+export async function exportOutsourceOrders(factoryId: string, filters: OutsourceListQuery): Promise<Blob> {
+  const response = await get<Blob>(`${base(factoryId)}/export`, {
+    params: listFilters(filters), responseType: 'blob', _silent: true,
+  });
+  if (!(response.data instanceof Blob)) throw new Error('Invalid outsource export response');
+  return response.data;
 }
 
 export function getOutsourceOrder(factoryId: string, orderId: string): Promise<ApiResponse<OutsourceOrderDetail>> {

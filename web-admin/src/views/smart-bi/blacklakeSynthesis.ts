@@ -72,7 +72,8 @@ export function blacklakeSynthesis(snapshot: Snapshot, overview: ExternalProduct
   const warnings: string[] = [];
   if (overview?.stale || cost?.stale) warnings.push(t('common.blacklakeFixed.synthesis.stale'));
   if (cost?.summary?.overheadMissingCount) warnings.push(t('common.blacklakeFixed.synthesis.overhead'));
-  if (snapshot.period) {
+  // 只取成本的页面（物料均价等）不加载报工快照，不能据此报「未采到快照」。
+  if (snapshot.period && (snapshot.production || !snapshot.cost)) {
     const gap = detectBlacklakeDataGaps(history, snapshot.period, snapshot.production ? snapshot.production.snapshotCollectedAt || overview?.snapshotCollectedAt || null : null, overview?.latestReportDate ?? null);
     if (gap.unavailable) warnings.push(t('common.blacklakeFixed.synthesis.gapUnavailable'));
     else {

@@ -3,7 +3,7 @@ import type { ExternalCostData, ExternalCostMetrics, ExternalProductionRow } fro
 import { snapshotPeriod } from '@/composables/useFixedBiSource';
 import { whenLocaleReady } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
-import { BLACKLAKE_MODULES, fixedBiSnapshot, type FixedBiModule, type Snapshot } from '../blacklakeFixedBi';
+import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Snapshot } from '../blacklakeFixedBi';
 
 const row = (reportDate: string, goodQty: number, defectQty: number, unit = 'KG', processName = '成品入库'): ExternalProductionRow => ({
   reportDate, productCode: 'P1', productName: '产品 A', processName, unit, goodQty, defectQty, defectRate: null, reportCount: 2,
@@ -136,6 +136,15 @@ describe('fixed Blacklake metrics match their original measures', () => {
     expect(result.charts.find(item => item.key === 'cost-product')?.finding).toContain('含黑湖测试单 1 张');
   });
 
+  it('explains test order cost below the matching finished-product ranking', () => {
+    const testRow = { ...row('2026-11-24', 1000, 0), productCode: 'CP1', productName: '测试产品' };
+    const order = { workOrderCode: 'WO', costDate: '2026-11-24', productCode: 'CP1', productName: '测试产品', outputUnit: 'KG', outputQty: 1000, materialCost: 20000, laborCost: 1430, totalCost: 21430, unitCost: 21.43, inputByUnit: [], yieldRate: null, yieldUnavailableReason: null } as const;
+    const snapshot = { production: { ...production, rows: [testRow] }, cost: { ...cost, workOrders: [order] } };
+    const product = fixedBiSnapshot('factory', snapshot, before).charts.find(item => item.key === 'products-KG')!;
+    expect(product.finding).toContain('含黑湖测试单 1 张，21,430 元');
+    expect(fixedBiSnapshot('factory', { ...snapshot, cost: { ...cost, workOrders: [] } }, before).charts.find(item => item.key === 'products-KG')!.finding).not.toContain('含黑湖测试单');
+  });
+
   it('warns for negative material cost even without a corroborating credit flag', () => {
     const order = { workOrderCode: 'WO', costDate: '2026-11-24', productCode: 'CP', productName: '产品', outputUnit: 'KG', outputQty: 1, materialCost: -10, laborCost: 0, totalCost: -10, unitCost: -10, inputByUnit: [], yieldRate: null, yieldUnavailableReason: null } as const;
     const sample = { ...cost, daily: [{ ...cost.daily[0], hasMaterialCredit: false }], workOrders: [order] };
@@ -171,5 +180,26 @@ describe('fixed Blacklake metrics match their original measures', () => {
     const result = fixedBiSnapshot('price', { production, cost: priced, period: ['2026-11-11', '2026-11-24'] }, before);
     expect(result.charts.find(chart => chart.unit === '元/KG')?.total).toBe(4);
     expect(result.charts.find(chart => chart.unit === '元/包')?.total).toBe(11);
+  });
+
+  it('均价图按领料金额挑前 3 个物料，不按领料条数', () => {
+    const issue = { ...cost.materialIssues[0], priceSource: 'reported' as const, issueDate: '2026-11-12', quantity: 1, effectiveUnitPrice: 1 };
+    const many = (code: string, n: number, issueCost: number) => Array.from({ length: n }, () => ({ ...issue, materialCode: code, materialName: code, issueCost }));
+    const priced = { ...cost, materialIssues: [
+      ...many('BOX', 9, 1), ...many('LID', 8, 1), ...many('BAG', 7, 1),
+      ...many('BEEF-A', 1, 5000), ...many('BEEF-B', 1, 4000), ...many('BEEF-C', 1, 3000),
+    ] };
+    const result = fixedBiSnapshot('price', { production, cost: priced, period: ['2026-11-11', '2026-11-24'] }, before);
+    const titles = result.charts.map(chart => chart.title).join(' ');
+    for (const code of ['BEEF-A', 'BEEF-B', 'BEEF-C']) expect(titles).toContain(code);
+    for (const code of ['BOX', 'LID', 'BAG']) expect(titles).not.toContain(code);
+  });
+});
+
+describe('图下分析数字', () => {
+  it('最多两位小数，不再出现 7,422,846.906003 这种读数', () => {
+    const text = formatBiValue(7422846.906003, 'X');
+    expect(text).toMatch(/^7.?422.?846[.,]91 X$/);
+    expect(formatBiValue(3.316768, '%')).toMatch(/^3[.,]32 %$/);
   });
 });

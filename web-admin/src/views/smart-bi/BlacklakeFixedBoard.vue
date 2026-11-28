@@ -8,7 +8,7 @@ import { useT } from '@/i18n-pilot/useT';
 import BlacklakeFixedChart from './BlacklakeFixedChart.vue';
 import BlacklakeCostAnalysis from '@/views/production-analytics/BlacklakeCostAnalysis.vue';
 import CostLaborReview from '@/views/production-analytics/CostLaborReview.vue';
-import { BLACKLAKE_MODULES, fixedBiSnapshot, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
+import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
 import { blacklakeSynthesis } from './blacklakeSynthesis';
 import { chartGroup, chartGroups, chartsForModule, featuredCharts, issueValueChart } from './blacklakeChartGroups';
 
@@ -46,7 +46,11 @@ const visibleCharts = computed(() => {
     (row.issueDate >= selection.value[0] && row.issueDate <= selection.value[1]));
   const issue = issueValueChart(issues, daily,
     t(daily ? 'common.blacklakeFixed.synthesis.issueDaily' : 'common.blacklakeFixed.synthesis.issueTop'),
-    t('common.blacklakeFixed.synthesis.issueBasis'));
+    t('common.blacklakeFixed.synthesis.issueBasis'), ({ total, peak, highest, missing }) => {
+      const yuan = t('common.blacklakeFixed.chart.yuan');
+      const text = t('common.blacklakeFixed.synthesis.issueFinding', { total: formatBiValue(total, yuan), peak, highest: formatBiValue(highest, yuan) });
+      return missing > 0 ? text + t('common.blacklakeFixed.synthesis.issueMissing', { count: missing }) : text;
+    });
   return issue ? [...(props.module === 'dashboard' ? charts.filter(c => chartGroup(c.key) !== 'issues') : charts), issue] : charts;
 });
 const featured = computed(() => featuredCharts(visibleCharts.value, props.module));
@@ -60,8 +64,9 @@ const cards = computed(() => {
     return [...totals].map(([unit, value]) => `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`).join(' / ') || '—';
   };
   const finished = rows.filter(r => r.processName === '成品入库');
+  const defectSteps = new Set(rows.filter(r => r.defectQty > 0).map(r => `${r.processName}\u0000${r.unit}`));
   const rates = [...new Set(rows.map(r => r.unit))].filter(Boolean).map(unit => {
-    const same = rows.filter(r => r.unit === unit);
+    const same = rows.filter(r => r.unit === unit && defectSteps.has(`${r.processName}\u0000${r.unit}`));
     const good = same.reduce((n, r) => n + r.goodQty, 0), defect = same.reduce((n, r) => n + r.defectQty, 0);
     return good + defect ? `${unit}: ${(100 * defect / (good + defect)).toFixed(1)}%` : '';
   }).filter(Boolean).join(' / ');
@@ -69,9 +74,9 @@ const cards = computed(() => {
   return [
     ['finished', perUnit(finished, 'goodQty')], ['good', perUnit(rows, 'goodQty')],
     ['defect', rates || '—'],
-    ['totalCost', summary?.totalCost == null ? '—' : summary.totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
-    ['unitCost', summary?.unitCosts?.map(c => `${c.cost.toFixed(2)} / ${c.unit}`).join(' / ') || '—'],
-    ['issued', summary?.issuedMaterialCost == null ? '—' : summary.issuedMaterialCost.toFixed(2)],
+    ['totalCost', summary?.totalCost == null ? '—' : formatBiValue(summary.totalCost, t('common.blacklakeFixed.chart.yuan'))],
+    ['unitCost', summary?.unitCosts?.map(c => formatBiValue(c.cost, t('common.blacklakeFixed.chart.yuanPerUnit', { unit: c.unit }))).join(' / ') || '—'],
+    ['issued', summary?.issuedMaterialCost == null ? '—' : formatBiValue(summary.issuedMaterialCost, t('common.blacklakeFixed.chart.yuan'))],
     ...['revenue', 'margin', 'oee', 'yield'].map(key => [key, t('common.blacklakeFixed.synthesis.notProvided')]),
   ];
 });
@@ -208,7 +213,7 @@ const collectedAt = computed(() => {
       <BlacklakeCostAnalysis v-else-if="isCost && current.cost" :data="current.cost" :factory-id="factoryId"
         :can-view-price="!current.cost.permissionMessage" :date-range="selection?.join('/')" />
       <section v-else-if="visibleCharts.length">
-        <nav class="group-nav"><a v-for="group in chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g))" :key="group" :href="`#blacklake-${group}`">{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</a></nav>
+        <nav v-if="props.module !== 'report'" class="group-nav"><a v-for="group in chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g))" :key="group" :href="`#blacklake-${group}`">{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</a></nav>
         <div class="charts"><BlacklakeFixedChart v-for="chart in featured" :key="chart.key" :chart="chart" /></div>
         <section v-for="group in (props.module === 'report' ? [] : chartGroups.filter(g => visibleCharts.some(c => chartGroup(c.key) === g)))" :id="`blacklake-${group}`" :key="group" class="group">
           <h3>{{ t(`common.blacklakeFixed.synthesis.group.${group}`) }}</h3>

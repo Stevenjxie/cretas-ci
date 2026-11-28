@@ -1,11 +1,13 @@
 package com.cretas.aims.dto.smartbi;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 指标计算结果 DTO
@@ -90,6 +92,10 @@ public class MetricResult {
      * 对指标含义的简要描述
      */
     private String description;
+
+    /** Months excluded from the profit calculation because only cost was uploaded. */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<String> costOnlyPeriods;
 
     /**
      * 预警级别枚举

@@ -16,7 +16,7 @@ import { cleanFinanceRemark, maskedAmount } from '../financeDisplay';
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(),
   auth: { factoryId: 'F006' },
-  perm: { canWrite: (_m?: string) => true, canViewPrice: true },
+  perm: { canWrite: (_m?: string) => true, canAccess: (_m?: string) => true, canViewPrice: true },
   listVouchers: vi.fn(), batchPost: vi.fn(),
   listRedline: vi.fn(),
 }));
@@ -54,7 +54,7 @@ const UUID = '5b8c1d3e-1111-4222-8333-944455556666';
 beforeEach(() => {
   for (const m of [mocks.get, mocks.post, mocks.listVouchers, mocks.batchPost, mocks.listRedline]) m.mockReset();
   mocks.auth = reactive({ factoryId: 'F006' });
-  mocks.perm = reactive({ canWrite: () => true, canViewPrice: true });
+  mocks.perm = reactive({ canWrite: () => true, canAccess: () => true, canViewPrice: true });
   mocks.get.mockResolvedValue({ success: true, data: {} });
 });
 
@@ -262,6 +262,13 @@ describe('gross-margin-redline', () => {
 });
 
 describe('reports 财务分析', () => {
+  it('shows the uploaded data basis in the gross profit description', async () => {
+    const w = mount(ReportsPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="reports-data-description"]').attributes('description'))
+      .toContain('销售收入减去销售成本（按上传数据）');
+  });
+
   it('without price permission: no money at all, just the permission notice', async () => {
     mocks.perm.canViewPrice = false;
     mocks.get.mockResolvedValue({ success: true, data: { metrics: [], trendChart: { data: [{ period: '2026-11', revenue: 99, cost: 1, grossProfit: 98, grossMargin: 1 }] } } });
