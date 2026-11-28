@@ -174,6 +174,8 @@ try {
         "--spring.datasource.url=jdbc:postgresql://127.0.0.1:$StagePgPort/cretas_stage_db?stringtype=unspecified",
         '--spring.datasource.username=cretas_user', '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
         "--spring.flyway.baseline-version=$baselineVersion", '--spring.jpa.hibernate.ddl-auto=none',
+        '--spring.jpa.show-sql=false', '--logging.level.org.hibernate.SQL=WARN',
+        '--logging.level.root=WARN', '--logging.level.com.cretas.aims=INFO',
         '--smartbi.postgres.enabled=true', "--smartbi.postgres.url=jdbc:postgresql://127.0.0.1:$StagePgPort/smartbi_stage_db",
         '--smartbi.postgres.username=smartbi_user', '--python-smartbi.url=http://127.0.0.1:18083',
         '--cretas.python.base-url=http://127.0.0.1:18083',
