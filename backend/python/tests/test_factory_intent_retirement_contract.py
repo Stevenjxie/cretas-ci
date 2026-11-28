@@ -17,13 +17,16 @@ if str(FINETUNE) not in sys.path:
 def test_reviewed_catalog_counts_and_alias_are_stable():
     cat = catalog.load_catalog()
     # 2026-11-18 v3 复核缺口 +4: CUSTOMER_CREATE / HR_MY_WAGE_QUERY / HR_EMPLOYEE_WORK_LOCATION_QUERY / SSOP_SCHEDULE_PLAN_CREATE
-    assert len(cat["canonical"]) == 279
+    assert len(cat["canonical"]) == 281
     assert {code: cat["canonical"][code]["tool_name"] for code in (
         "PRODUCTION_BATCH_COUNT_QUERY", "PRODUCTION_LINE_OUTPUT_RANK", "PRODUCTION_PLAN_OPEN_LIST",
+        "MATERIAL_CATALOG_SEARCH", "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS",
     )} == {
         "PRODUCTION_BATCH_COUNT_QUERY": "production_batch_count",
         "PRODUCTION_LINE_OUTPUT_RANK": "production_line_output_rank",
         "PRODUCTION_PLAN_OPEN_LIST": "production_plan_open_list",
+        "MATERIAL_CATALOG_SEARCH": "material_catalog_search",
+        "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS": "finished_goods_receipt_status",
     }
     assert len(cat["retired"]) == 81
     assert len(cat["retired_tools"]) == 56

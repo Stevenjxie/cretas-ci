@@ -7,6 +7,7 @@ import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.ai.tool.impl.factorycatalog.ProductSalesRankingTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
+import com.cretas.aims.ai.tool.impl.material.MaterialCatalogSearchTool;
 import com.cretas.aims.config.ColloquialMappings;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
 import com.cretas.aims.config.TimeNormalizationRules;
@@ -24,6 +25,7 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.RawMaterialTypeService;
 import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.service.impl.QueryPreprocessorServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
@@ -38,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -280,25 +283,46 @@ class IntentRetest1124EntryContractTest {
     }
 
     @Test
-    void quantityRankingOffersTheAmountRankingForTheSamePeriod() throws Exception {
+    void quantityRankingUsesTheRequestedMetricForTheSamePeriod() throws Exception {
         var h = harness();
         var rankings = mock(ProductSalesRankingService.class);
         YearMonth month = YearMonth.now();
         var top = mock(SalesRankingRow.class);
+        when(top.getProductTypeId()).thenReturn("SKU-1");
         when(top.getProductName()).thenReturn("酱卤牛肉");
-        when(rankings.rank(FACTORY, month.atDay(1), month.atEndOfMonth())).thenReturn(List.of(top));
+        when(top.getQuantitiesByUnit()).thenReturn(Map.of("盒", new BigDecimal("17")));
+        when(rankings.rankQuantity(FACTORY, month.atDay(1), month.atEndOfMonth())).thenReturn(List.of(top));
         var intent = register(h, "PRODUCT_PRODUCT_SALES_RANKING", "产品销售排行", new ProductSalesRankingTool(rankings));
         String input = "本月产品销售排行按销售数量排，不按金额，有哪些？";
         h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.99).build());
+        doReturn(Map.of("metric", "quantity")).when(h.toolDispatch)
+                .extractParametersWithLLM(eq(FACTORY), anyString(), any(), anyMap());
 
         var result = h.send(request(input));
 
-        verify(rankings).rank(FACTORY, month.atDay(1), month.atEndOfMonth());
+        verify(rankings).rankQuantity(FACTORY, month.atDay(1), month.atEndOfMonth());
         assertThat(result.getIntentCode()).isEqualTo("PRODUCT_PRODUCT_SALES_RANKING");
-        assertThat(result.getFormattedText()).contains("暂时只能按金额排", "销售数量", "酱卤牛肉")
-                .doesNotContain("不限时间");
-        assertThat(mapper.writeValueAsString(result.getResultData())).contains("酱卤牛肉", "appliedTimeRange");
+        assertThat(result.getFormattedText()).contains("销售数量排行", "酱卤牛肉 17 盒")
+                .doesNotContain("暂时只能按金额排", "不限时间");
+        assertThat(mapper.writeValueAsString(result.getResultData())).contains("rankingsByUnit", "酱卤牛肉", "appliedTimeRange");
+    }
+
+    @Test
+    void extractedValuesCannotReplaceTheUserTurnUsedToValidateTheMaterialName() throws Exception {
+        var h = harness();
+        var materials = mock(RawMaterialTypeService.class);
+        var intent = register(h, "MATERIAL_CATALOG_SEARCH", "物料档案", new MaterialCatalogSearchTool(materials));
+        String input = "查看未建档物料的档案";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.99).build());
+        doReturn(Map.of("keyword", "已有物料", "originalUserInput", "查询已有物料的档案")).when(h.toolDispatch)
+                .extractParametersWithLLM(eq(FACTORY), anyString(), any(), anyMap());
+
+        var response = h.send(request(input));
+
+        assertThat(response.getMessage()).contains("物料名称或料号");
+        verifyNoInteractions(materials);
     }
 
     @ParameterizedTest

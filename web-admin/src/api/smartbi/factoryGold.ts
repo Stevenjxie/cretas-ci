@@ -211,6 +211,17 @@ export interface ExternalWorkOrderCost {
   yieldRate: number | null;
   yieldUnavailableReason: 'missing_issue' | 'incompatible_units' | 'missing_output' |
     'snapshot_mismatch' | 'nonpositive_input' | null;
+  /** 黑湖人工按工序（已舍入到分，舍入差在最后一道工序）。材料没有工序，不拆。 */
+  processLabor?: ExternalProcessLabor[];
+  /** 各工序之和是否等于工单人工（到分）；null = 没有工序明细或工单人工缺失。 */
+  processLaborMatchesOrder?: boolean | null;
+}
+
+export interface ExternalProcessLabor {
+  processName: string;
+  laborCost: number;
+  /** null = 黑湖没有记录这道工序的工时（缺失或 0），不是 0 秒。 */
+  durationSeconds: number | null;
 }
 
 export interface ExternalMaterialIssue {

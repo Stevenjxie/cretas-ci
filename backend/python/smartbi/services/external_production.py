@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import asyncpg
 
@@ -232,6 +232,8 @@ class ExternalCost:
     snapshots: dict[str, datetime]
     work_orders: list[asyncpg.Record]
     issues: list[asyncpg.Record]
+    # Labor split by process (Blacklake project_cost_detail labor rows); material has no process.
+    process_labor: list[asyncpg.Record] = field(default_factory=list)
 
 
 async def load_external_cost(
@@ -284,7 +286,14 @@ async def load_external_cost(
                ORDER BY issue_date DESC, line_id""",
             factory_id, start, end, [row["work_order_code"] for row in work_orders],
         )
-    return ExternalCost(snapshots, work_orders, issues)
+        process_labor = await conn.fetch(
+            """SELECT work_order_code, process_name, process_seq, labor_amount, duration_seconds
+               FROM fact_external_work_order_process_cost
+               WHERE factory_id = $1 AND source_system = 'blacklake' AND work_order_code = ANY($2::text[])
+               ORDER BY work_order_code, process_seq""",
+            factory_id, [row["work_order_code"] for row in work_orders],
+        )
+    return ExternalCost(snapshots, work_orders, issues, process_labor)
 
 
 _MASS_UNITS = {
@@ -384,6 +393,14 @@ def _cost_metrics(entries: list, issues: list, *, issue_snapshot_available: bool
     }
 
 
+def _process_labor_matches(labor_cost: Decimal | None, processes: list[dict]) -> bool | None:
+    """Whether the processes add up to the work order's labor to the cent (None: nothing to compare)."""
+    if not processes or labor_cost is None:
+        return None
+    total = sum((process["laborCost"] for process in processes), Decimal(0))
+    return total == labor_cost.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
 def external_cost_payload(data: ExternalCost, *, permission_message: str | None = None) -> dict:
     cost_at = data.snapshots.get("project_cost")
     issue_at = data.snapshots.get("production_issue")
@@ -401,6 +418,13 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
     for issue in issues:
         if issue["work_order_code"]:
             issues_by_order[issue["work_order_code"]].append(issue)
+    process_by_order = defaultdict(list)
+    for process in data.process_labor:
+        process_by_order[process["work_order_code"]].append({
+            "processName": process["process_name"], "laborCost": process["labor_amount"],
+            # NULL means Blacklake recorded no hours for this process (missing or 0), not zero hours.
+            "durationSeconds": process["duration_seconds"],
+        })
     by_day, by_product = defaultdict(list), defaultdict(list)
     entries = []
     for order in orders:
@@ -418,6 +442,8 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
             "laborCost": order["labor_cost"], "totalCost": order["total_cost"], "unitCost": _reported_unit_cost(order),
             "inputByUnit": _quantities(related), "yieldRate": output * 100 / used if used is not None else None,
             "yieldUnavailableReason": reason,
+            "processLabor": process_by_order[code],
+            "processLaborMatchesOrder": _process_labor_matches(order["labor_cost"], process_by_order[code]),
         })
 
     def metrics(group):

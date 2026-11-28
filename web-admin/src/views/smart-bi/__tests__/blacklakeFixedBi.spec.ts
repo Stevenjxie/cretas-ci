@@ -3,6 +3,7 @@ import type { ExternalCostData, ExternalCostMetrics, ExternalProductionRow } fro
 import { snapshotPeriod } from '@/composables/useFixedBiSource';
 import { whenLocaleReady } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
+import { useT } from '@/i18n-pilot/useT';
 import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Snapshot } from '../blacklakeFixedBi';
 
 const row = (reportDate: string, goodQty: number, defectQty: number, unit = 'KG', processName = '成品入库'): ExternalProductionRow => ({
@@ -159,7 +160,11 @@ describe('fixed Blacklake metrics match their original measures', () => {
     for (const name of ['sales', 'labor'] as const) {
       const result = fixedBiSnapshot(name, { production, cost }, before);
       expect(result.charts).toEqual([]);
-      expect(result.notices[0]).toContain('未提供');
+      // 首条提示必须是该模块的「缺口」说明词条（不依赖具体措辞），而不是任何推算出来的数。
+      const gapKey = `common.blacklakeFixed.gap.${name}`;
+      expect(BLACKLAKE_MODULES[name].missingKey).toBe(`gap.${name}`);
+      expect(result.notices[0]).toBe(useT().t(gapKey));
+      expect(result.notices[0]).not.toBe(gapKey);
     }
     const restricted = fixedBiSnapshot('cost', { production, cost: {
       ...cost, permissionMessage: '当前身份没有成本查看权限', materialIssues: [],

@@ -5,6 +5,7 @@ import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router';
 import { setupRouterGuards } from './guards';
 import { processChecksRoles, processChecksTitle } from './processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from './sampleConsumptions';
+import { systemRuntimeLogTitle } from '@/i18n/navigation';
 import { digitalEmployeeProps, digitalWorkdeskTitle } from './digitalEmployeeProps';
 import smartBIRoutes, { smartBIRedirects } from './modules/smartbi';
 import productionAnalyticsRoutes from './modules/production-analytics';
@@ -1833,7 +1834,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             path: 'logs',
             name: 'SystemLogs',
             component: () => import('@/views/system/logs/index.vue'),
-            meta: { requiresAuth: true, title: '操作日志', module: 'system' }
+            meta: { requiresAuth: true, title: systemRuntimeLogTitle, module: 'system' }
           },
           {
             path: 'encoding-rules',

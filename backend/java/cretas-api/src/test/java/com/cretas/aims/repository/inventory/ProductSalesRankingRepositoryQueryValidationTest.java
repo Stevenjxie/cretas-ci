@@ -2,6 +2,12 @@ package com.cretas.aims.repository.inventory;
 
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
+import com.cretas.aims.entity.enums.DataScope;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.DataScopeContext;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.service.intent.catalog.ProductSalesRankingService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +24,8 @@ import java.util.EnumSet;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Real Hibernate startup/query gate for the sales ranking aggregation. */
 @DataJpaTest
@@ -107,6 +115,40 @@ class ProductSalesRankingRepositoryQueryValidationTest {
         });
     }
 
+    @Test
+    void quantityIncludesUnpricedHistoricRowsWithoutChangingAmountRankingOrScope() {
+        var day = LocalDate.of(2026, 1, 10);
+        persistOrder("SO-UNPRICED", "F006", day, SalesOrderStatus.COMPLETED, 100L,
+                item("SKU-A", "产品A", "2", "盒", null, "box", "克", "250"));
+        persistOrder("SO-PRICED", "F006", day, SalesOrderStatus.COMPLETED, 100L,
+                item("SKU-A", "产品A", "300", "克", "10", null, null, null));
+        persistOrder("SO-OTHER-OWNER", "F006", day, SalesOrderStatus.COMPLETED, 200L,
+                item("SKU-A", "产品A", "90", "克", null, null, null, null));
+        persistOrder("SO-OTHER-TENANT", "F007", day, SalesOrderStatus.COMPLETED, 100L,
+                item("SKU-A", "产品A", "90", "克", null, null, null, null));
+        entityManager.flush();
+        entityManager.clear();
+
+        var completed = EnumSet.of(SalesOrderStatus.COMPLETED);
+        var resolver = mock(DataScopeResolver.class);
+        when(resolver.resolve(firstOwner)).thenReturn(DataScopeContext.builder().factoryId("F006")
+                .userId(firstOwner).scope(DataScope.SELF).build());
+        var service = new ProductSalesRankingService(repository, resolver);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.FACTORY_USER, firstOwner, "F006", "sales_manager"))) {
+            assertThat(service.rankQuantity("F006", day, day)).singleElement()
+                    .satisfies(row -> {
+                        assertThat(row.getQuantity()).isEqualByComparingTo("800");
+                        assertThat(row.getUnit()).isEqualTo("g");
+                    });
+        }
+        assertThat(repository.rankSalesByProduct("F006", day, day, completed, true, List.of(firstOwner)))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.getQuantity()).isEqualByComparingTo("300");
+                    assertThat(row.getAmount()).isEqualByComparingTo("3000");
+                });
+    }
+
     private SalesOrderItem persistOrder(String id, String factoryId, LocalDate date, SalesOrderStatus status,
                                         long createdBy, SalesOrderItem item) {
         com.cretas.aims.entity.inventory.SalesOrder order = new com.cretas.aims.entity.inventory.SalesOrder();
@@ -133,7 +175,7 @@ class ProductSalesRankingRepositoryQueryValidationTest {
         item.setProductName(name);
         item.setQuantity(new BigDecimal(quantity));
         item.setUnit(unit);
-        item.setUnitPrice(new BigDecimal(price));
+        item.setUnitPrice(price == null ? null : new BigDecimal(price));
         item.setDiscountRate(BigDecimal.ZERO);
         item.setDeliveredQuantity(BigDecimal.ZERO);
         item.setLockedQty(BigDecimal.ZERO);

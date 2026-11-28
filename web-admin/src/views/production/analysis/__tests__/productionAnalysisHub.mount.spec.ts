@@ -220,7 +220,7 @@ describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHA
 
   it.each([
     ['bom-achievement', '黑湖领料有实领数量，未同步 BOM 标准投入', '/processing/batches'],
-    ['labor-efficiency', '黑湖快照未提供实做工时', '/labor-efficiency/compare'],
+    ['labor-efficiency', '黑湖快照有工单按工序的人工成本，但部分工序没有记录工时', '/labor-efficiency/compare'],
   ])('外部来源 %s 缺少计算依据时展示原因，不加载本系统旧数据', async (tab, explanation, endpoint) => {
     mockFactoryType = 'FACTORY';
     mockRoute.query = { tab };

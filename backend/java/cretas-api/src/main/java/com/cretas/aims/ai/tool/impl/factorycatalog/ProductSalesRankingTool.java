@@ -18,8 +18,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,7 +39,7 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
 
     @Override public String getToolName() { return "product_sales_ranking"; }
     @Override public String getDescription() {
-        return "按真实客户销售订单行聚合产品销售数量和金额，支持日期范围、包装换算和数据权限";
+        return "按真实客户销售订单行做产品销量排行或销售金额排行，支持明确日期范围。销量按可比较的单位分别排名。";
     }
 
     @Override
@@ -46,14 +48,11 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
                 "startDate", Map.of("type", "string", "format", "date"),
                 "endDate", Map.of("type", "string", "format", "date"),
                 "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100),
-                // 只按销售金额排序。点名按数量 / 销量排时明确说不支持, 不悄悄按金额返回 (INTENT-DISTILL D1)
-                "metric", Map.of("type", "string", "enum", List.of("amount"), "default", "amount",
-                        "description", "排序口径，目前只支持 amount (销售金额)",
-                        com.cretas.aims.ai.tool.UnsupportedOptionGuard.OPTION_WORDS,
-                        Map.of("amount", List.of("金额", "销售额")),
-                        com.cretas.aims.ai.tool.UnsupportedOptionGuard.UNSUPPORTED,
-                        Map.of("quantity", Map.of("label", "销售数量", "words", List.of("数量", "销量", "件数"))))
-        ), "required", List.of("startDate", "endDate"));
+                "metric", Map.of("type", "string", "enum", List.of("amount", "quantity"), "default", "amount",
+                        "description", "排序口径：amount 为销售金额；quantity 为销售数量或销量，各单位分别排名。用户明确指定数量时填写 quantity。")
+        // Extract the metric even when both dates were already bound by the read pipeline.
+        // Existing direct callers may omit it and continue to get the amount ranking.
+        ), "required", List.of("startDate", "endDate", "metric"));
     }
 
     @Override protected List<String> getRequiredParameters() {
@@ -81,11 +80,15 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
         LocalDate start = parseDate(getString(params, "startDate"), "startDate");
         LocalDate end = parseDate(getString(params, "endDate"), "endDate");
         if (start.isAfter(end)) throw new IllegalArgumentException("startDate不能晚于endDate");
-        String metric = getString(params, "metric");
-        if (metric != null && !metric.isBlank() && !"amount".equalsIgnoreCase(metric.trim())) {
-            throw new IllegalArgumentException("产品销售排行只支持按销售金额排序，不支持按" + metric + "排序");
+        String metric = getString(params, "metric", "amount").strip().toLowerCase(Locale.ROOT);
+        if (metric.isEmpty()) metric = "amount";
+        if (!List.of("amount", "quantity").contains(metric)) {
+            throw new IllegalArgumentException("不支持的产品销售排行口径: " + metric);
         }
-        int limit = getInteger(params, "limit", 20);
+        int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
+        if ("quantity".equals(metric)) {
+            return quantityRanking(start, end, limit, rankingService.rankQuantity(factoryId, start, end), preview);
+        }
         List<SalesOrderItemRepository.SalesRankingRow> rows = rankingService.rank(factoryId, start, end);
         List<Map<String, Object>> ranking = new ArrayList<>();
         for (int i = 0; i < Math.min(limit, rows.size()); i++) {
@@ -115,6 +118,42 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
                 "source", "SALES_ORDER_ITEMS", "quantityGrouping", "PRODUCT_AND_NORMALIZED_UNIT",
                 "message", message.toString(), "willWrite", false);
     }
+
+    private Map<String, Object> quantityRanking(LocalDate start, LocalDate end, int limit,
+                                                List<SalesOrderItemRepository.SalesRankingRow> rows,
+                                                boolean preview) {
+        Map<String, List<ProductQuantity>> byUnit = new TreeMap<>();
+        for (var row : rows) {
+            row.getQuantitiesByUnit().forEach((unit, quantity) -> {
+                if (!"UNKNOWN".equals(unit)) {
+                    byUnit.computeIfAbsent(unit, ignored -> new ArrayList<>())
+                            .add(new ProductQuantity(row.getProductTypeId(), row.getProductName(), quantity));
+                }
+            });
+        }
+        Map<String, List<ProductQuantity>> rankings = new LinkedHashMap<>();
+        StringBuilder message = new StringBuilder(start + " 至 " + end + " 的产品销售数量排行（按单位分别排序）。");
+        if (byUnit.isEmpty()) message.append("这段时间没有单位明确的销售数量可用于排行。");
+        byUnit.forEach((unit, quantities) -> {
+            quantities.sort(Comparator.comparing(ProductQuantity::quantity).reversed()
+                    .thenComparing(ProductQuantity::productTypeId));
+            var top = quantities.stream().limit(limit).toList();
+            rankings.put(unit, top);
+            message.append("\n单位：").append(unit);
+            for (int i = 0; i < Math.min(5, top.size()); i++) {
+                var product = top.get(i);
+                message.append("\n").append(i + 1).append(". ")
+                        .append(product.productName() == null ? "未命名产品" : product.productName())
+                        .append(" ").append(product.quantity().stripTrailingZeros().toPlainString()).append(" ").append(unit);
+            }
+        });
+        return Map.of("status", preview ? "PREVIEW" : "COMPLETED", "metric", "quantity",
+                "startDate", start, "endDate", end, "rankingsByUnit", rankings,
+                "source", "SALES_ORDER_ITEMS", "quantityGrouping", "PRODUCT_AND_NORMALIZED_UNIT",
+                "message", message.toString(), "willWrite", false);
+    }
+
+    public record ProductQuantity(String productTypeId, String productName, BigDecimal quantity) {}
 
     // ------------------------------------------------------------------ 「X月比Y月涨了, 主要是哪个客户/产品带来的」
 

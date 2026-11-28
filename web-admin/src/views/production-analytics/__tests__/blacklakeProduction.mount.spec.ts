@@ -407,6 +407,46 @@ describe('黑湖生产分析页面', () => {
     production.unmount();
   });
 
+  it('工单展开显示按工序人工：金额到分、缺工时和 0 工时都显示「—」，不一致时提示', async () => {
+    const normal = costSnapshot.workOrders[0];
+    const withProcesses = {
+      ...normal, workOrderCode: 'WO-PROC', laborCost: 10, processLaborMatchesOrder: true,
+      processLabor: [
+        { processName: '烟熏', laborCost: 3.33, durationSeconds: 5400 },
+        { processName: '腌制', laborCost: 3.33, durationSeconds: null },
+        { processName: '包装', laborCost: 3.34, durationSeconds: 0 },
+      ],
+    };
+    const mismatched = {
+      ...normal, workOrderCode: 'WO-OFF', laborCost: 5, processLaborMatchesOrder: false,
+      processLabor: [{ processName: '腌制', laborCost: 7.5, durationSeconds: 60 }],
+    };
+    const page = mount(BlacklakeCostAnalysis, {
+      ...mountOptions(), props: { factoryId: 'LIUSHANMEN', canViewPrice: true, data: {
+        ...costSnapshot, workOrders: [withProcesses, mismatched, { ...normal, workOrderCode: 'WO-NONE' }],
+      } },
+    });
+    await flushPromises();
+    const orderTable = page.findAll('.el-table')[1];
+    for (const icon of orderTable.findAll('.el-table__expand-icon')) await icon.trigger('click');
+    await flushPromises();
+    const panels = page.findAll('[data-testid="blacklake-process-labor"]');
+    expect(panels).toHaveLength(3);
+    const byOrder = Object.fromEntries(panels.map(panel => [panel.get('h4').text().split(' · ')[1], panel]));
+    const rows = byOrder['WO-PROC'].findAll('tr').map(row => row.findAll('td').map(cell => cell.text()))
+      .filter(cells => cells.length);
+    expect(rows).toEqual([['烟熏', '3.33', '1.5 h'], ['腌制', '3.33', '—'], ['包装', '3.34', '—']]);
+    expect(byOrder['WO-PROC'].text()).toContain('舍入差计入最后一道工序');
+    expect(byOrder['WO-PROC'].text()).not.toContain('不一致');
+    expect(byOrder['WO-OFF'].text()).toContain('各工序合计与工单人工成本不一致');
+    expect(byOrder['WO-NONE'].text()).toContain('黑湖未提供该工单的工序人工');
+    const mobile = page.findAll('[data-testid="blacklake-mobile-process-labor"]');
+    expect(mobile).toHaveLength(3);
+    expect(mobile[0].findAll('li').map(item => item.findAll('span').map(span => span.text()))).toEqual([
+      ['烟熏', '3.33', '工时 1.5 h'], ['腌制', '3.33', '工时 —'], ['包装', '3.34', '工时 —'],
+    ]);
+    page.unmount();
+  });
   it('三个成本表所有列均可排序，工单和领料排序覆盖分页外记录', async () => {
     const page = mount(BlacklakeCostAnalysis, {
       ...mountOptions(),
@@ -431,8 +471,11 @@ describe('黑湖生产分析页面', () => {
     const tables = page.findAll('.el-table');
     expect(tables).toHaveLength(3);
     for (const table of tables) {
-      expect(table.findAll('th.is-sortable')).toHaveLength(table.findAll('th').length);
+      // 展开列（按工序人工）不是数据列；其余每一列都可排序。
+      const dataHeaders = table.findAll('th').filter(th => !th.classes().includes('el-table__expand-column'));
+      expect(table.findAll('th.is-sortable')).toHaveLength(dataHeaders.length);
     }
+    expect(tables.map(table => table.findAll('th.el-table__expand-column').length)).toEqual([0, 1, 0]);
     const textRows = (index: number) => tables[index].findAll('tbody tr').map(row => row.text());
     expect(textRows(0)[0]).toContain('Z产品');
     await tables[0].get('th.is-sortable').trigger('click');

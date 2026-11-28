@@ -44,10 +44,12 @@ describe('我待审 · 审批节点标签', () => {
     expect(width).toBeGreaterThan(140);
   });
 
-  it('阴性对照：短节点名照常显示，title 即原文；无标签退回节点 ID，都没有显示 -', async () => {
-    const wrapper = await mountWidget([row('1', '质检'), row('2', null, 'node_qc'), row('3', null)]);
+  it('阴性对照：短节点名照常显示，title 即原文；无标签时节点 ID 是角色码就翻中文，翻不出显示「待审批」，绝不露英文码（B523）', async () => {
+    const wrapper = await mountWidget([
+      row('1', '质检'), row('2', null, 'node_qc'), row('3', null), row('4', null, 'quality_manager'), row('5', 'quality_manager'),
+    ]);
     const tags = wrapper.findAll('.node-tag');
-    expect(tags.map(tag => tag.text())).toEqual(['质检', 'node_qc', '-']);
-    expect(tags.map(tag => tag.attributes('title'))).toEqual(['质检', 'node_qc', '-']);
+    expect(tags.map(tag => tag.text())).toEqual(['质检', '待审批', '待审批', '质量主管', '质量主管']);
+    expect(tags.map(tag => tag.attributes('title'))).toEqual(['质检', '待审批', '待审批', '质量主管', '质量主管']);
   });
 });

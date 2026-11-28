@@ -182,6 +182,7 @@
   "quality.recall.noEvents": "本批暂无召回事件",
   "quality.recall.workflowShipments": "已纳入召回处理的出货单",
   "quality.recall.matched": "已匹配 {count} 个成品批",
+  "quality.recall.partialMatched": "部分追溯：已关联 {count} 个成品批",
   "quality.recall.traceUnavailable": "没查到成品追溯结果",
   "quality.processChecks.title": "过程抽检记录",
   "quality.processChecks.summary": "按检验类型汇总",

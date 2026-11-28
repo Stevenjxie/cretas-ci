@@ -188,6 +188,47 @@ class ProjectionTest(unittest.TestCase):
                 "id": "fixture", "finished": "2026-11-20T00:01:11+00:00",
             }, payload)
 
+    def test_process_labor_projects_only_labor_rows_of_pushed_work_orders_without_people(self):
+        private = {"workerName": "PERSON-PRIVATE", "userId": "U-PRIVATE", "wages": "WAGE-PRIVATE"}
+        payload = {"data": {
+            "project": [{"id": 100, "projectCode": "WO1", "actualEndTime": "2026-11-18 14:00:00"}],
+            "project_cost": [
+                {"projectCostId": 7, "projectId": 100, "projectCode": "WO1", "productCode": "CP1",
+                 "createdAt": "2026-11-06", "actualLaborCost": "10.00"},
+                {"projectCostId": 8, "projectCode": "WO-DEL", "productCode": "CP1", "createdAt": "2026-11-06",
+                 "deleted": True},
+            ],
+            "project_cost_detail": [
+                {"id": 12, "projectCostId": 7, "costType": 2, "processName": "腌制", "amount": "3.335",
+                 "outputDuration": 0, **private},
+                {"id": 9, "projectCostId": 7, "costType": "2", "processName": "烟熏", "amount": "3.335",
+                 "outputDuration": 5400, **private},
+                {"id": 13, "projectCostId": 7, "costType": 2, "processName": "包装", "amount": "3.33", **private},
+                {"id": 14, "projectCostId": 7, "costType": 1, "amount": "99", "materialName": "原料", **private},
+                {"id": 15, "projectCostId": 8, "costType": 2, "processName": "腌制", "amount": "5", **private},
+            ],
+        }}
+        body = p.build_request({"source_factory_id": "local"}, {
+            "id": "fixture", "finished": "2026-11-20T00:01:11+00:00",
+        }, payload)
+        self.assertEqual(body["datasets"]["project_cost_process"], [
+            {"detailId": "9", "costDate": "2026-11-18", "workOrderCode": "WO1", "processName": "烟熏",
+             "laborAmount": "3.335", "durationSeconds": "5400"},
+            {"detailId": "12", "costDate": "2026-11-18", "workOrderCode": "WO1", "processName": "腌制",
+             "laborAmount": "3.335", "durationSeconds": "0"},
+            {"detailId": "13", "costDate": "2026-11-18", "workOrderCode": "WO1", "processName": "包装",
+             "laborAmount": "3.33", "durationSeconds": None},
+        ])
+        serialized = p.encode_body(body).decode("utf-8")
+        for leaked in (*private, "PERSON-PRIVATE", "U-PRIVATE", "WAGE-PRIVATE", "原料", "WO-DEL"):
+            self.assertNotIn(leaked, serialized)
+
+        payload["data"]["project_cost_detail"][0]["amount"] = None
+        with self.assertRaisesRegex(ValueError, "amount 缺失"):
+            p.build_request({"source_factory_id": "local"}, {
+                "id": "fixture", "finished": "2026-11-20T00:01:11+00:00",
+            }, payload)
+
     def test_aggregates_by_date_product_process_unit_and_drops_people_and_pay(self):
         rows = p.project_report_output(PAYLOAD)
         self.assertEqual(len(rows), 2)

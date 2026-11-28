@@ -55,6 +55,36 @@ public interface SalesOrderItemRepository extends JpaRepository<SalesOrderItem, 
             @Param("scoped") boolean scoped,
             @Param("owners") Collection<Long> owners);
 
+    @Query("""
+            SELECT soi.productTypeId AS productTypeId, MIN(soi.productName) AS productName,
+                   SUM(soi.quantity) AS quantity, soi.unit AS unit,
+                   soi.packagingUnit AS packagingUnit, soi.packagingBaseUnit AS packagingBaseUnit,
+                   soi.packagingFactor AS packagingFactor
+              FROM SalesOrderItem soi JOIN soi.salesOrder so
+             WHERE so.factoryId = :factoryId
+               AND so.orderDate >= :startDate AND so.orderDate <= :endDate
+               AND so.status IN :statuses
+               AND (:scoped = false OR so.createdBy IN :owners)
+             GROUP BY soi.productTypeId, soi.unit, soi.packagingUnit, soi.packagingBaseUnit, soi.packagingFactor
+            """)
+    List<SalesQuantityBucket> rankSalesQuantityByProduct(
+            @Param("factoryId") String factoryId,
+            @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate,
+            @Param("statuses") Collection<SalesOrderStatus> statuses,
+            @Param("scoped") boolean scoped,
+            @Param("owners") Collection<Long> owners);
+
+    interface SalesQuantityBucket {
+        String getProductTypeId();
+        String getProductName();
+        java.math.BigDecimal getQuantity();
+        String getUnit();
+        String getPackagingUnit();
+        String getPackagingBaseUnit();
+        java.math.BigDecimal getPackagingFactor();
+    }
+
     interface SalesRankingRow {
         String getProductTypeId();
         String getProductName();

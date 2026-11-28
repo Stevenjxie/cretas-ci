@@ -19,6 +19,9 @@ public enum ExternalDataset {
     PROJECT_COST("project_cost", "工单成本", "costDate", "workOrderCode",
             Set.of("productCode"), Set.of("productName", "outputUnit"), Set.of(),
             Set.of("outputQty", "materialCost", "laborCost", "otherCost", "totalCost", "unitCost")),
+    /** 黑湖工单成本明细里的人工行 (costType=2) 按工序: 只有工序名 / 人工金额 / 工时秒, 没有人员字段; 材料没有工序不推。 */
+    PROJECT_COST_PROCESS("project_cost_process", "工单工序人工", "costDate", "detailId",
+            Set.of("workOrderCode", "processName"), Set.of(), Set.of("laborAmount"), Set.of("durationSeconds")),
     PRODUCTION_ISSUE("production_issue", "生产领料", "issueDate", "lineId",
             Set.of("materialCode"), Set.of("workOrderCode", "materialName", "unit"), Set.of("quantity"),
             Set.of("costUnitPrice", "signedCostAmount", "movingAveragePrice"));

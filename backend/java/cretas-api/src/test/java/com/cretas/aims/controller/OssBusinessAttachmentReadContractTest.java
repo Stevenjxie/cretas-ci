@@ -372,6 +372,63 @@ class OssBusinessAttachmentReadContractTest {
         verifyNoMoreInteractions(sdk);
     }
 
+    /**
+     * 切回账号 B 后 (2026-11-28, oss-switch-to-b.sh): 库里 A 桶地址按脚本同一替换规则改成 B 桶地址,
+     * 对象已补拷到 B。改写后的地址必须能按业务记录重新签名; 租户前缀、业务目录照旧把关,
+     * 每次打开都重签 (过期链接靠再取一次恢复, 不缓存旧签名)。
+     */
+    @Test
+    void migratedALinkSignsFromBAfterSwitchWithTenantAndDirectoryChecksKept() throws Exception {
+        config.setMediaBucket("cretas-media");
+        config.setAudioBucket("cretas-audio");
+        String migrated = asSwitchScriptRewrites(record.getFileUrl());
+        assertThat(migrated).isEqualTo("https://cretas-media.oss-cn-shanghai.aliyuncs.com/" + KEY);
+        record.setFileUrl(migrated);
+        String first = migrated + "?sig=b1";
+        String second = migrated + "?sig=b2";
+        when(sdk.generatePresignedUrl(eq("cretas-media"), eq(KEY), any(Date.class)))
+                .thenReturn(URI.create(first).toURL(), URI.create(second).toURL());
+
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value(first));
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value(second));
+        assertThat(record.getFileUrl()).isEqualTo(migrated);
+        verify(sdk, times(2)).generatePresignedUrl(eq("cretas-media"), eq(KEY), argThat(expiration ->
+                expiration.getTime() > System.currentTimeMillis()
+                        && expiration.getTime() <= System.currentTimeMillis() + 300_000L));
+
+        String bucketB = "https://cretas-media.oss-cn-shanghai.aliyuncs.com/";
+        record.setFileUrl(bucketB + "TEST-B/attachments/2026/08/07/file.pdf");
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isNotFound());
+        record.setFileUrl(bucketB + FACTORY + "/files/invoices/2026/08/07/file.pdf");
+        mvc.perform(get(ROUTE, FACTORY)).andExpect(status().isNotFound());
+        mvc.perform(get(ROUTE, "TEST-B")).andExpect(status().isNotFound());
+        verifyNoMoreInteractions(sdk);
+    }
+
+    @Test
+    void historicalAndMigratedAudioSignFromTheBAudioBucketAfterSwitch() throws Exception {
+        config.setMediaBucket("cretas-media");
+        config.setAudioBucket("cretas-audio");
+        String audioKey = FACTORY + "/voice-recognition/2026/11/20/call.mp3";
+        String migrated = asSwitchScriptRewrites("https://cretas-audio-a.oss-cn-shanghai.aliyuncs.com/" + audioKey);
+        assertThat(migrated).startsWith("https://cretas-audio.oss-cn-shanghai.aliyuncs.com/");
+        when(sdk.generatePresignedUrl(eq("cretas-audio"), eq(audioKey), any(Date.class)))
+                .thenReturn(URI.create(migrated + "?sig=a").toURL());
+
+        assertThat(oss.signBusinessRead(FACTORY, migrated, "voice-recognition")).isEqualTo(migrated + "?sig=a");
+        verify(sdk).generatePresignedUrl(eq("cretas-audio"), eq(audioKey), any(Date.class));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> oss.signBusinessRead("TEST-B", migrated, "voice-recognition"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(error -> ((BusinessException) error).getErrorCode()).isEqualTo("OSS_READ_NOT_FOUND");
+        verifyNoMoreInteractions(sdk);
+    }
+
+    /** 与 /root/oss-switch-to-b.sh 第③步的 replace 规则一致。 */
+    private static String asSwitchScriptRewrites(String stored) {
+        return stored.replace("cretas-media-a.oss-", "cretas-media.oss-").replace("cretas-audio-a.oss-", "cretas-audio.oss-");
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
             "en-US,This historical attachment is temporarily unavailable.",

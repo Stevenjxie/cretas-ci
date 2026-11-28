@@ -21,7 +21,7 @@
         <template #fileSize-cell="{ row }">{{ formatSize(row.original.fileSize) }}</template>
         <template #createdAt-cell="{ row }">{{ formatDate(row.original.createdAt) }}</template>
         <template #actions-cell="{ row }">
-          <UButton variant="link" size="xs" @click="download(row.original)">下载</UButton>
+          <UButton variant="link" size="xs" :loading="openingId === row.original.id" :data-testid="`customer-attachment-download-${row.original.id}`" @click="download(row.original)">下载</UButton>
         </template>
       </UTable>
     </template>
@@ -35,6 +35,9 @@ import { ElMessage } from 'element-plus';
 import { storeToRefs } from 'pinia';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
+import { getAttachmentDownloadUrl } from '@/api/attachment';
+import { getErrorMessage, handleCatchError } from '@/utils/errorToast';
+import { useT } from '@/i18n-pilot/useT';
 
 interface Attachment {
   id: string;
@@ -99,10 +102,36 @@ async function fetchList() {
   }
 }
 
-function download(row: Attachment) {
-  if (!factoryId.value) return;
-  const url = `/api/mobile/${factoryId.value}/attachments/${row.id}/download`;
-  window.open(url, '_blank');
+const { t } = useT();
+const openingId = ref<string | null>(null);
+
+// 附件桶是私有的: 先带登录凭证取一条刚签好的短时链接, 再打开。
+// 直接 window.open 后端 /download 不带 Authorization 头, 会被拦下 (2026-11-28)。
+// 新窗口在点击当下同步打开 (避免 await 之后被浏览器当弹窗拦掉), 拿到签名后再跳转。
+async function download(row: Attachment) {
+  if (!factoryId.value || openingId.value) return;
+  const target = window.open('about:blank', '_blank');
+  if (!target) {
+    ElMessage({ message: t('common.attachmentlist.downloadPopupBlocked'), type: 'error', duration: 0, showClose: true });
+    return;
+  }
+  target.opener = null;
+  openingId.value = row.id;
+  try {
+    const res = await getAttachmentDownloadUrl(row.id, factoryId.value);
+    const url = res.data?.url;
+    if (!res.success || !url) throw new Error(t('common.attachmentlist.downloadNoUrl'));
+    target.location.href = url;
+  } catch (e: unknown) {
+    target.close();
+    // 后端拒绝 (跨厂 403 / 历史附件 410 / 签名失败 503) 时请求拦截器已原样显示服务端消息, 这里只补纯网络错。
+    handleCatchError(e, t('common.attachmentlist.downloadFailed', {
+      name: row.fileName || t('common.attachmentlist.unnamed'),
+      reason: getErrorMessage(e, t('common.attachmentlist.downloadNetworkError')),
+    }));
+  } finally {
+    openingId.value = null;
+  }
 }
 
 onMounted(fetchList);
