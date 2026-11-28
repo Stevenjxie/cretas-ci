@@ -35,6 +35,8 @@ import com.cretas.aims.service.production.SettlementStockFeedDetail;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -110,6 +112,13 @@ class SettlementStockFeedReversalContractTest {
         when(workflowInstances.findByFactoryIdAndProductionBatchId(F, BATCH)).thenReturn(Optional.empty());
         when(taskRepo.findByFactoryIdAndProductionBatchIdOrderByIdAsc(F, BATCH)).thenReturn(List.of());
         ReflectionTestUtils.setField(reversal, "workflowInstanceRepository", workflowInstances);
+        // An empty task list still requires the batch-level deviation check.
+        EntityManager entityManager = mock(EntityManager.class);
+        Query deviationQuery = mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(deviationQuery);
+        when(deviationQuery.setParameter(anyString(), any())).thenReturn(deviationQuery);
+        when(deviationQuery.getSingleResult()).thenReturn(null);
+        ReflectionTestUtils.setField(reversal, "entityManager", entityManager);
         ReflectionTestUtils.setField(reversal, "materialBatchRepository", materialBatchRepo);
         ReflectionTestUtils.setField(reversal, "materialConsumptionRepository", consumptionRepo);
         ReflectionTestUtils.setField(reversal, "productionSettlementRepository", settlementRepo);

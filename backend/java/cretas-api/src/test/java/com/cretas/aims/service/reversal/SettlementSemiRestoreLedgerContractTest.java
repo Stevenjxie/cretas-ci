@@ -25,6 +25,8 @@ import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
 import com.cretas.aims.service.wip.WipLedgerEntries;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -139,6 +142,13 @@ class SettlementSemiRestoreLedgerContractTest {
         when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(FACTORY_ID, BATCH_ID))
                 .thenReturn(List.of());
         ReflectionTestUtils.setField(service, "workflowInstanceRepository", workflowInstances);
+        // An empty task list still requires the batch-level deviation check.
+        EntityManager entityManager = Mockito.mock(EntityManager.class);
+        Query deviationQuery = Mockito.mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(deviationQuery);
+        when(deviationQuery.setParameter(anyString(), any())).thenReturn(deviationQuery);
+        when(deviationQuery.getSingleResult()).thenReturn(null);
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "materialBatchRepository", materialBatchRepository);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",
