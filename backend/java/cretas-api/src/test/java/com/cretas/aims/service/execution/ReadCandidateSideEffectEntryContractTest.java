@@ -1,14 +1,17 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchCreateTool;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.impl.report.ReportInventoryTool;
 import com.cretas.aims.cache.IntentResultCache;
 import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.skill.SkillDefinition;
@@ -24,6 +27,7 @@ import com.cretas.aims.service.skill.SkillExecutor;
 import com.cretas.aims.service.skill.SkillRegistry;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -150,17 +154,14 @@ class ReadCandidateSideEffectEntryContractTest {
         var candidates = new ClarificationCandidateService(h.configService, gate, filter, guard,
                 mock(FrontlineAiWriteGrantService.class), h.toolRegistry, chain);
         var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), h.configService, null);
-        var repicker = mock(RoleAwareIntentRepicker.class);
-        when(repicker.needsAuthorizedReadDecision(any(), eq(user), eq(role))).thenReturn(true);
-        when(repicker.authorizedReadCodes(factory, user, role)).thenReturn(List.of("ORDER_TODAY"));
-        ReflectionTestUtils.setField(recognizer, "roleRepicker", repicker);
+        var enforcer = mock(ToolRbacEnforcer.class);
+        wireRepicker(h, recognizer, filter, gate, enforcer);
         var python = mock(PythonAiMatcherClient.class);
         when(python.match(any())).thenReturn(IntentMatchResult.builder().userInput(query)
                 .bestMatch(orders).confidence(0.93).matchMethod(IntentMatchResult.MatchMethod.LLM)
                 .requiresConfirmation(requiresConfirmation).timingMs(Map.of("phraseDecisionRouting", 1L)).build());
         var controller = controller(h, actor, recognizer, python, candidates);
         ReflectionTestUtils.setField(h.sse, "intentPermissionGate", gate);
-        ReflectionTestUtils.setField(h.sse, "clarificationCandidateService", candidates);
 
         boolean allowed = intentAllowed && toolAllowed;
         var response = performExecute(controller, actor, query).andExpect(status().isOk())
@@ -176,14 +177,165 @@ class ReadCandidateSideEffectEntryContractTest {
             assertThat(h.executedIntents).isEmpty();
             verifyNoInteractions(h.slotFilling);
             verifyNoInteractions(sales);
+            verify(h.sse, never()).sendSseEvent(any(), eq("intent_recognized"), any());
         }
-        verify(rbac).hasAnyPermission(Map.of("userId", user), "sales:read");
-        verifyNoInteractions(repicker);
+        verify(rbac, atLeastOnce()).hasAnyPermission(Map.of("userId", user), "sales:read");
         var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
         verify(python).match(sent.capture());
         assertThat(sent.getValue().getReadCandidateModes()).containsEntry(
                 "order:1:ORDER_LIST:order_list", ToolExecutor.AccessMode.READ);
         assertThat(sent.getValue().getAllowedReadIntentCodes()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, false", "true, true", "false, false"})
+    void warehouseReadRepicksOnceAndExecutesAuthorizedInventoryQuery(
+            boolean usePython, boolean reportIntentAllowed) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+        String role = "warehouse_worker";
+        var actor = new AuthenticatedActor(h.actor().type(), h.actor().id(), h.actor().factoryId(), role);
+        String factory = actor.factoryId();
+        Long user = actor.id();
+        String query = "查库存";
+        var reportTool = new ReportInventoryTool();
+        var batchTool = new MaterialBatchQueryTool();
+        var writeTool = new MaterialBatchCreateTool();
+        var report = config("report", "REPORT_INVENTORY", reportTool.getToolName(), "finance:read");
+        var batch = config("batch", "MATERIAL_BATCH_QUERY", batchTool.getToolName(), "warehouse:read");
+        var write = config("create", "MATERIAL_BATCH_CREATE", writeTool.getToolName(), "warehouse:read");
+        for (var tool : List.of(reportTool, batchTool, writeTool)) {
+            when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+            when(h.toolRegistry.isToolEnabledForFactory(factory, tool.getToolName())).thenReturn(true);
+        }
+        when(h.configService.getAllIntents(factory)).thenReturn(List.of(report, batch, write));
+        for (var config : List.of(report, batch, write)) {
+            when(h.configService.getIntentByCode(factory, config.getIntentCode())).thenReturn(Optional.of(config));
+        }
+        var gate = new IntentPermissionGate();
+        var rbac = mock(ToolRbacGuard.class);
+        when(rbac.hasAnyPermission(Map.of("userId", user), "finance:read")).thenReturn(reportIntentAllowed);
+        when(rbac.hasAnyPermission(Map.of("userId", user), "warehouse:read")).thenReturn(true);
+        ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
+        var guard = new WriteGuardService();
+        var filter = new IntentAccessModeFilter(h.configService, guard, h.toolRegistry);
+        var chain = mock(ToolPermissionChain.class);
+        when(chain.denyReason(same(reportTool), eq(factory), eq(role), any(), any()))
+                .thenReturn(Optional.of("您没有权限查看库存报表。"));
+        var candidates = new ClarificationCandidateService(h.configService, gate, filter, guard,
+                mock(FrontlineAiWriteGrantService.class), h.toolRegistry, chain);
+        var pipeline = mock(IntentRecognitionPipelineService.class);
+        var first = IntentMatchResult.builder().userInput(query).bestMatch(report).confidence(0.95)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).timingMs(Map.of("decisionLayer", 1L))
+                .topCandidates(List.of(
+                        IntentMatchResult.CandidateIntent.fromConfig(write, 0.94, 0, List.of(), IntentMatchResult.MatchMethod.LLM),
+                        IntentMatchResult.CandidateIntent.fromConfig(batch, 0.88, 0, List.of(), IntentMatchResult.MatchMethod.LLM)))
+                .build();
+        when(pipeline.recognizeIntentWithConfidence(eq(query), eq(factory), anyInt(), eq(user), eq(role), any()))
+                .thenReturn(first);
+        var recognizer = new AIIntentServiceImpl(pipeline, h.configService, null);
+        var enforcer = mock(ToolRbacEnforcer.class);
+        when(enforcer.isAllowed(same(batchTool), anyMap())).thenReturn(true);
+        wireRepicker(h, recognizer, filter, gate, enforcer);
+        var python = mock(PythonAiMatcherClient.class);
+        when(python.match(any())).thenReturn(first, IntentMatchResult.builder().userInput(query)
+                .bestMatch(batch).confidence(0.93).matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .timingMs(Map.of("decisionLayer", 1L, "authorizedReadOptions", 1L)).build());
+        var controller = controller(h, actor, recognizer, python, candidates);
+        ReflectionTestUtils.setField(h.sse, "intentPermissionGate", gate);
+        ReflectionTestUtils.setField(recognizer, "usePythonMatcher", usePython);
+
+        performExecute(controller, actor, query).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.intentCode").value("MATERIAL_BATCH_QUERY"));
+        assertThat(h.executedIntents).containsExactly("MATERIAL_BATCH_QUERY");
+        if (usePython) {
+            var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
+            verify(python, times(2)).match(sent.capture());
+            var calls = sent.getAllValues();
+            assertThat(calls.get(0).getAllowedReadIntentCodes()).isNull();
+            assertThat(calls.get(1).getAllowedReadIntentCodes()).containsExactly("MATERIAL_BATCH_QUERY");
+            assertThat(calls.get(1).getRequireDecision()).isTrue();
+            assertThat(calls.get(1).getMode()).isEqualTo("READ");
+            assertThat(calls.get(1).getReadCandidateModes()).isEqualTo(calls.get(0).getReadCandidateModes());
+        } else {
+            verifyNoInteractions(python);
+            verify(pipeline).recognizeIntentWithConfidence(eq(query), eq(factory), anyInt(), eq(user), eq(role), any());
+        }
+    }
+
+    @Test
+    void streamReadChecksIntentPermissionOnlyOnce() throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.STREAM);
+        var actor = h.actor();
+        var read = h.readIntent;
+        read.setRequiredPermission("inventory:read");
+        when(h.toolRegistry.isToolEnabledForFactory(actor.factoryId(), read.getToolName())).thenReturn(true);
+        String query = "查看经营概况";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(query).bestMatch(read).confidence(0.95)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).build());
+        h.build();
+        var guard = new WriteGuardService();
+        var candidates = new ClarificationCandidateService(h.configService, h.permissionGate,
+                new IntentAccessModeFilter(h.configService, guard, h.toolRegistry),
+                guard, mock(FrontlineAiWriteGrantService.class), h.toolRegistry, mock(ToolPermissionChain.class));
+        ReflectionTestUtils.setField(h.sse, "clarificationCandidateService", candidates);
+
+        var result = h.send(IntentExecuteRequest.builder().userInput(query).mode("READ").build());
+        assertThat(result.getStatus()).isEqualTo("SUCCESS");
+        assertThat(h.executedIntents).containsExactly(read.getIntentCode());
+        verify(h.permissionGate, times(1)).check(same(read), eq(actor.id()), eq(actor.role()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unregistered", "disabled", "missing-chain", "gate-error"})
+    void streamReadFailsClosedBeforeRecognitionEventOrParameterPrompt(String denial) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.STREAM);
+        var actor = h.actor();
+        var read = h.readIntent;
+        read.setRequiredPermission("inventory:read");
+        var tool = h.tools.get(read.getToolName());
+        String factory = actor.factoryId();
+        when(h.toolRegistry.isToolEnabledForFactory(factory, read.getToolName())).thenReturn(true);
+        String query = "查看经营概况";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(query).bestMatch(read).confidence(0.95)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true).build());
+        var chain = mock(ToolPermissionChain.class);
+        switch (denial) {
+            case "unregistered" -> when(h.toolRegistry.getExecutor(read.getToolName())).thenReturn(Optional.empty());
+            case "disabled" -> when(h.toolRegistry.isToolEnabledForFactory(factory, read.getToolName())).thenReturn(false);
+            case "gate-error" -> when(chain.denyReason(same(tool), eq(factory), eq(actor.role()), any(), any()))
+                    .thenThrow(new IllegalStateException("test preflight failure"));
+        }
+        h.build();
+        var guard = new WriteGuardService();
+        var candidates = new ClarificationCandidateService(h.configService, h.permissionGate,
+                new IntentAccessModeFilter(h.configService, guard, h.toolRegistry),
+                guard, mock(FrontlineAiWriteGrantService.class), h.toolRegistry,
+                "missing-chain".equals(denial) ? null : chain);
+        ReflectionTestUtils.setField(h.sse, "clarificationCandidateService", candidates);
+
+        var result = h.send(IntentExecuteRequest.builder().userInput(query).mode("READ").build());
+        assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(result.getMessage()).contains("当前无法使用这项查询");
+        assertThat(result.getResultData()).isNull();
+        assertThat(result.getSuggestedActions()).isNullOrEmpty();
+        assertThat(h.executedIntents).isEmpty();
+        verifyNoInteractions(h.slotFilling);
+        verify(h.sse, never()).sendSseEvent(any(), eq("intent_recognized"), any());
+        if ("gate-error".equals(denial)) {
+            verify(chain).denyReason(same(tool), eq(factory), eq(actor.role()), any(), any());
+        }
+    }
+
+    private static void wireRepicker(StreamTurnCollectorEntryParityContractTest.Harness h,
+            AIIntentServiceImpl recognizer, IntentAccessModeFilter filter, IntentPermissionGate gate,
+            ToolRbacEnforcer enforcer) {
+        var repicker = new RoleAwareIntentRepicker(h.configService, filter);
+        ReflectionTestUtils.setField(repicker, "permissionGate", gate);
+        ReflectionTestUtils.setField(repicker, "toolRegistry", h.toolRegistry);
+        ReflectionTestUtils.setField(repicker, "toolRbacEnforcer", enforcer);
+        ReflectionTestUtils.setField(recognizer, "accessModeFilter", filter);
+        ReflectionTestUtils.setField(recognizer, "roleRepicker", repicker);
     }
 
     private static AIIntentConfigController controller(StreamTurnCollectorEntryParityContractTest.Harness h,
@@ -195,6 +347,7 @@ class ReadCandidateSideEffectEntryContractTest {
         ReflectionTestUtils.setField(recognizer, "clarificationCandidates", candidates);
         var executor = h.facade();
         ReflectionTestUtils.setField(h.sse, "aiIntentService", recognizer);
+        ReflectionTestUtils.setField(h.sse, "clarificationCandidateService", candidates);
         var jwt = mock(JwtUtil.class);
         when(jwt.getUserIdFromToken("test-token")).thenReturn(actor.id());
         when(jwt.getRoleFromToken("test-token")).thenReturn(actor.role());

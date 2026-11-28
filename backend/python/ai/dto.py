@@ -448,7 +448,7 @@ class IntentMatchRequest(_CamelBase):
     userPermissions: Optional[List[str]] = None
     # Request-scoped Java side effects. Absent rows never enter READ.
     readCandidateModes: Optional[Dict[str, Literal["READ", "WRITE"]]] = None
-    # Server-authorized retry options for modes other than READ.
+    # Server-authorized options for a second, read-only decision.
     allowedReadIntentCodes: Optional[List[str]] = None
     # 本厂先问档位 (Steve 2026-11-14): Java 读 factory_thresholds ai.intent.ask_policy 后传来,
     # CONSERVATIVE 保守 / AGGRESSIVE 激进; 没带 / 认不出 ⇒ 默认档并计数 (ai/ask_policy.py)。

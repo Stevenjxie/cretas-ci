@@ -105,19 +105,22 @@ _READ_ROWS = [
 ]
 
 
-@pytest.mark.parametrize("mode,modes,expected_reads,expected_writes", [
+@pytest.mark.parametrize("mode,modes,allowed_reads,expected_reads,expected_writes", [
     pytest.param("read", {_INVENTORY_KEY: "READ", _RECEIPT_KEY: "READ", _WRITE_KEY: "WRITE"},
-                 [_INVENTORY, _RECEIPT], [_WRITE], id="authorized-reads-exclude-write-and-unknown"),
+                 None, [_INVENTORY, _RECEIPT], [_WRITE], id="first-read-excludes-write-and-unknown"),
+    pytest.param("READ", {_INVENTORY_KEY: "READ", _RECEIPT_KEY: "READ", _WRITE_KEY: "WRITE"},
+                 [_RECEIPT, _WRITE, "CUSTOM_UNRESOLVED"], [_RECEIPT], None,
+                 id="read-retry-intersects-registration-and-authorization"),
     pytest.param("READ", {_RECEIPT_KEY: "READ", _WRITE_KEY: "WRITE"},
-                 [_RECEIPT], [_WRITE], id="missing-inventory-effect"),
+                 None, [_RECEIPT], [_WRITE], id="missing-inventory-effect"),
     pytest.param("READ", {f"inventory:0:{_INVENTORY}:report_inventory": "READ",
                           f"receipt:1:{_RECEIPT}:other_tool": "READ"},
-                 [], [], id="stale-revision-and-binding"),
-    pytest.param("READ", None, [], [], id="older-java-without-projection"),
-    pytest.param(None, None, [_INVENTORY, _RECEIPT, _WRITE, "CUSTOM_UNRESOLVED"], None,
+                 None, [], [], id="stale-revision-and-binding"),
+    pytest.param("READ", None, None, [], [], id="older-java-without-projection"),
+    pytest.param(None, None, None, [_INVENTORY, _RECEIPT, _WRITE, "CUSTOM_UNRESOLVED"], None,
                  id="legacy-no-mode"),
 ])
-def test_match_http_catalog(monkeypatch, mode, modes, expected_reads, expected_writes):
+def test_match_http_catalog(monkeypatch, mode, modes, allowed_reads, expected_reads, expected_writes):
     rows = [dict(row, config_version=1, business_type="FACTORY", is_active=True) for row in _READ_ROWS]
     monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=rows))
     received = []
@@ -137,14 +140,20 @@ def test_match_http_catalog(monkeypatch, mode, modes, expected_reads, expected_w
         request.state.factory_id = "F006"
         return await call_next(request)
 
+    allowed_field = allowed_reads if allowed_reads is not None else ([] if mode else None)
     response = TestClient(app).post("/api/ai/intent/match", json={
         "factoryId": "F006", "businessType": "FACTORY", "userId": "7", "role": "warehouse_manager",
         "mode": mode, "query": "查看库存和成品入库状态", "readCandidateModes": modes,
-        **({"userPermissions": [], "allowedReadIntentCodes": []} if mode else {}),
+        "userPermissions": [], "allowedReadIntentCodes": allowed_field,
+        **({"requireDecision": True, "uploadSource": {"uploadId": 123}} if allowed_reads is not None else {}),
     })
     assert response.status_code == 200, response.text
     assert len(received) == 1
     assert [r["intent_code"] for r in received[0]["visible_intents"]] == expected_reads
+    if allowed_reads is not None:
+        assert received[0]["require_decision"] is True
+        assert "upload_candidate" not in received[0]
+        assert response.json()["data"]["timingMs"]["authorizedReadOptions"] == 1
     if expected_writes is None:
         assert "write_options" not in received[0]
     else:

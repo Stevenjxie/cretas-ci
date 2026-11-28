@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * 识别结果按「这个人能不能用」重选 (2026-10-07)。
@@ -114,12 +115,19 @@ public class RoleAwareIntentRepicker {
      */
     public IntentMatchResult repick(IntentMatchResult result, String userInput, String factoryId,
                                     Long userId, String userRole) {
+        return repick(result, userInput, factoryId, userRole,
+                best -> deniedByExecutionGate(best, userId, userRole),
+                candidate -> !deniedByExecutionGate(candidate, userId, userRole));
+    }
+
+    public IntentMatchResult repick(IntentMatchResult result, String userInput, String factoryId, String userRole,
+                                    Predicate<AIIntentConfig> denied, Predicate<AIIntentConfig> allowed) {
         if (!enabled || result == null || result.getBestMatch() == null
                 || userRole == null || userRole.isBlank() || userInput == null || userInput.isBlank()) {
             return result;
         }
         AIIntentConfig best = result.getBestMatch();
-        if (!deniedByExecutionGate(best, userId, userRole)) {
+        if (!denied.test(best)) {
             return result;
         }
         if (accessModeFilter.isWriteIntent(best)) {
@@ -146,7 +154,7 @@ public class RoleAwareIntentRepicker {
             // 业态隔离: 短语向量库里工厂与餐饮短语混在一起 (本机实测「看下库存」最近的是餐饮的「看看库存」)
             if (!BusinessTypeScope.isCompatible(candidate.getBusinessType(), businessDomain)
                     || accessModeFilter.isWriteIntent(candidate)
-                    || deniedByExecutionGate(candidate, userId, userRole)
+                    || !allowed.test(candidate)
                     || hitsNegativeKeyword(candidate, input)) {
                 continue;
             }
@@ -161,15 +169,26 @@ public class RoleAwareIntentRepicker {
     }
 
     public boolean needsAuthorizedReadDecision(IntentMatchResult result, Long userId, String userRole) {
+        return needsAuthorizedReadDecision(result, userId, userRole,
+                best -> best.getRequiredPermission() != null && !best.getRequiredPermission().isBlank()
+                        && deniedByExecutionGate(best, userId, userRole));
+    }
+
+    public boolean needsAuthorizedReadDecision(IntentMatchResult result, Long userId, String userRole,
+                                               Predicate<AIIntentConfig> denied) {
         if (!enabled || result == null || userId == null || userRole == null || userRole.isBlank()) {
             return false;
         }
         AIIntentConfig best = result.getBestMatch();
-        return best != null && best.getRequiredPermission() != null && !best.getRequiredPermission().isBlank()
-                && !accessModeFilter.isWriteIntent(best) && deniedByExecutionGate(best, userId, userRole);
+        return best != null && !accessModeFilter.isWriteIntent(best) && denied.test(best);
     }
 
     public List<String> authorizedReadCodes(String factoryId, Long userId, String userRole) {
+        return authorizedReadCodes(factoryId, userId, userRole, candidate -> true);
+    }
+
+    public List<String> authorizedReadCodes(String factoryId, Long userId, String userRole,
+                                            Predicate<AIIntentConfig> allowed) {
         if (factoryId.isBlank()) {
             return List.of();
         }
@@ -180,6 +199,7 @@ public class RoleAwareIntentRepicker {
                 // Resolve by code so a tenant override takes precedence over the platform row.
                 .map(code -> authorizedRead(factoryId, code, userId, userRole, businessDomain))
                 .flatMap(Optional::stream)
+                .filter(allowed)
                 .map(AIIntentConfig::getIntentCode)
                 .toList();
     }

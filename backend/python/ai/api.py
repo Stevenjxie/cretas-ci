@@ -124,10 +124,11 @@ async def _do_match(
         note_trace("readEligibility", {"before": before, "after": len(visible_rows)})
     elif mode == "OPERATE":
         visible_rows = filter_operate_candidates(visible_rows, body.userPermissions)
-    allowed_reads = body.allowedReadIntentCodes if mode != "READ" else None
+    allowed_reads = body.allowedReadIntentCodes if mode != "READ" or body.requireDecision else None
     if allowed_reads is not None:
         allowed = set(allowed_reads)
         visible_rows = [row for row in visible_rows if row["intent_code"] in allowed]
+        write_options = None
     if (body.businessType or "").upper() == "RESTAURANT":
         # R30: RESTAURANT_OPS_* 分析家族已由 tiered-first 反转接管 —
         # LLM 候选里保留它们只会制造误匹配面 (审计 S 类: 该家族描述互相

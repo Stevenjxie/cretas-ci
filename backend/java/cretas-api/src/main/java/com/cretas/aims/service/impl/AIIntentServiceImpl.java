@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * AI Intent Service Facade
@@ -610,9 +611,16 @@ public class AIIntentServiceImpl implements AIIntentService {
                     recordStageHit("PYTHON_MATCH");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                     // The cache key omits user ID and mode. Keep permission-specific results out of it.
-                    // READ recognizes the requested capability, then Java authorizes that capability.
+                    // Keep the first READ decision role-independent. Retry once after an authorization denial.
                     IntentMatchResult selected = pyResult;
-                    if (!readMode) {
+                    if (readMode) {
+                        if (verifiedUploadId == null && roleRepicker != null && clarificationCandidates != null
+                                && roleRepicker.needsAuthorizedReadDecision(pyResult, userId, userRole,
+                                        best -> clarificationCandidates.registeredReadDeniedByPermissions(
+                                                best, factoryId, userId, userRole))) {
+                            selected = retryForAuthorizedRead(pyResult, req, userId, userRole, userInput, redacted);
+                        }
+                    } else {
                         selected = verifiedUploadId == null && needsAuthorizedReadDecision(pyResult, userId, userRole)
                                 ? retryForAuthorizedRead(pyResult, req, userId, userRole, userInput, redacted)
                                 : applyRoleRepick(pyResult, userInput, factoryId, userId, userRole);
@@ -702,9 +710,8 @@ public class AIIntentServiceImpl implements AIIntentService {
         // legacy pipeline 也必须过滤: Python 分支默认关闭 (canary 白名单), 绝大多数流量走这里,
         // 只在 Python 侧过滤等于没接线。
         IntentMatchResult selected = withLevelEvidence(legacyResult, fallbackLevelEvidence);
-        if (!"READ".equalsIgnoreCase(mode)) {
-            selected = applyRoleRepick(selected, userInput, factoryId, userId, userRole);
-        }
+        selected = applyRoleRepick(selected, userInput, factoryId, userId, userRole,
+                "READ".equalsIgnoreCase(mode));
         return applyAccessModeFilter(selected, factoryId, mode, userPermissions);
     }
 
@@ -737,10 +744,25 @@ public class AIIntentServiceImpl implements AIIntentService {
      */
     private IntentMatchResult applyRoleRepick(IntentMatchResult result, String userInput, String factoryId,
                                               Long userId, String userRole) {
+        return applyRoleRepick(result, userInput, factoryId, userId, userRole, false);
+    }
+
+    private IntentMatchResult applyRoleRepick(IntentMatchResult result, String userInput, String factoryId,
+                                              Long userId, String userRole, boolean readMode) {
         if (result == null || roleRepicker == null) {
             return result;
         }
         try {
+            if (readMode) {
+                if (clarificationCandidates == null) {
+                    return result;
+                }
+                return roleRepicker.repick(result, userInput, factoryId, userRole,
+                        best -> clarificationCandidates.registeredReadDeniedByPermissions(
+                                best, factoryId, userId, userRole),
+                        candidate -> clarificationCandidates.canUseRegisteredRead(
+                                candidate, factoryId, userId, userRole));
+            }
             return roleRepicker.repick(result, userInput, factoryId, userId, userRole);
         } catch (Exception e) {
             log.warn("角色重选失败, 回落原识别结果 (执行门照旧鉴权): err={}", e.getMessage());
@@ -757,7 +779,12 @@ public class AIIntentServiceImpl implements AIIntentService {
                                                      LlmEgressRedactor.Result redacted) {
         String factoryId = request.getFactoryId();
         try {
-            List<String> allowed = roleRepicker.authorizedReadCodes(factoryId, userId, userRole);
+            boolean readMode = "READ".equalsIgnoreCase(request.getMode());
+            Predicate<AIIntentConfig> admitted = candidate -> clarificationCandidates.canUseRegisteredRead(
+                    candidate, factoryId, userId, userRole);
+            List<String> allowed = readMode
+                    ? roleRepicker.authorizedReadCodes(factoryId, userId, userRole, admitted)
+                    : roleRepicker.authorizedReadCodes(factoryId, userId, userRole);
             if (allowed.isEmpty()) {
                 return original;
             }
@@ -775,6 +802,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                 return original;
             }
             return roleRepicker.authorizedRead(factoryId, code, userId, userRole)
+                    .filter(candidate -> !readMode || admitted.test(candidate))
                     .map(selected -> RoleAwareIntentRepicker.markRepicked(
                             restorePythonMatch(retry.toBuilder().bestMatch(selected).build(), userInput, redacted)))
                     .orElse(original);

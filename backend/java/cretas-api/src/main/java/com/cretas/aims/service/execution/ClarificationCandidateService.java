@@ -514,33 +514,56 @@ public class ClarificationCandidateService {
         return catalog;
     }
 
+    private static final String READ_UNAVAILABLE = "当前无法使用这项查询，未执行操作。";
+
     /** A recognized read must pass its existing tool or Skill gate before any continuation. */
     Optional<String> registeredReadPermissionDenial(
             AIIntentConfig config, String factoryId, Long userId, String userRole) {
-        if (registeredAccessMode(config, factoryId) != ToolExecutor.AccessMode.READ) {
+        ToolExecutor.AccessMode mode = registeredAccessMode(config, factoryId);
+        if (mode == ToolExecutor.AccessMode.WRITE) {
             return Optional.empty();
         }
+        if (mode == null) {
+            return Optional.of(READ_UNAVAILABLE);
+        }
         return toolGateDenial(config, factoryId, userId, userRole)
-                .filter(Denial::permission).map(Denial::message);
+                .map(denial -> denial.permission() ? denial.message() : READ_UNAVAILABLE);
+    }
+
+    /** Only an authorization denial of a registered read can trigger another decision. */
+    public boolean registeredReadDeniedByPermissions(
+            AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return registeredAccessMode(config, factoryId) == ToolExecutor.AccessMode.READ
+                && callerDenial(config, factoryId, userId, userRole).filter(Denial::permission).isPresent();
+    }
+
+    public boolean canUseRegisteredRead(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return registeredAccessMode(config, factoryId) == ToolExecutor.AccessMode.READ
+                && callerMayUse(config, factoryId, userId, userRole);
     }
 
     private ToolExecutor.AccessMode registeredAccessMode(AIIntentConfig config, String factoryId) {
-        String toolName = config.getToolName();
-        ToolExecutor.AccessMode mode;
-        if (toolName != null && !toolName.isBlank()) {
-            ToolExecutor tool = toolRegistry.getExecutor(toolName).orElse(null);
-            if (tool == null) {
-                return null;
+        try {
+            String toolName = config.getToolName();
+            ToolExecutor.AccessMode mode;
+            if (toolName != null && !toolName.isBlank()) {
+                ToolExecutor tool = toolRegistry.getExecutor(toolName).orElse(null);
+                if (tool == null) {
+                    return null;
+                }
+                mode = writeGuardService.isWriteTool(tool)
+                        ? ToolExecutor.AccessMode.WRITE : ToolExecutor.AccessMode.READ;
+            } else {
+                SkillDefinition skill = boundSkill(config, factoryId);
+                if (skill == null || !skill.isEnabled()) {
+                    return null;
+                }
+                mode = ToolAccessModes.resolveSkill(skill, name -> toolRegistry.getExecutor(name).orElse(null));
             }
-            mode = writeGuardService.isWriteTool(tool) ? ToolExecutor.AccessMode.WRITE : ToolExecutor.AccessMode.READ;
-        } else {
-            SkillDefinition skill = boundSkill(config, factoryId);
-            if (skill == null || !skill.isEnabled()) {
-                return null;
-            }
-            mode = ToolAccessModes.resolveSkill(skill, name -> toolRegistry.getExecutor(name).orElse(null));
+            return writeGuardService.isWriteIntent(config) ? ToolExecutor.AccessMode.WRITE : mode;
+        } catch (RuntimeException ex) {
+            return null;
         }
-        return writeGuardService.isWriteIntent(config) ? ToolExecutor.AccessMode.WRITE : mode;
     }
 
     /** 不出这个选项的原因。{@code permission}=true: 当前账号没有权限 (消息即执行期那句拒答); false: 其它原因。 */

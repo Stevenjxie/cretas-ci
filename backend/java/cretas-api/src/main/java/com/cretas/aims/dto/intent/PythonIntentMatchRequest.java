@@ -40,7 +40,7 @@ public class PythonIntentMatchRequest {
     private List<String> phraseCandidateCodes;
     private Boolean requireDecision;
 
-    /** Authorized retry options for modes other than READ. */
+    /** Server-authorized options for a second, read-only decision. */
     private List<String> allowedReadIntentCodes;
 
     /** Java's registered side effects, keyed by config row, revision and binding. */
