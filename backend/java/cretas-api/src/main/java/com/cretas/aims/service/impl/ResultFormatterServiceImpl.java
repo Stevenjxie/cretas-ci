@@ -448,7 +448,8 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (alerts == null) alerts = getList(data, "alerts");
         StringBuilder sb = new StringBuilder();
         if (alerts == null || alerts.isEmpty()) {
-            sb.append("库存预警检查完成：当前所有原材料库存都在安全库存以上，暂无低库存预警项。");
+            String message = getString(data, "message");
+            sb.append(message == null || message.isBlank() ? "当前暂无低库存预警项。" : message);
         } else {
             sb.append(String.format("有 %d 种原料低于安全库存：\n\n", alerts.size()));
             for (Map<String, Object> alert : alerts) {
@@ -461,6 +462,8 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                         currentStock != null ? QUANTITY_FORMATTER.format(currentStock) : "?", unit,
                         safety != null ? QUANTITY_FORMATTER.format(safety) : "?", unit));
             }
+            String thresholdNotice = getString(data, "thresholdNotice");
+            if (thresholdNotice != null) sb.append("\n").append(thresholdNotice);
         }
         if (data.get("expiringBatches") instanceof List<?>) {
             List<Map<String, Object>> expiring = getList(data, "expiringBatches");

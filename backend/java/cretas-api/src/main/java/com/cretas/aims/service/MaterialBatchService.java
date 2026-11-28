@@ -172,6 +172,13 @@ public interface MaterialBatchService {
      * 获取低库存预警
       */
     List<Map<String, Object>> getLowStockWarnings(String factoryId);
+
+    LowStockAssessment assessLowStock(String factoryId);
+
+    record LowStockAssessment(int visibleMaterialCount, List<Map<String, Object>> warnings,
+                              List<UnconfiguredMaterial> missingThresholds) {}
+
+    record UnconfiguredMaterial(String materialTypeId, String materialName) {}
      /**
      * 🟢 PURE DISPLAY (fool-proof-design Rule 1, 2026-07-05): 批量查未小结报工消耗量,
      * 供 报损/调拨 等前端弹窗预先算出「货架实物」= availableQuantity − 未小结消耗, 让仓管员在

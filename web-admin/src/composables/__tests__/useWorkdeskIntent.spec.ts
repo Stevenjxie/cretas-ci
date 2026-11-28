@@ -26,6 +26,20 @@ describe('workdesk unified recognition boundary', () => {
     expect(client.sessionId.value).toBe('');
     scope.stop();
   });
+  it('asks once per user turn and lets an explicit retry open a fresh session', async () => {
+    post.mockResolvedValueOnce({ data: { status: 'CONVERSATION_CONTINUE', formattedText: '对话已完成', metadata: { status: 'COMPLETED' } } })
+      .mockResolvedValueOnce({ data: { status: 'SUCCESS', formattedText: '本次实际回答' } });
+    const { client, scope } = create();
+
+    await expect(client.ask('上个月销售')).rejects.toThrow('未返回本次问题的回答');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(client.sessionId.value).toBe('');
+    await expect(client.ask('上个月销售')).resolves.toHaveProperty('formattedText', '本次实际回答');
+    const first = post.mock.calls[0][1];
+    expect(first).toEqual({ userInput: '上个月销售', mode: 'READ', contractVersion: 1, sourceScope: 'system', sessionId: expect.any(String) });
+    expect(post.mock.calls[1][1].sessionId).not.toBe(first.sessionId);
+    scope.stop();
+  });
   beforeEach(() => { post.mockReset(); });
   function create() {
     const identity = reactive({ factoryId: 'WHOLESALE_TEST', actorId: '1709', role: 'sales' });

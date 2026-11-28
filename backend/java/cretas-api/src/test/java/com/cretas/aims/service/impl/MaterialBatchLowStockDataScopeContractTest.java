@@ -13,6 +13,7 @@ import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.FuturePlanMatchingService;
+import com.cretas.aims.service.MaterialBatchService.UnconfiguredMaterial;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.utils.ExcelUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,28 @@ class MaterialBatchLowStockDataScopeContractTest {
     }
 
     @Test
+    void assessmentUsesOneCatalogAndStockReadAndOnlyNamesVisibleMissingThresholds() {
+        DataScopeContext context = context(DataScope.SELF, 101L);
+        DataScopeContext.push(context);
+        when(resolver.resolveCreatedByChain(context)).thenReturn(List.of(101L));
+        when(materialTypeRepository.findByFactoryIdAndIsActive("F006", true)).thenReturn(List.of(
+                materialType("RM-low", "Low", "5"), materialType("RM-zero", "Zero", "0"),
+                materialType("RM-null", "Null", null), materialType("RM-hidden", "Hidden", null)));
+        when(batchRepository.findByFactoryIdAndCreatedByIn("F006", List.of(101L), Pageable.unpaged()))
+                .thenReturn(new PageImpl<>(List.of(batch("RM-low", 101L, "2"), batch("RM-zero", 101L, "8"),
+                        batch("RM-null", 101L, "3"))));
+
+        var result = service.assessLowStock("F006");
+
+        assertThat(result.visibleMaterialCount()).isEqualTo(3);
+        assertThat(result.warnings()).extracting(w -> w.get("materialTypeId")).containsExactly("RM-low");
+        assertThat(result.missingThresholds()).containsExactly(
+                new UnconfiguredMaterial("RM-zero", "Zero"), new UnconfiguredMaterial("RM-null", "Null"));
+        verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
+        verify(batchRepository).findByFactoryIdAndCreatedByIn("F006", List.of(101L), Pageable.unpaged());
+    }
+
+    @Test
     void authenticatedDirectInvocationResolvesAllScopeForStatisticsSelfCall() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute("userId", "101");
@@ -145,7 +168,7 @@ class MaterialBatchLowStockDataScopeContractTest {
         type.setFactoryId("F006");
         type.setCode(id);
         type.setName(name);
-        type.setMinStock(new BigDecimal(minStock));
+        type.setMinStock(minStock == null ? null : new BigDecimal(minStock));
         type.setIsActive(true);
         return type;
     }

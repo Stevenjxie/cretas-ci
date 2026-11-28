@@ -11,6 +11,8 @@ vi.mock('@/store/modules/auth', () => ({
 
 const query = '请比较现有供应商的报价；没有物料报价时说明不能比价';
 const endpoint = '/F006/ai-intents/execute';
+const controlledLowStock = { userInput: '查询低库存预警', intentCode: 'MATERIAL_LOW_STOCK_ALERT', mode: 'READ', sessionId: expect.any(String) };
+const freeQuestion = { userInput: query, mode: 'READ', sessionId: expect.any(String), contractVersion: 1, sourceScope: 'system' };
 
 async function openWorkdesk() {
   // Real Element Plus input/button: their native events must reach the original
@@ -38,13 +40,14 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     expect(post).not.toHaveBeenCalled();
     await wrapper.setProps({ digitalEmployee: true, wholesaleMode: true, employeeNavigationPending: false });
     await flushPromises();
-    expect(post.mock.calls).toEqual([[endpoint, { userInput: '查询低库存预警', mode: 'READ', sessionId: expect.any(String) }]]);
+    expect(post.mock.calls).toEqual([[endpoint, controlledLowStock]]);
+    expect(get).not.toHaveBeenCalled();
     expect(wrapper.findComponent({ name: 'DigitalEmployeeFrame' }).props('enabled')).toBe(true);
     post.mockClear();
     await wrapper.setProps({ employeeNavigationPending: true });
     await wrapper.setProps({ employeeNavigationPending: false });
     await flushPromises();
-    expect(post.mock.calls).toEqual([[endpoint, { userInput: '查询低库存预警', mode: 'READ', sessionId: expect.any(String) }]]);
+    expect(post.mock.calls).toEqual([[endpoint, controlledLowStock]]);
     wrapper.unmount();
   });
 
@@ -72,18 +75,20 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     conversation.vm.$emit('update:modelValue', '');
     conversation.vm.$emit('send', query);
     await flushPromises();
-    expect(post.mock.calls).toEqual([[endpoint, { userInput: query, mode: 'READ', sessionId: expect.any(String) }]]);
+    expect(post.mock.calls).toEqual([[endpoint, freeQuestion]]);
     wrapper.unmount();
   });
 
   it('uses actual warning rows when generated prose incorrectly claims stock is sufficient', async () => {
     post.mockResolvedValue({ data: { status: 'SUCCESS', intentCode: 'MATERIAL_LOW_STOCK_ALERT', formattedText: '库存充足', resultData: { warnings: [
       { materialTypeId: 'RAW_TEST', materialName: '验收原料', currentStock: 2, safetyStock: 10, gap: 8, unit: 'kg' },
-    ] } } });
+    ], thresholdNotice: '1 种物料未设安全库存，无法判断这些物料的库存是否充足：花椒' } } });
     const wrapper = mount(PurchaserWorkdesk, { props: { digitalEmployee: true, wholesaleMode: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const text = wrapper.findComponent({ name: 'DigitalEmployeeConversation' }).props('response');
     expect(text).toContain('1 项原料库存低于安全库存');
+    expect(text).toContain('1 种物料未设安全库存');
+    expect(text).toContain('花椒');
     expect(text).not.toContain('库存充足');
     expect(wrapper.get('.low-stock-card').text()).toContain('2kg');
     expect(wrapper.get('.low-stock-card').text()).toContain('10kg');
@@ -91,13 +96,16 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     wrapper.unmount();
   });
 
-  it.each([{ materials: [] }, { materials: [{ id: 'RAW_TEST', minStock: null }] }])('does not claim sufficient stock without catalog or thresholds', async ({ materials }) => {
-    get.mockResolvedValue({ data: materials });
+  it.each([
+    '当前可见范围内没有原材料，无法判断库存是否充足。',
+    '已设置安全库存的原材料暂无低库存预警项。\n1 种物料未设安全库存，无法判断这些物料的库存是否充足：花椒',
+  ])('shows the server stock assessment unchanged when there are no warning rows', async (formattedText) => {
+    post.mockResolvedValue({ data: { status: 'SUCCESS', intentCode: 'MATERIAL_LOW_STOCK_ALERT', formattedText, resultData: { warnings: [] } } });
     const wrapper = mount(PurchaserWorkdesk, { props: { digitalEmployee: true, wholesaleMode: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
-    expect(post).not.toHaveBeenCalled();
-    expect(wrapper.findComponent({ name: 'DigitalEmployeeConversation' }).props('responseStatus')).toBe('NEED_MORE_INFO');
-    expect(wrapper.findComponent({ name: 'DigitalEmployeeConversation' }).props('response')).not.toContain('库存充足');
+    expect(post.mock.calls).toEqual([[endpoint, controlledLowStock]]);
+    expect(get).not.toHaveBeenCalled();
+    expect(wrapper.findComponent({ name: 'DigitalEmployeeConversation' }).props('response')).toBe(formattedText);
     wrapper.unmount();
   });
 
@@ -107,7 +115,7 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     post.mockClear();
     await wrapper.get('.chat-input button').trigger('click');
     await flushPromises();
-    expect(post.mock.calls).toEqual([[endpoint, { userInput: query, mode: 'READ', sessionId: expect.any(String) }]]);
+    expect(post.mock.calls).toEqual([[endpoint, freeQuestion]]);
   });
 
   it('sends the exact manual query without a forced intent on Ctrl+Enter', async () => {
@@ -117,7 +125,7 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     post.mockClear();
     await input.trigger('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true });
     await flushPromises();
-    expect(post.mock.calls).toEqual([[endpoint, { userInput: query, mode: 'READ', sessionId: expect.any(String) }]]);
+    expect(post.mock.calls).toEqual([[endpoint, freeQuestion]]);
   });
 
   it('does not submit the query on Enter without Ctrl', async () => {

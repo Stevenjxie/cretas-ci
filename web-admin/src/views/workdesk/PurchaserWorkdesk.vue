@@ -21,8 +21,9 @@
 <template>
   <div class="purchaser-workdesk">
     <DigitalEmployeeFrame :enabled="digitalEmployee" role="purchase" :busy="loading || employeeNavigationPending" :error="errorMessage" :factory-id="factoryId" :factory-name="authStore.factoryName" :paths="employeePaths" :can-write="employeeCanWrite" :wholesale-mode="wholesaleMode">
-    <DigitalEmployeeConversation :scope-key="`${factoryId}:${actorId}:${authStore.currentRole || ''}:${employeeNavigationPending}`" v-if="digitalEmployee" v-model="userInput" :busy="loading || employeeNavigationPending" :error="errorMessage" :response="formattedText" :result-title="resultTitle" :response-status="responseStatus" :clarification-choices="employeeIntent.clarificationQuestions.value" employee-name="采购数字专员" scope-label="供应商、采购与库存预警" :quick-questions="['查询低库存预警', '查询采购订单']" @send="handleEmployeeQuestion" @retry="sendQuery(false)" @reset="resetDigitalConversation">
+    <DigitalEmployeeConversation :scope-key="`${factoryId}:${actorId}:${authStore.currentRole || ''}:${employeeNavigationPending}`" v-if="digitalEmployee" v-model="userInput" :busy="loading || employeeNavigationPending" :error="errorMessage" :response="formattedText" :result-title="resultTitle" :response-status="responseStatus" :clarification-choices="employeeIntent.clarificationQuestions.value" employee-name="采购数字专员" scope-label="供应商、采购与库存预警" :quick-questions="['查询采购订单']" @send="handleEmployeeQuestion" @retry="sendQuery()" @reset="resetDigitalConversation">
       <template #action>
+        <UButton data-testid="workdesk-low-stock-check" icon="i-lucide-package-search" :disabled="loading || employeeNavigationPending" @click="checkLowStock">{{ i18n.global.t('common.ask.prompt.stockAlerts') }}</UButton>
         <UButton v-if="employeeCanWrite && employeePaths.includes('/procurement/orders')" icon="i-lucide-file-plus" @click="openEmployeeOrder">交给采购单办理</UButton>
       </template>
     </DigitalEmployeeConversation>
@@ -54,13 +55,13 @@
           type="textarea"
           :rows="2"
           placeholder="例如: 下周采购什么? / 价格历史 / 供应商交期"
-          @keydown.enter.ctrl="sendQuery(false)"
+          @keydown.enter.ctrl="sendQuery()"
         />
         <el-button
           type="primary"
           :loading="loading"
           :disabled="!userInput.trim()"
-          @click="sendQuery(false)">
+          @click="sendQuery()">
           发送 (Ctrl+Enter)
         </el-button>
       </div>
@@ -437,6 +438,7 @@
 import DigitalEmployeeFrame from '@/components/workdesk/DigitalEmployeeFrame.vue';
 import DigitalEmployeeConversation from '@/components/workdesk/DigitalEmployeeConversation.vue';
 import { useWorkdeskIntent } from '@/composables/useWorkdeskIntent';
+import { i18n } from '@/i18n';
 import { useWorkdeskRequest, isWorkdeskScopeChanged, WorkdeskScopeChangedError } from '@/composables/useWorkdeskRequest';
 import { queueAiEntry } from '@/composables/aiEntryHandoff';
 import { useRouter } from 'vue-router';
@@ -534,7 +536,7 @@ const lastEmployeeQuestion = ref('');
 function handleEmployeeQuestion(question: string) {
   userInput.value = question;
   lastEmployeeQuestion.value = question;
-  void sendQuery(false);
+  void sendQuery();
 }
 const employeeIntent = useWorkdeskIntent(() => ({ factoryId: factoryId.value, actorId: String(authStore.user?.id || ''), role: authStore.currentRole || '' }));
 const actorId = computed(() => String(authStore.user?.id || ''));
@@ -543,11 +545,6 @@ function scopedPost<T>(url: string, body?: unknown) {
   if (props.employeeNavigationPending) return Promise.reject(new WorkdeskScopeChangedError());
   return scopedRequests.run(() => request.post<T>(url, body));
 }
-function scopedGet<T>(url: string, config?: Parameters<typeof request.get>[1]) {
-  if (props.employeeNavigationPending) return Promise.reject(new WorkdeskScopeChangedError());
-  return scopedRequests.run(() => request.get<T>(url, config));
-}
-
 function resetDigitalConversation() {
   employeeIntent.reset();
   formattedText.value = '';
@@ -600,9 +597,11 @@ const PriceMiniChart = defineComponent({
   },
 });
 
-async function callReadIntent(input: string, intentCode?: string, parameters?: Record<string, unknown>, _preview = false, context?: Record<string, unknown>): Promise<ExecuteResponse> {
+async function callReadIntent(input: string, intentCode?: string, parameters?: Record<string, unknown>): Promise<ExecuteResponse> {
   if (props.employeeNavigationPending) throw new WorkdeskScopeChangedError();
-  return scopedRequests.run(() => employeeIntent.execute(input, context, { intentCode, parameters }));
+  return scopedRequests.run(() => intentCode
+    ? employeeIntent.execute(input, undefined, { intentCode, parameters })
+    : employeeIntent.ask(input));
 }
 
 async function callIntentExecute(input: string, intentCode?: string,
@@ -617,33 +616,22 @@ async function callIntentExecute(input: string, intentCode?: string,
   return (res as { data: ExecuteResponse }).data;
 }
 
+const LOW_STOCK_QUESTION = '查询低库存预警';
+
 async function triggerWeeklyPlan() {
-  // Query available tools directly; the legacy weekly Skill may not be configured.
-  userInput.value = props.digitalEmployee ? '查询低库存预警' : '下周采购什么?';
-  await sendQuery(!props.digitalEmployee, props.digitalEmployee && !props.wholesaleMode);
+  userInput.value = props.digitalEmployee ? LOW_STOCK_QUESTION : '下周采购什么?';
+  const intentCode = props.digitalEmployee ? 'MATERIAL_LOW_STOCK_ALERT' : 'PURCHASER_WEEKLY_PLAN';
+  await sendQuery(intentCode, props.digitalEmployee && !props.wholesaleMode);
 }
 
-async function verifyStockPrerequisites(): Promise<boolean> {
-  if (!factoryId.value) throw new Error('账号未绑定企业，请重新登录');
-  const catalog = await scopedGet(`/${factoryId.value}/raw-material-types/active`);
-  const materials: unknown = (catalog as { data?: unknown }).data;
-  if (!Array.isArray(materials)) throw new Error('未能读取原料资料，暂时无法判断库存');
-  if (!materials.length) {
-    formattedText.value = '当前还没有原料资料，暂时无法判断库存是否充足。请先在基础资料中维护原料，再重新查询。';
-    resultTitle.value = '需要维护原料资料';
-    responseStatus.value = 'NEED_MORE_INFO';
-    return false;
-  }
-  if (materials.some((row) => !row || typeof row !== 'object' || !('minStock' in row) || row.minStock == null)) {
-    formattedText.value = '有原料尚未设置安全库存，暂时无法完整判断是否需要补货。请先设置库存下限，再重新查询。';
-    resultTitle.value = '需要设置安全库存';
-    responseStatus.value = 'NEED_MORE_INFO';
-    return false;
-  }
-  return true;
+async function checkLowStock() {
+  if (loading.value || props.employeeNavigationPending) return;
+  userInput.value = LOW_STOCK_QUESTION;
+  await sendQuery('MATERIAL_LOW_STOCK_ALERT');
 }
 
-async function sendQuery(autoTrigger = false, includeSupplemental = false) {
+async function sendQuery(intentCode?: 'PURCHASER_WEEKLY_PLAN' | 'MATERIAL_LOW_STOCK_ALERT', includeSupplemental = false) {
+  const autoTrigger = intentCode === 'PURCHASER_WEEKLY_PLAN';
   if (props.employeeNavigationPending) return;
   const isCurrentOperation = scopedRequests.capture();
   const query = userInput.value.trim();
@@ -659,16 +647,7 @@ async function sendQuery(autoTrigger = false, includeSupplemental = false) {
   }
 
   try {
-    // 1. 低库存预警 (主路径)
-    const stockPrechecked = props.digitalEmployee && /低库存|库存预警/.test(query);
-    if (stockPrechecked && !await verifyStockPrerequisites()) {
-      if (includeSupplemental && isCurrentOperation()) await loadSalesForecast();
-      return;
-    }
-    const intentCode = autoTrigger ? 'PURCHASER_WEEKLY_PLAN' : undefined;
     const response = await callReadIntent(query, intentCode);
-    if (props.digitalEmployee && response.intentCode === 'MATERIAL_LOW_STOCK_ALERT' && !stockPrechecked
-      && !await verifyStockPrerequisites()) return;
     responseStatus.value = response.status || '';
     // 🔴 后端的 WRITE_CONFIRM_REQUIRED / NEED_MORE_INFO / PERMISSION_DENIED 等回执
     //    不是答案。判据见 utils/intentResponseStatus.ts。
@@ -684,15 +663,17 @@ async function sendQuery(autoTrigger = false, includeSupplemental = false) {
 
     const resultData = (response.resultData || {}) as Record<string, unknown>;
     extractLowStockRows(resultData);
-    if (props.digitalEmployee && response.intentCode === 'MATERIAL_LOW_STOCK_ALERT') {
+    if (props.digitalEmployee && !nonAnswerLabel && response.intentCode === 'MATERIAL_LOW_STOCK_ALERT') {
       const stockData = (resultData.data as Record<string, unknown>) || resultData;
       if (!Array.isArray(stockData.warnings)) {
         formattedText.value = '';
         throw new Error('未收到库存预警明细，请从库存查询入口核对');
       }
-      formattedText.value = lowStockRows.value.length
-        ? `查询到 ${lowStockRows.value.length} 项原料库存低于安全库存。请核对下方缺口，并在采购订单中确认补货数量。`
-        : '已按当前安全库存设置核对，暂未发现低库存预警。';
+      if (lowStockRows.value.length) {
+        const thresholdNotice = typeof stockData.thresholdNotice === 'string' ? stockData.thresholdNotice : '';
+        const summary = `查询到 ${lowStockRows.value.length} 项原料库存低于安全库存。请核对下方缺口，并在采购订单中确认补货数量。`;
+        formattedText.value = thresholdNotice ? summary + '\n\n' + thresholdNotice : summary;
+      }
     }
 
     // 2. 自动 trigger 时, 并发拉销售预测
