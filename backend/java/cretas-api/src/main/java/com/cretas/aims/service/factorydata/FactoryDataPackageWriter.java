@@ -99,6 +99,12 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
     /** 写成 {@code <dir>/<table>.json}: 保留 JDBC 数字/布尔类型; 凭证值替换为不含原文的唯一占位符。 */
     public Entry writeTableJson(Connection conn, String dir, String schema, TableScope ts, String factoryId)
             throws SQLException, IOException {
+        return writeTableJson(conn, dir, schema, ts, factoryId, java.util.Set.of());
+    }
+
+    /** {@code hex64Columns}: this table's columns from {@link FactoryDataSchemaMetadata.Snapshot#hex64Columns(String)}. */
+    public Entry writeTableJson(Connection conn, String dir, String schema, TableScope ts, String factoryId,
+                                java.util.Set<String> hex64Columns) throws SQLException, IOException {
         String path = dir + "/" + ts.table() + ".json";
         return queryOwned(conn, schema, ts, factoryId, path, rs -> writeEntry(path, out -> {
             ResultSetMetaData md = rs.getMetaData();
@@ -114,7 +120,7 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
                 g.writeStartObject();
                 for (int i = 1; i <= n; i++) {
                     String name = md.getColumnName(i);
-                    writeJsonValue(g, name, rs, md, i, ts.table(), redactionKey);
+                    writeJsonValue(g, name, rs, md, i, ts.table(), redactionKey, hex64Columns.contains(name));
                 }
                 g.writeEndObject();
                 rows++;
@@ -128,7 +134,13 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
     /** 把这张表加进该库的 Excel 工作簿 (工作簿在库写完后用 {@link #writeBook} 落进包里)。 */
     public long addToBook(Connection conn, FactoryDataXlsxBook book, String schema, TableScope ts, String factoryId)
             throws SQLException, IOException {
-        return queryOwned(conn, schema, ts, factoryId, schema + "." + ts.table(), rs -> book.addTable(ts.table(), rs));
+        return addToBook(conn, book, schema, ts, factoryId, java.util.Set.of());
+    }
+
+    public long addToBook(Connection conn, FactoryDataXlsxBook book, String schema, TableScope ts, String factoryId,
+                          java.util.Set<String> hex64Columns) throws SQLException, IOException {
+        return queryOwned(conn, schema, ts, factoryId, schema + "." + ts.table(),
+                rs -> book.addTable(ts.table(), rs, hex64Columns));
     }
 
     public Entry writeBook(String path, FactoryDataXlsxBook book) throws IOException {
@@ -148,6 +160,11 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
     /** 把本厂在这张表里的行写成 CSV; 凭证类列使用包级 HMAC 占位符。 */
     public Entry writeTable(Connection conn, String dir, String schema, TableScope ts, String factoryId)
             throws SQLException, IOException {
+        return writeTable(conn, dir, schema, ts, factoryId, java.util.Set.of());
+    }
+
+    public Entry writeTable(Connection conn, String dir, String schema, TableScope ts, String factoryId,
+                            java.util.Set<String> hex64Columns) throws SQLException, IOException {
         String path = dir + "/" + ts.table() + ".csv";
         return queryOwned(conn, schema, ts, factoryId, path, rs -> {
                 return writeEntry(path, out -> {
@@ -170,7 +187,8 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
                             if (v != null) {
                                 w.write(csv(redact[i]
                                         ? FactoryDataRedaction.value(ts.table(), md.getColumnName(i), v,
-                                                redactionKey, md.getColumnDisplaySize(i))
+                                                redactionKey, md.getColumnDisplaySize(i),
+                                                hex64Columns.contains(md.getColumnName(i)))
                                         : v));
                             }
                         }
@@ -184,7 +202,8 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
     }
 
     private static void writeJsonValue(JsonGenerator g, String name, ResultSet rs,
-                                       ResultSetMetaData md, int index, String table, byte[] redactionKey)
+                                       ResultSetMetaData md, int index, String table, byte[] redactionKey,
+                                       boolean hex64)
             throws SQLException, IOException {
         Object raw = rs.getObject(index);
         if (raw == null) {
@@ -194,7 +213,7 @@ public final class FactoryDataPackageWriter implements AutoCloseable {
         if (FactoryDataCatalog.shouldRedactColumn(table, md.getColumnName(index), md.getColumnType(index),
                 md.getScale(index))) {
             g.writeStringField(name, FactoryDataRedaction.value(table, md.getColumnName(index), raw.toString(),
-                    redactionKey, md.getColumnDisplaySize(index)));
+                    redactionKey, md.getColumnDisplaySize(index), hex64));
             return;
         }
         switch (md.getColumnType(index)) {
