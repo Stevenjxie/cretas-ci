@@ -1,0 +1,362 @@
+"""Prepare, run and score independent LoRA points on one frozen F006 test set."""
+import argparse
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+
+POINTS = (0, 500, 2000, 5000, 10000)
+SYSTEM = (
+    "只返回 JSON。决策返回 action 和可见 option，必要时带 page、missing 或 reason。"
+    "只读拒绝越权，信息不足时反问。上传返回 action；可执行时附 Plan v1 JSON，"
+    "反问或拒答时附 reason。Plan v1 包含 measures[{id,col,agg,per}]，"
+    "可含 time、filters、group_by、share、order。ent 只能引用可见实体编号。"
+    "按日统计先对日内合计。比较使用逐月聚合。空值过滤需要原文 quote。"
+)
+MODEL_NAMES = {"models--Qwen--Qwen3-4B", "models--Qwen--Qwen3.5-9B",
+               "models--Qwen3.5-9B", "models--mlx-community--Qwen3-4B-4bit",
+               "models--mlx-community--Qwen3.5-9B-4bit"}
+MODEL_27B = "qwen3.5:27b"
+
+
+def read(path):
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def write(path, rows):
+    body = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    path = Path(path)
+    pending = path.with_suffix(path.suffix + ".pending")
+    pending.write_text(body, encoding="utf-8", newline="\n")
+    pending.replace(path)
+
+
+def file_hash(path):
+    with Path(path).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def messages(row, *, gold=False):
+    user = json.dumps({"kind": row["kind"], "utterance": row["utterance"], "input": row["input"]},
+                      ensure_ascii=False, separators=(",", ":"))
+    prompt = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    if gold:
+        answer = {k: v for k, v in row["target"].items() if k != "result"}
+        prompt.append({"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)})
+    return prompt
+
+
+def ordered_pool(rows):
+    # Stratify the deterministic nested order by kind and action. Gold is only
+    # used to prepare the training rows, outside the frozen evaluation prompts.
+    pools = {}
+    for row in rows:
+        pools.setdefault((row["kind"], row["target"]["action"]), []).append(row)
+    rng = random.Random("student-r2-fixed-order")
+    ranked = []
+    for key, group in sorted(pools.items()):
+        group.sort(key=lambda row: row["id"])
+        rng.shuffle(group)
+        ranked.extend(((i + 0.5) / len(group), key, row) for i, row in enumerate(group))
+    return [row for _, _, row in sorted(ranked, key=lambda item: (item[0], item[1]))]
+
+
+def prepare(folder, out):
+    folder, out = Path(folder), Path(out)
+    if not out.is_dir():
+        out.mkdir()
+    gold = folder / "frozen-test.jsonl"
+    held = read(gold)
+    if not held or not (folder / "stage-1000.json").is_file():
+        raise ValueError("Missing audited frozen test")
+    if len({r["id"] for r in held}) != len(held):
+        raise ValueError("Duplicate held-out IDs")
+    pilot = read(folder / "train-1000.jsonl")
+    wide = folder / "train-10000.jsonl"
+    all_rows = read(wide) if (folder / "stage-10000.json").is_file() else pilot
+    if len(pilot) != 1000 or len(all_rows) not in {1000, 10000}:
+        raise ValueError("Training stages do not match released row counts")
+    if {row["scenario_id"] for row in held} & {row["scenario_id"] for row in all_rows}:
+        raise ValueError("A test scenario also occurs in training")
+    if all_rows[:len(pilot)] != pilot:
+        raise ValueError("Expanded pool lost the audited pilot prefix")
+    if len({row["id"] for row in all_rows + held}) != len(all_rows) + len(held):
+        raise ValueError("Duplicate stage IDs")
+    frozen = out / "eval-input.jsonl"
+    planned = [{"id": row["id"], "messages": messages(row)} for row in held]
+    if frozen.exists() and read(frozen) != planned:
+        raise ValueError("Requested training points do not share the frozen test")
+    write(frozen, planned)
+    training_order = ordered_pool(pilot) + ordered_pool(all_rows[len(pilot):])
+    manifests = {}
+    for point in POINTS:
+        if point > len(training_order):
+            continue
+        if point:
+            target = out / str(point)
+            target.mkdir(exist_ok=True)
+            train = target / "train.jsonl"
+            data = [{"messages": messages(row, gold=True)} for row in training_order[:point]]
+            if train.is_file() and read(train) != data:
+                raise ValueError("Prepared point already exists with different training rows")
+            write(train, data)
+            manifests[str(point)] = file_hash(train)
+        else:
+            manifests["0"] = None
+    write(out / "curve-manifest.jsonl", [{"gold_sha256": file_hash(gold), "eval_sha256": file_hash(frozen),
+                                           "points": manifests}])
+
+
+def canada_clear():
+    lock = Path.home() / "cretas-build/.build.lock"
+    workers = subprocess.run(["pgrep", "-f", "[R]unner.Worker"], check=False, capture_output=True).returncode
+    if lock.exists() or workers != 1:
+        raise RuntimeError("Canada build lock or active CI worker; yield the host")
+
+
+def memory():
+    import mlx.core as mx
+
+    return mx.get_peak_memory()
+
+
+def verify_base(model, folder):
+    if (not model.is_dir() or model.parent.name != "snapshots" or model.parent.parent.name not in MODEL_NAMES
+            or not (model.name == "local" or re.fullmatch(r"[0-9a-f]{40,64}", model.name))):
+        raise ValueError("Use a local Qwen3-4B or Qwen3.5-9B snapshot")
+    weights = sorted(model.glob("model*.safetensors"))
+    if not weights:
+        raise ValueError("Missing MLX weights")
+    files = weights + sorted(model.glob("tokenizer*")) + [model / "config.json"]
+    template = model / "chat_template.jinja"
+    if template.is_file():
+        files.append(template)
+    identity = {"family": model.parent.parent.name, "snapshot": model.name,
+                "sha256": {p.name: file_hash(p) for p in files if p.is_file()}}
+    pinned = folder / "mlx-base.jsonl"
+    if pinned.is_file() and read(pinned) != [identity]:
+        raise ValueError("MLX curve points must use the same base weights and tokenizer")
+    write(pinned, [identity])
+    return identity
+
+
+def run_mlx(folder, point, model, output):
+    import platform
+
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise RuntimeError("Run the MLX training points on the Canada Apple Silicon mini")
+    canada_clear()
+    from mlx_lm import generate, load
+    from mlx_lm.sample_utils import make_sampler
+
+    model = model.resolve()
+    base = verify_base(model, folder)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    manifest, = read(folder / "curve-manifest.jsonl")
+    eval_path = folder / "eval-input.jsonl"
+    if manifest["eval_sha256"] != file_hash(eval_path) or str(point) not in manifest["points"]:
+        raise ValueError("Unprepared point or changed frozen evaluation prompt")
+    adapter = None
+    peak = None
+    epochs = 2
+    max_length = 4096
+    if point:
+        train = folder / str(point) / "train.jsonl"
+        if file_hash(train) != manifest["points"][str(point)]:
+            raise ValueError("Prepared training rows changed")
+        adapter = folder / str(point) / "adapter"
+        if adapter.exists():
+            raise ValueError("Point already has an adapter; use an isolated clean run directory")
+        command = [
+            "nice", "-n", "19", sys.executable, "-c",
+            "import mlx.core as mx; from mlx_lm.lora import main; main(); "
+            "print(f'STUDENT_R2_PEAK_BYTES={mx.get_peak_memory()}')",
+            "--model", str(model), "--train", "--data", str(train.parent),
+            "--adapter-path", str(adapter), "--fine-tune-type", "lora",
+            "--iters", str(epochs * point), "--batch-size", "1", "--max-seq-length", str(max_length),
+            "--seed", "13", "--mask-prompt", "--grad-checkpoint",
+        ]
+        with (folder / str(point) / "mlx-training.log").open("w", encoding="utf-8") as log:
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                while process.poll() is None:
+                    canada_clear()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        continue
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=15)
+            if process.returncode:
+                raise RuntimeError(f"MLX LoRA exited {process.returncode}; inspect mlx-training.log")
+        raw = (folder / str(point) / "mlx-training.log").read_text(encoding="utf-8", errors="replace")
+        peaks = re.findall(r"^STUDENT_R2_PEAK_BYTES=(\d+)$", raw, re.M)
+        if not peaks:
+            raise RuntimeError("MLX training did not report a peak memory measurement")
+        peak = max(map(int, peaks))
+    network, tokenizer = load(str(model), adapter_path=str(adapter) if adapter else None)
+    sampler = make_sampler(temp=0)
+    predictions = []
+    for row in read(eval_path):
+        canada_clear()
+        prompt = tokenizer.apply_chat_template(row["messages"], tokenize=False, add_generation_prompt=True)
+        raw = generate(network, tokenizer, prompt=prompt, sampler=sampler, max_tokens=640, verbose=False)
+        try:
+            outcome = json.loads(raw)
+        except json.JSONDecodeError:
+            outcome = None
+        predictions.append({"id": row["id"], "outcome": outcome})
+        write(output, predictions)
+    write(output.with_suffix(".meta.jsonl"), [
+        {"point": point, "backend": "mlx", "snapshot": model.name, "model": model.parent.parent.name,
+         "eval_sha256": manifest["eval_sha256"], "gold_sha256": manifest["gold_sha256"],
+         "base_sha256": base["sha256"], "inference_peak_bytes": memory(), "training_peak_bytes": peak,
+         "epochs": epochs,
+         "max_sequence_length": max_length, "predictions_sha256": file_hash(output)},
+    ])
+
+
+def run_aurora_0(folder, output):
+    """Score a preloaded 27B model only, keeping the Aurora F006 service first."""
+    manifest, = read(folder / "curve-manifest.jsonl")
+    eval_path = folder / "eval-input.jsonl"
+    if file_hash(eval_path) != manifest["eval_sha256"]:
+        raise ValueError("Frozen evaluation prompts changed")
+
+    def call(endpoint, packet=None):
+        body = json.dumps(packet).encode() if packet is not None else None
+        request = urllib.request.Request("http://127.0.0.1:11434/api/" + endpoint, data=body,
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)
+
+    def resident_model():
+        models = call("ps")["models"]
+        entry = next((m for m in models if m["name"] == MODEL_27B), None)
+        if entry is None or len(models) > 1:
+            raise RuntimeError("Aurora requires a preloaded 27B model with a dedicated idle inference slot")
+        return entry["digest"]
+
+    identity = resident_model()
+    predictions = []
+    for row in read(eval_path):
+        if resident_model() != identity:
+            raise RuntimeError("Aurora resident model changed during point 0")
+        reply = call("chat", {"model": MODEL_27B, "messages": row["messages"], "stream": False, "think": False,
+                              "format": "json", "options": {"temperature": 0, "num_predict": 640}})
+        try:
+            outcome = json.loads(reply["message"]["content"])
+        except json.JSONDecodeError:
+            outcome = None
+        predictions.append({"id": row["id"], "outcome": outcome})
+        write(output, predictions)
+    write(output.with_suffix(".meta.jsonl"), [
+        {"point": 0, "backend": "aurora-ollama", "model": MODEL_27B, "snapshot": identity,
+         "eval_sha256": manifest["eval_sha256"], "gold_sha256": manifest["gold_sha256"],
+         "predictions_sha256": file_hash(output)},
+    ])
+
+
+def score(gold_path, predicted_path, output):
+    import student_cases  # noqa: F401  # initialize the repository import roots
+    from smartbi.services.upload_ask.entity_scan import scan
+    from smartbi.services.upload_ask.plan import Plan
+    from smartbi.services.upload_ask.plan_validate import validate
+    from student_plan import execute_plan, number_uses, table
+
+    metadata, = read(predicted_path.with_suffix(".meta.jsonl"))
+    if (metadata["gold_sha256"] != file_hash(gold_path)
+            or metadata["predictions_sha256"] != file_hash(predicted_path)):
+        raise ValueError("Predictions do not match the fixed test or file hash")
+    gold = read(gold_path)
+    records = read(predicted_path)
+    preds = {row["id"]: row["outcome"] for row in records}
+    if len(preds) != len(records) or set(preds) != {row["id"] for row in gold}:
+        raise ValueError("Every frozen test item must have one prediction")
+    by_kind = {"decision": Counter(), "upload": Counter()}
+    for row in gold:
+        result = by_kind[row["kind"]]
+        result["n"] += 1
+        answer = preds[row["id"]]
+        target = row["target"]
+        action = answer.get("action") if isinstance(answer, dict) else None
+        result["invalid_output"] += int(action is None)
+        if row["kind"] == "decision":
+            correct = answer == target
+            result["correct"] += int(correct)
+            result["wrong_excluding_clarification"] += int(not correct and action != "clarify")
+            result["clarification"] += int(action == "clarify")
+            continue
+        if target["action"] != "execute":
+            result["non_execute_n"] += 1
+            result["non_execute_correct"] += int(answer == target)
+            result["unexpected_execute"] += int(action == "execute")
+            continue
+        result["executable_n"] += 1
+        if action != "execute":
+            continue
+        try:
+            frame, card = table(row["source"])
+            text = row["utterance"]
+            entities = scan(text, card, locale="zh-CN")
+            plan = Plan.model_validate(answer.get("plan"))
+            validate(plan, card, entities, question=text, locale="zh-CN", number_uses=number_uses(entities, plan))
+            result["valid_plan"] += 1
+            expected = target["result"]
+            qualifiers = {"periods": row["periods"]} if "periods" in row else {}
+            actual = execute_plan(frame, card, plan, entities, text, qualifiers)
+            result["correct_number"] += int(len(plan.measures) == 1 and expected == actual)
+        except (ValueError, TypeError, ArithmeticError, KeyError):
+            continue
+    metrics = {}
+    for kind, counters in by_kind.items():
+        n = counters["n"] if kind == "decision" else counters["executable_n"]
+        keys = ("correct", "wrong_excluding_clarification", "clarification") if kind == "decision" else (
+            "valid_plan", "correct_number",
+        )
+        metrics[kind] = {key: {"count": counters[key], "n": n, "rate": counters[key] / n if n else None}
+                         for key in keys} | {"counts": dict(counters)}
+    write(output, [dict(metadata, metrics=metrics)])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    mode = modes.add_parser("prepare")
+    mode.add_argument("folder", type=Path)
+    mode.add_argument("out", type=Path)
+    mode = modes.add_parser("run-mlx")
+    mode.add_argument("folder", type=Path)
+    mode.add_argument("point", type=int, choices=POINTS)
+    mode.add_argument("model", type=Path)
+    mode.add_argument("out", type=Path)
+    mode = modes.add_parser("run-aurora-0")
+    mode.add_argument("folder", type=Path)
+    mode.add_argument("out", type=Path)
+    mode = modes.add_parser("score")
+    mode.add_argument("gold", type=Path)
+    mode.add_argument("predictions", type=Path)
+    mode.add_argument("out", type=Path)
+    args = parser.parse_args()
+    if args.mode == "prepare":
+        prepare(args.folder, args.out)
+    elif args.mode == "run-mlx":
+        run_mlx(args.folder, args.point, args.model, args.out)
+    elif args.mode == "run-aurora-0":
+        run_aurora_0(args.folder, args.out)
+    else:
+        score(args.gold, args.predictions, args.out)
+
+
+if __name__ == "__main__":
+    main()

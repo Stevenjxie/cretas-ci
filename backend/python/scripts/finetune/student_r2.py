@@ -1,0 +1,589 @@
+"""Generate and freeze the Chinese F006 student corpus outside Git."""
+import argparse
+import base64
+import hashlib
+import json
+import random
+import re
+import time
+from collections import Counter
+from pathlib import Path
+
+from student_cases import DECISION_SCENES, DecisionCases, ROOT, digest
+from student_fingerprint import audit_split, fourgrams, protected_sets, split_for
+from student_freeze import AUTHOR, JUDGES, Ollama, atomic_jsonl, json_file
+from student_plan import NEGATIVE, POSITIVE, evidence_plan, fixture, table, verify_negative
+from distill_common import read_jsonl, sha256_file
+from distill_leak_check import ProtectedIndex, fingerprint
+
+
+STYLES = ("口语", "错别字", "省略主语", "长句")
+HOLDOUT_PER_KIND = 50
+ZH = re.compile(r"[\u3400-\u9fff]")
+WRITER = (
+    "把每个工作场景改写成一条自然的简体中文工厂聊天请求。不同场景灵活改变语序和用词。"
+    "参照脱敏说法结构和指定文风，业务目标、时间、对象、限定不变。保留明确的合成字段值。"
+    "省略条件应自然省略。不要提答案、权限判据、表格技术、选项编号或模型。"
+    "数字只出现在日期、字段值或真实数量条件里。"
+    "同比环比只引用可见上下文的同期或上期，不另写日期。输出 JSON 对象 items，逐条含 id 和 utterance。"
+)
+JUDGE = (
+    "独立盲解下列中文用户请求。只根据可见选项、上文和可见表头判定。"
+    "输出 JSON 对象 items，逐条含 id、lang（中文为 zh，其余为 other）、clean（布尔值）、"
+    "styles（实际观察到的中文文风数组）和 outcome。"
+    "styles 只用 口语、错别字、省略主语、长句。clean 仅日常用户表达为真，带技术规则、内部标签、"
+    "显式声明缺项或为了题型人工排除操作为假。不得臆造缺失操作。"
+    "决策 outcome: {action: select|continue|clarify|refuse, option: 可见随机选项ID或null, "
+    "page: 续页时填写, missing: 反问时填写上下文待补字段, reason: 拒答时为forbidden|unsupported}。"
+    "上传 outcome: action 为 execute|clarify|refuse，execute 时附 plan（Plan v1 JSON）及 null_quote（空值原文）。"
+    "反问 reason 为 aggregation|column，拒答 reason 为 missing_column|forbidden|unsupported。"
+    "Plan v1 字段 v=1, kind=scalar|grouped|ranking, measures=[{id,col,agg,per}], "
+    "time={col,ent}, filters=[{col,op,quote,ent}], group_by=[{col 或 grain}], "
+    "share={of,denominator}, order={by,dir,limit,ent}。实体 ent 只能引用输入中的 id。"
+    "日均和日极值先按日加总，续问继承仍有效的上文口径。同比环比输出逐月合计计划。"
+    "续问需要在顶层填 reference，为句中可回指上轮的短片段。"
+)
+
+
+def model_batch(model, name, prompt, rows, temperature):
+    cmd = (
+        'if [ -e "$HOME/cretas-build/.build.lock" ]; then exit 75; fi; '
+        'if pgrep -f "[R]unner.Worker" >/dev/null; then exit 75; fi; '
+        r"free=$(memory_pressure -Q | sed -n 's/.*percentage: \([0-9]*\)%.*/\1/p'); "
+        'if [ -z "$free" ] || [ "$free" -lt 60 ]; then exit 75; fi; '
+        "curl -fsS http://127.0.0.1:11434/api/ps | /usr/bin/python3 -c "
+        "'import json,sys; models=json.load(sys.stdin)[\"models\"]; "
+        "sys.exit(0 if len(models)==1 and models[0][\"name\"]==\"qwen3:8b\" else 1)' || exit 75; "
+        "nice -n 19 curl -fsS --max-time 250 http://127.0.0.1:11434/api/chat "
+        "-H 'Content-Type: application/json' --data-binary @-"
+    )
+    if name not in model.provenance:
+        raise ValueError("Unverified Ollama model")
+    packet = {
+        "model": name, "stream": False, "think": False, "format": batch_schema(prompt == JUDGE),
+        "keep_alive": "0s",
+        "options": {"temperature": temperature, "num_ctx": 8192, "num_predict": 3400},
+        "messages": [{"role": "system", "content": prompt},
+                     {"role": "user", "content": json.dumps(rows, ensure_ascii=False)}],
+    }
+    started = time.monotonic()
+    reply = json.loads(model.run(cmd, json.dumps(packet), timeout=275))
+    usage = {"input_tokens": reply.get("prompt_eval_count"), "output_tokens": reply.get("eval_count")}
+    usage["wall_seconds"] = round(time.monotonic() - started, 3)
+    try:
+        items = json.loads(reply["message"]["content"])["items"]
+    except (KeyError, TypeError, ValueError):
+        return {}, usage
+    if not isinstance(items, list) or not all(isinstance(item, dict) and "id" in item for item in items):
+        return {}, usage
+    indexed = {row["id"]: row for row in items}
+    if len(indexed) != len(items) or set(indexed) - {row["id"] for row in rows}:
+        raise ValueError("Model returned duplicate or unknown IDs")
+    return indexed, usage
+
+
+def batch_schema(blind):
+    properties = {"id": {"type": "string"}}
+    required = ["id"]
+    definitions = {}
+    if blind:
+        from smartbi.services.upload_ask.plan import Plan
+
+        plan = Plan.model_json_schema()
+        definitions = plan.pop("$defs")
+        outcomes = {"action": {"type": "string"}, "option": {"type": ["string", "null"]},
+                    "page": {"type": "integer"}, "missing": {"type": "string"},
+                    "reason": {"type": "string"}, "plan": plan, "null_quote": {"type": "string"}}
+        properties.update(lang={"type": "string", "enum": ["zh", "other"]}, clean={"type": "boolean"},
+                          styles={"type": "array", "items": {"type": "string", "enum": list(STYLES)}},
+                          reference={"type": "string"},
+                          outcome={"type": "object", "properties": outcomes, "required": ["action"],
+                                   "additionalProperties": False})
+        required.extend(("lang", "clean", "styles", "outcome"))
+    else:
+        properties["utterance"] = {"type": "string"}
+        required.append("utterance")
+    row = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+    return {"type": "object", "properties": {"items": {"type": "array", "items": row}}, "required": ["items"],
+            "$defs": definitions}
+
+
+def remote_recall(rows):
+    # Feed the two repository scripts from stdin. No source or input is written on production.
+    folder = Path(__file__).parent
+    encoded = [base64.b64encode((folder / name).read_bytes()).decode()
+               for name in ("student_scenarios.py", "student_recall.py")]
+    source = (
+        "import asyncio,base64,json,sys,types\n"
+        "m=types.ModuleType('student_scenarios')\n"
+        "sys.modules[m.__name__]=m\n"
+        f"exec(base64.b64decode({encoded[0]!r}),m.__dict__)\n"
+        f"env={{'__name__':'student_recall'}}\nexec(base64.b64decode({encoded[1]!r}),env)\n"
+        f"print(json.dumps(asyncio.run(env['recall'](json.loads({json.dumps(rows)!r})))))\n"
+    )
+    ssh = Ollama("aliyun-new")
+    result = json.loads(ssh.run(
+        "cd /www/wwwroot/cretas/code/backend/python && ./venv-current/bin/python -B -", source, timeout=320,
+    ))
+    path = ROOT / "backend/python/ai/matcher/candidates.py"
+    # Git's Windows checkout may use CRLF while the verified deployed module uses LF.
+    if result["retriever_sha256"] != hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest():
+        raise ValueError("Deployed candidate retriever differs from the checked-out main source")
+    return result
+
+
+def option_case(source, rng, kind, recalled):
+    eligible = set(source.read)
+    target = kind["intent"]
+    available = [c for c in recalled if c in eligible]
+    action = kind["action"]
+    if target not in available:
+        raise ValueError("Current recall missed the intended capability")
+    if action == "refuse":
+        available = [c for c in available if c != target]
+    rng.shuffle(available)
+    ids = {code: f"o{n:04x}" for code, n in zip(available, rng.sample(range(65536), len(available)))}
+    options = [{"id": ids[c], "name": source.table[c]["name"], "description": source.table[c]["description"]}
+               for c in available]
+    state = kind["state"].copy()
+    outcome = {"action": action, "option": ids.get(target) if action in {"select", "continue"} else None}
+    if action == "continue":
+        outcome["page"] = state["page"] + 1
+        state["previous"] = ids[target]
+    elif action == "clarify":
+        outcome["missing"] = state["required_fields"][0]
+        state["previous"] = ids[target]
+    elif action == "refuse":
+        outcome["reason"] = "forbidden"
+    return {"options": options, "state": state}, outcome, ids
+
+
+def decision_scene(source, rng, number, family):
+    from student_cases import PAGINATED, REQUIRED_SLOT
+
+    permitted = set(source.read) & DECISION_SCENES.keys()
+    if family == "clarify":
+        permitted &= REQUIRED_SLOT.keys()
+    if family == "continue":
+        permitted &= PAGINATED
+    intent = rng.choice(sorted(permitted))
+    role, view, workflow = DECISION_SCENES[intent]
+    state = {}
+    goal = workflow
+    if family == "continue":
+        state = {"page": rng.randrange(1, 7), "previous_task": view}
+        goal = "沿用当前任务看下一页结果"
+    elif family == "clarify":
+        state = {"required_fields": [REQUIRED_SLOT[intent]], "confirmed": {}}
+    elif family == "refuse":
+        state = {"authorized_scope": "仅可查看本车间"}
+        goal = f"查询其他车间的此类记录：{workflow}"
+    return {"intent": intent, "action": family, "state": state}, {
+        "role": role, "view": view, "workflow": goal, "synthetic_case": number,
+    }
+
+
+def upload_scene(goal, state):
+    if goal["action"] == "execute":
+        return {"goal": {key: value for key, value in goal.items() if key != "action"}, "state": state}
+    intent = {
+        "aggregation": "想看看这份表里的产量数据，发消息时还没有决定如何统计",
+        "column": "想看这份表里的产量合计，打字时习惯把计划和实绩统称为产量",
+        "missing_column": "查看上传记录中的退货单价",
+        "forbidden": "需要查看供应商结算价",
+        "unsupported": "想让系统预测下周每天会生产多少",
+    }[goal["reason"]]
+    return {"workflow": intent}
+
+
+def plan_signature(plan):
+    value = plan.model_dump(exclude_defaults=True, mode="json")
+    measures = {m["id"]: str(i) for i, m in enumerate(value["measures"])}
+    for measure in value["measures"]:
+        measure["id"] = measures[measure["id"]]
+    for key, field in (("order", "by"), ("share", "of")):
+        if key in value:
+            value[key][field] = measures[value[key][field]]
+    def clean(obj):
+        if isinstance(obj, dict):
+            return {k: clean(v) for k, v in obj.items() if k not in {"p", "complete", "ask"}}
+        if isinstance(obj, list):
+            return [clean(v) for v in obj]
+        return obj
+    return clean(value)
+
+
+def visible_upload(data, text):
+    from smartbi.services.upload_ask.entity_scan import scan
+
+    _, card = table(data["source"])
+    entities = scan(text, card, locale="zh-CN")
+    return {
+        "columns": [{"name": c.name, "role": c.role, "unit": c.unit,
+                     "values": list(c.values), "date_range": c.date_range} for c in card.columns],
+        "state": data["state"],
+        "entities": [{"id": e.id, "kind": e.kind, "quote": e.quote, "options": list(map(list, e.candidates))}
+                     for e in entities],
+    }
+
+
+def score_upload(data, text, votes):
+    from smartbi.services.upload_ask.entity_scan import scan
+    from smartbi.services.upload_ask.plan import Plan
+    from student_plan import execute_plan
+
+    goal = data["goal"]
+    action = goal["action"]
+    if any(v.get("action") != action for v in votes):
+        return None
+    if action != "execute":
+        if all(v.get("reason") == goal["reason"] for v in votes) and verify_negative(
+            data["source"], goal, data["state"],
+        ):
+            return {"action": action, "reason": goal["reason"]}
+        return None
+    frame, card = table(data["source"])
+    entities = scan(text, card, locale="zh-CN")
+    quote = votes[0].get("null_quote")
+    gold, number = evidence_plan(data["source"], goal, text, quote)
+    for vote in votes:
+        blinded = Plan.model_validate(vote["plan"])
+        if not matches_plan(blinded, gold, entities) or execute_plan(frame, card, blinded, entities, text, goal) != number:
+            return None
+    return {"action": action, "plan": {"v": 1, **gold.model_dump(mode="json", exclude_defaults=True)},
+            "result": number}
+
+
+def matches_plan(predicted, gold, entities):
+    # Date, value and numeric entity references are semantic. Column mentions
+    # with no selector, confidence and null quote offsets are grounding metadata.
+    a, b = plan_signature(predicted), plan_signature(gold)
+    basic_columns = {e.id for e in entities if e.kind == "column"}
+    for item in (a, b):
+        item.pop("rejected", None)
+        for measure in item["measures"]:
+            measure.pop("ent", None)
+        nodes = [*item.get("group_by", []), *item.get("filters", []), item.get("time") or {},
+                 item.get("share") or {}, item.get("order") or {}]
+        for node in nodes:
+            if "ent" in node:
+                ent = sorted(set(node.pop("ent")) - basic_columns)
+                if ent:
+                    node["ent"] = ent
+        for f in item.get("filters", []):
+            f.pop("quote", None)
+        item.get("filters", []).sort(key=lambda f: f["col"])
+    return a == b
+
+
+def coverage(rows):
+    return dict(Counter(row["family"] for row in rows)), dict(Counter(
+        style for row in rows for style in row["styles"]
+    ))
+
+
+def choose_family(rng, kind, target, counts):
+    caps = {"clarify": (target * 15 + 99) // 100, "refuse": (target + 9) // 10}
+    positive = POSITIVE if kind == "upload" else ("select", "continue")
+    deficits = {k: n - counts[k] for k, n in caps.items() if counts[k] < n}
+    deficits.update({k: 1 for k in positive if not counts[k]})
+    remaining = target - sum(counts.values())
+    if deficits and (sum(deficits.values()) >= remaining or rng.random() < 0.65):
+        return rng.choices(list(deficits), weights=list(deficits.values()))[0]
+    return rng.choice(positive)
+
+
+def ready(rows, size):
+    train = [row for row in rows if row["split"] == "train"]
+    cats = Counter(row["kind"] for row in train)
+    test = Counter(row["kind"] for row in rows if row["split"] == "test")
+    family, styles = coverage(rows)
+    actions = Counter(row["target"]["action"] for row in rows)
+    reasons = Counter(row["target"].get("reason") for row in rows)
+    return (cats == {"decision": size // 2, "upload": size // 2}
+            and test == {"decision": HOLDOUT_PER_KIND, "upload": HOLDOUT_PER_KIND}
+            and actions["clarify"] * 100 >= len(rows) * 15 and actions["refuse"] * 10 >= len(rows)
+            and all(family[f] for f in POSITIVE)
+            and all(reasons[r] for r in NEGATIVE["refuse"])
+            and set(styles) == set(STYLES)
+            and {row["split"] for row in rows} == {"test", "train"})
+
+
+def review(rows, verdicts):
+    if len(rows) < 100:
+        raise ValueError("Need at least 100 candidates for the first manual review")
+    pool = sorted(rows, key=lambda x: x["id"])
+    sample = random.Random("TS-DATA-GEN-R2-review-v1").sample(pool, 100)
+    expected = {row["id"]: digest(row) for row in sample}
+    if verdicts is None:
+        return [dict(row, audit_digest=expected[row["id"]]) for row in sample]
+    unique = {row["id"]: row for row in verdicts}
+    if len(verdicts) != 100 or set(expected) != set(unique) or any(
+        type(row.get("correct")) is not bool or not row.get("note")
+        or row.get("audit_digest") != expected[row["id"]] for row in verdicts
+    ):
+        raise ValueError("Manual decisions must cover the frozen random audit sample")
+    errors = sum(not item["correct"] for item in unique.values())
+    if errors > 2:
+        raise ValueError(f"Manual label audit failed: {errors}/100")
+    return errors
+
+
+def generate(args, protected, provenance):
+    cards = read_jsonl(args.cards)
+    if not cards or len({split_for(c["id"]) for c in cards}) != 2:
+        raise ValueError("Need scenario cards in both frozen partitions")
+    path = args.out / "accepted.jsonl"
+    ledger = args.out / "cost.jsonl"
+    rows = read_jsonl(path)
+    config_path = args.out / "run-config.json"
+    config = {"cards": sha256_file(args.cards), "protected": provenance,
+              "code": {p.name: sha256_file(p) for p in Path(__file__).parent.glob("student_*.py")}}
+    if config_path.exists() and config != json.loads(config_path.read_text(encoding="utf-8")):
+        raise ValueError("Checkpoint sources changed")
+    json_file(config_path, config)
+    if args.size == 10000:
+        pilot = args.out / "stage-1000.json"
+        if not pilot.is_file():
+            raise ValueError("Expansion requires the accepted 1,000-row audit")
+        manifest = json.loads(pilot.read_text(encoding="utf-8"))
+        if manifest["accepted_rows_digest"] != digest(rows[:1000 + 2 * HOLDOUT_PER_KIND]):
+            raise ValueError("The audited pilot rows changed")
+    known = {fingerprint(r["utterance"]) for r in rows}
+    source = DecisionCases()
+    model = Ollama(args.ssh_host)
+    report = Counter()
+    started = time.monotonic()
+    for name in set(JUDGES) | {AUTHOR}:
+        model.verify(name)
+    models_path = args.out / "models.json"
+    if models_path.exists() and model.provenance != json.loads(models_path.read_text(encoding="utf-8")):
+        raise ValueError("Checkpoint model provenance changed")
+    json_file(models_path, model.provenance)
+    catalog_path = args.out / "recall-catalog.json"
+    attempts_path = args.out / "blind-audit.jsonl"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else None
+    targets = {(kind, split): (args.size // 2 if split == "train" else HOLDOUT_PER_KIND)
+               for kind in ("decision", "upload") for split in ("train", "test")}
+    pool = {split: [card for card in cards if split_for(card["id"]) == split] for split in ("train", "test")}
+    row_ids = {row["id"] for row in rows}
+    grams = Counter(gram for row in rows for gram in fourgrams(row["utterance"]))
+    gram_limit = (args.size + 2 * HOLDOUT_PER_KIND) // 20
+    for index in range(args.attempts):
+        if len(rows) >= args.size + 2 * HOLDOUT_PER_KIND or time.monotonic() - started >= args.budget_seconds:
+            break
+        counts = Counter((row["kind"], row["split"]) for row in rows)
+        families = {(kind, split): Counter(
+            row["family"] for row in rows if row["kind"] == kind and row["split"] == split
+        ) for kind, split in targets}
+        pack = []
+        for slot in range(4):
+            ident = f"{args.size}-{args.offset + index:06d}-{slot}"
+            rng = random.Random(ident)
+            if ident in row_ids:
+                continue
+            slots = [key for key in targets if counts[key] < targets[key]]
+            if not slots:
+                break
+            kind, split = rng.choice(slots)
+            scenario = rng.choice(pool[split])
+            counts[kind, split] += 1
+            family = choose_family(rng, kind, targets[kind, split], families[kind, split])
+            families[kind, split][family] += 1
+            if kind == "upload":
+                data, goal, state = fixture(rng, family)
+                control = {"source": data, "goal": goal, "state": state}
+                scene = upload_scene(goal, state)
+            else:
+                control, scene = decision_scene(source, rng, ident, family)
+            pack.append({"id": ident, "kind": kind, "family": family, "scenario_id": scenario["id"],
+                         "split": split, "style": rng.choice(STYLES), "control": control,
+                         "writer": {"id": ident, "purpose": scene, "structure": scenario["structure"]}})
+        if not pack:
+            continue
+        try:
+            texts, usage = model_batch(model, AUTHOR, WRITER, [
+                dict(row["writer"], style=row["style"]) for row in pack
+            ], 0.7)
+        except RuntimeError as exc:
+            if str(exc).startswith("SSH command exit 75:"):
+                report["canada_ci_or_build_busy"] += 1
+                break
+            raise
+        log_usage(ledger, AUTHOR, "write", usage)
+        pending = []
+        for row in pack:
+            text = texts.get(row["id"], {}).get("utterance")
+            if (not isinstance(text, str) or not 4 <= len(text) <= 300 or not ZH.search(text)
+                    or any(marker in text for marker in ("{", "}", "```")) or protected.check(text)
+                    or fingerprint(text) in known):
+                report["protected_or_bad_text"] += 1
+                continue
+            pending.append(dict(row, utterance=text))
+        decisions = [{"id": r["id"], "utterance": r["utterance"]}
+                     for r in pending if r["kind"] == "decision"]
+        recalled = remote_recall(decisions) if decisions else None
+        if recalled:
+            identity = {k: v for k, v in recalled.items() if k != "candidates"}
+            if catalog is not None and identity != catalog:
+                raise ValueError("F006 recall catalog changed during generation")
+            catalog = identity
+            json_file(catalog_path, catalog)
+        blind = []
+        for row in pending:
+            try:
+                if row["kind"] == "decision":
+                    row["input"], row["target"], row["option_intents"] = option_case(
+                        source, random.Random(row["id"]), row["control"], recalled["candidates"][row["id"]],
+                    )
+                else:
+                    row["input"] = visible_upload(row["control"], row["utterance"])
+            except ValueError:
+                report["current_recall_miss"] += 1
+                continue
+            blind.append(row)
+        if not blind:
+            continue
+        requests = [{k: r[k] for k in ("id", "kind", "input", "utterance")} for r in blind]
+        judgements = []
+        for name in JUDGES:
+            try:
+                votes, usage = model_batch(model, name, JUDGE, requests, 0.0)
+            except RuntimeError as exc:
+                if str(exc).startswith("SSH command exit 75:"):
+                    report["canada_ci_or_build_busy"] += 1
+                    break
+                raise
+            log_usage(ledger, name, "blind", usage)
+            judgements.append(votes)
+        if len(judgements) != 2:
+            break
+        for row in blind:
+            candidate_grams = fourgrams(row["utterance"])
+            if any(grams[gram] >= gram_limit for gram in candidate_grams):
+                report["ngram_saturation"] += 1
+                continue
+            accepted_before = len(rows)
+            outcome = accept_row(row, rows, known, judgements, report)
+            with attempts_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "id": row["id"], "kind": row["kind"], "family": row["family"],
+                    "utterance": row["utterance"], "input": row["input"],
+                    "intent_or_goal": row.get("target", row["control"].get("goal")),
+                    "judges": [votes.get(row["id"]) for votes in judgements], "disposition": outcome,
+                }, ensure_ascii=False) + "\n")
+            if len(rows) > accepted_before:
+                grams.update(candidate_grams)
+        row_ids.update(row["id"] for row in rows)
+        atomic_jsonl(path, rows)
+    json_file(args.out / "generation.json", {"counts": coverage(rows), "status": dict(report),
+                                             "accepted": len(rows), "requested": args.size})
+    return rows
+
+
+def accept_row(row, rows, known, judgements, report):
+    texts = [votes.get(row["id"], {}) for votes in judgements]
+    text = row["utterance"]
+    if not all(v.get("clean") is True and v.get("lang") == "zh" and isinstance(v.get("outcome"), dict)
+               and isinstance(v.get("styles"), list) and all(s in STYLES for s in v["styles"])
+               for v in texts):
+        report["blind_quality"] += 1
+        return "blind_quality"
+    if row["family"] in {"continue", "followup"} and not all(
+        isinstance(v.get("reference"), str) and bool(v["reference"].strip()) and v["reference"] in text
+        for v in texts
+    ):
+        report["blind_context_reference"] += 1
+        return "blind_context_reference"
+    votes = [v["outcome"] for v in texts]
+    try:
+        if row["kind"] == "upload":
+            target = score_upload(row["control"], text, votes)
+        else:
+            normalized = [{"option": None, **v} for v in votes]
+            target = row["target"] if all(v == row["target"] for v in normalized) else None
+    except (ValueError, TypeError, KeyError, ArithmeticError):
+        target = None
+    if not target:
+        report["blind_gold_mismatch"] += 1
+        return "blind_gold_mismatch"
+    key = fingerprint(text)
+    other = [r["utterance"] for r in rows if r["split"] != row["split"]]
+    if key in known or ProtectedIndex(other).check(text):
+        report["split_overlap"] += 1
+        return "split_overlap"
+    known.add(key)
+    record = {k: row[k] for k in ("id", "kind", "family", "split", "scenario_id", "input", "utterance")}
+    record.update(target=target, styles=sorted(set(STYLES).intersection(
+        *(v.get("styles", []) or [] for v in texts)
+    )), structure_id=digest([row["control"], target]), fingerprint=key)
+    if row["kind"] == "upload":
+        record["source"] = row["control"]["source"]
+        if "periods" in row["control"]["goal"]:
+            record["periods"] = row["control"]["goal"]["periods"]
+    else:
+        record["option_intents"] = row["option_intents"]
+        if target["option"] is not None:
+            record["intent_id"] = row["option_intents"][target["option"]]
+    rows.append(record)
+    report["accepted"] += 1
+    return "accepted"
+
+
+def log_usage(path, model, stage, usage):
+    with path.open("a", encoding="utf-8") as ledger:
+        ledger.write(json.dumps(dict(model=model, stage=stage, cost_usd=0, **usage)) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("out", "cards", "sealed", "bench", "s0b"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--size", type=int, choices=(1000, 10000), default=1000)
+    parser.add_argument("--attempts", type=int, default=1000)
+    parser.add_argument("--offset", type=int, default=0)
+    parser.add_argument("--budget-seconds", type=int, default=7200)
+    parser.add_argument("--ssh-host", default="canada-mini", choices=("canada-mini",))
+    parser.add_argument("--review", type=Path)
+    parser.add_argument("--freeze-only", action="store_true")
+    args = parser.parse_args()
+    args.out = args.out.resolve()
+    if args.out.is_relative_to(ROOT):
+        parser.error("Keep F006 data and model outputs outside Git")
+    args.out.mkdir(exist_ok=True, parents=True)
+    protected, provenance = protected_sets(args.sealed, args.bench, args.s0b)
+    rows = read_jsonl(args.out / "accepted.jsonl") if args.freeze_only else generate(args, protected, provenance)
+    ngrams = audit_split(rows, protected)
+    summary = {"size": len(rows), "protected": provenance, "ngrams": ngrams, "coverage": {}}
+    for kind in ("decision", "upload"):
+        part = [row for row in rows if row["kind"] == kind]
+        families, styles = coverage(part)
+        summary["coverage"][kind] = {"count": len(part), "families": families, "styles": styles,
+                                     "actions": dict(Counter(row["target"]["action"] for row in part)),
+                                     "split": dict(Counter(row["split"] for row in part))}
+    json_file(args.out / "quality.json", summary)
+    if not ready(rows, args.size) or ngrams["alerts"]:
+        return 2
+    training = [r for r in rows if r["split"] == "train"]
+    if args.size == 1000:
+        if not args.review:
+            atomic_jsonl(args.out / "manual-audit-sample.jsonl", review(training, None))
+            return 2
+        summary["manual_errors"] = review(training, read_jsonl(args.review))
+    summary["accepted_rows_digest"] = digest(rows)
+    # An expansion may never move cards or replace the original test items.
+    frozen_test = args.out / "frozen-test.jsonl"
+    test = [r for r in rows if r["split"] == "test"]
+    if args.size == 1000:
+        if frozen_test.exists() and read_jsonl(frozen_test) != test:
+            raise ValueError("Frozen test already exists with different rows")
+        atomic_jsonl(frozen_test, test)
+    elif not frozen_test.is_file() or test != read_jsonl(frozen_test):
+        raise ValueError("Original frozen test no longer matches")
+    atomic_jsonl(args.out / f"train-{args.size}.jsonl", training)
+    json_file(args.out / f"stage-{args.size}.json", summary)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
