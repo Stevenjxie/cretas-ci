@@ -1315,6 +1315,37 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     }
 
     @Test
+    void fifoShipmentShortfallShowsCurrentOrderCartonsAndAtMostThreeBatches() {
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String shipment = unallocated(order, "11.5");
+        setShipmentCarton(shipment, "2.5");
+        for (int index = 1; index <= 5; index++) {
+            String batch = batch(InventoryOwnership.COMPANY_OWNED, "1");
+            jdbc.update("UPDATE finished_goods_batches SET batch_number = ?, production_date = CURRENT_DATE + ? WHERE id = ?",
+                    "FG-FIFO-" + index, index, batch);
+            if (index == 1) {
+                reserveFixture(other, batch, "1");
+            }
+        }
+
+        try (var ignored = RequestLocaleContext.bind("zh-CN")) {
+            assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
+                    .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                        assertThat(failure.getCode()).isEqualTo(409);
+                        assertThat(failure.getErrorCode()).isNull();
+                        assertThat(failure.getMessage())
+                                .contains("销售单 " + shipmentOrderNumber(order), PRODUCT_NAME,
+                                        "FG-FIFO-1、FG-FIFO-2、FG-FIFO-3 等 5 个批次", "还差 3 箱 / 7.5kg")
+                                .doesNotContain(shipmentOrderNumber(other), "FG-FIFO-4", "FG-FIFO-5");
+                        assertThat(failure.getActionHint()).contains("入库补货", "调拨");
+                    });
+        }
+        assertThat(allocations.listByDeliveryItem(factory, itemOf(shipment))).isEmpty();
+        assertThat(reservedFor(other)).isEqualByComparingTo("1");
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
     void automaticShipmentReservationShortfallRollsBackAllChanges() {
         String fullyAttributedBatch = batch(InventoryOwnership.COMPANY_OWNED, "1");
@@ -1329,6 +1360,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         reserveAutomaticLine(order, lines.getLast(), batch, "3");
         reserveFixture(other, batch, "4");
         String shipment = automaticShipment(order, lines.getFirst(), "5");
+        setShipmentCarton(shipment, "2");
         var before = automaticLedger(batch);
         var fullyAttributedBefore = automaticLedger(fullyAttributedBatch);
         var availableBefore = available(batch);
@@ -1336,7 +1368,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         var otherBefore = reservedFor(other);
         assertThat(before).hasSize(3);
         assertThat(availableBefore).isEqualByComparingTo("1");
-        String orderNumber = jdbc.queryForObject("SELECT order_number FROM sales_orders WHERE id = ?", String.class, order);
+        String orderNumber = shipmentOrderNumber(order);
+        String otherOrderNumber = shipmentOrderNumber(other);
         String number = jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?", String.class, batch);
 
         try (var ignored = RequestLocaleContext.bind("zh-CN")) {
@@ -1344,7 +1377,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
                     .isInstanceOfSatisfying(BusinessException.class, failure -> {
                         assertThat(failure.getCode()).isEqualTo(409);
                         assertThat(failure.getErrorCode()).isEqualTo("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED");
-                        assertThat(failure.getMessage()).contains(orderNumber, number, "还差 1");
+                        assertThat(failure.getMessage()).contains(orderNumber, PRODUCT_NAME, number, "还差 0.5 箱 / 1kg")
+                                .doesNotContain(otherOrderNumber);
                         assertThat(failure.getActionHint()).contains("请先到发货单分配批次");
                     });
         }
@@ -1488,6 +1522,16 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         // Exercise the supported no-allocation path with the optional allocation bean absent.
         ReflectionTestUtils.setField(sales, "batchAllocationService", null);
         return shipment;
+    }
+
+    private String shipmentOrderNumber(String order) {
+        return jdbc.queryForObject("SELECT order_number FROM sales_orders WHERE id = ?", String.class, order);
+    }
+
+    private void setShipmentCarton(String shipment, String kilogramsPerCarton) {
+        assertThat(jdbc.update("UPDATE sales_delivery_items SET packaging_unit = 'case', packaging_base_unit = 'kg', "
+                + "packaging_factor = ? WHERE delivery_record_id = ?", new BigDecimal(kilogramsPerCarton), shipment))
+                .isEqualTo(1);
     }
 
     private String cancelWithLostRelease(String batch) {
@@ -2240,6 +2284,30 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     }
 
     @Test
+    void allocatedShipmentReportsOnlyShortBatchesAndTheirCombinedGap() {
+        String order = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String first = batch(InventoryOwnership.COMPANY_OWNED, "1");
+        String full = batch(InventoryOwnership.COMPANY_OWNED, "3");
+        String last = batch(InventoryOwnership.COMPANY_OWNED, "2");
+        jdbc.update("UPDATE finished_goods_batches SET batch_number = 'FG-SHORT-FIRST' WHERE id = ?", first);
+        jdbc.update("UPDATE finished_goods_batches SET batch_number = 'FG-FULL' WHERE id = ?", full);
+        jdbc.update("UPDATE finished_goods_batches SET batch_number = 'FG-SHORT-LAST' WHERE id = ?", last);
+        String shipment = shipment(order, "3", full, first, last);
+
+        assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(409);
+                    assertThat(failure.getErrorCode()).isNull();
+                    assertThat(failure.getMessage())
+                            .contains(shipmentOrderNumber(order), PRODUCT_NAME, "FG-SHORT-FIRST", "FG-SHORT-LAST", "还差 3 kg")
+                            .doesNotContain("FG-FULL");
+                });
+        for (String batch : List.of(first, full, last)) {
+            assertThat(batchQuantity(batch, "shipped_quantity")).isZero();
+        }
+    }
+
+    @Test
     void allocatedShipmentCanOnlyCreditAndConsumeTheMatchingOrderLine() {
         String stock = batch(InventoryOwnership.COMPANY_OWNED, "8");
         String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct, stockedProduct);
@@ -2256,7 +2324,10 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThatThrownBy(() -> sales.shipDelivery(factory, shipment, userId))
                 .isInstanceOfSatisfying(BusinessException.class, failure -> {
                     assertThat(failure.getCode()).isEqualTo(409);
-                    assertThat(failure.getMessage()).contains("可用库存不足");
+                    assertThat(failure.getErrorCode()).isNull();
+                    assertThat(failure.getMessage()).contains("可用库存不足", shipmentOrderNumber(id), PRODUCT_NAME,
+                            jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?",
+                                    String.class, stock), "还差 2 kg");
                 });
         assertThat(batchQuantity(stock, "shipped_quantity")).isZero();
         assertThat(batchReserved(stock)).isEqualByComparingTo("8");
@@ -2585,7 +2656,15 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         String otherItem = itemOf(unallocated(other, "1"));
 
         assertThat(allocations.recommendFifo(factory, otherItem, stockedProduct, BigDecimal.ONE, "kg", null)).isEmpty();
-        assertThatThrownBy(() -> allocate(otherItem, stock, "1")).hasMessageContaining("可用库存不足");
+        assertThatThrownBy(() -> allocate(otherItem, stock, "1"))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(409);
+                    assertThat(failure.getErrorCode()).isNull();
+                    assertThat(failure.getMessage()).contains("可用库存不足", shipmentOrderNumber(other), PRODUCT_NAME,
+                                    jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?",
+                                            String.class, stock), "还差 1 kg")
+                            .doesNotContain(shipmentOrderNumber(owner));
+                });
         shipBy(path, unallocated(owner, "8"), owner, stock, "8");
 
         assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("8");

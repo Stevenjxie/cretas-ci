@@ -59,6 +59,7 @@ import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
 import com.cretas.aims.service.rules.annotation.RuleEvaluate;
 import com.cretas.aims.service.inventory.OverReceiveLimit;
 import com.cretas.aims.service.unit.UnitDisplayNames;
+import com.cretas.aims.service.sales.ShipmentStockShortage;
 import com.cretas.aims.service.workflow.ApprovalWorkflowExecutor;
 import com.cretas.aims.service.workflow.SelfApprovalPolicy;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
@@ -3713,10 +3714,6 @@ public class SalesServiceImpl implements SalesService {
                     continue;
                 }
                 if (!batchAllocationService.isFullyAllocated(factoryId, itemIdStr)) {
-                    String productLabel = item.getProductName() != null
-                            ? item.getProductName()
-                            : (item.getProductTypeId() != null ? item.getProductTypeId() : "未知产品");
-
                     /*
                      * 🔴 2026-08-20 owner 拍板: 从「强制人工分配」改为「默认自动按先进先出」。
                      *
@@ -3740,14 +3737,7 @@ public class SalesServiceImpl implements SalesService {
                             item.getDeliveredQuantity(), item.getUnit(), item.getSourceWarehouseCode());
 
                     if (!allocated) {
-                        // 🔴 2026-09-02 六扇门实拍走查抓到: 原来这里把内部行 ID (itemIdStr, 数据库
-                        // 自增主键) 拼进了报错正文 ——「发货行 255（产品：熟肉饼）可用库存不足」。
-                        // 255 对仓管没有任何可操作性; 产品名才是他能核对的东西, 去掉数字, 其余
-                        // (为什么 + 两条出路) 原样保留。
-                        throw new BusinessException(409, "产品「" + productLabel + "」可用库存不足，无法发货")
-                                .withHint("仓库里这个产品的可用批次不够本次发货量。"
-                                        + "请先入库补货，或从其它库区调拨后再确认发货。")
-                                .withHintTarget("库存");
+                        throw batchAllocationService.fifoShipmentShortfall(factoryId, record, item);
                     }
                 }
             }
@@ -5323,7 +5313,7 @@ public class SalesServiceImpl implements SalesService {
         }
 
         // Pass 2: 仍不足时，只动用本单本行的台账预留和兼容的无主历史余额。
-        String blockedReservationBatchNumber = null;
+        List<String> blockedReservationBatches = new ArrayList<>();
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             String sourceOrderItemId = salesOrder != null && reservationLedgerService != null
                     ? resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString() : null;
@@ -5342,13 +5332,13 @@ public class SalesServiceImpl implements SalesService {
                         : reservationLedgerService != null ? reservationLedgerService.unledgeredReservedIn(batch)
                         : batchReserved;
                 BigDecimal fromReservedNative = ownReserved.add(legacyReserved).min(physicalReserved);
-                if (blockedReservationBatchNumber == null && salesOrder != null
+                if (salesOrder != null
                         && batchReserved.compareTo(legacyReserved) > 0) {
                     BigDecimal reservedInTargetUnit = convertBatchToDeliveryUnit(
                             physicalReserved, batch, item, gramsPerUnit);
                     if (reservedInTargetUnit != null && reservedInTargetUnit.signum() > 0) {
                         if (physicalReserved.compareTo(fromReservedNative) > 0) {
-                            blockedReservationBatchNumber = batch.getBatchNumber();
+                            blockedReservationBatches.add(batch.getBatchNumber());
                         }
                     }
                 }
@@ -5373,8 +5363,11 @@ public class SalesServiceImpl implements SalesService {
                     BigDecimal unreleased = reservationLedgerService.releaseShipmentLine(
                             salesOrderId, sourceOrderItemId, batch, ledgerDeduction);
                     if (unreleased.signum() > 0) {
-                        throw automaticShipmentReservationConflict(salesOrder, batch.getBatchNumber(),
-                                unreleased, batch.getUnit());
+                        BigDecimal missingInTarget = convertBatchToDeliveryUnit(unreleased, batch, item, gramsPerUnit);
+                        throw automaticShipmentReservationConflict(salesOrder, item,
+                                java.util.Collections.singletonList(batch.getBatchNumber()),
+                                missingInTarget != null ? missingInTarget : unreleased,
+                                missingInTarget != null ? targetUnit : batch.getUnit(), gramsPerUnit);
                     }
                 }
                 recordDeductedBatch(item, batch);
@@ -5383,8 +5376,9 @@ public class SalesServiceImpl implements SalesService {
         }
 
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            if (blockedReservationBatchNumber != null) {
-                throw automaticShipmentReservationConflict(salesOrder, blockedReservationBatchNumber, remaining, targetUnit);
+            if (!blockedReservationBatches.isEmpty()) {
+                throw automaticShipmentReservationConflict(salesOrder, item, blockedReservationBatches,
+                        remaining, targetUnit, gramsPerUnit);
             }
             String warehouseDisplay = hasExplicitSource ? sourceCode : "全部可售仓库(除研发库)";
             String expiredNote = expiredBatchesSkipped > 0
@@ -5405,11 +5399,10 @@ public class SalesServiceImpl implements SalesService {
         }
     }
 
-    private BusinessException automaticShipmentReservationConflict(SalesOrder order, String batchNumber,
-                                                                   BigDecimal missing, String unit) {
-        return new BusinessException(409, ErrorMessages.text("inventory.shipmentReservationNotAttributed",
-                "orderNumber", order.getOrderNumber(), "batchNumber", batchNumber,
-                "missing", missing.stripTrailingZeros().toPlainString(), "unit", UnitDisplayNames.display(unit)))
+    private BusinessException automaticShipmentReservationConflict(SalesOrder order, SalesDeliveryItem item,
+            List<String> batchNumbers, BigDecimal missing, String unit, BigDecimal gramsPerUnit) {
+        return new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentReservationNotAttributed",
+                order, item.getDeliveryRecord(), item, batchNumbers, missing, unit, gramsPerUnit))
                 .withCode("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED")
                 .withHint(ErrorMessages.text("inventory.shipmentReservationNotAttributedHint"));
     }
@@ -5452,6 +5445,8 @@ public class SalesServiceImpl implements SalesService {
                 ? resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString() : null;
 
         BigDecimal remaining = item.getDeliveredQuantity();
+        BigDecimal missingFromAllocatedBatches = BigDecimal.ZERO;
+        List<String> shortBatches = new ArrayList<>();
         for (com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation alloc : allocations) {
             FinishedGoodsBatch batch = finishedGoodsBatchRepository
                     .findByIdAndFactoryIdForUpdate(alloc.getFinishedGoodsBatchId(), factoryId)
@@ -5500,12 +5495,13 @@ public class SalesServiceImpl implements SalesService {
                         .withHintTarget("finishedGoodsBatchId");
             }
             // 并发/其它单发货导致可用下降到不足覆盖其分配量 → loud-fail (超出亚单位漂移才算真不足)。
-            if (allocQtyInTarget.subtract(availableInTarget).compareTo(driftEps) > 0) {
-                throw new BusinessException(409, "成品批次 " + batch.getBatchNumber()
-                        + " 可用库存不足 (可用=" + availableInTarget + targetUnit
-                        + ", 已分配=" + allocQtyInTarget + targetUnit + ")")
-                        .withHint("该批次库存在分配后发生变化 (可能被其它发货单占用), 请到「发货记录 → 分配批次」重新分配")
-                        .withHintTarget("finishedGoodsBatchId");
+            BigDecimal batchMissing = allocQtyInTarget.subtract(availableInTarget);
+            if (batchMissing.compareTo(driftEps) > 0) {
+                shortBatches.add(batch.getBatchNumber());
+                missingFromAllocatedBatches = missingFromAllocatedBatches.add(batchMissing);
+            }
+            if (!shortBatches.isEmpty()) {
+                continue; // 继续收集不足批次，确认失败后不再扣其它批次。
             }
             // 实发 = min(分配量, 可用量): 漂移在容差内时 clamp 到可用, 不超发。
             BigDecimal shipInTarget = allocQtyInTarget.min(availableInTarget);
@@ -5524,6 +5520,13 @@ public class SalesServiceImpl implements SalesService {
             recordDeductedBatch(item, batch);
             remaining = remaining.subtract(shipInTarget);
         }
+        if (!shortBatches.isEmpty()) {
+            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+                    salesOrder, item.getDeliveryRecord(), item, shortBatches, missingFromAllocatedBatches,
+                    targetUnit, gramsPerUnit))
+                    .withHint(ErrorMessages.text("inventory.shipmentDeductionShortfallHint"))
+                    .withHintTarget("finishedGoodsBatchId");
+        }
 
         // 🔴 owner 2026-09-02 拍板: allocateBatches 现在只强校验 分配总量 <= deliveredQuantity
         // (放行短发, 见 SalesDeliveryBatchAllocationServiceImpl), 不再是 ==。所以这里的
@@ -5533,10 +5536,11 @@ public class SalesServiceImpl implements SalesService {
         // 短发的正确姿势是先经「仓库确认」把 deliveredQuantity 调到与实际一致 (actualQuantities),
         // 而不是留一份对不上号的分配记录。remaining > 漂移容差时仍然 loud-fail, 而不是静默少发。
         if (remaining.compareTo(driftEps) > 0) {
-            throw new BusinessException(409, "按已分配批次发货后仍缺 " + remaining
-                    + (targetUnit != null ? targetUnit : "") + " — 分配记录与发货数量不一致")
-                    .withHint("如为短发, 请先到「仓储管理 → 出货管理」仓库确认里把实发数量改小；"
-                            + "如需补齐分配, 请到「发货记录 → 分配批次」重新分配")
+            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentAllocatedTotalShortfall",
+                    salesOrder, item.getDeliveryRecord(), item, allocations.stream()
+                            .map(com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation::getBatchNumber).toList(),
+                    remaining, targetUnit, gramsPerUnit))
+                    .withHint(ErrorMessages.text("inventory.shipmentAllocatedTotalShortfallHint"))
                     .withHintTarget("发货记录 Tab");
         }
     }
