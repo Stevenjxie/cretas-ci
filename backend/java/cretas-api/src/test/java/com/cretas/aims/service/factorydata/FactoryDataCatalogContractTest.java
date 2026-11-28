@@ -97,6 +97,14 @@ class FactoryDataCatalogContractTest {
                 java.sql.Types.VARCHAR, null)).isFalse();
         assertThat(FactoryDataCatalog.shouldRedactColumn("pos_connections", "token_expires_at",
                 java.sql.Types.TIMESTAMP, null)).isFalse();
+        assertThat(FactoryDataCatalog.shouldRedactColumn("factory_external_integrations", "push_token_issued_at",
+                java.sql.Types.TIMESTAMP, null)).isFalse();
+        assertThat(FactoryDataCatalog.shouldRedactColumn("factory_external_integrations", "push_token_issued_at",
+                java.sql.Types.VARCHAR, null)).isTrue();
+        assertThat(FactoryDataCatalog.shouldRedactColumn("factory_external_integrations", "push_token_expires_at",
+                java.sql.Types.TIMESTAMP_WITH_TIMEZONE, null)).isFalse();
+        assertThat(FactoryDataCatalog.shouldRedactColumn("factory_external_integrations", "push_token_expires_at",
+                java.sql.Types.VARCHAR, null)).isTrue();
     }
 
     @Test

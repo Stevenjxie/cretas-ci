@@ -223,6 +223,9 @@ class TenantBackupPostgresContractTest {
                 CREATE TABLE digital_crew_work_items(id bigint PRIMARY KEY, factory_id varchar(64) NOT NULL,
                     preview_token_id bigint, refresh_token text);
                 INSERT INTO digital_crew_work_items VALUES (301, '%1$s', 9007199254740993, 'fixture-crew-secret');
+                CREATE TABLE factory_external_integrations(id bigint PRIMARY KEY, factory_id varchar(64) NOT NULL,
+                    push_token_issued_at timestamp, push_token_expires_at timestamptz, push_token text);
+                INSERT INTO factory_external_integrations VALUES (501, '%1$s', '2026-11-28 01:20:00', '2026-11-29 01:20:00+00', 'fixture-push-secret');
                 """.formatted(factory));
         exec(smartbi, "SET search_path = " + schema + ";" + """
                 CREATE TABLE external_benchmark_source(source_code varchar(80) PRIMARY KEY, requires_api_key boolean NOT NULL,
@@ -260,18 +263,34 @@ class TenantBackupPostgresContractTest {
         JsonNode crew = json.readTree(files.get("cretas/json/digital_crew_work_items.json")).get(0);
         assertThat(crew.path("preview_token_id").longValue()).isEqualTo(9007199254740993L);
         assertThat(crew.path("refresh_token").asText()).matches("r[0-9a-f]{32}");
+        JsonNode integration = json.readTree(files.get("cretas/json/factory_external_integrations.json")).get(0);
+        assertThat(integration.path("push_token_issued_at").asText()).contains("2026-11-28");
+        assertThat(integration.path("push_token_expires_at").asText()).contains("2026-11-29");
+        assertThat(integration.path("push_token").asText()).matches("r[0-9a-f]{32}");
         JsonNode observation = json.readTree(files.get("smartbi/json/external_benchmark_observation.json")).get(0);
         assertThat(observation.path("api_key").asText()).matches("r[0-9a-f]{32}");
         assertThat(files).doesNotContainKeys("cretas/json/factory_templates.json",
                 "smartbi/json/external_benchmark_source.json");
         assertThat(String.join("\n", files.values())).doesNotContain(
-                "shared-template-body", "fixture-crew-secret", "fixture-source-secret", "fixture-user-secret", "TBK_B");
+                "shared-template-body", "fixture-crew-secret", "fixture-source-secret", "fixture-user-secret", "fixture-push-secret", "TBK_B");
         JsonNode manifest = json.readTree(files.get("manifest.json"));
         assertThat(manifest.path("factoryId").asText()).isEqualTo(factory);
         assertThat(manifest.path("databases")).hasSize(2).allSatisfy(database ->
                 assertThat(database.path("restoreStatus").asText()).isEqualTo("MISSING_FOREIGN_KEY_DEPENDENCIES"));
         assertMissingDependency(json.readTree(files.get("cretas/metadata/schema.json")), factory, "factory_templates");
         assertMissingDependency(json.readTree(files.get("smartbi/metadata/schema.json")), factory, "external_benchmark_source");
+    }
+
+    @Test
+    void otherFactoryRowsCreatedByOwnUserFailBeforeUpload() throws Exception {
+        exec(main, "CREATE TABLE xt_customers(id bigint PRIMARY KEY, factory_id varchar(64) NOT NULL, "
+                + "created_by bigint REFERENCES users(id)); "
+                + "INSERT INTO xt_customers VALUES (1, '" + FB + "', 1)");
+        enable(FA);
+        Run run = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorMessage()).contains("OTHER_TENANT", "xt_customers", "users");
+        assertThat(store.objects).isEmpty();
     }
 
     @Test
