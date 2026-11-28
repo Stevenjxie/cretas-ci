@@ -49,6 +49,10 @@ vi.mock('@/views/warehouse/semi-finished/list.vue', () => ({ default: { template
 import InventoryQueryHub from '../inventory-query/index.vue';
 import FinishedGoodsInventory from '@/views/sales/finished-goods/list.vue';
 
+function mountHub() {
+  return mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
+}
+
 beforeEach(() => {
   factoryType = 'FACTORY';
   canAccessSales = true;
@@ -62,9 +66,11 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
   it('无销售模块权限时不能借仓储 query 读取成品库存', async () => {
     canAccessSales = false;
     mockRoute.query = { tab: 'finished-goods' };
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
+    const wrapper = mountHub();
     await flushPromises();
-    expect(wrapper.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
+    const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
+    expect(tabs.get('[role="tab"][data-value="by-warehouse"]').attributes('aria-selected')).toBe('true');
+    expect(tabs.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
     expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     expect(apiGet).not.toHaveBeenCalled();
     wrapper.unmount();
@@ -74,18 +80,21 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
     // An explicit module GRANT must not bypass the restaurant exclusion.
     canAccessSales = true;
     mockRoute.query = { tab: 'finished-goods' };
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
+    const wrapper = mountHub();
     await flushPromises();
-    expect(wrapper.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
+    const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
+    expect(tabs.get('[role="tab"][data-value="by-warehouse"]').attributes('aria-selected')).toBe('true');
+    expect(tabs.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
     expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     expect(apiGet).not.toHaveBeenCalled();
     wrapper.unmount();
   });
   it('切换成品库存后挂载真实成品组件、读取查询接口并同步 tab query', async () => {
-    const wrapper = mount(InventoryQueryHub, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
+    const wrapper = mountHub();
     await flushPromises();
 
-    const finishedTab = wrapper.findAll('[role="tab"]').find((node) => node.text() === '成品库存');
+    const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
+    const finishedTab = tabs.findAll('[role="tab"]').find((node) => node.text() === '成品库存');
     expect(finishedTab).toBeDefined();
     await finishedTab!.trigger('click');
     await flushPromises();
