@@ -193,7 +193,8 @@ class QualityDefectItemPostgresContractTest {
                 mock(SemiFinishedInventoryRepository.class), mock(BatchLineageEdgeRepository.class), new ObjectMapper(),
                 mock(ProcessMaterialRecipeRepository.class), mock(WipInventoryService.class),
                 mock(ProductWorkProcessAssigneeRepository.class), mock(ProductWorkProcessRepository.class),
-                new CostReconcileService(), mock(ProcessSheetRowRepository.class));
+                new CostReconcileService(), mock(ProcessSheetRowRepository.class),
+                mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(service, "defectItemService", catalog);
         return service;
     }

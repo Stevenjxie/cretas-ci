@@ -71,6 +71,7 @@ class YieldReportProcessParamsContractTest {
         ProductionBatch batch = batchRepo.saveAndFlush(ProductionBatch.builder()
                 .factoryId(F).batchNumber("YPP-" + UUID.randomUUID().toString().substring(0, 8))
                 .productTypeId("YPP-PT").quantity(new BigDecimal("100")).unit("kg")
+                .customFields(null)
                 .status(ProductionBatchStatus.IN_PROGRESS).build());
         batchId = batch.getId();
         fryTask = task(fry.getId(), 1);
