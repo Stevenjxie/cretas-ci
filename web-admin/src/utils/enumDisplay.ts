@@ -503,3 +503,19 @@ export const RECONCILIATION_STATUS_LABELS: Record<string, string> = {
   get WARNING() { return t('common.enum_display.reconciliation_status_labels.warning_ff8f561ecee9'); },
   get FAIL() { return t('common.enum_display.reconciliation_status_labels.fail_2875bc4f7fcb'); },
 };
+
+/**
+ * B523：审批节点显示名。节点 label 可能为空（后端退回 nodeId）或本身就是角色码
+ * （如 `quality_manager`）——两种都翻成角色中文；翻不出就显示「待审批」，绝不露英文码。
+ */
+const CODE_LIKE = /^[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)*$/;
+
+export function approvalNodeLabel(label: unknown, nodeId?: unknown): string {
+  const text = String(label ?? '').trim();
+  if (text && !CODE_LIKE.test(text)) return text;
+  for (const candidate of [text, String(nodeId ?? '').trim()]) {
+    const role = ROLE_LABELS[candidate.toLowerCase().replace(/-/g, '_')];
+    if (role) return role;
+  }
+  return t('common.enum_display.approval_node_pending');
+}

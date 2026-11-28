@@ -185,6 +185,10 @@ function batchLabel(batch: BatchOption): string {
 
 function matchText(trace: RecallTraceMatch | null | undefined): string {
   if (trace?.status === 'MATCHED') return t('quality.recall.matched', { count: trace.finishedBatches.length });
+  // B528：PARTIAL 已关联成品批（只是调拨等范围不全），不能说成「没查到成品追溯结果」。
+  if (trace?.status === 'PARTIAL' && trace.finishedBatches.length) {
+    return t('quality.recall.partialMatched', { count: trace.finishedBatches.length });
+  }
   return trace?.reason || t('quality.recall.traceUnavailable');
 }
 

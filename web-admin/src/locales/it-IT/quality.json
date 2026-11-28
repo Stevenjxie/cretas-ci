@@ -182,6 +182,7 @@
   "quality.recall.noEvents": "Nessun richiamo per questo lotto",
   "quality.recall.workflowShipments": "Spedizioni incluse nella procedura di richiamo",
   "quality.recall.matched": "Lotti corrispondenti: {count}",
+  "quality.recall.partialMatched": "Tracciabilità parziale: {count} lotti di prodotto finito collegati",
   "quality.recall.traceUnavailable": "Nessuna evidenza di tracciabilità",
   "quality.processChecks.title": "Registro controlli di processo",
   "quality.processChecks.summary": "Totali per tipo di controllo",

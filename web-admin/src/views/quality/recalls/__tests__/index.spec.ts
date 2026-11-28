@@ -120,7 +120,7 @@ beforeEach(async () => {
   vi.mocked(closeFactoryRecall).mockResolvedValue(detail);
 });
 
-async function openPage() {
+async function openPage(extraStubs: Record<string, unknown> = {}) {
   const wrapper = shallowMount(RecallPage, {
     global: {
       plugins: [i18n],
@@ -130,6 +130,7 @@ async function openPage() {
         'el-button': { props: { disabled: Boolean }, template: '<button :disabled="disabled"><slot /></button>' },
         'el-table': { template: '<div><slot /></div>' },
         'el-table-column': { template: '<div />' },
+        ...extraStubs,
       },
     },
   });
@@ -192,6 +193,16 @@ describe('quality recalls page', () => {
     expect(trace.text()).toContain('4 kg');
     expect(trace.text()).toContain('CHILD-DELIVERY · Child buyer');
     expect(trace.find('[data-testid="recall-trace-warning"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('B528: a closed PARTIAL recall with linked finished lots says 部分追溯, not 没查到成品追溯结果', async () => {
+    const partial: RecallTraceMatch = { ...matchedTrace, status: 'PARTIAL', reason: null };
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    vi.mocked(previewFactoryRecall).mockResolvedValue({ ...detail, status: 'COMPLETED', trace: partial });
+    const wrapper = await openPage({ 'el-alert': { template: '<div><slot name="title" /><slot /></div>' } });
+    expect(wrapper.text()).toContain('部分追溯：已关联 1 个成品批');
+    expect(wrapper.text()).not.toContain('没查到成品追溯结果');
     wrapper.unmount();
   });
 

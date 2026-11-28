@@ -182,6 +182,7 @@
   "quality.recall.noEvents": "No recalls for this batch",
   "quality.recall.workflowShipments": "Shipments in the recall workflow",
   "quality.recall.matched": "Matched finished lots: {count}",
+  "quality.recall.partialMatched": "Partially traced: {count} finished product lots linked",
   "quality.recall.traceUnavailable": "No trace evidence found",
   "quality.processChecks.title": "Process check records",
   "quality.processChecks.summary": "Totals by check type",

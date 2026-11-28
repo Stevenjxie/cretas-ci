@@ -8,6 +8,7 @@ import { Search, Refresh, Download } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
 import { TableFooter } from '@/components/list';
 import { useListSummary } from '@/composables/useListSummary';
+import { emptyAttendanceStatistics, mapAttendanceStatistics } from './attendanceStatistics';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest } from '@/types/listSummary';
 import { toDateString } from '@/utils/dateFormat';
@@ -59,12 +60,7 @@ const summaryRequest = computed<ListSummaryRequest>(() => ({
 const { summary: footerSummary, loading: footerLoading } = useListSummary('attendance', summaryRequest);
 
 // 统计数据
-const statistics = ref({
-  totalRecords: 0,
-  normalCount: 0,
-  lateCount: 0,
-  absentCount: 0
-});
+const statistics = ref(emptyAttendanceStatistics());
 
 onMounted(() => {
   loadData();
@@ -131,17 +127,12 @@ async function loadStatistics() {
     const response = await get(`/${factoryId.value}/timeclock/admin/statistics`, { params });
     if (response.success && response.data) {
       // 映射后端返回的字段
-      statistics.value = {
-        totalRecords: response.data.totalDays || response.data.totalRecords || 0,
-        normalCount: response.data.normalDays || response.data.normalCount || 0,
-        lateCount: response.data.lateDays || response.data.lateCount || 0,
-        absentCount: response.data.absentDays || response.data.absentCount || 0
-      };
+      statistics.value = mapAttendanceStatistics(response.data);
     }
   } catch (error) {
     console.error('加载统计失败:', error);
     // 统计失败时使用默认值
-    statistics.value = { totalRecords: 0, normalCount: 0, lateCount: 0, absentCount: 0 };
+    statistics.value = emptyAttendanceStatistics();
   }
 }
 
@@ -321,7 +312,7 @@ function handleDetail(row: TableRow) {
       </el-card>
       <el-card class="stat-card warning" shadow="hover">
         <div class="stat-content">
-          <div class="stat-value">{{ statistics.lateCount }}</div>
+          <div class="stat-value">{{ statistics.lateOrEarlyCount }}</div>
           <div class="stat-label">迟到/早退</div>
         </div>
       </el-card>

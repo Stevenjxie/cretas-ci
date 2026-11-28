@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { toUtcDateString } from '@/utils/dateFormat';
 import type { ExternalCostData, ExternalProductionOverview } from '@/api/smartbi/factoryGold';
 import { i18n } from '@/i18n';
 import { localeDate, localeNumber } from '@/i18n/format';
+import { blacklakeGapDays } from './blacklakeGapDays';
 
 defineProps<{
   data: ExternalProductionOverview | null;
@@ -29,25 +29,18 @@ function outputIsOutdated(reportDate: string | null, today: string): boolean {
   return Number.isFinite(report) && Number.isFinite(current) && current - report > 2 * 86400000;
 }
 
-// 与 blacklakeSynthesis.detectBlacklakeDataGaps 同口径，合并后改为 import。
+// B524：采集当天及之后「尚未同步」，只有已同步且 0 条的日子才算没有报工（规则见 blacklakeGapDays）。
 function gapMessage(data: ExternalProductionOverview): string {
-  if (!data.snapshotCollectedAt || !data.dailyReportCounts) return '';
-  const counts = [...data.dailyReportCounts].sort((a, b) => a.date.localeCompare(b.date));
-  const end = Date.parse(`${data.weekEnd}T00:00:00Z`);
-  if (!Number.isFinite(end)) return '';
-  const missing: string[] = [];
-  const low: string[] = [];
-  for (let offset = 6; offset >= 0; offset--) {
-    const date = toUtcDateString(new Date(end - offset * 86400000));
-    if (data.earliestActivityDate && date < data.earliestActivityDate) continue;
-    const count = counts.find(row => row.date === date)?.count ?? 0;
-    const prior = counts.filter(row => row.date < date && row.count > 0).slice(-14);
-    if (!count) missing.push(date);
-    else if (prior.length && count < prior.reduce((sum, row) => sum + row.count, 0) / prior.length * 0.2) low.push(date);
-  }
+  const gaps = blacklakeGapDays(data);
+  if (!gaps) return '';
+  const { missing, low, pending } = gaps;
   const parts = [missing.length ? t('common.dashboard.blacklake.missingDays', { dates: missing.join(', ') }) : '',
-    low.length ? t('common.dashboard.blacklake.lowDays', { dates: low.join(', ') }) : ''].filter(Boolean);
-  return parts.length ? t('common.dashboard.blacklake.gapSummary', { details: parts.join('; ') }) : '';
+    low.length ? t('common.dashboard.blacklake.lowDays', { dates: low.join(', ') }) : '',
+    pending.length ? t('common.dashboard.blacklake.pendingDays', { dates: pending.join(', ') }) : ''].filter(Boolean);
+  if (!parts.length) return '';
+  return missing.length || low.length
+    ? t('common.dashboard.blacklake.gapSummary', { details: parts.join('; ') })
+    : t('common.dashboard.blacklake.pendingSummary', { details: parts.join('; ') });
 }
 </script>
 

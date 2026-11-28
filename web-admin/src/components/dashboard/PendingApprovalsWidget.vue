@@ -14,6 +14,7 @@ import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
+import { approvalNodeLabel } from '@/utils/enumDisplay';
 
 interface PendingInstance {
   instanceId: string;
@@ -130,9 +131,9 @@ onMounted(() => {
       </el-table-column>
       <el-table-column prop="currentNodeLabel" label="审批节点" width="200">
         <template #default="{ row }">
-          <!-- 节点文字来自后端流程配置；超出列宽省略，悬停看全文 -->
-          <el-tag class="node-tag" size="small" type="warning"
-            :title="row.currentNodeLabel || row.currentNodeId || '-'">{{ row.currentNodeLabel || row.currentNodeId || '-' }}</el-tag>
+          <!-- 节点文字来自后端流程配置；空或角色码（如 quality_manager）翻成中文，不露英文码。超出列宽省略，悬停看全文 -->
+          <el-tag class="node-tag" size="small" type="warning" data-testid="approval-node-label"
+            :title="approvalNodeLabel(row.currentNodeLabel, row.currentNodeId)">{{ approvalNodeLabel(row.currentNodeLabel, row.currentNodeId) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="initiatedByUsername" label="发起人" width="140">
