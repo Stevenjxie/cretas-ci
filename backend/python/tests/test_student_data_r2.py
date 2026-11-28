@@ -113,6 +113,22 @@ def test_prepare_zero_point_requires_both_frozen_classes_and_pins_gold(tmp_path)
         prepare_evaluation(gold, out)
 
 
+def test_prepare_zero_point_accepts_an_explicitly_resealed_50_48_split(tmp_path):
+    gold = tmp_path / "held.jsonl"
+    out = tmp_path / "curve"
+    held = [{"id": f"{kind}-{i}", "kind": kind, "split": "test", "utterance": f"题{i}", "input": {},
+             "target": {"action": "refuse"}}
+            for kind, count in (("decision", 50), ("upload", 48)) for i in range(count)]
+    write(gold, held)
+    with pytest.raises(ValueError, match="expected 50 decision / 50 upload"):
+        prepare_evaluation(gold, out)
+    with pytest.raises(ValueError, match="expected 49 decision / 49 upload"):
+        prepare_evaluation(gold, out, frozen_counts=(49, 49))
+    prepare_evaluation(gold, out, frozen_counts=(50, 48))
+    assert [row["id"] for row in read(out / "eval-input.jsonl")] == [row["id"] for row in held]
+    assert read(out / "curve-manifest.jsonl")[0]["gold_sha256"] == file_hash(gold)
+
+
 @pytest.mark.parametrize("family", [
     "sum", "daily_mean", "daily_min", "daily_max", "share", "ranking", "yoy", "mom",
     "null", "date_range", "weekend", "multi_filter", "followup",

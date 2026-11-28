@@ -14,6 +14,7 @@ from pathlib import Path
 
 
 POINTS = (0, 500, 2000, 5000, 10000)
+FROZEN_COUNTS = (50, 50)
 SYSTEM = (
     "只返回一个 JSON 对象，根键为 action 及对应字段。kind 是输入类型，不是动作。省略解释及未要求的键。\n"
     "决策动作只能是 select、continue、clarify、refuse。select 返回 action 和 option，option 填可见的随机选项 ID。"
@@ -77,12 +78,16 @@ def ordered_pool(rows):
     return [row for _, _, row in sorted(ranked, key=lambda item: (item[0], item[1]))]
 
 
-def prepare_evaluation(gold, out, *, points=None):
+def prepare_evaluation(gold, out, *, points=None, frozen_counts=FROZEN_COUNTS):
     """Prepare a 0-point probe before the training corpus clears its review."""
     gold, out = Path(gold), Path(out)
     held = read(gold)
-    if Counter(row["kind"] for row in held) != {"decision": 50, "upload": 50}:
-        raise ValueError("The frozen curve needs fifty held-out rows of each kind")
+    decision, upload = frozen_counts
+    if min(decision, upload) < 1 or Counter(row["kind"] for row in held) != {
+        "decision": decision, "upload": upload,
+    }:
+        raise ValueError(f"The frozen curve needs fifty held-out rows of each kind by default "
+                         f"(expected {decision} decision / {upload} upload)")
     if any(row["split"] != "test" for row in held) or len({r["id"] for r in held}) != len(held):
         raise ValueError("Invalid frozen sample split or duplicate IDs")
     planned = [{"id": row["id"], "messages": messages(row)} for row in held]
@@ -98,7 +103,7 @@ def prepare_evaluation(gold, out, *, points=None):
     write(previous, [{"gold_sha256": file_hash(gold), "eval_sha256": file_hash(frozen), "points": prepared}])
 
 
-def prepare(folder, out):
+def prepare(folder, out, *, frozen_counts=FROZEN_COUNTS):
     folder, out = Path(folder), Path(out)
     if not out.is_dir():
         out.mkdir()
@@ -143,7 +148,7 @@ def prepare(folder, out):
             manifests[str(point)] = file_hash(train)
         else:
             manifests["0"] = None
-    prepare_evaluation(gold, out, points=manifests)
+    prepare_evaluation(gold, out, points=manifests, frozen_counts=frozen_counts)
 
 
 def canada_clear():
@@ -204,12 +209,16 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
         raise ValueError("Use a 100-step readiness probe for the released 500-row point")
     adapter = None
     peak = None
+    training_seconds = None
     epochs = 2
     max_length = 4096
     if point:
         train = folder / str(point) / "train.jsonl"
         if file_hash(train) != manifest["points"][str(point)]:
             raise ValueError("Prepared training rows changed")
+        # MLX requires validation rows. Use a fixed training-only loss probe,
+        # keeping all frozen evaluation prompts outside the trainer.
+        write(train.parent / "valid.jsonl", read(train)[:25])
         adapter = folder / str(point) / ("probe-adapter" if probe_steps else "adapter")
         if adapter.exists():
             raise ValueError("Point already has an adapter; use an isolated clean run directory")
@@ -239,16 +248,16 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
                     process.wait(timeout=15)
             if process.returncode:
                 raise RuntimeError(f"MLX LoRA exited {process.returncode}; inspect mlx-training.log")
+        training_seconds = time.monotonic() - started
         raw = log_path.read_text(encoding="utf-8", errors="replace")
         peaks = re.findall(r"^STUDENT_R2_PEAK_BYTES=(\d+)$", raw, re.M)
         if not peaks:
             raise RuntimeError("MLX training did not report a peak memory measurement")
         peak = max(map(int, peaks))
         if probe_steps:
-            wall = time.monotonic() - started
             write(output, [{
-                "point": point, "probe_steps": probe_steps, "wall_seconds": wall,
-                "steps_per_second": probe_steps / wall, "training_peak_bytes": peak,
+                "point": point, "probe_steps": probe_steps, "wall_seconds": training_seconds,
+                "steps_per_second": probe_steps / training_seconds, "training_peak_bytes": peak,
                 "training_sha256": file_hash(train), "base_sha256": base["sha256"],
             }])
             return
@@ -271,6 +280,7 @@ def run_mlx(folder, point, model, output, *, probe_steps=None):
         {"point": point, "backend": "mlx", "snapshot": model.name, "model": model.parent.parent.name,
          "eval_sha256": manifest["eval_sha256"], "gold_sha256": manifest["gold_sha256"],
          "base_sha256": base["sha256"], "inference_peak_bytes": memory(), "training_peak_bytes": peak,
+         "training_seconds": training_seconds,
          "epochs": epochs,
          "max_sequence_length": max_length, "predictions_sha256": file_hash(output)},
     ])
@@ -385,9 +395,11 @@ def main():
     mode = modes.add_parser("prepare")
     mode.add_argument("folder", type=Path)
     mode.add_argument("out", type=Path)
+    mode.add_argument("--frozen-counts", type=int, nargs=2, metavar=("DECISION", "UPLOAD"), default=FROZEN_COUNTS)
     mode = modes.add_parser("prepare-zero")
     mode.add_argument("gold", type=Path)
     mode.add_argument("out", type=Path)
+    mode.add_argument("--frozen-counts", type=int, nargs=2, metavar=("DECISION", "UPLOAD"), default=FROZEN_COUNTS)
     mode = modes.add_parser("run-mlx")
     mode.add_argument("folder", type=Path)
     mode.add_argument("point", type=int, choices=POINTS)
@@ -403,9 +415,9 @@ def main():
     mode.add_argument("out", type=Path)
     args = parser.parse_args()
     if args.mode == "prepare":
-        prepare(args.folder, args.out)
+        prepare(args.folder, args.out, frozen_counts=args.frozen_counts)
     elif args.mode == "prepare-zero":
-        prepare_evaluation(args.gold, args.out)
+        prepare_evaluation(args.gold, args.out, frozen_counts=args.frozen_counts)
     elif args.mode == "run-mlx":
         run_mlx(args.folder, args.point, args.model, args.out, probe_steps=args.probe_steps)
     elif args.mode == "run-aurora-0":
