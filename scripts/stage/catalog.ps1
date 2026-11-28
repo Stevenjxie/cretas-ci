@@ -32,6 +32,45 @@ function Get-StageRetrievalEnvironment {
     return $settings
 }
 
+function Open-StageRetrievalTunnel([int]$Port) {
+    if (Test-StagePort $Port) {
+        return @{ status = 'ready'; port = $Port; action = 'reused' }
+    }
+    $ssh = Get-Command ssh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$ssh) { return @{ status = 'missing'; port = $Port; issue = 'ssh_client_missing' } }
+    try {
+        $forward = '127.0.0.1:{0}:127.0.0.1:{0}' -f $Port
+        $process = Start-Process -FilePath $ssh.Source -ArgumentList @(
+            '-q', '-n', '-N', '-T', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
+            '-o', 'ServerAliveInterval=30', '-o', 'ConnectTimeout=8', '-L', $forward, 'aliyun-new'
+        ) -WindowStyle Hidden -PassThru
+    } catch {
+        return @{ status = 'unmeasured'; port = $Port; issue = 'ssh_start_failed' }
+    }
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(12)
+        do {
+            if ($process.HasExited) {
+                # A forward may have appeared between the check and the attempted bind.
+                if (Test-StagePort $Port) { return @{ status = 'ready'; port = $Port; action = 'reused' } }
+                return @{ status = 'missing'; port = $Port; issue = 'ssh_forward_exited'; sshExitCode = $process.ExitCode }
+            }
+            if (Test-StagePort $Port) {
+                return @{ status = 'ready'; port = $Port; action = 'started'; pid = $process.Id }
+            }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        return @{ status = 'unmeasured'; port = $Port; issue = 'ssh_forward_timeout'; pid = $process.Id }
+    } finally { $process.Dispose() }
+}
+
+function Open-StageRetrievalTunnels {
+    @{
+        embedding = Open-StageRetrievalTunnel 9090
+        rerank = Open-StageRetrievalTunnel 18191
+    }
+}
+
 function Measure-StageRetrieval($Python, $Source, $Settings) {
     $url = [string]$Settings.AI_RERANK_URL
     $validUrl = !$url -or $url -match '^http://127\.0\.0\.1:18191/rerank$'

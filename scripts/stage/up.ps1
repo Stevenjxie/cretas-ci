@@ -27,6 +27,7 @@ try {
         flywayMaxVersion = $null; smartbiMaxVersion = $null; seedRows = $null
         catalog = @{ status = 'unmeasured' }
         retrieval = @{ embedding = @{ status = 'unmeasured' }; rerank = @{ status = 'unmeasured' } }
+        retrievalTunnels = @{ embedding = @{ status = 'unmeasured' }; rerank = @{ status = 'unmeasured' } }
     }
     $freeMiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024
     if ($freeMiB -lt 8192) { throw "Stage deferred for host memory (free MiB=$([int]$freeMiB))" }
@@ -48,6 +49,12 @@ try {
     })
     if ($missingRerank.Count) {
         $manifest.retrieval.rerank = @{ status = 'missing'; issue = 'rerank_environment'; missingEnvironment = $missingRerank }
+    }
+    $manifest.retrievalTunnels = Open-StageRetrievalTunnels
+    $tunnelExit = Get-StageRetrievalExit $manifest.retrievalTunnels
+    if ($tunnelExit) {
+        $result = if ($tunnelExit -eq 1 -or $inspect.ExitCode -eq 1 -or $missingRerank.Count) { 1 } else { 2 }
+        throw 'Stage retrieval tunnel prerequisite failed. See manifest.json.'
     }
     if (Test-Path -LiteralPath (Join-Path $StageRoot 'backend/python/main.py')) {
         $manifest.retrievalProbeSha = & git -C $StageRoot rev-parse HEAD
@@ -248,6 +255,12 @@ try {
         elseif (!$safeEndpoint) { 'invalid_c_decision_endpoint' }
     $pythonSource = Join-Path $StageRoot 'backend/python'
     # Builds and migrations can outlive the connection used by the preflight.
+    $manifest.retrievalTunnelRecheck = Open-StageRetrievalTunnels
+    $tunnelExit = Get-StageRetrievalExit $manifest.retrievalTunnelRecheck
+    if ($tunnelExit) {
+        $result = $tunnelExit
+        throw 'Stage retrieval tunnel unavailable before Python startup. See manifest.json.'
+    }
     $manifest.retrieval = Measure-StageRetrieval $pythonExe $pythonSource $retrievalEnvironment
     $probeExit = Get-StageRetrievalExit $manifest.retrieval
     if ($probeExit) {
