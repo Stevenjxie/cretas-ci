@@ -28,7 +28,8 @@ HISTORICAL_WORKFLOWS = (628, 629, 631)
 TARGET_COLUMNS = {"production_workflow_instances": "nodes_json", "product_process_workflows": "nodes_json",
                   "product_process_workflow_revisions": "nodes_json", "bom_recipes": "workflow_nodes_snapshot_json",
                   "production_reports": "custom_fields", "process_sheet_rows": "row_payload"}
-CONTROL_TABLES = set(TARGET_COLUMNS) | {"work_processes", "production_plans", "production_settlement_labor"}
+CONTROL_TABLES = set(TARGET_COLUMNS) | {"work_processes", "production_plans", "production_settlement_labor",
+                                      "approval_workflow_instances", "return_order_items", "voucher_entries"}
 OUTSIDE_MARKER_TABLES = EXEMPT_TABLES | EXEMPT_COLUMNS.keys() | CONTROL_TABLES | {
     "factory_material_requisition_items", "sales_delivery_items", "return_order_items",
     "sales_order_shortage_report", "purchase_requisitions", "purchase_requisition_approval_records",
@@ -154,6 +155,9 @@ def local_hits(report):
             continue
         for column, count in row["hits"].items():
             if column in EXEMPT_COLUMNS.get(table, ()):
+                continue
+            if (report["database"], table, column) == ("smartbi_prod_db", "smart_bi_dynamic_data", "row_data"):
+                # P2R8-R3 exempts the original contents of historical SmartBI uploads.
                 continue
             if (table, column) == ("product_process_workflows", "nodes_json"):
                 count -= row.get("historical_workflow_hits", 0)

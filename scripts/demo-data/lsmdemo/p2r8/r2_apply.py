@@ -15,9 +15,17 @@ TASK = "LSMDEMO-DATA-1128-P2R8-R2"
 ZONE = timezone(timedelta(hours=8))
 
 
-def write_window():
+def write_window(*, runway_minutes=0):
     now = datetime.now(ZONE)
-    require(not (now.hour == 23 and now.minute < 20), "The LSMDEMO 23:00–23:20 write window is closed")
+    minute = now.hour * 60 + now.minute
+    require(not (23 * 60 - runway_minutes <= minute < 23 * 60 + 20),
+            "The LSMDEMO 23:00–23:20 write window or its launch cutoff is closed")
+
+
+def sql_write_window(runway_minutes=0):
+    cutoff = (datetime(2000, 1, 1, 23) - timedelta(minutes=runway_minutes)).strftime("%H:%M")
+    return ("NOT ((clock_timestamp() AT TIME ZONE 'Asia/Singapore')::time >= " + literal(cutoff)
+            + " AND (clock_timestamp() AT TIME ZONE 'Asia/Singapore')::time < '23:20')")
 
 
 def save(path, data):
@@ -64,8 +72,9 @@ def row_digest():
     return "encode(sha256(convert_to(to_jsonb(t)::text, 'UTF8')), 'hex')"
 
 
-def target(schema, table):
-    return (f"public.{ident(table)} t JOIN {{source}} ON t.id::text = p.id AND {row_digest()} = p.digest "
+def target(schema, table, *, only=False):
+    relation = ("ONLY " if only else "") + f"public.{ident(table)}"
+    return (f"{relation} t JOIN {{source}} ON t.id::text = p.id AND {row_digest()} = p.digest "
             f"WHERE {owner_filter(schema, table)}")
 
 
@@ -93,10 +102,11 @@ for path in sorted(root.glob('*.csv')):
 """
 
 
-def backup_sources(sources, label, database=DATABASES[0]):
-    write_window()
-    path = f"/var/backups/lsmdemo-p2r8-r2-{label}-{datetime.now(ZONE):%Y%m%d-%H%M%S}"
+def backup_sources(sources, label, database=DATABASES[0], *, campaign="p2r8-r2", runway_minutes=0):
+    write_window(runway_minutes=runway_minutes)
+    path = f"/var/backups/lsmdemo-{campaign}-{label}-{datetime.now(ZONE):%Y%m%d-%H%M%S}"
     ssh(["mkdir", "-m", "0700", "--", path])
+    write_window(runway_minutes=runway_minutes)
     ssh(["chown", "postgres:postgres", "--", path])
     print(json.dumps({"backup_path": path}), flush=True)
     sql = ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;", "SET LOCAL statement_timeout = '15s';"]
@@ -105,9 +115,11 @@ def backup_sources(sources, label, database=DATABASES[0]):
         order = ", ".join(f"t.{ident(col)}" for col in cols)
         key_sql = f"{order}::text" if isinstance(key, str) else (
             "jsonb_build_array(" + ", ".join(f"NULLIF(t.{ident(col)}::text, '')" for col in cols) + ")")
+        sql.append(checked(sql_write_window(runway_minutes)))
         sql.append(f"COPY (SELECT t.* {source} ORDER BY {order}) TO {literal(path + '/' + table + '.csv')} WITH (FORMAT CSV, HEADER true, ENCODING 'UTF8');")
         sql.append(f"SELECT jsonb_build_object('table', {literal(table)}, 'ids', "
                    f"COALESCE(jsonb_agg({key_sql} ORDER BY {order}), '[]'::jsonb)) {source};")
+    write_window(runway_minutes=runway_minutes)
     copied = ssh(["sudo", "-n", "-u", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
                   "-d", database, "-f", "-"], "\n".join([*sql, "ROLLBACK;"]))
     verified = ssh(["python3", "-c", VERIFY_CSV, path], json.dumps({t: k for t, (k, _) in sources.items()}))
@@ -139,18 +151,33 @@ SELECT 1 / 0;
 \\endif"""
 
 
-def transaction(schema, changes, commit=False):
-    inside_window = "NOT ((clock_timestamp() AT TIME ZONE 'Asia/Singapore')::time >= '23:00' " \
-                    "AND (clock_timestamp() AT TIME ZONE 'Asia/Singapore')::time < '23:20')"
+def transaction(schema, changes, commit=False, *, timestamp_triggers=None, runway_minutes=0, expected_digests=None):
+    inside_window = sql_write_window(runway_minutes)
     sql = ["BEGIN ISOLATION LEVEL SERIALIZABLE;", "SET LOCAL lock_timeout = '3s';",
-           "SET LOCAL statement_timeout = '15s';", "SET LOCAL standard_conforming_strings = on;",
-           checked(f"current_database() = 'cretas_prod_db' AND {inside_window}")]
+           "SET LOCAL statement_timeout = '15s';", "SET LOCAL standard_conforming_strings = on;"]
+    if timestamp_triggers is not None:
+        sql.extend(f"LOCK TABLE ONLY public.{ident(table)} IN ROW EXCLUSIVE MODE;" for table in changes)
+    sql.append(checked(f"current_database() = 'cretas_prod_db' AND {inside_window}"))
     for table, rows in changes.items():
         columns = TARGETS[table]
         fqn = f"public.{ident(table)}"
-        sql.append(checked(f"""NOT EXISTS (SELECT FROM pg_trigger
+        only = timestamp_triggers is not None
+        trigger = (timestamp_triggers or {}).get(table)
+        if timestamp_triggers is not None:
+            relation = literal(fqn) + "::regclass"
+            sql.append(checked(f"""{inside_window} AND current_setting('session_replication_role') = 'origin'
+                AND
+                (SELECT relkind = 'r' FROM pg_class WHERE oid = {relation})
+                AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = {relation} OR inhrelid = {relation})
+                AND NOT EXISTS (SELECT FROM pg_rewrite WHERE ev_class = {relation} AND ev_type = '2')
+                AND {unchanged_foreign_keys(relation, columns)}"""))
+        if trigger is None:
+            sql.append(checked(f"""NOT EXISTS (SELECT FROM pg_trigger
             WHERE tgrelid = {literal(fqn)}::regclass AND NOT tgisinternal
               AND tgenabled <> 'D' AND tgtype & 16 <> 0)"""))
+        else:
+            sql.extend([timestamp_only_guard(table, trigger),
+                        "SET LOCAL session_replication_role = replica;"])
         projections = []
         for col in columns:
             value = updated_json(col) if col in JSON_FIELDS else f"COALESCE(p.patch->>{literal(col)}, t.{ident(col)})"
@@ -159,14 +186,18 @@ def transaction(schema, changes, commit=False):
         protected = f"to_jsonb(t) - ARRAY[{excluded}]"
         fields = ", ".join(f"{ident(col)} = e.{ident(col)}" for col in columns)
         verify = " AND ".join(f"t.{ident(col)} IS NOT DISTINCT FROM e.{ident(col)}" for col in columns)
+        if expected_digests is not None:
+            expected = literal(json.dumps(expected_digests[table], ensure_ascii=False))
+            verify += f" AND {row_digest()} = ({expected}::jsonb->>t.id::text)"
         not_null = " AND ".join(f"(t.{ident(col)} IS NULL OR e.{ident(col)} IS NOT NULL)" for col in columns)
-        source = target(schema, table).format(source=packet(rows))
+        source = target(schema, table, only=only).format(source=packet(rows))
+        writable = ("ONLY " if only else "") + fqn
         sql.append(f"""
 WITH expected AS MATERIALIZED (
     SELECT t.id, {protected} AS protected, {row_digest()} AS digest, {', '.join(projections)}
     FROM {source}
 ), changed AS (
-    UPDATE {fqn} t SET {fields}
+    UPDATE {writable} t SET {fields}
     FROM expected e WHERE t.id = e.id AND {row_digest()} = e.digest
       AND {owner_filter(schema, table)} AND {not_null}
     RETURNING t.id, ({protected}) = e.protected AND ({verify}) AS verified, {row_digest()} AS digest
@@ -179,19 +210,47 @@ SELECT jsonb_build_object('table', {literal(table)}, 'rows', {len(rows)}, 'prote
 \\else
 SELECT 1 / 0;
 \\endif""")
+        if trigger is not None:
+            sql.append("SET LOCAL session_replication_role = origin;")
     sql.append(checked(inside_window))
     sql.append("COMMIT;" if commit else "ROLLBACK;")
     return "\n".join(sql)
 
 
-def read_committed(db, schema, changed):
+def timestamp_only_guard(table, trigger):
+    trigger_name, function_name = trigger
+    relation = literal(f"public.{ident(table)}") + "::regclass"
+    allowed_definition = literal(f"CREATE TRIGGER {trigger_name} BEFORE UPDATE ON public.{table} "
+                                 f"FOR EACH ROW EXECUTE FUNCTION {function_name}()")
+    function_body = literal("\nBEGIN\n    NEW.updated_at = NOW();\n    RETURN NEW;\nEND;\n")
+    return checked(f"""(SELECT count(*) = 1 AND bool_and(t.tgenabled = 'O'
+          AND pg_get_triggerdef(t.oid) = {allowed_definition}
+          AND p.pronamespace = 'public'::regnamespace AND p.prosrc = {function_body}
+          AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql'))
+        FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE t.tgrelid = {relation} AND NOT t.tgisinternal AND t.tgenabled <> 'D' AND t.tgtype & 16 <> 0)""")
+
+
+def unchanged_foreign_keys(relation, columns):
+    patched_columns = ", ".join(map(literal, columns))
+    # Permit only FK check triggers whose keys contain none of the edited columns.
+    return f"""NOT EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        LEFT JOIN pg_constraint c ON c.oid = t.tgconstraint
+        WHERE t.tgrelid = {relation} AND t.tgisinternal AND t.tgenabled <> 'D' AND t.tgtype & 16 <> 0
+          AND (t.tgenabled <> 'O' OR p.proname <> 'RI_FKey_check_upd' OR c.contype IS DISTINCT FROM 'f'
+            OR EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = t.tgrelid
+                       AND a.attnum = ANY(c.conkey) AND a.attname IN ({patched_columns}))))"""
+
+
+def read_committed(db, schema, changed, *, only=False):
     sql = ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"]
     for item in changed:
         table = item["table"]
         ids = ", ".join(map(literal, item["digests"]))
+        relation = ("ONLY " if only else "") + f"public.{ident(table)}"
         sql.append(f"""SELECT jsonb_build_object('table', {literal(table)}, 'rows', count(*),
             'digests', jsonb_object_agg(t.id, {row_digest()}))
-            FROM public.{ident(table)} t WHERE {owner_filter(schema, table)} AND t.id::text IN ({ids});""")
+            FROM {relation} t WHERE {owner_filter(schema, table)} AND t.id::text IN ({ids});""")
     readback = db.rows("\n".join([*sql, "ROLLBACK;"]))
     require(readback == [{key: item[key] for key in ("table", "rows", "digests")} for item in changed],
             "Committed rows did not match all verified IDs and full-row digests")
