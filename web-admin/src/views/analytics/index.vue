@@ -6,6 +6,8 @@ import { ElMessage } from 'element-plus';
 import { TrendCharts, DataAnalysis, Histogram, PieChart, Timer, Sunny, Goods, User } from '@element-plus/icons-vue';
 import { formatNumber } from '@/utils/format-number';
 import { i18n } from '@/i18n';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildAnalyticsOverviewAiContexts } from './analyticsOverviewAiContexts';
 
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -75,6 +77,32 @@ const factoryFailed = ref({
 function factoryReading(source: keyof typeof factoryFailed.value, raw: number | null | undefined): Reading {
   return readingOf(factoryLoaded.value, factoryFailed.value[source], raw);
 }
+
+// 「问 AI」上下文 (B525)：与卡片同一套三态读数；餐饮租户没有概览数据，不登记。
+usePageAiContexts('数据分析中心', computed(() => {
+  const d = overviewData.value;
+  return buildAnalyticsOverviewAiContexts({
+    loaded: factoryLoaded.value,
+    failed: factoryFailed.value,
+    production: {
+      todayOutput: factoryReading('production', d.production.todayOutput),
+      completedBatches: factoryReading('production', d.production.completedBatches),
+    },
+    quality: {
+      totalInspections: factoryReading('quality', d.quality.totalInspections),
+      passRate: factoryReading('quality', d.quality.passRate),
+      pendingCount: factoryReading('quality', d.quality.pendingCount),
+    },
+    warehouse: {
+      totalMaterialBatches: factoryReading('warehouse', d.warehouse.totalMaterialBatches),
+      lowStockCount: factoryReading('warehouse', d.warehouse.lowStockCount),
+    },
+    equipment: {
+      totalEquipments: factoryReading('equipment', d.equipment.totalEquipments),
+      alertCount: factoryReading('equipment', d.equipment.alertCount),
+    },
+  });
+}), { enabled: () => !isRestaurant.value });
 
 // 趋势数据
 //

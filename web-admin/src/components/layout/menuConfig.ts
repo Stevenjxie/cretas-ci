@@ -931,12 +931,13 @@ const CREW_SETTINGS_LEAF: MenuItem = {
 };
 
 /**
- * P10 外部软件（MIGRATION-PLAN 第四块）：「数据与分析」末尾放「外部软件对照 /external-software」。
+ * P10 外部软件（MIGRATION-PLAN 第四块）：「数据与分析」里紧跟「异常预警」放「外部软件对照 /external-software」
+ * （B525 Steve 11-28：它看的是与外部软件对不上的地方，和预警放一起；原先在组末尾的「外部数据」小节取消）。
  * 只在平台授权了外部软件接口的工厂显示：AppSidebar 用 feature-config integrations 行（externalHiddenMenuPaths）隐藏，
  * 路由守卫与后端同样按授权拦。后端接口 @RequirePermission production:read → module: 'production'，不加 roles。
  * 只加在原型分组侧栏；原分组 menuConfig 不动。闸里 EXPECTED_ADDITIONS 登记。
  */
-const EXTERNAL_SOFTWARE_LEAF: MenuItem = { path: '/external-software', title: '外部软件对照', icon: '', module: 'production', groupLabel: '外部数据' };
+const EXTERNAL_SOFTWARE_LEAF: MenuItem = { path: '/external-software', title: '外部软件对照', icon: '', module: 'production' };
 
 function insertAfter(group: MenuItem, afterPath: string, leaf: MenuItem): MenuItem {
   const children = [...(group.children ?? [])];
@@ -955,6 +956,9 @@ function analyticsChildren(): MenuItem[] {
   const at = base.findIndex((c) => c.path === '/analytics/supply-chain');
   const cost = COST_ANALYSIS_PATHS.map((p, i) => (i === 0 ? { ...moveLeaf(p), groupLabel: '成本分析' } : moveLeaf(p)));
   base.splice(at < 0 ? base.length : at + 1, 0, moveLeaf(PRICE_TREND_PATH), ...cost);
+  const alertAt = base.findIndex((c) => c.path === '/analytics/alert-dashboard');
+  if (alertAt < 0) throw new Error('groupedMenuConfig: /analytics/alert-dashboard 不在 /smart-bi 下（改了 path 要同步这里）');
+  base.splice(alertAt + 1, 0, EXTERNAL_SOFTWARE_LEAF);
   return base;
 }
 
@@ -969,7 +973,6 @@ function buildGroupedMenu(): MenuItem[] {
     mustLocate('/analytics/ai-reports').node,
     mustLocate('/analytics/indicators').node,
     ...analyticsChildren(),
-    EXTERNAL_SOFTWARE_LEAF,
   ]);
   const all: MenuItem[] = [
     overview,

@@ -2049,5 +2049,10 @@
   "common.blacklakeFixed.synthesis.issueMissing": "另有 {count} 条领料没有金额，未计入。",
   "common.blacklakeFixed.synthesis.issueFinding": "领料金额合计 {total}；{peak}最高，为 {highest}。",
   "common.blacklakeCost.testOrderTag": "黑湖测试单",
-  "common.blacklakeCost.creditOrders": "{date} 含黑湖冲销工单：{codes}。"
+  "common.blacklakeCost.creditOrders": "{date} 含黑湖冲销工单：{codes}。",
+  "common.pageAiChat.open": "问 AI",
+  "common.pageAiChat.close": "关闭 AI 分析",
+  "common.productFilter.label": "产品",
+  "common.productFilter.placeholder": "全部产品",
+  "common.productFilter.scopeNote": "产品筛选只作用于「产品实际产出对比」和产品明细；日产出、良品率、工序分布仍是全厂合计。"
 }

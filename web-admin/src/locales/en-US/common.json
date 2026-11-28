@@ -2049,5 +2049,10 @@
   "common.blacklakeFixed.synthesis.issueMissing": " {count} material issues have no value and are not included.",
   "common.blacklakeFixed.synthesis.issueFinding": "Material issue value: {total}. The highest was {highest} ({peak}).",
   "common.blacklakeCost.testOrderTag": "Blacklake test order",
-  "common.blacklakeCost.creditOrders": "{date} includes Blacklake reversal work orders: {codes}."
+  "common.blacklakeCost.creditOrders": "{date} includes Blacklake reversal work orders: {codes}.",
+  "common.pageAiChat.open": "Ask AI",
+  "common.pageAiChat.close": "Close AI analysis",
+  "common.productFilter.label": "Product",
+  "common.productFilter.placeholder": "All products",
+  "common.productFilter.scopeNote": "The product filter applies only to the product output quantity comparison and product details; daily output quantity, yield rate and production step distribution remain factory-wide totals."
 }

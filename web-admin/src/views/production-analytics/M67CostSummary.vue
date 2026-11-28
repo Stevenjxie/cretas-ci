@@ -84,6 +84,8 @@ import { toDateString } from '@/utils/dateFormat';
 import { PROCESS_SECRET_LABEL, isAnyProcessSecretHidden, isProcessSecretHidden, secretAwareCell } from '@/utils/processSecretField';
 import { costSummaryTotal } from './costSummaryTotal';
 import { costMoney } from './costMoney';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildM67CostSummaryAiContexts } from './m67CostSummaryAiContexts';
 
 interface Row {
   orderId: string; orderNumber?: string; orderDate?: string; productTypeId?: string; productName?: string; skuCode?: string;
@@ -108,6 +110,9 @@ function defaultRange(): [string, string] {
   return [f(start), f(end)];
 }
 const range = ref<[string, string]>(defaultRange());
+usePageAiContexts('成本汇总', computed(() => buildM67CostSummaryAiContexts({
+  rows: rows.value, range: range.value, loading: loading.value, error: error.value, masked: masked.value,
+})));
 const empties = computed(() => masked.value ? '无价格查看权限或区间内无订单' : '该区间无含生产批次的订单');
 
 const money = costMoney;

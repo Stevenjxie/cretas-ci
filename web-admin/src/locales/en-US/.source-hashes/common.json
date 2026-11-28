@@ -1203,5 +1203,10 @@
   "common.blacklakeFixed.metric.stages": "4923c544d506cc917e0f1d375c746348a4e6574a2695f25484bc031dbfd93942",
   "common.blacklakeFixed.metric.cost": "42118e3593d83801e42fa57254c574c3efc943afa9bac04fa66079038d1d6d2f",
   "common.blacklakeFixed.metric.materials": "109308886ec48879e6d3cb4dda079fa8741e78ad500b590278033ac76017325a",
-  "common.blacklakeFixed.metric.issuePrice": "20998dfcfb353b22efb03b5afd732fcc3aec9fc131ff42c09d1a8d1699d9287b"
+  "common.blacklakeFixed.metric.issuePrice": "20998dfcfb353b22efb03b5afd732fcc3aec9fc131ff42c09d1a8d1699d9287b",
+  "common.pageAiChat.open": "2f7d082d5c9e001277fbeec2bbed07679b5b422976c2387e4600d2a6994900c3",
+  "common.pageAiChat.close": "4545ea8a475e710dbd7a5f5b9f984f9323ba769b045bf2b4f9a8c57649240420",
+  "common.productFilter.label": "aea82737cc01867d9d23f2930e810d0544d4ebab02f0eb5a75857481a4e54228",
+  "common.productFilter.placeholder": "474fdad251a8e86dfaf313b73b81a01f3c0b8cb138b290a2182646956e7651a1",
+  "common.productFilter.scopeNote": "36e9fa939d2004d81f77f42ca5008c399ff1f8a24d290a261aa4dc238aaa4ff5"
 }

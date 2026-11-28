@@ -2049,5 +2049,10 @@
   "common.blacklakeFixed.synthesis.issueMissing": " {count} righe senza valore non sono incluse.",
   "common.blacklakeFixed.synthesis.issueFinding": "Valore materiali: {total}. Il più alto è stato {highest} ({peak}).",
   "common.blacklakeCost.testOrderTag": "Ordine di prova Blacklake",
-  "common.blacklakeCost.creditOrders": "Il {date} include ordini di produzione di storno Blacklake: {codes}."
+  "common.blacklakeCost.creditOrders": "Il {date} include ordini di produzione di storno Blacklake: {codes}.",
+  "common.pageAiChat.open": "Chiedi all’AI",
+  "common.pageAiChat.close": "Chiudi analisi AI",
+  "common.productFilter.label": "Prodotto",
+  "common.productFilter.placeholder": "Tutti i prodotti",
+  "common.productFilter.scopeNote": "Il filtro prodotti si applica solo al confronto della quantità prodotta per prodotto e al dettaglio prodotti; quantità prodotta giornaliera, tasso di resa e distribuzione per fase di produzione restano totali di stabilimento."
 }

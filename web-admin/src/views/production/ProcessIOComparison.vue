@@ -18,6 +18,8 @@ import {
   summaryKpi,
   type ProcessYieldAgg,
 } from './processIoSummary';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildProcessIoAiContexts } from './processIoAiContexts';
 
 // ---------- auth ----------
 const authStore = useAuthStore();
@@ -38,6 +40,11 @@ const tableData = ref<ProcessYieldAgg[]>([]);
 const dateRange = ref<[string, string] | null>(null);
 const selectedProduct = ref('');
 const productTypes = ref<ProductType[]>([]);
+// 「问 AI」上下文要分清「没加载 / 加载失败 / 真的没有记录」
+const ioLoaded = ref(false);
+const ioLoadError = ref('');
+const balanceLoaded = ref(false);
+const balanceError = ref('');
 
 // ---------- types ----------
 interface ProductType {
@@ -94,18 +101,22 @@ const balance = ref<BalanceTable>({ warnPct: 5, redPct: 15, plans: [] });
 async function loadBalance() {
   if (!factoryId.value || !balanceDate.value) return;
   balanceLoading.value = true;
+  balanceError.value = '';
   try {
     const response = await get<BalanceTable>(
       `/${factoryId.value}/production/yield/material-balance`,
       { params: { startDate: balanceDate.value, endDate: balanceDate.value } }
     );
     balance.value = response.success && response.data ? response.data : { warnPct: 5, redPct: 15, plans: [] };
+    if (!response.success) balanceError.value = response.message || '加载物料平衡表失败';
   } catch (error: unknown) {
     // request.ts 拦截器已弹 sticky 错误; 这里不吞成"没数据"的假象, 清空并保留控制台
     console.error('加载物料平衡表失败:', error);
     balance.value = { warnPct: 5, redPct: 15, plans: [] };
+    balanceError.value = error instanceof Error && error.message ? error.message : '加载物料平衡表失败';
   } finally {
     balanceLoading.value = false;
+    balanceLoaded.value = true;
   }
 }
 
@@ -156,6 +167,7 @@ async function loadProductTypes() {
 async function loadData() {
   if (!factoryId.value) return;
   loading.value = true;
+  ioLoadError.value = '';
   try {
     const params: Record<string, unknown> = {};
     if (dateRange.value && dateRange.value[0]) {
@@ -180,17 +192,41 @@ async function loadData() {
       }));
     } else {
       tableData.value = [];
+      if (!response.success) ioLoadError.value = response.message || '加载工序出成率失败';
     }
   } catch (error: any) {
     // audit RULE-5: 不在 catch 弹 toast — request.ts 拦截器已对 success=false 弹 sticky+actionHint
     console.error('加载工序出成率失败:', error);
     tableData.value = [];
+    ioLoadError.value = error?.message || '加载工序出成率失败';
   } finally {
     loading.value = false;
+    ioLoaded.value = true;
   }
 }
 
 // ---------- helpers ----------
+usePageAiContexts(
+  () => t('production.processiocomparison.text_fd19bc2a7f6f'),
+  computed(() => buildProcessIoAiContexts({
+    activeTab: activeTab.value,
+    titles: {
+      summary: t('production.processiocomparison.label_336886e4ab8a'),
+      balance: t('production.processiocomparison.label_0bccefd7cf1f'),
+    },
+    rows: tableData.value,
+    kpi: kpi.value,
+    dateRange: dateRange.value,
+    productName: productTypes.value.find((p) => p.id === selectedProduct.value)?.name ?? '',
+    loaded: ioLoaded.value,
+    loadError: ioLoadError.value,
+    balance: balance.value,
+    balanceDate: balanceDate.value,
+    balanceLoaded: balanceLoaded.value,
+    balanceError: balanceError.value,
+  })),
+);
+
 function getConversionTagType(rate: number): string {
   if (rate >= 90) return 'success';
   if (rate >= 80) return 'warning';
