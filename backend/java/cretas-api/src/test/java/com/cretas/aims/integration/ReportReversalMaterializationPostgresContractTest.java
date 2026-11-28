@@ -1022,7 +1022,7 @@ class ReportReversalMaterializationPostgresContractTest {
                 var reversal = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
                     var result = withdraw(batch);
                     archived.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                    awaitArchiveCommit(allowCommit);
+                    awaitCommit(allowCommit);
                     return result;
                 }));
                 Future<Map<String, Object>> lateReport;
@@ -1056,15 +1056,60 @@ class ReportReversalMaterializationPostgresContractTest {
         });
     }
 
-    private static void awaitArchiveCommit(CountDownLatch allowCommit) {
+    private static void awaitCommit(CountDownLatch allowCommit) {
         try {
             if (!allowCommit.await(25, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Timed out holding the archived batch lock");
+                throw new IllegalStateException("Timed out waiting to commit the batch change");
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(ex);
         }
+    }
+
+    @Test
+    void appReportWaitsForSettlementAndRejectsCompletedBatch() throws Exception {
+        withWorkflowPinTrigger(() -> {
+            String plan = workflowPlan();
+            Long batch = planService.createBatchFromPlan(FACTORY, plan).getId();
+            reportFromApp(batch, 1, false);
+            var task = tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, batch).getLast();
+            var settled = new CompletableFuture<Integer>();
+            var reporting = new CompletableFuture<Integer>();
+            var allowCommit = new CountDownLatch(1);
+            try (var executor = Executors.newFixedThreadPool(2)) {
+                var settlement = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    settle(plan, "app-settlement-race");
+                    receiveWorkflowSettlement(plan, "app-settlement-race");
+                    assertThat(batches.findByIdAndFactoryId(batch, FACTORY).orElseThrow().getStatus())
+                            .isEqualTo(ProductionBatchStatus.COMPLETED);
+                    settled.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    awaitCommit(allowCommit);
+                }));
+                Future<Map<String, Object>> lateReport;
+                try {
+                    int writerPid = settled.get(15, TimeUnit.SECONDS);
+                    lateReport = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                        reporting.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        var request = appOutputRequest(task.getId(), batch, 1);
+                        request.setClientRequestId("late-settlement-app-" + batch);
+                        return appReporting.submitReport(FACTORY, batch, OPERATOR, request);
+                    }));
+                    assertThat(waitsForWriter(lateReport, reporting.get(5, TimeUnit.SECONDS), writerPid))
+                            .as("APP 报工必须等结单事务提交").isTrue();
+                } finally {
+                    allowCommit.countDown();
+                }
+                settlement.get(10, TimeUnit.SECONDS);
+                assertThatThrownBy(() -> lateReport.get(10, TimeUnit.SECONDS))
+                        .hasCauseInstanceOf(BusinessException.class).cause()
+                        .isInstanceOfSatisfying(BusinessException.class, error -> {
+                            assertThat(error.getCode()).isEqualTo(409);
+                            assertThat(error.getMessage()).contains("不可再报工");
+                        });
+                assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).hasSize(1);
+            }
+        });
     }
 
     @ParameterizedTest
@@ -1073,8 +1118,10 @@ class ReportReversalMaterializationPostgresContractTest {
             "report,REVERSAL_SETTLEMENT_TASK_REFERENCED,报工记录",
             "inventory,REVERSAL_SETTLEMENT_TASK_REFERENCED,半成品库存",
             "outsource,REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE,先收回并结单",
-            "outsource-flag,REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE,先收回并结单",
-            "deviation,REVERSAL_SETTLEMENT_DEVIATION_OPEN,处理并关闭"
+            "outsource-flag,REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE,核对该批次的委外关联",
+            "deviation,REVERSAL_SETTLEMENT_DEVIATION_OPEN,处理并关闭",
+            "deviation-batch,REVERSAL_SETTLEMENT_DEVIATION_OPEN,处理并关闭",
+            "deviation-batch-no-tasks,REVERSAL_SETTLEMENT_DEVIATION_OPEN,处理并关闭"
     })
     void workflowSettlementWithInProgressTaskOrSoftReferenceRefusesReplacement(
             String blocker, String code, String hint) throws Exception {
@@ -1110,9 +1157,18 @@ class ReportReversalMaterializationPostgresContractTest {
                     task.setIsOutsourced(true);
                     task.setOutsourceLineId("OS-UNVERIFIED-" + batch);
                     tasks.saveAndFlush(task);
-                    yield task.getOutsourceLineId();
+                    yield null;
                 }
-                case "deviation" -> saveOpenDeviation(task, plan);
+                case "deviation" -> saveOpenDeviation(plan, null, task.getId());
+                case "deviation-batch" -> saveOpenDeviation(plan, batch, null);
+                case "deviation-batch-no-tasks" -> {
+                    assertThat(jdbc.update("""
+                            UPDATE work_process_tasks SET deleted_at = CURRENT_TIMESTAMP
+                            WHERE factory_id = ? AND production_batch_id = ? AND id = ?
+                            """, FACTORY, batch, task.getId())).isEqualTo(1);
+                    assertThat(tasks.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(FACTORY, batch)).isEmpty();
+                    yield saveOpenDeviation(plan, batch, null);
+                }
                 default -> null;
             };
             try (var ignored = RequestLocaleContext.bind("zh-CN")) {
@@ -1138,6 +1194,10 @@ class ReportReversalMaterializationPostgresContractTest {
         assertThat(error.getActionHint()).contains(hint);
         if (ref != null) {
             assertThat(error.getActionHint()).contains(ref);
+        }
+        if ("REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE".equals(code) && ref == null) {
+            assertThat(error.getMessage()).contains("暂未查到对应委外单").doesNotContain("OS-UNVERIFIED-");
+            assertThat(error.getActionHint()).doesNotContain("OS-UNVERIFIED-");
         }
     }
 
@@ -1185,11 +1245,11 @@ class ReportReversalMaterializationPostgresContractTest {
         return order.getOrderNo();
     }
 
-    private String saveOpenDeviation(WorkProcessTask task, String planId) {
+    private String saveOpenDeviation(String planId, Long batchId, Long taskId) {
         var deviation = new ShortageCase();
         deviation.setId(UUID.randomUUID().toString());
         deviation.setFactoryId(FACTORY);
-        deviation.setSourceId("B372-" + task.getId());
+        deviation.setSourceId("B372-" + (taskId == null ? "batch-" + batchId : "task-" + taskId));
         deviation.setSourceType(ShortageCase.SourceType.PROCESS_PARAM_DEVIATION);
         deviation.setStage(ShortageCase.Stage.GAP_RESOLVED);
         deviation.setOwnerRole("quality_inspector");
@@ -1202,10 +1262,11 @@ class ReportReversalMaterializationPostgresContractTest {
         detail.setCaseId(deviation.getId());
         detail.setFactoryId(FACTORY);
         detail.setSourceKey(deviation.getSourceId());
-        detail.setSourceKind(ProcessParamDeviationCaseDetail.SourceKind.YIELD_REPORT);
-        detail.setProductionBatchId(task.getProductionBatchId());
+        detail.setSourceKind(taskId == null ? ProcessParamDeviationCaseDetail.SourceKind.PROCESS_SHEET_ROW
+                : ProcessParamDeviationCaseDetail.SourceKind.YIELD_REPORT);
+        detail.setProductionBatchId(batchId);
         detail.setProductionPlanId(planId);
-        detail.setWorkProcessTaskId(task.getId());
+        detail.setWorkProcessTaskId(taskId);
         detail.setParamKey("temperature");
         detail.setStatus("HIGH");
         detail.setFactFingerprint("b372");
@@ -1345,7 +1406,7 @@ class ReportReversalMaterializationPostgresContractTest {
             var reversal = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
                 var result = withdraw(batch);
                 archived.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                awaitArchiveCommit(allowCommit);
+                awaitCommit(allowCommit);
                 return result;
             }));
             Future<List<com.cretas.aims.dto.WorkProcessTaskDTO>> spawn;

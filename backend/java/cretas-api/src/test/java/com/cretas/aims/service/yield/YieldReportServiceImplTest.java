@@ -128,7 +128,7 @@ class YieldReportServiceImplTest {
                 factorySettingsRepo, materialBatchRepo, productTypeRepo, productionBatchRepo,
                 productionPlanRepo, wipRepo, lineageEdgeRepo, objectMapper, recipeRepo, wipInventoryService,
                 pwpAssigneeRepository, productWorkProcessRepository, new com.cretas.aims.service.yield.CostReconcileService(),
-                processSheetRowRepository);
+                processSheetRowRepository, mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(svc, "wipTransactionRepository", wipTransactionRepository);
         ReflectionTestUtils.setField(svc, "intermediateOwnershipGuard", org.mockito.Mockito.mock(com.cretas.aims.service.processentry.IntermediateOwnershipGuard.class));
         ReflectionTestUtils.setField(svc, "workflowTaskPortRepository", workflowTaskPortRepository);
@@ -4787,7 +4787,8 @@ class YieldReportServiceImplTest {
                 factorySettingsRepo, materialBatchRepo, productTypeRepo, productionBatchRepo,
                 productionPlanRepo, wipRepo, lineageEdgeRepo, objectMapper, recipeRepo,
                 wipInventoryService, pwpAssigneeRepository, productWorkProcessRepository,
-                new com.cretas.aims.service.yield.CostReconcileService(), processSheetRowRepository);
+                new com.cretas.aims.service.yield.CostReconcileService(), processSheetRowRepository,
+                mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(svcWithValidator, "backdateWindowValidator", validator);
 
         MaterialInputRequest req = new MaterialInputRequest();

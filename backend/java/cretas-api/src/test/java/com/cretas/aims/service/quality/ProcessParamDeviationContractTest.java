@@ -529,6 +529,8 @@ class ProcessParamDeviationContractTest {
         return batchRepo.saveAndFlush(ProductionBatch.builder()
                 .factoryId(factory).batchNumber(number)
                 .productTypeId(productTypeId).quantity(new BigDecimal("100")).unit("kg")
+                // The fixture has no batch custom fields. H2 stores the default empty map as a JSON string.
+                .customFields(null)
                 .status(ProductionBatchStatus.IN_PROGRESS).build());
     }
 

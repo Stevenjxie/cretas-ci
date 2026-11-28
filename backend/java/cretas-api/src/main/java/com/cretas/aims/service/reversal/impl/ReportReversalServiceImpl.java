@@ -3003,24 +3003,31 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         var tasks = forUpdate
                 ? workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(factoryId, batchId)
                 : workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(factoryId, batchId);
+        if (entityManager == null) {
+            throw settlementRuntimeUnavailable();
+        }
         if (!tasks.isEmpty()) {
-            if (entityManager == null) {
-                throw settlementRuntimeUnavailable();
+            var outsource = TaskSoftReferences.blockingOutsourceOrder(entityManager, factoryId, batchId);
+            if (outsource != null) {
+                String orderNo = outsource.orderNo();
+                String message = orderNo == null
+                        ? ErrorMessages.text("reportReversal.settlementOutsourceUnverified")
+                        : ErrorMessages.text("reportReversal.settlementOutsource", "order", orderNo);
+                String hint = orderNo == null
+                        ? ErrorMessages.text("reportReversal.settlementOutsourceUnverifiedHint")
+                        : ErrorMessages.text("reportReversal.settlementOutsourceHint", "order", orderNo);
+                throw new BusinessException(409, message)
+                        .withCode("REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE").withHint(hint);
             }
-            String outsourceOrder = TaskSoftReferences.blockingOutsourceOrder(entityManager, factoryId, batchId);
-            if (outsourceOrder != null) {
-                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutsource",
-                        "order", outsourceOrder))
-                        .withCode("REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE")
-                        .withHint(ErrorMessages.text("reportReversal.settlementOutsourceHint", "order", outsourceOrder));
-            }
-            String deviationCase = TaskSoftReferences.blockingDeviationCase(entityManager, factoryId, batchId);
-            if (deviationCase != null) {
-                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementDeviation",
-                        "case", deviationCase))
-                        .withCode("REVERSAL_SETTLEMENT_DEVIATION_OPEN")
-                        .withHint(ErrorMessages.text("reportReversal.settlementDeviationHint", "case", deviationCase));
-            }
+        }
+        String deviationCase = TaskSoftReferences.blockingDeviationCase(entityManager, factoryId, batchId);
+        if (deviationCase != null) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementDeviation",
+                    "case", deviationCase))
+                    .withCode("REVERSAL_SETTLEMENT_DEVIATION_OPEN")
+                    .withHint(ErrorMessages.text("reportReversal.settlementDeviationHint", "case", deviationCase));
+        }
+        if (!tasks.isEmpty()) {
             if (tasks.stream().anyMatch(task -> task.getStatus() == WorkProcessTask.Status.IN_PROGRESS)) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementTaskInProgress"))
                         .withCode("REVERSAL_SETTLEMENT_TASK_IN_PROGRESS")

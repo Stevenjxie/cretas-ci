@@ -58,6 +58,7 @@ import com.cretas.aims.utils.ReportAuthGuard;
 import com.cretas.aims.util.BackdateWindowValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -120,6 +121,7 @@ public class YieldReportServiceImpl implements YieldReportService {
     private final com.cretas.aims.repository.ProductWorkProcessRepository productWorkProcessRepository;
     private final CostReconcileService costReconcileService;
     private final ProcessSheetRowRepository processSheetRowRepository;
+    private final EntityManager entityManager;
 
     @Autowired
     private com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
@@ -288,6 +290,8 @@ public class YieldReportServiceImpl implements YieldReportService {
                             .withCode("PRODUCTION_PLAN_CONFLICT")
                             .withHint("请刷新后重新打开该计划，确认状态再报工"));
         }
+        // A locking query can reuse the managed instance from the initial read.
+        entityManager.detach(pb);
         ProductionBatch lockedBatch = productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
                 .filter(batch -> batch.getDeletedAt() == null)
                 .orElseThrow(this::archivedReportBatch);

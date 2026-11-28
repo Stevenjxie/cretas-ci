@@ -77,8 +77,10 @@ public enum TaskSoftReferences {
         return valueOf(result);
     }
 
-    public static String blockingOutsourceOrder(EntityManager entityManager, String factoryId, Long batchId) {
-        return (String) entityManager.createNativeQuery("""
+    public record OutsourceBlocker(String orderNo) {}
+
+    public static OutsourceBlocker blockingOutsourceOrder(EntityManager entityManager, String factoryId, Long batchId) {
+        Object[] result = (Object[]) entityManager.createNativeQuery("""
                 WITH batch_tasks AS (
                     SELECT id, is_outsourced, outsource_line_id FROM work_process_tasks
                     WHERE factory_id = :factory AND production_batch_id = :batch AND deleted_at IS NULL
@@ -91,27 +93,30 @@ public enum TaskSoftReferences {
                     JOIN outsource_orders o
                       ON o.id = l.order_id AND o.factory_id = :factory AND o.deleted_at IS NULL
                 )
-                SELECT COALESCE(
+                SELECT
                     (SELECT min(order_no) FROM linked_orders WHERE status NOT IN ('CLOSED', 'CANCELLED')),
-                    (SELECT min(COALESCE(t.outsource_line_id, t.id::text)) FROM batch_tasks t
+                    EXISTS (SELECT 1 FROM batch_tasks t
                      WHERE t.is_outsourced = true AND NOT EXISTS (
                          SELECT 1 FROM linked_orders o WHERE o.task_id = t.id
                            AND o.line_id = t.outsource_line_id AND o.status IN ('CLOSED', 'CANCELLED')
                      ))
-                )
                 """)
                 .setParameter("factory", factoryId)
                 .setParameter("batch", batchId)
                 .getSingleResult();
+        String orderNo = (String) result[0];
+        return orderNo != null || Boolean.TRUE.equals(result[1]) ? new OutsourceBlocker(orderNo) : null;
     }
 
     public static String blockingDeviationCase(EntityManager entityManager, String factoryId, Long batchId) {
         return (String) entityManager.createNativeQuery("""
                 SELECT min(c.id) FROM process_param_deviation_case_details d
                 JOIN shortage_cases c ON c.id = d.case_id AND c.factory_id = d.factory_id
-                JOIN work_process_tasks t ON t.id = d.work_process_task_id AND t.factory_id = d.factory_id
-                WHERE t.factory_id = :factory AND t.production_batch_id = :batch AND t.deleted_at IS NULL
-                  AND d.deleted_at IS NULL AND c.deleted_at IS NULL
+                WHERE d.factory_id = :factory AND d.deleted_at IS NULL AND c.deleted_at IS NULL
+                  AND (d.production_batch_id = :batch OR d.work_process_task_id IN (
+                      SELECT id FROM work_process_tasks
+                      WHERE factory_id = :factory AND production_batch_id = :batch AND deleted_at IS NULL
+                  ))
                   AND c.stage NOT IN ('CLOSED', 'CANCELLED', 'MANUAL')
                 """)
                 .setParameter("factory", factoryId)
