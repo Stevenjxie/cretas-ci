@@ -32,7 +32,7 @@ const blocks = computed(() => tab.value.sources.map((id) => T.s[id]));
         <h1>待办</h1>
         <p class="why">要我动手的事只在这一处。审批动作仍在各单据详情里发生；「等我确认」里数字员工交办的事，预览后可在这里确认。</p>
       </div>
-      <el-button :loading="T.busy" @click="reload">刷新</el-button>
+      <UButton color="neutral" variant="outline" :loading="T.busy" @click="reload">刷新</UButton>
     </header>
     <div class="tabs" role="tablist">
       <button v-for="t in TODO_TABS" :key="t.id" role="tab" :aria-selected="t.id === tabId"
@@ -40,11 +40,11 @@ const blocks = computed(() => tab.value.sources.map((id) => T.s[id]));
         {{ t.label }}<b v-if="badge(t.id) !== null" class="badge" :data-testid="`tab-${t.id}-badge`">{{ badge(t.id) }}</b>
       </button>
     </div>
-    <el-card class="card" shadow="never">
+    <UCard class="card">
       <p v-if="tab.reason" class="reason" :data-testid="`tab-${tab.id}-reason`">{{ tab.reason }}</p>
       <CrewInboxList v-if="tab.id === 'confirm'" @changed="reload" />
       <SourceBlock v-for="b in blocks" v-else :key="b.id" :s="b" :max="10" />
-    </el-card>
+    </UCard>
   </div>
 </template>
 

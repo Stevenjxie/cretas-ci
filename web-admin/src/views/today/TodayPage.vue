@@ -22,20 +22,20 @@ const watchBlocks = computed(() => [T.s.risk, T.s.expiry]);
         <h1>今天 <small>{{ day }}（北京时间）</small></h1>
         <p class="why">打开先看轮到我办的事；每一项的数字来自对应页面的同一接口，点进去就是那一页。</p>
       </div>
-      <el-button :loading="T.busy" @click="reload">刷新</el-button>
+      <UButton color="neutral" variant="outline" :loading="T.busy" @click="reload">刷新</UButton>
     </header>
 
-    <el-card class="card" shadow="never">
+    <UCard class="card">
       <template #header><b>今天要办的事</b></template>
       <SourceBlock v-for="b in doBlocks" :key="b.id" :s="b" />
-    </el-card>
+    </UCard>
 
-    <el-card class="card" shadow="never">
+    <UCard class="card">
       <template #header><b>我在盯的</b></template>
       <SourceBlock v-for="b in watchBlocks" :key="b.id" :s="b" />
-    </el-card>
+    </UCard>
 
-    <el-card class="card" shadow="never">
+    <UCard class="card">
       <template #header><b>暂未接入的事项</b></template>
       <ul class="gaps" data-testid="today-gaps">
         <li><b>今日待称重任务</b>：还没有按生产计划汇总未报完的称重任务，所以这里不显示数量。</li>
@@ -43,7 +43,7 @@ const watchBlocks = computed(() => [T.s.risk, T.s.expiry]);
         <li><b>对账差异</b>：只有接入外部系统的工厂才有，本厂没有这类数据。</li>
         <li><b>协同任务 / 规则提醒</b>：暂未提供，这里不显示。</li>
       </ul>
-    </el-card>
+    </UCard>
   </div>
 </template>
 

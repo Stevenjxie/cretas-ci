@@ -15,13 +15,13 @@ const go = (to?: string) => { if (to) void router.push(to); };
       <span v-else-if="s.state === 'loading'" class="muted">读取中…</span>
       <span v-else-if="s.state === 'error'" class="bad">读取失败</span>
       <span v-else-if="s.state === 'na'" class="muted">不适用</span>
-      <el-button v-if="s.link" link type="primary" @click="go(s.link)">{{ s.linkLabel }}</el-button>
+      <UButton v-if="s.link" variant="link" color="primary" @click="go(s.link)">{{ s.linkLabel }}</UButton>
     </header>
     <p class="hint">{{ s.hint }}</p>
     <p v-if="s.note" :class="['note', { bad: s.state === 'error' }]">{{ s.note }}</p>
     <ul v-if="s.state === 'ok' && s.items.length">
       <li v-for="(i, k) in s.items.slice(0, props.max ?? 5)" :key="k">
-        <el-button link type="primary" @click="go(i.to)">{{ i.label }}</el-button>
+        <UButton variant="link" color="primary" @click="go(i.to)">{{ i.label }}</UButton>
         <small v-if="i.sub">{{ i.sub }}</small>
       </li>
     </ul>

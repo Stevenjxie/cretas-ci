@@ -115,7 +115,7 @@ const conclusionText = (i: Issue) => {
         <h1>发现的问题</h1>
         <p class="why">系统发现、还没处理完的问题都在这一页，按来源分类。可以转成自己的待办；关闭要选结论再写一句。来源单据仍在各自页面处理，这里不改它们。</p>
       </div>
-      <el-button :loading="S.busy" data-testid="issues-refresh" @click="refresh">刷新</el-button>
+      <UButton color="neutral" variant="outline" :loading="S.busy" data-testid="issues-refresh" @click="refresh">刷新</UButton>
     </header>
 
     <div class="tabs" role="tablist">
@@ -133,7 +133,7 @@ const conclusionText = (i: Issue) => {
     </div>
 
     <ImportReconPanel v-if="tab === 'importRecon'" :factory-id="String(auth.factoryId)" :refresh-key="reconRefresh" />
-    <el-card v-else class="card" shadow="never">
+    <UCard v-else class="card">
       <p v-if="cat" class="hint">{{ cat.hint }}</p>
       <p v-if="cat?.reason" class="reason" :data-testid="`issues-reason-${cat.id}`">{{ cat.reason }}</p>
       <p v-if="S.dispositionState === 'error'" class="bad" data-testid="issues-disposition-error">{{ S.dispositionNote }}</p>
@@ -155,14 +155,14 @@ const conclusionText = (i: Issue) => {
           <div v-if="rowErr[i.key]" class="bad">{{ rowErr[i.key] }}</div>
         </div>
         <div class="actions">
-          <el-button link type="primary" @click="go(i.link)">{{ i.linkLabel }}</el-button>
+          <UButton variant="link" color="primary" @click="go(i.link)">{{ i.linkLabel }}</UButton>
           <span v-if="i.readOnly" class="ro" data-testid="issue-readonly">不当异常，不在这里关闭；核对后在原记录更正</span>
           <template v-else-if="dispositionsOk">
-            <el-button v-if="status(i) === 'closed'" size="small" :loading="busyKey === i.key" @click="act(i, 'reopen')">恢复</el-button>
+            <UButton color="neutral" variant="outline" v-if="status(i) === 'closed'" size="sm" :loading="busyKey === i.key" @click="act(i, 'reopen')">恢复</UButton>
             <template v-else>
-              <el-button size="small" data-testid="issue-close" @click="openClose(i)">关闭…</el-button>
-              <el-button v-if="status(i) === 'open'" size="small" type="primary" :loading="busyKey === i.key"
-                data-testid="issue-convert" @click="act(i, 'convert')">转成待办</el-button>
+              <UButton color="neutral" variant="outline" size="sm" data-testid="issue-close" @click="openClose(i)">关闭…</UButton>
+              <UButton v-if="status(i) === 'open'" size="sm" color="primary" :loading="busyKey === i.key"
+                data-testid="issue-convert" @click="act(i, 'convert')">转成待办</UButton>
             </template>
           </template>
         </div>
@@ -170,7 +170,7 @@ const conclusionText = (i: Issue) => {
       <p v-if="!S.busy && !list.length && !cat?.reason" class="muted" data-testid="issues-empty">
         {{ srcNotes.length ? '读到的来源里现在没有问题；上面列出的来源没读到，不代表没有。' : '现在没有。' }}
       </p>
-    </el-card>
+    </UCard>
 
     <CloseIssueDialog v-model="closeOpen" :title="closing?.title ?? ''" :submitting="closeBusy" :error="closeErr" @submit="doClose" />
   </div>
