@@ -37,7 +37,7 @@ pytestmark = [pytest.mark.api_endpoint("analysis_finance")]
 JWT_SECRET = "finance-report-consistency-test-secret"
 _PATH = (
     "/api/mobile/F006/smart-bi/analysis/finance"
-    "?startDate=2026-10-18&endDate=2026-11-17&analysisType=profit"
+    "?startDate=2026-10-01&endDate=2026-11-30&analysisType=profit"
 )
 
 
@@ -280,15 +280,33 @@ def test_finance_month_with_revenue_but_no_cost_nulls_metrics():
     assert m["ROI"]["value"] is None
 
 
-def test_finance_month_with_cost_but_no_revenue_is_left_out_of_gross():
+def test_finance_month_with_cost_but_no_revenue_is_left_out_of_gross(client, monkeypatch):
     """10 月收入、成本都有, 11 月只有成本 → 毛利只用 10 月算, 与趋势点、页面合计同一口径。"""
     finance = {"REVENUE": [_rev(10, "10000")], "COST": [_cost(10, "6000"), _cost(11, "500")]}
-    m = _metrics([], finance)
+    _patch_seams(monkeypatch, [], finance)
+    m, (oct_, nov) = _get_profit(client)
     assert m["GROSS_PROFIT"]["value"] == 4000
     assert m["GROSS_MARGIN"]["value"] == 40
     assert m["ROI"]["value"] == pytest.approx(66.67, abs=0.01)
-    oct_, nov = mod._build_profit_chart_from_finance_data(finance["REVENUE"], finance["COST"], "MONTH")
+    for code in ("GROSS_PROFIT", "GROSS_MARGIN", "ROI"):
+        assert m[code]["alertLevel"] == "YELLOW"
+        assert m[code]["costOnlyPeriods"] == ["2026-11"]
     assert (oct_["revenue"], oct_["cost"], oct_["grossProfit"]) == (10000, 6000, 4000)
+    assert (nov["revenue"], nov["cost"], nov["grossProfit"]) == (None, 500, None)
+
+
+def test_sales_cost_without_a_revenue_month_has_the_same_warning(client, monkeypatch):
+    october, _ = _with_cost_sales()
+    november = {"amount": None, "cost": Decimal("500"), "order_date": date(2026, 11, 3)}
+    _patch_seams(monkeypatch, [october, november])
+
+    metrics, (_, nov) = _get_profit(client)
+
+    assert metrics["GROSS_PROFIT"]["value"] == 3000
+    assert metrics["ROI"]["value"] == pytest.approx(42.86)
+    for code in ("GROSS_PROFIT", "GROSS_MARGIN", "ROI"):
+        assert metrics[code]["alertLevel"] == "YELLOW"
+        assert metrics[code]["costOnlyPeriods"] == ["2026-11"]
     assert (nov["revenue"], nov["cost"], nov["grossProfit"]) == (None, 500, None)
 
 

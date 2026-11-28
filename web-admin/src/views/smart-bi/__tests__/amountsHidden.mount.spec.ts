@@ -133,7 +133,7 @@ describe('SalesAnalysis', () => {
 
 describe('DashboardFinance', () => {
   it('shows dashes and the note, not 0.0', async () => {
-    const w = await show(DashboardFinance, { amountsHidden: true, totalRevenue: null, totalCost: null });
+    const w = await show(DashboardFinance, { amountsHidden: true, metrics: [], trendChart: {} });
     expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
     expect(w.findAll('.stat-value').map(v => v.text())).toEqual(['--', '--', '--', '--']);
     expect(w.get('.revenue-overview').text()).toContain('当前权限下不显示金额');
@@ -141,7 +141,10 @@ describe('DashboardFinance', () => {
   });
 
   it('keeps a real zero', async () => {
-    const w = await show(DashboardFinance, { totalRevenue: 20000, totalCost: 0, grossProfit: 20000, profitMargin: 100 });
+    const w = await show(DashboardFinance, {
+      trendChart: { data: [{ period: '2026-11', revenue: 20000, cost: 0 }] },
+      metrics: [{ metricCode: 'GROSS_PROFIT', value: 20000 }, { metricCode: 'GROSS_MARGIN', value: 100 }],
+    });
     expect(w.find(NOTE).exists()).toBe(false);
     expect(w.findAll('.stat-value').map(v => v.text().replace(/\s+/g, ''))).toEqual(['2.0万元', '0.0万元', '2.0万元', '100.0%']);
   });

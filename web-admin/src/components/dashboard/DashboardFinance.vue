@@ -13,6 +13,7 @@ import { get } from '@/api/request';
 import { Money, TrendCharts, Coin, Document } from '@element-plus/icons-vue';
 import { toDateString } from '@/utils/dateFormat';
 import { i18n } from '@/i18n';
+import { summarizeProfitAnalysis, type ProfitAnalysisSummary } from '@/utils/financeProfitSummary';
 
 const { t } = i18n.global;
 
@@ -25,17 +26,16 @@ const factoryId = computed(() => authStore.factoryId);
 
 // 财务统计数据
 const financeStats = ref<Record<'totalRevenue' | 'totalCost' | 'grossProfit' | 'profitMargin', number | null>>({
-  totalRevenue: 0,
-  totalCost: 0,
-  grossProfit: 0,
-  profitMargin: 0
+  totalRevenue: null,
+  totalCost: null,
+  grossProfit: null,
+  profitMargin: null
 });
 /** 后端按价格权限去掉了金额: 显示说明, 不显示 0 */
 const amountsHidden = ref(false);
+const costOnlyPeriods = ref<string[]>([]);
 /** 后端明确给 null 是「不知道」, 不当 0 */
-const scaled = (value: unknown, divisor = 1): number | null => value === null ? null : Number(value ?? 0) / divisor;
-const pick = (data: Record<string, unknown>, key: string, legacy: string): unknown =>
-  data[key] !== undefined && data[key] !== null ? data[key] : data[legacy] ?? data[key];
+const inWan = (value?: number): number | null => value == null ? null : value / 10000;
 
 // 统计卡片
 const statCards = computed(() => [
@@ -89,27 +89,28 @@ async function loadFinanceData() {
   loading.value = true;
   loadError.value = '';
   amountsHidden.value = false;
+  costOnlyPeriods.value = [];
   try {
     // Default date range: first day of current month to today
     const now = new Date();
     const startDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
     const endDate = toDateString(now);
 
-    const response = await get<Record<string, unknown>>(
+    const response = await get<ProfitAnalysisSummary>(
       `/${factoryId.value}/smart-bi/analysis/finance`,
       { params: { startDate, endDate, analysisType: 'profit' } }
     );
     if (response.success && response.data) {
       const data = response.data;
       amountsHidden.value = data.amountsHidden === true;
-      financeStats.value = amountsHidden.value
-        ? { totalRevenue: null, totalCost: null, grossProfit: null, profitMargin: null }
-        : {
-          totalRevenue: scaled(pick(data, 'totalRevenue', 'revenue'), 10000),
-          totalCost: scaled(pick(data, 'totalCost', 'cost'), 10000),
-          grossProfit: scaled(pick(data, 'grossProfit', 'profit'), 10000),
-          profitMargin: scaled(pick(data, 'profitMargin', 'profitRate'))
-        };
+      const summary = summarizeProfitAnalysis(data);
+      costOnlyPeriods.value = summary.revenueMissingPeriods;
+      financeStats.value = {
+        totalRevenue: inWan(summary.totalRevenue),
+        totalCost: inWan(summary.totalCost),
+        grossProfit: inWan(summary.grossProfit),
+        profitMargin: summary.profitMargin,
+      };
     } else {
       loadError.value = response.message || '暂无财务数据';
     }
@@ -164,6 +165,16 @@ function navigateTo(route: string) {
       style="margin-bottom: 16px"
       data-testid="amounts-hidden-note"
       :title="t('common.dashboard.amountsHidden')"
+    />
+
+    <el-alert
+      v-if="costOnlyPeriods.length"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="cost-only-periods-note"
+      :title="t('common.dashboard.costOnlyPeriods', { periods: costOnlyPeriods.join(', ') })"
     />
 
     <!-- 统计卡片 -->
@@ -228,7 +239,7 @@ function navigateTo(route: string) {
           </template>
           <div class="revenue-overview">
             <el-empty v-if="amountsHidden" :description="t('common.dashboard.amountsHidden')" :image-size="80" />
-            <el-empty v-else-if="loadError || !financeStats.totalRevenue" description="暂无本月收支数据" :image-size="80" />
+            <el-empty v-else-if="loadError || financeStats.totalRevenue === null" description="暂无本月收支数据" :image-size="80" />
             <div v-else class="overview-chart">
               <div class="chart-bar revenue" :style="{ width: '100%' }">
                 <span class="label">收入</span>
