@@ -6,6 +6,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'database.ps1')
+. (Join-Path $PSScriptRoot 'catalog.ps1')
 
 $lock = Enter-StageLock
 $acquired = $false
@@ -24,6 +25,8 @@ try {
         sha = $commit; startedAt = [DateTime]::UtcNow.ToString('o'); status = 2; ports = $StagePorts
         postgresPort = $StagePgPort; health = [ordered]@{ java = $false; python = $false; web = $false }
         flywayMaxVersion = $null; smartbiMaxVersion = $null; seedRows = $null
+        catalog = @{ status = 'unmeasured' }
+        retrieval = @{ embedding = @{ status = 'unmeasured' }; rerank = @{ status = 'unmeasured' } }
     }
     $freeMiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024
     if ($freeMiB -lt 8192) { throw "Stage deferred for host memory (free MiB=$([int]$freeMiB))" }
@@ -32,6 +35,29 @@ try {
     if (!$pythonExe) { $pythonExe = (Get-Command python.exe).Source }
     $javaExe = (Get-Command java.exe).Source
     $nodeExe = (Get-Command node.exe).Source
+    $catalogTool = Join-Path $PSScriptRoot 'catalog.py'
+    $catalogSnapshot = Get-StageSetting CRETAS_STAGE_CATALOG_SNAPSHOT
+    if (!$catalogSnapshot) { $catalogSnapshot = Join-Path $StageEvidence 'baseline/platform-catalog.json' }
+    $catalogSnapshot = [IO.Path]::GetFullPath($catalogSnapshot)
+    $inspect = Invoke-StageCatalogTool $pythonExe @($catalogTool, 'inspect', $catalogSnapshot) $PSScriptRoot
+    if ($inspect.Data) { $manifest.catalog = $inspect.Data }
+    $manifest.catalog.status = if ($inspect.ExitCode -eq 0) { 'unmeasured' } elseif ($inspect.ExitCode -eq 1) { 'missing' } else { 'unmeasured' }
+    $retrievalEnvironment = Get-StageRetrievalEnvironment
+    $missingRerank = @('AI_RERANK_URL', 'AI_RERANK_KEY' | Where-Object {
+        [string]::IsNullOrWhiteSpace($retrievalEnvironment[$_])
+    })
+    if ($missingRerank.Count) {
+        $manifest.retrieval.rerank = @{ status = 'missing'; issue = 'rerank_environment'; missingEnvironment = $missingRerank }
+    }
+    if (Test-Path -LiteralPath (Join-Path $StageRoot 'backend/python/main.py')) {
+        $manifest.retrievalProbeSha = & git -C $StageRoot rev-parse HEAD
+        $manifest.retrieval = Measure-StageRetrieval $pythonExe (Join-Path $StageRoot 'backend/python') $retrievalEnvironment
+    }
+    $probeExit = Get-StageRetrievalExit $manifest.retrieval
+    if ($inspect.ExitCode -or $probeExit -eq 1 -or ($manifest.retrievalProbeSha -ceq $commit -and $probeExit)) {
+        $result = if ($inspect.ExitCode -eq 1 -or $probeExit -eq 1) { 1 } else { 2 }
+        throw 'Stage catalog or retrieval prerequisite failed. See manifest.json.'
+    }
     if (!(Test-StagePort 6379)) { throw 'Local Redis 6379 is unavailable' }
     $gitCommon = & git -C $Repository rev-parse --path-format=absolute --git-common-dir
     if ($LASTEXITCODE) { throw 'Cannot identify repository' }
@@ -72,6 +98,15 @@ try {
     }
     $resolved = & git -C $StageRoot rev-parse HEAD
     if ($LASTEXITCODE -or $resolved -cne $commit) { throw 'Stage checkout SHA mismatch' }
+    if ($manifest.retrievalProbeSha -cne $commit) {
+        $manifest.retrievalProbeSha = $commit
+        $manifest.retrieval = Measure-StageRetrieval $pythonExe (Join-Path $StageRoot 'backend/python') $retrievalEnvironment
+        $probeExit = Get-StageRetrievalExit $manifest.retrieval
+        if ($probeExit) {
+            $result = $probeExit
+            throw 'Stage retrieval prerequisite failed. See manifest.json.'
+        }
+    }
     $web = Join-Path $StageRoot 'web-admin'
     foreach ($relative in @('web-admin/node_modules', 'node_modules', 'backend/java/cretas-api/target', 'web-admin/dist')) {
         $item = Get-Item -LiteralPath (Join-Path $StageRoot $relative) -Force -ErrorAction SilentlyContinue
@@ -91,6 +126,14 @@ try {
     Start-StageDatabase
     Reset-StageDatabase
     $baselineVersion = Initialize-StageJavaSchema
+    $catalogEnvironment = @{ STAGE_CATALOG_PG_PASSWORD = $bootstrapPassword }
+    $catalogSeed = Invoke-StageCatalogTool $pythonExe @($catalogTool, 'seed', $catalogSnapshot) $PSScriptRoot $catalogEnvironment
+    if ($catalogSeed.ExitCode) {
+        $manifest.catalog.issue = $catalogSeed.Data.issue
+        $result = $catalogSeed.ExitCode
+        throw 'Stage platform catalog seed failed. See manifest.json.'
+    }
+    if ($catalogSeed.Data.version -cne $manifest.catalog.version) { throw 'Platform catalog snapshot changed during startup' }
     $manifest.smartbiMaxVersion = Initialize-StageSmartBi
     if (!$manifest.smartbiMaxVersion) { throw 'SmartBI migration tracker is empty' }
 
@@ -136,6 +179,21 @@ try {
     $manifest.flywayMaxVersion = Invoke-StageSql cretas_stage_db @('-tAc',
         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY string_to_array(version,'.')::int[] DESC LIMIT 1")
     if (!$manifest.flywayMaxVersion) { throw 'Flyway history is empty' }
+    $canonical = Join-Path $javaPath 'src/main/resources/ai/factory-intent-catalog.json'
+    $catalogReadback = Invoke-StageCatalogTool $pythonExe @($catalogTool, 'verify', $catalogSnapshot, '--canonical', $canonical) $PSScriptRoot $catalogEnvironment
+    if ($catalogReadback.ExitCode) {
+        $manifest.catalog.issue = $catalogReadback.Data.issue
+        $result = $catalogReadback.ExitCode
+        throw 'Stage platform retrieval data import failed. See manifest.json.'
+    }
+    if ($catalogReadback.Data.version -cne $manifest.catalog.version) { throw 'Platform catalog snapshot changed during startup' }
+    $manifest.catalog = $catalogReadback.Data
+    if ($manifest.catalog.missingRepositoryIntents.Count -or $manifest.catalog.countMismatches.Count -or
+        $manifest.catalog.stageOnlyIntents.Count -or $manifest.catalog.productionOnlyIntents.Count) {
+        $manifest.catalog.status = 'missing'
+        throw 'Stage platform catalog differs from the production snapshot or repository catalog. See manifest.json.'
+    }
+    $manifest.catalog.status = 'ready'
     $manifest.seedRows = Initialize-StageSeed
 
     $pythonEnvironment = @{
@@ -149,6 +207,7 @@ try {
         AI_DECISION_LAYER_BUSINESS_TYPES = 'FACTORY'
         SMARTBI_ANALYSIS_REDIS_URL = 'redis://127.0.0.1:6379/15'; PYTHONUNBUFFERED = '1'; PYTHONUTF8 = '1'
     }
+    foreach ($key in $retrievalEnvironment.Keys) { $pythonEnvironment[$key] = $retrievalEnvironment[$key] }
     $ask = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ask-models.json') | ConvertFrom-Json
     $localSettings = @{}
     $missing = @(
@@ -187,9 +246,17 @@ try {
     $manifest.askConfigurationIssue = if ($missing.Count) { 'missing_local_environment' }
         elseif (!$approved) { 'model_quota_approval_missing' }
         elseif (!$safeEndpoint) { 'invalid_c_decision_endpoint' }
+    $pythonSource = Join-Path $StageRoot 'backend/python'
+    # Builds and migrations can outlive the connection used by the preflight.
+    $manifest.retrieval = Measure-StageRetrieval $pythonExe $pythonSource $retrievalEnvironment
+    $probeExit = Get-StageRetrievalExit $manifest.retrieval
+    if ($probeExit) {
+        $result = $probeExit
+        throw 'Stage retrieval became unavailable before Python startup. See manifest.json.'
+    }
     $pythonEnvironment.STAGE_ASK_OBSERVATIONS = Join-Path $run 'ask-models.jsonl'
     [IO.File]::WriteAllText($pythonEnvironment.STAGE_ASK_OBSERVATIONS, '', $StageUtf8)
-    Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) (Join-Path $StageRoot 'backend/python') $run $state $pythonEnvironment
+    Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) $pythonSource $run $state $pythonEnvironment
     Wait-StageComponent python $commit $state 120
     $manifest.health.python = $true
     Start-StageProcess web $nodeExe @((Join-Path $PSScriptRoot 'web.mjs'), (Join-Path $web 'dist'), $commit) $web $run $state
