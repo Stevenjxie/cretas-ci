@@ -48,6 +48,14 @@ SELECT count(*) AS active, count(embedding) AS "descriptionVectors",
        (SELECT count(*) FROM ai_entity_lexicon WHERE factory_id IN ('', 'GLOBAL')) AS lexicon
 FROM global_intents
 """
+MIGRATION_CHANGES = """
+SELECT DISTINCT ON (c.intent_code, change.kind) c.intent_code, change.kind, c.statement
+FROM stage_catalog_audit.changes c
+CROSS JOIN LATERAL (VALUES ('intent', c.activated), ('vector', c.vector_added)) change(kind, occurred)
+WHERE change.occurred
+ORDER BY c.intent_code, change.kind, c.event_id DESC
+"""
+APPLIED_SQL = "SELECT DISTINCT version, script FROM public.flyway_schema_history WHERE success AND type = 'SQL'"
 
 
 class CatalogError(Exception):
@@ -129,6 +137,74 @@ async def load(connection, key, rows):
     )
 
 
+def flyway_version(version):
+    parts = [int(part) for part in version.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def migration_sources(changes, applied, production_version, migration_dir):
+    migrations = []
+    for row in applied:
+        version, script = row["version"], row["script"]
+        if not version or not script:
+            continue
+        name = re.fullmatch(r"V([0-9._]+)__[^/\\]+\.sql", script)
+        if (name and flyway_version(name[1].replace("_", ".")) == flyway_version(version)
+                and flyway_version(version) > flyway_version(production_version)
+                and (migration_dir / script).is_file()):
+            migrations.append((version, script, (migration_dir / script).read_text(encoding="utf-8-sig")))
+    sources = {}
+    for row in changes:
+        # PostgreSQL sees the statement Flyway actually executes. Match the
+        # whole statement against a single applied file, even when Flyway
+        # records history through a separate PostgreSQL connection.
+        statement = row["statement"].replace("\r\n", "\n").strip().removesuffix(";").rstrip()
+        if not statement:
+            continue
+        statement_pattern = re.compile(r"(?m)^[ \t]*" + re.escape(statement) + r"\s*;")
+        matches = [(version, script) for version, script, sql in migrations if statement_pattern.search(sql)]
+        if len(matches) == 1:
+            version, script = matches[0]
+            sources[row["intent_code"], row["kind"]] = {"version": version, "file": script}
+    return sources
+
+
+def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
+    production_codes = {row["intent_code"] for row in data["intents"]}
+    stage_codes = stage_by_code.keys()
+    added = stage_codes - production_codes
+    production_vectors = {row["intent_code"] for row in data["intents"] if row["embedding"] is not None}
+    stage_vectors = {code for code, present in stage_by_code.items() if present}
+    added_vectors = stage_vectors - production_vectors
+    lost_vectors = production_vectors - stage_vectors
+    new_intents = {code: sources[code, "intent"] for code in sorted(added) if (code, "intent") in sources}
+    new_vectors = {code: sources[code, "vector"] for code in sorted(added_vectors) if (code, "vector") in sources}
+    expected = dict(summary["production"])
+    expected["active"] += len(new_intents)
+    expected["descriptionVectors"] += len(new_vectors)
+    mismatches = [key for key, count in expected.items() if summary["stage"][key] != count]
+    summary.update(
+        repositoryActive=len(canonical_codes),
+        missingRepositoryIntents=sorted(canonical_codes - stage_codes),
+        unexpectedRepositoryIntents=sorted(stage_codes - canonical_codes),
+        productionOnlyIntents=sorted(production_codes - stage_codes),
+        stageOnlyIntents=sorted(added),
+        additionsFromMigrations=new_intents,
+        unprovenStageOnlyIntents=sorted(added - new_intents.keys()),
+        vectorsFromMigrations=new_vectors,
+        unprovenVectorAdditions=sorted(added_vectors - new_vectors.keys()),
+        lostProductionDescriptionVectors=sorted(lost_vectors),
+        countMismatches=mismatches,
+    )
+    return not any(summary[key] for key in (
+        "missingRepositoryIntents", "unexpectedRepositoryIntents", "productionOnlyIntents",
+        "unprovenStageOnlyIntents", "unprovenVectorAdditions", "lostProductionDescriptionVectors",
+        "countMismatches",
+    ))
+
+
 async def apply(data, summary, phase, canonical):
     import asyncpg
 
@@ -146,25 +222,31 @@ async def apply(data, summary, phase, canonical):
                 count = await connection.fetchval(
                     "SELECT count(*) FROM ai_intent_configs WHERE factory_id IS NULL AND is_active")
                 require(count == summary["production"]["active"], "incomplete_catalog_seed")
+                await connection.execute((HERE / "catalog-migration-audit.sql").read_text(encoding="utf-8"))
                 return summary
             for key in ("examples", "phrases", "lexicon"):
                 await load(connection, key, data[key])
             summary["stage"] = dict(await connection.fetchrow(READBACK))
-            catalog = json.loads(canonical.read_bytes())
+            canonical_raw = canonical.read_bytes()
+            catalog = json.loads(canonical_raw)
             require(catalog["schema_version"] == 1, "canonical_catalog_format")
             canonical_codes = {row["intent_code"] for row in catalog["canonical_intents"]
                                if row["factory_id"] is None and row["is_active"] is True}
-            stage_codes = {row["intent_code"] for row in await connection.fetch(
-                "SELECT intent_code FROM ai_intent_configs "
+            stage_by_code = {row["intent_code"]: row["has_vector"] for row in await connection.fetch(
+                "SELECT intent_code, embedding IS NOT NULL AS has_vector FROM ai_intent_configs "
                 "WHERE factory_id IS NULL AND is_active AND deleted_at IS NULL")}
-            summary["repositoryCatalogSha256"] = hashlib.sha256(canonical.read_bytes()).hexdigest()
-            summary["repositoryActive"] = len(canonical_codes)
-            summary["missingRepositoryIntents"] = sorted(canonical_codes - stage_codes)
-            summary["stageOnlyIntents"] = sorted(stage_codes - {row["intent_code"] for row in data["intents"]})
-            summary["productionOnlyIntents"] = sorted({row["intent_code"] for row in data["intents"]} - stage_codes)
-            summary["countMismatches"] = [
-                key for key in summary["production"] if summary["stage"][key] != summary["production"][key]
-            ]
+            migration_dir = canonical.parent.parent / "db" / "flyway"
+            sources = migration_sources(
+                await connection.fetch(MIGRATION_CHANGES), await connection.fetch(APPLIED_SQL),
+                data["flyway"], migration_dir,
+            )
+            summary["repositoryCatalogSha256"] = hashlib.sha256(canonical_raw).hexdigest()
+            ready = compare_catalog(data, summary, stage_by_code, canonical_codes, sources)
+            summary["status"] = "ready" if ready else "missing"
+            await connection.execute(
+                "DROP TRIGGER stage_catalog_migration_audit ON public.ai_intent_configs; "
+                "DROP SCHEMA stage_catalog_audit CASCADE"
+            )
             return summary
     finally:
         await connection.close()
@@ -184,6 +266,8 @@ def main():
             if args.phase in ("seed", "verify"):
                 summary = asyncio.run(apply(data, summary, args.phase, args.canonical))
         print(json.dumps(summary, ensure_ascii=True))
+        if summary.get("status") == "missing":
+            return 1
     except FileNotFoundError:
         print(json.dumps({"issue": "catalog_snapshot_missing"}))
         return 1

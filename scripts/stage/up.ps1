@@ -152,7 +152,7 @@ try {
         try {
             $oldOpts = $env:MAVEN_OPTS
             $env:MAVEN_OPTS = '-Xmx2g'
-            Invoke-StageCommand mvn.cmd @('-B', '-Dmaven.test.skip=true', 'package') (Join-Path $run 'java-build.log')
+            Invoke-StageCommand mvn.cmd @('-B', '-Dmaven.test.skip=true', 'clean', 'package') (Join-Path $run 'java-build.log')
         } finally { $env:MAVEN_OPTS = $oldOpts; Pop-Location }
         Push-Location $web
         try {
@@ -188,19 +188,16 @@ try {
     if (!$manifest.flywayMaxVersion) { throw 'Flyway history is empty' }
     $canonical = Join-Path $javaPath 'src/main/resources/ai/factory-intent-catalog.json'
     $catalogReadback = Invoke-StageCatalogTool $pythonExe @($catalogTool, 'verify', $catalogSnapshot, '--canonical', $canonical) $PSScriptRoot $catalogEnvironment
+    if ($catalogReadback.Data.version -ceq $manifest.catalog.version) {
+        $manifest.catalog = $catalogReadback.Data
+    }
     if ($catalogReadback.ExitCode) {
-        $manifest.catalog.issue = $catalogReadback.Data.issue
+        $manifest.catalog.status = if ($catalogReadback.ExitCode -eq 1) { 'missing' } else { 'unmeasured' }
+        if ($catalogReadback.Data.issue) { $manifest.catalog.issue = $catalogReadback.Data.issue }
         $result = $catalogReadback.ExitCode
-        throw 'Stage platform retrieval data import failed. See manifest.json.'
+        throw 'Stage platform catalog verification failed. See manifest.json.'
     }
-    if ($catalogReadback.Data.version -cne $manifest.catalog.version) { throw 'Platform catalog snapshot changed during startup' }
-    $manifest.catalog = $catalogReadback.Data
-    if ($manifest.catalog.missingRepositoryIntents.Count -or $manifest.catalog.countMismatches.Count -or
-        $manifest.catalog.stageOnlyIntents.Count -or $manifest.catalog.productionOnlyIntents.Count) {
-        $manifest.catalog.status = 'missing'
-        throw 'Stage platform catalog differs from the production snapshot or repository catalog. See manifest.json.'
-    }
-    $manifest.catalog.status = 'ready'
+    if ($manifest.catalog.status -cne 'ready') { throw 'Platform catalog snapshot changed during startup' }
     $manifest.seedRows = Initialize-StageSeed
 
     $pythonEnvironment = @{
