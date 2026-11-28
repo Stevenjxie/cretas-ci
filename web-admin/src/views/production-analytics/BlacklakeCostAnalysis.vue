@@ -10,6 +10,8 @@ import BlacklakeCostOverview from './BlacklakeCostOverview.vue';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
 import CostLaborReview from './CostLaborReview.vue';
 import { blacklakeInsightChart, sortBlacklakeRows, type BlacklakeSort } from './blacklakeChartData';
+import { askAiKey } from '@/views/smart-bi/chartFocus';
+import { costRowFilter, isNegative, orderAiQuestion, orderIssues } from './blacklakeCostFilters';
 
 const props = defineProps<{
   data: ExternalCostData;
@@ -84,6 +86,36 @@ const trendInsight = computed(() => {
       ? [{ label: row.costDate, value: row.totalCost }] : []));
 });
 const { t } = useT();
+const askAi = inject(askAiKey, null);
+/** B532: product search (name / code / work order); customer filter has no Blacklake work-order → customer link yet. */
+const productQuery = ref('');
+const matches = computed(() => costRowFilter(productQuery.value));
+const filteredProducts = computed(() => props.data.products.filter(matches.value));
+const filteredOrders = computed(() => props.data.workOrders.filter(matches.value));
+const filteredIssues = computed(() => {
+  if (!productQuery.value.trim()) return props.data.materialIssues;
+  const codes = new Set(filteredOrders.value.map(row => row.workOrderCode));
+  return props.data.materialIssues.filter(row => (row.workOrderCode !== null && codes.has(row.workOrderCode)) || matches.value({
+    productCode: row.materialCode, productName: row.materialName, workOrderCode: row.workOrderCode,
+  }));
+});
+const selectedOrder = ref<ExternalWorkOrderCost | null>(null);
+const selectedIssues = computed(() => selectedOrder.value ? orderIssues(props.data.materialIssues, selectedOrder.value.workOrderCode) : []);
+const orderDrawerOpen = computed({ get: () => selectedOrder.value !== null, set: open => { if (!open) selectedOrder.value = null; } });
+/** Row click opens the detail drawer; the expand column keeps its own job (per-process labor, #2381). */
+function openOrder(row: ExternalWorkOrderCost, column?: { type?: string }) {
+  if (column?.type === 'expand') return;
+  selectedOrder.value = row;
+}
+function openIssueOrder(row: ExternalMaterialIssue) {
+  const order = props.data.workOrders.find(item => item.workOrderCode === row.workOrderCode);
+  if (order) selectedOrder.value = order;
+}
+function askOrder() {
+  const order = selectedOrder.value;
+  if (!order || !askAi) return;
+  askAi({ question: orderAiQuestion(order, selectedIssues.value, t) });
+}
 
 const money = (value: number | null, digits = 2) => fmtMoney(value, digits);
 const quantity = (value: number | null, unit: string | null) =>
@@ -110,12 +142,12 @@ const costKeys = {
     row.inputByUnit.length ? row.inputByUnit.flatMap(item => [item.unit ?? '未提供单位', item.quantity]) : null,
   yieldRate: (row: ExternalCostMetrics | ExternalWorkOrderCost) => row.yieldRate,
 };
-const products = computed(() => sortBlacklakeRows(props.data.products, productSort.value, {
+const products = computed(() => sortBlacklakeRows(filteredProducts.value, productSort.value, {
   ...costKeys,
   productName: row => row.productName || row.productCode,
   unitCosts: row => row.unitCosts.length ? row.unitCosts.flatMap(item => [item.unit, item.cost]) : null,
 }));
-const orders = computed(() => testOrdersLast(sortBlacklakeRows(props.data.workOrders, orderSort.value, {
+const orders = computed(() => testOrdersLast(sortBlacklakeRows(filteredOrders.value, orderSort.value, {
   ...costKeys,
   costDate: row => row.costDate,
   workOrderCode: row => row.workOrderCode,
@@ -129,14 +161,14 @@ const orderCards = computed(() => orders.value.map(row => ({
     { label: t('common.blacklakeCost.detail.date'), value: row.costDate },
     { label: t('common.blacklakeCost.detail.output'), value: quantity(row.outputQty, row.outputUnit) },
     { label: t('common.blacklakeCost.detail.unitCost'), value: orderUnitCost(row) },
-    ...moneyFields.map(({ key }) => ({ label: t(`common.blacklakeCost.detail.${key}`), value: money(row[key]) })),
+    ...moneyFields.map(({ key }) => ({ label: t(`common.blacklakeCost.detail.${key}`), value: money(row[key]), negative: isNegative(row[key]) })),
     { label: t('common.blacklakeCost.detail.input'), value: quantities(row.inputByUnit) },
     { label: t('common.blacklakeCost.detail.yield'), value: orderYield(row) },
   ],
 })));
 const issueUnitKey = (row: ExternalMaterialIssue, value: number | null) =>
   value === null ? null : [row.unit ?? '未提供单位', value];
-const issues = computed(() => [...sortBlacklakeRows(props.data.materialIssues, issueSort.value, {
+const issues = computed(() => [...sortBlacklakeRows(filteredIssues.value, issueSort.value, {
   issueDate: row => row.issueDate,
   workOrderCode: row => row.workOrderCode,
   materialName: row => row.materialName || row.materialCode,
@@ -156,7 +188,7 @@ function sortIssues(sort: BlacklakeSort) {
   issuePage.value = 1;
 }
 
-watch(() => props.data, () => {
+watch([() => props.data, productQuery], () => {
   orderPage.value = 1;
   issuePage.value = 1;
 });
@@ -278,6 +310,18 @@ onBeforeUnmount(() => {
       </el-card>
 
       <BlacklakeUnitCostChart v-if="!detailsOnly" :data="data" :factory-id="factoryId" :date-range="dateRange" />
+      <div class="cost-filters" data-testid="blacklake-cost-filters">
+        <el-input v-model="productQuery" clearable :placeholder="t('common.blacklakeCost.filter.productPlaceholder')"
+          :aria-label="t('common.blacklakeCost.filter.product')" data-testid="blacklake-cost-product-search" />
+        <el-tooltip :content="t('common.blacklakeCost.filter.customerUnavailable')" placement="top">
+          <el-select model-value="" disabled :placeholder="t('common.blacklakeCost.filter.customer')"
+            :aria-label="t('common.blacklakeCost.filter.customer')" data-testid="blacklake-cost-customer-filter" />
+        </el-tooltip>
+        <span class="basis">{{ t('common.blacklakeCost.filter.customerUnavailable') }}</span>
+        <span v-if="productQuery.trim()" class="basis" data-testid="blacklake-cost-filter-count">
+          {{ t('common.blacklakeCost.filter.count', { orders: filteredOrders.length, total: data.workOrders.length }) }}
+        </span>
+      </div>
       <el-card v-if="products.length" shadow="never">
         <template #header><h3>{{ t('common.blacklakeCost.productDetails') }}</h3></template>
         <ul class="mobile-cost-details mobile-product-costs" data-testid="blacklake-mobile-product-costs">
@@ -287,7 +331,7 @@ onBeforeUnmount(() => {
             <dl>
               <div v-for="{ key, missingKey } in moneyFields" :key="key">
                 <dt>{{ t(`common.blacklakeCost.detail.${key}`) }}</dt>
-                <dd>{{ money(row[key]) }}
+                <dd :class="{ 'cost-negative': isNegative(row[key]) }">{{ money(row[key]) }}
                   <div v-if="row[missingKey]" class="basis">{{ t('common.blacklakeCost.detail.missingCostOrders', { count: row[missingKey] }) }}</div>
                 </dd>
               </div>
@@ -322,8 +366,11 @@ onBeforeUnmount(() => {
           <el-table-column v-for="{ key, label, missingKey, missingLabel } in moneyFields" :key="key"
             :label="label" align="right" min-width="128" sortable="custom" :prop="key">
             <template #default="{ row }">
-              {{ money(row[key]) }}
+              <span :class="{ 'cost-negative': isNegative(row[key]) }">{{ money(row[key]) }}</span>
               <div v-if="row[missingKey]" class="basis">{{ missingLabel }} {{ row[missingKey] }} 单</div>
+              <div v-if="key === 'totalCost' && row.costUnreliableOrders" class="basis cost-unreliable-note">
+                {{ t('common.blacklakeCost.unreliable.productNote', { count: row.costUnreliableOrders }) }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column prop="unitCosts" label="平均单位成本" min-width="150" sortable="custom">
@@ -353,13 +400,14 @@ onBeforeUnmount(() => {
       <el-card shadow="never">
         <template #header><h3>{{ t('common.blacklakeCost.detail.heading') }}</h3></template>
         <ul v-if="orderCards.length" class="mobile-cost-details" data-testid="blacklake-mobile-work-orders">
-          <li v-for="order in orderCards" :key="order.code" class="cost-detail">
+          <li v-for="order in orderCards" :key="order.code" class="cost-detail clickable" @click="openOrder(order.row)">
             <strong>{{ order.name }}</strong>
-            <div class="basis">{{ order.code }} <el-tag v-if="isBlacklakeTestOrder(order.code)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></div>
+            <div class="basis">{{ order.code }} <el-tag v-if="isBlacklakeTestOrder(order.code)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag>
+              <el-tag v-if="order.row.costUnreliable" type="danger" effect="plain">{{ t('common.blacklakeCost.unreliable.tag') }}</el-tag></div>
             <dl>
               <div v-for="field in order.fields" :key="field.label">
                 <dt>{{ field.label }}</dt>
-                <dd>{{ field.value }}</dd>
+                <dd :class="{ 'cost-negative': 'negative' in field && field.negative }">{{ field.value }}</dd>
               </div>
             </dl>
             <section class="process-labor" data-testid="blacklake-mobile-process-labor">
@@ -376,9 +424,10 @@ onBeforeUnmount(() => {
             </section>
           </li>
         </ul>
-        <el-table :data="orders" row-key="workOrderCode" max-height="460" stripe
-          :class="{ 'desktop-cost-details': orderCards.length }"
-          :empty-text="t('common.blacklakeCost.detail.empty')" @sort-change="sortOrders">
+        <p class="basis">{{ t('common.blacklakeCost.detail.rowHint') }}</p>
+        <el-table :data="orders" row-key="workOrderCode" max-height="460" stripe class="clickable-rows"
+          :class="{ 'desktop-cost-details': orderCards.length }" data-testid="blacklake-cost-orders"
+          :empty-text="t('common.blacklakeCost.detail.empty')" @sort-change="sortOrders" @row-click="openOrder">
           <el-table-column type="expand" width="36">
             <template #default="{ row }">
               <div class="process-labor" data-testid="blacklake-process-labor">
@@ -407,7 +456,8 @@ onBeforeUnmount(() => {
           </el-table-column>
           <el-table-column prop="costDate" label="日期" width="105" sortable="custom" />
           <el-table-column prop="workOrderCode" label="工单号" min-width="132" sortable="custom">
-            <template #default="{ row }">{{ row.workOrderCode }} <el-tag v-if="isBlacklakeTestOrder(row.workOrderCode)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></template>
+            <template #default="{ row }">{{ row.workOrderCode }} <el-tag v-if="isBlacklakeTestOrder(row.workOrderCode)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag>
+              <el-tag v-if="row.costUnreliable" type="danger" effect="plain" data-testid="blacklake-cost-unreliable-tag">{{ t('common.blacklakeCost.unreliable.tag') }}</el-tag></template>
           </el-table-column>
           <el-table-column prop="productName" label="产品" min-width="154" sortable="custom">
             <template #default="{ row }">{{ row.productName || row.productCode }}<br><small>{{ row.productCode }}</small></template>
@@ -417,10 +467,15 @@ onBeforeUnmount(() => {
           </el-table-column>
           <el-table-column v-for="{ key, label } in moneyFields" :key="key" :prop="key" :label="label"
             align="right" min-width="98" sortable="custom">
-            <template #default="{ row }">{{ money(row[key]) }}</template>
+            <template #default="{ row }">
+              <span :class="{ 'cost-negative': isNegative(row[key]) }">{{ money(row[key]) }}</span>
+              <div v-if="row.costUnreliable && key !== 'laborCost'" class="basis cost-negative" data-testid="blacklake-cost-raw-value">
+                {{ t('common.blacklakeCost.unreliable.raw', { value: money(key === 'totalCost' ? row.rawTotalCost : row.rawMaterialCost) }) }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column prop="unitCost" :label="t('common.blacklakeCost.detail.unitCost')" align="right" min-width="100" sortable="custom">
-            <template #default="{ row }">{{ orderUnitCost(row) }}</template>
+            <template #default="{ row }"><span :class="{ 'cost-negative': isNegative(row.unitCost) }">{{ orderUnitCost(row) }}</span></template>
           </el-table-column>
           <el-table-column prop="inputByUnit" label="领料投入" min-width="124" sortable="custom">
             <template #default="{ row }">{{ quantities(row.inputByUnit) }}</template>
@@ -429,14 +484,14 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ orderYield(row) }}</template>
           </el-table-column>
         </el-table>
-        <el-pagination v-if="data.workOrders.length > pageSize" v-model:current-page="orderPage"
-          :page-size="pageSize" :total="data.workOrders.length" :pager-count="5" layout="total, prev, pager, next" size="small" />
+        <el-pagination v-if="filteredOrders.length > pageSize" v-model:current-page="orderPage"
+          :page-size="pageSize" :total="filteredOrders.length" :pager-count="5" layout="total, prev, pager, next" size="small" />
       </el-card>
 
       <el-card shadow="never">
         <template #header><h3>生产领料投入</h3></template>
-        <el-table :data="issues" row-key="lineId" max-height="460" stripe
-          empty-text="所选期间及相关工单暂无生产领料" @sort-change="sortIssues">
+        <el-table :data="issues" row-key="lineId" max-height="460" stripe class="clickable-rows" data-testid="blacklake-cost-issues"
+          empty-text="所选期间及相关工单暂无生产领料" @sort-change="sortIssues" @row-click="openIssueOrder">
           <el-table-column prop="issueDate" label="领料日" width="112" sortable="custom" />
           <el-table-column prop="workOrderCode" label="工单号" min-width="140" sortable="custom">
             <template #default="{ row }">{{ row.workOrderCode || '未关联' }} <el-tag v-if="isBlacklakeTestIssue(row)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></template>
@@ -448,19 +503,53 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ quantity(row.quantity, row.unit) }}</template>
           </el-table-column>
           <el-table-column prop="effectiveUnitPrice" label="成本单价" align="right" min-width="116" sortable="custom">
-            <template #default="{ row }">{{ money(row.effectiveUnitPrice, 4) }}</template>
+            <template #default="{ row }">
+              <span v-if="row.negativeUnitPrice != null" class="cost-negative" data-testid="blacklake-issue-negative-price">{{ money(row.negativeUnitPrice, 4) }}</span>
+              <template v-else>{{ money(row.effectiveUnitPrice, 4) }}</template>
+            </template>
           </el-table-column>
           <el-table-column prop="issueCost" label="计入金额" align="right" min-width="116" sortable="custom">
-            <template #default="{ row }">{{ money(row.issueCost) }}</template>
+            <template #default="{ row }"><span :class="{ 'cost-negative': isNegative(row.issueCost) }">{{ money(row.issueCost) }}</span></template>
           </el-table-column>
           <el-table-column prop="priceSource" label="单价来源" min-width="122" sortable="custom">
             <template #default="{ row }">{{ priceSources[row.priceSource as keyof typeof priceSources] }}</template>
           </el-table-column>
         </el-table>
-        <el-pagination v-if="data.materialIssues.length > pageSize" v-model:current-page="issuePage"
-          :page-size="pageSize" :total="data.materialIssues.length" layout="total, prev, pager, next" size="small" />
+        <el-pagination v-if="filteredIssues.length > pageSize" v-model:current-page="issuePage"
+          :page-size="pageSize" :total="filteredIssues.length" layout="total, prev, pager, next" size="small" />
       </el-card>
     </template>
+    <el-drawer v-model="orderDrawerOpen" size="min(720px, 96vw)" append-to-body data-testid="blacklake-cost-order-drawer"
+      :title="selectedOrder ? t('common.blacklakeCost.drawer.title', { code: selectedOrder.workOrderCode }) : ''">
+      <template v-if="selectedOrder">
+        <p><strong>{{ selectedOrder.productName || selectedOrder.productCode }}</strong> · {{ selectedOrder.productCode }} · {{ selectedOrder.costDate }}</p>
+        <el-alert v-if="selectedOrder.costUnreliable" type="error" :closable="false" show-icon data-testid="blacklake-cost-drawer-unreliable"
+          :title="t('common.blacklakeCost.unreliable.drawer', { value: money(selectedOrder.rawTotalCost ?? null) })" />
+        <dl class="drawer-fields">
+          <div v-for="{ key } in moneyFields" :key="key">
+            <dt>{{ t(`common.blacklakeCost.detail.${key}`) }}</dt>
+            <dd :class="{ 'cost-negative': isNegative(selectedOrder[key]) }">{{ money(selectedOrder[key]) }}</dd>
+          </div>
+          <div><dt>{{ t('common.blacklakeCost.detail.output') }}</dt><dd>{{ quantity(selectedOrder.outputQty, selectedOrder.outputUnit) }}</dd></div>
+          <div><dt>{{ t('common.blacklakeCost.detail.unitCost') }}</dt><dd>{{ orderUnitCost(selectedOrder) }}</dd></div>
+          <div><dt>{{ t('common.blacklakeCost.detail.yield') }}</dt><dd>{{ orderYield(selectedOrder) }}</dd></div>
+        </dl>
+        <el-button v-if="askAi" type="primary" data-testid="blacklake-cost-drawer-ask" @click="askOrder">{{ t('common.blacklakeCost.drawer.ask') }}</el-button>
+        <h4>{{ t('common.blacklakeCost.drawer.issues', { count: selectedIssues.length }) }}</h4>
+        <table class="drawer-issues">
+          <thead><tr>
+            <th>{{ t('common.blacklakeCost.drawer.line') }}</th><th>{{ t('common.blacklakeCost.drawer.material') }}</th>
+            <th>{{ t('common.blacklakeCost.drawer.quantity') }}</th><th>{{ t('common.blacklakeCost.drawer.price') }}</th>
+            <th>{{ t('common.blacklakeCost.drawer.amount') }}</th>
+          </tr></thead>
+          <tbody><tr v-for="row in selectedIssues" :key="row.lineId" data-testid="blacklake-cost-drawer-issue">
+            <td>{{ row.lineId }}</td><td>{{ row.materialName || row.materialCode }}</td><td>{{ quantity(row.quantity, row.unit) }}</td>
+            <td :class="{ 'cost-negative': row.negativeUnitPrice != null }">{{ money(row.negativeUnitPrice ?? row.effectiveUnitPrice, 4) }}</td>
+            <td>{{ money(row.issueCost) }}</td>
+          </tr></tbody>
+        </table>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
@@ -476,6 +565,17 @@ onBeforeUnmount(() => {
 h3 { margin: 0; }
 .cost-chart { height: 268px; }
 .el-pagination { margin-top: 12px; flex-wrap: wrap; }
+/* B532: negative cost is an entry anomaly, not a normal number — bold black. */
+.cost-negative { font-weight: 700; color: var(--el-text-color-primary); }
+.cost-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cost-filters .el-input { width: min(320px, 100%); }
+.cost-filters .el-select { width: 180px; }
+.clickable-rows :deep(.el-table__row), .clickable { cursor: pointer; }
+.drawer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.drawer-fields dt { color: var(--el-text-color-secondary); font-size: 13px; }
+.drawer-fields dd { margin: 2px 0 0; }
+.drawer-issues { width: 100%; border-collapse: collapse; font-size: 13px; }
+.drawer-issues th, .drawer-issues td { padding: 5px; border-bottom: 1px solid var(--el-border-color-light); text-align: left; }
 .mobile-cost-details { display: none; }
 .process-labor { padding: 4px 12px 8px; }
 .process-labor h4 { margin: 0 0 8px; font-size: 14px; }

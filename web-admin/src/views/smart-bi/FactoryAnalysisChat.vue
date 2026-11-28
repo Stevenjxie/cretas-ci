@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ChatDotRound, Download, Search, Refresh } from '@element-plus/icons-vue';
 import { useRoute } from 'vue-router';
@@ -139,7 +139,8 @@ const identityKey = computed(() => JSON.stringify([
   authStore.currentRole,
 ]));
 
-const props = defineProps<{ blacklake?: boolean }>();
+/** seedQuestion: 图表点 / 成本行下钻带来的问题（含焦点和该点原始行），autoSend 时打开即发送 (B529)。 */
+const props = defineProps<{ blacklake?: boolean; seedQuestion?: string; autoSend?: boolean }>();
 const { t } = useT();
 const source = ref<FactoryChartSource>(initialScope.source);
 const uploadId = ref<number | null>(initialScope.uploadId);
@@ -152,7 +153,9 @@ const uploadError = ref('');
 const period = ref<PeriodSelection>(initialScope.period);
 const analysisSubject = ref<string | null>(initialScope.analysisSubject);
 const subjectOptions = ref<Array<{ id: string; label: string }>>([]);
-const question = ref(props.blacklake && typeof route.query.q === 'string' ? route.query.q.slice(0, 1000) : '');
+const question = ref(props.seedQuestion ? props.seedQuestion.slice(0, 1000)
+  : props.blacklake && typeof route.query.q === 'string' ? route.query.q.slice(0, 1000) : '');
+onMounted(() => { if (props.autoSend && question.value) void sendQuestion(); });
 const pending = ref(false);
 const notice = ref('');
 const error = ref('');

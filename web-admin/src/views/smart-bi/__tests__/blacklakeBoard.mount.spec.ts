@@ -49,11 +49,14 @@ describe('Blacklake board module rendering', () => {
     expect(w.get('[data-testid="blacklake-synthesis"]').text()).not.toContain('未采到快照');
     w.unmount();
   });
-  it('cost summary keeps data-gap warning within its two lines', async () => {
+  it('cost summary keeps the data-gap warning in its top-5 list, with no collapse toggle (B530)', async () => {
     const w = await show('cost', ['2026-11-10', '2026-11-12']);
-    const findings = w.findAll('[data-testid="blacklake-synthesis"] li');
-    expect(findings.length).toBeLessThanOrEqual(2);
+    const synthesis = w.get('[data-testid="blacklake-synthesis"]');
+    const findings = synthesis.findAll('[data-testid="analysis-summary-item"]');
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.length).toBeLessThanOrEqual(5);
     expect(findings.map(item => item.text()).join(' ')).toContain('2026-11-11, 2026-11-12 黑湖没有报工');
+    expect(synthesis.text()).not.toMatch(/展开全部|收起/);
     w.unmount();
   });
   it('warns when history needed for low-activity detection cannot be loaded', async () => {
