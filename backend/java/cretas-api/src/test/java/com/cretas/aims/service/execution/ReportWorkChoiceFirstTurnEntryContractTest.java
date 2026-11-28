@@ -11,6 +11,7 @@ import com.cretas.aims.ai.tool.impl.workprocess.WorkProcessTaskCompleteTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentSlotConfiguration;
+import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.WorkProcessTaskDTO;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -36,9 +37,13 @@ import com.cretas.aims.service.calibration.SelfCorrectionService;
 import com.cretas.aims.service.calibration.ToolCallRedundancyService;
 import com.cretas.aims.service.calibration.ToolResultValidatorService;
 import com.cretas.aims.service.impl.ConversationServiceImpl;
+import com.cretas.aims.service.impl.IntentExecutorServiceImpl;
 import com.cretas.aims.service.impl.SlotFillingServiceImpl;
 import com.cretas.aims.service.workprocess.WorkProcessTaskService;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -47,7 +52,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.math.BigDecimal;
@@ -66,8 +75,10 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -75,6 +86,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * prod 2026-11-14 16:28 F006: #1706 合并部署后, 两个真实入口第一轮「我要报工，产量100」都没列可报工序:
@@ -99,6 +113,8 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
     private static final String ROLE = "operator";
     private static final String INTENT = "WORK_PROCESS_TASK_COMPLETE";
     private static final String TURN1 = "我要报工，产量100";
+    private static final String REPORT_TURN = "本周生产报表";
+    private static final String RESUME_TURN = "继续报工";
 
     private final Map<String, ConversationSession> sessions = new LinkedHashMap<>();
     private WorkProcessTaskService taskService;
@@ -295,6 +311,9 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
     @DisplayName("普通入口")
     class Ordinary {
         private IntentExecutionOrchestrator orchestrator;
+        private SseStreamingService httpPipeline;
+        private MockMvc mvc;
+        private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
         @BeforeEach
         void setUp() {
@@ -327,6 +346,209 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             doAnswer(inv -> IntentExecuteResponse.builder().intentRecognized(true).intentCode(INTENT)
                     .status("WRITE_CONFIRM_REQUIRED").message("该操作会写入/修改数据，执行前需要确认。").build())
                     .when(dispatch).executeWithTool(eq(completeTool), eq(F), any(), eq(complete), eq(USER), eq(ROLE), any());
+        }
+
+        @AfterEach
+        void closeHttpPipeline() {
+            if (httpPipeline != null) httpPipeline.destroy();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void modelSelectedReportResumesTheOriginalTaskAndStillRequiresWriteConfirmation(String endpoint)
+                throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+
+            JsonNode resumed = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(resumed.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+            assertThat(resumed.path("sessionId").asText()).isEqualTo(sessionId);
+            assertThat(resumed.path("metadata").path("taskResumed").asBoolean()).isTrue();
+            assertThat(resumed.path("message").asText())
+                    .contains("回到刚才的「完成工序」", "100")
+                    .doesNotContain("上次您查询的是", "actualQuantity", "taskId");
+            assertThat(sessions.values().stream().filter(s -> INTENT.equals(s.getKnownIntentCode())))
+                    .containsExactly(sessions.get(sessionId));
+            assertThat(sessions.get(sessionId).getStatus()).isEqualTo(SessionStatus.ACTIVE);
+            assertThat(sessions.get(sessionId).getCollectedParameters()).containsEntry("actualQuantity", "100");
+            verify(aiIntentService).recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), eq(USER), eq(ROLE),
+                    eq(sessionId), any(), any(), anyList(), anyMap());
+            verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+
+            JsonNode confirm = httpTurn(endpoint, "1", sessionId, ROLE);
+            assertThat(confirm.path("status").asText()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            assertThat(confirm.path("metadata").path("previewParams").path("actualQuantity").asText()).isEqualTo("100");
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void newNumberDoesNotResumeTheSuspendedTask(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+
+            JsonNode result = httpTurn(endpoint, "继续报工1830", sessionId, ROLE);
+
+            assertThat(result.path("intentCode").asText()).isEqualTo(INTENT);
+            assertThat(result.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+            assertThat(result.path("sessionId").asText()).isNotEqualTo(sessionId);
+            assertStillSuspended(result, sessionId);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void newlyExtractedValueWithoutDigitsDoesNotResumeTheSuspendedTask(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            doReturn(Map.of("taskId", "101")).when(dispatch)
+                    .extractParametersWithLLM(eq(F), eq("继续报工，红烧肉"), eq(completeTool), anyMap());
+
+            JsonNode result = httpTurn(endpoint, "继续报工，红烧肉", sessionId, ROLE);
+
+            assertThat(result.path("intentCode").asText()).isEqualTo(INTENT);
+            assertThat(result.path("status").asText()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            assertThat(result.path("metadata").path("previewParams").path("taskId").asText()).isEqualTo("101");
+            assertStillSuspended(result, sessionId);
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void differentModelSelectionLeavesTheReportSuspended(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+
+            JsonNode result = httpTurn(endpoint, "继续盘点", sessionId, ROLE);
+
+            assertThat(result.path("intentCode").asText()).isEqualTo("REPORT_INVENTORY");
+            assertThat(result.path("status").asText()).isEqualTo("SUCCESS");
+            assertStillSuspended(result, sessionId);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void viewerCannotRestoreOrExecuteTheSuspendedWrite(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, "viewer");
+
+            assertThat(result.path("status").asText()).isEqualTo("NO_PERMISSION");
+            assertThat(result.path("message").asText()).contains("production:read_write").doesNotContain("100");
+            assertStillSuspended(result, sessionId);
+            verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void ambiguousModelCandidateDoesNotResume(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            String input = "我还要处理那道工序";
+            when(aiIntentService.recognizeIntentWithConfidence(eq(input), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), anyList(), anyMap()))
+                    .thenReturn(recognized(input).toBuilder().requiresConfirmation(true).build());
+
+            JsonNode result = httpTurn(endpoint, input, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+        }
+
+        private void assertStillSuspended(JsonNode result, String sessionId) {
+            assertThat(result.path("metadata").path("taskResumed").asBoolean()).isFalse();
+            assertThat(result.path("message").asText()).doesNotContain("回到刚才");
+            assertThat(sessions.get(sessionId).getStatus()).isEqualTo(SessionStatus.SUSPENDED);
+        }
+
+        private String suspendReportThroughHttp(String endpoint) throws Exception {
+            JsonNode first = httpTurn(endpoint, TURN1, null, ROLE);
+            assertThat(first.path("intentCode").asText()).isEqualTo(INTENT);
+            assertThat(first.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+            String sessionId = first.path("sessionId").asText();
+            assertThat(sessionId).isNotBlank();
+            assertThat(sessions.get(sessionId).getCollectedParameters()).containsEntry("actualQuantity", "100");
+
+            JsonNode interruption = httpTurn(endpoint, REPORT_TURN, sessionId, ROLE);
+            assertThat(interruption.path("intentCode").asText()).isEqualTo("REPORT_PRODUCTION");
+            assertThat(interruption.path("status").asText()).isEqualTo("SUCCESS");
+            assertThat(interruption.path("sessionId").asText()).isEqualTo(sessionId);
+            assertThat(sessions.get(sessionId).getStatus()).isEqualTo(SessionStatus.SUSPENDED);
+            return sessionId;
+        }
+
+        private void setupResumeHttp() throws Exception {
+            twoTasks();
+            when(toolRegistry.isToolEnabledForFactory(F, completeTool.getToolName())).thenReturn(true);
+            doCallRealMethod().when(dispatch)
+                    .executeWithTool(eq(completeTool), eq(F), any(), eq(complete), eq(USER), eq(ROLE), any());
+            complete.setRequiredPermission("production:read_write");
+            IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
+            when(permissionGate.check(eq(complete), eq(USER), eq(ROLE)))
+                    .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+            when(permissionGate.check(eq(complete), eq(USER), eq("viewer")))
+                    .thenReturn(IntentPermissionGate.PermissionCheck.denied("production:read_write"));
+            ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
+
+            AIIntentConfig report = stubRead("REPORT_PRODUCTION", "生产报表");
+            AIIntentConfig inventory = stubRead("REPORT_INVENTORY", "库存盘点");
+            when(aiIntentService.recognizeIntentWithConfidence(anyString(), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), anyList(), anyMap())).thenAnswer(call -> {
+                        String input = call.getArgument(0);
+                        return switch (input) {
+                            case REPORT_TURN -> recognized(input).toBuilder().bestMatch(report).build();
+                            case "继续盘点" -> recognized(input).toBuilder().bestMatch(inventory).build();
+                            // Python fallback picks the write target and leaves write confirmation to Java.
+                            case RESUME_TURN -> recognized(input).toBuilder().requiresConfirmation(true)
+                                    .timingMs(Map.of("fallbackWriteHeld", 1L)).build();
+                            default -> recognized(input);
+                        };
+                    });
+
+            httpPipeline = OrdinaryEntryPipeline.pipeline(orchestrator);
+            ConversationMemoryService memory = (ConversationMemoryService)
+                    ReflectionTestUtils.getField(orchestrator, "conversationMemoryService");
+            IntentExecutorServiceImpl executor = new IntentExecutorServiceImpl(orchestrator, httpPipeline, null, memory);
+            ReflectionTestUtils.setField(executor, "streamTurnCollector",
+                    new StreamTurnCollector(httpPipeline, orchestrator));
+            JwtUtil jwt = mock(JwtUtil.class);
+            when(jwt.getUserIdFromToken(anyString())).thenReturn(USER);
+            when(jwt.getRoleFromToken(anyString())).thenAnswer(call -> call.getArgument(0));
+            AIIntentConfigController controller = new AIIntentConfigController(
+                    aiIntentService, executor, null, null, null, jwt, null);
+            mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        }
+
+        private AIIntentConfig stubRead(String code, String name) {
+            AIIntentConfig intent = AIIntentConfig.builder().intentCode(code).intentName(name)
+                    .intentCategory("QUERY").businessType("FACTORY").sensitivityLevel("LOW").isActive(true).build();
+            when(aiIntentService.getIntentByCode(F, code)).thenReturn(Optional.of(intent));
+            doAnswer(call -> IntentExecuteResponse.builder().status("SUCCESS").intentRecognized(true)
+                    .intentCode(code).message(name).build()).when(dispatch)
+                    .buildNoToolResponse(argThat(candidate -> candidate != null && code.equals(candidate.getIntentCode())));
+            return intent;
+        }
+
+        private JsonNode httpTurn(String endpoint, String input, String sessionId, String role) throws Exception {
+            IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(input).sessionId(sessionId).build();
+            AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, role);
+            MvcResult result = mvc.perform(post("/api/mobile/{factoryId}/ai-intents" + endpoint, F)
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                            .header("Authorization", "Bearer " + role).contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(body)))
+                    .andExpect(status().isOk()).andReturn();
+            if (!endpoint.endsWith("/stream")) {
+                return json.readTree(result.getResponse().getContentAsByteArray()).path("data");
+            }
+            result.getAsyncResult(10_000);
+            String stream = mvc.perform(asyncDispatch(result)).andExpect(status().isOk()).andReturn()
+                    .getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            List<String> lines = stream.lines().toList();
+            int event = lines.indexOf("event:result");
+            assertThat(event).as(stream).isGreaterThanOrEqualTo(0);
+            return json.readTree(lines.get(event + 1).stripLeading().substring("data:".length()));
         }
 
         @Test

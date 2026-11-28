@@ -99,6 +99,10 @@ class ConversationTaskStateIsolationTest {
                 .contains("INTENT_A").contains("INTENT_B").doesNotContain("INTENT_X").doesNotContain("INTENT_Y");
         // 别人的挂起任务恢复不到我这里
         assertThat(service.tryResume(factory, 9L, "继续", s -> Optional.empty(), c -> List.of(c))).isEmpty();
+        assertThat(service.tryResumeSelectedTask(factory, 7L, "INTENT_X", "继续甲任务", false,
+                List::of, null)).isEmpty();
+        assertThat(service.tryResumeSelectedTask(factory, 7L, "INTENT_Y", "继续乙任务", false,
+                List::of, null)).isEmpty();
 
         // 栈深上限: 再挂两个, 最早的被丢弃
         for (String code : List.of("INTENT_C", "INTENT_D")) {
