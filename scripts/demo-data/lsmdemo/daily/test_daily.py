@@ -293,6 +293,35 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(keys.call_count, 2)
         control.mutation.assert_not_called()
 
+    def test_fresh_chain_logs_in_before_scoped_accounting_period_read(self):
+        day = date(2026, 11, 29)
+        with tempfile.TemporaryDirectory() as directory:
+            chain = DailyChain(Path(directory), day, 1, Mock(), {"started": 1}, {})
+            session = chain.session
+            actors = []
+
+            def login(username=PILOT["USER"], role="factory_super_admin", _password_var=None):
+                actors.append(role)
+                chain.bearer = role
+
+            def open_period(request, *, timeout):
+                self.assertEqual(actors, ["quality_inspector", "factory_super_admin"])
+                self.assertEqual(request.get_header("Authorization"), "Bearer factory_super_admin")
+                self.assertEqual(request.get_method(), "GET")
+                self.assertTrue(request.full_url.endswith(TENANT + "/finance/accounting-periods/status?year=2026&month=11"))
+                period = {"status": "OPEN", "factoryId": "LSMDEMO", "year": 2026, "month": 11}
+                response = io.BytesIO(json.dumps({"success": True, "data": period}).encode())
+                response.status = 200
+                return response
+
+            with (patch.object(chain, "preflight"), patch.object(chain, "login", side_effect=login),
+                  patch.object(session, "open", side_effect=open_period) as transport,
+                  patch.object(chain, "supplier_inputs", side_effect=RuntimeError("input sentinel"))):
+                with self.assertRaisesRegex(RuntimeError, "input sentinel"):
+                    chain.execute_plan(valid_plan(day, 1)["batches"][0], CATALOG, {})
+            transport.assert_called_once()
+            self.assertEqual(chain.write_requests, [])
+
     def test_fefo_old_lot_is_used_first_and_exact_sources_conserve(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = DailyChain.__new__(DailyChain)

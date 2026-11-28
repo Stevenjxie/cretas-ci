@@ -401,10 +401,10 @@ class DailyChain(EXPAND["Expansion"]):
 
     def execute_plan(self, plan, catalog, mapping):
         self.preflight()
-        self.period_open()
         # Validate both actors before the first business mutation.
         self.login("lsmdemo_quality_insp", "quality_inspector", "LSMDEMO_QUALITY_PASSWORD")
         self.login()
+        self.period_open()
         packs = plan["planned_boxes"]
         price, purchases = self.supplier_inputs()
         require(price * packs < 5000, "Sales approval threshold would be exceeded")
