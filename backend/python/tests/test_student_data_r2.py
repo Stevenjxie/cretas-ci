@@ -1,7 +1,9 @@
 """Acceptance gates for TS-DATA-GEN-R2 without external inference."""
+import json
 import random
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/finetune")
 import student_r2
 from student_curve import file_hash, read, score, write
 from student_fingerprint import audit_split, ngram_report, split_for
+from student_luna import Luna, LunaStop
 from student_plan import evidence_plan, fixture, verify_negative
 from student_scenarios import project
 
@@ -111,3 +114,26 @@ def test_review_rejects_more_than_two_wrong_labels():
                 "note": "fixture check"} for j, r in enumerate(sampled)]
     with pytest.raises(ValueError, match="3/100"):
         student_r2.review(rows, verdict)
+
+
+def test_recalled_option_round_trips_to_catalog_intent():
+    intent = "MATERIAL_BATCH_WIP_QUERY"
+    source = SimpleNamespace(read=[intent], table={intent: {"name": "在制批次", "description": "查看在制品批次"}})
+    control = {"intent": intent, "action": "select", "state": {}}
+    visible, expected, mapping = student_r2.option_case(source, random.Random(1), control, [intent])
+    assert visible["options"][0]["id"] == expected["option"]
+    assert mapping[expected["option"]] == intent
+
+
+def test_luna_counts_unsettled_reservation_on_restart(tmp_path, monkeypatch):
+    ledger = tmp_path / "cost.jsonl"
+    ledger.write_text(json.dumps({"call": 1, "cost_upper_usd": 11.999, "state": "pending"}) + "\n",
+                      encoding="utf-8")
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", "synthetic-test-credential")
+
+    def no_client(**_):
+        pytest.fail("Budget stop must precede network access")
+
+    monkeypatch.setattr("student_luna.httpx.Client", no_client)
+    with pytest.raises(LunaStop, match=r"US\$12"):
+        Luna(ledger).batch("write", "Return JSON", [{"id": "synthetic"}])

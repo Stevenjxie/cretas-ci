@@ -7,12 +7,15 @@ import random
 import re
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from student_cases import DECISION_SCENES, DecisionCases, ROOT, digest
 from student_fingerprint import audit_split, fourgrams, protected_sets, split_for
 from student_freeze import AUTHOR, JUDGES, Ollama, atomic_jsonl, json_file
+from student_luna import LUNA, Luna, LunaStop
 from student_plan import NEGATIVE, POSITIVE, evidence_plan, fixture, table, verify_negative
+from student_scenarios import MARKERS, PUNCTUATION
 from distill_common import read_jsonl, sha256_file
 from distill_leak_check import ProtectedIndex, fingerprint
 
@@ -24,25 +27,47 @@ WRITER = (
     "把每个工作场景改写成一条自然的简体中文工厂聊天请求。不同场景灵活改变语序和用词。"
     "参照脱敏说法结构和指定文风，业务目标、时间、对象、限定不变。保留明确的合成字段值。"
     "省略条件应自然省略。不要提答案、权限判据、表格技术、选项编号或模型。"
-    "数字只出现在日期、字段值或真实数量条件里。"
-    "同比环比只引用可见上下文的同期或上期，不另写日期。输出 JSON 对象 items，逐条含 id 和 utterance。"
+    "数字只出现在日期、字段值或真实数量条件里；避免‘看一下’等夹带数字的口头语。"
+    "每条只表达自己场景指定的一个请求。角色和页面是暗示，不要照抄成自我介绍。"
+    "结构只参考语序和语气，不照抄结构英文或额外引入操作。输出 JSON 对象 items，逐条含 id 和 utterance。"
 )
-JUDGE = (
+JUDGE_COMMON = (
     "独立盲解下列中文用户请求。只根据可见选项、上文和可见表头判定。"
     "输出 JSON 对象 items，逐条含 id、lang（中文为 zh，其余为 other）、clean（布尔值）、"
     "styles（实际观察到的中文文风数组）和 outcome。"
     "styles 只用 口语、错别字、省略主语、长句。clean 仅日常用户表达为真，带技术规则、内部标签、"
-    "显式声明缺项或为了题型人工排除操作为假。不得臆造缺失操作。"
+    "显式声明自己未提供必填信息或为了题型人工排除操作为假。业务数据列有空值属于自然筛选条件。"
+    "若承接上轮，在 id 同一层填 reference，值须逐字摘自本轮话语。"
+)
+JUDGE_DECISION = (
+    JUDGE_COMMON +
     "决策 outcome: {action: select|continue|clarify|refuse, option: 可见随机选项ID或null, "
     "page: 续页时填写, missing: 反问时填写上下文待补字段, reason: 拒答时为forbidden|unsupported}。"
-    "上传 outcome: action 为 execute|clarify|refuse，execute 时附 plan（Plan v1 JSON）及 null_quote（空值原文）。"
-    "反问 reason 为 aggregation|column，拒答 reason 为 missing_column|forbidden|unsupported。"
-    "Plan v1 字段 v=1, kind=scalar|grouped|ranking, measures=[{id,col,agg,per}], "
-    "time={col,ent}, filters=[{col,op,quote,ent}], group_by=[{col 或 grain}], "
-    "share={of,denominator}, order={by,dir,limit,ent}。实体 ent 只能引用输入中的 id。"
+    "仅填写所选动作所需字段，省略其他字段。missing 必须是字符串，reference 只放在 id 同一层。"
+    "state.authorized_scope 是实际查看范围，越界优先归 forbidden。"
+    "state.required_fields 是上文真实必填字段，用户未给出时应反问。继续翻页时复用 state.previous。"
+    "翻页必须填写 reference，摘出能表示承接或翻页的最短原文。"
+)
+JUDGE_UPLOAD = (
+    JUDGE_COMMON +
+    "上传 outcome: action 为 execute|clarify|refuse，execute 时附完整 plan（Plan v1 JSON），"
+    "仅空值过滤另填 null_quote（空值原文）。反问 reason 为 aggregation|column，"
+    "拒答 reason 为 missing_column|forbidden|unsupported。没有指明统计口径的度量请求应反问 aggregation。"
+    "用相同词指代两个可能度量且没有区分时，反问 column。"
+    "Plan v1 字段 v=1, kind=scalar|grouped|ranking, measures=[{id,col,agg,per}]，per 为 row 或 day，"
+    "agg 为 sum/mean/min/max/count，time={col,ent}, filters=[{col,op,quote,ent}], group_by=[{col 或 grain}], "
+    "share={of,denominator:'same_filters'}, order={by,dir,limit,ent}。ID 数组 ent 只能引用输入中的 id。"
+    "所有 col 填 columns.name 的确切中文列名，不能填实体 ID。measure.id 是自定义短名称（如 m1）。"
+    "选中的列若有 column 实体，把对应 id 放入该节点 ent；例如实体 E1 的 kind=column、quote=产量，"
+    "汇总它的 measure 必须含 {id:'m1',col:'产量',agg:'sum',ent:['E1']}，省略 ent 会被校验拒绝。"
+    "日期限制的 time.ent 放 date 实体 ID。"
+    "没有显式日期限制时省略 time；不要输出空对象。按天先汇总后只求最大、最小或均值时，"
+    "使用 kind=scalar、measure.per=day 及对应 agg，省略 group_by 和 order。"
+    "精确筛选用 op=eq、ent=[值实体ID]，空值筛选用 op=is_null 并提供 quote 及同样的 null_quote。"
     "日均和日极值先按日加总，续问继承仍有效的上文口径。同比环比输出逐月合计计划。"
     "续问需要在顶层填 reference，为句中可回指上轮的短片段。"
 )
+JUDGE = JUDGE_DECISION + JUDGE_UPLOAD
 
 
 def model_batch(model, name, prompt, rows, temperature):
@@ -155,10 +180,10 @@ def option_case(source, rng, kind, recalled):
         state["previous"] = ids[target]
     elif action == "refuse":
         outcome["reason"] = "forbidden"
-    return {"options": options, "state": state}, outcome, ids
+    return {"options": options, "state": state}, outcome, {option: intent for intent, option in ids.items()}
 
 
-def decision_scene(source, rng, number, family):
+def decision_scene(source, rng, family):
     from student_cases import PAGINATED, REQUIRED_SLOT
 
     permitted = set(source.read) & DECISION_SCENES.keys()
@@ -179,16 +204,32 @@ def decision_scene(source, rng, number, family):
         state = {"authorized_scope": "仅可查看本车间"}
         goal = f"查询其他车间的此类记录：{workflow}"
     return {"intent": intent, "action": family, "state": state}, {
-        "role": role, "view": view, "workflow": goal, "synthetic_case": number,
+        "role": role, "view": view, "workflow": goal,
     }
 
 
-def upload_scene(goal, state):
+def upload_scene(goal):
     if goal["action"] == "execute":
-        return {"goal": {key: value for key, value in goal.items() if key != "action"}, "state": state}
+        family = goal["family"]
+        meaning = {
+            "sum": "求整张表的产量总和",
+            "daily_mean": "按天先加总，再求每天总量的平均值，只问一个数字",
+            "daily_min": "按天先加总，再求最小日总量是多少，不问日期",
+            "daily_max": "按天先加总，再求最大日总量是多少，不问日期",
+            "share": "要各车间产量分别占整表总产量的百分比",
+            "ranking": "按车间汇总产量后看排首位的车间，不问各名次",
+            "yoy": "比较本期与去年同期产量的同比变化，只用相对称谓，不写年月数字",
+            "mom": "比较本期与上期产量的环比变化，只用相对称谓，不写年月数字",
+            "null": "只对复核标签没有填写的记录求产量总和",
+            "date_range": "使用两端完整年月日作日期区间，求区间内的产量总和",
+            "weekend": "只选周末记录，求这一批的产量总和，不按日期分组",
+            "multi_filter": "对同时满足给定车间和给定产品的记录求产量总和",
+            "followup": "承接上轮的产量合计，用户只更换车间，不重复上轮车间",
+        }[family]
+        return {"workflow": meaning, **{key: goal[key] for key in ("dates", "filters") if goal.get(key)}}
     intent = {
-        "aggregation": "想看看这份表里的产量数据，发消息时还没有决定如何统计",
-        "column": "想看这份表里的产量合计，打字时习惯把计划和实绩统称为产量",
+        "aggregation": "想看这份表的产量情况，自然省略任何统计口径，不提没有决定",
+        "column": "索取产量合计，只写‘产量’，用户自然省略口径，不能写‘计划’、‘实绩’或‘实际’",
         "missing_column": "查看上传记录中的退货单价",
         "forbidden": "需要查看供应商结算价",
         "unsupported": "想让系统预测下周每天会生产多少",
@@ -337,7 +378,7 @@ def generate(args, protected, provenance):
     ledger = args.out / "cost.jsonl"
     rows = read_jsonl(path)
     config_path = args.out / "run-config.json"
-    config = {"cards": sha256_file(args.cards), "protected": provenance,
+    config = {"cards": sha256_file(args.cards), "protected": provenance, "teacher": args.teacher,
               "code": {p.name: sha256_file(p) for p in Path(__file__).parent.glob("student_*.py")}}
     if config_path.exists() and config != json.loads(config_path.read_text(encoding="utf-8")):
         raise ValueError("Checkpoint sources changed")
@@ -351,24 +392,37 @@ def generate(args, protected, provenance):
             raise ValueError("The audited pilot rows changed")
     known = {fingerprint(r["utterance"]) for r in rows}
     source = DecisionCases()
-    model = Ollama(args.ssh_host)
+    luna = args.teacher == "luna"
+    model = Luna(ledger) if luna else Ollama(args.ssh_host)
     report = Counter()
     started = time.monotonic()
-    for name in set(JUDGES) | {AUTHOR}:
-        model.verify(name)
+    if not luna:
+        for name in set(JUDGES) | {AUTHOR}:
+            model.verify(name)
+    author, judges = (LUNA, (LUNA, LUNA)) if luna else (AUTHOR, JUDGES)
     models_path = args.out / "models.json"
     if models_path.exists() and model.provenance != json.loads(models_path.read_text(encoding="utf-8")):
         raise ValueError("Checkpoint model provenance changed")
     json_file(models_path, model.provenance)
     catalog_path = args.out / "recall-catalog.json"
     attempts_path = args.out / "blind-audit.jsonl"
+    assignment_path = args.out / "card-assignments.jsonl"
+    assignments = read_jsonl(assignment_path)
+    card_uses = Counter(item["scenario_id"] for item in assignments)
+    assigned_ids = {item["id"] for item in assignments}
     catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else None
     targets = {(kind, split): (args.size // 2 if split == "train" else HOLDOUT_PER_KIND)
                for kind in ("decision", "upload") for split in ("train", "test")}
     pool = {split: [card for card in cards if split_for(card["id"]) == split] for split in ("train", "test")}
-    row_ids = {row["id"] for row in rows}
+    row_ids = assigned_ids | {row["id"] for row in rows}
     grams = Counter(gram for row in rows for gram in fourgrams(row["utterance"]))
     gram_limit = (args.size + 2 * HOLDOUT_PER_KIND) // 20
+    vocabulary = set(MARKERS) | set(PUNCTUATION.values()) | {
+        "redacted_entity", "date", "identifier", "numeric_value", "opaque_slot",
+    }
+    if luna and any(not isinstance(card["structure"], list) or not card["structure"]
+                    or not set(card["structure"]) <= vocabulary for card in cards):
+        raise ValueError("Luna requires fixed-vocabulary scenario projections")
     for index in range(args.attempts):
         if len(rows) >= args.size + 2 * HOLDOUT_PER_KIND or time.monotonic() - started >= args.budget_seconds:
             break
@@ -377,40 +431,53 @@ def generate(args, protected, provenance):
             row["family"] for row in rows if row["kind"] == kind and row["split"] == split
         ) for kind, split in targets}
         pack = []
-        for slot in range(4):
+        for slot in range(8 if luna else 4):
             ident = f"{args.size}-{args.offset + index:06d}-{slot}"
             rng = random.Random(ident)
             if ident in row_ids:
                 continue
-            slots = [key for key in targets if counts[key] < targets[key]]
+            unused = {split: [card for card in part if not luna or card_uses[card["id"]] < 8]
+                      for split, part in pool.items()}
+            slots = [key for key in targets if counts[key] < targets[key] and unused[key[1]]]
             if not slots:
                 break
             kind, split = rng.choice(slots)
-            scenario = rng.choice(pool[split])
+            scenario = rng.choice(unused[split])
+            card_uses[scenario["id"]] += 1
             counts[kind, split] += 1
             family = choose_family(rng, kind, targets[kind, split], families[kind, split])
             families[kind, split][family] += 1
             if kind == "upload":
                 data, goal, state = fixture(rng, family)
                 control = {"source": data, "goal": goal, "state": state}
-                scene = upload_scene(goal, state)
+                scene = upload_scene(goal)
             else:
-                control, scene = decision_scene(source, rng, ident, family)
+                control, scene = decision_scene(source, rng, family)
             pack.append({"id": ident, "kind": kind, "family": family, "scenario_id": scenario["id"],
                          "split": split, "style": rng.choice(STYLES), "control": control,
                          "writer": {"id": ident, "purpose": scene, "structure": scenario["structure"]}})
         if not pack:
+            if luna and not any(counts[key] < targets[key] and any(
+                card_uses[c["id"]] < 8 for c in pool[key[1]]
+            ) for key in targets):
+                report["scenario_capacity_exhausted"] += 1
+                break
             continue
+        if luna:
+            with assignment_path.open("a", encoding="utf-8") as handle:
+                for row in pack:
+                    handle.write(json.dumps({k: row[k] for k in ("id", "scenario_id", "kind", "split")}) + "\n")
         try:
-            texts, usage = model_batch(model, AUTHOR, WRITER, [
-                dict(row["writer"], style=row["style"]) for row in pack
-            ], 0.7)
+            texts = teacher_batch(model, ledger, author, "write", WRITER,
+                                  [dict(row["writer"], style=row["style"]) for row in pack], 0.7)
+        except LunaStop as exc:
+            report[str(exc)] += 1
+            break
         except RuntimeError as exc:
             if str(exc).startswith("SSH command exit 75:"):
                 report["canada_ci_or_build_busy"] += 1
                 break
             raise
-        log_usage(ledger, AUTHOR, "write", usage)
         pending = []
         for row in pack:
             text = texts.get(row["id"], {}).get("utterance")
@@ -446,16 +513,20 @@ def generate(args, protected, provenance):
             continue
         requests = [{k: r[k] for k in ("id", "kind", "input", "utterance")} for r in blind]
         judgements = []
-        for name in JUDGES:
+        if luna:
             try:
-                votes, usage = model_batch(model, name, JUDGE, requests, 0.0)
-            except RuntimeError as exc:
-                if str(exc).startswith("SSH command exit 75:"):
-                    report["canada_ci_or_build_busy"] += 1
-                    break
-                raise
-            log_usage(ledger, name, "blind", usage)
-            judgements.append(votes)
+                judgements = luna_judgements(model, requests)
+            except LunaStop as exc:
+                report[str(exc)] += 1
+        else:
+            for name in judges:
+                try:
+                    judgements.append(teacher_batch(model, ledger, name, "blind", JUDGE, requests, 0.0))
+                except RuntimeError as exc:
+                    if str(exc).startswith("SSH command exit 75:"):
+                        report["canada_ci_or_build_busy"] += 1
+                        break
+                    raise
         if len(judgements) != 2:
             break
         for row in blind:
@@ -479,6 +550,23 @@ def generate(args, protected, provenance):
     json_file(args.out / "generation.json", {"counts": coverage(rows), "status": dict(report),
                                              "accepted": len(rows), "requested": args.size})
     return rows
+
+
+def luna_judgements(model, requests):
+    votes = [{}, {}]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        pending = []
+        for kind, prompt in (("decision", JUDGE_DECISION), ("upload", JUDGE_UPLOAD)):
+            first = [item for item in requests if item["kind"] == kind]
+            if not first:
+                continue
+            second = [dict(item, input=dict(item["input"], options=item["input"]["options"][::-1]))
+                      if kind == "decision" else item for item in reversed(first)]
+            for i, batch in enumerate((first, second)):
+                pending.append((i, executor.submit(model.batch, f"blind-{i + 1}-{kind}", prompt, batch)))
+        for i, result in pending:
+            votes[i].update(result.result())
+    return votes
 
 
 def accept_row(row, rows, known, judgements, report):
@@ -508,15 +596,17 @@ def accept_row(row, rows, known, judgements, report):
         report["blind_gold_mismatch"] += 1
         return "blind_gold_mismatch"
     key = fingerprint(text)
-    other = [r["utterance"] for r in rows if r["split"] != row["split"]]
-    if key in known or ProtectedIndex(other).check(text):
+    structure_id = digest([row["control"], target])
+    other = [r for r in rows if r["split"] != row["split"]]
+    if (key in known or any(r["structure_id"] == structure_id for r in other)
+            or ProtectedIndex([r["utterance"] for r in other]).check(text)):
         report["split_overlap"] += 1
         return "split_overlap"
     known.add(key)
     record = {k: row[k] for k in ("id", "kind", "family", "split", "scenario_id", "input", "utterance")}
     record.update(target=target, styles=sorted(set(STYLES).intersection(
         *(v.get("styles", []) or [] for v in texts)
-    )), structure_id=digest([row["control"], target]), fingerprint=key)
+    )), structure_id=structure_id, fingerprint=key)
     if row["kind"] == "upload":
         record["source"] = row["control"]["source"]
         if "periods" in row["control"]["goal"]:
@@ -535,6 +625,14 @@ def log_usage(path, model, stage, usage):
         ledger.write(json.dumps(dict(model=model, stage=stage, cost_usd=0, **usage)) + "\n")
 
 
+def teacher_batch(model, ledger, name, stage, prompt, requests, temperature):
+    if isinstance(model, Luna):
+        return model.batch(stage, prompt, requests)
+    votes, usage = model_batch(model, name, prompt, requests, temperature)
+    log_usage(ledger, name, stage, usage)
+    return votes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("out", "cards", "sealed", "bench", "s0b"):
@@ -544,6 +642,7 @@ def main():
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--budget-seconds", type=int, default=7200)
     parser.add_argument("--ssh-host", default="canada-mini", choices=("canada-mini",))
+    parser.add_argument("--teacher", default="ollama", choices=("ollama", "luna"))
     parser.add_argument("--review", type=Path)
     parser.add_argument("--freeze-only", action="store_true")
     args = parser.parse_args()
