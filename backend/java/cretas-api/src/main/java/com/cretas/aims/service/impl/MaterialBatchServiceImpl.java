@@ -1595,6 +1595,12 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
     @Override
     @DataScope("created_by")
     public LowStockAssessment assessLowStock(String factoryId) {
+        return assessLowStock(factoryId, null);
+    }
+
+    @Override
+    @DataScope("created_by")
+    public LowStockAssessment assessLowStock(String factoryId, String materialCategory) {
         List<Map<String, Object>> warnings = new ArrayList<>();
         List<UnconfiguredMaterial> missingThresholds = new ArrayList<>();
         int visibleMaterialCount = 0;
@@ -1640,6 +1646,9 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         // 3. 对比阈值，生成预警
         for (com.cretas.aims.entity.RawMaterialType mt : materialTypes) {
             if (visibleMaterialTypeIds != null && !visibleMaterialTypeIds.contains(mt.getId())) {
+                continue;
+            }
+            if (materialCategory != null && !materialCategory.isBlank() && !materialCategory.equals(mt.getCategory())) {
                 continue;
             }
             visibleMaterialCount++;

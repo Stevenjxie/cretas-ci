@@ -21,7 +21,7 @@
 <template>
   <div class="purchaser-workdesk">
     <DigitalEmployeeFrame :enabled="digitalEmployee" role="purchase" :busy="loading || employeeNavigationPending" :error="errorMessage" :factory-id="factoryId" :factory-name="authStore.factoryName" :paths="employeePaths" :can-write="employeeCanWrite" :wholesale-mode="wholesaleMode">
-    <DigitalEmployeeConversation :scope-key="`${factoryId}:${actorId}:${authStore.currentRole || ''}:${employeeNavigationPending}`" v-if="digitalEmployee" v-model="userInput" :busy="loading || employeeNavigationPending" :error="errorMessage" :response="formattedText" :result-title="resultTitle" :response-status="responseStatus" :clarification-choices="employeeIntent.clarificationQuestions.value" employee-name="采购数字专员" scope-label="供应商、采购与库存预警" :quick-questions="['查询采购订单']" @send="handleEmployeeQuestion" @retry="sendQuery()" @reset="resetDigitalConversation">
+    <DigitalEmployeeConversation :scope-key="`${factoryId}:${actorId}:${authStore.currentRole || ''}:${employeeNavigationPending}`" v-if="digitalEmployee" v-model="userInput" :busy="loading || employeeNavigationPending" :error="errorMessage" :response="formattedText" :result-title="resultTitle" :response-status="responseStatus" :clarification-choices="employeeIntent.clarificationQuestions.value" employee-name="采购数字专员" scope-label="供应商、采购与库存预警" :quick-questions="['查询采购订单']" @send="handleEmployeeQuestion" @retry="retryQuery" @reset="resetDigitalConversation">
       <template #action>
         <UButton data-testid="workdesk-low-stock-check" icon="i-lucide-package-search" :disabled="loading || employeeNavigationPending" @click="checkLowStock">{{ i18n.global.t('common.ask.prompt.stockAlerts') }}</UButton>
         <UButton v-if="employeeCanWrite && employeePaths.includes('/procurement/orders')" icon="i-lucide-file-plus" @click="openEmployeeOrder">交给采购单办理</UButton>
@@ -533,6 +533,8 @@ const factoryId = computed(() => authStore.factoryId || '');
 const router = useRouter();
 const responseStatus = ref('');
 const lastEmployeeQuestion = ref('');
+type PurchaserReadIntent = 'PURCHASER_WEEKLY_PLAN' | 'MATERIAL_LOW_STOCK_ALERT';
+let lastReadQuery: { text: string; intentCode?: PurchaserReadIntent; includeSupplemental: boolean } | undefined;
 function handleEmployeeQuestion(question: string) {
   userInput.value = question;
   lastEmployeeQuestion.value = question;
@@ -552,6 +554,7 @@ function resetDigitalConversation() {
   responseStatus.value = '';
   userInput.value = '';
   lastEmployeeQuestion.value = '';
+  lastReadQuery = undefined;
 }
 function openEmployeeOrder() {
   if (props.employeeNavigationPending || !props.employeeCanWrite || !props.employeePaths.includes('/procurement/orders')) return;
@@ -630,12 +633,19 @@ async function checkLowStock() {
   await sendQuery('MATERIAL_LOW_STOCK_ALERT');
 }
 
-async function sendQuery(intentCode?: 'PURCHASER_WEEKLY_PLAN' | 'MATERIAL_LOW_STOCK_ALERT', includeSupplemental = false) {
+function retryQuery() {
+  if (!lastReadQuery) return;
+  const { text, intentCode, includeSupplemental } = lastReadQuery;
+  void sendQuery(intentCode, includeSupplemental, text);
+}
+
+async function sendQuery(intentCode?: PurchaserReadIntent, includeSupplemental = false, text = userInput.value) {
   const autoTrigger = intentCode === 'PURCHASER_WEEKLY_PLAN';
   if (props.employeeNavigationPending) return;
   const isCurrentOperation = scopedRequests.capture();
-  const query = userInput.value.trim();
+  const query = text.trim();
   if (loading.value || !query) return;
+  lastReadQuery = { text: query, intentCode, includeSupplemental };
   loading.value = true;
   errorMessage.value = '';
   if (autoTrigger || props.digitalEmployee) {

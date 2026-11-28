@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.service.MaterialBatchService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,31 +70,11 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
 
         var assessment = materialBatchService.assessLowStock(factoryId);
         List<Map<String, Object>> lowStockWarnings = assessment.warnings();
-        List<MaterialBatchService.UnconfiguredMaterial> missing = assessment.missingThresholds();
 
         Map<String, Object> result = new HashMap<>();
         result.put("total", lowStockWarnings.size());
         result.put("warnings", formatWarnings(lowStockWarnings));
-        result.put("missingThresholds", missing);
-
-        String message;
-        if (!lowStockWarnings.isEmpty()) {
-            message = String.format("共有 %d 种原材料库存低于安全水平", lowStockWarnings.size());
-        } else if (assessment.visibleMaterialCount() == 0) {
-            message = "当前可见范围内没有原材料，无法判断库存是否充足";
-        } else if (missing.isEmpty()) {
-            message = "当前可见原材料库存均达到安全库存，暂无低库存预警项";
-        } else {
-            message = "已设置安全库存的原材料暂无低库存预警项";
-        }
-        if (!missing.isEmpty()) {
-            String names = String.join("、", missing.stream()
-                    .map(material -> material.materialName() == null || material.materialName().isBlank()
-                            ? material.materialTypeId() : material.materialName())
-                    .toList());
-            result.put("thresholdNotice", String.format("%d 种物料未设安全库存，无法判断这些物料的库存是否充足：%s", missing.size(), names));
-        }
-        result.put("message", result.containsKey("thresholdNotice") ? message + "。\n" + result.get("thresholdNotice") : message + "。");
+        result.put("message", LowStockAlertText.message(assessment, result));
 
         // 同一句话里还问了「快过期」: 同步给出临期批次 (与 material_expiring_alert 同一服务、同一 7 天口径)
         Object said = params.get("originalUserInput") != null ? params.get("originalUserInput") : params.get("userInput");

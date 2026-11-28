@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.entity.SupplierMaterial;
 import com.cretas.aims.repository.SupplierMaterialRepository;
 import com.cretas.aims.repository.SupplierRepository;
@@ -21,7 +22,7 @@ import com.cretas.aims.ai.tool.WorkdeskRole;
  * 采购员低库存预警 Tool — Sprint 8 P4b 采购员 Workdesk.
  *
  * <p>客户原话 (F006 张权 采购员小赵场景): "下周采购什么? 系统直接告诉我".
- * 这个 Tool 复用 {@link MaterialBatchService#getLowStockWarnings(String)} 业务逻辑
+ * 这个 Tool 复用 {@link MaterialBatchService#assessLowStock(String, String)} 业务逻辑
  * (不重写, 避免 review I-1 类型的 churn), 但提供 Workdesk-tailored 输出 — 加
  * {@code materialCategory} 可选筛选 + 缺口排序 + 推荐补货量字段.
  *
@@ -96,16 +97,9 @@ public class StockAlertWorkdeskTool extends AbstractBusinessTool {
         log.info("stock_alert — factory={} category={}", factoryId, materialCategory);
 
         // 复用业务 Service (不重写)
-        List<Map<String, Object>> raw = materialBatchService.getLowStockWarnings(factoryId);
+        var assessment = materialBatchService.assessLowStock(factoryId, materialCategory);
         List<Map<String, Object>> filtered = new ArrayList<>();
-        for (Map<String, Object> w : raw) {
-            // category filter
-            if (materialCategory != null && !materialCategory.isBlank()) {
-                Object cat = w.get("category");
-                if (cat == null || !materialCategory.equals(cat.toString())) {
-                    continue;
-                }
-            }
+        for (Map<String, Object> w : assessment.warnings()) {
             // 加 recommendedReplenishQty
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("materialTypeId", w.get("materialTypeId"));
@@ -165,34 +159,26 @@ public class StockAlertWorkdeskTool extends AbstractBusinessTool {
         data.put("categoryFilter", materialCategory);
         data.put("warnings", filtered);
 
-        String message;
+        String categoryScope = materialCategory == null || materialCategory.isBlank()
+                ? "" : "品类 [" + materialCategory + "]：";
         if (filtered.isEmpty()) {
-            message = materialCategory != null
-                    ? String.format("品类 [%s] 暂无低库存物料, 采购计划可专注其他品类", materialCategory)
-                    : "当前没有低库存预警, 所有物料库存充足。建议保持现有采购节奏, 持续关注消耗趋势。";
-        } else {
-            // Sprint 12 Task 1: enrich beyond bare summary — include top-N materials so audit
-            // domain-keyword + content_len thresholds pass without ambiguity. Lists up to 3
-            // items with displayHint; truncates rest with count if more.
-            StringBuilder sb = new StringBuilder();
-            sb.append(String.format("共 %d 种物料需要补货%s, 已附推荐补货量 + 缺口排序。",
-                    filtered.size(),
-                    materialCategory != null ? " (品类 [" + materialCategory + "])" : ""));
-            int previewCount = Math.min(3, filtered.size());
-            for (int i = 0; i < previewCount; i++) {
-                Map<String, Object> item = filtered.get(i);
-                Object hint = item.get("displayHint");
-                if (hint != null) {
-                    sb.append("\n").append(i + 1).append(". ").append(hint.toString());
-                }
-            }
-            if (filtered.size() > previewCount) {
-                sb.append("\n其余 ").append(filtered.size() - previewCount).append(" 项物料缺口请在采购计划详情查看。");
-            }
-            sb.append("\n建议优先按缺口大小排序处理, 重点品类 (海鲜 / 调味料 / 包装) 提前联系供应商。");
-            message = sb.toString();
+            return buildSimpleResult(categoryScope + LowStockAlertText.message(assessment, data), data);
         }
-        return buildSimpleResult(message, data);
+
+        StringBuilder sb = new StringBuilder(categoryScope);
+        sb.append("共 %d 种物料需要补货, 已附推荐补货量 + 缺口排序。".formatted(filtered.size()));
+        int previewCount = Math.min(3, filtered.size());
+        for (int i = 0; i < previewCount; i++) {
+            Object hint = filtered.get(i).get("displayHint");
+            if (hint != null) {
+                sb.append("\n").append(i + 1).append(". ").append(hint);
+            }
+        }
+        if (filtered.size() > previewCount) {
+            sb.append("\n其余 ").append(filtered.size() - previewCount).append(" 项物料缺口请在采购计划详情查看。");
+        }
+        sb.append("\n建议优先按缺口大小排序处理, 重点品类 (海鲜 / 调味料 / 包装) 提前联系供应商。");
+        return buildSimpleResult(LowStockAlertText.message(assessment, data, sb.toString()), data);
     }
 
     /** 推荐供应商: 取该原料启用中的供应关系 (首选优先); 没有维护 = null (不编)。 */

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.DataScope;
@@ -27,6 +28,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -116,12 +118,37 @@ class MaterialBatchLowStockDataScopeContractTest {
 
         var result = service.assessLowStock("F006");
 
-        assertThat(result.visibleMaterialCount()).isEqualTo(3);
-        assertThat(result.warnings()).extracting(w -> w.get("materialTypeId")).containsExactly("RM-low");
         assertThat(result.missingThresholds()).containsExactly(
                 new UnconfiguredMaterial("RM-zero", "Zero"), new UnconfiguredMaterial("RM-null", "Null"));
+        assertThat(LowStockAlertText.message(result, new HashMap<>()))
+                .contains("Zero", "Null").doesNotContain("Hidden", "RM-hidden");
+        assertThat(result.visibleMaterialCount()).isEqualTo(3);
+        assertThat(result.warnings()).extracting(w -> w.get("materialTypeId")).containsExactly("RM-low");
         verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
         verify(batchRepository).findByFactoryIdAndCreatedByIn("F006", List.of(101L), Pageable.unpaged());
+    }
+
+    @Test
+    void categoryFiltersWarningsMissingThresholdsAndVisibleCountTogether() {
+        DataScopeContext.push(context(DataScope.ALL, 101L));
+        var low = materialType("RM-low", "Low", "5");
+        low.setCategory("肉类");
+        var missing = materialType("RM-missing", "Missing", null);
+        missing.setCategory("调料");
+        var enough = materialType("RM-enough", "Enough", "5");
+        enough.setCategory("调料");
+        when(materialTypeRepository.findByFactoryIdAndIsActive("F006", true))
+                .thenReturn(List.of(low, missing, enough));
+        when(batchRepository.sumQuantityByMaterialType("F006")).thenReturn(List.<Object[]>of(
+                new Object[]{"RM-low", new BigDecimal("2")}, new Object[]{"RM-enough", new BigDecimal("10")}));
+
+        var result = service.assessLowStock("F006", "调料");
+
+        assertThat(result.visibleMaterialCount()).isEqualTo(2);
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingThresholds()).containsExactly(new UnconfiguredMaterial("RM-missing", "Missing"));
+        verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
+        verify(batchRepository).sumQuantityByMaterialType("F006");
     }
 
     @Test

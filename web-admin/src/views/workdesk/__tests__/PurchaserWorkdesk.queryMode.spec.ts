@@ -109,6 +109,44 @@ describe('PurchaserWorkdesk query mode through mounted user events', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    { label: 'controlled stock check', controlled: true, expected: controlledLowStock },
+    { label: 'free question', controlled: false, expected: freeQuestion },
+  ])('retries a failed $label with its original query mode', async ({ controlled, expected }) => {
+    const answer = { data: { status: 'SUCCESS', intentCode: 'MATERIAL_LOW_STOCK_ALERT', formattedText: '已核对库存', resultData: { warnings: [] } } };
+    post.mockResolvedValue(answer);
+    const wrapper = mount(PurchaserWorkdesk, {
+      props: { digitalEmployee: true, wholesaleMode: true },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          UButton: { template: '<button type="button"><slot /></button>' },
+          UAlert: { template: '<div><slot name="actions" /></div>' },
+        },
+      },
+    });
+    await flushPromises();
+    post.mockClear();
+    post.mockRejectedValueOnce(new Error('库存服务暂不可用'));
+    const conversation = wrapper.findComponent({ name: 'DigitalEmployeeConversation' });
+    if (controlled) {
+      await wrapper.get('[data-testid="workdesk-low-stock-check"]').trigger('click');
+    } else {
+      conversation.vm.$emit('send', query);
+    }
+    await flushPromises();
+    expect(conversation.props('error')).toContain('库存服务暂不可用');
+    expect(post.mock.calls).toEqual([[endpoint, expected]]);
+
+    await wrapper.get('[data-testid="ai-chat-retry"]').trigger('click');
+    await flushPromises();
+    expect(post.mock.calls).toEqual([[endpoint, expected], post.mock.calls[0]]);
+    expect(conversation.props('error')).toBe('');
+    expect(conversation.props('response')).toBe('已核对库存');
+    expect(get).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('sends the exact manual query without a forced intent on a real button click', async () => {
     const wrapper = await openWorkdesk();
     await wrapper.get('.chat-input textarea').setValue(query);

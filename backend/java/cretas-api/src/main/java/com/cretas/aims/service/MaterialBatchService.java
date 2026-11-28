@@ -175,6 +175,8 @@ public interface MaterialBatchService {
 
     LowStockAssessment assessLowStock(String factoryId);
 
+    LowStockAssessment assessLowStock(String factoryId, String materialCategory);
+
     record LowStockAssessment(int visibleMaterialCount, List<Map<String, Object>> warnings,
                               List<UnconfiguredMaterial> missingThresholds) {}
 
