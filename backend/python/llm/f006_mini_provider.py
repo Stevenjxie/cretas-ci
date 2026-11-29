@@ -12,9 +12,15 @@ import sqlite3
 
 import httpx
 
+from common.llm_client import _protected_names_for_egress
 from common.llm_egress_audit import EgressAuditRecord, record_egress
+from common.llm_egress_text import redact_texts
 from common.llm_metrics import llm_caller_context, record_stream_usage
-from food_kb.services.knowledge_retriever import FoodKnowledgeUnavailable, query_food_knowledge
+from food_kb.services.knowledge_retriever import (
+    TOOL_SIMILARITY_THRESHOLD,
+    FoodKnowledgeUnavailable,
+    get_knowledge_retriever,
+)
 from llm.f006_mini_lease import MiniBusy, acquire_host_lease
 
 logger = logging.getLogger(__name__)
@@ -55,18 +61,46 @@ def _usage(frame: dict) -> dict | None:
             "totalTokens": values[0] + values[1]}
 
 
-async def _knowledge_for_question(question: str, factory_id: str) -> dict[str, str] | None:
+async def _knowledge_for_question(question: str) -> dict[str, str] | None:
     async with asyncio.timeout(KB_TIMEOUT_S):
-        docs = await query_food_knowledge(question, factory_id=factory_id)
-    for doc in docs:
-        title = " ".join((doc.title or "").split())[:140]
-        excerpt = (doc.content or "").strip()[:MAX_KB_CONTENT_CHARS]
-        if title and excerpt:
-            return {"title": title, "source": " ".join((doc.source or "").split())[:200],
-                    "effective_date": doc.effective_date or "", "excerpt": excerpt}
-    if docs:
-        raise FoodKnowledgeUnavailable("Food knowledge results have no usable excerpt")
-    return None
+        docs = await get_knowledge_retriever().retrieve(
+            query=question,
+            similarity_threshold=TOOL_SIMILARITY_THRESHOLD,
+            public_regulations_only=True,
+        )
+        for doc in docs:
+            title = " ".join((doc.title or "").split())
+            excerpt = (doc.content or "").strip()
+            if not title or not excerpt:
+                continue
+            source = " ".join((doc.source or "").split())
+            # The question already passed Java's guard. Include it here only
+            # to avoid reusing its placeholders for different names.
+            try:
+                protected_names = await _protected_names_for_egress()
+                checked = redact_texts(
+                    [question, title, source, excerpt], protected_names=protected_names,
+                )
+            except Exception as exc:
+                raise FoodKnowledgeUnavailable("Public knowledge egress check failed") from exc
+            if checked.refused:
+                raise FoodKnowledgeUnavailable("Public knowledge egress check refused")
+            _, title, source, excerpt = checked.texts
+            return {"title": title[:140], "source": source[:200],
+                    "effective_date": doc.effective_date or "", "excerpt": excerpt[:MAX_KB_CONTENT_CHARS]}
+        if docs:
+            raise FoodKnowledgeUnavailable("Food knowledge results have no usable excerpt")
+        return None
+
+
+def _with_knowledge_reference(content: str, knowledge: dict[str, str]) -> str:
+    answer, _, footer = content.rstrip().rpartition("\n")
+    marker, _, quote = footer.partition(" ")
+    quote = quote.strip()
+    if not answer.strip() or marker != "[KB1]" or not 8 <= len(quote) <= 60 or quote not in knowledge["excerpt"]:
+        return content
+    source = "；".join(knowledge[field] for field in ("title", "source", "effective_date") if knowledge[field])
+    return f"{answer.rstrip()}\n\n检索参考资料：{source}（仅标注检索来源，不核验正文结论）"
 
 
 async def stream_question(question: str, enable_thinking: bool, *, factory_id: str) -> AsyncIterator[dict]:
@@ -101,7 +135,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
             return
         with llm_caller_context("f006_boss_question", factory_id):
             try:
-                knowledge = await _knowledge_for_question(question, factory_id)
+                knowledge = await _knowledge_for_question(question)
             except (FoodKnowledgeUnavailable, TimeoutError) as exc:
                 logger.warning("f006_boss_question knowledge_lookup_failed correlation=%s reason=%s",
                                correlation, type(exc.__cause__ or exc).__name__)
@@ -163,9 +197,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
                                         usage_record_failed = True
                                 status = 200
                                 if knowledge:
-                                    source = "；".join(knowledge[field] for field in
-                                                      ("title", "source", "effective_date") if knowledge[field])
-                                    content = content.replace("[KB1]", f"（来源：{source}）")
+                                    content = _with_knowledge_reference(content, knowledge)
                                     yield {"type": "delta", "content": content}
                                 yield {"type": "done", "content": content, "provider": PROVIDER,
                                        "model": MODEL, "usageAvailable": tokens is not None,

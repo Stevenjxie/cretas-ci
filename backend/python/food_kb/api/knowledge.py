@@ -17,14 +17,10 @@ Endpoints:
 import logging
 from typing import Optional, List
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from ..services.knowledge_retriever import (
-    FoodKnowledgeUnavailable,
-    get_knowledge_retriever,
-    query_food_knowledge,
-)
+from ..services.knowledge_retriever import get_knowledge_retriever
 from ..services.document_ingester import get_document_ingester
 from ..services.food_ner_service import get_food_ner_service
 
@@ -82,33 +78,32 @@ class DeprecateRequest(BaseModel):
 # ============================================================
 
 @router.post("/query")
-async def query_knowledge(body: KnowledgeQueryRequest, request: Request) -> dict:
+async def query_knowledge(request: KnowledgeQueryRequest) -> dict:
     """
     知识检索 (RAG Search)
 
     基于向量相似度搜索食品法规、标准、工艺文档。
     返回最相关的知识条目及来源引用。
     """
-    try:
-        results = await query_food_knowledge(
-            body.query,
-            factory_id=getattr(request.state, "factory_id", None),
-            categories=body.categories,
-            top_k=body.top_k,
-            similarity_threshold=body.similarity_threshold,
-            include_expired=body.include_expired,
-        )
-    except FoodKnowledgeUnavailable as exc:
-        logger.warning("Food knowledge query failed: %s", type(exc.__cause__ or exc).__name__)
+    retriever = get_knowledge_retriever()
+    if not retriever.is_ready():
         return {
             "success": False,
-            "message": "食品知识库暂时不可用，请稍后重试。",
+            "error": "Knowledge retriever not initialized. Ensure database is connected.",
             "data": [],
         }
 
+    results = await retriever.retrieve(
+        query=request.query,
+        categories=request.categories,
+        top_k=request.top_k,
+        similarity_threshold=request.similarity_threshold,
+        include_expired=request.include_expired,
+    )
+
     return {
         "success": True,
-        "query": body.query,
+        "query": request.query,
         "count": len(results),
         "data": [r.to_dict() for r in results],
     }

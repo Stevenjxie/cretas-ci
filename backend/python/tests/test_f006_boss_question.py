@@ -2,15 +2,22 @@
 import asyncio
 import importlib.util
 import json
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 import sys
 from types import ModuleType
+from unittest.mock import AsyncMock
+from urllib.parse import urlparse
 
+import asyncpg
 import httpx
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 
 from auth_middleware import JWTAuthMiddleware
+from common.llm_client import _egress_factory
 from food_kb.api import knowledge as knowledge_api
 from food_kb.services import knowledge_retriever as kb
 from llm.api.f006_boss_question import router
@@ -22,6 +29,8 @@ ASGI_CLIENT = httpx.AsyncClient
 RECALL_QUESTION = "一级召回多久内启动、多久完成"
 RECALL_SOURCE = "《食品召回管理办法》（国家市场监督管理总局令第122号，2026-12-01起施行）"
 RECALL_EXCERPT = "发现食品安全风险后24小时内完成召回启动；自报送召回计划之日起10日内完成召回。"
+REFERENCE_LABEL = "检索参考资料："
+REFERENCE_LIMITATION = "（仅标注检索来源，不核验正文结论）"
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +42,9 @@ def knowledge_search(monkeypatch):
         def __init__(self):
             self.calls = []
 
+        def is_ready(self):
+            return True
+
         async def retrieve(self, **kwargs):
             self.calls.append(kwargs)
             if self.error:
@@ -40,7 +52,9 @@ def knowledge_search(monkeypatch):
             return self.docs
 
     retriever = Retriever()
-    monkeypatch.setattr(kb, "get_knowledge_retriever", lambda: retriever)
+    monkeypatch.setattr(provider, "get_knowledge_retriever", lambda: retriever)
+    monkeypatch.setattr(knowledge_api, "get_knowledge_retriever", lambda: retriever)
+    monkeypatch.setattr(provider, "_protected_names_for_egress", AsyncMock(return_value=[]))
     return retriever
 
 
@@ -73,10 +87,12 @@ def headers(**overrides):
 
 
 def request(api, auth=None, body=None, path=PATH):
-    async def call():
-        async with ASGI_CLIENT(transport=httpx.ASGITransport(app=api), base_url="http://unit") as client:
-            return await client.post(path, headers=auth or {}, json=body or {"question": "如何检查冷链？"})
-    return asyncio.run(call())
+    return asyncio.run(request_async(api, auth, body, path))
+
+
+async def request_async(api, auth=None, body=None, path=PATH):
+    async with ASGI_CLIENT(transport=httpx.ASGITransport(app=api), base_url="http://unit") as client:
+        return await client.post(path, headers=auth or {}, json=body or {"question": "如何检查冷链？"})
 
 
 @pytest.mark.parametrize("secret", [None, "", "wrong"])
@@ -416,17 +432,19 @@ def test_recall_answer_is_grounded_at_the_gateway_and_cites_the_retrieved_source
         "id": 1, "title": title, "source": RECALL_SOURCE, "content": RECALL_EXCERPT + "余" * 1500,
         "similarity": 0.74,
     })]
-    observed = install_model(monkeypatch, [frame(RECALL_EXCERPT + " [KB"), frame("1]", done=True)])
+    observed = install_model(monkeypatch, [frame(RECALL_EXCERPT + "\n[KB"),
+                                         frame(f"1] {RECALL_EXCERPT}", done=True)])
     response = request(api, headers(), {"question": RECALL_QUESTION})
     events = _sse_events(response)
 
     tool_response = request(api, headers(), {"query": RECALL_QUESTION, "top_k": 5, "similarity_threshold": 0.55},
                             path="/api/food-kb/query")
     assert tool_response.json()["data"][0]["source"] == RECALL_SOURCE
-    assert knowledge_search.calls == [{
-        "query": RECALL_QUESTION, "factory_id": "F006", "categories": None, "top_k": 5,
-        "similarity_threshold": 0.55, "include_expired": False, "scoped": True,
-    }] * 2
+    assert knowledge_search.calls == [
+        {"query": RECALL_QUESTION, "similarity_threshold": 0.55, "public_regulations_only": True},
+        {"query": RECALL_QUESTION, "categories": None, "top_k": 5,
+         "similarity_threshold": 0.55, "include_expired": False},
+    ]
 
     raw = observed["requests"][0].content
     actual_prompt = gateway.validate_request(raw)["messages"]
@@ -436,7 +454,85 @@ def test_recall_answer_is_grounded_at_the_gateway_and_cites_the_retrieved_source
     assert RECALL_SOURCE in actual_prompt[0]["content"]
     assert len(json.loads(raw)["knowledge"]["excerpt"]) == provider.MAX_KB_CONTENT_CHARS
     assert [event["type"] for event in events] == ["meta", "delta", "done"]
-    assert events[1]["content"] == events[2]["content"] == f"{RECALL_EXCERPT} （来源：{title}；{RECALL_SOURCE}）"
+    expected = f"{RECALL_EXCERPT}\n\n{REFERENCE_LABEL}{title}；{RECALL_SOURCE}{REFERENCE_LIMITATION}"
+    assert events[1]["content"] == events[2]["content"] == expected
+
+
+@pytest.mark.parametrize("answer", [
+    "未引用资料，只复述标记 [KB1]。",
+    "字面标记如下：\n[KB1]",
+    f"\n[KB1] {RECALL_EXCERPT}",
+    "请先核对目前适用的规定。",
+    "一级召回应在72小时内完成。\n[KB1] 一级召回应在72小时内完成。",
+], ids=["literal-inline", "literal-final-line", "footer-only", "unused", "fabricated-quote"])
+def test_only_a_structured_footer_with_a_real_excerpt_adds_a_reference(
+    monkeypatch, knowledge_search, answer,
+):
+    api = _authenticated_app(monkeypatch)
+    knowledge_search.docs = [kb.KnowledgeDocument({
+        "title": "食品召回管理办法", "source": RECALL_SOURCE, "content": RECALL_EXCERPT,
+    })]
+    observed = install_model(monkeypatch, [frame(answer, done=True)])
+    events = _sse_events(request(api, headers(), {"question": RECALL_QUESTION}))
+    assert json.loads(observed["requests"][0].content)["knowledge"]["excerpt"] == RECALL_EXCERPT
+    assert events[-1]["content"] == answer
+    assert RECALL_SOURCE not in events[-1]["content"]
+
+
+def test_valid_quote_never_labels_a_contradictory_claim_as_supported(monkeypatch, knowledge_search):
+    api = _authenticated_app(monkeypatch)
+    knowledge_search.docs = [kb.KnowledgeDocument({
+        "title": "食品召回管理办法", "source": RECALL_SOURCE, "content": RECALL_EXCERPT,
+    })]
+    wrong_answer = "一级召回应在72小时内完成。"
+    install_model(monkeypatch, [frame(f"{wrong_answer}\n[KB1] {RECALL_EXCERPT}", done=True)])
+    events = _sse_events(request(api, headers(), {"question": RECALL_QUESTION}))
+    assert events[-1]["content"] == (
+        f"{wrong_answer}\n\n{REFERENCE_LABEL}食品召回管理办法；{RECALL_SOURCE}{REFERENCE_LIMITATION}"
+    )
+
+
+def test_new_excerpt_passes_egress_redaction_before_the_aurora_prompt(monkeypatch, gateway, knowledge_search):
+    api = _authenticated_app(monkeypatch)
+    product = "合成保密品名"
+    number = "13800138000"
+
+    async def protected_names():
+        assert _egress_factory() == "F006"
+        return [product]
+
+    monkeypatch.setattr(provider, "_protected_names_for_egress", protected_names)
+    knowledge_search.docs = [kb.KnowledgeDocument({
+        "title": f"食品召回参考 {product}",
+        "source": RECALL_SOURCE,
+        "content": f"{RECALL_EXCERPT} {product}。{'余' * 510} {number}",
+    })]
+    observed = install_model(monkeypatch, [frame("见公开资料。", done=True)])
+    question = f"{RECALL_QUESTION}。[保密产品A]"
+    events = _sse_events(request(api, headers(), {"question": question}))
+    raw = observed["requests"][0].content
+    messages = gateway.validate_request(raw)["messages"]
+    prompt = messages[0]["content"]
+    assert messages[1]["content"] == question
+    assert RECALL_EXCERPT in prompt and RECALL_SOURCE in prompt
+    assert "[保密产品B]" in prompt and "[保密产品A]" not in prompt and "[电话A]" in prompt
+    assert product not in prompt and number not in prompt
+    assert events[-1]["type"] == "done"
+
+
+def test_egress_failure_withholds_the_new_excerpt_and_model_call(monkeypatch, knowledge_search, caplog):
+    api = _authenticated_app(monkeypatch)
+    knowledge_search.docs = [kb.KnowledgeDocument({
+        "title": "食品召回管理办法", "source": RECALL_SOURCE, "content": RECALL_EXCERPT,
+    })]
+    monkeypatch.setattr(provider, "_protected_names_for_egress",
+                        AsyncMock(side_effect=RuntimeError("sensitive egress error detail")))
+    observed = install_model(monkeypatch, [frame("不可发送。", done=True)])
+    events = _sse_events(request(api, headers(), {"question": RECALL_QUESTION}))
+    assert [event.get("code") for event in events] == ["MINI_KB_UNAVAILABLE"]
+    assert observed["requests"] == []
+    assert "knowledge_lookup_failed correlation=" in caplog.text
+    assert "sensitive egress error detail" not in caplog.text
 
 
 def test_no_knowledge_match_keeps_the_original_prompt_and_answer(monkeypatch, gateway, knowledge_search):
@@ -482,9 +578,130 @@ def test_knowledge_failure_is_logged_and_does_not_send_an_unverified_answer(
     assert not provider._inflight.locked()
 
 
-def test_unverified_factory_header_cannot_scope_the_ordinary_knowledge_query(monkeypatch, knowledge_search):
+def test_factory_headers_do_not_change_the_base_knowledge_query(monkeypatch, knowledge_search):
     api = _authenticated_app(monkeypatch)
-    response = request(api, {"X-Factory-Id": "F006"}, {"query": RECALL_QUESTION},
-                       path="/api/food-kb/query")
-    assert response.json()["success"] is True
-    assert knowledge_search.calls[0]["factory_id"] is None
+    for auth in ({}, {"X-Factory-Id": "F006"}, headers(), headers(**{"X-Factory-Id": "F007"})):
+        response = request(api, auth, {"query": RECALL_QUESTION}, path="/api/food-kb/query")
+        assert response.json()["success"] is True
+    assert knowledge_search.calls == [{
+        "query": RECALL_QUESTION, "categories": None, "top_k": 5,
+        "similarity_threshold": 0.60, "include_expired": False,
+    }] * 4
+
+
+@pytest_asyncio.fixture
+async def pg_knowledge(monkeypatch, knowledge_search):
+    dsn = os.getenv("SMARTBI_PG_DSN")
+    if not dsn:
+        pytest.skip("requires the disposable PostgreSQL from scripts/ci/run-with-test-postgres.sh")
+    target = urlparse(dsn)
+    assert target.hostname in {"127.0.0.1", "localhost"}
+    assert target.path == "/cretas_workflow_verify_test"
+    connection = await asyncpg.connect(dsn)
+    try:
+        await connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        await connection.execute("""
+            CREATE TEMP TABLE food_knowledge_documents (
+                id integer PRIMARY KEY, title text, content text, category text,
+                source text, version text, metadata jsonb, subcategory text,
+                effective_date date, expiry_date date, is_active boolean,
+                embedding vector(2), search_tokens text
+            )
+        """)
+        await connection.execute("""
+            INSERT INTO food_knowledge_documents
+            SELECT id, title, CASE WHEN id = 1 THEN $2 ELSE title END, category, source, 'test',
+                   metadata::jsonb, subcategory, DATE '2026-12-01', expiry, active,
+                   embedding::vector, '食品 召回'
+            FROM (VALUES
+                (1, '公开召回法规', 'regulation', $1, '{"law":"食品召回管理办法"}',
+                    NULL, NULL, TRUE, '[1,0.1]'),
+                (2, '同厂私有正文', 'regulation', $1, '{"law":"食品召回管理办法","factory_id":"F006"}',
+                    NULL, NULL, TRUE, '[1,0.01]'),
+                (3, '他厂私有正文', 'regulation', $1, '{"law":"食品召回管理办法","factory_id":"F007"}',
+                    NULL, NULL, TRUE, '[1,0.01]'),
+                (4, '归属不明规程', 'regulation', 'unreviewed', '{"law":"食品召回管理办法"}',
+                    NULL, NULL, TRUE, '[1,0.01]'),
+                (5, '未启用法规', 'regulation', $1, '{"law":"食品召回管理办法"}',
+                    NULL, NULL, FALSE, '[1,0.01]'),
+                (6, '已过期法规', 'regulation', $1, '{"law":"食品召回管理办法"}',
+                    NULL, DATE '2000-01-01', TRUE, '[1,0.01]'),
+                (7, '低相关度法规', 'regulation', $1, '{"law":"食品召回管理办法"}',
+                    NULL, NULL, TRUE, '[0,1]'),
+                (8, '遗留F006手册', 'regulation', 'f006-production-full-chain-sop.md',
+                    '{"law":"食品召回管理办法"}', 'factory', NULL, TRUE, '[1,0.01]'),
+                (9, '遗留F006草稿', 'regulation', 'f006-production-full-chain-sop.md.NEW',
+                    '{}', 'factory', NULL, TRUE, '[1,0.01]'),
+                (10, 'F007显式归属F006来源', 'regulation', 'f006-production-full-chain-sop.md',
+                    '{"factory_id":"F007","law":"食品召回管理办法"}', 'factory', NULL, TRUE, '[1,0.01]'),
+                (11, '厂内分类资料', 'regulation', $1, '{"law":"食品召回管理办法"}',
+                    'factory', NULL, TRUE, '[1,0.01]'),
+                (12, '法名与来源不匹配', 'regulation', $1, '{"law":"食品安全法"}',
+                    NULL, NULL, TRUE, '[1,0.01]'),
+                (13, '混有法规来源的SOP', 'sop', $1, '{"law":"食品召回管理办法"}',
+                    NULL, NULL, TRUE, '[1,0.01]')
+            ) AS seed(id, title, category, source, metadata, subcategory, expiry, active, embedding)
+        """, RECALL_SOURCE, RECALL_EXCERPT)
+
+        class TestPool:
+            @asynccontextmanager
+            async def acquire(self):
+                yield connection
+
+        retriever = kb.KnowledgeRetriever()
+        retriever._pool = TestPool()
+        retriever._embedding_fn = AsyncMock(return_value=[1.0, 0.0])
+        retriever._ready = True
+        monkeypatch.setattr(provider, "get_knowledge_retriever", lambda: retriever)
+        yield connection, retriever
+    finally:
+        await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_postgres_public_regulation_filters_vector_and_bm25_before_egress(
+    monkeypatch, pg_knowledge,
+):
+    _, retriever = pg_knowledge
+    reranker = AsyncMock()
+    monkeypatch.setattr(kb, "get_reranker", lambda: reranker)
+    hits = await retriever.retrieve("食品 召回", similarity_threshold=0.55, public_regulations_only=True)
+    assert [(hit.id, hit.effective_date) for hit in hits] == [(1, "2026-12-01")]
+    lexical = await retriever._bm25_search("食品 召回", None, None, 20, public_regulations_only=True)
+    assert {hit.id for hit in lexical} == {1, 7}
+    reranker.rerank.assert_not_awaited()
+
+    retriever._embedding_fn = None
+    with pytest.raises(kb.FoodKnowledgeUnavailable, match="embedding"):
+        await retriever.retrieve("食品 召回", public_regulations_only=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("public_hit", [True, False], ids=["public-hit", "private-only"])
+async def test_postgres_mini_injects_reviewed_public_law_and_never_same_factory_document(
+    monkeypatch, gateway, pg_knowledge, public_hit,
+):
+    connection, retriever = pg_knowledge
+    # The higher-scoring same-factory row has the same law and source metadata.
+    # Only its ownership should keep it out of the prompt.
+    assert await connection.fetchval("SELECT 1 - (embedding <=> '[1,0]'::vector) "
+                                     "FROM food_knowledge_documents WHERE id=2") > 0.99
+    if not public_hit:
+        await connection.execute("UPDATE food_knowledge_documents SET is_active=FALSE WHERE id=1")
+    api = _authenticated_app(monkeypatch)
+    answer = f"{RECALL_EXCERPT}\n[KB1] {RECALL_EXCERPT}" if public_hit else "请先核对适用的规定。"
+    observed = install_model(monkeypatch, [frame(answer, done=True)])
+    response = await request_async(api, headers(), {"question": RECALL_QUESTION})
+    events = _sse_events(response)
+    raw = observed["requests"][0].content
+    prompt = gateway.validate_request(raw)["messages"][0]["content"]
+    assert retriever._embedding_fn.await_count >= 1
+    assert "同厂私有正文" not in prompt and "F007显式归属F006来源" not in prompt
+    assert events[-1]["type"] == "done"
+    if public_hit:
+        assert RECALL_EXCERPT in prompt
+        assert f"{REFERENCE_LABEL}公开召回法规；{RECALL_SOURCE}；2026-12-01" in events[-1]["content"]
+    else:
+        assert "knowledge" not in json.loads(raw)
+        assert prompt == gateway.EFFECTIVE_SYSTEM
+        assert events[-1]["content"] == answer
