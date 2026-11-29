@@ -68,7 +68,7 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("查询低库存预警: factoryId={}", factoryId);
 
-        var assessment = materialBatchService.assessLowStock(factoryId);
+        var assessment = materialBatchService.assessLowStock(factoryId, null);
         List<Map<String, Object>> lowStockWarnings = assessment.warnings();
 
         Map<String, Object> result = new HashMap<>();

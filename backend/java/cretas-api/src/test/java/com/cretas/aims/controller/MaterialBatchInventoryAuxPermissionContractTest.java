@@ -59,7 +59,9 @@ class MaterialBatchInventoryAuxPermissionContractTest {
         UserDTO dto=mock(UserDTO.class);when(dto.getId()).thenReturn(actor.getId());
         when(mobile.getUserFromToken("fixture-token")).thenReturn(dto);
         when(service.getInventoryStatistics("F006")).thenReturn(source);
-        when(service.getLowStockWarnings("F006")).thenReturn(List.of(Map.of("materialTypeName","fixture","currentQuantity",5,"minQuantity",10)));
+        when(service.assessLowStock("F006", null)).thenReturn(new MaterialBatchService.LowStockAssessment(
+                1, List.of(Map.of("materialTypeName", "fixture", "currentQuantity", 5, "minQuantity", 10)),
+                List.of()));
         when(service.getExpiringBatches(eq("F006"),anyInt())).thenReturn(List.of());
         when(service.getExpiredBatches("F006")).thenReturn(List.of());
         when(service.getWipBatches("F006")).thenReturn(List.of());
@@ -124,8 +126,14 @@ class MaterialBatchInventoryAuxPermissionContractTest {
                 else result.andExpect(jsonPath("$.data.totalValue").doesNotExist());
                 assertThat(source.get("totalValue")).isEqualTo(new BigDecimal("99"));verify(service).getInventoryStatistics("F006");
             }
-            case "low-stock" -> {result.andExpect(jsonPath("$.data[0].currentQuantity").value(5));verify(service).getLowStockWarnings("F006");}
-            case "inventory/alerts" -> {result.andExpect(jsonPath("$.data[0].alertType").value("LOW_STOCK"));verify(service).getLowStockWarnings("F006");}
+            case "low-stock" -> {
+                result.andExpect(jsonPath("$.data[0].currentQuantity").value(5));
+                verify(service).assessLowStock("F006", null);
+            }
+            case "inventory/alerts" -> {
+                result.andExpect(jsonPath("$.data[0].alertType").value("LOW_STOCK"));
+                verify(service).assessLowStock("F006", null);
+            }
             case "inventory/expiry-warnings" -> {result.andExpect(jsonPath("$.data.summary.urgent").value(0));verify(service).getExpiringBatches("F006",90);}
             case "status/AVAILABLE" -> verify(service).getMaterialBatchesByStatus(
                     eq("F006"), eq(MaterialBatchStatus.AVAILABLE), nullable(String.class), nullable(String.class));

@@ -55,7 +55,7 @@ public class MaterialPendingQuantityTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("查询订单缺料情况: factoryId={}", factoryId);
 
-        var assessment = materialBatchService.assessLowStock(factoryId);
+        var assessment = materialBatchService.assessLowStock(factoryId, null);
         List<Map<String, Object>> lowStock = assessment.warnings();
 
         Map<String, Object> result = new HashMap<>();

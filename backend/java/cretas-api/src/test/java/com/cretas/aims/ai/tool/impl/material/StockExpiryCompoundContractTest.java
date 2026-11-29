@@ -58,7 +58,7 @@ class StockExpiryCompoundContractTest {
     void lowStockSentenceWithExpiryAlsoAnswersExpiring() throws Exception {
         MaterialLowStockAlertTool tool = new MaterialLowStockAlertTool();
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(1, List.of(warning()), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(1, List.of(warning()), List.of()));
         when(service.getExpiringBatches("F", 7)).thenReturn(List.of(expiring()));
 
         Map<String, Object> result = tool.doExecute("F",
@@ -74,7 +74,7 @@ class StockExpiryCompoundContractTest {
         // 阴性对照: 只问库存, 不额外去查临期
         MaterialLowStockAlertTool tool = new MaterialLowStockAlertTool();
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(1, List.of(warning()), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(1, List.of(warning()), List.of()));
 
         Map<String, Object> result = tool.doExecute("F", new HashMap<>(Map.of("originalUserInput", "哪些原料库存不够了")), Map.of());
 
@@ -86,7 +86,7 @@ class StockExpiryCompoundContractTest {
 
     @Test
     void emptyCatalogCannotEstablishSufficientStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(0, List.of(), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(0, List.of(), List.of()));
 
         Map<String, Object> result = assess();
         assertThat(result.get("message").toString()).contains("没有原材料", "无法判断");
@@ -96,7 +96,7 @@ class StockExpiryCompoundContractTest {
     @Test
     void missingThresholdsAreNamedInBothToolAndFinalReply() throws Exception {
         var missing = new UnconfiguredMaterial("RM-1", "花椒");
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(), List.of(missing)));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(), List.of(missing)));
 
         Map<String, Object> result = assess();
         assertThat(result.get("message").toString()).contains("1 种物料未设安全库存", "无法判断", "花椒");
@@ -107,7 +107,7 @@ class StockExpiryCompoundContractTest {
 
     @Test
     void fullyConfiguredCatalogWithoutWarningsCanReportSufficientStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(), List.of()));
 
         Map<String, Object> result = assess();
         assertThat(reply(result, "MATERIAL_LOW_STOCK_ALERT")).contains("均达到安全库存").doesNotContain("无法判断");
@@ -116,7 +116,7 @@ class StockExpiryCompoundContractTest {
     @Test
     void warningRowsAndMissingThresholdsCanAppearTogether() throws Exception {
         var missing = new UnconfiguredMaterial("RM-1", "花椒");
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(warning()), List.of(missing)));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(warning()), List.of(missing)));
 
         assertThat(reply(assess(), "MATERIAL_LOW_STOCK_ALERT"))
                 .contains("牛腱", "1 种物料未设安全库存", "花椒", "无法判断");
@@ -127,7 +127,7 @@ class StockExpiryCompoundContractTest {
         var missing = IntStream.rangeClosed(1, 12)
                 .mapToObj(i -> new UnconfiguredMaterial("RM-" + i, "原料%02d".formatted(i)))
                 .toList();
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(12, List.of(), missing));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(12, List.of(), missing));
 
         Map<String, Object> result = assess();
         assertThat(reply(result, "MATERIAL_LOW_STOCK_ALERT"))
@@ -144,19 +144,19 @@ class StockExpiryCompoundContractTest {
 
     @Test
     void expiringSentenceWithLowStockAlsoAnswersLowStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(warning()),
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(warning()),
                 List.of(new UnconfiguredMaterial("RM-missing", "桂皮"))));
         Map<String, Object> result = assessCompound();
         String reply = reply(result, "MATERIAL_EXPIRING_ALERT");
 
         assertThat(reply).contains("牛腱", "花椒", "桂皮", "无法判断");
-        verify(service).assessLowStock("F");
+        verify(service).assessLowStock("F", null);
         verify(service, never()).getLowStockWarnings("F");
     }
 
     @Test
     void compoundEmptyCatalogCannotEstablishSufficientStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(0, List.of(), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(0, List.of(), List.of()));
 
         Map<String, Object> result = assessCompound();
         assertThat(reply(result, "MATERIAL_EXPIRING_ALERT"))
@@ -165,7 +165,7 @@ class StockExpiryCompoundContractTest {
 
     @Test
     void compoundAllMissingThresholdsAreNamedAlongsideExpiringBatches() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(1, List.of(),
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(1, List.of(),
                 List.of(new UnconfiguredMaterial("RM-missing", "桂皮"))));
 
         Map<String, Object> result = assessCompound();
@@ -176,7 +176,7 @@ class StockExpiryCompoundContractTest {
 
     @Test
     void compoundWithCompleteAssessmentCanReportSufficientStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(), List.of()));
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(), List.of()));
 
         assertThat(reply(assessCompound(), "MATERIAL_EXPIRING_ALERT"))
                 .contains("均达到安全库存", "花椒").doesNotContain("无法判断");
@@ -204,26 +204,26 @@ class StockExpiryCompoundContractTest {
         Map<String, Object> result = tool.doExecute("F", new HashMap<>(Map.of("originalUserInput", "哪些原料批次快过期了")), Map.of());
         assertThat(result).doesNotContainKey("lowStockWarnings");
         assertThat(reply(result, "MATERIAL_EXPIRING_ALERT")).contains("花椒").doesNotContain("安全库存");
-        verify(service, never()).assessLowStock("F");
+        verify(service, never()).assessLowStock("F", null);
         verify(service, never()).getLowStockWarnings("F");
     }
 
     @Test
     void pendingQuantityReportsUnconfiguredMaterialsAlongsideWarnings() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(new LowStockAssessment(2, List.of(warning()),
+        when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(warning()),
                 List.of(new UnconfiguredMaterial("RM-missing", "桂皮"))));
         Map<String, Object> result = assessPendingQuantity();
 
         assertThat(result.get("lowStockItems")).isEqualTo(List.of(warning()));
         assertThat(reply(result, "MATERIAL_PENDING_QUANTITY"))
                 .contains("1 种原材料库存低于安全水平", "桂皮", "无法判断").doesNotContain("无缺料情况");
-        verify(service).assessLowStock("F");
+        verify(service).assessLowStock("F", null);
         verify(service, never()).getLowStockWarnings("F");
     }
 
     @Test
     void pendingQuantitySeparatesEmptyCatalogFromFullyConfiguredStock() throws Exception {
-        when(service.assessLowStock("F")).thenReturn(
+        when(service.assessLowStock("F", null)).thenReturn(
                 new LowStockAssessment(0, List.of(), List.of()),
                 new LowStockAssessment(1, List.of(), List.of()));
 

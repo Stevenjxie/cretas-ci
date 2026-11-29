@@ -173,8 +173,6 @@ public interface MaterialBatchService {
       */
     List<Map<String, Object>> getLowStockWarnings(String factoryId);
 
-    LowStockAssessment assessLowStock(String factoryId);
-
     LowStockAssessment assessLowStock(String factoryId, String materialCategory);
 
     record LowStockAssessment(int visibleMaterialCount, List<Map<String, Object>> warnings,

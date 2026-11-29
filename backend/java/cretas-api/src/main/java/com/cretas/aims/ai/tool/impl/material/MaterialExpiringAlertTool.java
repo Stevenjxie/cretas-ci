@@ -130,7 +130,7 @@ public class MaterialExpiringAlertTool extends AbstractBusinessTool {
         }
 
         if (LOW_STOCK_WORDS.matcher(text).find()) {
-            var assessment = materialBatchService.assessLowStock(factoryId);
+            var assessment = materialBatchService.assessLowStock(factoryId, null);
             String lowStockMessage = LowStockAlertText.message(assessment, result);
             result.put("lowStockWarnings", assessment.warnings());
             result.put("lowStockMessage", lowStockMessage);

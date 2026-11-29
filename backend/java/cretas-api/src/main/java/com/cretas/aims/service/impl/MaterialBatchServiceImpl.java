@@ -1589,18 +1589,16 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
     @Override
     @DataScope("created_by")
     public List<Map<String, Object>> getLowStockWarnings(String factoryId) {
-        return assessLowStock(factoryId).warnings();
-    }
-
-    @Override
-    @DataScope("created_by")
-    public LowStockAssessment assessLowStock(String factoryId) {
-        return assessLowStock(factoryId, null);
+        return evaluateLowStock(factoryId, null).warnings();
     }
 
     @Override
     @DataScope("created_by")
     public LowStockAssessment assessLowStock(String factoryId, String materialCategory) {
+        return evaluateLowStock(factoryId, materialCategory);
+    }
+
+    private LowStockAssessment evaluateLowStock(String factoryId, String materialCategory) {
         List<Map<String, Object>> warnings = new ArrayList<>();
         List<UnconfiguredMaterial> missingThresholds = new ArrayList<>();
         int visibleMaterialCount = 0;

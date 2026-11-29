@@ -33,11 +33,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MaterialBatchLowStockDataScopeContractTest {
@@ -71,6 +73,7 @@ class MaterialBatchLowStockDataScopeContractTest {
 
     @AfterEach
     void clearScope() {
+        RequestContextHolder.resetRequestAttributes();
         while (DataScopeContext.current() != null) {
             DataScopeContext.pop();
         }
@@ -116,7 +119,7 @@ class MaterialBatchLowStockDataScopeContractTest {
                 .thenReturn(new PageImpl<>(List.of(batch("RM-low", 101L, "2"), batch("RM-zero", 101L, "8"),
                         batch("RM-null", 101L, "3"))));
 
-        var result = service.assessLowStock("F006");
+        var result = service.assessLowStock("F006", null);
 
         assertThat(result.missingThresholds()).containsExactly(
                 new UnconfiguredMaterial("RM-zero", "Zero"), new UnconfiguredMaterial("RM-null", "Null"));
@@ -149,6 +152,27 @@ class MaterialBatchLowStockDataScopeContractTest {
         assertThat(result.missingThresholds()).containsExactly(new UnconfiguredMaterial("RM-missing", "Missing"));
         verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
         verify(batchRepository).sumQuantityByMaterialType("F006");
+    }
+
+    @Test
+    void assessmentRejectsAnotherFactoryBeforeReadingItsCatalogOrStock() {
+        DataScopeContext.push(context(DataScope.ALL, 101L));
+
+        assertThatThrownBy(() -> service.assessLowStock("F007", null))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        verifyNoInteractions(materialTypeRepository, batchRepository);
+    }
+
+    @Test
+    void assessmentWithCustomScopeReturnsNoVisibleMaterials() {
+        DataScopeContext.push(context(DataScope.CUSTOM, 101L));
+
+        var result = service.assessLowStock("F006", null);
+
+        assertThat(result.visibleMaterialCount()).isZero();
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingThresholds()).isEmpty();
+        verifyNoInteractions(batchRepository);
     }
 
     @Test
