@@ -385,6 +385,9 @@ class JWTAuthMiddleware:
         scope["state"]["username"] = claims.get("sub")
         scope["state"]["role"] = claims.get("role")
         scope["state"]["auth_method"] = "jwt"
+        scope["state"]["platform_view_marker"] = any(
+            key in claims for key in ("platformFactoryView", "viewFactoryId", "viewReadOnly")
+        )
         # Mirror Java's explicit platform actor namespace after verifying the signature.
         # Factory roles, the platform-view target, and internal headers cannot set this identity.
         user_id = claims.get("userId")

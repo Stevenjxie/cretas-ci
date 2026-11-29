@@ -17,7 +17,7 @@ Endpoints:
 import logging
 from typing import Optional, List
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..services.knowledge_retriever import get_knowledge_retriever
@@ -60,6 +60,8 @@ class IngestDocumentRequest(BaseModel):
     effective_date: Optional[str] = Field(None, description="生效日期 YYYY-MM-DD")
     metadata: Optional[dict] = Field(None, description="扩展元数据")
     operator: str = Field("api", description="操作人")
+    factory_id: Optional[str] = None
+    public: bool = False
 
 
 class IngestBatchRequest(BaseModel):
@@ -71,6 +73,43 @@ class DeprecateRequest(BaseModel):
     document_id: int = Field(..., description="文档ID")
     reason: str = Field("", description="废弃原因")
     operator: str = Field("api", description="操作人")
+
+
+def _write_owner(request: Request, *, public: bool = False) -> Optional[str]:
+    """Only verified middleware identities may select a document owner."""
+    if getattr(request.state, "platform_view_marker", False):
+        raise HTTPException(status_code=403, detail="只读身份不能修改知识库")
+    if getattr(request.state, "verified_platform_actor", False):
+        role = getattr(request.state, "role", None)
+        if not isinstance(role, str) or role.lower() not in {"super_admin", "platform_admin", "developer"}:
+            raise HTTPException(status_code=403, detail="只有平台管理员可以修改公共资料")
+        return None
+    factory = getattr(request.state, "factory_id", None)
+    method = getattr(request.state, "auth_method", None)
+    if method not in ("jwt", "internal") or not isinstance(factory, str) or not factory.strip() or factory.strip().upper() == "PLATFORM":
+        raise HTTPException(status_code=401, detail="需要可信的工厂身份")
+    if public:
+        raise HTTPException(status_code=403, detail="只有平台管理员可以发布公共资料")
+    return factory
+
+
+def _safe_metadata(value):
+    if isinstance(value, dict):
+        return {k: _safe_metadata(v) for k, v in value.items()
+                if k.lower().replace('_', '') not in ('factoryid', 'tenantid', 'owner', 'ownerid')}
+    if isinstance(value, list):
+        return [_safe_metadata(v) for v in value]
+    return value
+
+
+def _document_args(doc: IngestDocumentRequest, http_request: Request) -> dict:
+    fields_set = doc.model_fields_set if hasattr(doc, 'model_fields_set') else doc.__fields_set__
+    wants_public = doc.public or ('factory_id' in fields_set and doc.factory_id is None)
+    owner = _write_owner(http_request, public=wants_public)
+    values = doc.dict(exclude={'public', 'factory_id'})
+    values['metadata'] = _safe_metadata(doc.metadata)
+    values['factory_id'] = owner
+    return values
 
 
 # ============================================================
@@ -158,41 +197,32 @@ async def extract_entities(request: NERRequest) -> dict:
 
 
 @router.post("/ingest")
-async def ingest_document(request: IngestDocumentRequest) -> dict:
+async def ingest_document(request: IngestDocumentRequest, http_request: Request) -> dict:
     """
     入库单个知识文档
 
     自动分块、编码embedding、存入PostgreSQL。
     """
+    values = _document_args(request, http_request)
     ingester = get_document_ingester()
     if not ingester.is_ready():
         return {"success": False, "error": "Document ingester not initialized"}
 
-    result = await ingester.ingest_document(
-        title=request.title,
-        content=request.content,
-        category=request.category,
-        source=request.source,
-        source_url=request.source_url,
-        version=request.version,
-        effective_date=request.effective_date,
-        metadata=request.metadata,
-        operator=request.operator,
-    )
+    result = await ingester.ingest_document(**values)
 
     return result
 
 
 @router.post("/ingest-batch")
-async def ingest_batch(request: IngestBatchRequest) -> dict:
+async def ingest_batch(request: IngestBatchRequest, http_request: Request) -> dict:
     """
     批量入库知识文档
     """
+    documents = [_document_args(doc, http_request) for doc in request.documents]
     ingester = get_document_ingester()
     if not ingester.is_ready():
         return {"success": False, "error": "Document ingester not initialized"}
 
-    documents = [doc.dict() for doc in request.documents]
     result = await ingester.ingest_batch(
         documents=documents,
         operator=request.operator,
@@ -202,13 +232,14 @@ async def ingest_batch(request: IngestBatchRequest) -> dict:
 
 
 @router.post("/deprecate")
-async def deprecate_document(request: DeprecateRequest) -> dict:
+async def deprecate_document(request: DeprecateRequest, http_request: Request) -> dict:
     """
     废弃知识文档
 
     标记文档为不活跃，不再出现在检索结果中。
     记录审计日志。
     """
+    owner = _write_owner(http_request)
     ingester = get_document_ingester()
     if not ingester.is_ready():
         return {"success": False, "error": "Document ingester not initialized"}
@@ -217,7 +248,11 @@ async def deprecate_document(request: DeprecateRequest) -> dict:
         document_id=request.document_id,
         reason=request.reason,
         operator=request.operator,
+        factory_id=owner,
     )
+
+    if not success:
+        raise HTTPException(status_code=403, detail="文档不存在或无权修改")
 
     return {"success": success}
 

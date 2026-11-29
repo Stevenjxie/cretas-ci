@@ -144,6 +144,7 @@ class DocumentIngester:
         metadata: Optional[Dict] = None,
         operator: str = "system",
         subcategory: Optional[str] = None,  # Tenant subcategory routing (e.g. "factory")
+        factory_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Ingest a single document into the knowledge base.
@@ -196,8 +197,8 @@ class DocumentIngester:
                             INSERT INTO food_knowledge_documents
                                 (title, content, category, source, source_url, version,
                                  effective_date, embedding, chunk_index, parent_doc_id, metadata,
-                                 search_tokens, subcategory)
-                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                 search_tokens, subcategory, factory_id)
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                             RETURNING id
                             """,
                             chunk_title,
@@ -213,6 +214,7 @@ class DocumentIngester:
                             json.dumps(chunk.metadata, ensure_ascii=False) if chunk.metadata else '{}',
                             search_tokens,
                             subcategory,  # NEW
+                            factory_id,
                         )
                         doc_ids.append(doc_id)
 
@@ -275,6 +277,7 @@ class DocumentIngester:
                 effective_date=doc.get("effective_date"),
                 metadata=doc.get("metadata"),
                 operator=operator,
+                factory_id=doc.get("factory_id"),
             )
             results.append(result)
             if result.get("success"):
@@ -295,6 +298,7 @@ class DocumentIngester:
         document_id: int,
         reason: str = "",
         operator: str = "system",
+        factory_id: Optional[str] = None,
     ) -> bool:
         """Mark a document as deprecated/inactive."""
         if not self.is_ready():
@@ -304,14 +308,22 @@ class DocumentIngester:
             async with self._pool.acquire() as conn:
                 async with conn.transaction():
                     # Deactivate document and all its chunks
-                    await conn.execute(
+                    updated = await conn.execute(
                         """
                         UPDATE food_knowledge_documents
                         SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP
-                        WHERE id = $1 OR parent_doc_id = $1
+                        WHERE (id = $1 OR parent_doc_id = $1)
+                          AND factory_id IS NOT DISTINCT FROM $2
+                          AND EXISTS (
+                              SELECT 1 FROM food_knowledge_documents target
+                              WHERE target.id = $1 AND target.factory_id IS NOT DISTINCT FROM $2
+                          )
                         """,
                         document_id,
+                        factory_id,
                     )
+                    if updated == "UPDATE 0":
+                        return False
 
                     # Audit log
                     await conn.execute(
