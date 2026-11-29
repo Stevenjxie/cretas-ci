@@ -27,22 +27,18 @@ public interface FgReservationLedgerRepository extends JpaRepository<FgReservati
     List<FgReservationLedger> lockActiveBySalesOrderId(
             @Param("factoryId") String factoryId, @Param("salesOrderId") String salesOrderId);
 
-    /** 某 SO + 某批次的 ACTIVE 台账行 (悲观写锁, 用于发货 Pass2 精确释放)。 */
+    /** 本单本行在该批的 ACTIVE 台账行 (悲观写锁, 用于发货精确释放)。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT l FROM FgReservationLedger l "
-            + "WHERE l.salesOrderId = :salesOrderId "
+            + "WHERE l.factoryId = :factoryId AND l.salesOrderId = :salesOrderId "
+            + "AND l.salesOrderItemId = :salesOrderItemId "
             + "AND l.finishedGoodsBatchId = :batchId AND l.status = 'ACTIVE' "
-            + "ORDER BY l.createdAt ASC")
-    List<FgReservationLedger> lockActiveBySalesOrderAndBatch(
+            + "ORDER BY l.createdAt ASC, l.id ASC")
+    List<FgReservationLedger> lockActiveBySalesOrderItemAndBatch(
+            @Param("factoryId") String factoryId,
             @Param("salesOrderId") String salesOrderId,
+            @Param("salesOrderItemId") String salesOrderItemId,
             @Param("batchId") String batchId);
-
-    /** 某批次的全部 ACTIVE 台账行 (悲观写锁, 用于兜底/不变式对账)。 */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT l FROM FgReservationLedger l "
-            + "WHERE l.finishedGoodsBatchId = :batchId AND l.status = 'ACTIVE' "
-            + "ORDER BY l.createdAt ASC")
-    List<FgReservationLedger> lockActiveByBatch(@Param("batchId") String batchId);
 
     /** 某批次 ACTIVE 预留量合计 (不变式校验: 应 == batch.reserved_quantity)。 */
     @Query("SELECT COALESCE(SUM(l.reservedQty), 0) FROM FgReservationLedger l "

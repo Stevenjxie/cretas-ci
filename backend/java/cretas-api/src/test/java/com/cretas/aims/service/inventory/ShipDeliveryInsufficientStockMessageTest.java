@@ -3,11 +3,16 @@ package com.cretas.aims.service.inventory;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import com.cretas.aims.entity.inventory.SalesDeliveryItem;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
+import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
+import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
-import com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService;
+import com.cretas.aims.service.sales.impl.SalesDeliveryBatchAllocationServiceImpl;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -25,9 +30,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -58,7 +61,11 @@ class ShipDeliveryInsufficientStockMessageTest {
 
     @Mock private SalesOrderRepository salesOrderRepository;
     @Mock private SalesDeliveryRecordRepository deliveryRecordRepository;
-    @Mock private SalesDeliveryBatchAllocationService batchAllocationService;
+    @Mock private SalesDeliveryItemBatchAllocationRepository allocations;
+    @Mock private SalesDeliveryItemRepository items;
+    @Mock private FinishedGoodsBatchRepository batches;
+    @Mock private ProductTypeRepository products;
+    @Mock private FgReservationLedgerService reservationLedger;
 
     private SalesServiceImpl service;
 
@@ -66,6 +73,8 @@ class ShipDeliveryInsufficientStockMessageTest {
     void setUp() {
         service = new SalesServiceImpl(salesOrderRepository, null, deliveryRecordRepository,
                 null, null, null, null, null);
+        var batchAllocationService = new SalesDeliveryBatchAllocationServiceImpl(allocations, items, batches,
+                null, products, salesOrderRepository, reservationLedger, deliveryRecordRepository);
         ReflectionTestUtils.setField(service, "batchAllocationService", batchAllocationService);
         // lockDeliveryForMutation 先查 findByIdAndFactoryIdForUpdate (行锁), Mockito 对未
         // stub 的 Optional 返回方法给的是 Optional.empty() 而不是 null —— 源码里那句「Mockito
@@ -80,6 +89,7 @@ class ShipDeliveryInsufficientStockMessageTest {
     private SalesDeliveryRecord shortShipRecord() {
         SalesDeliveryRecord record = new SalesDeliveryRecord();
         record.setId("S-255");
+        record.setSalesOrderId("order-id");
         record.setFactoryId("F006");
         record.setStatus(SalesDeliveryStatus.PENDING_WAREHOUSE_CONFIRM);
         record.setRecordRole("SHIPMENT");
@@ -88,6 +98,7 @@ class ShipDeliveryInsufficientStockMessageTest {
 
         SalesDeliveryItem item = new SalesDeliveryItem();
         item.setId(255L);
+        item.setDeliveryRecord(record);
         item.setProductTypeId("PT-SHOU-ROU-BING");
         item.setProductName("熟肉饼");
         item.setDeliveredQuantity(new BigDecimal("1"));
@@ -98,10 +109,12 @@ class ShipDeliveryInsufficientStockMessageTest {
 
     private void stubInsufficientStock(SalesDeliveryRecord record) {
         when(deliveryRecordRepository.findById("S-255")).thenReturn(Optional.of(record));
-        when(batchAllocationService.isFullyAllocated("F006", "255")).thenReturn(false);
-        when(batchAllocationService.autoAllocateFifo(
-                eq("F006"), eq("255"), any(), any(), any(), any()))
-                .thenReturn(false);
+        when(items.findById(255L)).thenReturn(Optional.of(record.getItems().getFirst()));
+        SalesOrder order = new SalesOrder();
+        order.setFactoryId("F006");
+        order.setOrderNumber("SO-FIFO-01");
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate("order-id", "F006")).thenReturn(Optional.of(order));
+        when(salesOrderRepository.findById("order-id")).thenReturn(Optional.of(order));
     }
 
     @Test
@@ -129,8 +142,7 @@ class ShipDeliveryInsufficientStockMessageTest {
                 .doesNotContain("255");
         assertThat(ex.getMessage())
                 .as("产品名必须还在 —— 这是仓管唯一能核对的信息")
-                .contains("熟肉饼")
-                .contains("可用库存不足");
+                .contains("销售单 SO-FIFO-01", "熟肉饼", "可用库存不足", "没有符合条件的批次", "还差 1 kg");
         assertThat(ex.getActionHint())
                 .as("原有的两条出路(先入库补货 / 从其它库区调拨)不能被这次修复删掉")
                 .contains("入库补货")
