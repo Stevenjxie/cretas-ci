@@ -25,6 +25,9 @@ public class CustomerActiveTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Override
     public String getToolName() {
         return "customer_active";
@@ -66,6 +69,12 @@ public class CustomerActiveTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行活跃客户查询 - 工厂ID: {}", factoryId);
+
+        if (businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context))
+                .creatorIds() != null) {
+            throw new com.cretas.aims.exception.BusinessException(403,
+                    com.cretas.aims.security.DataScopeRouteInterceptor.SCOPE_CONFIG_HINT);
+        }
 
         Integer limit = getInteger(params, "limit", 50);
 

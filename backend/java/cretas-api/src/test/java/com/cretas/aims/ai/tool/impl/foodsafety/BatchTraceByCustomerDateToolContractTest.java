@@ -29,7 +29,7 @@ import static org.mockito.Mockito.when;
 
 /** Unit tests for {@link BatchTraceByCustomerDateTool} (Sprint 8 P3 Phase B). */
 @ExtendWith(MockitoExtension.class)
-class BatchTraceByCustomerDateToolTest {
+class BatchTraceByCustomerDateToolContractTest {
 
     private static final String FACTORY_ID = "F006";
     private static final String CUSTOMER_ID = "cust-001";
@@ -46,12 +46,19 @@ class BatchTraceByCustomerDateToolTest {
     @Mock
     private com.cretas.aims.service.TraceabilityService traceabilityService;
 
+    @Mock private com.cretas.aims.ai.tool.ToolRbacGuard rbacGuard;
+    @Mock private com.cretas.aims.service.entity.FactoryEntityResolver entityResolver;
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() throws Exception {
         injectField(tool, "objectMapper", objectMapper);
+        org.mockito.Mockito.lenient().when(rbacGuard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
+        org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
     }
 
     @Test
@@ -95,6 +102,94 @@ class BatchTraceByCustomerDateToolTest {
                         .build())
                 .build();
         return tool.execute(call, ctx());
+    }
+
+    @Test
+    void restrictedCallerCannotEnumerateAmbiguousCustomers() throws Exception {
+        Customer a = new Customer();
+        a.setId("a");
+        a.setName("上海餐厅甲");
+        Customer b = new Customer();
+        b.setId("b");
+        b.setName("上海餐厅乙");
+        org.mockito.Mockito.lenient().when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(a, b));
+        when(rbacGuard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(false);
+        var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
+        var resolution = new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅",
+                List.of(), List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", a.getName(), "", Map.of(), true),
+                new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("b", b.getName(), "", Map.of(), true)),
+                com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.CONTAINS);
+        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(resolution);
+        String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
+        assertFalse(result.contains("上海餐厅甲"), result);
+        assertFalse(result.contains("上海餐厅乙"), result);
+        assertTrue(result.contains("请提供完整客户名或编号"), result);
+    }
+
+    @Test
+    void salesWithRestrictedScopeCannotEnumerateCustomers() throws Exception {
+        when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(1L), "sales", true));
+        var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
+        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
+                new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅", List.of(),
+                        List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", "上海餐厅甲", "", Map.of(), true),
+                                new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("b", "上海餐厅乙", "", Map.of(), true)),
+                        com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.CONTAINS));
+        String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
+        assertTrue(result.contains("请提供完整客户名或编号"), result);
+        assertFalse(result.contains("上海餐厅甲"), result);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = com.cretas.aims.entity.enums.DataScope.class,
+            names = {"DEPT_AND_BELOW", "SELF_AND_BELOW", "SELF", "CUSTOM"})
+    void eachRestrictedSalesScopeCannotEnumerate(com.cretas.aims.entity.enums.DataScope scope) throws Exception {
+        var scopes = org.mockito.Mockito.mock(com.cretas.aims.security.DataScopeResolver.class);
+        var rowScope = new com.cretas.aims.security.BusinessRowScope(scopes,
+                org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class));
+        injectField(tool, "businessRowScope", rowScope);
+        when(scopes.resolve(1L)).thenReturn(com.cretas.aims.security.DataScopeContext.builder()
+                .factoryId(FACTORY_ID).userId(1L).scope(scope).build());
+        when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(1L));
+        var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
+        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
+                new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅", List.of(),
+                        List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", "上海餐厅甲", "", Map.of(), true)),
+                        com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.CONTAINS));
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                        1L, FACTORY_ID, "sales"))) {
+            String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
+            assertTrue(result.contains("请提供完整客户名或编号"), result);
+            assertFalse(result.contains("上海餐厅甲"), result);
+        }
+    }
+
+    @Test
+    void permittedCallerRetainsAmbiguousCustomerCandidates() throws Exception {
+        Customer a = new Customer(); a.setId("a"); a.setName("上海餐厅甲");
+        Customer b = new Customer(); b.setId("b"); b.setName("上海餐厅乙");
+        when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(a, b));
+        String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
+        assertTrue(result.contains("上海餐厅甲"), result);
+        assertTrue(result.contains("上海餐厅乙"), result);
+    }
+
+    @Test
+    void restrictedCallerCanTraceUniqueFullName() throws Exception {
+        when(rbacGuard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(false);
+        var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
+        var candidate = new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate(
+                DEMO_CUSTOMER_ID, DEMO_CUSTOMER_NAME, "", Map.of(), true);
+        when(entityResolver.resolve(FACTORY_ID, kind, DEMO_CUSTOMER_NAME)).thenReturn(
+                new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, DEMO_CUSTOMER_NAME,
+                        List.of(candidate), List.of(), com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.NONE));
+        when(customerRepository.findByIdAndFactoryId(DEMO_CUSTOMER_ID, FACTORY_ID)).thenReturn(Optional.of(demoCustomer()));
+        when(shipmentRecordRepository.findByFactoryIdAndCustomerIdOrderByShipmentDateDesc(FACTORY_ID, DEMO_CUSTOMER_ID))
+                .thenReturn(List.of(demoShipment(LocalDate.of(2026, 11, 5), "牛肉", "FG-1")));
+        String result = executeJson(Map.of("customerName", DEMO_CUSTOMER_NAME, "date", "2026-11-05"));
+        assertTrue(result.contains("FG-1"), result);
     }
 
     @Test

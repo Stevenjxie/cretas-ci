@@ -45,7 +45,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/Ad
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/AdditiveComplianceCheckToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/AdditiveSmartMatchToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainAlertAcknowledgeToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainAlertActiveToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainEquipmentRegisterToolTest.java
