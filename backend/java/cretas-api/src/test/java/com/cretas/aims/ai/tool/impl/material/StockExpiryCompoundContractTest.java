@@ -1,18 +1,26 @@
 package com.cretas.aims.ai.tool.impl.material;
 
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.impl.workdesk.StockAlertWorkdeskTool;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.MaterialBatchService.LowStockAssessment;
 import com.cretas.aims.service.MaterialBatchService.UnconfiguredMaterial;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.IntStream;
 
@@ -122,18 +130,54 @@ class StockExpiryCompoundContractTest {
                 .contains("牛腱", "1 种物料未设安全库存", "花椒", "无法判断");
     }
 
-    @Test
-    void allMissingThresholdsListAtMostTenNamesAndGiveTotal() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"material_low_stock_alert", "material_pending_quantity", "material_expiring_alert", "stock_alert"})
+    void allMissingThresholdsListAtMostTenMaterialsAndGiveTotal(String toolName) throws Exception {
         var missing = IntStream.rangeClosed(1, 12)
                 .mapToObj(i -> new UnconfiguredMaterial("RM-" + i, "原料%02d".formatted(i)))
                 .toList();
         when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(12, List.of(), missing));
 
-        Map<String, Object> result = assess();
-        assertThat(reply(result, "MATERIAL_LOW_STOCK_ALERT"))
+        AbstractBusinessTool tool = switch (toolName) {
+            case "material_low_stock_alert" -> new MaterialLowStockAlertTool();
+            case "material_pending_quantity" -> new MaterialPendingQuantityTool();
+            case "material_expiring_alert" -> new MaterialExpiringAlertTool();
+            case "stock_alert" -> new StockAlertWorkdeskTool();
+            default -> throw new IllegalArgumentException(toolName);
+        };
+        boolean compound = tool instanceof MaterialExpiringAlertTool;
+        if (compound) {
+            when(service.getExpiringBatches("F", 7)).thenReturn(List.of(expiring()));
+        }
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "materialBatchService", service);
+        String arguments = compound ? "{\"originalUserInput\":\"有没有快过期的？库存够不够？\"}" : "{}";
+        var response = mapper.readTree(tool.execute(ToolCall.of("stock-cap", toolName, arguments),
+                Map.of("factoryId", "F", "userId", 1L)));
+
+        assertThat(response.path("success").asBoolean()).isTrue();
+        var result = response.path("data");
+        boolean workdesk = tool instanceof StockAlertWorkdeskTool;
+        var assessmentData = workdesk ? result.path("data") : result;
+        var expectedItems = missing.subList(0, 10).stream()
+                .map(item -> Map.of("materialTypeId", item.materialTypeId(), "materialName", item.materialName()))
+                .toList();
+        assertThat(assessmentData.path("missingThresholds")).isEqualTo(mapper.valueToTree(expectedItems));
+        assertThat(assessmentData.path("missingThresholdCount").intValue()).isEqualTo(12);
+        assertThat(assessmentData.path("thresholdNotice").asText())
+                .contains("12 种物料均未设置安全库存", "无法判断", "原料01", "原料10等 12 种")
+                .doesNotContain("原料11", "原料12");
+        if (compound) {
+            assertThat(result.path("lowStockMessage").asText()).isEqualTo(result.path("thresholdNotice").asText());
+        }
+        String finalReply = workdesk ? result.path("message").asText()
+                : reply(mapper.convertValue(result, new TypeReference<Map<String, Object>>() {}),
+                        toolName.toUpperCase(Locale.ROOT));
+        assertThat(finalReply)
                 .contains("12 种物料均未设置安全库存", "无法判断", "原料01", "原料10等 12 种")
                 .doesNotContain("暂无低库存预警", "均达到安全库存", "原料11", "原料12");
-        assertThat(result.get("missingThresholds")).isEqualTo(missing);
+        verify(service).assessLowStock("F", null);
     }
 
     private Map<String, Object> assess() throws Exception {

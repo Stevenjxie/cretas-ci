@@ -123,8 +123,12 @@ class MaterialBatchLowStockDataScopeContractTest {
 
         assertThat(result.missingThresholds()).containsExactly(
                 new UnconfiguredMaterial("RM-zero", "Zero"), new UnconfiguredMaterial("RM-null", "Null"));
-        assertThat(LowStockAlertText.message(result, new HashMap<>()))
+        Map<String, Object> toolData = new HashMap<>();
+        assertThat(LowStockAlertText.message(result, toolData))
                 .contains("Zero", "Null").doesNotContain("Hidden", "RM-hidden");
+        assertThat(toolData)
+                .containsEntry("missingThresholds", result.missingThresholds())
+                .containsEntry("missingThresholdCount", 2);
         assertThat(result.visibleMaterialCount()).isEqualTo(3);
         assertThat(result.warnings()).extracting(w -> w.get("materialTypeId")).containsExactly("RM-low");
         verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
