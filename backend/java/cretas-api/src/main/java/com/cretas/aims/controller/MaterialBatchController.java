@@ -1132,7 +1132,7 @@ public class MaterialBatchController {
             @PathVariable @NotBlank String factoryId) {
 
         log.info("获取低库存警告: factoryId={}", factoryId);
-        List<Map<String, Object>> warnings = materialBatchService.getLowStockWarnings(factoryId);
+        List<Map<String, Object>> warnings = materialBatchService.assessLowStock(factoryId, null).warnings();
         return ApiResponse.success(warnings);
     }
 
@@ -1202,7 +1202,7 @@ public class MaterialBatchController {
         List<Map<String, Object>> alerts = new java.util.ArrayList<>();
         
         // 1. 获取低库存预警
-        List<Map<String, Object>> lowStockWarnings = materialBatchService.getLowStockWarnings(factoryId);
+        List<Map<String, Object>> lowStockWarnings = materialBatchService.assessLowStock(factoryId, null).warnings();
         for (Map<String, Object> warning : lowStockWarnings) {
             Map<String, Object> alert = new java.util.HashMap<>(warning);
             alert.put("alertType", "LOW_STOCK");

@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ExpiryDateWindow;
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
@@ -129,7 +130,11 @@ public class MaterialExpiringAlertTool extends AbstractBusinessTool {
         }
 
         if (LOW_STOCK_WORDS.matcher(text).find()) {
-            result.put("lowStockWarnings", materialBatchService.getLowStockWarnings(factoryId));
+            var assessment = materialBatchService.assessLowStock(factoryId, null);
+            String lowStockMessage = LowStockAlertText.message(assessment, result);
+            result.put("lowStockWarnings", assessment.warnings());
+            result.put("lowStockMessage", lowStockMessage);
+            result.put("message", lowStockMessage + "\n" + result.get("message"));
         }
         return result;
     }

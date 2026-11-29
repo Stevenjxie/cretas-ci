@@ -42,9 +42,9 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "查询销售额与毛利汇总（只读，默认本月）：期间销售额(折后未税)、毛利、毛利率、成本覆盖率，"
-                + "并按产品给销售额/毛利柱图。毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。"
-                + "适用：本月销售额多少、本月毛利多少、这个月卖了多少赚了多少。";
+        return "按指定起止日期查询销售额与毛利汇总（只读，未指定期间时默认本月）："
+                + "销售额为折后未税收入，并提供毛利、毛利率、成本覆盖率和产品柱图。"
+                + "毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。";
     }
 
     @Override
@@ -52,8 +52,8 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         return Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "startDate", Map.of("type", "string", "description", "开始日期 yyyy-MM-dd，默认本月 1 号"),
-                        "endDate", Map.of("type", "string", "description", "结束日期 yyyy-MM-dd，默认今天"),
+                        "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),
+                        "endDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的截止日期（含），yyyy-MM-dd"),
                         "period", Map.of("type", "string", "description", "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准")
                 ),
                 "required", List.of());

@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.MaterialBatchService.LowStockAssessment;
+import com.cretas.aims.service.MaterialBatchService.UnconfiguredMaterial;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -17,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Unit tests for {@link StockAlertWorkdeskTool} (Sprint 8 P4b). */
@@ -65,7 +67,8 @@ class StockAlertWorkdeskToolTest {
         w1.put("currentStock", 20.0);
         w1.put("safetyStock", 100.0);
         w1.put("unit", "kg");
-        when(materialBatchService.getLowStockWarnings(anyString())).thenReturn(List.of(w1));
+        when(materialBatchService.assessLowStock(FACTORY_ID, null))
+                .thenReturn(new LowStockAssessment(1, List.of(w1), List.of()));
 
         Map<String, Object> result = invoke("doExecute", FACTORY_ID, Map.of(), ctx());
         Map<String, Object> data = (Map<String, Object>) result.get("data");
@@ -86,11 +89,9 @@ class StockAlertWorkdeskToolTest {
         w1.put("materialTypeId", "M001"); w1.put("materialName", "猪肉");
         w1.put("category", "肉类"); w1.put("currentStock", 20.0);
         w1.put("safetyStock", 100.0); w1.put("unit", "kg");
-        Map<String, Object> w2 = new HashMap<>();
-        w2.put("materialTypeId", "M002"); w2.put("materialName", "盐");
-        w2.put("category", "调料"); w2.put("currentStock", 5.0);
-        w2.put("safetyStock", 50.0); w2.put("unit", "kg");
-        when(materialBatchService.getLowStockWarnings(anyString())).thenReturn(List.of(w1, w2));
+        when(materialBatchService.assessLowStock(FACTORY_ID, "肉类"))
+                .thenReturn(new LowStockAssessment(2, List.of(w1),
+                        List.of(new UnconfiguredMaterial("M003", "牛肉"))));
 
         Map<String, Object> result = invoke("doExecute", FACTORY_ID,
                 Map.of("materialCategory", "肉类"), ctx());
@@ -98,19 +99,40 @@ class StockAlertWorkdeskToolTest {
         List<Map<String, Object>> warnings = (List<Map<String, Object>>) data.get("warnings");
         assertEquals(1, warnings.size());
         assertEquals("猪肉", warnings.get(0).get("materialName"));
+        String message = (String) result.get("message");
+        assertTrue(message.contains("品类 [肉类]") && message.contains("牛肉") && message.contains("无法判断"));
+        verify(materialBatchService).assessLowStock(FACTORY_ID, "肉类");
     }
 
     @Test
     @DisplayName("UT-SAW-04: doExecute — empty service result returns ok message")
     @SuppressWarnings("unchecked")
     void emptyResult() throws Exception {
-        when(materialBatchService.getLowStockWarnings(anyString())).thenReturn(List.of());
+        when(materialBatchService.assessLowStock(FACTORY_ID, null))
+                .thenReturn(new LowStockAssessment(0, List.of(), List.of()));
 
         Map<String, Object> result = invoke("doExecute", FACTORY_ID, Map.of(), ctx());
         Map<String, Object> data = (Map<String, Object>) result.get("data");
         assertEquals(0, data.get("total"));
         String msg = (String) result.get("message");
-        assertTrue(msg.contains("没有") || msg.contains("充足"));
+        assertTrue(msg.contains("没有原材料") && msg.contains("无法判断"));
+        assertFalse(msg.contains("均达到安全库存"));
+    }
+
+    @Test
+    void reportsSufficiencyOnlyWithConfiguredThresholdsInRequestedScope() throws Exception {
+        when(materialBatchService.assessLowStock(FACTORY_ID, "调料")).thenReturn(
+                new LowStockAssessment(1, List.of(), List.of(new UnconfiguredMaterial("M001", "盐"))),
+                new LowStockAssessment(1, List.of(), List.of()));
+        var params = Map.<String, Object>of("materialCategory", "调料");
+
+        String missing = (String) invoke("doExecute", FACTORY_ID, params, ctx()).get("message");
+        assertTrue(missing.contains("品类 [调料]") && missing.contains("盐") && missing.contains("无法判断"));
+        assertFalse(missing.contains("均达到安全库存"));
+
+        String sufficient = (String) invoke("doExecute", FACTORY_ID, params, ctx()).get("message");
+        assertTrue(sufficient.contains("品类 [调料]") && sufficient.contains("均达到安全库存"));
+        assertFalse(sufficient.contains("无法判断"));
     }
 
     @Test
@@ -122,7 +144,8 @@ class StockAlertWorkdeskToolTest {
         w1.put("currentStock", 20.0); w1.put("safetyStock", 100.0); w1.put("unit", "kg");
         Map<String, Object> w2 = new HashMap<>(w1);
         w2.put("materialTypeId", "M2"); w2.put("materialName", "花椒");
-        when(materialBatchService.getLowStockWarnings(anyString())).thenReturn(List.of(w1, w2));
+        when(materialBatchService.assessLowStock(FACTORY_ID, null))
+                .thenReturn(new LowStockAssessment(2, List.of(w1, w2), List.of()));
 
         com.cretas.aims.entity.SupplierMaterial link = new com.cretas.aims.entity.SupplierMaterial();
         link.setSupplierId("S1");
