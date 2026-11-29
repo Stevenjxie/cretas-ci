@@ -967,7 +967,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/NotifySende
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/TemplateEngineTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/WeChatNotifierTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/impl/DingTalkSenderTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/impl/EmailSenderTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/impl/InAppSenderTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/notify/impl/WeChatSenderTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/oa/MyTodoAggregatorServiceTest.java

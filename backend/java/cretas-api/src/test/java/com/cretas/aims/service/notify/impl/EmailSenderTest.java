@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -111,6 +113,30 @@ class EmailSenderTest {
         u.setUsername("user" + id);
         u.setEmail(email);
         return u;
+    }
+
+    @Test
+    void approvalEmailSkipsInactiveRecipientsAndStillSendsToActiveRecipients() {
+        User inactive = buildUser(1001L, "inactive@example.com");
+        inactive.setIsActive(false);
+        User active = buildUser(1002L, "active@example.com");
+        when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
+                .thenReturn(Optional.of(buildTemplate()));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(inactive));
+        when(userRepository.findByIdAndFactoryId(1002L, FACTORY_ID)).thenReturn(Optional.of(active));
+
+        NotifyResult result = sender.send(new NotifyRequest(
+                FACTORY_ID, List.of(1001L, 1002L), List.of(NotifyChannel.EMAIL), TEMPLATE_CODE,
+                Map.of("count", 1, "poNumber", "PO-001", "amount", 5000)));
+
+        assertEquals(NotifyStatus.SENT, result.status());
+        ArgumentCaptor<SimpleMailMessage> mail = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(mail.capture());
+        assertArrayEquals(new String[]{"active@example.com"}, mail.getValue().getTo());
+        ArgumentCaptor<NotifyLog> audit = ArgumentCaptor.forClass(NotifyLog.class);
+        verify(logRepository, times(2)).save(audit.capture());
+        assertEquals(NotifyStatus.FAILED, audit.getAllValues().get(0).getStatus());
+        assertEquals(NotifyStatus.SENT, audit.getAllValues().get(1).getStatus());
     }
 
     @Test

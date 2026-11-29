@@ -50,3 +50,4 @@ PurchaseOrderPdfServiceImplTest
 IncomeStatementPriceMaskingTest
 AIEnterpriseServiceProcessSecretPromptTest
 AIIntentServiceImplPythonIntegrationTest
+EmailSenderTest

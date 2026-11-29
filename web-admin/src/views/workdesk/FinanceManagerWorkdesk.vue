@@ -855,32 +855,38 @@ async function submitApproval() {
 
   approvalSubmitting.value = true;
   try {
+    const { instanceId } = approvalDialogTarget.value;
+    const { action } = approvalForm.value;
     const notesText = approvalForm.value.reasonOption === 'OTHER'
       ? approvalForm.value.notes.trim()
       : approvalForm.value.reasonOption;
 
     // 直接调 ai-intents/execute 触发 APPROVAL_ACTION_EXECUTE (Tool)
     // userInput 内含 instanceId + action + notes 让 LLM 提参; 同时 context 也带 fallback.
-    const actionVerb = approvalForm.value.action === 'APPROVE' ? '批准' : '拒绝';
-    const userMsg = `${actionVerb}审批 instanceId=${approvalDialogTarget.value.instanceId} action=${approvalForm.value.action} notes=${notesText}`;
+    const actionVerb = action === 'APPROVE' ? '批准' : '拒绝';
+    const userMsg = `${actionVerb}审批 instanceId=${instanceId} action=${action} notes=${notesText}`;
     const response = await callIntentExecuteWithParams(
       userMsg,
       'APPROVAL_ACTION_EXECUTE',
       {
-        instanceId: approvalDialogTarget.value.instanceId,
-        action: approvalForm.value.action,
+        instanceId,
+        action,
         notes: notesText,
       },
       guard,
     );
     if (!isCurrentRequest(guard)) return;
 
-    // 成功: 用 sticky info toast 显示后端 message (4 位一体)
-    const replyMsg = response.message
-      || (response.resultData && (response.resultData as Record<string, unknown>)['message'] as string | undefined)
-      || (approvalForm.value.action === 'APPROVE' ? '已批准' : '已拒绝');
+    if (response?.status !== 'SUCCESS' || response.resultData?.instanceId !== instanceId
+      || response.resultData.action !== action) {
+      const detail = response?.status === 'SUCCESS'
+        ? '工作台未收到这张单据的审批结果。'
+        : response?.message || response?.formattedText || '工作台未收到已执行的审批结果。';
+      throw new Error(`${detail} 请到审批中心核对当前状态。`);
+    }
+
     ElMessage({
-      message: String(replyMsg),
+      message: response.message || '审批操作已提交。',
       type: 'success',
       duration: 5000,
       showClose: true,

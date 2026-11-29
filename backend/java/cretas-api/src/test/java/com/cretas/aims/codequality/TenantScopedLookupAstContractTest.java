@@ -49,7 +49,7 @@ class TenantScopedLookupAstContractTest {
 
     /** 只按编号取 / 判存在 / 删的方法。 */
     private static final Set<String> BARE = Set.of("findById", "existsById", "getReferenceById", "getById", "getOne",
-            "deleteById", "findByIdForUpdate");
+            "deleteById", "findByIdForUpdate", "findAllById", "deleteAllById");
 
     /** 主代码里已经没有只按编号取的仓储 → 例外「类#方法」及次数。 */
     private static final Map<String, Map<String, Integer>> CLEAN_REPOSITORIES = Map.of(
@@ -61,9 +61,10 @@ class TenantScopedLookupAstContractTest {
 
     /** 「类/仓储」→ 例外「类#方法」及次数。 */
     private static final Map<String, Map<String, Integer>> CLEAN_PAIRS = Map.of(
-            "ReturnOrderServiceImpl/SalesOrderRepository", Map.of(),
+            // 列表按退货单自己的工厂和关联编号取展示字段。
+            "ReturnOrderServiceImpl/SalesOrderRepository", Map.of("ReturnOrderServiceImpl#enrichForDisplay", 1),
             "ReturnOrderServiceImpl/CustomerRepository", Map.of(),
-            "ReturnOrderServiceImpl/SupplierRepository", Map.of(),
+            "ReturnOrderServiceImpl/SupplierRepository", Map.of("ReturnOrderServiceImpl#enrichForDisplay", 1),
             // 唯一入口, 取到后按全局 / 本厂 / 平台过滤
             "ScaleProtocolController/ScaleProtocolConfigRepository",
             Map.of("ScaleProtocolController#requireVisibleProtocol", 1),
@@ -74,7 +75,9 @@ class TenantScopedLookupAstContractTest {
                     "SalesDeliveryBatchAllocationServiceImpl#recommend", 1,
                     // 这两处先按工厂查到本厂的分配行才往下走
                     "SalesDeliveryBatchAllocationServiceImpl#listForReview", 1,
-                    "SalesDeliveryBatchAllocationServiceImpl#isFullyAllocated", 1));
+                    "SalesDeliveryBatchAllocationServiceImpl#isFullyAllocated", 1,
+                    // 批量取本厂分配行所关联的发货行。
+                    "SalesDeliveryBatchAllocationServiceImpl#activeAllocations", 1));
 
     /** 按编号取到发货行之后, 同一个方法里必须判发货单的工厂。 */
     private static final String DELIVERY_FACTORY_CHECK = "belongsToFactory";
@@ -147,6 +150,25 @@ class TenantScopedLookupAstContractTest {
                 .isEqualTo(Map.of("Forms#e", 2));
         assertThat(s.bare.get("OtherRepository")).as("同名变量按各自类里的声明类型认")
                 .isEqualTo(Map.of("Forms#other", 1, "Shadow#a", 1));
+    }
+
+    @Test
+    void detectorCatchesBareBatchOperationsAndIgnoresScopedOnes() throws IOException {
+        String fixture = """
+                class BatchOperations {
+                    private ConversionRepository rows;
+                    void read(java.util.List<String> ids) { rows.findAllById(ids); }
+                    void delete(java.util.List<String> ids) { rows.deleteAllById(ids); }
+                    void scoped(String factory, java.util.List<String> ids) {
+                        rows.findByFactoryIdAndIdIn(factory, ids);
+                        rows.deleteByFactoryIdAndIdIn(factory, ids);
+                    }
+                }
+                """;
+        Scan scan = scan(List.of(src("BatchOperations", fixture)));
+
+        assertThat(scan.bare.get("ConversionRepository"))
+                .containsExactlyInAnyOrderEntriesOf(Map.of("BatchOperations#read", 1, "BatchOperations#delete", 1));
     }
 
     // ------------------------------------------------------------------ 扫描器
