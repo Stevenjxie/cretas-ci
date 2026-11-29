@@ -1,5 +1,6 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.dto.WorkReportSubmitRequest;
 import com.cretas.aims.dto.processentry.LaborSegment;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
@@ -50,6 +51,8 @@ import com.cretas.aims.repository.shortage.ProcessParamDeviationCaseDetailReposi
 import com.cretas.aims.repository.shortage.ShortageCaseRepository;
 import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workflow.WorkflowTaskPortRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PermissionService;
@@ -167,6 +170,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Configuration(proxyBeanMethods = false)
     @Import({ClosedRequisitionReversalReturnPostgresContractTest.Runtime.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, UnitContractServiceImpl.class,
+            com.cretas.aims.service.impl.WorkReportingServiceImpl.class, com.cretas.aims.util.BackdateWindowValidator.class,
             WorkProcessTaskServiceImpl.class, OutsourceService.class,
             WorkflowTaskProgressEventListener.class, OrderCostBreakdownService.class, YieldCalculationServiceImpl.class,
             com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class,
@@ -225,6 +229,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Autowired BomRecipeRepository recipes;
     @Autowired ProductionBatchRepository batches;
     @Autowired ProductionReportRepository reports;
+    @Autowired com.cretas.aims.service.impl.WorkReportingServiceImpl workReporting;
     @Autowired ProcessSheetRowRepository rows;
     @Autowired SemiFinishedInventoryRepository semi;
     @Autowired ProductionWorkflowInstanceRepository instances;
@@ -437,7 +442,19 @@ class ReportReversalMaterializationPostgresContractTest {
     void quantityLedgerKeepsApprovalAndIsRemovedAfterApprovedReversal() {
         String plan = plan();
         Long batch = sheet.submitRow(FACTORY, plan, finished("ledger-reversal"), OPERATOR).getBatchId();
-        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).hasSize(1);
+        var ledgerReports = reports.findYieldReportsByBatch(FACTORY, batch);
+        assertThat(ledgerReports).hasSize(1);
+        var ledger = ledgerReports.getFirst();
+        assertThat(ledger.hasClerkQuantityLedgerMarker()).isTrue();
+        var edit = new WorkReportSubmitRequest();
+        edit.setReportType(ledger.getReportType());
+        edit.setReportDate(ledger.getReportDate());
+        edit.setCustomFields(Map.of());
+        workReporting.updateReport(FACTORY, ledger.getId(), edit);
+        assertThat(reports.findById(ledger.getId()).orElseThrow().hasClerkQuantityLedgerMarker()).isTrue();
+        edit.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, false));
+        workReporting.updateReport(FACTORY, ledger.getId(), edit);
+        assertThat(reports.findById(ledger.getId()).orElseThrow().hasClerkQuantityLedgerMarker()).isTrue();
 
         var application = reversals.submitReversal(FACTORY, batch, OPERATOR, "withdraw");
         assertThat(application.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
@@ -445,6 +462,64 @@ class ReportReversalMaterializationPostgresContractTest {
         reversals.approveReversal(FACTORY, application.getId(), APPROVER);
         assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).isEmpty();
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mixedWorkerReversalRequiresApprovalDespiteUntrustedLedgerMetadata(boolean legacyMetadata) {
+        Long batch = runtime(plan()).getProductionBatchId();
+        Long otherWorker = 9L;
+        ProductionReport first = ordinaryYieldReport(batch, OPERATOR);
+        ProductionReport second = ordinaryYieldReport(batch, otherWorker);
+        var edit = new WorkReportSubmitRequest();
+        edit.setReportType(first.getReportType());
+        edit.setReportDate(first.getReportDate());
+        edit.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true, "temperature", 25));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, otherWorker, FACTORY, "operator"))) {
+            workReporting.updateReport(FACTORY, first.getId(), edit);
+        }
+
+        var updated = reports.findById(first.getId()).orElseThrow();
+        assertThat(updated.getCustomFields()).containsExactlyEntriesOf(Map.of("temperature", 25));
+        assertThat(updated.isClerkQuantityPrecision()).isFalse();
+        if (legacyMetadata) {
+            // Existing rows can predate the write guard, so the reader must validate provenance independently.
+            updated.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+            reports.saveAndFlush(updated);
+        }
+
+        var application = reversals.submitReversal(FACTORY, batch, otherWorker, "withdraw");
+        assertThat(application.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertThat(application.getFastPath()).isFalse();
+        assertThat(application.getApprovedBy()).isNull();
+        assertThat(application.getReason()).contains("批次含有其他操作员的报工记录");
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch))
+                .extracting(ProductionReport::getId).containsExactlyInAnyOrder(first.getId(), second.getId());
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM production_reports WHERE factory_id = ? AND id = ?",
+                Boolean.class, FACTORY, first.getId())).isTrue();
+    }
+
+    @Test
+    void appYieldSubmissionRejectsReservedQuantityLedgerParameter() {
+        var task = runtime(plan());
+        Long batch = task.getProductionBatchId();
+        var request = appOutputRequest(task.getId(), batch, 1);
+        request.setMarkComplete(false);
+        request.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+
+        assertThatThrownBy(() -> appReporting.submitReport(FACTORY, batch, OPERATOR, request))
+                .isInstanceOfSatisfying(BusinessException.class, denied -> {
+                    assertThat(denied.getCode()).isEqualTo(400);
+                    assertThat(denied).hasMessageContaining("工艺参数包含系统保留字段");
+                });
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).isEmpty();
+    }
+
+    private ProductionReport ordinaryYieldReport(Long batch, Long worker) {
+        return reports.saveAndFlush(ProductionReport.builder().factoryId(FACTORY).batchId(batch)
+                .workerId(worker).reportType("YIELD").reportDate(LocalDate.now())
+                .status(ProductionReport.Status.SUBMITTED).build());
     }
 
     @Test

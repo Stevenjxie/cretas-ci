@@ -173,7 +173,7 @@ public class WorkReportingServiceImpl {
                 .nonProductionEntries(request.getNonProductionEntries())
                 .productionStartTime(request.getProductionStartTime())
                 .productionEndTime(request.getProductionEndTime())
-                .customFields(request.getCustomFields())
+                .customFields(withoutQuantityLedgerMarker(request.getCustomFields()))
                 .photos(request.getPhotos())
                 .build();
 
@@ -261,13 +261,9 @@ public class WorkReportingServiceImpl {
         if (request.getProductionStartTime() != null) report.setProductionStartTime(request.getProductionStartTime());
         if (request.getProductionEndTime() != null) report.setProductionEndTime(request.getProductionEndTime());
         if (request.getCustomFields() != null) {
-            Map<String, Object> customFields = request.getCustomFields();
-            if (report.isClerkQuantityPrecision()) {
-                customFields = new LinkedHashMap<>(customFields);
-                customFields.remove(ProductionReport.CLERK_QUANTITY_LEDGER_KEY);
-                if (report.hasClerkQuantityLedgerMarker()) {
-                    customFields.put(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true);
-                }
+            Map<String, Object> customFields = withoutQuantityLedgerMarker(request.getCustomFields());
+            if (report.hasClerkQuantityLedgerMarker()) {
+                customFields.put(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true);
             }
             report.setCustomFields(customFields);
         }
@@ -281,6 +277,15 @@ public class WorkReportingServiceImpl {
 
         report = reportRepository.save(report);
         return toResponse(report);
+    }
+
+    private static Map<String, Object> withoutQuantityLedgerMarker(Map<String, Object> submittedFields) {
+        if (submittedFields == null) {
+            return null;
+        }
+        Map<String, Object> fields = new LinkedHashMap<>(submittedFields);
+        fields.remove(ProductionReport.CLERK_QUANTITY_LEDGER_KEY);
+        return fields;
     }
 
     /**

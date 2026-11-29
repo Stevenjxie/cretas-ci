@@ -123,6 +123,18 @@ class WorkReportingServiceImplTest {
     }
 
     @Test
+    void submittingOrdinaryReportDiscardsReservedQuantityLedgerMarker() {
+        var request = validRequest();
+        request.setBatchId(null);
+        request.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true,
+                "temperature", 25));
+        when(reportRepository.save(any(ProductionReport.class))).thenAnswer(call -> call.getArgument(0));
+
+        assertEquals(java.util.Map.of("temperature", 25),
+                service.submitReport(FACTORY_ID, WORKER_ID, request).getCustomFields());
+    }
+
+    @Test
     void updatingCustomFieldsKeepsTheServerQuantityLedgerMarker() {
         var report = ProductionReport.builder().id(21L).factoryId(FACTORY_ID)
                 .status(ProductionReport.Status.SUBMITTED).clerkQuantityPrecision(true)

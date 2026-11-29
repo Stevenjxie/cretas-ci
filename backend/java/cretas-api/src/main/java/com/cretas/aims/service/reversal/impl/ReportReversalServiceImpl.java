@@ -404,8 +404,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // 注意: G1/G2 守卫已经在上方通过，快速撤回不绕过任何安全守卫，只免审批人环节。
         // 仅由工序行生成的数量台账参与冲销，仍按工序行原有流程审批。
         List<ProductionReport> fastPathReports = reports.stream()
-                .filter(report -> report.getCustomFields() == null
-                        || !Boolean.TRUE.equals(report.getCustomFields().get(ProductionReport.CLERK_QUANTITY_LEDGER_KEY)))
+                .filter(report -> !report.hasClerkQuantityLedgerMarker())
                 .toList();
         String fastPathDeniedReason = fastPathReports.isEmpty()
                 ? null : resolveFastPathDeniedReason(submittedBy, fastPathReports);
