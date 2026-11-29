@@ -19,6 +19,8 @@ import { blacklakeMaterialTrends } from './blacklakeMaterialTrend';
 import BlacklakeMaterialChart from './BlacklakeMaterialChart.vue';
 import ChartInsight from '@/views/smart-bi/components/ChartInsight.vue';
 import { buildPriceTrendInsight, type PricePoint } from '@/utils/chartPageInsights';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildMaterialPriceTrendAiContexts } from './materialPriceTrendAiContexts';
 
 // ---------- auth ----------
 const authStore = useAuthStore();
@@ -31,6 +33,8 @@ const loading = ref(false);
 const tableData = ref<MaterialRow[]>([]);
 const external = ref<ExternalCostData | null>(null);
 const externalError = ref(false);
+/** 本系统物料读取失败的原因 (同时弹错); 交给「问 AI」照实说明, 不当成没有物料。 */
+const materialsError = ref('');
 const blacklakeRows = computed(() => blacklakeMaterialTrends(external.value?.materialIssues ?? [], external.value?.issueCollectedAt?.slice(0, 7) ?? ''));
 const searchKeyword = ref('');
 
@@ -72,6 +76,23 @@ const filteredData = computed(() => {
   );
 });
 
+// ---------- 问 AI 上下文 (B525): 只交页面上已显示的数, 价格跟页面同一个 canViewPrice ----------
+usePageAiContexts(() => t('warehouse.materialpricetrendview.text_1333cd2b5cfc'), computed(() => buildMaterialPriceTrendAiContexts({
+  titles: {
+    list: t('warehouse.materialpricetrendview.text_1333cd2b5cfc'),
+    blacklake: t('warehouse.blacklakeMaterial.heading'),
+    batchTrend: t('warehouse.materialpricetrendview.text_e07d8385e8cc'),
+  },
+  canViewPrice: canViewPrice.value,
+  loading: loading.value,
+  error: materialsError.value,
+  blacklake: external.value ? { month: external.value.issueCollectedAt?.slice(0, 7) ?? '', rows: blacklakeRows.value } : null,
+  blacklakeError: externalError.value,
+  materials: filteredData.value,
+  keyword: searchKeyword.value,
+  expandedBatches: expandBatches.value,
+})));
+
 // ---------- load ----------
 onMounted(() => {
   loadMaterials();
@@ -89,6 +110,7 @@ async function loadMaterials() {
   if (!factoryId.value) return;
   loading.value = true;
   externalError.value = false;
+  materialsError.value = '';
   if (canViewPrice.value) {
     try {
       const result = await getExternalCost({ factoryId: factoryId.value });
@@ -112,9 +134,12 @@ async function loadMaterials() {
     );
     if (response.success && response.data) {
       tableData.value = Array.isArray(response.data) ? response.data : [];
+    } else if (!response.success) {
+      materialsError.value = response.message || t('warehouse.materialpricetrendview.message_920e3fe31a20');
     }
   } catch (error) {
     console.error('Failed to load materials:', error);
+    materialsError.value = t('warehouse.materialpricetrendview.message_920e3fe31a20');
     ElMessage.error(t('warehouse.materialpricetrendview.message_920e3fe31a20'));
   } finally {
     loading.value = false;

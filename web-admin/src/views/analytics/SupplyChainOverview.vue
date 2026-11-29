@@ -26,6 +26,8 @@ import {
 import ChartInsightProvider from '@/views/smart-bi/components/ChartInsightProvider.vue';
 import type { UserPermissions } from '@/views/smart-bi/components/chartInsight';
 import { supplyChainInsightChart, type ListSource } from './supplyChainInsight';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildSupplyChainAiContexts } from './supplyChainAiContexts';
 
 // ---------- auth ----------
 const authStore = useAuthStore();
@@ -124,6 +126,27 @@ interface SalesOrder {
   status: string;
   createdAt: string;
 }
+
+// ---------- 问 AI 上下文 (B525): 金额跟页面同一组权限开关 ----------
+usePageAiContexts('进销存闭环总览', computed(() => buildSupplyChainAiContexts({
+  loaded: loaded.value,
+  loading: loading.value,
+  dateRange: dateRange.value,
+  canViewPrice: canViewPrice.value,
+  canViewPurchasePrice: canViewPurchasePrice.value,
+  summary: summary.value,
+  sources: sources.value,
+  purchaseOrders: purchaseOrders.value,
+  materialBatches: materialBatches.value,
+  productionBatches: productionBatchList.value,
+  salesOrders: salesOrders.value,
+  statusText: {
+    purchase: purchaseStatusText,
+    material: materialBatchStatusText,
+    production: productionBatchStatusText,
+    sales: salesStatusText,
+  },
+})));
 
 // ---------- load data ----------
 onMounted(() => {

@@ -24,6 +24,8 @@ import {
   type CostDeviationScanResult,
   type CostDeviationThresholds,
 } from '@/api/costDeviationCases';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildCostDeviationAiContexts, costDeviationAmountText } from './costDeviationAiContexts';
 
 const UNKNOWN = '未知';
 const RESOLUTIONS: { value: CostDeviationResolution; label: string }[] = [
@@ -45,6 +47,8 @@ const openOnly = ref(true);
 const loading = ref(false);
 const scanning = ref(false);
 const cases = ref<CostDeviationCase[]>([]);
+/** 异常列表读取失败的原因: 列表被清空时 ⛔ 不能当「没有异常」交给 AI。 */
+const casesError = ref('');
 const scanResult = ref<CostDeviationScanResult | null>(null);
 
 const drawer = ref(false);
@@ -97,11 +101,9 @@ function pct(v: number | null): string {
 function qty(v: number | null | undefined): string {
   return v == null ? UNKNOWN : String(v);
 }
+// 物料平衡的金额 = 未解释差额 × 开计划时主料单价, 是估算 (与「问 AI」上下文同一函数)
 function amountText(c: CostDeviationCase): string {
-  if (c.priceMasked) return '无权查看';
-  if (c.amountVariance == null) return UNKNOWN;
-  // 物料平衡的金额 = 未解释差额 × 开计划时主料单价, 是估算
-  return c.sourceType === 'MATERIAL_BALANCE' ? `约 ¥${c.amountVariance}（估）` : `¥${c.amountVariance}`;
+  return costDeviationAmountText(c);
 }
 
 async function loadThresholds() {
@@ -116,11 +118,14 @@ async function loadThresholds() {
 async function loadCases() {
   if (!factoryId.value) return;
   loading.value = true;
+  casesError.value = '';
   try {
     const res = await listCostDeviationCases(factoryId.value, openOnly.value);
     cases.value = res.success ? res.data : [];
+    if (!res.success) casesError.value = res.message || '异常列表加载失败';
   } catch (e: unknown) {
     cases.value = [];
+    casesError.value = e instanceof Error && e.message ? e.message : '异常列表加载失败';
     fail(e, '异常列表加载失败');
   } finally {
     loading.value = false;
@@ -211,6 +216,14 @@ function resolve() {
   const code = resolution.value;
   if (code) void act((f, id) => resolveCostDeviation(f, id, code, note.value), '已关闭');
 }
+
+usePageAiContexts('成本损耗异常', computed(() => buildCostDeviationAiContexts({
+  cases: cases.value,
+  thresholds: thresholds.value,
+  openOnly: openOnly.value,
+  loading: loading.value,
+  error: casesError.value,
+})));
 
 onMounted(() => {
   void loadThresholds();

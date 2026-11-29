@@ -20,6 +20,8 @@ import {
   type LaborEfficiencyCompareDTO,
   type LaborVarianceItemDTO,
 } from '@/api/laborEfficiency';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildLaborEfficiencyAiContexts } from './laborEfficiencyAiContexts';
 
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -89,6 +91,10 @@ const stepColumns: TableColumn<LaborVarianceItemDTO>[] = [
 ];
 const compareRows = ref<LaborEfficiencyCompareDTO[]>([]);
 const loading = ref(false);
+// 「问 AI」上下文：分清没加载 / 加载失败 / 真的没有批次；区间与产品按上次查询记录
+const compareLoaded = ref(false);
+const compareError = ref('');
+const queriedScope = ref({ startDate: '', endDate: '', productTypeId: null as string | null });
 
 async function loadData() {
   if (!factoryId.value) return;
@@ -97,6 +103,8 @@ async function loadData() {
     return;
   }
   loading.value = true;
+  compareError.value = '';
+  queriedScope.value = { startDate: dateRange.value[0], endDate: dateRange.value[1], productTypeId: selectedProductTypeId.value || null };
   try {
     const res = await getLaborEfficiencyCompare(
       factoryId.value,
@@ -107,14 +115,26 @@ async function loadData() {
     if (res.success && res.data) {
       compareRows.value = res.data;
     } else {
+      compareError.value = res.message || '加载失败';
       ElMessage({ message: res.message || '加载失败', type: 'error', duration: 0, showClose: true });
     }
   } catch {
+    compareError.value = '网络错误';
     ElMessage({ message: '网络错误，请重试', type: 'error', duration: 0, showClose: true });
   } finally {
     loading.value = false;
+    compareLoaded.value = true;
   }
 }
+
+usePageAiContexts('人效对比分析', computed(() => buildLaborEfficiencyAiContexts({
+  rows: compareRows.value,
+  startDate: queriedScope.value.startDate,
+  endDate: queriedScope.value.endDate,
+  productName: productTypes.value.find((p) => p.id === queriedScope.value.productTypeId)?.name ?? '',
+  loaded: compareLoaded.value,
+  loadError: compareError.value,
+})));
 
 // ============================================================================
 // 格式化工具
