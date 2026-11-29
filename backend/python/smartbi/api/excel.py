@@ -3646,7 +3646,8 @@ async def analyze_workbook(
         factory_id = require_same_factory(http_request, factory_id)
     options = (skip_empty, skip_index_sheets, extract_index_metadata, max_rows_per_sheet,
                generate_charts, generate_insights)
-    key = result_key(scope, "excel-workbook-analysis", (sha256(content).hexdigest(), filename, options),
+    key = result_key(scope, "excel-workbook-analysis",
+                     (sha256(content).hexdigest(), filename, options, field_mapping_service.config_version()),
                      prompt_version="excel-workbook-analysis-v1", model_version="workbook-routing-v1")
 
     async with analysis_result(key) as cached:

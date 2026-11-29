@@ -323,6 +323,21 @@ class FieldMappingService:
 
     CONFIDENCE_THRESHOLD = 70.0
 
+    def config_version(self) -> str:
+        """Fingerprint of everything that decides a header's mapping, for analysis-cache keys.
+
+        Editing a synonym, a field definition or the confidence threshold changes
+        the fingerprint, so cached workbook analyses made under the old mapping stop
+        matching without any manual version bump or time-based expiry.
+        """
+        import hashlib
+        import json
+        payload = json.dumps(
+            {"fields": self.dictionary.FIELD_DEFINITIONS, "threshold": self.CONFIDENCE_THRESHOLD},
+            sort_keys=True, ensure_ascii=False, default=str,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
     # Issue #292: floor below which "soft warning + requiresConfirmation" UX is
     # not enough — the upload should be flagged as likely-garbage. Default 30.0
     # is conservative: the existing CONFIDENCE_THRESHOLD (70) already triggers
