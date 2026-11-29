@@ -248,3 +248,28 @@ async def test_executive_jwt_and_unattributed_internal_requests_cannot_self_gran
         assert response.headers[api.PRICE_VIEW_HEADER] == "false"
         assert answer == SAFE_REPLY and "revenue" not in str(finance)
     assert len(state.prompts) == 2
+
+
+async def test_sse_capture_records_the_account_and_model_that_streamed(dashboard, monkeypatch):
+    """2026-11-29: the streamed answer's corpus row names the account/model the router
+    accepted (not "router:INSIGHTS"), so the training export can keep Claude rows out."""
+    from common import llm_router
+
+    client, state = dashboard
+    kwargs_seen = []
+
+    async def capture(*args, **kwargs):
+        kwargs_seen.append(kwargs)
+    monkeypatch.setattr(orchestrator, "_capture_insight_distillation", capture)
+
+    async def claude_stream(_slot, payload, **_kwargs):
+        state.prompts.append(payload["messages"])
+        llm_router._note_served("anthropic", "claude-haiku-5-5")   # what the router does on first delta
+        yield {"type": "delta", "text": SAFE_REPLY}
+        yield {"type": "usage", "tokens": 12}
+        yield {"type": "complete"}
+    monkeypatch.setattr(orchestrator, "call_chain_stream", claude_stream)
+
+    _response, answer, _finance, _done = await ask(client, True, True)
+    assert answer == SAFE_REPLY
+    assert [k.get("teacher_model") for k in kwargs_seen] == ["anthropic/claude-haiku-5-5"]

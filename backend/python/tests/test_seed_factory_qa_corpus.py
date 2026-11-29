@@ -144,6 +144,7 @@ class _Conn:
                            "factory_id": factory_id, "task_type": task_type,
                            "input_text": input_text, "teacher_output": teacher_output,
                            "input_hash": input_hash, "quality": quality,
+                           "teacher_model": teacher_model,
                            "metadata": json.loads(metadata_json)})
 
 
@@ -179,3 +180,22 @@ def test_write_count_equals_manifest_and_rows_are_revocable_and_exportable():
     exported = gate_shared_rows(pool.store, {}, {})
     assert len(exported) == len(pool.store)
     assert all(i["consent_class"] == "synthetic" for i in exported)
+
+
+def test_rows_record_the_account_and_model_that_answered_each_question():
+    """2026-11-29: each kept row names the router's accepted account/model (per gather task),
+    and write_manifest stores it; without a router note it falls back to the slot name."""
+    from common import llm_router
+
+    async def claude_teacher(_system, user):
+        llm_router._note_served("anthropic", "claude-haiku-5-5")
+        return _answer_from_input(user)
+
+    samples = sf.build_all_samples()[:6]
+    rows, _ = run(sf.generate(samples, claude_teacher))
+    assert rows and {r["teacher_model"] for r in rows} == {"anthropic/claude-haiku-5-5"}
+    pool = _Pool()
+    run(sf.write_manifest(pool, rows))
+    assert {r["teacher_model"] for r in pool.store} == {"anthropic/claude-haiku-5-5"}
+    plain, _ = run(sf.generate(samples, good_teacher))
+    assert plain and {r["teacher_model"] for r in plain} == {sf.teacher_model_name()}

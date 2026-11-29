@@ -924,6 +924,32 @@ class TestCorpus:
             series_labels=["堂食", "外卖"],
         )
 
+    async def test_persist_records_the_account_and_model_that_answered(self):
+        """2026-11-29: teacher_model is the router's accepted account/model, not the slot guess."""
+        from common import llm_router
+
+        svc, pool, conn = self._make_service_for_corpus()
+        ctx = self._make_ctx(domain="factory")
+
+        async def answered_by_claude(_ctx):
+            llm_router._note_served("anthropic", "claude-haiku-5-5")   # what call_chain does on accept
+            return {"selections": [{"id": "F1"}]}
+        svc._call_llm = answered_by_claude
+
+        persist_calls = []
+
+        async def fake_persist(pool_arg, source, task_type, input_text, teacher_output, **kwargs):
+            persist_calls.append(kwargs)
+
+        with patch(
+            "smartbi.services.insights.chart_insight_service.persist_distillation_sample",
+            side_effect=fake_persist,
+        ):
+            result = await svc.get_insight(ctx, caller_role="factory_super_admin", jwt_factory_id="F001")
+        assert result is not None
+        assert len(persist_calls) == 1
+        assert persist_calls[0]["teacher_model"] == "anthropic/claude-haiku-5-5"
+
     # ------------------------------------------------------------------
     # Test 1: gate-passed output → persist called with correct signature
     # ------------------------------------------------------------------

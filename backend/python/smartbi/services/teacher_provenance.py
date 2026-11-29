@@ -49,7 +49,9 @@ def teacher_provenance(row: Mapping[str, Any]) -> str:
     provider = " ".join(str(meta.get(k) or "") for k in _PROVIDER_KEYS).lower()
     if any(m in model for m in _ANTHROPIC_MARKERS) or any(m in provider for m in _ANTHROPIC_MARKERS):
         return ANTHROPIC
-    if model in _NO_MODEL or model.startswith(_OTHER_PREFIXES):
+    # capture sites now record the router's "account/model" (e.g. "aliyun_a/qwen3-max")
+    model_name = model.split("/", 1)[1] if "/" in model else model
+    if model in _NO_MODEL or model_name.startswith(_OTHER_PREFIXES):
         return OTHER
     return UNKNOWN
 
