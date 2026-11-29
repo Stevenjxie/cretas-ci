@@ -10,18 +10,149 @@ import QualityManager from '../QualityManagerWorkdesk.vue';
 import QualityChief from '../QualityChiefWorkdesk.vue';
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
-const auth = reactive({ factoryId: 'FACTORY_A', factoryName: '测试企业', user: { id: 43 } });
+const auth = reactive({ factoryId: 'FACTORY_A', factoryName: '测试企业', user: { id: 43 }, currentRole: '' });
 vi.mock('@/api/request', () => ({ default: api }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 const Frame = defineComponent({ name: 'DigitalEmployeeFrame', template: '<div><slot /></div>' });
 const Conversation = defineComponent({ name: 'DigitalEmployeeConversation', props: ['response'], emits: ['send', 'retry', 'reset'], template: '<div data-conversation>{{ response }}<slot name="action" /></div>' });
+const Button = defineComponent({ template: '<button><slot /></button>' });
+const Card = defineComponent({ template: '<section><slot name="header" /><slot /></section>' });
+const Dialog = defineComponent({
+  props: ['modelValue'],
+  template: '<section v-if="modelValue"><slot /><slot name="footer" /></section>',
+});
+const DatePicker = defineComponent({
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<input type="date" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+});
 const mountPage = (component: typeof Sales, extra = {}) => shallowMount(component, {
   props: { digitalEmployee: true, employeeNavigationPending: true, ...extra },
-  global: { stubs: { DigitalEmployeeFrame: Frame, DigitalEmployeeConversation: Conversation, ElTable: defineComponent({ template: '<div />' }), ElTableColumn: defineComponent({ template: '<div />' }) } },
+  global: {
+    stubs: {
+      DigitalEmployeeFrame: Frame, DigitalEmployeeConversation: Conversation, UButton: Button,
+      ElButton: Button, ElCard: Card, ElDialog: Dialog, ElDatePicker: DatePicker,
+      ElTable: defineComponent({ template: '<div />' }), ElTableColumn: defineComponent({ template: '<div />' }),
+    },
+  },
 });
 
+const workdesks = [
+  { role: 'sales', component: Sales },
+  { role: 'warehouse', component: Inventory },
+  { role: 'purchase', component: Purchase },
+] as const;
+const questions = ['上个月经营利润怎么样', '现在还有什么待收', '昨天有哪些已经入库',
+  '查低库存预警', '低库存预警字段是什么意思', '上个月销售'];
+
 describe('sales/purchase/inventory digital specialist identities', () => {
+  it.each(workdesks.flatMap(page => questions.map(question => ({ ...page, question }))))(
+    '$role sends a single READ turn without local checks for $question',
+    async ({ role, component, question }) => {
+      auth.currentRole = role;
+      const wrapper = mountPage(component, { employeeNavigationPending: false, wholesaleMode: true });
+      await flushPromises();
+      api.post.mockClear();
+      api.get.mockClear();
+
+      wrapper.findComponent(Conversation).vm.$emit('send', question);
+      await flushPromises();
+
+      expect(api.post.mock.calls).toEqual([['/FACTORY_A/ai-intents/execute', {
+        userInput: question, mode: 'READ', sessionId: expect.any(String), contractVersion: 1, sourceScope: 'system',
+      }]]);
+      expect(api.get).not.toHaveBeenCalled();
+      expect(wrapper.findComponent(Conversation).props('response')).toBe('当前企业结果');
+    },
+  );
+
+  it.each(workdesks)('$role treats a write sentence as one READ turn and displays the refusal', async ({ component }) => {
+    const wrapper = mountPage(component, { employeeNavigationPending: false, wholesaleMode: true });
+    await flushPromises();
+    api.post.mockClear();
+    api.post.mockResolvedValueOnce({ data: { status: 'READ_MODE_WRITE_BLOCKED' } });
+    wrapper.findComponent(Conversation).vm.$emit('send', '现在替我创建采购单');
+    await flushPromises();
+    expect(api.post.mock.calls).toHaveLength(1);
+    expect(api.post.mock.calls[0][1]).toMatchObject({ mode: 'READ', userInput: '现在替我创建采购单' });
+    expect(wrapper.findComponent(Conversation).props('response')).toContain('请从下方业务入口继续');
+  });
+
+  it('runs the explicit low stock intent from the stock check control', async () => {
+    const wrapper = mountPage(Purchase, { employeeNavigationPending: false, wholesaleMode: true });
+    await flushPromises();
+    api.post.mockClear();
+    api.get.mockClear();
+    await wrapper.get('[data-testid="workdesk-low-stock-check"]').trigger('click');
+    await flushPromises();
+    expect(api.post.mock.calls).toEqual([['/FACTORY_A/ai-intents/execute', {
+      userInput: '查询低库存预警', intentCode: 'MATERIAL_LOW_STOCK_ALERT', mode: 'READ', sessionId: expect.any(String),
+    }]]);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { component: Sales, path: '/sales/orders', label: '交给销售单办理' },
+    { component: Purchase, path: '/procurement/orders', label: '交给采购单办理' },
+    { component: Inventory, path: '/warehouse/materials', label: '到入库任务办理' },
+  ])('shows the $label action only with write permission', async ({ component, path, label }) => {
+    const wrapper = mountPage(component, { employeeNavigationPending: false, wholesaleMode: true, employeePaths: [path] });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain(label);
+    await wrapper.setProps({ employeeCanWrite: true });
+    await flushPromises();
+    expect(wrapper.text()).toContain(label);
+  });
+
+  it('uses a selected delivery date only when submitting the native shipment form', async () => {
+    const wrapper = mountPage(Sales, { employeeNavigationPending: false, employeeCanWrite: true });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { openShipmentDialog(order: Record<string, unknown>): void };
+    vm.openShipmentDialog({ salesOrderId: 'SO-1', orderNumber: 'TEST-SO', items: [{ salesOrderItemId: 'ITEM-1', pendingQuantity: 2 }] });
+    await flushPromises();
+    api.post.mockClear();
+    await wrapper.get('[data-testid="sprint10-delivery-date-picker"]').setValue('2026-11-27');
+    expect(api.post).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="sprint10-shipment-submit-btn"]').trigger('click');
+    await flushPromises();
+    expect(api.post.mock.calls).toHaveLength(1);
+    expect(api.post.mock.calls[0][1]).toMatchObject({
+      intentCode: 'SHIPMENT_CONFIRM_CREATE', parameters: { salesOrderId: 'SO-1', deliveryDate: '2026-11-27' },
+    });
+  });
+
+  it('keeps the native WeChat control behind write permission and preview behind a click', async () => {
+    const wrapper = mountPage(Sales, { employeeNavigationPending: false });
+    await flushPromises();
+    const response = { data: { status: 'SUCCESS', resultData: {
+      customer_priority_query: { data: { customers: [{ customerId: 'C-1', customerName: '客户' }] } },
+    } } };
+    api.post.mockResolvedValueOnce(response);
+    wrapper.findComponent(Conversation).vm.$emit('send', '查要跟进的客户');
+    await flushPromises();
+    expect(wrapper.findAll('button').some(button => button.text() === '补录微信')).toBe(false);
+
+    await wrapper.setProps({ employeeCanWrite: true });
+    await flushPromises();
+    api.post.mockResolvedValueOnce(response);
+    wrapper.findComponent(Conversation).vm.$emit('send', '查要跟进的客户');
+    await flushPromises();
+    api.post.mockClear();
+    const open = wrapper.findAll('button').find(button => button.text() === '补录微信');
+    expect(open).toBeDefined();
+    await open!.trigger('click');
+    expect(api.post).not.toHaveBeenCalled();
+    const vm = wrapper.vm as unknown as { wechatDialog: { form: { messageContent: string } } };
+    vm.wechatDialog.form.messageContent = '测试联系内容';
+    await flushPromises();
+    await wrapper.findAll('button').find(button => button.text() === '预览')!.trigger('click');
+    expect(api.post.mock.calls).toHaveLength(1);
+    expect(api.post.mock.calls[0][1]).toMatchObject({
+      intentCode: 'WECHAT_CREATE', preview: true, parameters: { customerId: 'C-1', messageContent: '测试联系内容' },
+    });
+  });
+
   it('keeps procurement busy until the supplementary forecast finishes, preventing mixed query rounds', async () => {
     let finishForecast!: (value: unknown) => void;
     api.post.mockImplementation((_path, body) => body.intentCode === 'SALES_FORECAST_7DAY'
@@ -82,7 +213,7 @@ describe('sales/purchase/inventory digital specialist identities', () => {
     wrapper.unmount();
   });
   beforeEach(() => {
-    auth.factoryId = 'FACTORY_A'; auth.user = { id: 43 };
+    auth.factoryId = 'FACTORY_A'; auth.user = { id: 43 }; auth.currentRole = '';
     api.post.mockReset().mockResolvedValue({ data: { status: 'SUCCESS', formattedText: '当前企业结果', resultData: { warnings: [] } } });
     api.get.mockReset().mockResolvedValue({ data: [{ id: 'MAT', name: '物料', unit: 'kg', minStock: 10 }] });
   });

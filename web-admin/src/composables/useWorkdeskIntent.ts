@@ -33,18 +33,21 @@ export function useWorkdeskIntent(identity: () => WorkdeskIdentity) {
   const scope = () => `${identity().factoryId}:${identity().actorId}:${identity().role || ''}`;
   watch(scope, reset, { flush: 'sync' });
 
-  async function execute(userInput: string, context?: Record<string, unknown>, options?: { intentCode?: string; parameters?: Record<string, unknown> }): Promise<WorkdeskIntentResponse> {
+  async function execute(userInput: string, context?: Record<string, unknown>, options?: { intentCode?: string; parameters?: Record<string, unknown> }, singleRequest = false): Promise<WorkdeskIntentResponse> {
     const current = identity();
     if (!current.factoryId || !current.actorId) throw new Error('账号未绑定企业，请重新登录');
     if (!userInput.trim()) throw new Error('请先填写要查询的问题');
     const requestedScope = scope();
     const requestedGeneration = generation;
     let result: WorkdeskIntentResponse | undefined;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    const attempts = singleRequest ? 1 : 2;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       sessionId.value ||= crypto.randomUUID();
+      // The Java endpoint resolves the caller role from the authenticated session.
       const response = await request.post<WorkdeskIntentResponse>(
         `/${current.factoryId}/ai-intents/execute`,
         { userInput, sessionId: sessionId.value, mode: 'READ', ...(context ? { context } : {}),
+          ...(singleRequest ? { contractVersion: 1, sourceScope: 'system' } : {}),
           ...(options?.intentCode ? { intentCode: options.intentCode } : {}),
           ...(options?.parameters ? { parameters: options.parameters } : {}) },
       );
@@ -61,7 +64,7 @@ export function useWorkdeskIntent(identity: () => WorkdeskIdentity) {
       // answer to this question. Re-recognize the unchanged question once in READ.
       sessionId.value = '';
       clarificationQuestions.value = [];
-      if (attempt === 1) throw new Error('会话已结束，未返回本次问题的回答，请重新发起对话');
+      if (attempt + 1 === attempts) throw new Error('会话已结束，未返回本次问题的回答，请重新发起对话');
     }
     if (!result) throw new Error('没有收到查询结果，请重试');
     const returnedSession = result.sessionId || result.metadata?.sessionId;
@@ -85,15 +88,19 @@ export function useWorkdeskIntent(identity: () => WorkdeskIdentity) {
       const data = result.resultData?.data || result.resultData;
       if (data && typeof data === 'object' && 'today' in data && 'rangeEnd' in data && 'includeOverdue' in data
         && typeof data.today === 'string' && typeof data.rangeEnd === 'string' && typeof data.includeOverdue === 'boolean') {
-        const text = result.formattedText || result.message || '';
+        const replyText = result.formattedText || result.message || '';
         const notice = /^注意：这个查询不能按时间筛选（[^）]*），下面是不限时间的结果。\s*/;
-        if (notice.test(text)) {
+        if (notice.test(replyText)) {
           const range = data.includeOverdue ? `截至 ${data.rangeEnd}，包含逾期待收` : `${data.today} 至 ${data.rangeEnd}`;
-          return { ...result, formattedText: `本次未按你指定的日期筛选。实际查询范围：${range}；仅统计已维护预计到货日期的订单。\n\n${text.replace(notice, '')}` };
+          return { ...result, formattedText: `本次未按你指定的日期筛选。实际查询范围：${range}；仅统计已维护预计到货日期的订单。\n\n${replyText.replace(notice, '')}` };
         }
       }
     }
     return result;
   }
-  return { execute, reset, sessionId, clarificationQuestions };
+  function ask(userInput: string) {
+    return execute(userInput, undefined, undefined, true);
+  }
+
+  return { ask, execute, reset, sessionId, clarificationQuestions };
 }

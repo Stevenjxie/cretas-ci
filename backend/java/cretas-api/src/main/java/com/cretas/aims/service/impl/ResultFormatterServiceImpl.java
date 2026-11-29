@@ -443,12 +443,13 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     }
 
     private String formatLowStockAlert(Map<String, Object> data) {
-        // 工具实际返回的是 warnings / safetyStock (旧版读 alerts / minStock, 有预警也会说「库存充足」)
+        // 工具当前返回 warnings / safetyStock，也兼容旧数据的 alerts / minStock。
         List<Map<String, Object>> alerts = getList(data, "warnings");
         if (alerts == null) alerts = getList(data, "alerts");
         StringBuilder sb = new StringBuilder();
         if (alerts == null || alerts.isEmpty()) {
-            sb.append("库存预警检查完成：当前所有原材料库存都在安全库存以上，暂无低库存预警项。");
+            String message = getString(data, "message");
+            sb.append(message == null || message.isBlank() ? "未收到完整的低库存评估，无法判断库存是否充足。" : message);
         } else {
             sb.append(String.format("有 %d 种原料低于安全库存：\n\n", alerts.size()));
             for (Map<String, Object> alert : alerts) {
@@ -461,6 +462,8 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                         currentStock != null ? QUANTITY_FORMATTER.format(currentStock) : "?", unit,
                         safety != null ? QUANTITY_FORMATTER.format(safety) : "?", unit));
             }
+            String thresholdNotice = getString(data, "thresholdNotice");
+            if (thresholdNotice != null) sb.append("\n").append(thresholdNotice);
         }
         if (data.get("expiringBatches") instanceof List<?>) {
             List<Map<String, Object>> expiring = getList(data, "expiringBatches");
@@ -538,6 +541,8 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (data.get("lowStockWarnings") instanceof List<?>) {
             Map<String, Object> low = new java.util.LinkedHashMap<>();
             low.put("warnings", data.get("lowStockWarnings"));
+            low.put("message", data.get("lowStockMessage"));
+            low.put("thresholdNotice", data.get("thresholdNotice"));
             return formatLowStockAlert(low) + "\n" + expiring;
         }
         return expiring;
