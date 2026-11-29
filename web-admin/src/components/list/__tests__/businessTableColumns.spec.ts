@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { useT } from '@/i18n-pilot/useT';
 import {
   normalizeVisibleColumnKeys,
   readVisibleColumnKeys,
@@ -52,13 +53,16 @@ describe('sales, procurement and production list integration', () => {
     expect(salesSource).toContain('<UTable');
   });
 
-  it.each([
-    ['procurement', procurementSource],
-    ['production', productionSource],
-  ])('%s list uses the shared fixed-grid and limited column selector', (_name, source) => {
-    expect(source).toContain('business-list-table');
-    expect(source).toContain('<ListColumnSelector');
-    expect(source).toContain('table-layout="fixed"');
+  it('procurement list (Nuxt UI UTable) keeps the shared grid class, fixed layout and limited column selector', () => {
+    expect(procurementSource).toMatch(/<UTable[\s\S]{0,800}class="[^"]*\bbusiness-list-table\b/);
+    expect(procurementSource).toContain("base: 'table-fixed w-full'");
+    expect(procurementSource).toContain('<ListColumnSelector');
+  });
+
+  it('production list uses the shared fixed-grid and limited column selector', () => {
+    expect(productionSource).toContain('business-list-table');
+    expect(productionSource).toContain('<ListColumnSelector');
+    expect(productionSource).toContain('table-layout="fixed"');
   });
 
   it('removes unexplained row markers and only shows sales/production selection in batch mode', () => {
@@ -71,12 +75,17 @@ describe('sales, procurement and production list integration', () => {
   });
 
   it('keeps the procurement fixed columns sortable/filterable without adding bulk controls', () => {
-    expect(procurementSource).toContain('prop="orderNumber" label="订单编号" width="170" sortable');
-    expect(procurementSource).toContain(':filters="purchaseTypeColumnFilters"');
-    expect(procurementSource).toContain('prop="orderDate"');
+    // Nuxt UI 版: 列定义在 purchaseTableColumns, 排序白名单在 purchaseSortColumns
+    const { zh } = useT();
+    expect(procurementSource).toContain("purchaseTableColumn('orderNumber', 'procurement.orders_list.label_fbcefbb4c11a', 170)");
+    expect(zh('procurement.orders_list.label_fbcefbb4c11a')).toBe('订单编号');
+    expect(procurementSource).toMatch(/purchaseSortColumns = \[[^\]]*'orderNumber'[^\]]*'orderDate'/);
+    expect(procurementSource).toMatch(/purchaseType: purchaseTypeColumnFilters/);
+    expect(procurementSource).toContain("purchaseTableColumn('orderDate',");
     // PROTO-DEMO-PO-TAX: totalAmount 是未税总额, 列名照实写 (原「总金额」看不出含不含税)。
-    expect(procurementSource).toContain('label="未税总额"');
-    expect(procurementSource).toContain(':filters="purchaseStatusColumnFilters"');
+    expect(procurementSource).toContain("purchaseTableColumn('totalAmount', 'procurement.orders_list.label_5443cff8d7ae'");
+    expect(zh('procurement.orders_list.label_5443cff8d7ae')).toBe('未税总额');
+    expect(procurementSource).toMatch(/status: purchaseStatusColumnFilters\.value/);
   });
 });
 
