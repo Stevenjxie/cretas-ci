@@ -108,6 +108,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -664,6 +665,26 @@ class TwoFactoryResourceIsolationTest {
     private BigDecimal taxOf(Side s, String sourceOrderId) {
         return jdbc.queryForObject("select max(tax_amount) from return_orders where factory_id = ? and source_order_id = ?",
                 BigDecimal.class, s.factory, sourceOrderId);
+    }
+
+    @Test
+    void twoBackdatedSalesReturnsReceiveDistinctNumbers() throws Exception {
+        LocalDate businessDate = LocalDate.now().minusDays(7);
+        String create = """
+                {"returnType":"SALES_RETURN","counterpartyId":"%s","sourceOrderId":"%s",
+                 "returnDate":"%s","withGoods":false,"reason":"退款",
+                 "items":[{"productTypeId":"%s","itemName":"产品","quantity":1,"unit":"box","unitPrice":100}]}
+                """.formatted(a.customer, a.salesOrder, businessDate, a.product);
+
+        Reply first = send(HttpMethod.POST, a.path("/return-orders"), a.token, create);
+        Reply second = send(HttpMethod.POST, a.path("/return-orders"), a.token, create);
+        assertThat(first.status()).as(first.body()).isEqualTo(200);
+        assertThat(second.status()).as(second.body()).isEqualTo(200);
+        List<String> numbers = jdbc.queryForList("select return_number from return_orders"
+                + " where factory_id = ? and source_order_id = ? and return_date = ?",
+                String.class, a.factory, a.salesOrder, businessDate);
+        String prefix = "RT-SAL-" + businessDate.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "-";
+        assertThat(numbers).containsExactlyInAnyOrder(prefix + "0001", prefix + "0002");
     }
 
     @Test
