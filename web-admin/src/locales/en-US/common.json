@@ -392,6 +392,7 @@
   "common.ask.answer.table": "Table",
   "common.ask.answer.switchView": "Result view",
   "common.ask.answer.copy": "Copy",
+  "common.ask.answer.dailyAverageWithUnit": "Daily avg ({unit})",
   "common.ask.answer.export": "Export Excel",
   "common.ask.answer.copied": "Copied",
   "common.ask.answer.copyFailed": "Copy failed. Try again.",

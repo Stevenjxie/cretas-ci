@@ -238,7 +238,7 @@ function fmtValue(format: InsightFormat, v: number, meta: ChartMeta, pointUnit?:
   const { t, decimal, amount, unit, quantity, grouped, localizedAmount, preserve } = format;
   if (isPctMetric(meta)) return t('percent', { number: decimal(v, 1) });
   if (!preserve && !pointUnit && FINANCE_METRICS.has(meta.yMetric) && meta.unit === '万元') {
-    return t('yuanRounded', { number: grouped(v * 10_000, 0, 2), unit: 'CNY' });
+    return t('yuanRounded', { number: grouped(v * 10_000), unit: 'CNY' });
   }
   if (isMoneyMetric(meta)) {
     const money = t('money', { number: amount(v) });

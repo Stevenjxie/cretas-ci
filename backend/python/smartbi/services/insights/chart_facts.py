@@ -241,10 +241,11 @@ def render_fact(fact: ChartFact, locale: str, *, prefix: bool = True) -> str:
     directional = fact.relation.startswith(("first_last_", "adjacent_"))
     value = abs(fact.value) if directional else fact.value
     display_unit = fact.unit
+    precision = 0 if lang and display_unit == "万元" else fact.precision
     if lang and display_unit in {"亿元", "万元", "元", "¥", "￥"}:
         value *= {"亿元": 100000000, "万元": 10000}.get(display_unit, 1)
         display_unit = "CNY"
-    number = format_fact_number(value, fact.precision, locale)
+    number = format_fact_number(value, precision, locale)
     unit = ((" 个百分点", " percentage points", " punti percentuali")[lang]
             if display_unit == "pp" else "" if display_unit in {"", "multiple"}
             else "%" if display_unit == "%" else f" {display_unit}")

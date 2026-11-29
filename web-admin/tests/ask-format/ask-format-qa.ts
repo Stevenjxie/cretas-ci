@@ -25,7 +25,12 @@ const fixture = window as Window & {
   fixtureAnswer?: string;
   chartLabelBoxes?: (labels: string[]) => Array<{ label: string; corners: number[][] }>;
   chartCategoryLabelLines?: () => string[][];
+  chartRenderedSeries?: () => unknown;
   structuredChartLayout?: () => { plotHeight: number; rotation: number; titleVisible: boolean };
+};
+fixture.chartRenderedSeries = () => {
+  const container = document.querySelector<HTMLElement>('.message-chart .chart-container');
+  return container && echarts.getInstanceByDom(container)?.getOption()?.series;
 };
 fixture.structuredChartLayout = () => {
   const container = document.querySelector<HTMLElement>('.structured-chart .chart-container')!;
