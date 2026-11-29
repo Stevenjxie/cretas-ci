@@ -21,10 +21,10 @@ public final class FactoryRoleAssignment {
     public static AuthenticatedActor currentActor(UserRepository users) {
         AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
         if (actor != null && actor.type() == AuthenticatedActorType.FACTORY_USER) {
-            // Use the persisted role so a token issued before a demotion cannot keep granting roles.
-            return users.findByIdAndFactoryId(actor.id(), actor.factoryId())
-                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()))
-                    .map(user -> new AuthenticatedActor(actor.type(), actor.id(), user.getFactoryId(), user.getRoleCode()))
+            // The role code determines the level. A scalar read bypasses the User cached by JWT/OSIV.
+            return users.findAuthorizationState(actor.id(), actor.factoryId())
+                    .filter(state -> Boolean.TRUE.equals(state.active()))
+                    .map(state -> new AuthenticatedActor(actor.type(), actor.id(), actor.factoryId(), state.roleCode()))
                     .orElse(null);
         }
         return actor;
@@ -40,11 +40,30 @@ public final class FactoryRoleAssignment {
         if (hasAdministrativeBypass(actor, factoryId)) return;
         FactoryUserRole caller = callerRole(actor, factoryId, false);
         if (caller == null || target.getLevel() <= caller.getLevel()) {
-            throw new BusinessException(403, "当前账号无权分配所选工厂角色")
-                    .withCode("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN")
-                    .withHint("请选择权限级别低于当前账号的角色，或联系工厂超级管理员")
-                    .withHintTarget("roleCode");
+            throw roleAssignmentForbidden();
         }
+    }
+
+    public static void requireInvitationAdministrator(AuthenticatedActor actor, String factoryId) {
+        if (hasAdministrativeBypass(actor, factoryId)) return;
+        // The controller allowlist sees the token role. Apply it again to the persisted role.
+        FactoryUserRole caller = callerRole(actor, factoryId, false);
+        if (caller != FactoryUserRole.hr_admin && caller != FactoryUserRole.permission_admin) {
+            throw roleAssignmentForbidden();
+        }
+    }
+
+    public static void requireInvitationRenewal(AuthenticatedActor actor, String factoryId,
+                                                FactoryUserRole invitedRole, String position) {
+        if (invitedRole != null) requireRoleValue(actor, factoryId, invitedRole.name(), null);
+        requireRoleValue(actor, factoryId, position, null);
+    }
+
+    private static BusinessException roleAssignmentForbidden() {
+        return new BusinessException(403, "当前账号无权分配所选工厂角色")
+                .withCode("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN")
+                .withHint("请选择权限级别低于当前账号的角色，或联系工厂超级管理员")
+                .withHintTarget("roleCode");
     }
 
     public static void requireManage(AuthenticatedActor actor, User target) {

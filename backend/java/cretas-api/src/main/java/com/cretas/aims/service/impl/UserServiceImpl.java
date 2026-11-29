@@ -526,6 +526,10 @@ public class UserServiceImpl implements UserService {
     private User loadUserForAdministration(String factoryId, Long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new EntityNotFoundException("User", String.valueOf(userId)));
+        userRepository.refreshForAdministration(user);
+        if (user.getDeletedAt() != null) {
+            throw new EntityNotFoundException("User", String.valueOf(userId));
+        }
         if (!factoryId.equals(user.getFactoryId())) {
             throw new BusinessException(403, "无权操作该用户")
                     .withHint("当前用户不属于该工厂, 无法操作");

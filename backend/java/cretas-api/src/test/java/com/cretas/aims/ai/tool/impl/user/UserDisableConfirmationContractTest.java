@@ -328,7 +328,8 @@ class UserDisableConfirmationContractTest {
     void realGatewayLeaseAndLedgerExecuteBoundTargetOnceThenReplayWithoutSecondBusinessWrite()
             throws Exception {
         stubValidActor();
-        when(userRepository.findByIdAndFactoryId(10L, "F-CONFIRM")).thenReturn(Optional.of(actor));
+        when(userRepository.findAuthorizationState(10L, "F-CONFIRM")).thenReturn(Optional.of(
+                new com.cretas.aims.repository.UserAuthorizationState(actor.getRoleCode(), actor.getIsActive())));
         when(userRepository.findById(11L)).thenReturn(Optional.of(target));
         when(userRepository.deactivateIfEligible(eq("F-CONFIRM"), eq(11L), any())).thenReturn(1);
         UserServiceImpl actualService = new UserServiceImpl(userRepository,

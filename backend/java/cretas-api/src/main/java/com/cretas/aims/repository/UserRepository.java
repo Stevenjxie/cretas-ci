@@ -24,7 +24,7 @@ import java.util.Optional;
  * @since 2025-01-09
  */
 @Repository
-public interface UserRepository extends JpaRepository<User, Long> {
+public interface UserRepository extends JpaRepository<User, Long>, UserAdministrationRepository {
     /**
      * 根据用户名查找用户（统一登录）
      */
@@ -47,6 +47,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
      * 取出其他工厂用户后再拼接当前工厂业务数据。</p>
      */
     Optional<User> findByIdAndFactoryId(Long id, String factoryId);
+
+    @Query("""
+            SELECT new com.cretas.aims.repository.UserAuthorizationState(u.roleCode, u.isActive)
+            FROM User u WHERE u.id = :id AND u.factoryId = :factoryId
+            """)
+    Optional<UserAuthorizationState> findAuthorizationState(@Param("id") Long id,
+                                                           @Param("factoryId") String factoryId);
 
     /**
      * 根据工厂ID和手机号查找用户

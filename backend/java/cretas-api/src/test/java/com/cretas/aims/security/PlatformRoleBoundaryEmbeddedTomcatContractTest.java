@@ -33,6 +33,7 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.cron.ScheduledTaskRepository;
 import com.cretas.aims.repository.cron.ScheduledTaskRunLogRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.UserAuthorizationState;
 import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
@@ -233,6 +234,10 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         when(userRepository.findByIdAndFactoryId(ACTOR, "F001")).thenReturn(Optional.of(user(ACTOR, "hr_admin")));
         when(userRepository.findByIdAndFactoryId(FACTORY_ADMIN, "F001"))
                 .thenReturn(Optional.of(user(FACTORY_ADMIN, "factory_super_admin")));
+        when(userRepository.findAuthorizationState(ACTOR, "F001"))
+                .thenReturn(Optional.of(new UserAuthorizationState("hr_admin", true)));
+        when(userRepository.findAuthorizationState(FACTORY_ADMIN, "F001"))
+                .thenReturn(Optional.of(new UserAuthorizationState("factory_super_admin", true)));
         when(userRepository.findById(TARGET)).thenReturn(Optional.of(user(TARGET, "operator")));
         when(userRepository.findById(LEGACY)).thenReturn(Optional.of(user(LEGACY, "platform_admin")));
         when(userRepository.save(any(User.class))).thenAnswer(call -> {

@@ -6,6 +6,7 @@ import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.mapper.UserMapper;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.UserAuthorizationState;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.impl.UserServiceImpl;
@@ -44,11 +45,8 @@ class UserInitialPasswordContractTest {
 
     @BeforeEach
     void setup() {
-        var actor = new User();
-        actor.setFactoryId("F006");
-        actor.setRoleCode("hr_admin");
-        actor.setIsActive(true);
-        when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(java.util.Optional.of(actor));
+        when(users.findAuthorizationState(1L, "F006"))
+                .thenReturn(java.util.Optional.of(new UserAuthorizationState("hr_admin", true)));
         var service = new UserServiceImpl(users, mock(FactoryRepository.class), new UserMapper(),
                 passwordEncoder, mock(ExcelUtil.class));
         mvc = MockMvcBuilders.standaloneSetup(new UserController(service, null, null))

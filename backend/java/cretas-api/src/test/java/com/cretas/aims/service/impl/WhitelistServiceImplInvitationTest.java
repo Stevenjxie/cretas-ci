@@ -7,6 +7,7 @@ import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.enums.WhitelistStatus;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.UserAuthorizationState;
 import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -42,7 +43,8 @@ class WhitelistServiceImplInvitationTest {
         actor.setFactoryId("LIUSHANMEN");
         actor.setRoleCode("hr_admin");
         actor.setIsActive(true);
-        when(userRepository.findByIdAndFactoryId(77L, "LIUSHANMEN")).thenReturn(Optional.of(actor));
+        when(userRepository.findAuthorizationState(77L, "LIUSHANMEN"))
+                .thenReturn(Optional.of(new UserAuthorizationState(actor.getRoleCode(), actor.getIsActive())));
         when(whitelistRepository.existsByFactoryIdAndPhoneNumber("LIUSHANMEN", "13800138035"))
                 .thenReturn(false);
         when(whitelistRepository.save(any(Whitelist.class)))

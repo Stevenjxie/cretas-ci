@@ -3,14 +3,25 @@ package com.cretas.aims.security;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.mapper.UserMapper;
+import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.UserAuthorizationState;
+import com.cretas.aims.service.impl.UserServiceImpl;
+import com.cretas.aims.utils.ExcelUtil;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FactoryRoleAssignmentContractTest {
@@ -60,6 +71,30 @@ class FactoryRoleAssignmentContractTest {
     }
 
     @Test
+    void employeeCodeWriteInvokesTheRealTargetManagementGuard() {
+        var hr = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "TEST", "hr_admin");
+        var target = new User();
+        target.setId(42L);
+        target.setFactoryId(hr.factoryId());
+        target.setRoleCode("permission_admin");
+        var users = mock(UserRepository.class);
+        when(users.findById(target.getId())).thenReturn(Optional.of(target));
+        when(users.findAuthorizationState(hr.id(), hr.factoryId()))
+                .thenReturn(Optional.of(new UserAuthorizationState(hr.role(), true)));
+        var service = new UserServiceImpl(users, mock(FactoryRepository.class), new UserMapper(),
+                mock(PasswordEncoder.class), mock(ExcelUtil.class));
+
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(hr);
+             var authorization = mockStatic(FactoryRoleAssignment.class, CALLS_REAL_METHODS)) {
+            assertThatThrownBy(() -> service.updateEmployeeCode(hr.factoryId(), target.getId(), "042"))
+                    .isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+            authorization.verify(() -> FactoryRoleAssignment.requireManage(hr, target));
+        }
+        verify(users, never()).save(any(User.class));
+    }
+
+    @Test
     void legacyFactoryManagerCanManageOrdinaryUsersWithoutGainingRoleAssignmentAuthority() {
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "factory_admin");
         var target = new User();
@@ -90,11 +125,8 @@ class FactoryRoleAssignmentContractTest {
     void usesThePersistedRoleAfterDemotion() {
         var users = mock(UserRepository.class);
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "factory_super_admin");
-        var account = new User();
-        account.setFactoryId("TEST");
-        account.setRoleCode("hr_admin");
-        account.setIsActive(true);
-        when(users.findByIdAndFactoryId(1L, "TEST")).thenReturn(Optional.of(account));
+        when(users.findAuthorizationState(1L, "TEST"))
+                .thenReturn(Optional.of(new UserAuthorizationState("hr_admin", true)));
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             FactoryRoleAssignment.requireCurrent(users, "TEST", FactoryUserRole.operator);
             assertThatThrownBy(() -> FactoryRoleAssignment.requireCurrent(users, "TEST", FactoryUserRole.factory_super_admin))

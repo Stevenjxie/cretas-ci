@@ -6,6 +6,7 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.mobile.MobilePasswordService;
@@ -117,7 +118,16 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         User user = userRepository.findByFactoryIdAndUsername(factoryId, username)
                 .orElseThrow(() -> new ResourceNotFoundException("用户不存在"));
-        FactoryRoleAssignment.requireManage(FactoryRoleAssignment.currentActor(userRepository), user);
+        userRepository.refreshForAdministration(user);
+        if (user.getDeletedAt() != null || !factoryId.equals(user.getFactoryId())) {
+            throw new ResourceNotFoundException("用户不存在");
+        }
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        if (actor != null && actor.type() == AuthenticatedActorType.FACTORY_USER
+                && !"factory_super_admin".equals(actor.role()) && !"hr_admin".equals(actor.role())) {
+            throw new BusinessException(403, "无权重置密码，需要管理员权限").withSeverity("error");
+        }
+        FactoryRoleAssignment.requireManage(actor, user);
 
         // 更新密码
         user.setPasswordHash(passwordEncoder.encode(newPassword));

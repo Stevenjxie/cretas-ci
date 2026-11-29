@@ -3,25 +3,38 @@ package com.cretas.aims.integration;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.mapper.UserMapper;
+import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.service.impl.UserServiceImpl;
+import com.cretas.aims.utils.ExcelUtil;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
-import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -33,6 +46,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -50,9 +68,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class UserDisableConcurrencyPostgresContractTest {
     private static final String SCHEMA = "user_disable_" + UUID.randomUUID().toString().replace("-", "");
 
-    @Autowired UserRepository repository;
+    @SpyBean UserRepository repository;
+    @Autowired FactoryRepository factories;
     @Autowired EntityManager entityManager;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired DataSource dataSource;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -143,6 +163,102 @@ class UserDisableConcurrencyPostgresContractTest {
         assertThat(reloaded.getRoleCode()).isEqualTo("factory_super_admin");
     }
 
+    private enum AuthorizationChange {
+        NO_CHANGE,
+        CALLER_DEMOTED,
+        CALLER_DEACTIVATED,
+        TARGET_PROMOTED
+    }
+
+    @ParameterizedTest
+    @EnumSource(AuthorizationChange.class)
+    void employeeCodeWriteUsesCommittedAuthorizationAfterWaitingForFactoryLock(AuthorizationChange change)
+            throws Exception {
+        createMappedTables();
+        String factoryId = "F-ACCOUNT-AUTH-PG";
+        persistFactory(factoryId);
+        User caller = persistAccount(factoryId, "cached-caller", "hr_admin", "041");
+        User target = persistAccount(factoryId, "cached-target", "operator", "042");
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                caller.getId(), factoryId, "hr_admin");
+        var service = new UserServiceImpl(repository, factories, new UserMapper(),
+                mock(PasswordEncoder.class), mock(ExcelUtil.class));
+        ReflectionTestUtils.setField(service, "organizationJdbc", new JdbcTemplate(dataSource));
+        var tx = new TransactionTemplate(transactionManager);
+        clearInvocations(repository);
+
+        BusinessException denied;
+        try (var executor = Executors.newSingleThreadExecutor();
+             Connection locker = DriverManager.getConnection(jdbcUrl("user-admin-locker"), pgUser(), pgPassword())) {
+            locker.setAutoCommit(false);
+            try (var lock = locker.prepareStatement(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('user-reporting:' || ?, 0))")) {
+                lock.setString(1, factoryId);
+                lock.execute();
+            }
+            switch (change) {
+                case NO_CHANGE -> { }
+                case CALLER_DEMOTED -> changeAccount(locker, "role_code = 'operator'", caller.getId());
+                case CALLER_DEACTIVATED -> changeAccount(locker, "is_active = false", caller.getId());
+                case TARGET_PROMOTED -> changeAccount(locker, "position = 'permission_admin'", target.getId());
+            }
+
+            var request = executor.submit(() -> {
+                try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+                    tx.executeWithoutResult(status -> {
+                        User cachedCaller = repository.findByIdAndFactoryId(caller.getId(), factoryId).orElseThrow();
+                        User cachedTarget = repository.findById(target.getId()).orElseThrow();
+                        assertThat(entityManager.contains(cachedCaller)).isTrue();
+                        assertThat(entityManager.contains(cachedTarget)).isTrue();
+                        assertThat(cachedCaller.getRoleCode()).isEqualTo("hr_admin");
+                        assertThat(cachedCaller.getIsActive()).isTrue();
+                        assertThat(cachedTarget.getPosition()).isNull();
+                        service.updateEmployeeCode(factoryId, target.getId(), "043");
+                    });
+                    return null;
+                } catch (BusinessException deniedWrite) {
+                    return deniedWrite;
+                }
+            });
+            assertThat(awaitDatabaseLockWait(10, "advisory"))
+                    .as("the request cached both JPA entities and is waiting on the factory lock").isPositive();
+            assertThat(request.isDone()).isFalse();
+            locker.commit();
+            denied = request.get(10, TimeUnit.SECONDS);
+        }
+
+        User reloaded = repository.findById(target.getId()).orElseThrow();
+        if (change == AuthorizationChange.NO_CHANGE) {
+            assertThat(denied).isNull();
+            verify(repository).save(any(User.class));
+            assertThat(reloaded.getEmployeeCode()).isEqualTo("043");
+        } else {
+            assertThat(denied).isNotNull();
+            assertThat(denied.getCode()).isEqualTo(403);
+            assertThat(denied.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+            verify(repository, never()).save(any(User.class));
+            assertThat(reloaded.getEmployeeCode()).isEqualTo("042");
+        }
+    }
+
+    private static void changeAccount(Connection connection, String assignment, Long id) throws Exception {
+        try (var update = connection.prepareStatement("UPDATE users SET " + assignment + " WHERE id = ?")) {
+            update.setLong(1, id);
+            assertThat(update.executeUpdate()).isEqualTo(1);
+        }
+    }
+
+    private User persistAccount(String factoryId, String username, String role, String employeeCode) {
+        User user = new User();
+        user.setFactoryId(factoryId);
+        user.setUsername(username);
+        user.setPasswordHash("test-only");
+        user.setRoleCode(role);
+        user.setEmployeeCode(employeeCode);
+        user.setIsActive(true);
+        return repository.saveAndFlush(user);
+    }
+
     private void persistFactory(String id) {
         Factory factory = new Factory();
         factory.setId(id);
@@ -189,17 +305,22 @@ class UserDisableConcurrencyPostgresContractTest {
     }
 
     private long awaitDatabaseLockWait(int seconds) throws Exception {
+        return awaitDatabaseLockWait(seconds, null);
+    }
+
+    private long awaitDatabaseLockWait(int seconds, String event) throws Exception {
         long deadline = System.currentTimeMillis() + seconds * 1000L;
         while (System.currentTimeMillis() < deadline) {
             try (Connection observer = DriverManager.getConnection(jdbcUrl("user-disable-barrier-observer"),
                     pgUser(), pgPassword());
-                 Statement statement = observer.createStatement();
-                 ResultSet result = statement.executeQuery(
+                 var statement = observer.prepareStatement(
                          "SELECT pid FROM pg_stat_activity "
                                  + "WHERE application_name = 'user-disable-barrier-jpa' "
-                                 + "AND wait_event_type = 'Lock' AND state = 'active' LIMIT 1")) {
-                if (result.next()) {
-                    return result.getLong(1);
+                                 + "AND wait_event_type = 'Lock' AND state = 'active' "
+                                 + "AND wait_event = COALESCE(?, wait_event) LIMIT 1")) {
+                statement.setString(1, event);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (result.next()) return result.getLong(1);
                 }
             }
             Thread.sleep(50);
