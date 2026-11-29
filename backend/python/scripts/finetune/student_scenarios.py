@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from collections import Counter
 
 from common.llm_egress_text import LOOSE_TOKEN, redact_texts
@@ -37,14 +38,19 @@ DATES = re.compile(r"\d{4}[-./年]\d{1,2}(?:[-./月]\d{1,2}日?)?")
 NUMBERS = re.compile(r"[+-]?\d+(?:\.\d+)?(?:[%％元块])?")
 CODES = re.compile(r"[a-zA-Z][a-zA-Z0-9_.@/-]*")
 CJK = re.compile(r"[\u3400-\u9fff]")
+SECRECY_DISABLED_SQL = """NOT EXISTS (
+    SELECT 1 FROM public.factory_secrecy_settings s WHERE s.factory_id = f.id
+    AND s.item_code IN ('PROCESS_SECRET','EGRESS_REDACTION','TRAINING_FILTER','CUSTOMER_HELD')
+    AND s.enabled IS TRUE
+)"""
 
 
 def project(text, factory_id):
     if not text or not 3 <= len(text) <= 300 or not CJK.search(text):
         return None
     scrubbed = redact_texts([text])
-    if scrubbed.refusal:
-        return None
+    if scrubbed.refused:
+        raise RuntimeError("Scenario redaction refused")
     clean = redact_text(
         scrubbed.texts[0], allocator=PlaceholderAllocator(), factory_id=factory_id,
     ).text
@@ -84,33 +90,35 @@ def query_rows(database, sql):
                             encoding="utf-8", timeout=30)
     if result.returncode:
         raise RuntimeError("Production read-only projection query failed")
-    mode, *rows = result.stdout.splitlines()
-    if mode != "on":
+    lines = result.stdout.splitlines()
+    if not lines or lines[0] != "on":
         raise RuntimeError("Production session failed read-only verification")
-    return [json.loads(row) for row in rows]
+    return [json.loads(row) for row in lines[1:]]
 
 
-def export():
-    # F006 permits private use. Other factories must positively authorize shared
-    # anonymized use. Keep their cards out of this private F006 run in either case.
-    consent = query_rows("smartbi_prod_db", """
-        SELECT to_json(consent_scope) FROM public.training_consent
+def current_consent():
+    rows = query_rows("smartbi_prod_db", """
+        SELECT json_build_array(consent_scope, authorized_at) FROM public.training_consent
         WHERE factory_id = 'F006' AND withdrawn_at IS NULL AND authorized_at IS NOT NULL
           AND nullif(btrim(contract_no), '') IS NOT NULL;
     """)
-    if consent not in (["private"], ["shared_anon"]):
+    if len(rows) != 1:
         raise RuntimeError("F006 has no effective training authorization")
-    source = query_rows("cretas_prod_db", """
+    scope, authorized_at = rows[0]
+    if scope not in ("private", "shared_anon") or not authorized_at:
+        raise RuntimeError("F006 has no effective training authorization")
+    return scope, authorized_at
+
+
+def export():
+    consent = current_consent()
+    source = query_rows("cretas_prod_db", f"""
         SELECT json_build_array(t.input_kind,t.user_input_export)
         FROM public.ai_intent_flywheel_turns t
         JOIN public.factories f ON f.id = t.factory_id
         WHERE t.factory_id = 'F006' AND t.input_kind IN ('TEXT','FOLLOWUP')
           AND t.secrecy_mode = 'PLAIN'
-          AND NOT EXISTS (
-            SELECT 1 FROM public.factory_secrecy_settings s WHERE s.factory_id = t.factory_id
-            AND s.item_code IN ('PROCESS_SECRET','EGRESS_REDACTION','TRAINING_FILTER','CUSTOMER_HELD')
-            AND s.enabled IS TRUE
-          )
+          AND {SECRECY_DISABLED_SQL}
         ORDER BY t.id;
     """)
     cards = {}
@@ -128,6 +136,15 @@ def export():
         slots = {"redacted_entity", "date", "identifier", "numeric_value", "entity_type", "opaque_slot"}
         cards[key] = {"id": key, "turn_kind": kind, "structure": structure,
                       "slot_types": sorted(set(structure) & slots)}
+    # Refresh both database snapshots after projection. Changes can still occur
+    # between these checks and stdout.
+    secrecy = query_rows("cretas_prod_db", f"""
+        SELECT to_json({SECRECY_DISABLED_SQL}) FROM public.factories f WHERE f.id = 'F006';
+    """)
+    if len(secrecy) != 1 or secrecy[0] is not True:
+        raise RuntimeError("F006 secrecy verification failed")
+    if current_consent() != consent:
+        raise RuntimeError("F006 training authorization changed")
     return {
         "scenario_cards": list(cards.values()),
         "audit": {"transaction_read_only": True, "scope": "F006",
@@ -137,5 +154,16 @@ def export():
     }
 
 
+def main():
+    try:
+        payload = json.dumps(export(), ensure_ascii=True)
+    except Exception:
+        # Query output and redactor exceptions can contain source text.
+        print("Scenario export aborted.", file=sys.stderr)
+        return 1
+    print(payload)
+    return 0
+
+
 if __name__ == "__main__":
-    print(json.dumps(export(), ensure_ascii=True))
+    sys.exit(main())

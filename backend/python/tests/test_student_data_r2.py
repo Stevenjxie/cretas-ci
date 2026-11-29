@@ -4,12 +4,14 @@ import random
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/finetune"))
 
 import student_r2
+import student_scenarios
 from student_curve import file_hash, prepare_evaluation, read, resume_predictions, score, write
 from student_fingerprint import audit_split, ngram_report, split_for
 from student_gold_audit import gold_issues
@@ -193,12 +195,38 @@ def test_negative_constraints_have_program_evidence(family):
     assert len({goal["reason"] for _, goal, _ in cases}) == {"clarify": 2, "refuse": 3}[family]
 
 
-def test_raw_text_cannot_pass_projection():
+@pytest.mark.parametrize("passthrough", [False, True], ids=["redacted", "passthrough"])
+def test_raw_text_cannot_pass_projection(monkeypatch, passthrough):
     raw = "请问客户朝阳商贸给李小云的订单 D-72189 单价129.80元，查一下汇总？"
+    if passthrough:
+        monkeypatch.setattr(student_scenarios, "redact_texts",
+                            lambda texts: SimpleNamespace(texts=texts, refused=False))
+        monkeypatch.setattr(student_scenarios, "redact_text", lambda text, **_: SimpleNamespace(text=text))
     tokens = project(raw, "F006")
     assert tokens and "request" in tokens and "totals" in tokens
-    assert all(piece not in " ".join(tokens) for piece in ("朝阳", "李小云", "72189", "129.80"))
+    vocabulary = {
+        "request", "inspect", "totals", "average", "extreme", "share", "rank", "compare",
+        "missing", "weekend", "period", "reference", "condition", "question", "operation",
+        "domain", "entity_type", "question_end", "sentence_end", "pause", "redacted_entity",
+        "date", "identifier", "numeric_value", "opaque_slot",
+    }
+    assert all(token in vocabulary for token in tokens)
     assert project("张三丰", "F006") is None
+
+
+def test_projection_uses_both_redaction_results(monkeypatch):
+    raw = "请问合成客户的订单 D-72189？"
+    scrubbed = "请问第一层处理结果？"
+    first = Mock(return_value=SimpleNamespace(texts=[scrubbed], refused=False))
+    second = Mock(return_value=SimpleNamespace(text="请问合计？"))
+    monkeypatch.setattr(student_scenarios, "redact_texts", first)
+    monkeypatch.setattr(student_scenarios, "redact_text", second)
+
+    assert project(raw, "F006") == ["request", "totals", "question_end"]
+    first.assert_called_once_with([raw])
+    assert second.call_count == 1
+    assert second.call_args.args == (scrubbed,)
+    assert second.call_args.kwargs["factory_id"] == "F006"
 
 
 def test_protected_and_grouped_splits_reject_collisions_and_count_each_gram_once():
