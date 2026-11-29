@@ -306,7 +306,14 @@ class PurchasePriceVisibilityConfigContractTest {
                 "pendingReceiptAmount", new BigDecimal("20"), "pendingInvoiceAmount", new BigDecimal("50"),
                 "pendingPayable", new BigDecimal("35"), "paidAmount", new BigDecimal("15"),
                 "committedOrderCount", 2L));
-        return new SupplierController(service, null, null, null, json);
+        var controller = new SupplierController(service, null, null, null, json);
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(String.class), anyString(), anyString())).thenReturn("ALL");
+        var scopes = new com.cretas.aims.security.DataScopeResolver(users,
+                mock(com.cretas.aims.repository.RoleDefinitionRepository.class), jdbc);
+        ReflectionTestUtils.setField(controller, "arApAmountAccess",
+                new com.cretas.aims.security.ArApAmountAccess(new PriceVisibility(permissions), users, scopes));
+        return controller;
     }
 
     private ArApController receivableItems() {

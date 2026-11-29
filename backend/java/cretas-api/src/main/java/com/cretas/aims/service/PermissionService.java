@@ -63,6 +63,7 @@ public interface PermissionService {
     String PAYMENT_DISBURSE_PERMISSION = "payment:disburse";
 
     String STATEMENT_AMOUNT_VIEW_PERMISSION = "finance:statement_amount:view";
+    String AR_AP_AMOUNT_VIEW_PERMISSION = "finance:ar_ap_amount:view";
 
     /**
      * 解除<b>已有消耗</b>(已领用 / 已耗尽 / 生产占用 / 已报废) 原料批次的来源个体挂载 (#1968 M-2 口径 a)。

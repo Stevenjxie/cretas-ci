@@ -1,7 +1,10 @@
 package com.cretas.aims.dto.inventory;
 
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.inventory.TradeCaliberSettings;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -9,6 +12,16 @@ import java.util.Map;
 /** HTTP projections of the ledger statistics, including the existing compatibility keys. */
 public final class CounterpartyStatisticsResponse {
     private CounterpartyStatisticsResponse() {
+    }
+
+    private static BigDecimal balance(Map<String, Object> statistics, String key, boolean visible) {
+        return visible ? (BigDecimal) statistics.get(key) : null;
+    }
+
+    private static String notice(ArApAmountAccess.Decision access) {
+        if (access.wholeFactory()) return null;
+        return access.visible() ? ErrorMessages.text("finance.arApAmount.counterpartyScopeDenied")
+                : ArApAmountAccess.deniedMessage();
     }
 
     public record Customer(
@@ -25,20 +38,25 @@ public final class CounterpartyStatisticsResponse {
             @PriceSensitive BigDecimal pendingCollection,
             @PriceSensitive BigDecimal receivedAmount,
             Long totalOrders,
-            @PriceSensitive BigDecimal totalSales, TradeCaliberSettings.LedgerMode counterpartyLedgerScopeMode) {
+            @PriceSensitive BigDecimal totalSales, TradeCaliberSettings.LedgerMode counterpartyLedgerScopeMode,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String arApAmountNotice) {
 
-        public static Customer from(Map<String, Object> statistics) {
+        public static Customer from(Map<String, Object> statistics, ArApAmountAccess.Decision access,
+                                    boolean showLedger) {
+            boolean showBalances = access.wholeFactory();
             return new Customer((String) statistics.get("customerId"), (String) statistics.get("customerName"),
                     (String) statistics.get("type"), (String) statistics.get("industry"),
-                    (Integer) statistics.get("rating"), (BigDecimal) statistics.get("creditLimit"),
-                    (BigDecimal) statistics.get("currentBalance"), (BigDecimal) statistics.get("creditAvailable"),
+                    (Integer) statistics.get("rating"), balance(statistics, "creditLimit", showBalances),
+                    balance(statistics, "currentBalance", showBalances),
+                    balance(statistics, "creditAvailable", showBalances),
                     (Boolean) statistics.get("isActive"), (Long) statistics.get("committedOrderCount"),
                     (BigDecimal) statistics.get("contractAmount"), (BigDecimal) statistics.get("averageOrderValue"),
                     (String) statistics.get("lastOrderDate"), (BigDecimal) statistics.get("pendingShipmentAmount"),
-                    (BigDecimal) statistics.get("pendingInvoiceAmount"), (BigDecimal) statistics.get("pendingCollection"),
-                    (BigDecimal) statistics.get("receivedAmount"), (Long) statistics.get("totalOrders"),
+                    (BigDecimal) statistics.get("pendingInvoiceAmount"), balance(statistics, "pendingCollection", showLedger),
+                    balance(statistics, "receivedAmount", showLedger), (Long) statistics.get("totalOrders"),
                     (BigDecimal) statistics.get("totalSales"),
-                    (TradeCaliberSettings.LedgerMode) statistics.get(TradeCaliberSettings.LEDGER_KEY));
+                    (TradeCaliberSettings.LedgerMode) statistics.get(TradeCaliberSettings.LEDGER_KEY),
+                    notice(access));
         }
     }
 
@@ -54,18 +72,22 @@ public final class CounterpartyStatisticsResponse {
             Long totalOrders,
             @PriceSensitive(permission = PriceSensitive.PURCHASE) BigDecimal totalAmount,
             Number averageDeliveryDays, Number onTimeDeliveryRate,
-            TradeCaliberSettings.LedgerMode counterpartyLedgerScopeMode) {
+            TradeCaliberSettings.LedgerMode counterpartyLedgerScopeMode,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String arApAmountNotice) {
 
-        public static Supplier from(Map<String, Object> statistics) {
+        public static Supplier from(Map<String, Object> statistics, ArApAmountAccess.Decision access,
+                                    boolean showLedger) {
+            boolean showBalances = access.wholeFactory();
             return new Supplier((String) statistics.get("supplierId"), (String) statistics.get("supplierName"),
                     (Integer) statistics.get("rating"), (Boolean) statistics.get("isActive"),
-                    (Long) statistics.get("committedOrderCount"), (BigDecimal) statistics.get("creditLimit"),
-                    (BigDecimal) statistics.get("currentBalance"), (BigDecimal) statistics.get("purchaseAmount"),
+                    (Long) statistics.get("committedOrderCount"), balance(statistics, "creditLimit", showBalances),
+                    balance(statistics, "currentBalance", showBalances), (BigDecimal) statistics.get("purchaseAmount"),
                     (BigDecimal) statistics.get("pendingReceiptAmount"), (BigDecimal) statistics.get("pendingInvoiceAmount"),
-                    (BigDecimal) statistics.get("pendingPayable"), (BigDecimal) statistics.get("paidAmount"),
+                    balance(statistics, "pendingPayable", showLedger), balance(statistics, "paidAmount", showLedger),
                     (Long) statistics.get("totalOrders"), (BigDecimal) statistics.get("totalAmount"),
                     (Number) statistics.get("averageDeliveryDays"), (Number) statistics.get("onTimeDeliveryRate"),
-                    (TradeCaliberSettings.LedgerMode) statistics.get(TradeCaliberSettings.LEDGER_KEY));
+                    (TradeCaliberSettings.LedgerMode) statistics.get(TradeCaliberSettings.LEDGER_KEY),
+                    notice(access));
         }
     }
 }

@@ -12,6 +12,8 @@ import com.cretas.aims.dto.supplier.SupplierDTO;
 import com.cretas.aims.dto.supplier.SupplierStatusChangeRequest;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.security.PriceMaskResolver;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.SupplierService;
 import com.cretas.aims.service.supplier.SupplierImportService;
@@ -58,6 +60,10 @@ public class SupplierController {
     private final PriceMaskResolver priceMaskResolver;
     private final SupplierImportService supplierImportService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArApAmountAccess arApAmountAccess;
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessRowScope counterpartyRowScope;
 
     /**
      * 创建供应商
@@ -299,8 +305,10 @@ public class SupplierController {
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "供应商ID", example = "SUP-001", required = true)
             @PathVariable @NotBlank String supplierId) {
-        return ApiResponse.success(CounterpartyStatisticsResponse.Supplier.from(
-                supplierService.getSupplierStatistics(factoryId, supplierId)));
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var statistics = supplierService.getSupplierStatistics(factoryId, supplierId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.Supplier.from(statistics, access,
+                ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope)));
     }
 
     /**

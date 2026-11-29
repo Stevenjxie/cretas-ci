@@ -416,8 +416,13 @@ class CounterpartyLedgerSummaryRepositoryQueryValidationTest extends TradeJpaQue
         var advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
-        return MockMvcBuilders.standaloneSetup(new CustomerController(customer, null, null, null),
-                        new SupplierController(supplier, null, null, null, null), arAp)
+        var customerController = new CustomerController(customer, null, null, null);
+        var supplierController = new SupplierController(supplier, null, null, null, null);
+        for (Object controller : List.of(customerController, supplierController)) {
+            ReflectionTestUtils.setField(controller, "arApAmountAccess", access);
+            ReflectionTestUtils.setField(controller, "counterpartyRowScope", scope);
+        }
+        return MockMvcBuilders.standaloneSetup(customerController, supplierController, arAp)
                 .addInterceptors(new DataScopeRouteInterceptor(resolver, config))
                 .setControllerAdvice(advice, new GlobalExceptionHandler())
                 .addFilters(new PriceSensitiveContextFilter())
