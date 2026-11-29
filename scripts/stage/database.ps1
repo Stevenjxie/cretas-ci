@@ -154,7 +154,17 @@ function Initialize-StageSmartBi {
     foreach ($name in @('database/create_smart_bi_share_tokens.sql', 'database/smartbi_retry_migration.sql')) {
         $file = Join-Path $StageRoot $name
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing SmartBI SQL: $name" }
-        Invoke-StageSql $database @('-q', '-f', $file) *>> (Join-Path $run 'smartbi-standalone.log')
+        if ($name -eq 'database/smartbi_retry_migration.sql') {
+            # Apply only the original add-column statement. Production retained the
+            # unique constraint as verified 11-29; do not run the data repair either.
+            $source = [IO.File]::ReadAllText($file)
+            $parts = [regex]::Match($source, '(?s)\A\s*-- SmartBI Upload Reliability \+ Retry Migration\s*-- Run on smartbi_db \(both local and remote\)\s*-- Step 1: Add new columns to smart_bi_pg_excel_uploads\s*(ALTER TABLE smart_bi_pg_excel_uploads\s+ADD COLUMN IF NOT EXISTS stored_file_path VARCHAR\(500\),\s+ADD COLUMN IF NOT EXISTS retry_count INTEGER DEFAULT 0,\s+ADD COLUMN IF NOT EXISTS last_error TEXT;)\s*-- Step 2: Drop problematic unique constraint \(causes duplicate column name failures\)\s*ALTER TABLE smart_bi_pg_field_definitions DROP CONSTRAINT IF EXISTS uk_pg_field_upload_name;\s*-- Step 3: Fix stuck PARSING records that have 0 data rows\s*UPDATE smart_bi_pg_excel_uploads\b.*;\s*\z')
+            if (!$parts.Success) { throw 'SmartBI retry migration changed; review production alignment before applying' }
+            Add-Content -LiteralPath (Join-Path $run 'smartbi-standalone.log') -Value 'Skipping constraint drop and data repair: align with production verification 11-29.'
+            Invoke-StageSql $database @('-q', '-f', '-') $parts.Groups[1].Value *>> (Join-Path $run 'smartbi-standalone.log')
+        } else {
+            Invoke-StageSql $database @('-q', '-f', $file) *>> (Join-Path $run 'smartbi-standalone.log')
+        }
     }
     Invoke-StageSql $database @('-q', '-c', 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO smartbi_user; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO smartbi_user')
     Assert-StageSmartBiSchema
@@ -171,7 +181,8 @@ FROM (VALUES
     ('table public.smart_bi_share_tokens', to_regclass('public.smart_bi_share_tokens') IS NOT NULL),
     ('column public.smart_bi_pg_excel_uploads.stored_file_path', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='stored_file_path')),
     ('column public.smart_bi_pg_excel_uploads.retry_count', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='retry_count')),
-    ('column public.smart_bi_pg_excel_uploads.last_error', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='last_error'))
+    ('column public.smart_bi_pg_excel_uploads.last_error', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='last_error')),
+    ('constraint public.smart_bi_pg_field_definitions.uk_pg_field_upload_name', EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.smart_bi_pg_field_definitions') AND conname='uk_pg_field_upload_name' AND contype='u'))
 ) AS required(item, present)
 WHERE NOT required.present
 ORDER BY required.item;

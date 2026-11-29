@@ -36,9 +36,9 @@ try {
     if ($version -cne 'test-version') { throw 'Second initialization failed' }
     Assert-StageSmartBiSchema
     Write-Output 'PASS repeated initialization is idempotent'
-    $constraint = Invoke-StageSql smartbi_stage_db @('-tAc', "SELECT count(*) FROM pg_constraint WHERE conname='uk_pg_field_upload_name'")
-    if ($constraint.Trim() -ne '0') { throw 'Legacy unique constraint remains' }
-    Write-Output 'PASS retry migration removes legacy constraint'
+    $constraint = Invoke-StageSql smartbi_stage_db @('-tAc', "SELECT count(*) FROM pg_constraint WHERE conrelid='public.smart_bi_pg_field_definitions'::regclass AND conname='uk_pg_field_upload_name' AND contype='u'")
+    if ($constraint.Trim() -ne '1') { throw 'Production unique constraint missing' }
+    Write-Output 'PASS retry columns exist and production unique constraint remains'
     Write-Output '4 tests passed'
 } finally {
     if ($started) {
