@@ -152,10 +152,12 @@ public class UserServiceImpl implements UserService {
         AuthenticatedActor actor = FactoryRoleAssignment.currentActor(userRepository);
         FactoryRoleAssignment.requireManage(actor, user);
 
-        if (request.isRoleCodeProvided() && request.getRoleCode() != null
-                && !request.getRoleCode().name().equals(user.getRoleCode())) {
+        String previousRoleCode = user.getRoleCode();
+        boolean roleChanged = request.isRoleCodeProvided() && request.getRoleCode() != null
+                && !request.getRoleCode().name().equals(previousRoleCode);
+        if (roleChanged) {
             FactoryRoleAssignment.requireOtherUserForRoleChange(actor, user);
-            FactoryRoleAssignment.requireRoleValue(actor, factoryId, request.getRoleCode().name(), user.getRoleCode());
+            FactoryRoleAssignment.requireRoleValue(actor, factoryId, request.getRoleCode().name(), previousRoleCode);
         }
         String position = request.getPosition();
         if (position != null && !Objects.equals(position, user.getPosition())) {
@@ -197,6 +199,7 @@ public class UserServiceImpl implements UserService {
 
         // 更新用户信息
         userMapper.updateEntity(user, request);
+        if (roleChanged) syncRolePosition(user);
         if (request.isReportsToProvided()) user.setReportsTo(request.getReportsTo());
 
         // ⚠️ username 必须在这里落, ⛔ 不能丢进 userMapper.updateEntity ——
@@ -498,10 +501,19 @@ public class UserServiceImpl implements UserService {
             FactoryRoleAssignment.require(actor, factoryId, newRole);
         }
         user.setRoleCode(newRole.name());
-        user.setPosition(newRole.name());
+        syncRolePosition(user);
         userRepository.save(user);
 
         log.info("更新用户角色成功: userId={}, newRole={}", userId, newRole);
+    }
+
+    private void syncRolePosition(User user) {
+        // Position doubles as a legacy role field and a free-text job title.
+        String position = user.getPosition();
+        if (FactoryRoleAssignment.roleValue(position) != null || PlatformRoleBoundary.isPlatformTier(position)) {
+            PlatformRoleBoundary.refuseOnFactoryUser(user.getRoleCode(), position);
+            user.setPosition(user.getRoleCode());
+        }
     }
 
     private User loadManagedUser(String factoryId, Long userId) {
@@ -856,14 +868,7 @@ public class UserServiceImpl implements UserService {
                     .withHint("有效范围 001-999").withHintTarget("employeeCode");
         }
 
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new EntityNotFoundException("User", String.valueOf(userId)));
-
-        // 验证工厂ID
-        if (!user.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该用户")
-                    .withHint("当前用户不属于该工厂, 无法操作");
-        }
+        User user = loadManagedUser(factoryId, userId);
 
         // 检查工号是否已被其他用户使用
         userRepository.findByEmployeeCode(employeeCode).ifPresent(existingUser -> {

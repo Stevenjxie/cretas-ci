@@ -9,10 +9,14 @@ import com.cretas.aims.entity.enums.Status;
 import com.cretas.aims.entity.enums.WhitelistStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 import java.lang.reflect.Method;
 import java.time.LocalDateTime;
@@ -21,6 +25,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -331,6 +341,122 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(reset.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
         org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
         assertThat(login("F001", "permission-account", PASSWORD).status()).isEqualTo(200);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"permission_admin", "factory_super_admin"})
+    void hrCannotChangeEmployeeCodesOfSameOrHigherRanks(String targetRole) {
+        var target = account(1L, "F001", "managed-user", null, targetRole);
+        target.setEmployeeCode("041");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+        clearInvocations(userRepository);
+
+        Reply refused = send("PUT", "/F001/users/1/employee-code?employeeCode=042", hr, null);
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        Mockito.verify(userRepository, never()).save(any(User.class));
+        Reply readBack = send("GET", "/F001/users/1", hr, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("employeeCode").asText()).isEqualTo("041");
+    }
+
+    @Test
+    void hrCanChangeAndReadBackALowerRankedEmployeeCode() {
+        var target = account(1L, "F001", "managed-user", null, "operator");
+        target.setEmployeeCode("041");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+
+        Reply updated = send("PUT", "/F001/users/1/employee-code?employeeCode=042", hr, null);
+
+        assertThat(updated.status()).as(updated.raw()).isEqualTo(200);
+        var writes = inOrder(jdbcTemplate, userRepository);
+        writes.verify(jdbcTemplate).query(contains("pg_advisory_xact_lock(hashtextextended('user-reporting:'"),
+                any(RowCallbackHandler.class), eq("F001"));
+        writes.verify(userRepository).findById(1L);
+        writes.verify(userRepository).save(target);
+        Reply readBack = send("GET", "/F001/users/1", hr, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("employeeCode").asText()).isEqualTo("042");
+    }
+
+    @Test
+    void genericRoleDemotionLetsHrEditDepartmentAndResetPassword() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        account(3L, "F001", "managed-user", null, "permission_admin").setPosition("permission_admin");
+        String boss = access(login("F001", "boss", PASSWORD));
+        String hr = access(login("F001", "hr", PASSWORD));
+        String path = "/F001/users/3";
+        String newPassword = "New-Pass-456";
+
+        Reply demoted = send("PUT", path, boss, Map.of("roleCode", "operator"));
+        assertThat(demoted.status()).as(demoted.raw()).isEqualTo(200);
+        Reply readBack = send("GET", path, boss, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+        assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
+
+        Reply edited = send("PUT", path, hr, Map.of("department", "包装车间"));
+        assertThat(edited.status()).as(edited.raw()).isEqualTo(200);
+        assertThat(send("GET", path, hr, null).data().path("departmentCode").asText()).isEqualTo("包装车间");
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=managed-user&newPassword="
+                + query(newPassword), hr, null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(200);
+        assertThat(login("F001", "managed-user", newPassword).status()).isEqualTo(200);
+        assertThat(login("F001", "managed-user", PASSWORD).status()).isEqualTo(401);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"permission_admin", "包装线班长"})
+    void bothRoleChangeEndpointsPreserveJobTitlesAndSyncRolePositions(String position) {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "generic-target", null, "permission_admin").setPosition(position);
+        account(3L, "F001", "dedicated-target", null, "permission_admin").setPosition(position);
+        String boss = access(login("F001", "boss", PASSWORD));
+        String expectedPosition = "permission_admin".equals(position) ? "operator" : position;
+
+        Reply generic = send("PUT", "/F001/users/2", boss, Map.of("roleCode", "operator"));
+        Reply dedicated = send("PUT", "/F001/users/3/role?newRole=operator", boss, null);
+        assertThat(generic.status()).as(generic.raw()).isEqualTo(200);
+        assertThat(dedicated.status()).as(dedicated.raw()).isEqualTo(200);
+        for (String path : List.of("/F001/users/2", "/F001/users/3")) {
+            Reply readBack = send("GET", path, boss, null);
+            assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+            assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+            assertThat(readBack.data().path("position").asText()).isEqualTo(expectedPosition);
+        }
+    }
+
+    @Test
+    void hrCannotManageAnAccountProtectedByItsHistoricalPosition() {
+        account(1L, "F001", "legacy-admin", null, "operator").setPosition("factory_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+        clearInvocations(userRepository);
+
+        Reply refused = send("PUT", "/F001/users/1", hr, Map.of("department", "包装车间"));
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        Mockito.verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void dedicatedRoleEndpointCanRepairAnAlreadyDemotedAccount() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "legacy-admin", null, "operator").setPosition("permission_admin");
+        String boss = access(login("F001", "boss", PASSWORD));
+
+        Reply repaired = send("PUT", "/F001/users/2/role?newRole=operator", boss, null);
+
+        assertThat(repaired.status()).as(repaired.raw()).isEqualTo(200);
+        Reply readBack = send("GET", "/F001/users/2", boss, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+        assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
     }
 
     // ---------- helpers ----------

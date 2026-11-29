@@ -48,6 +48,7 @@ class PlatformRoleBoundaryGateContractTest {
             "mapper/UserMapper#updateEntity", 2,
             "service/impl/UserServiceImpl#convertFromExportDTO", 2,
             "service/impl/UserServiceImpl#updateUserRole", 2,
+            "service/impl/UserServiceImpl#syncRolePosition", 1,
             "service/mobile/impl/MobileAuthServiceImpl#registerPhaseTwo", 2);
 
     /** Writes only fixed values, or a throwaway object that is never stored. */
