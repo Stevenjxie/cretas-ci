@@ -31,6 +31,7 @@ import BomAchievement from '@/views/production/BomAchievementView.vue';
 import ProcessIOComparison from '@/views/production/ProcessIOComparison.vue';
 import LaborEfficiency from '@/views/production/labor-efficiency/index.vue';
 import PAYieldCost from '@/views/production-analytics/M67YieldCost.vue';
+import PageAiScope from '@/views/smart-bi/components/analysis/PageAiScope.vue';
 import {
   canSeeFactoryTypeGatedTabs, canSeeProductionDataAnalysis, resolveProductionAnalysisTab,
 } from '../productionAnalysisTab';
@@ -80,28 +81,40 @@ function syncQuery(name: string | number) {
     />
     <CompatTabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
       <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_e31a6eceb31d')" name="workshop-report" lazy>
-        <ProductionReport />
+        <PageAiScope :active="activeTab === 'workshop-report'">
+          <ProductionReport />
+        </PageAiScope>
       </CompatTabPane>
       <CompatTabPane v-if="showDataAnalysis" :label="t('production.analysis_index.label_4d682a3defa6')" name="data-analysis" lazy>
-        <PAProduction />
+        <PageAiScope :active="activeTab === 'data-analysis'">
+          <PAProduction />
+        </PageAiScope>
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
-        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.bom')" type="warning" :closable="false" show-icon />
-        <BomAchievement v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        <PageAiScope :active="activeTab === 'bom-achievement'">
+          <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.bom')" type="warning" :closable="false" show-icon />
+          <BomAchievement v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        </PageAiScope>
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
-        <template v-if="hasExternalSource">
-          <CompatAlert :title="t('common.blacklakeFixed.gap.process')" type="warning" :closable="false" show-icon />
-          <PAProduction force-external-source />
-        </template>
-        <ProcessIOComparison v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        <PageAiScope :active="activeTab === 'process-io'">
+          <template v-if="hasExternalSource">
+            <CompatAlert :title="t('common.blacklakeFixed.gap.process')" type="warning" :closable="false" show-icon />
+            <PAProduction force-external-source />
+          </template>
+          <ProcessIOComparison v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        </PageAiScope>
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
-        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.labor')" type="warning" :closable="false" show-icon />
-        <LaborEfficiency v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        <PageAiScope :active="activeTab === 'labor-efficiency'">
+          <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.labor')" type="warning" :closable="false" show-icon />
+          <LaborEfficiency v-else-if="showAnalyticsTabs || externalSource === 'native'" />
+        </PageAiScope>
       </CompatTabPane>
       <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_1115782be9ce')" name="yield-cost" lazy>
-        <PAYieldCost />
+        <PageAiScope :active="activeTab === 'yield-cost'">
+          <PAYieldCost />
+        </PageAiScope>
       </CompatTabPane>
     </CompatTabs>
   </div>

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { financeManagerMenu, menuConfig, type MenuItem } from '../menuConfig';
+import { financeManagerMenu, groupedMenuConfig, menuConfig, type MenuItem } from '../menuConfig';
 import router from '@/router';
 
 function findGroup(path: string): MenuItem | undefined {
@@ -851,5 +851,30 @@ describe('menuConfig - AI 运行与评测 (S6-07)', () => {
     expect(item!.roles).toEqual(['factory_super_admin', 'platform_admin', 'permission_admin']);
     // must not be hidden for FACTORY tenants (that was the original defect)
     expect(item!.hideForFactoryTypes ?? []).not.toContain('FACTORY');
+  });
+});
+
+describe('数据与分析：外部软件对照紧跟异常预警 (B525, Steve 11-28)', () => {
+  const analytics = groupedMenuConfig.find((g) => g.path === '#group/analytics')!;
+  const paths = (analytics.children ?? []).map((c) => c.path);
+
+  it('排在「异常预警」后面一位，组末尾不再有它', () => {
+    const at = paths.indexOf('/analytics/alert-dashboard');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(paths[at + 1]).toBe('/external-software');
+    expect(paths.filter((p) => p === '/external-software')).toHaveLength(1);
+    expect(paths[paths.length - 1]).not.toBe('/external-software');
+  });
+
+  it('可见性判据不变：module production，且不另起「外部数据」小节把后面的项吞进去', () => {
+    const leaf = analytics.children!.find((c) => c.path === '/external-software')!;
+    expect(leaf.module).toBe('production');
+    expect(leaf.roles).toBeUndefined();
+    expect(leaf.groupLabel).toBeUndefined();
+  });
+
+  it('成本差异 / 成本损耗异常 (生产侧入口) 已在「数据与分析 › 成本分析」里', () => {
+    expect(paths).toContain('/production/cost-variance');
+    expect(paths).toContain('/production/cost-deviation-cases');
   });
 });
