@@ -446,7 +446,10 @@ async def test_nightly_external_cost_reaches_http_including_decimal_yield_price_
 
 
 @pytest.mark.asyncio
-async def test_external_cost_excludes_zero_unit_cost_and_preserves_signed_material_credit(stores, full_cost_access):
+async def test_external_cost_excludes_zero_unit_cost_withholds_negative_price_and_keeps_return_credit(stores, full_cost_access):
+    """Zero unit cost is missing, not free. A positive issue priced below zero is a Blacklake entry error
+    (Steve 11-28, B531): its order cost is withheld with the raw value kept and an alert raised. A genuine
+    return credit (positive price, stock going back up) keeps its signed negative material cost."""
     bronze, source, target = stores
     await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", FACTORY)
     await _snapshot(bronze, FACTORY, COLLECTED, [
@@ -456,10 +459,12 @@ async def test_external_cost_excludes_zero_unit_cost_and_preserves_signed_materi
         _work_order("PLACEHOLDER-ZERO", qty="480", total="39738.99", unit_cost="0"),
         _work_order("CREDIT", day="2026-11-04", total="-140600", material="-152933", labor="12333", unit_cost="-16"),
         _work_order("UNCONFIRMED-CREDIT", day="2026-11-05", total="-8", material="-9", labor="1", unit_cost="-1"),
+        _work_order("RETURN-CREDIT", day="2026-11-06", total="-40", material="-50", labor="10", unit_cost="-5"),
     ], dataset="project_cost")
     await _snapshot(bronze, FACTORY, COLLECTED, [
         _issue("credit", "CREDIT", day="2026-11-03", price="-10", amount="152933"),
         _issue("unrelated", None, day="2026-11-05", price="-1", amount="9"),
+        _issue("return", "RETURN-CREDIT", day="2026-11-06", price="2", amount="25"),
     ], dataset="production_issue")
     assert (await sync_external_cost(source, target, FACTORY))["snapshots"] == 2
     async with _tenant(target, FACTORY) as conn:
@@ -474,17 +479,33 @@ async def test_external_cost_excludes_zero_unit_cost_and_preserves_signed_materi
     assert by_order["ZERO-TOTAL"]["unitCost"] is None
     assert by_order["ZERO-OUTPUT"]["unitCost"] == 0
     assert by_order["PLACEHOLDER-ZERO"]["unitCost"] is None
-    assert by_order["CREDIT"]["unitCost"] == -16
+    # Negative issue price on a positive quantity: Blacklake's -16 is not shown as a cost and not summed.
+    credit = by_order["CREDIT"]
+    assert credit["costUnreliable"] is True
+    assert credit["unitCost"] is None and credit["materialCost"] is None and credit["totalCost"] is None
+    assert credit["rawMaterialCost"] == -152933 and credit["rawTotalCost"] == -140600
+    assert [line["lineId"] for line in credit["unreliableLines"]] == ["credit"]
+    assert any(alert["lineId"] == "credit" and alert["workOrderCode"] == "CREDIT" and alert["unitPrice"] == -10
+               for alert in payload["alerts"])
+    # Negative control: a return credit (positive price) is invalid_valuation too, but it is no entry error.
+    returned = by_order["RETURN-CREDIT"]
+    assert returned["costUnreliable"] is False
+    assert returned["unitCost"] == -5 and returned["materialCost"] == -50
+    assert all(alert["lineId"] != "return" for alert in payload["alerts"])
     daily = {row["costDate"]: row for row in payload["daily"]}
     assert daily[DAY]["unitCosts"] == [{
         "unit": "KG", "cost": 10, "workOrderCount": 1, "zeroMaterialCostOrders": 0,
     }]
     assert daily[DAY]["unitCostMissingOrders"] == 2
     assert daily[DAY]["hasMaterialCredit"] is False
-    assert daily["2026-11-04"]["hasMaterialCredit"] is True
-    assert daily["2026-11-04"]["materialCost"] == -152933
-    assert daily["2026-11-04"]["totalCost"] == -140600
+    # The withheld order leaves the day's sums and is counted as unreliable, not as missing.
+    assert daily["2026-11-04"]["hasMaterialCredit"] is False
+    assert (daily["2026-11-04"]["materialCost"] or 0) >= 0 and (daily["2026-11-04"]["totalCost"] or 0) >= 0
+    assert daily["2026-11-04"]["costUnreliableOrders"] == 1 and daily["2026-11-04"]["costMissingOrders"] == 0
     assert daily["2026-11-05"]["hasMaterialCredit"] is False
+    assert daily["2026-11-06"]["hasMaterialCredit"] is True
+    assert daily["2026-11-06"]["materialCost"] == -50 and daily["2026-11-06"]["totalCost"] == -40
+    assert daily["2026-11-06"]["costUnreliableOrders"] == 0
 
 
 @pytest.mark.asyncio

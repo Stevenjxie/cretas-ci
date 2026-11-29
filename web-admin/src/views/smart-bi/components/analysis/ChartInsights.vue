@@ -30,6 +30,7 @@ import { ElButton } from 'element-plus';
 import { executeIntent } from '@/api/smartbi/intent-chat';
 import { getFactoryId } from '@/api/smartbi/common';
 import { splitMarkdownBullets } from './analysisBullets';
+import AnalysisSummaryList from './AnalysisSummaryList.vue';
 
 const props = defineProps<{
   /** Deterministic fact bullets — always shown, may be empty (renders nothing for this tier). */
@@ -83,9 +84,7 @@ async function loadAiInsight() {
 
 <template>
   <div class="ci-wrap">
-    <ul v-if="bullets.length" class="ci-bullets">
-      <li v-for="(b, i) in bullets" :key="i">{{ b }}</li>
-    </ul>
+    <AnalysisSummaryList v-if="bullets.length" class="ci-bullets" :items="bullets" :title="chartTitle" />
 
     <div class="ci-actions">
       <el-button size="small" text :loading="aiLoading" @click="loadAiInsight">
@@ -95,9 +94,7 @@ async function loadAiInsight() {
     </div>
 
     <div v-if="aiError" class="ci-ai-error">{{ aiError }}</div>
-    <ul v-else-if="aiBullets && aiBullets.length" class="ci-ai-bullets">
-      <li v-for="(b, i) in aiBullets" :key="i">{{ b }}</li>
-    </ul>
+    <AnalysisSummaryList v-else-if="aiBullets && aiBullets.length" class="ci-ai-bullets" :items="aiBullets" :title="chartTitle" />
     <div v-else-if="hasAskedOnce && !aiLoading" class="ci-ai-empty">AI 未返回可解析的解读内容</div>
   </div>
 </template>

@@ -83,7 +83,7 @@ describe('fixed Blacklake metrics match their original measures', () => {
       const finished = charts.find(chart => chart.key === 'finished-KG');
       expect(finished?.total, name).toBe(100);
       expect(finished?.previous, name).toBe(80);
-      expect(finished?.points, name).toEqual([
+      expect(finished?.points.map(({ label, value }) => ({ label, value })), name).toEqual([
         { label: '2026-11-23', value: 40 }, { label: '2026-11-24', value: 60 }, { label: '2026-11-25', value: 0 },
       ]);
       expect(charts.find(chart => chart.key === 'finished-盒')?.total, name).toBe(200);
@@ -121,8 +121,8 @@ describe('fixed Blacklake metrics match their original measures', () => {
     const products = result.charts.find(item => item.key === 'products-KG')!;
     expect(products.total).toBe(67);
     expect(products.points.at(-1)?.label).toContain('黑湖测试单');
-    expect(products.points).toContainEqual({ label: '半成品入库', value: 30 });
-    expect(products.points).toContainEqual({ label: '其他编码入库', value: 7 });
+    expect(products.points).toContainEqual(expect.objectContaining({ label: '半成品入库', value: 30 }));
+    expect(products.points).toContainEqual(expect.objectContaining({ label: '其他编码入库', value: 7 }));
     expect(products.points.some(point => point.label.includes('其他产品'))).toBe(false);
     expect(products.finding).toContain('含半成品 30 KG');
     expect(result.charts.filter(item => item.key.startsWith('quality-'))).toHaveLength(2);
