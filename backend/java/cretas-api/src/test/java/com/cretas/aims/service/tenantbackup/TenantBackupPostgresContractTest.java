@@ -206,6 +206,89 @@ class TenantBackupPostgresContractTest {
         assertSequencePrivileges(restricted, "created_after_rollback_seq", false, false);
     }
 
+    /**
+     * B541 (2026-11-29 prod: every tenant backup FAILED on ck_fei_token_hex). The real migration table and
+     * CHECK are used verbatim; the redacted push_token_sha256 must be a package-keyed 64-hex marker that the
+     * CHECK accepts, and any other CHECK shape on that sensitive column must still refuse.
+     */
+    @Test
+    void pushTokenHexCheckBacksUpWithCheckSafeMarkerAndOtherShapesStillRefuse() throws Exception {
+        String migration = Files.readString(Path.of(
+                "src/main/resources/db/flyway/V20261115_51__factory_external_integrations.sql"));
+        int start = migration.indexOf("CREATE TABLE IF NOT EXISTS factory_external_integrations");
+        int end = migration.indexOf(");", start) + 2;
+        int indexStart = migration.indexOf("CREATE UNIQUE INDEX IF NOT EXISTS uq_fei_push_token");
+        int indexEnd = migration.indexOf(";", indexStart) + 1;
+        String ddl = migration.substring(start, end) + migration.substring(indexStart, indexEnd);
+        assertThat(ddl).contains("CONSTRAINT ck_fei_token_hex CHECK (push_token_sha256 IS NULL OR push_token_sha256 ~ '^[0-9a-f]{64}$')");
+        String ownHash = "3c".repeat(32);
+        String otherHash = "a7".repeat(32);
+        exec(main, "SET search_path = " + schema + ";" + ddl
+                + "INSERT INTO factory_external_integrations (factory_id, external_system, status, authorized_at,"
+                + " authorized_by, push_token_sha256, push_token_issued_at, updated_by) VALUES "
+                + "('" + FA + "', 'blacklake', 'ACTIVE', now(), 71, '" + ownHash + "', now(), 71), "
+                + "('" + FB + "', 'blacklake', 'ACTIVE', now(), 71, '" + otherHash + "', now(), 71);");
+        assertThat(query("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_fei_token_hex'"
+                + " AND connamespace = '" + schema + "'::regnamespace"))
+                .containsExactly("CHECK (((push_token_sha256 IS NULL) OR ((push_token_sha256)::text ~ '^[0-9a-f]{64}$'::text)))");
+        enable(FA);
+
+        Run ok = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(ok.status()).as("backup error: %s", ok.errorMessage()).isEqualTo(RunStatus.SUCCEEDED);
+        Map<String, String> files = backupFiles(ok);
+        JsonNode rows = new ObjectMapper().readTree(files.get("cretas/json/factory_external_integrations.json"));
+        assertThat(rows).hasSize(1);
+        String marker = rows.get(0).path("push_token_sha256").asText();
+        assertThat(marker).matches("^[0-9a-f]{64}$").isNotEqualTo(ownHash);
+        assertThat(rows.get(0).path("push_token_issued_at").isNull()).isFalse();
+        List<String> tableFiles = files.keySet().stream()
+                .filter(name -> name.contains("factory_external_integrations")).toList();
+        assertThat(tableFiles).isNotEmpty();
+        for (String name : tableFiles) {
+            assertThat(files.get(name)).as(name).doesNotContain(ownHash).doesNotContain(otherHash);
+            if (name.endsWith(".csv")) assertThat(files.get(name)).as(name).contains(marker);
+        }
+        assertThat(String.join("\n", files.values())).doesNotContain(ownHash, otherHash);
+        // Real PG CHECK accepts the package marker (restored token will not authenticate; must be reissued) ...
+        exec(main, "UPDATE " + schema + ".factory_external_integrations SET push_token_sha256 = '" + marker
+                + "' WHERE factory_id = '" + FA + "'");
+        assertThat(query("SELECT push_token_sha256 FROM " + schema + ".factory_external_integrations"
+                + " WHERE factory_id = '" + FA + "'")).containsExactly(marker);
+        // ... and refuses the old r+32 marker, which is why the gate refused before.
+        String oldMarker = "r" + marker.substring(0, 32);
+        assertThatThrownBy(() -> exec(main, "UPDATE " + schema + ".factory_external_integrations SET push_token_sha256 = '"
+                + oldMarker + "' WHERE factory_id = '" + FA + "'")).hasMessageContaining("ck_fei_token_hex");
+
+        String table = schema + ".factory_external_integrations";
+        String refused = "敏感列参与 CHECK 约束，无法证明脱敏后仍满足: factory_external_integrations.push_token_sha256";
+        // Regex shape mutated to {32} (NULL rows so the constraint can be added VALID).
+        assertBackupRefused(refused, "UPDATE " + table + " SET push_token_sha256 = NULL;"
+                + "ALTER TABLE " + table + " DROP CONSTRAINT ck_fei_token_hex;"
+                + "ALTER TABLE " + table + " ADD CONSTRAINT ck_fei_token_hex CHECK"
+                + " (push_token_sha256 IS NULL OR push_token_sha256 ~ '^[0-9a-f]{32}$')");
+        // Extra condition on the accepted shape.
+        assertBackupRefused(refused, "ALTER TABLE " + table + " DROP CONSTRAINT ck_fei_token_hex;"
+                + "UPDATE " + table + " SET push_token_sha256 = '" + ownHash + "' WHERE factory_id = '" + FA + "';"
+                + "ALTER TABLE " + table + " ADD CONSTRAINT ck_fei_token_hex CHECK"
+                + " (push_token_sha256 IS NULL OR (push_token_sha256 ~ '^[0-9a-f]{64}$' AND length(push_token_sha256) = 64))");
+        // Real shape restored but an unrelated CHECK also covers the sensitive column.
+        assertBackupRefused(refused, "ALTER TABLE " + table + " DROP CONSTRAINT ck_fei_token_hex;"
+                + "ALTER TABLE " + table + " ADD CONSTRAINT ck_fei_token_hex CHECK"
+                + " (push_token_sha256 IS NULL OR push_token_sha256 ~ '^[0-9a-f]{64}$');"
+                + "ALTER TABLE " + table + " ADD CONSTRAINT ck_fei_token_len CHECK (length(push_token_sha256) = 64)");
+        // Positive control: dropping the unrelated CHECK makes the same table back up again.
+        exec(main, "ALTER TABLE " + table + " DROP CONSTRAINT ck_fei_token_len");
+        Run again = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(again.status()).as("backup error: %s", again.errorMessage()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
+    private void assertBackupRefused(String message, String sql) throws Exception {
+        exec(main, sql);
+        Run run = service.backup(FA, service.schedulerActor(), TenantBackupService.SCHEDULER_TRIGGER);
+        assertThat(run.status()).as("refused after: %s", sql).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorMessage()).contains(message);
+    }
+
     @Test
     @ExtendWith(OutputCaptureExtension.class)
     void f006BackupPreservesTypedValuesAndReportsForeignKeyDependenciesWithoutLeakingSecrets(CapturedOutput logs)
