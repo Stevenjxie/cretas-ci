@@ -116,7 +116,7 @@ def test_adjustable_confirmed_trial_parameters_do_not_trip_narrative_gate():
 
 
 def test_synthesis_cache_contract_invalidates_answers_without_calendar_checks():
-    assert se.SYNTHESIS_CONTRACT_VERSION == "factory-dimensions-v3"
+    assert se.SYNTHESIS_CONTRACT_VERSION == "factory-dimensions-v4"
 
 
 def test_single_store_and_missing_comparison_remain_missing_but_stable_supplier_data_is_available():

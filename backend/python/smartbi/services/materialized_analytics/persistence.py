@@ -228,6 +228,7 @@ async def load_materialization_results(
             "chart_config": (cc[0] if cc else None),
             "kpis": kv,
             "insight_text": (ins[0] if ins else None),
+            "rule_insight": ar.get("rule_insight"),
             "domain": row['domain'],
             "schema_version": row['schema_version'],
             "created_at": row['created_at'].isoformat() if row['created_at'] else None,

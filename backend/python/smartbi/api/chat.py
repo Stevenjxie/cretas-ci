@@ -2659,7 +2659,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if pool is not None:
                         results = await load_materialization_results(pool, upload_id, trusted_factory_id)
                         template = next((row for row in results if row["code"] == matched_code), None)
-                        if template is not None:
+                        rule_text = template.get("rule_insight") if template is not None else None
+                        if isinstance(rule_text, str) and rule_text.strip():
                             payload = format_selected_template(template)
                             yield _sse_event("status", "正在整理已有经营分析...")
                             # Chunk the answer in small pieces for streaming feel
