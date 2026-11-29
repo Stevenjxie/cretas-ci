@@ -246,6 +246,8 @@ async def generate_llm_insights(
 async def _generate_materialized_insights(applicable, domain, factory_id, prompt, system_role):
     try:
         from smartbi.services.insights import llm_client as llm
+        from common.llm_router import begin_served_capture
+        served = begin_served_capture()
         raw = await llm.call_llm(prompt, system_role=system_role, enable_thinking=False, max_tokens=_MAX_TOKENS)
     except Exception as e:
         logger.warning("[llm-mat] LLM call failed (%s), keeping rule insights", type(e).__name__)
@@ -320,7 +322,9 @@ async def _generate_materialized_insights(applicable, domain, factory_id, prompt
                 template_codes=[r.code for r in applicable],
                 applied=applied,
                 total=len(applicable),
-                teacher_model="router:INSIGHTS",
+                # the account/model the router actually accepted (Claude rows are kept
+                # out of the training export by teacher_provenance)
+                teacher_model=served.get("served_by") or "router:INSIGHTS",
             )
         except Exception as e:  # belt-and-suspenders; helper already swallows
             logger.debug(f"[llm-mat] distillation capture skipped: {e}")

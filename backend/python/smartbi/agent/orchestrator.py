@@ -671,6 +671,8 @@ class AgentOrchestrator:
         total_tokens = 0
         completed = False
         emit_live = self._price_visible and not self._foreign
+        from common.llm_router import begin_served_capture
+        served = begin_served_capture()
         try:
             async for chunk in self._call_llm_stream(user_prompt, factory_id):
                 if chunk.get("text"):
@@ -728,7 +730,7 @@ class AgentOrchestrator:
             if completed and self._price_visible:
                 await _capture_insight_distillation(
                     self._corpus_prompt(user_prompt), answer, factory_id, total_tokens,
-                    teacher_model="router:INSIGHTS",
+                    teacher_model=served.get("served_by") or "router:INSIGHTS",
                 )
         if not completed:
             yield {"type": "delta", "text": "\n\n" + INCOMPLETE_ANSWER_NOTICE}

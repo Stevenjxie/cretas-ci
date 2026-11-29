@@ -1100,6 +1100,7 @@ class ChartInsightService:
         budget = self._budget_tracker
         rules_first = resolved_ctx.rules_only or os.getenv("CHART_INSIGHT_DETERMINISTIC_FIRST") == "1"
         source = "rules"
+        served_by = None
         if not rules_first:
             from common.llm_client import EgressAuthorizationRevoked, llm_egress_authorization
 
@@ -1111,8 +1112,11 @@ class ChartInsightService:
             if may_continue is not None and not await may_continue():
                 return None
             try:
+                from common.llm_router import begin_served_capture
+                served = begin_served_capture()
                 with llm_egress_authorization(may_continue):
                     llm_obj = await self._call_llm(resolved_ctx)
+                served_by = served.get("served_by")
                 selections = select_facts(facts, llm_obj)
             except EgressAuthorizationRevoked:
                 return None
@@ -1156,7 +1160,7 @@ class ChartInsightService:
                 }, ensure_ascii=False),
                 business_type=_map_domain(resolved_ctx.domain), factory_id=resolved_ctx.factory_id,
                 system_prompt=_SYSTEM_PROMPT,
-                teacher_model=self._get_teacher_model() if source == "llm" else "deterministic-template",
+                teacher_model=(served_by or self._get_teacher_model()) if source == "llm" else "deterministic-template",
                 quality=5 if source == "llm" else 4,
                 metadata={"permission_tier": resolved_ctx.permission_tier, "locale": resolved_ctx.locale,
                           "gate": source, "fact_version": CHART_PROMPT_VERSION},
