@@ -11,14 +11,26 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 限流切面
@@ -27,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * 工作原理:
  * 1. 按 {@link RateLimit#period()} 分桶创建 Caffeine Cache（每个 period 值对应一个 Cache 实例）
- * 2. Cache key = "ratelimit:{limitType}:{class.method}:{identifier}"
+ * 2. Cache key = "{dimension}:{class.method}:{identifier}"
  * 3. Cache value = AtomicInteger 计数器
  * 4. Caffeine expireAfterWrite 自动清理过期窗口
  *
@@ -42,6 +54,24 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class RateLimitAspect {
 
+    private static final Pattern IPV4 = Pattern.compile("(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}");
+    private static final Pattern IPV6 = Pattern.compile("[0-9a-fA-F:.]{2,45}");
+    private final Set<String> trustedProxies;
+
+    public RateLimitAspect(@Value("${cretas.rate-limit.trusted-proxies:}") String configuredProxies) {
+        trustedProxies = Arrays.stream(configuredProxies.split(","))
+                .map(String::trim)
+                .filter(ip -> !ip.isEmpty())
+                .map(ip -> {
+                    String address = canonicalIp(ip);
+                    if (address == null) {
+                        throw new IllegalArgumentException("cretas.rate-limit.trusted-proxies must contain IP literals");
+                    }
+                    return address;
+                })
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
     /**
      * 按 period 值缓存 Caffeine 实例，避免重复创建。
      * Key = period (秒), Value = Caffeine cache instance。
@@ -50,23 +80,47 @@ public class RateLimitAspect {
 
     @Around("@annotation(rateLimit)")
     public Object around(ProceedingJoinPoint point, RateLimit rateLimit) throws Throwable {
-        String key = buildKey(rateLimit, point);
+        var method = ((MethodSignature) point.getSignature()).getMethod();
+        String endpoint = method.getDeclaringClass().getSimpleName() + "." + method.getName();
         Cache<String, AtomicInteger> cache = getCache(rateLimit.period());
+        String identifier = switch (rateLimit.limitType()) {
+            case IP -> getClientIp();
+            case USER -> getUserId();
+            case GLOBAL -> "";
+        };
+        enforceLimit(cache, endpoint, rateLimit.limitType().name(), identifier, rateLimit.count(), rateLimit.message());
 
-        AtomicInteger counter = cache.get(key, k -> new AtomicInteger(0));
-        int currentCount = counter.incrementAndGet();
-
-        if (currentCount > rateLimit.count()) {
-            log.warn("限流触发: key={}, count={}/{}, period={}s",
-                    key, currentCount, rateLimit.count(), rateLimit.period());
-            throw new RateLimitExceededException(rateLimit.message());
+        if (rateLimit.accountCount() > 0) {
+            String username = Arrays.stream(point.getArgs())
+                    .filter(RateLimit.AccountIdentifier.class::isInstance)
+                    .map(RateLimit.AccountIdentifier.class::cast)
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("An account rate limit requires an account identifier"))
+                    .getUsername();
+            enforceLimit(cache, endpoint, "ACCOUNT", accountKey(username), rateLimit.accountCount(), rateLimit.message());
         }
-
-        if (log.isDebugEnabled()) {
-            log.debug("限流计数: key={}, count={}/{}", key, currentCount, rateLimit.count());
-        }
-
         return point.proceed();
+    }
+
+    private void enforceLimit(Cache<String, AtomicInteger> cache, String endpoint, String dimension,
+                              String identifier, int limit, String message) {
+        String key = dimension + ":" + endpoint + ":" + identifier;
+        int currentCount = cache.get(key, ignored -> new AtomicInteger()).incrementAndGet();
+        if (currentCount > limit) {
+            log.warn("限流触发: endpoint={}, dimension={}, count={}/{}", endpoint, dimension, currentCount, limit);
+            throw new RateLimitExceededException(message);
+        }
+        log.debug("限流计数: endpoint={}, dimension={}, count={}/{}", endpoint, dimension, currentCount, limit);
+    }
+
+    private static String accountKey(String username) {
+        String normalized = username.strip().toLowerCase(Locale.ROOT);
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(normalized.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 unavailable", error);
+        }
     }
 
     /**
@@ -80,58 +134,50 @@ public class RateLimitAspect {
                         .build());
     }
 
-    /**
-     * 构建限流 key。
-     *
-     * 格式: ratelimit:{limitType}:{class.method}:{identifier}
-     */
-    private String buildKey(RateLimit rateLimit, ProceedingJoinPoint point) {
-        MethodSignature signature = (MethodSignature) point.getSignature();
-        Method method = signature.getMethod();
-        String endpoint = method.getDeclaringClass().getSimpleName() + "." + method.getName();
-
-        StringBuilder sb = new StringBuilder("ratelimit:");
-
-        switch (rateLimit.limitType()) {
-            case IP:
-                sb.append("ip:").append(endpoint).append(":").append(getClientIp());
-                break;
-            case USER:
-                sb.append("user:").append(endpoint).append(":").append(getUserId());
-                break;
-            case GLOBAL:
-                sb.append("global:").append(endpoint);
-                break;
-        }
-
-        return sb.toString();
-    }
-
-    /**
-     * 获取客户端真实 IP，支持反向代理。
-     *
-     * 检查顺序: X-Forwarded-For > X-Real-IP > remoteAddr
-     */
     private String getClientIp() {
         HttpServletRequest request = getRequest();
         if (request == null) {
             return "unknown";
         }
 
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            // X-Forwarded-For may contain multiple IPs: client, proxy1, proxy2
-            // Take the first one (original client)
-            int commaIdx = ip.indexOf(',');
-            return commaIdx > 0 ? ip.substring(0, commaIdx).trim() : ip.trim();
+        String remote = request.getRemoteAddr();
+        String peer = remote == null ? null : canonicalIp(remote);
+        if (trustedProxies.isEmpty() || peer == null) {
+            return remote == null ? "unknown" : remote;
+        }
+        if (!trustedProxies.contains(peer)) {
+            return peer;
         }
 
-        ip = request.getHeader("X-Real-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.trim();
+        // Nginx appends its socket peer. Only traverse the part vouched for by configured proxies.
+        for (String line : Collections.list(request.getHeaders("X-Forwarded-For")).reversed()) {
+            String[] hops = line.split(",", -1);
+            for (int i = hops.length - 1; i >= 0; i--) {
+                String address = canonicalIp(hops[i].trim());
+                if (address == null) {
+                    return peer;
+                }
+                if (!trustedProxies.contains(address)) {
+                    return address;
+                }
+            }
         }
+        return peer;
+    }
 
-        return request.getRemoteAddr();
+    private static String canonicalIp(String address) {
+        if (IPV4.matcher(address).matches()) {
+            return Arrays.stream(address.split("\\.")).allMatch(part -> Integer.parseInt(part) <= 255)
+                    ? address : null;
+        }
+        if (address.indexOf(':') >= 0 && IPV6.matcher(address).matches()) {
+            try {
+                return InetAddress.getByName(address).getHostAddress();
+            } catch (UnknownHostException ignored) {
+                return null; // Only numeric literals can establish a trusted hop.
+            }
+        }
+        return null;
     }
 
     /**

@@ -162,6 +162,17 @@ public interface UserRepository extends JpaRepository<User, Long>, UserAdministr
     @Query("UPDATE User u SET u.lastLogin = :lastLogin WHERE u.id = :userId")
     void updateLastLogin(@Param("userId") Long userId, @Param("lastLogin") LocalDateTime lastLogin);
 
+    /** Replace credentials only while the row still matches the verified recovery grant. */
+    @Modifying
+    @Query("""
+            UPDATE User u SET u.passwordHash = :newHash, u.updatedAt = :changedAt
+            WHERE u.id = :id AND u.factoryId = :factoryId AND u.phone = :phone
+              AND u.isActive = true AND u.deletedAt IS NULL AND u.passwordHash = :expectedHash
+            """)
+    int updatePasswordAfterRecovery(@Param("id") Long id, @Param("factoryId") String factoryId,
+                                    @Param("phone") String phone, @Param("expectedHash") String expectedHash,
+                                    @Param("newHash") String newHash, @Param("changedAt") LocalDateTime changedAt);
+
     /**
      * Confirmation-only user deactivation.  The role/position predicate is
      * deliberately repeated in the UPDATE: a read-then-save check is not

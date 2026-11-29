@@ -468,13 +468,18 @@ public class JwtUtil {
     }
 
     private boolean matchesCredential(Claims claims, String currentPasswordHash) {
-        return claims.get(CREDENTIAL_CLAIM) instanceof String bound && MessageDigest.isEqual(
+        return claims.get(CREDENTIAL_CLAIM) instanceof String bound
+                && matchesCredentialFingerprint(bound, currentPasswordHash);
+    }
+
+    public boolean matchesCredentialFingerprint(String bound, String currentPasswordHash) {
+        return bound != null && MessageDigest.isEqual(
                 bound.getBytes(StandardCharsets.US_ASCII),
                 credentialFingerprint(currentPasswordHash).getBytes(StandardCharsets.US_ASCII));
     }
 
     /** Keyed digest of the stored hash: changes with every password write, reveals nothing about the hash. */
-    private String credentialFingerprint(String passwordHash) {
+    public String credentialFingerprint(String passwordHash) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(getSigningKey());

@@ -416,7 +416,7 @@ class PlatformFactoryAiAnalysisContractTest {
 
         AspectJProxyFactory proxyFactory = new AspectJProxyFactory(
                 new PlatformFactoryAiAnalysisController(platformService));
-        proxyFactory.addAspect(new RateLimitAspect());
+        proxyFactory.addAspect(new RateLimitAspect(""));
         PlatformFactoryAiAnalysisController proxy = proxyFactory.getProxy();
 
         MockHttpServletRequest request = new MockHttpServletRequest();

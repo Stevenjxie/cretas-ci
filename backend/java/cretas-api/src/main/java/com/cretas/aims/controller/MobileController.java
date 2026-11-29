@@ -6,6 +6,7 @@ import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.EquipmentAlert;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.AlertStatus;
 import com.cretas.aims.repository.EquipmentAlertRepository;
 import com.cretas.aims.service.MobileService;
@@ -30,6 +31,7 @@ import org.springframework.beans.factory.annotation.Value;
 import jakarta.validation.Valid;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * 移动端接口控制器
@@ -44,6 +46,8 @@ import java.util.*;
 @Tag(name = "移动端接口", description = "移动端专用接口")
 @RequiredArgsConstructor
 public class MobileController {
+
+    private static final Pattern LOG_PHONE_FORMAT = Pattern.compile("(?:\\+86)?(\\d{3})\\d{4}(\\d{4})");
 
     private final MobileService mobileService;
     private final EquipmentAlertRepository equipmentAlertRepository;
@@ -75,13 +79,14 @@ public class MobileController {
     // ==================== 认证相关接口 ====================
 
     @PostMapping("/auth/unified-login")
+    @RateLimit(count = 30, accountCount = 8, period = 60, limitType = LimitType.IP,
+            message = "登录请求过于频繁，请稍后再试")
     @Operation(summary = "统一登录接口")
     public ApiResponse<MobileDTO.LoginResponse> unifiedLogin(
             @RequestBody @Valid MobileDTO.LoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
-        log.info("统一登录: username={}, clientType={}", request.getUsername(),
-                httpRequest.getHeader(CookieAuthHelper.CLIENT_TYPE_HEADER));
+        log.debug("统一登录请求");
         MobileDTO.LoginResponse response = mobileService.unifiedLogin(request);
 
         // For web clients, set HttpOnly cookies in addition to the JSON response
@@ -92,7 +97,7 @@ public class MobileController {
             webLoginSessions.revoke(CookieAuthHelper.extractCookieValue(httpRequest, CookieAuthHelper.WEB_SESSION_COOKIE));
             cookieAuthHelper.setWebSessionCookie(httpResponse, session);
             cookieAuthHelper.setAuthCookies(httpResponse, response.getToken(), response.getRefreshToken());
-            log.debug("Web client detected, auth cookies set for user={}", request.getUsername());
+            log.debug("Web client detected, auth cookies set for userId={}", response.getUserId());
         }
 
         return ApiResponse.success(response);
@@ -199,7 +204,7 @@ public class MobileController {
     @Operation(summary = "发送验证码")
     public ApiResponse<MobileDTO.SendVerificationCodeResponse> sendVerificationCode(
             @RequestBody @Valid MobileDTO.SendVerificationCodeRequest request) {
-        log.info("发送验证码: phoneNumber={}, type={}", request.getPhoneNumber(), request.getVerificationType());
+        log.info("发送验证码: phoneNumber={}", maskPhone(request.getPhoneNumber()));
         MobileDTO.SendVerificationCodeResponse response = mobileService.sendVerificationCode(request);
         return ApiResponse.success(response);
     }
@@ -209,7 +214,7 @@ public class MobileController {
     @Operation(summary = "验证重置验证码")
     public ApiResponse<MobileDTO.VerifyResetCodeResponse> verifyResetCode(
             @RequestBody @Valid MobileDTO.VerifyResetCodeRequest request) {
-        log.info("验证重置码: phoneNumber={}", request.getPhoneNumber());
+        log.info("验证重置码: phoneNumber={}", maskPhone(request.getPhoneNumber()));
         MobileDTO.VerifyResetCodeResponse response = mobileService.verifyResetCode(request);
         return ApiResponse.success(response);
     }
@@ -219,9 +224,17 @@ public class MobileController {
     @Operation(summary = "忘记密码-重置密码")
     public ApiResponse<MobileDTO.ForgotPasswordResponse> forgotPassword(
             @RequestBody @Valid MobileDTO.ForgotPasswordRequest request) {
-        log.info("忘记密码重置: phoneNumber={}", request.getPhoneNumber());
+        log.info("忘记密码重置: phoneNumber={}", maskPhone(request.getPhoneNumber()));
         MobileDTO.ForgotPasswordResponse response = mobileService.forgotPassword(request);
         return ApiResponse.success(response);
+    }
+
+    private static String maskPhone(String phoneNumber) {
+        if (phoneNumber == null) {
+            return "***";
+        }
+        var match = LOG_PHONE_FORMAT.matcher(phoneNumber.strip());
+        return match.matches() ? match.group(1) + "****" + match.group(2) : "***";
     }
 
     // ==================== 设备激活接口 ====================
@@ -252,7 +265,7 @@ public class MobileController {
     @RateLimit(count = 3, period = 60, limitType = LimitType.IP, message = "注册请求过于频繁，请60秒后再试")
     public ApiResponse<MobileDTO.RegisterPhaseTwoResponse> registerPhaseTwo(
             @RequestBody @Valid MobileDTO.RegisterPhaseTwoRequest request) {
-        log.info("移动端注册第二阶段: factoryId={}, username={}", request.getFactoryId(), request.getUsername());
+        log.info("移动端注册第二阶段: factoryId={}", request.getFactoryId());
         MobileDTO.RegisterPhaseTwoResponse response = mobileService.registerPhaseTwo(request);
         return ApiResponse.success(response);
     }
@@ -509,11 +522,13 @@ public class MobileController {
             }
         }
         // 工艺保密 (审查 H3): 保密负责人 / 被授权人的密码只能本人改, 管理员代改会变成「登录成负责人」
-        userRepository.findByFactoryIdAndUsername(factoryId, username).ifPresent(target ->
+        Optional<User> targetUser = userRepository.findByFactoryIdAndUsername(factoryId, username);
+        targetUser.ifPresent(target ->
                 processSecretAccessService.requireAdminMayChangeCredentials(
                         com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null),
                         factoryId, target.getId()));
-        log.info("重置密码: factoryId={}, username={}, operator={}", factoryId, username, request.getAttribute("username"));
+        log.info("重置密码: factoryId={}, targetUserId={}, operatorId={}", factoryId,
+                targetUser.map(User::getId).orElse(null), request.getAttribute("userId"));
         mobileService.resetPassword(factoryId, username, newPassword);
         return ApiResponse.success("密码重置成功", null);
     }

@@ -1,8 +1,10 @@
 package com.cretas.aims.repository;
 
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.PlatformAdmin;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.entity.enums.PlatformRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -14,6 +16,8 @@ import org.springframework.test.context.ActiveProfiles;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,6 +31,62 @@ class UserRepositoryQueryValidationTest {
 
     @Autowired TestEntityManager entityManager;
     @Autowired UserRepository repository;
+    @Autowired PlatformAdminRepository platformAdmins;
+
+    @Test
+    void jpaProfileEditPreservesTheLoginTimestampWrittenIndependently() {
+        String factory = "F-JPA-USER-LOGIN";
+        persistFactory(factory, "JPA login timing");
+        Long id = persistUser(factory, "jpa-last-login").getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        User editing = repository.findById(id).orElseThrow();
+        LocalDateTime loginTime = LocalDateTime.of(2026, 11, 29, 10, 30);
+        repository.updateLastLogin(id, loginTime);
+        editing.setFullName("员工新显示名");
+        entityManager.flush();
+        entityManager.clear();
+
+        User stored = repository.findById(id).orElseThrow();
+        assertThat(stored.getFullName()).isEqualTo("员工新显示名");
+        assertThat(stored.getLastLogin()).isEqualTo(loginTime);
+    }
+
+    @Test
+    void platformLoginUpdateChangesOnlyTheTimestamp() {
+        PlatformAdmin admin = platformAdmins.saveAndFlush(PlatformAdmin.builder()
+                .username("jpa-platform-last-login").realName("Platform account")
+                .platformRole(PlatformRole.super_admin).passwordHash("fixture-hash").build());
+        LocalDateTime loginTime = LocalDateTime.of(2026, 11, 29, 10, 30);
+        platformAdmins.updateLastLogin(admin.getId(), loginTime);
+        entityManager.clear();
+
+        PlatformAdmin stored = platformAdmins.findById(admin.getId()).orElseThrow();
+        assertThat(stored.getLastLoginAt()).isEqualTo(loginTime);
+        assertThat(stored.getPasswordHash()).isEqualTo("fixture-hash");
+    }
+
+    @Test
+    void recoveryWriteRequiresTheCurrentCredentialAndContact() {
+        String factory = "F-JPA-USER-RECOVERY";
+        persistFactory(factory, "JPA credential recovery");
+        User account = persistUser(factory, "jpa-password-recovery");
+        account.setPhone("13800138200");
+        account.setPasswordHash("fixture-current-hash");
+        entityManager.flush();
+        entityManager.clear();
+
+        LocalDateTime changedAt = LocalDateTime.of(2026, 11, 29, 11, 0);
+        assertThat(repository.updatePasswordAfterRecovery(account.getId(), factory, "13800138200",
+                "fixture-current-hash", "fixture-new-hash", changedAt)).isEqualTo(1);
+        assertThat(repository.updatePasswordAfterRecovery(account.getId(), factory, "13800138200",
+                "fixture-current-hash", "fixture-unused-hash", changedAt)).isZero();
+        assertThat(repository.updatePasswordAfterRecovery(account.getId(), factory, "13800138201",
+                "fixture-new-hash", "fixture-unused-hash", changedAt)).isZero();
+        assertThat(repository.findById(account.getId())).get().extracting(User::getPasswordHash)
+                .isEqualTo("fixture-new-hash");
+    }
 
     @Test
     void findByIdAndFactoryIdReturnsOnlyTheOwningTenantUser() {

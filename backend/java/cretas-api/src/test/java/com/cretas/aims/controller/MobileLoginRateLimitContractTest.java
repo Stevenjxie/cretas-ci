@@ -1,0 +1,77 @@
+package com.cretas.aims.controller;
+
+import com.cretas.aims.aspect.RateLimitAspect;
+import com.cretas.aims.dto.MobileDTO;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.utils.CookieAuthHelper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class MobileLoginRateLimitContractTest {
+
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setup() {
+        MobileService mobileService = mock(MobileService.class);
+        when(mobileService.unifiedLogin(any())).thenAnswer(call -> MobileDTO.LoginResponse.builder()
+                .username(call.<MobileDTO.LoginRequest>getArgument(0).getUsername())
+                .token("test-session")
+                .build());
+        var controller = new MobileController(mobileService, null, mock(CookieAuthHelper.class), null);
+        var proxy = new AspectJProxyFactory(controller);
+        proxy.setProxyTargetClass(true);
+        proxy.addAspect(new RateLimitAspect("127.0.0.1,192.0.2.10"));
+        MobileController proxiedController = proxy.getProxy();
+        mvc = MockMvcBuilders.standaloneSetup(proxiedController)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    void configuredGatewayKeepsIndependentClientBuckets() throws Exception {
+        for (int attempt = 1; attempt <= 30; attempt++) {
+            login("employee-" + attempt, "198.51.100.1, 192.0.2.10").andExpect(status().isOk());
+        }
+        login("employee-extra", "198.51.100.1, 192.0.2.10")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value("登录请求过于频繁，请稍后再试"));
+        login("employee-other", "198.51.100.2, 192.0.2.10").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token").value("test-session"));
+    }
+
+    @Test
+    void accountHasOneBudgetAcrossTrustedGatewayConnections() throws Exception {
+        for (int request = 1; request <= 8; request++) {
+            login("sample-employee", "198.51.100.10, 192.0.2.10").andExpect(status().isOk());
+        }
+        login("sample-employee", "198.51.100.11, 192.0.2.10")
+                .andExpect(status().isTooManyRequests());
+        login("another-employee", "198.51.100.11, 192.0.2.10").andExpect(status().isOk());
+    }
+
+    private ResultActions login(String username, String forwardingChain) throws Exception {
+        return mvc.perform(post("/api/mobile/auth/unified-login")
+                .with(request -> {
+                    request.setRemoteAddr("127.0.0.1");
+                    return request;
+                })
+                .header("X-Forwarded-For", forwardingChain)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"username":"%s","password":"Sample-Password1","factoryId":"F001"}
+                        """.formatted(username)));
+    }
+}
