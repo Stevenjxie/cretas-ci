@@ -35,6 +35,7 @@ import com.cretas.aims.service.QueryPreprocessorService;
 import com.cretas.aims.service.ResultFormatterService;
 import com.cretas.aims.service.SemanticCacheService;
 import com.cretas.aims.service.SlotFillingService;
+import com.cretas.aims.service.intent.RoleAwareIntentRepicker;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -653,9 +654,9 @@ public class SseStreamingService {
                             factoryPackRoute, openAtStart)) {
                 return;
             }
-            // 任务状态: 没有正在问的任务时, 「继续报工」「接着刚才的」回到被挂起的那个 (只找回参数、接着问, 不执行)
+            // 已有的栈顶/明确任务名恢复。其余表述继续进入识别。
             if (!factoryPackConstrained && trustedFactoryActor && !openTaskAtStart && !negationVetoWrite
-                    && streamTaskResume(emitter, factoryId, request, userId, startTime)) {
+                    && streamTaskResume(emitter, factoryId, request, userId, null, false, startTime)) {
                 return;
             }
             if (!factoryPackConstrained && !negationVetoWrite
@@ -717,6 +718,9 @@ public class SseStreamingService {
                 verifiedUpload = verification.uploadId();
             }
 
+            // 任务状态摘要 (白名单, 见 TaskStateSummary): 开关关 / 没有任务时为空。
+            Map<String, Object> taskState = taskStateService != null && trustedFactoryActor
+                    ? taskStateService.summary(factoryId, userId, request.getSessionId()) : Map.of();
             IntentMatchResult matchResult;
             try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
                     : UploadRecognitionScope.open(verifiedUpload)) {
@@ -724,9 +728,6 @@ public class SseStreamingService {
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
                 String recognizerSessionId = trustedFactoryActor ? request.getSessionId() : null;
-                // 任务状态摘要 (白名单, 见 TaskStateSummary): 开关关 / 没有任务时为空, 调用形状与改动前相同
-                Map<String, Object> taskState = taskStateService != null && trustedFactoryActor
-                        ? taskStateService.summary(factoryId, userId, request.getSessionId()) : Map.of();
                 // 识别候选按权限收窄 (操作 tab): 与普通入口同一个方法 (IntentTurnSharedSteps)
                 java.util.Set<String> filterPermissions = IntentTurnSharedSteps.recognitionPermissionFilter(
                         request.getMode(), userId, factoryId, intentPermissionGate);
@@ -880,23 +881,16 @@ public class SseStreamingService {
             Map<String, Object> existingContext = request.getContext();
             boolean conflictingWechatParameters = existingContext != null && explicitWechatNote.entrySet().stream()
                     .anyMatch(e -> !e.getValue().equals(existingContext.getOrDefault(e.getKey(), e.getValue())));
-            if (conflictingWechatParameters || (explicitWechatNote.isEmpty()
+            boolean needsClarification = conflictingWechatParameters || (explicitWechatNote.isEmpty()
                     && Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
-                    && !Boolean.TRUE.equals(request.getForceExecute()))) {
-                IntentExecuteResponse clarificationResponse = buildClarificationResponseForStream(
-                        matchResult, factoryId, userId, userRole, request.getMode());
-                if (trustedFactoryActor) {
-                    clarificationResponse = ClarificationCandidateService.attachChoiceSession(
-                            conversationService, clarificationResponse, factoryId, userId,
-                            userInput != null && !userInput.isBlank() ? userInput : matchResult.getUserInput());
-                }
-                sendSseEvent(emitter, "result", clarificationResponse);
-                sendSseEvent(emitter, "complete", Map.of(
-                        "status", clarificationResponse.getStatus(),
-                        "cacheHit", false,
-                        "totalLatencyMs", System.currentTimeMillis() - startTime
-                ));
-                emitter.complete();
+                    && !Boolean.TRUE.equals(request.getForceExecute()));
+            boolean mayResumeSelectedTask = trustedFactoryActor && !openTaskAtStart && !negationVetoWrite
+                    && verifiedUpload == null && explicitWechatNote.isEmpty()
+                    && !Boolean.TRUE.equals(request.getPreviewOnly()) && !Boolean.TRUE.equals(request.getSkipSlotFilling())
+                    && mayResumeSelectedTask(matchResult, intent.getIntentCode(), taskState);
+            if (needsClarification && !mayResumeSelectedTask) {
+                streamRecognitionClarification(emitter, factoryId, userId, userRole, request, matchResult,
+                        trustedFactoryActor, startTime);
                 return;
             }
 
@@ -924,6 +918,27 @@ public class SseStreamingService {
                         factoryId, intent, request, userId, userRole);
                 if (droolsBlocked != null) {
                     streamTerminalResponse(emitter, droolsBlocked, startTime);
+                    return;
+                }
+            }
+
+            // /execute 经 StreamTurnCollector 也到这里。只复用已挂起会话，补齐参数时仍走原有写确认。
+            if (mayResumeSelectedTask) {
+                String admissionDenied = frontlineWriteDenied(factoryId, userRole, intent);
+                if (admissionDenied != null) {
+                    streamNoPermission(emitter, intent, admissionDenied, startTime);
+                    return;
+                }
+                prefillWriteToolParameters(factoryId, request, intent);
+                boolean hasNewParameters = org.springframework.util.StringUtils.hasText(matchResult.getTargetEntity())
+                        || hasToolParameters(request, intent);
+                if (streamTaskResume(emitter, factoryId, request, userId, intent.getIntentCode(),
+                        hasNewParameters, startTime)) {
+                    return;
+                }
+                if (needsClarification) {
+                    streamRecognitionClarification(emitter, factoryId, userId, userRole, request, matchResult,
+                            trustedFactoryActor, startTime);
                     return;
                 }
             }
@@ -971,15 +986,17 @@ public class SseStreamingService {
             //      Slot Filling 只追问真正没抽到的; 被 W0 拦下时随确认卡带去预览 (见 attachPreviewParams)。
             //      ⛔ 先过意图权限再抽: 没权限的请求不许碰执行层 (SseSemanticCacheAdmissionContractTest 守的就是这条),
             //      也不该为一个注定被拒的请求花一次 LLM 抽参、再追问参数。权限只算这一次, 结果带进 7c (不重算)。
-            // 意图权限已在 6.5 判过 (每个请求只算一次), 这里只剩一线写开放
-            String admissionDenied = frontlineWriteDenied(factoryId, userRole, intent);
-            if (admissionDenied != null) {
-                streamNoPermission(emitter, intent, admissionDenied, startTime);
-                return;
+            if (!mayResumeSelectedTask) {
+                String admissionDenied = frontlineWriteDenied(factoryId, userRole, intent);
+                if (admissionDenied != null) {
+                    streamNoPermission(emitter, intent, admissionDenied, startTime);
+                    return;
+                }
+                if (explicitWechatNote.isEmpty()) {
+                    prefillWriteToolParameters(factoryId, request, intent);
+                }
             }
-            if (explicitWechatNote.isEmpty()) {
-                prefillWriteToolParameters(factoryId, request, intent);
-            } else {
+            if (!explicitWechatNote.isEmpty()) {
                 Map<String, Object> context = request.getContext() == null
                         ? new HashMap<>() : new HashMap<>(request.getContext());
                 context.putAll(explicitWechatNote);
@@ -1783,22 +1800,60 @@ public class SseStreamingService {
         return true;
     }
 
-    /**
-     * 任务状态 (INTENT-DISTILL-20261111 第二批): 回到被挂起的任务。规则见 {@link TaskContinuationRule#resumeTarget},
-     * 与普通入口共用 {@link ConversationTaskStateService#tryResume}。恢复只流出「回到 X, 还需要 …」,
-     * 带回那个会话的 id, 下一句照常走缺参续轮; 补齐后走显式意图, 写操作只出确认卡。
-     */
+    private boolean mayResumeSelectedTask(IntentMatchResult match, String code, Map<String, Object> taskState) {
+        Map<String, Long> timing = match.getTimingMs() == null ? Map.of() : match.getTimingMs();
+        // 退路和 Luna 的写阈值都会保留已选写目标。这里只允许恢复槽位，补齐后仍走写确认。
+        // Luna 明确选择先问时返回 lunaAsk，不会返回 lunaWriteWeak。
+        boolean selectedWriteHeld = Long.valueOf(1L).equals(timing.get("fallbackWriteHeld"))
+                || Long.valueOf(1L).equals(timing.get("lunaWriteWeak"));
+        if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
+                || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
+                || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld)) {
+            return false;
+        }
+        return taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
+                task -> task instanceof Map<?, ?> summary && code.equals(summary.get("intentCode"))
+                        && summary.get("level") instanceof Integer level && level > 0);
+    }
+
+    private boolean hasToolParameters(IntentExecuteRequest request, AIIntentConfig intent) {
+        Map<String, Object> context = request.getContext();
+        String toolName = intent.getToolName();
+        if (context == null || context.isEmpty() || toolName == null || toolName.isBlank()) return false;
+        Map<?, ?> properties = toolRegistry.getExecutor(toolName).map(ToolExecutor::getParametersSchema)
+                .map(ReadTurnParameters::properties).orElse(Map.of());
+        return properties.keySet().stream().map(context::get)
+                .anyMatch(value -> value != null && !value.toString().isBlank());
+    }
+
+    private void streamRecognitionClarification(SseEmitter emitter, String factoryId, Long userId, String userRole,
+                                                IntentExecuteRequest request, IntentMatchResult match,
+                                                boolean trustedFactoryActor, long startTime) throws IOException {
+        IntentExecuteResponse response = buildClarificationResponseForStream(
+                match, factoryId, userId, userRole, request.getMode());
+        if (trustedFactoryActor) {
+            String input = request.getUserInput();
+            response = ClarificationCandidateService.attachChoiceSession(conversationService, response, factoryId, userId,
+                    input != null && !input.isBlank() ? input : match.getUserInput());
+        }
+        streamTerminalResponse(emitter, response, startTime);
+    }
+
+    /** 恢复只返回原会话和下一问，下一轮继续走原来的参数收集与写确认。 */
     private boolean streamTaskResume(SseEmitter emitter, String factoryId, IntentExecuteRequest request,
-                                     Long userId, long startTime) throws IOException {
+                                     Long userId, String selectedCode, boolean hasNewParameters, long startTime)
+            throws IOException {
         if (taskStateService == null || !taskStateService.isEnabledFor(factoryId) || userId == null
                 || request.getUserInput() == null || request.getUserInput().isBlank()) {
             return false;
         }
         Optional<ConversationTaskStateService.Resumed> resumed;
         try {
-            resumed = taskStateService.tryResume(factoryId, userId, request.getUserInput(),
-                    knowledgeBase::matchPhrase,
-                    intentNames(factoryId), paramLabels(factoryId));
+            resumed = selectedCode == null
+                    ? taskStateService.tryResume(factoryId, userId, request.getUserInput(),
+                            knowledgeBase::matchPhrase, intentNames(factoryId), paramLabels(factoryId))
+                    : taskStateService.tryResumeSelectedTask(factoryId, userId, selectedCode, request.getUserInput(),
+                            hasNewParameters, intentNames(factoryId), paramLabels(factoryId));
         } catch (Exception e) {
             log.warn("[SSE][TaskResume] 恢复失败, 按新话识别: {}", e.getMessage());
             return false;
@@ -1820,7 +1875,6 @@ public class SseStreamingService {
         return true;
     }
 
-    /** 意图码 → 名称与配置的关键词 (与普通入口同一个来源: 本厂可见的意图配置)。 */
     /** (意图码, 参数名) → 绑定工具的参数说明, 恢复/重问时不把字段名说给用户 (两个入口同一个来源)。 */
     private java.util.function.BiFunction<String, String, String> paramLabels(String factoryId) {
         return ConversationTaskStateService.toolParamLabels(

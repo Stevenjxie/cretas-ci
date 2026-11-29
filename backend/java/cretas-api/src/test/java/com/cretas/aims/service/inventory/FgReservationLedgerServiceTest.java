@@ -134,7 +134,7 @@ class FgReservationLedgerServiceTest {
 
     // ── 4. 发货镜像: 只削台账, 不动 reserved (applyShipment 已减) ─────────
     @Test
-    @DisplayName("发货镜像 syncReleaseOnShipment: 只削 ACTIVE 台账, 不动 batch.reserved")
+    @DisplayName("发货镜像 releaseShipmentLine: 只削 ACTIVE 台账, 不动 batch.reserved")
     void shipmentMirror_ledgerOnly() {
         FinishedGoodsBatch b = newBatch("B4", new BigDecimal("100"));
         service.reserve(F, "SO-S", "IS", b, new BigDecimal("100"));
@@ -144,21 +144,21 @@ class FgReservationLedgerServiceTest {
         reload.setShippedQuantity(new BigDecimal("60"));
         batchRepo.saveAndFlush(reload);
 
-        BigDecimal reduced = service.syncReleaseOnShipment("SO-S", b.getId(), new BigDecimal("60"));
+        BigDecimal unfulfilled = service.releaseShipmentLine("SO-S", "IS", b, new BigDecimal("60"));
 
-        assertEquals(0, reduced.compareTo(new BigDecimal("60")), "镜像削 60");
+        assertEquals(0, unfulfilled.signum(), "镜像削 60");
         assertEquals(0, reservedOf(b.getId()).compareTo(new BigDecimal("40")), "reserved 未被镜像再动 (仍 40)");
         assertEquals(0, ledgerRepo.sumActiveReservedByBatch(b.getId()).compareTo(new BigDecimal("40")),
                 "Σ台账 == reserved 不变式恢复 (40==40)");
     }
 
     @Test
-    @DisplayName("发货镜像: 该批无台账行 → 返回 0 不崩 (FIFO/匿名预留兜底, 零回归)")
+    @DisplayName("发货镜像: 该批无台账行 → 台账削减量为零")
     void shipmentMirror_noRowsNoop() {
         FinishedGoodsBatch b = newBatch("B5", new BigDecimal("100"));
         // 无 ledger 行 (legacy 匿名 reserved 或 FIFO 回落场景)
-        BigDecimal reduced = service.syncReleaseOnShipment("SO-NONE", b.getId(), new BigDecimal("10"));
-        assertEquals(0, reduced.compareTo(BigDecimal.ZERO), "无台账 → 削 0, 不抛异常");
+        BigDecimal unfulfilled = service.releaseShipmentLine("SO-NONE", "IN", b, new BigDecimal("10"));
+        assertEquals(0, unfulfilled.compareTo(new BigDecimal("10")), "无台账 → 削 0");
     }
 
     // ── 5. 完成清扫: Pass1 从别批发货 → 预留批残留 → 完成时统一释放 ────────
@@ -171,7 +171,7 @@ class FgReservationLedgerServiceTest {
         FinishedGoodsBatch reload = batchRepo.findById(b.getId()).orElseThrow();
         reload.setReservedQuantity(new BigDecimal("60"));
         batchRepo.saveAndFlush(reload);
-        service.syncReleaseOnShipment("SO-D", b.getId(), new BigDecimal("40")); // 台账 100→60
+        assertEquals(0, service.releaseShipmentLine("SO-D", "ID", b, new BigDecimal("40")).signum());
 
         // 完成清扫: 释放剩余 60 台账 + 削 reserved 60→0
         BigDecimal released = service.releaseAllForOrder(F, "SO-D");

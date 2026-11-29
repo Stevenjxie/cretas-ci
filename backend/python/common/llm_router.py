@@ -2783,6 +2783,25 @@ _finish_reason_observer: ContextVar[Optional[Callable[[Optional[str]], None]]] =
 )
 
 
+# Which account/model actually answered (training-corpus provenance, 2026-11-29).
+# A capture site calls ``begin_served_capture()`` right before its LLM call and reads
+# ``holder.get("served_by")`` after it; the router fills it on the accepted attempt.
+# Only a holder is set (never reset), so it is safe inside async generators.
+_served_holder: ContextVar[Optional[Dict[str, str]]] = ContextVar("llm_served_holder", default=None)
+
+
+def begin_served_capture() -> Dict[str, str]:
+    holder: Dict[str, str] = {}
+    _served_holder.set(holder)
+    return holder
+
+
+def _note_served(account: str, model: str) -> None:
+    holder = _served_holder.get()
+    if holder is not None:
+        holder["served_by"] = f"{account}/{model}"
+
+
 async def text_with_finish_reason(generate: Awaitable[str]) -> Tuple[str, Optional[str]]:
     """Observe the final provider response through a text-only LLM adapter."""
     finish_reason = None
@@ -3105,6 +3124,7 @@ async def _call_chain_attempts(
                 _quota_record_success(cb_key)
                 _log_cache_and_record_budget(slot.value, account, model, body_json)
                 logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model}")
+                _note_served(account, model)
                 accepted = True
                 return body_json
 
@@ -3826,6 +3846,8 @@ async def _call_chain_stream_attempts(
                                 return
                             break
                         if text:
+                            if not first_delta_yielded:
+                                _note_served(account, model)
                             first_delta_yielded = True
                             ready = restorer.push(text)
                             if ready:
@@ -3860,6 +3882,8 @@ async def _call_chain_stream_attempts(
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
+                            if not first_delta_yielded:
+                                _note_served(account, model)
                             first_delta_yielded = True
                             ready = restorer.push(content)
                             if ready:

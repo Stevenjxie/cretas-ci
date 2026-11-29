@@ -1,4 +1,8 @@
 {
+  "production.batchHistory.archived": "Lotto storico",
+  "production.batchHistory.awaitingReplacement": "La chiusura originale è stata stornata. In attesa di un nuovo rapporto e di una nuova chiusura.",
+  "production.batchHistory.replaced": "Sostituito dalla chiusura n. {number}.",
+  "production.batchHistory.openReplacement": "Visualizza il lotto sostitutivo",
   "production.outsource.create": "Nuovo ordine conto lavoro",
   "production.outsource.export": "Esporta risultati filtrati",
   "production.outsource.exportError": "Impossibile esportare gli ordini conto lavoro. Riprovare.",

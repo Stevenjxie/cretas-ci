@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 const apiGet = vi.fn();
 
@@ -100,7 +100,7 @@ function routeGet(overrides: { progress?: unknown; warnings?: unknown } = {}) {
 
 async function mountWall() {
   const wrapper = mount(ProductionProgressWall, {
-    global: { plugins: [ElementPlus], stubs: { teleport: true, transition: false } },
+    global: { stubs: { UButton: nuxtPilotStubs.UButton, UProgress: true } },
   });
   await flushPromises();
   await flushPromises();

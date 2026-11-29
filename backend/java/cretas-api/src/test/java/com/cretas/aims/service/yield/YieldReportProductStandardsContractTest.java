@@ -173,6 +173,7 @@ class YieldReportProductStandardsContractTest {
         ProductionBatch batch = batchRepo.saveAndFlush(ProductionBatch.builder()
                 .factoryId(F).batchNumber("YPS-" + UUID.randomUUID().toString().substring(0, 8))
                 .productTypeId(productTypeId).quantity(new BigDecimal("100")).unit("kg")
+                .customFields(null)
                 .status(ProductionBatchStatus.IN_PROGRESS).build());
         ProductionWorkflowInstance instance = instanceRepo.saveAndFlush(ProductionWorkflowInstance.create(
                 instanceFactoryId, batch.getId(), productTypeId, 1L, 1, nodesJson, "[]", LocalDateTime.now()));

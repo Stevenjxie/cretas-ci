@@ -3,6 +3,7 @@ package com.cretas.aims.integration;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationSession;
 import com.cretas.aims.entity.conversation.ConversationSession.RequiredParameter;
+import com.cretas.aims.repository.conversation.ConversationSessionRepository;
 import com.cretas.aims.service.execution.ConversationTaskStateService;
 import com.cretas.aims.service.execution.TaskContinuationRule;
 import org.flywaydb.core.Flyway;
@@ -27,13 +28,13 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
- * INTENT-DISTILL-20261111 任务状态跟进: 「继续报工」在生产上能恢复挂起的报工任务, 靠的是库里真实的意图配置,
- * 不是测试桩。一次性 schema 里按 prod 基线建 ai_intent_configs, 原样跑写入报工意图的两条迁移
+ * 一次性 schema 里按生产基线建 ai_intent_configs, 原样跑写入报工意图的两条迁移
  * (V20260516_07 建 WORK_PROCESS_TASK_COMPLETE「完成工序」, V20261101_48 给它加关键词「报工」),
- * 从库里读出名称 + 关键词, 经生产同一个 {@link ConversationTaskStateService#namesOf} 交给
- * {@link TaskContinuationRule#resumeTarget}。短语表故意给空: 恢复只能靠名称/关键词这一条路。
+ * 验证真实配置的关键词不能独立恢复。决策模型选出同码时，状态服务恢复原任务。
  */
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class TaskResumeRealIntentDataPostgresContractTest {
@@ -96,7 +97,7 @@ class TaskResumeRealIntentDataPostgresContractTest {
             """;
 
     @Test
-    void continueReportingResumesTheSuspendedReportTaskFromRealIntentConfig() throws Exception {
+    void realCatalogKeywordDoesNotResumeWithoutTheModelSelectingTheSuspendedIntent() throws Exception {
         String schema = "task_resume_real_" + UUID.randomUUID().toString().replace("-", "");
         String url = DisposablePostgresTargetGuard.requireSafeUrl(requiredEnv("CRETAS_WORKFLOW_PG_URL"));
         String user = requiredEnv("CRETAS_WORKFLOW_PG_USER");
@@ -145,9 +146,25 @@ class TaskResumeRealIntentDataPostgresContractTest {
             assertThat(TaskContinuationRule.resumeTarget("继续盘点", stack, noPhraseTable, intentNames)).isEmpty();
             assertThat(TaskContinuationRule.resumeTarget("继续报工1830", stack, noPhraseTable, intentNames)).isEmpty();
 
-            // 命中明确意图名称时只重问 (REPEAT 分支)。
-            ConversationTaskStateService service = new ConversationTaskStateService(null); // classify 不碰仓库
+            ConversationSessionRepository sessions = mock(ConversationSessionRepository.class);
+            ConversationTaskStateService service = new ConversationTaskStateService(sessions);
             org.springframework.test.util.ReflectionTestUtils.setField(service, "enabled", true);
+            assertThat(reportTask.suspend(LocalDateTime.now().minusMinutes(1))).isTrue();
+            assertThat(spawnTask.suspend(LocalDateTime.now())).isTrue();
+            when(sessions.findSuspendedByFactoryAndUser("F006", 1686L)).thenReturn(stack);
+            assertThat(service.tryResumeSelectedTask("F006", 1686L, "REPORT_INVENTORY", "继续报工", false,
+                    intentNames, null)).as("即使原话包含真实目录的报工关键词，模型选了栈外意图也不能恢复").isEmpty();
+            assertThat(reportTask.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+            assertThat(service.tryResumeSelectedTask("F006", 1686L, report.getIntentCode(), "继续报工1830", false,
+                    intentNames, null)).as("同码，但带新值").isEmpty();
+            assertThat(service.tryResumeSelectedTask("F006", 1686L, report.getIntentCode(), "继续报工", false,
+                    intentNames, null)).hasValueSatisfying(resumed -> {
+                        assertThat(resumed.session()).isSameAs(reportTask);
+                        assertThat(resumed.message()).contains("回到刚才的「完成工序」");
+                    });
+            assertThat(spawnTask.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+
+            // 命中明确意图名称时只重问 (REPEAT 分支)。
             assertThat(service.classify(reportTask, "继续完成工序", s -> true, noPhraseTable, intentNames))
                     .isEqualTo(TaskContinuationRule.Action.REPEAT);
             assertThat(service.classify(reportTask, "继续报工", s -> true, noPhraseTable, intentNames))

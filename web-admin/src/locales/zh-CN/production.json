@@ -1,4 +1,8 @@
 {
+  "production.batchHistory.archived": "历史批次",
+  "production.batchHistory.awaitingReplacement": "原结单已撤回，等待重报和再结单。",
+  "production.batchHistory.replaced": "已被第 {number} 次结单替代。",
+  "production.batchHistory.openReplacement": "查看替代批次",
   "production.outsource.create": "新建委外单",
   "production.outsource.export": "导出筛选结果",
   "production.outsource.exportError": "委外单导出失败，请重试",

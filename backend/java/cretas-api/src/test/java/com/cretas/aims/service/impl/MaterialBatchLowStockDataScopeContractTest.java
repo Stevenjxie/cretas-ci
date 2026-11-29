@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.DataScope;
@@ -13,6 +14,7 @@ import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.FuturePlanMatchingService;
+import com.cretas.aims.service.MaterialBatchService.UnconfiguredMaterial;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.utils.ExcelUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -26,15 +28,18 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MaterialBatchLowStockDataScopeContractTest {
@@ -68,6 +73,7 @@ class MaterialBatchLowStockDataScopeContractTest {
 
     @AfterEach
     void clearScope() {
+        RequestContextHolder.resetRequestAttributes();
         while (DataScopeContext.current() != null) {
             DataScopeContext.pop();
         }
@@ -99,6 +105,78 @@ class MaterialBatchLowStockDataScopeContractTest {
 
         verify(batchRepository).sumQuantityByMaterialType("F006");
         assertThat(warnings).isNotEmpty();
+    }
+
+    @Test
+    void assessmentUsesOneCatalogAndStockReadAndOnlyNamesVisibleMissingThresholds() {
+        DataScopeContext context = context(DataScope.SELF, 101L);
+        DataScopeContext.push(context);
+        when(resolver.resolveCreatedByChain(context)).thenReturn(List.of(101L));
+        when(materialTypeRepository.findByFactoryIdAndIsActive("F006", true)).thenReturn(List.of(
+                materialType("RM-low", "Low", "5"), materialType("RM-zero", "Zero", "0"),
+                materialType("RM-null", "Null", null), materialType("RM-hidden", "Hidden", null)));
+        when(batchRepository.findByFactoryIdAndCreatedByIn("F006", List.of(101L), Pageable.unpaged()))
+                .thenReturn(new PageImpl<>(List.of(batch("RM-low", 101L, "2"), batch("RM-zero", 101L, "8"),
+                        batch("RM-null", 101L, "3"))));
+
+        var result = service.assessLowStock("F006", null);
+
+        assertThat(result.missingThresholds()).containsExactly(
+                new UnconfiguredMaterial("RM-zero", "Zero"), new UnconfiguredMaterial("RM-null", "Null"));
+        Map<String, Object> toolData = new HashMap<>();
+        assertThat(LowStockAlertText.message(result, toolData))
+                .contains("Zero", "Null").doesNotContain("Hidden", "RM-hidden");
+        assertThat(toolData)
+                .containsEntry("missingThresholds", result.missingThresholds())
+                .containsEntry("missingThresholdCount", 2);
+        assertThat(result.visibleMaterialCount()).isEqualTo(3);
+        assertThat(result.warnings()).extracting(w -> w.get("materialTypeId")).containsExactly("RM-low");
+        verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
+        verify(batchRepository).findByFactoryIdAndCreatedByIn("F006", List.of(101L), Pageable.unpaged());
+    }
+
+    @Test
+    void categoryFiltersWarningsMissingThresholdsAndVisibleCountTogether() {
+        DataScopeContext.push(context(DataScope.ALL, 101L));
+        var low = materialType("RM-low", "Low", "5");
+        low.setCategory("肉类");
+        var missing = materialType("RM-missing", "Missing", null);
+        missing.setCategory("调料");
+        var enough = materialType("RM-enough", "Enough", "5");
+        enough.setCategory("调料");
+        when(materialTypeRepository.findByFactoryIdAndIsActive("F006", true))
+                .thenReturn(List.of(low, missing, enough));
+        when(batchRepository.sumQuantityByMaterialType("F006")).thenReturn(List.<Object[]>of(
+                new Object[]{"RM-low", new BigDecimal("2")}, new Object[]{"RM-enough", new BigDecimal("10")}));
+
+        var result = service.assessLowStock("F006", "调料");
+
+        assertThat(result.visibleMaterialCount()).isEqualTo(2);
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingThresholds()).containsExactly(new UnconfiguredMaterial("RM-missing", "Missing"));
+        verify(materialTypeRepository).findByFactoryIdAndIsActive("F006", true);
+        verify(batchRepository).sumQuantityByMaterialType("F006");
+    }
+
+    @Test
+    void assessmentRejectsAnotherFactoryBeforeReadingItsCatalogOrStock() {
+        DataScopeContext.push(context(DataScope.ALL, 101L));
+
+        assertThatThrownBy(() -> service.assessLowStock("F007", null))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        verifyNoInteractions(materialTypeRepository, batchRepository);
+    }
+
+    @Test
+    void assessmentWithCustomScopeReturnsNoVisibleMaterials() {
+        DataScopeContext.push(context(DataScope.CUSTOM, 101L));
+
+        var result = service.assessLowStock("F006", null);
+
+        assertThat(result.visibleMaterialCount()).isZero();
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingThresholds()).isEmpty();
+        verifyNoInteractions(batchRepository);
     }
 
     @Test
@@ -145,7 +223,7 @@ class MaterialBatchLowStockDataScopeContractTest {
         type.setFactoryId("F006");
         type.setCode(id);
         type.setName(name);
-        type.setMinStock(new BigDecimal(minStock));
+        type.setMinStock(minStock == null ? null : new BigDecimal(minStock));
         type.setIsActive(true);
         return type;
     }

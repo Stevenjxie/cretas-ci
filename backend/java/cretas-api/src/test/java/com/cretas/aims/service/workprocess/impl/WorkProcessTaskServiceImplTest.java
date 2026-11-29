@@ -91,6 +91,9 @@ class WorkProcessTaskServiceImplTest {
                     .unit("g")
                     .build());
         });
+        lenient().when(productionBatchRepository.findByIdAndFactoryIdForUpdate(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(FACTORY_ID)))
+                .thenAnswer(invocation -> productionBatchRepository.findById(invocation.<Long>getArgument(0)));
     }
 
     private static final String FACTORY_ID = "F001";

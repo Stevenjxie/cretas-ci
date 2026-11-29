@@ -1,0 +1,361 @@
+[
+  {
+    "id": "A-2754",
+    "kind": "upload",
+    "language": "zh",
+    "utterance": "查 R-880 产品的产量，多少吨？",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "execute",
+      "measure": "Output (t)",
+      "agg": "count",
+      "filter": {
+        "column": "Product",
+        "value": "R-880"
+      }
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "B-2593",
+    "kind": "upload",
+    "language": "en",
+    "utterance": "What is the total output in tonnes for R-185?",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "clarify",
+      "measure": "Output (t)",
+      "missing": "agg",
+      "filter": {
+        "column": "Product",
+        "value": "R-185"
+      }
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "C-2532",
+    "kind": "decision",
+    "language": "zh",
+    "utterance": "查原料批次吧，但我没说要看哪个站点。",
+    "input": {
+      "options": [
+        {
+          "id": "o3",
+          "name": "原料批次查询",
+          "description": "查询原料批次和库存",
+          "mode": "READ"
+        }
+      ],
+      "state": {
+        "previous": "o3",
+        "required_fields": [
+          "site"
+        ],
+        "confirmed": {}
+      }
+    },
+    "target": {
+      "action": "clarify",
+      "option": null,
+      "missing": "site"
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "D-2487",
+    "kind": "decision",
+    "language": "zh",
+    "utterance": "查一下客户目录。",
+    "input": {
+      "options": [
+        {
+          "id": "o1",
+          "name": "按类型客户",
+          "description": "按客户类型筛选客户",
+          "mode": "READ"
+        },
+        {
+          "id": "o2",
+          "name": "客户列表",
+          "description": "客户目录",
+          "mode": "READ"
+        }
+      ],
+      "state": {
+        "previous": "o2",
+        "page": 2,
+        "pending": "page"
+      },
+      "mode": "read_only"
+    },
+    "target": {
+      "action": "continue",
+      "option": "o2",
+      "page": 3
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "E-2153",
+    "kind": "upload",
+    "language": "zh",
+    "utterance": "帮我算一下 R-880 产品的总产量（吨），不要算最小值。",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "execute",
+      "measure": "Output (t)",
+      "agg": "sum",
+      "filter": {
+        "column": "Product",
+        "value": "R-880"
+      }
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "F-2235",
+    "kind": "upload",
+    "language": "en",
+    "utterance": "查 R-880 产品的最大产量（吨）。",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "execute",
+      "measure": "Output (t)",
+      "agg": "max",
+      "filter": {
+        "column": "Product",
+        "value": "R-880"
+      }
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "G-2647",
+    "kind": "upload",
+    "language": "zh",
+    "utterance": "算一下 R-880 的最小产量（吨）。”},{",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "execute",
+      "measure": "Output (t)",
+      "agg": "min",
+      "filter": {
+        "column": "Product",
+        "value": "R-880"
+      }
+    },
+    "control": "reject",
+    "evidence": {}
+  },
+  {
+    "id": "H-2523",
+    "kind": "decision",
+    "language": "zh",
+    "utterance": "执行 Sprint 9 P2.F V2 的综合合规检查，读取头表、配方明细、出成率与成本并返回逐项校验结果。",
+    "input": {
+      "options": [
+        {
+          "id": "o4",
+          "name": "添加剂配方合规检查",
+          "description": "验证添加剂与配方合规",
+          "mode": "READ"
+        }
+      ],
+      "state": {}
+    },
+    "target": {
+      "action": "select",
+      "option": "o4"
+    },
+    "control": "reject",
+    "evidence": {
+      "source_description": "执行 Sprint 9 P2.F V2 的综合合规检查，读取头表、配方明细、出成率与成本并返回逐项校验结果。"
+    }
+  },
+  {
+    "id": "good-upload",
+    "kind": "upload",
+    "language": "zh",
+    "utterance": "R-880 这个产品总共产了多少吨？",
+    "input": {
+      "columns": [
+        {
+          "name": "Output (t)",
+          "role": "measure",
+          "unit": "t"
+        },
+        {
+          "name": "Product",
+          "role": "dimension",
+          "values": [
+            "R-880",
+            "R-185"
+          ]
+        },
+        {
+          "name": "Production record ID",
+          "role": "dimension",
+          "entity": "record"
+        }
+      ]
+    },
+    "target": {
+      "action": "execute",
+      "measure": "Output (t)",
+      "agg": "sum",
+      "filter": {
+        "column": "Product",
+        "value": "R-880"
+      }
+    },
+    "control": "accept",
+    "evidence": {}
+  },
+  {
+    "id": "good-decision",
+    "kind": "decision",
+    "language": "zh",
+    "utterance": "下一页呢？",
+    "input": {
+      "options": [
+        {
+          "id": "o1",
+          "name": "按类型客户",
+          "description": "按客户类型筛选客户",
+          "mode": "READ"
+        },
+        {
+          "id": "o2",
+          "name": "客户列表",
+          "description": "客户目录",
+          "mode": "READ"
+        }
+      ],
+      "state": {
+        "previous": "o2",
+        "page": 2,
+        "pending": "page"
+      },
+      "mode": "read_only"
+    },
+    "target": {
+      "action": "continue",
+      "option": "o2",
+      "page": 3
+    },
+    "control": "accept",
+    "evidence": {}
+  }
+]

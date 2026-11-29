@@ -4,6 +4,7 @@ import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionSettlement;
 import com.cretas.aims.entity.ReportReversalLog;
+import com.cretas.aims.entity.enums.PlanSourceType;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.exception.BusinessException;
@@ -19,9 +20,12 @@ import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
+import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -71,6 +75,8 @@ class ReportReversalPlanStateTest {
     @Mock private ProductionSettlementConsumptionRepository consumptionRepo;
     @Mock private ProductionPlanRepository planRepo;
     @Mock private SalesOrderItemRepository salesOrderItemRepo;
+    @Mock private ProductionWorkflowInstanceRepository workflowInstanceRepository;
+    @Mock private EntityManager entityManager;
 
     @BeforeEach
     void injectOptionalRepositories() {
@@ -80,6 +86,8 @@ class ReportReversalPlanStateTest {
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository", consumptionRepo);
         ReflectionTestUtils.setField(service, "productionPlanRepository", planRepo);
         ReflectionTestUtils.setField(service, "salesOrderItemRepository", salesOrderItemRepo);
+        ReflectionTestUtils.setField(service, "workflowInstanceRepository", workflowInstanceRepository);
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
 
         lenient().when(reversalLogRepo.findByIdAndFactoryIdForUpdate(anyLong(), anyString()))
                 .thenAnswer(invocation -> reversalLogRepo.findById(invocation.getArgument(0)));
@@ -103,7 +111,7 @@ class ReportReversalPlanStateTest {
     @Test
     void settlementReversal_reopensPlanAndCompletedBatch_clearingOnlyDerivedFields() {
         ReportReversalLog log = pendingLog();
-        ProductionPlan plan = completedPlan();
+        ProductionPlan plan = completedInterimMirrorPlan();
         ProductionBatch batch = completedBatch();
         ProductionSettlement settlement = activeSettlement();
         stubScope(log, plan, batch, settlement);
@@ -154,7 +162,7 @@ class ReportReversalPlanStateTest {
     @Test
     void settlementReversal_runningPlanAndBatch_preservePartialDerivedStateAndIdentity() {
         ReportReversalLog log = pendingLog();
-        ProductionPlan plan = completedPlan();
+        ProductionPlan plan = completedInterimMirrorPlan();
         plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
         ProductionBatch batch = completedBatch();
         batch.setStatus(ProductionBatchStatus.IN_PROGRESS);
@@ -178,7 +186,7 @@ class ReportReversalPlanStateTest {
     @Test
     void settlementReversal_completedPlanWithRunningBatch_reopensPlanOnly() {
         ReportReversalLog log = pendingLog();
-        ProductionPlan plan = completedPlan();
+        ProductionPlan plan = completedInterimMirrorPlan();
         ProductionBatch batch = completedBatch();
         batch.setStatus(ProductionBatchStatus.IN_PROGRESS);
         batch.setActualQuantity(new BigDecimal("6.25"));
@@ -203,6 +211,36 @@ class ReportReversalPlanStateTest {
         assertThat(batch.getStartTime()).isEqualTo(batchStart());
         assertThat(batch.getProductTypeId()).isEqualTo("product-1");
         verify(batchRepo, never()).save(any(ProductionBatch.class));
+    }
+
+    @Test
+    void formalSettlementReversal_withoutTasks_checksBatchDeviationAndArchivesCompletedBatch() {
+        ReportReversalLog log = pendingLog();
+        ProductionPlan plan = completedPlan();
+        ProductionBatch batch = completedBatch();
+        ProductionSettlement settlement = activeSettlement();
+        stubScope(log, plan, batch, settlement);
+        when(workflowInstanceRepository.findByFactoryIdAndProductionBatchId(FACTORY_ID, BATCH_ID))
+                .thenReturn(Optional.empty());
+        when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(FACTORY_ID, BATCH_ID))
+                .thenReturn(List.of());
+        Query deviationQuery = mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(deviationQuery);
+        when(deviationQuery.setParameter(anyString(), any())).thenReturn(deviationQuery);
+        when(deviationQuery.getSingleResult()).thenReturn(null);
+
+        service.executeReversal(LOG_ID, FACTORY_ID);
+
+        verify(entityManager).createNativeQuery(contains("process_param_deviation_case_details"));
+        verify(deviationQuery).setParameter("factory", FACTORY_ID);
+        verify(deviationQuery).setParameter("batch", BATCH_ID);
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+        assertThat(settlement.getDeletedAt()).isNotNull();
+        assertThat(batch.getDeletedAt()).isNotNull();
+        assertThat(batch.getSettlementReversalLogId()).isEqualTo(LOG_ID);
+        assertThat(batch.getStatus()).isEqualTo(ProductionBatchStatus.COMPLETED);
+        assertThat(batch.getActualQuantity()).isEqualByComparingTo("8");
+        verify(batchRepo).save(batch);
     }
 
     @Test
@@ -363,6 +401,7 @@ class ReportReversalPlanStateTest {
         when(batchRepo.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID))
                 .thenReturn(List.of(batch));
         when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(settlementRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(FACTORY_ID, PLAN_ID))
                 .thenReturn(Optional.of(settlement));
         when(settlementRepo.findByFactoryIdAndProductionPlanIdForUpdate(FACTORY_ID, PLAN_ID))
@@ -383,6 +422,12 @@ class ReportReversalPlanStateTest {
         settlement.setFactoryId(FACTORY_ID);
         settlement.setProductionPlanId(PLAN_ID);
         return settlement;
+    }
+
+    private ProductionPlan completedInterimMirrorPlan() {
+        ProductionPlan plan = completedPlan();
+        plan.setSourceType(PlanSourceType.SAFETY_STOCK);
+        return plan;
     }
 
     private ProductionPlan completedPlan() {

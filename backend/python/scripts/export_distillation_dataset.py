@@ -65,6 +65,11 @@ from smartbi.services.process_secret_names import (  # noqa: E402
     row_holds_secrets_for_shared_content,
     shared_content_lists,
 )
+from smartbi.services.teacher_provenance import (  # noqa: E402
+    UNKNOWN as TEACHER_UNKNOWN,
+    is_anthropic_teacher,
+    teacher_provenance,
+)
 from smartbi.services.training_consent import (  # noqa: E402 (after path bootstrap)
     DESENSITIZED_KEY,
     NON_TRAINING_BUSINESS_TYPES,
@@ -262,6 +267,24 @@ def passes_training_rule(row: Dict[str, Any],
     return not lists.names_any(row.get("input_text"), row.get("teacher_output"))
 
 
+def log_teacher_provenance(rows: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Count rows by teacher provider. Anthropic rows are dropped by the gates; unknown
+    rows (only a router slot or nothing recorded) are reported, never silently counted
+    as clean."""
+    counts: Dict[str, int] = {}
+    for r in rows:
+        k = teacher_provenance(r)
+        counts[k] = counts.get(k, 0) + 1
+    logger.info("teacher provenance: %s (anthropic rows excluded)", counts)
+    if counts.get(TEACHER_UNKNOWN):
+        logger.warning(
+            "WARN %d row(s) have no provable teacher provider (router slot / missing "
+            "teacher_model); record the real model at capture to tell them apart",
+            counts[TEACHER_UNKNOWN],
+        )
+    return counts
+
+
 def gate_shared_rows(
     rows: List[Dict[str, Any]],
     consent: Dict[str, str],
@@ -281,6 +304,9 @@ def gate_shared_rows(
     shared = shared_content_lists(factory_lists)
     out: List[Dict[str, Any]] = []
     for r in rows:
+        # Claude outputs never become training data, synthetic seed rows included
+        if is_anthropic_teacher(r):
+            continue
         if _is_synthetic(r):
             out.append({"row": r, "input_text": None, "teacher_output": None,
                         "consent_class": "synthetic"})
@@ -326,7 +352,8 @@ async def _export_private(args, pool) -> None:
     # the training rule holds for the factory's own model too: names and pay values never,
     # process content and process-secret products while its item d is on
     lists = await all_factory_lists()   # failure aborts the export
-    rows = [r for r in rows if passes_training_rule(r, lists)]
+    log_teacher_provenance(rows)
+    rows = [r for r in rows if not is_anthropic_teacher(r) and passes_training_rule(r, lists)]
     if not rows:
         logger.info("No samples for factory %s — nothing to export.", args.factory)
         return
@@ -375,6 +402,7 @@ async def main() -> None:
         return
 
     lists = await all_factory_lists()   # failure aborts the export
+    log_teacher_provenance(rows)
     gated = gate_shared_rows(rows, consent, lists)
     excluded = len(rows) - len(gated)
     if not gated:

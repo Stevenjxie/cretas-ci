@@ -282,6 +282,36 @@ async def test_distillation_sample_captured_on_success(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_distillation_records_the_account_and_model_that_answered(monkeypatch):
+    """2026-11-29: the router notes which account/model it accepted; the capture records it
+    instead of the slot name, so the training export can keep Claude rows out."""
+    from common import llm_router
+    from smartbi.services.teacher_provenance import ANTHROPIC, teacher_provenance
+
+    sink: list = []
+
+    async def _pool():
+        return _FakePool(sink)
+    monkeypatch.setattr("smartbi.config.get_pg_pool", _pool)
+    monkeypatch.setenv("SMARTBI_DISTILL_CAPTURE", "1")
+    answer = json.dumps({
+        "executive_summary": "整体营收稳健。" * 3,
+        "insights": {"top_n_by_dim": "产品 A 因核心商圈渠道贡献过半; 建议复制到其他渠道。"},
+    }, ensure_ascii=False)
+
+    async def fake_call_llm(prompt, system_role=None, **kwargs):
+        llm_router._note_served("anthropic", "claude-haiku-5-5")   # what call_chain does on accept
+        return answer
+    monkeypatch.setattr("smartbi.services.insights.llm_client.call_llm", fake_call_llm)
+
+    await lm.generate_llm_insights(_make_results(), "factory", factory_id="RES_TEST_001")
+    inserts = [args for sql, args in sink if "INSERT INTO smart_bi_distillation_samples" in sql]
+    assert len(inserts) == 1
+    assert inserts[0][7] == "anthropic/claude-haiku-5-5"
+    assert teacher_provenance({"teacher_model": inserts[0][7]}) == ANTHROPIC
+
+
+@pytest.mark.asyncio
 async def test_distillation_desensitized_for_factory_without_training_consent(monkeypatch):
     """Owner rule 2026-10-24: a factory that never authorized training use still
     contributes the sample, desensitized and tagged."""

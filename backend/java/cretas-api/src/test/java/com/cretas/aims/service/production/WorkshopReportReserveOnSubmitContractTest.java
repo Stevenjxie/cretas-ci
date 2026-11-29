@@ -114,7 +114,7 @@ class WorkshopReportReserveOnSubmitContractTest {
                 recipeRepo, mock(WipInventoryService.class), pwpAssigneeRepository,
                 mock(com.cretas.aims.repository.ProductWorkProcessRepository.class),
                 new com.cretas.aims.service.yield.CostReconcileService(),
-                mock(ProcessSheetRowRepository.class));
+                mock(ProcessSheetRowRepository.class), entityManager);
 
         batch = workshopBatch();
         // ⚠️ 与生产同一个 bean: 预留服务和被测 service 共用 materialBatchRepository。

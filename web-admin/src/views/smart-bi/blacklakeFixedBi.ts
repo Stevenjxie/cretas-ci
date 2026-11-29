@@ -1,4 +1,7 @@
-import type { ExternalCostData, ExternalMaterialIssue, ExternalProductionData, ExternalProductionRow } from '@/api/smartbi/factoryGold';
+import type {
+  ExternalCostAlert, ExternalCostData, ExternalMaterialIssue, ExternalProductionData, ExternalProductionRow, ExternalWorkOrderCost,
+} from '@/api/smartbi/factoryGold';
+import type { ChartPoint, DrillTable } from './chartFocus';
 
 import { localeNumber } from '@/i18n/format';
 import { defaultLocale } from '@/i18n/localeRegistry';
@@ -43,7 +46,7 @@ export type FixedBiModule = keyof typeof BLACKLAKE_MODULES;
 export type Period = [string, string];
 export type Snapshot = { production: ExternalProductionData | null; cost: ExternalCostData | null; period?: Period };
 
-export interface Point { label: string; value: number }
+export type Point = ChartPoint;
 export interface FixedChart {
   key: string;
   title: string;
@@ -54,6 +57,23 @@ export interface FixedChart {
   total: number;
   previous: number | null;
   finding: string;
+  /** Underlying rows of one point (B529 drill-down); absent when the chart has no row-level source. */
+  drill?: (point: Point) => DrillTable;
+}
+
+/** Entry errors the cost endpoint flags (B531); none when the viewer cannot see cost. */
+export function costAlerts(data: ExternalCostData | null): ExternalCostAlert[] {
+  return data?.permissionMessage ? [] : data?.alerts ?? [];
+}
+
+/** 「黑湖录入异常：领料单价为负」 with the work order, issue line and value (B531). */
+export function costAlertText(alert: ExternalCostAlert): string {
+  return bi('alert.negativeUnitPrice', {
+    order: alert.workOrderCode || bi('chart.unknownOrder'), line: alert.lineId, date: alert.issueDate,
+    material: productLabel(alert.materialName, alert.materialCode),
+    quantity: formatBiValue(alert.quantity, alert.unit ?? '').trim(),
+    price: formatBiValue(alert.unitPrice, bi('chart.yuan')).trim(),
+  });
 }
 
 export const formatBiValue = (value: number, unit: string) => `${localeNumber(value, { maximumFractionDigits: 2 })} ${unit}`;
@@ -69,7 +89,45 @@ function grouped<Row>(rows: Row[], key: (row: Row) => string, value: (row: Row) 
     const label = key(row);
     totals.set(label, (totals.get(label) ?? 0) + value(row));
   }
-  return [...totals.entries()].map(([label, value]) => ({ label, value }));
+  return [...totals.entries()].map(([label, value]) => ({ label, value, key: label }));
+}
+
+const pointKey = (point: Point) => point.key ?? point.label;
+const fmt = (value: number | null | undefined, unit = '') => value === null || value === undefined ? '—' : formatBiValue(value, unit).trim();
+const col = (...keys: string[]) => keys.map(key => bi(`drill.col.${key}`));
+function productionDrill(rows: ExternalProductionRow[], key: (row: ExternalProductionRow) => string): (point: Point) => DrillTable {
+  return point => ({
+    columns: col('date', 'product', 'process', 'good', 'defect'),
+    rows: rows.filter(row => key(row) === pointKey(point)).map(row => [
+      row.reportDate, productLabel(row.productName, row.productCode), row.processName,
+      fmt(row.goodQty, row.unit), fmt(row.defectQty, row.unit),
+    ]),
+  });
+}
+function orderDrill(orders: ExternalWorkOrderCost[], key: (row: ExternalWorkOrderCost) => string): (point: Point) => DrillTable {
+  return point => {
+    const yuan = bi('chart.yuan');
+    return {
+      columns: col('date', 'workOrder', 'product', 'totalCost', 'materialCost', 'laborCost', 'note'),
+      rows: orders.filter(row => key(row) === pointKey(point)).map(row => [
+        row.costDate, row.workOrderCode, productLabel(row.productName, row.productCode),
+        fmt(row.totalCost, yuan), fmt(row.materialCost, yuan), fmt(row.laborCost, yuan),
+        row.costUnreliable ? bi('drill.unreliable', { value: fmt(row.rawTotalCost, yuan) }) : '',
+      ]),
+    };
+  };
+}
+function issueDrill(issues: ExternalMaterialIssue[], key: (row: ExternalMaterialIssue) => string): (point: Point) => DrillTable {
+  return point => {
+    const yuan = bi('chart.yuan');
+    return {
+      columns: col('date', 'workOrder', 'material', 'quantity', 'unitPrice', 'issueCost'),
+      rows: issues.filter(row => key(row) === pointKey(point)).map(row => [
+        row.issueDate, row.workOrderCode || bi('chart.unknownOrder'), productLabel(row.materialName, row.materialCode),
+        fmt(row.quantity, row.unit ?? ''), fmt(row.negativeUnitPrice ?? row.effectiveUnitPrice, yuan), fmt(row.issueCost, yuan),
+      ]),
+    };
+  };
 }
 
 type ChartInput = Omit<FixedChart, 'finding' | 'total' | 'previous'>;
@@ -95,13 +153,13 @@ const finished = (rows: ExternalProductionRow[], unit: string) => rows.filter(ro
 function costPoints(data: ExternalCostData | null): Point[] {
   if (data?.permissionMessage) return [];
   // The cost page's plotted values are the daily total returned by this endpoint.
-  return (data?.daily ?? []).flatMap(row => row.totalCost === null ? [] : [{ label: row.costDate, value: row.totalCost }]);
+  return (data?.daily ?? []).flatMap(row => row.totalCost === null ? [] : [{ label: row.costDate, value: row.totalCost, key: row.costDate }]);
 }
 
 function productCosts(data: ExternalCostData | null): Point[] {
   if (data?.permissionMessage) return [];
   return (data?.products ?? []).flatMap(row => row.totalCost === null ? [] : [{
-    label: productLabel(row.productName, row.productCode), value: row.totalCost,
+    label: productLabel(row.productName, row.productCode), value: row.totalCost, key: productLabel(row.productName, row.productCode),
   }]);
 }
 
@@ -121,7 +179,7 @@ function dailyRates(rows: ExternalProductionRow[]): Point[] {
   }
   return [...days].flatMap(([label, rows]) => {
     const value = rate(rows);
-    return value === null ? [] : [{ label, value }];
+    return value === null ? [] : [{ label, value, key: label }];
   });
 }
 
@@ -141,7 +199,7 @@ function weightedPrices(rows: ExternalMaterialIssue[]) {
   }
   return {
     average: quantity > 0 ? extendedPrice / quantity : null,
-    points: [...days].map(([label, day]) => ({ label, value: day.extendedPrice / day.quantity })),
+    points: [...days].map(([label, day]) => ({ label, value: day.extendedPrice / day.quantity, key: label })),
   };
 }
 
@@ -171,7 +229,8 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
         const basis = bi('chart.finishedBasis');
         for (const unit of units) {
           charts.push(...chart({ key: `${metric}-${unit}`, title: bi(byDate ? 'chart.finished' : 'chart.products'),
-            unit, basis, kind: byDate ? 'line' : 'bar', points: grouped(finished(rows, unit), key, row => row.goodQty) },
+            unit, basis, kind: byDate ? 'line' : 'bar', points: grouped(finished(rows, unit), key, row => row.goodQty),
+            drill: productionDrill(finished(rows, unit), key) },
           grouped(finished(prior, unit), key, row => row.goodQty)));
         }
         if (!byDate) {
@@ -202,7 +261,7 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
           const top = defects.reduce<ExternalProductionRow | null>((max, row) => !max || row.defectQty > max.defectQty ? row : max, null);
           const title = bi('chart.quality', { process: processName, unit });
           charts.push(...chart({ key: `quality-${key}`, title, unit: '%', kind: 'line', points: dailyRates(selected),
-            basis: bi('chart.qualityBasis') },
+            basis: bi('chart.qualityBasis'), drill: productionDrill(selected, row => row.reportDate) },
           dailyRates(previousRows), { current: currentRate, previous: rate(previousRows) }));
           if (top) notices.push(bi('chart.qualityNotice', {
             date: top.reportDate, product: productLabel(top.productName, top.productCode),
@@ -222,18 +281,22 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
             const trend = (data: ExternalProductionRow[]) => grouped(
               data.filter(row => row.unit === unit && row.processName === process), row => row.reportDate, row => row.goodQty);
             charts.push(...chart({ key: `stage-${JSON.stringify([process, unit])}`, title: bi('chart.stage', { process }), unit, kind: 'line',
-              points: trend(rows), basis: bi('chart.stageBasis') },
+              points: trend(rows), basis: bi('chart.stageBasis'),
+              drill: productionDrill(rows.filter(row => row.unit === unit && row.processName === process), row => row.reportDate) },
             trend(prior), { current: point.value, previous: before.get(process) ?? null }));
           }
         }
         break;
       case 'cost': {
         const cost = current.cost;
+        const orders = cost?.permissionMessage ? [] : cost?.workOrders ?? [];
         charts.push(...chart({ key: 'cost-daily', title: bi('chart.costDaily'), unit: bi('chart.yuan'), kind: 'line',
-          points: costPoints(cost), basis: bi('chart.costDailyBasis') }, costPoints(previous.cost)));
+          points: costPoints(cost), basis: bi('chart.costDailyBasis'), drill: orderDrill(orders, row => row.costDate) },
+        costPoints(previous.cost)));
         if (moduleKey !== 'cost') {
           charts.push(...chart({ key: 'cost-product', title: bi('chart.costProduct'), unit: bi('chart.yuan'), kind: 'bar',
-            points: productCosts(cost), basis: bi('chart.costProductBasis') }, productCosts(previous.cost)));
+            points: productCosts(cost), basis: bi('chart.costProductBasis'),
+            drill: orderDrill(orders, row => productLabel(row.productName, row.productCode)) }, productCosts(previous.cost)));
         }
         const testOrders = cost?.workOrders?.filter(row => row.productName?.includes('测试')) ?? [];
         const testCost = testOrders.reduce((sum, row) => sum + (row.totalCost ?? 0), 0);
@@ -244,6 +307,13 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
         const summary = cost?.summary;
         if (summary?.costMissingOrders) notices.push(bi('chart.missingCost', { count: summary.costMissingOrders }));
         if (summary?.overheadMissingCount) notices.push(bi('chart.missingOverhead', { count: summary.overheadMissingCount }));
+        if (summary?.costUnreliableOrders) {
+          const warning = bi('chart.unreliableCost', { count: summary.costUnreliableOrders });
+          notices.push(warning);
+          const dailyChart = charts.find(item => item.key === 'cost-daily');
+          if (dailyChart) dailyChart.finding += `; ${warning}`;
+        }
+        for (const alert of costAlerts(cost)) notices.push(costAlertText(alert));
         for (const day of cost?.daily ?? []) {
           const count = cost?.workOrders?.filter(row => row.costDate === day.costDate && row.materialCost !== null && row.materialCost < 0).length ?? 0;
           if (!count && !day.hasMaterialCredit) continue;
@@ -267,7 +337,9 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
           const points = (data: typeof issues) => grouped(data.filter(row => row.unit === unit),
             row => productLabel(row.materialName, row.materialCode), row => row.quantity);
           charts.push(...chart({ key: `issues-${unit}`, title: bi('chart.materials'), unit, kind: 'bar', points: points(issues),
-            basis: bi('chart.materialsBasis') }, points(before)));
+            basis: bi('chart.materialsBasis'),
+            drill: issueDrill(issues.filter(row => row.unit === unit), row => productLabel(row.materialName, row.materialCode)) },
+          points(before)));
         }
         const missing = issues.filter(row => row.priceSource === 'price_missing' || row.priceSource === 'invalid_valuation');
         if (missing.length) {
@@ -298,7 +370,7 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
           charts.push(...chart({
             key: `issue-price-${label}`, title: bi('chart.price', { material: productLabel(example.materialName, example.materialCode) }),
             unit: bi('chart.yuanPerUnit', { unit: example.unit }), kind: 'line', points: currentPrice.points,
-            basis: bi('chart.priceBasis'),
+            basis: bi('chart.priceBasis'), drill: issueDrill(eligible.filter(row => key(row) === label), row => row.issueDate),
           }, previousPrice.points, { current: currentPrice.average, previous: previousPrice.average }));
         }
         break;

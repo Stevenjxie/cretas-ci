@@ -565,6 +565,8 @@ async def generate(samples: List[Sample], teacher: Teacher,
     kept: List[Dict[str, Any]] = []
 
     async def one(s: Sample) -> None:
+        from common.llm_router import begin_served_capture
+        served = begin_served_capture()   # each gather() task has its own context
         async with sem:
             ans = await teacher(SYSTEM_PROMPT, s.input_text)
         reason = "llm_error" if ans is None else check_answer(s, ans)
@@ -575,6 +577,7 @@ async def generate(samples: List[Sample], teacher: Teacher,
         kept.append({
             "intent_code": s.intent_code, "seed": s.seed, "question": s.question,
             "input_text": s.input_text, "teacher_output": (ans or "").strip(),
+            "teacher_model": served.get("served_by") or teacher_model_name(),
         })
 
     await asyncio.gather(*(one(s) for s in samples))
@@ -635,7 +638,7 @@ async def write_manifest(pool, rows: List[Dict[str, Any]]) -> Tuple[int, int]:
             pool, source=SOURCE, task_type="qa", input_text=r["input_text"],
             teacher_output=r["teacher_output"], business_type="factory",
             factory_id=SENTINEL_FACTORY, system_prompt=SYSTEM_PROMPT,
-            teacher_model=teacher_model_name(), quality=5, metadata=_sample_metadata(r),
+            teacher_model=r.get("teacher_model") or teacher_model_name(), quality=5, metadata=_sample_metadata(r),
         )
     after = await _count(pool)
     return before, after

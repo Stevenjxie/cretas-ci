@@ -11,7 +11,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -142,6 +144,9 @@ class ProductionBatchRepositoryPostgresConcurrencyIT {
                     deleted_at TIMESTAMP
                 )
                 """);
+        new ResourceDatabasePopulator(new ClassPathResource(
+                "db/flyway/V20261128_75__settlement_batch_history.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         jdbcTemplate.update("""
                 INSERT INTO production_batches
                     (factory_id, batch_number, product_type_id, quantity, unit, status, created_at, updated_at)

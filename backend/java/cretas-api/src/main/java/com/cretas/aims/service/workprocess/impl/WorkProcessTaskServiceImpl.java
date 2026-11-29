@@ -6,6 +6,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.WorkProcess;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.entity.workprocess.WorkProcessTask.Status;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -226,6 +227,12 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
                     .withHint("生产批次必须先绑定产品类型才能 spawn 工序任务");
         }
 
+        // Serialize both task creation paths with settlement batch archival. The locked
+        // read excludes a batch that was soft-deleted while this request was waiting.
+        var batch = productionBatchRepository.findByIdAndFactoryIdForUpdate(productionBatchId, factoryId)
+                .orElseThrow(() -> new BusinessException(404,
+                        ErrorMessages.text("workProcessTask.runtimeBatchMissing"))
+                        .withCode("WORKFLOW_RUNTIME_BATCH_NOT_FOUND"));
         if (taskRepository.existsByFactoryIdAndProductionBatchIdAndProductTypeId(
                 factoryId, productionBatchId, productTypeId)) {
             log.info("批次 {} 工序任务已 spawn, 跳过", productionBatchId);
@@ -236,7 +243,7 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
 
         if (Boolean.TRUE.equals(skipProcessReporting)) {
             return spawnBatchLevelTwoPointTasks(
-                    factoryId, productionBatchId, productTypeId,
+                    factoryId, productionBatchId, productTypeId, batch.getUnit(),
                     materialResponsibleId, outputResponsibleId, false);
         }
 
@@ -286,15 +293,15 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
             String factoryId,
             Long productionBatchId,
             String productTypeId,
+            String unit,
             Long materialResponsibleId,
             Long outputResponsibleId,
             boolean zeroProcessFallback) {
 
         LocalDateTime now = LocalDateTime.now();
-        String batchUnit = productionBatchRepository.findById(productionBatchId)
-                .map(com.cretas.aims.entity.ProductionBatch::getUnit)
+        String batchUnit = java.util.Optional.ofNullable(unit)
                 .map(String::trim)
-                .filter(unit -> !unit.isEmpty())
+                .filter(value -> !value.isEmpty())
                 .orElseThrow(() -> new BusinessException(422,
                         "生产批次未配置单位: " + productionBatchId)
                         .withCode("PRODUCTION_UNIT_NOT_CONFIGURED")
@@ -689,7 +696,8 @@ public class WorkProcessTaskServiceImpl implements WorkProcessTaskService {
     }
 
     private WorkProcessTask loadOrThrow(String factoryId, Long id) {
-        return taskRepository.findByFactoryIdAndId(factoryId, id)
+        // Serialize direct task writes with settlement reversal archiving the same rows.
+        return taskRepository.findByFactoryIdAndIdForUpdate(factoryId, id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "WorkProcessTask", "id", String.valueOf(id)));
     }

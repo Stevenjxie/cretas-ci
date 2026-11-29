@@ -164,7 +164,7 @@ class WorkProcessTaskCompleteOwnerContractTest {
     }
 
     private void task(Long assignedTo, Long pwpId) {
-        when(taskRepository.findByFactoryIdAndId(F, TASK)).thenReturn(Optional.of(WorkProcessTask.builder()
+        when(taskRepository.findByFactoryIdAndIdForUpdate(F, TASK)).thenReturn(Optional.of(WorkProcessTask.builder()
                 .id(TASK).factoryId(F).workProcessId("wp-1").productWorkProcessId(pwpId)
                 .assignedTo(assignedTo).status(WorkProcessTask.Status.IN_PROGRESS).build()));
     }

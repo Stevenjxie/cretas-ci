@@ -120,6 +120,57 @@ class ConversationTaskStateIsolationTest {
     }
 
     @Test
+    void selectedIntentResumesOnlyForItsOwnFactoryAndUser() {
+        ConversationSession mine = active(factory, 7L, "INTENT_A");
+        ConversationSession otherUser = active(factory, 8L, "INTENT_X");
+        ConversationSession otherTenant = active(otherFactory, 7L, "INTENT_Y");
+        service.interrupt(factory, 7L, mine);
+        service.interrupt(factory, 8L, otherUser);
+        service.interrupt(otherFactory, 7L, otherTenant);
+        flushAndClear();
+
+        assertThat(service.tryResumeSelectedTask(factory, 7L, "INTENT_X", "继续甲任务", false,
+                List::of, null)).isEmpty();
+        assertThat(service.tryResumeSelectedTask(factory, 7L, "INTENT_Y", "继续乙任务", false,
+                List::of, null)).isEmpty();
+        assertThat(service.tryResumeSelectedTask(factory, 7L, "INTENT_A", "继续我的任务", false,
+                List::of, null)).hasValueSatisfying(resumed ->
+                assertThat(resumed.session().getSessionId()).isEqualTo(mine.getSessionId()));
+        flushAndClear();
+
+        assertThat(repository.findById(mine.getSessionId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.ACTIVE);
+        assertThat(repository.findById(otherUser.getSessionId()).orElseThrow().getStatus())
+                .isEqualTo(SessionStatus.SUSPENDED);
+        assertThat(repository.findById(otherTenant.getSessionId()).orElseThrow().getStatus())
+                .isEqualTo(SessionStatus.SUSPENDED);
+    }
+
+    @Test
+    void selectedIntentResumesTheMostRecentlySuspendedTaskWithThatCode() {
+        String code = "WORK_PROCESS_TASK_COMPLETE";
+        ConversationSession newerSuspension = active(factory, 7L, code);
+        now = now.plusMinutes(1);
+        ConversationSession olderSuspension = active(factory, 7L, code);
+        olderSuspension.addCollectedParameter("taskId", "1827");
+        service.interrupt(factory, 7L, olderSuspension);
+        now = now.plusMinutes(1);
+        newerSuspension.addCollectedParameter("taskId", "1828");
+        service.interrupt(factory, 7L, newerSuspension);
+        flushAndClear();
+
+        assertThat(service.tryResumeSelectedTask(factory, 7L, code, "继续报工", false, List::of, null))
+                .hasValueSatisfying(resumed -> {
+                    assertThat(resumed.session().getSessionId()).isEqualTo(newerSuspension.getSessionId());
+                    assertThat(resumed.session().getCollectedParameters()).containsEntry("taskId", "1828");
+                });
+        flushAndClear();
+        assertThat(repository.findById(newerSuspension.getSessionId()).orElseThrow().getStatus())
+                .isEqualTo(SessionStatus.ACTIVE);
+        assertThat(repository.findById(olderSuspension.getSessionId()).orElseThrow().getStatus())
+                .isEqualTo(SessionStatus.SUSPENDED);
+    }
+
+    @Test
     void switchedOffAnInterruptCancelsLikeBefore() {
         ReflectionTestUtils.setField(service, "enabled", false);
         ConversationSession report = active(factory, 7L, "PROCESSING_BATCH_COMPLETE");

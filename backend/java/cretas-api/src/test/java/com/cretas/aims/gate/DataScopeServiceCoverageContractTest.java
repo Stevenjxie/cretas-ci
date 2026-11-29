@@ -24,7 +24,7 @@ class DataScopeServiceCoverageContractTest {
     private static final Map<String, String> EXPECTED_METHODS = expectedMethods();
 
     @Test
-    void exactlyTwentyReviewedServiceMethodsAreDataScoped() throws IOException {
+    void exactlyTwentyOneReviewedServiceMethodsAreDataScoped() throws IOException {
         Map<String, Integer> annotationCounts = new LinkedHashMap<>();
 
         try (var paths = Files.walk(SERVICES)) {
@@ -46,8 +46,8 @@ class DataScopeServiceCoverageContractTest {
         EXPECTED_METHODS.keySet().forEach(key ->
                 expectedCounts.merge(key.substring(0, key.indexOf('#')), 1, Integer::sum));
         assertThat(annotationCounts).isEqualTo(expectedCounts);
-        assertThat(annotationCounts.values()).containsOnly(1, 3, 9);
-        assertThat(annotationCounts.values().stream().mapToInt(Integer::intValue).sum()).isEqualTo(20);
+        assertThat(annotationCounts.values()).containsOnly(1, 3, 10);
+        assertThat(annotationCounts.values().stream().mapToInt(Integer::intValue).sum()).isEqualTo(21);
 
         EXPECTED_METHODS.forEach((methodKey, ignored) -> {
             try {
@@ -85,6 +85,9 @@ class DataScopeServiceCoverageContractTest {
         // a SELF chain is applied inside the database query before paging, ALL leaves it unscoped.
         expected.put("impl/MaterialBatchServiceImpl.java#getMaterialBatchList/3", "getMaterialBatchList filtered");
         expected.put("impl/MaterialBatchServiceImpl.java#getLowStockWarnings", "getLowStockWarnings");
+        // B355-S3A c4: the inventory GET endpoints and tools use the same assessment via the proxy.
+        // It shares the warning API's factory validation, created_by filter and empty-chain behavior.
+        expected.put("impl/MaterialBatchServiceImpl.java#assessLowStock/2", "low stock assessment");
         expected.put("impl/MaterialBatchServiceImpl.java#getMaterialBatchesByStatus/2", "status");
         expected.put("impl/MaterialBatchServiceImpl.java#getMaterialBatchesByStatus/3", "status/warehouse");
         expected.put("impl/MaterialBatchServiceImpl.java#getMaterialBatchesByStatus/4", "status/product/warehouse");

@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.service.MaterialBatchService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,19 +55,14 @@ public class MaterialPendingQuantityTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("查询订单缺料情况: factoryId={}", factoryId);
 
-        List<Map<String, Object>> lowStock = materialBatchService.getLowStockWarnings(factoryId);
+        var assessment = materialBatchService.assessLowStock(factoryId, null);
+        List<Map<String, Object>> lowStock = assessment.warnings();
 
         Map<String, Object> result = new HashMap<>();
         result.put("lowStockCount", lowStock.size());
         result.put("lowStockItems", lowStock.size() > 10 ? lowStock.subList(0, 10) : lowStock);
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("订单缺料情况查询：");
-        sb.append("低库存原料: ").append(lowStock.size()).append("种");
-        if (lowStock.isEmpty()) {
-            sb.append("，当前库存充足，无缺料情况");
-        }
-        result.put("message", sb.toString());
+        result.put("message", "订单缺料情况查询：\n" + LowStockAlertText.message(assessment, result));
 
         return result;
     }

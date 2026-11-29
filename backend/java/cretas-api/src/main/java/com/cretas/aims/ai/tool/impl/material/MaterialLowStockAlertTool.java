@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.service.MaterialBatchService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,22 +68,13 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("查询低库存预警: factoryId={}", factoryId);
 
-        // 调用服务获取低库存预警列表
-        List<Map<String, Object>> lowStockWarnings = materialBatchService.getLowStockWarnings(factoryId);
+        var assessment = materialBatchService.assessLowStock(factoryId, null);
+        List<Map<String, Object>> lowStockWarnings = assessment.warnings();
 
-        // 构建返回结果
         Map<String, Object> result = new HashMap<>();
         result.put("total", lowStockWarnings.size());
-
-        if (lowStockWarnings.isEmpty()) {
-            result.put("message", "当前没有低库存预警，所有原材料库存充足");
-            result.put("warnings", Collections.emptyList());
-        } else {
-            result.put("message", String.format("共有 %d 种原材料库存低于安全水平", lowStockWarnings.size()));
-            // 格式化预警数据
-            List<Map<String, Object>> formattedWarnings = formatWarnings(lowStockWarnings);
-            result.put("warnings", formattedWarnings);
-        }
+        result.put("warnings", formatWarnings(lowStockWarnings));
+        result.put("message", LowStockAlertText.message(assessment, result));
 
         // 同一句话里还问了「快过期」: 同步给出临期批次 (与 material_expiring_alert 同一服务、同一 7 天口径)
         Object said = params.get("originalUserInput") != null ? params.get("originalUserInput") : params.get("userInput");

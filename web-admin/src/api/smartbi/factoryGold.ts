@@ -194,6 +194,31 @@ export interface ExternalCostMetrics {
   priceMissingCount: number | null;
   valuationIssueCount: number | null;
   overheadMissingCount: number;
+  /** Orders whose Blacklake cost includes a negatively priced issue line; withheld from every sum. */
+  costUnreliableOrders?: number;
+}
+
+export interface ExternalUnreliableLine {
+  lineId: string;
+  materialCode: string;
+  materialName: string | null;
+  unit: string | null;
+  quantity: number;
+  unitPrice: number;
+}
+
+/** 黑湖录入异常：领料单价为负（数量为正）。 */
+export interface ExternalCostAlert {
+  type: 'negative_unit_price';
+  severity: 'high';
+  lineId: string;
+  issueDate: string;
+  workOrderCode: string | null;
+  materialCode: string;
+  materialName: string | null;
+  unit: string | null;
+  quantity: number;
+  unitPrice: number;
 }
 
 export interface ExternalWorkOrderCost {
@@ -215,6 +240,11 @@ export interface ExternalWorkOrderCost {
   processLabor?: ExternalProcessLabor[];
   /** 各工序之和是否等于工单人工（到分）；null = 没有工序明细或工单人工缺失。 */
   processLaborMatchesOrder?: boolean | null;
+  /** True: cost fields are null because Blacklake summed a negatively priced line; raw values below. */
+  costUnreliable?: boolean;
+  rawMaterialCost?: number | null;
+  rawTotalCost?: number | null;
+  unreliableLines?: ExternalUnreliableLine[];
 }
 
 export interface ExternalProcessLabor {
@@ -235,6 +265,7 @@ export interface ExternalMaterialIssue {
   effectiveUnitPrice: number | null;
   issueCost: number | null;
   priceSource: 'reported' | 'moving_avg' | 'price_missing' | 'invalid_valuation';
+  negativeUnitPrice?: number | null;
 }
 
 export interface ExternalCostData {
@@ -249,6 +280,7 @@ export interface ExternalCostData {
   products: Array<ExternalCostMetrics & { productCode: string; productName: string | null }>;
   workOrders: ExternalWorkOrderCost[];
   materialIssues: ExternalMaterialIssue[];
+  alerts?: ExternalCostAlert[];
 }
 
 export interface ExternalProductionOverview {

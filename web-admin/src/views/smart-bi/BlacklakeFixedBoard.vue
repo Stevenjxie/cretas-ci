@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, provide, ref, shallowRef, watch } from 'vue';
 import { getExternalCost, getExternalProduction, type ExternalProductionOverview } from '@/api/smartbi/factoryGold';
 import { getReportComparison } from '@/api/externalIntegrations';
 import { recentCalendarRange, toUtcDateString } from '@/utils/dateFormat';
@@ -8,7 +8,12 @@ import { useT } from '@/i18n-pilot/useT';
 import BlacklakeFixedChart from './BlacklakeFixedChart.vue';
 import BlacklakeCostAnalysis from '@/views/production-analytics/BlacklakeCostAnalysis.vue';
 import CostLaborReview from '@/views/production-analytics/CostLaborReview.vue';
-import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Period, type Snapshot } from './blacklakeFixedBi';
+import {
+  BLACKLAKE_MODULES, costAlertText, costAlerts, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Period, type Snapshot,
+} from './blacklakeFixedBi';
+import { askAiKey, type AskAiRequest } from './chartFocus';
+import { askAiSeed, synthesisItems } from './blacklakeBoardAi';
+import AnalysisSummaryList from './components/analysis/AnalysisSummaryList.vue';
 import { blacklakeSynthesis } from './blacklakeSynthesis';
 import { chartGroup, chartGroups, chartsForModule, featuredCharts, issueValueChart } from './blacklakeChartGroups';
 
@@ -16,7 +21,8 @@ const props = defineProps<{ factoryId: string; module: FixedBiModule; defaultPer
 const { t } = useT();
 const FactoryAnalysisChat = defineAsyncComponent(() => import('./FactoryAnalysisChat.vue'));
 const aiPanelOpen = ref(false);
-const synthesisOpen = ref(false);
+const aiSeed = ref('');
+const aiSeedRevision = ref(0);
 const expanded = ref<string[]>([]);
 const history = shallowRef<NonNullable<Snapshot['production']>['rows']>([]);
 const historyAvailable = ref(true);
@@ -94,6 +100,17 @@ const displayedFindings = computed(() => {
   if (!isCost.value || !warning) return isCost.value ? findings.slice(0, 2) : findings;
   return [...findings.filter(finding => finding !== warning).slice(0, 1), warning];
 });
+/** 综合分析 (B530): findings first, then notices and per-chart totals — one de-duplicated top-5 list. */
+const summaryItems = computed(() => synthesisItems(displayedFindings.value, snapshot.value.notices, snapshot.value.charts));
+const entryAlerts = computed(() => costAlerts(current.value.cost).map(costAlertText));
+
+/** One 「问 AI」 drawer per page; a chart point or cost row opens it with its focus (B529). */
+function openAi(request?: AskAiRequest) {
+  aiSeed.value = request ? askAiSeed(request, t) : '';
+  aiSeedRevision.value++;
+  aiPanelOpen.value = true;
+}
+provide(askAiKey, openAi);
 
 watch(() => props.factoryId, () => {
   dateRange.value = null;
@@ -194,17 +211,15 @@ const collectedAt = computed(() => {
       <section class="synthesis" data-testid="blacklake-synthesis" :aria-label="t('common.blacklakeFixed.board.summary')">
         <h3>{{ t('common.blacklakeFixed.board.summary') }}</h3>
           <p v-if="selection">{{ selection[0] }} – {{ selection[1] }}</p>
-          <ul v-if="conciseSynthesis.findings.length">
-            <li v-for="finding in displayedFindings" :key="finding">{{ finding }}</li>
-          </ul>
-          <p v-else>{{ t('common.blacklakeFixed.board.noSnapshot') }}</p>
-          <el-button link type="primary" :aria-expanded="synthesisOpen" @click="synthesisOpen = !synthesisOpen">{{ t(synthesisOpen ? 'common.blacklakeFixed.synthesis.collapse' : 'common.blacklakeFixed.synthesis.expand') }}</el-button>
-          <template v-if="synthesisOpen">
-            <ul><li v-for="chart in snapshot.charts" :key="chart.key">{{ chart.title }}: {{ chart.total.toLocaleString(undefined, { maximumFractionDigits: chart.unit === '%' || chart.unit.toUpperCase() === 'KG' ? 1 : 2 }) }} {{ chart.unit }}</li></ul>
-            <ul><li v-for="notice in snapshot.notices" :key="notice">{{ notice }}</li></ul>
-          </template>
+          <AnalysisSummaryList v-if="summaryItems.length" :items="summaryItems" :title="t('common.blacklakeFixed.board.summary')" />
+          <p v-if="!conciseSynthesis.findings.length">{{ t('common.blacklakeFixed.board.noSnapshot') }}</p>
           <ul v-if="errors.length"><li v-for="error in errors" :key="error.key + error.period">{{ t(error.key, { period: t(error.period) }) }}</li></ul>
           <el-button v-if="errors.length" @click="revision++">{{ t('common.blacklakeFixed.board.retry') }}</el-button>
+      </section>
+      <section v-if="entryAlerts.length" class="entry-alerts" role="alert" data-testid="blacklake-entry-alerts">
+        <h3>{{ t('common.blacklakeFixed.alert.title') }}</h3>
+        <ul><li v-for="alert in entryAlerts" :key="alert" data-testid="blacklake-entry-alert">{{ alert }}</li></ul>
+        <p>{{ t('common.blacklakeFixed.alert.action') }}</p>
       </section>
       <p v-if="props.module === 'finance'">{{ t('common.blacklakeFixed.synthesis.noRevenue') }}</p>
       <div v-if="isKpi" class="cards" data-testid="blacklake-kpis">
@@ -229,10 +244,10 @@ const collectedAt = computed(() => {
     </div>
     <div class="related">
       <router-link to="/external-software">{{ t('common.blacklakeFixed.board.verifyExternal') }}</router-link>
-      <el-button link type="primary" @click="aiPanelOpen = true">{{ t('common.blacklakeFixed.board.ask') }}</el-button>
+      <el-button link type="primary" data-testid="blacklake-board-ask" @click="openAi()">{{ t('common.blacklakeFixed.board.ask') }}</el-button>
     </div>
     <el-drawer v-model="aiPanelOpen" :title="t('common.blacklakeFixed.board.askTitle')" destroy-on-close size="min(860px, 100%)">
-      <FactoryAnalysisChat blacklake />
+      <FactoryAnalysisChat :key="aiSeedRevision" blacklake :seed-question="aiSeed" :auto-send="!!aiSeed" />
     </el-drawer>
   </section>
 </template>
@@ -257,5 +272,8 @@ h2 { font-size: 22px; }
 .group { padding: 14px 0; border-bottom: 1px solid var(--el-border-color-light); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
 .cards article { padding: 16px; border: 1px solid var(--el-border-color-light); border-radius: 10px; }
+.entry-alerts { border: 1px solid var(--el-color-danger-light-5); background: var(--el-color-danger-light-9); border-radius: 12px; padding: 12px 18px; }
+.entry-alerts h3 { color: var(--el-color-danger); font-size: 16px; }
+.entry-alerts ul { margin: 6px 0; padding-inline-start: 20px; }
 .related { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
 </style>

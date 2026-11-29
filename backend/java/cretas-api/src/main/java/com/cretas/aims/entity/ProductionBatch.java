@@ -447,6 +447,16 @@ public class ProductionBatch extends BaseEntity {
     @Column(name = "batch_type", nullable = false, length = 20)
     private String batchType = "REGULAR";
 
+    /** Archived settlement carrier, retained for batch-detail and reversal audit reads. */
+    @Column(name = "settlement_reversal_log_id")
+    private Long settlementReversalLogId;
+
+    @Column(name = "replacement_batch_id")
+    private Long replacementBatchId;
+
+    @Column(name = "replacement_settlement_number")
+    private Integer replacementSettlementNumber;
+
     // ==================== SP10: 试制批次标记 ====================
 
     /**
@@ -480,7 +490,9 @@ public class ProductionBatch extends BaseEntity {
     @PreUpdate
     protected void onUpdate() {
         super.onUpdate();  // 调用 BaseEntity 的时间戳更新
-        calculateMetrics();  // 保留业务逻辑：自动计算指标
+        if (settlementReversalLogId == null) {
+            calculateMetrics();
+        }
     }
 
     /**

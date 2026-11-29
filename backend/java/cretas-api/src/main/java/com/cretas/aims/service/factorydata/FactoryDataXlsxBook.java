@@ -68,6 +68,11 @@ final class FactoryDataXlsxBook implements AutoCloseable {
 
     /** 把结果集写成一个或多个 sheet, 返回写入的数据行数。 */
     long addTable(String table, ResultSet rs) throws SQLException {
+        return addTable(table, rs, java.util.Set.of());
+    }
+
+    /** {@code hex64Columns}: this table's columns from the preflight snapshot's hex-64 CHECK record. */
+    long addTable(String table, ResultSet rs, java.util.Set<String> hex64Columns) throws SQLException {
         ResultSetMetaData md = rs.getMetaData();
         int n = md.getColumnCount();
         String[] header = new String[n];
@@ -95,7 +100,7 @@ final class FactoryDataXlsxBook implements AutoCloseable {
                 String v = rs.getString(i + 1);
                 if (v == null) continue;
                 if (redact[i]) v = FactoryDataRedaction.value(table, header[i], v, redactionKey,
-                        md.getColumnDisplaySize(i + 1));
+                        md.getColumnDisplaySize(i + 1), hex64Columns.contains(header[i]));
                 if (v.length() > MAX_CELL_CHARS) {
                     v = v.substring(0, MAX_CELL_CHARS - TRUNCATED_MARK.length()) + TRUNCATED_MARK;
                     truncatedCells++;
