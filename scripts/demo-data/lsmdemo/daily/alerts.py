@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 LEDGER_FIELDS = ("run_id", "business_date", "batch_count", "chain_count", "elapsed_seconds",
                  "exit_code", "stage", "mode")
 EVIDENCE_FIELDS = ("factory_id", "reason", "server_business_date", "app_clock", "factory_user_id", "smartbi_status",
-                   "catalog_counts", "before_counts", "after_counts", "outside_counts_unchanged", "outside_changes",
+                   "catalog_counts", "workflow", "before_counts", "after_counts", "outside_counts_unchanged", "outside_changes",
                    "after_counts_unavailable", "write_requests", "unavailable_event_apis", "workshop_packaging_baseline",
                    "chains", "event_ids", "etl", "facts", "cretas_llm_count", "model")
 
