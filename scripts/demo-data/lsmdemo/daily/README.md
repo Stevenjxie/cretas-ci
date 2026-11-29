@@ -11,7 +11,7 @@ Aurora 于上海时间 23:00 读取 LSMDEMO 在用主数据与前七天摘要。
 任务目录为 `~/.local/share/cretas-lsmdemo-daily`，权限 `0700`。以下文件由运行账号持有且权限为 `0600`。
 
 - `credentials.env` 包含 `LSMDEMO_PREFLIGHT_PASSWORD` 和 `LSMDEMO_QUALITY_PASSWORD`，每行 `NAME=value`。读取时保留等号后原值。
-- `master-sample.json` 使用 P2 回执目录内确认的 LSMDEMO 主数据模板。每次运行重新核对 SKU、工艺版本、仓库和物料，供应商从覆盖全部 BOM 的在用演示供应商中选择。
+- `master-sample.json` 使用 P2 回执目录内确认的 LSMDEMO 主数据模板。客户按固定 ID 核对，供应商按 LSMDEMO 归属、启用状态和 BOM 物料覆盖选取。工艺随该 SKU 的当前 BOM 和已启用的发布修订核对。执行器验证新计划固定的版本，并从批次快照读取六道工序名称。
 
 在两台机器部署同一份日跑源码和 #2319 执行器，Aurora 还要求同一检出树中的 `scripts/ops/aurora_chart_gateway.py`。用 Aurora 运行账号的 Python 虚拟环境安装 `requirements.txt`。推理期间检查 F006 套接字和内存压力，F006 开始工作时退出本次推理。
 
@@ -35,7 +35,7 @@ python scripts/demo-data/lsmdemo/daily/run.py probe --probe-model-port 1
 
 ## 验证结果与退出码
 
-每次运行向 `ledger.jsonl` 追加一行，包含退出码和原因。定时入口在上海时间窗口外也记录一行，阶段为 `schedule_skipped`。请求的状态目录不安全或无法打开台账时，失败记录写到默认状态目录旁的 `cretas-lsmdemo-daily-failures`。状态文件写入失败时，原因追加到台账。完整 `status-<run_id>.json` 记录模块前后行数、源批 ID、库存、AR/AP、SmartBI 作业受理编号和批次事实行读数。SmartBI 完成判据使用租户状态推进及本次批次 ID 的事实行。
+每次运行向 `ledger.jsonl` 追加一行，包含退出码和原因。异常原因采用「类名: 消息」格式，对凭证和签名参数脱敏。定时入口在上海时间窗口外也记录一行，阶段为 `schedule_skipped`。请求的状态目录不安全或无法打开台账时，失败记录写到默认状态目录旁的 `cretas-lsmdemo-daily-failures`。状态文件写入失败时，原因追加到台账。完整 `status-<run_id>.json` 记录工艺修订、模块前后行数、源批 ID、库存、AR/AP、SmartBI 作业受理编号和批次事实行读数。SmartBI 完成判据使用租户状态推进及本次批次 ID 的事实行。
 
 传输层记录业务写请求的方法和目标租户，覆盖产品 API、SmartBI ETL 和采购收货附件上传。越界目标在发送前拦截。三家对照工厂的表计数变化保留在状态文件的 `outside_changes` 字段，供追查其他作业带来的变动。
 
