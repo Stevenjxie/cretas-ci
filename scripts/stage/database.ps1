@@ -29,6 +29,52 @@ function Invoke-StageSql($Database, [string[]]$Arguments, [string]$SqlInput) {
     }
 }
 
+function Wait-StageDatabaseReady([int]$TimeoutSeconds = 60, [int]$RetrySeconds = 2) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $retries = 0
+    $previous = $env:PGPASSWORD
+    $previousEncoding = $env:PGCLIENTENCODING
+    $previousConnectTimeout = $env:PGCONNECT_TIMEOUT
+    $env:PGPASSWORD = $bootstrapPassword
+    $env:PGCLIENTENCODING = 'UTF8'
+    $env:PGCONNECT_TIMEOUT = '2'
+    try {
+        while ($true) {
+            # Capture native stderr even under Windows PowerShell's Stop preference.
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
+            try {
+                $readyOutput = @(& (Join-Path $pgBin 'pg_isready.exe') -h 127.0.0.1 -p "$StagePgPort" 2>&1)
+                $readyExit = $LASTEXITCODE
+                $sqlOutput = @(& (Join-Path $pgBin 'psql.exe') -X -w -h 127.0.0.1 -p "$StagePgPort" -U stage_bootstrap -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' 2>&1)
+                $sqlExit = $LASTEXITCODE
+            } finally { $ErrorActionPreference = 'Stop' }
+            if ($readyExit -eq 0 -and $sqlExit -eq 0 -and (($sqlOutput -join "`n").Trim() -eq '1')) {
+                Add-Content -LiteralPath (Join-Path $run 'postgres-ready.log') -Value "PostgreSQL ready; retries=$retries"
+                return
+            }
+            $lastError = "pg_isready exit=${readyExit}: $($readyOutput -join ' '); psql exit=${sqlExit}: $($sqlOutput -join ' ')"
+            if (($sqlOutput -join ' ') -notmatch '(?i)in recovery mode|starting up|shutting down') {
+                throw "PostgreSQL readiness failed: $lastError"
+            }
+            if ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                throw "PostgreSQL readiness timed out after $retries retries: $lastError"
+            }
+            $retries++
+            Add-Content -LiteralPath (Join-Path $run 'postgres-ready.log') -Value "PostgreSQL readiness retry=$retries; $lastError"
+            $remaining = $TimeoutSeconds - $clock.Elapsed.TotalSeconds
+            if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Ceiling([Math]::Min($RetrySeconds, $remaining) * 1000)) }
+            if ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                throw "PostgreSQL readiness timed out after $retries retries: $lastError"
+            }
+        }
+    } finally {
+        $env:PGPASSWORD = $previous
+        $env:PGCLIENTENCODING = $previousEncoding
+        $env:PGCONNECT_TIMEOUT = $previousConnectTimeout
+    }
+}
+
 function Start-StageDatabase {
     $data = Join-Path $StageControl 'pgdata'
     $passwordFile = Join-Path $StageControl 'init-password'
@@ -50,6 +96,7 @@ function Start-StageDatabase {
         -WindowStyle Hidden -RedirectStandardOutput (Join-Path $run 'postgres-start.stdout.log') `
         -RedirectStandardError (Join-Path $run 'postgres-start.stderr.log') -PassThru
     if (!$pg.WaitForExit(70000) -or $pg.ExitCode -ne 0) { throw "Stage PostgreSQL failed to start. See $log" }
+    Wait-StageDatabaseReady
     $identity = Invoke-StageSql postgres @('-tAc', 'show data_directory')
     if ([IO.Path]::GetFullPath($identity) -ne [IO.Path]::GetFullPath($data)) { throw 'PostgreSQL data directory mismatch' }
 }
