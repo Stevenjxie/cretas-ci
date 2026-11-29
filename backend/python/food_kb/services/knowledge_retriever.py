@@ -10,6 +10,7 @@ Phase 2: BM25+Vector hybrid search with RRF (Reciprocal Rank Fusion).
 import logging
 import re
 import time
+from contextvars import ContextVar
 from typing import Optional, List, Dict, Any
 
 import asyncpg
@@ -36,6 +37,26 @@ _MINI_PUBLIC_DOCUMENT_SHA256 = {
     42106: "d55ac79ff266b9ce70ca0ed186cf28fa3a489224924f7aa20c44b8e6683bc737",
     42108: "de596565ff5e440f1d46ebeb075562357852d8619fdf67890d074d19b44583a8",
 }
+
+
+_retrieval_factory: ContextVar[Optional[str]] = ContextVar('food_kb_retrieval_factory', default=None)
+
+
+def _owner_filter(params: list) -> str:
+    """Only approved public rows and the verified caller's own rows are visible."""
+    factory_id = _retrieval_factory.get()
+    if factory_id is None:
+        return " AND factory_id IS NULL AND public_approved IS TRUE"
+    params.append(factory_id)
+    return f" AND ((factory_id IS NULL AND public_approved IS TRUE) OR factory_id = ${len(params)})"
+
+
+async def retrieve_for_factory(retriever, factory_id: Optional[str], **kwargs):
+    token = _retrieval_factory.set(factory_id)
+    try:
+        return await retriever.retrieve(**kwargs)
+    finally:
+        _retrieval_factory.reset(token)
 
 CHUNK_SUFFIX_RE = re.compile(r"\s*\(#\d+\)\s*$")
 
@@ -389,6 +410,9 @@ class KnowledgeRetriever:
             params.append(query_tokens)
             param_idx += 1
 
+            sql += _owner_filter(params)
+            param_idx = len(params) + 1
+
             if categories:
                 sql += f" AND category = ANY(${param_idx}::text[])"
                 params.append(categories)
@@ -669,6 +693,9 @@ class KnowledgeRetriever:
         params.append(str(query_embedding))
         param_idx += 1
 
+        sql += _owner_filter(params)
+        param_idx = len(params) + 1
+
         # Category filter
         if categories:
             sql += f" AND category = ANY(${param_idx}::text[])"
@@ -732,6 +759,9 @@ class KnowledgeRetriever:
             """
             params.append(query)
             param_idx += 1
+
+            sql += _owner_filter(params)
+            param_idx = len(params) + 1
 
             if categories:
                 sql += f" AND category = ANY(${param_idx}::text[])"

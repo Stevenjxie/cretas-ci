@@ -15,12 +15,13 @@ Endpoints:
 """
 
 import logging
+import os
 from typing import Optional, List
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..services.knowledge_retriever import get_knowledge_retriever
+from ..services.knowledge_retriever import get_knowledge_retriever, retrieve_for_factory
 from ..services.document_ingester import get_document_ingester
 from ..services.food_ner_service import get_food_ner_service
 
@@ -77,6 +78,8 @@ class DeprecateRequest(BaseModel):
 
 def _write_owner(request: Request, *, public: bool = False) -> Optional[str]:
     """Only verified middleware identities may select a document owner."""
+    if os.getenv('FOOD_KB_WRITES_ENABLED', 'true').lower() != 'true':
+        raise HTTPException(status_code=503, detail='知识库写入已暂停')
     if getattr(request.state, "platform_view_marker", False):
         raise HTTPException(status_code=403, detail="只读身份不能修改知识库")
     if getattr(request.state, "verified_platform_actor", False):
@@ -109,7 +112,33 @@ def _document_args(doc: IngestDocumentRequest, http_request: Request) -> dict:
     values = doc.dict(exclude={'public', 'factory_id'})
     values['metadata'] = _safe_metadata(doc.metadata)
     values['factory_id'] = owner
+    values['public_approved'] = owner is None
+    values['operator'] = _audit_operator(http_request)
     return values
+
+
+def _audit_operator(request: Request) -> str:
+    method = getattr(request.state, 'auth_method', None)
+    factory = getattr(request.state, 'factory_id', None)
+    user = getattr(request.state, 'user_id', None)
+    if method == 'internal':
+        return f'service:internal:{factory or "unscoped"}:{user or "service"}'
+    if method == 'jwt' and user is not None:
+        return f'jwt:{factory}:{user}'
+    raise HTTPException(status_code=401, detail='需要可信的操作主体')
+
+
+def _read_factory(request: Request) -> Optional[str]:
+    factory = getattr(request.state, 'factory_id', None)
+    if getattr(request.state, 'auth_method', None) not in ('jwt', 'internal'):
+        raise HTTPException(status_code=401, detail='需要可信的工厂身份')
+    if not isinstance(factory, str) or not factory.strip():
+        raise HTTPException(status_code=401, detail='需要可信的工厂身份')
+    if factory.upper() == 'PLATFORM':
+        if not getattr(request.state, 'verified_platform_actor', False):
+            raise HTTPException(status_code=403, detail='需要可信的平台身份')
+        return None
+    return factory
 
 
 # ============================================================
@@ -117,7 +146,7 @@ def _document_args(doc: IngestDocumentRequest, http_request: Request) -> dict:
 # ============================================================
 
 @router.post("/query")
-async def query_knowledge(request: KnowledgeQueryRequest) -> dict:
+async def query_knowledge(request: KnowledgeQueryRequest, http_request: Request) -> dict:
     """
     知识检索 (RAG Search)
 
@@ -132,7 +161,9 @@ async def query_knowledge(request: KnowledgeQueryRequest) -> dict:
             "data": [],
         }
 
-    results = await retriever.retrieve(
+    results = await retrieve_for_factory(
+        retriever,
+        _read_factory(http_request),
         query=request.query,
         categories=request.categories,
         top_k=request.top_k,
@@ -225,7 +256,7 @@ async def ingest_batch(request: IngestBatchRequest, http_request: Request) -> di
 
     result = await ingester.ingest_batch(
         documents=documents,
-        operator=request.operator,
+        operator=_audit_operator(http_request),
     )
 
     return result
@@ -247,7 +278,7 @@ async def deprecate_document(request: DeprecateRequest, http_request: Request) -
     success = await ingester.deprecate_document(
         document_id=request.document_id,
         reason=request.reason,
-        operator=request.operator,
+        operator=_audit_operator(http_request),
         factory_id=owner,
     )
 

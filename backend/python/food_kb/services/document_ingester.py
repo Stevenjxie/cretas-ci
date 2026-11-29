@@ -120,7 +120,7 @@ class DocumentIngester:
             return 0
         async with self._pool.acquire() as conn:
             result = await conn.execute(
-                "DELETE FROM food_knowledge_documents WHERE source = $1",
+                "DELETE FROM food_knowledge_documents WHERE source = $1 AND factory_id IS NULL AND public_approved IS TRUE",
                 source,
             )
             try:
@@ -145,6 +145,7 @@ class DocumentIngester:
         operator: str = "system",
         subcategory: Optional[str] = None,  # Tenant subcategory routing (e.g. "factory")
         factory_id: Optional[str] = None,
+        public_approved: bool = False,
     ) -> Dict[str, Any]:
         """
         Ingest a single document into the knowledge base.
@@ -197,8 +198,8 @@ class DocumentIngester:
                             INSERT INTO food_knowledge_documents
                                 (title, content, category, source, source_url, version,
                                  effective_date, embedding, chunk_index, parent_doc_id, metadata,
-                                 search_tokens, subcategory, factory_id)
-                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                 search_tokens, subcategory, factory_id, public_approved)
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                             RETURNING id
                             """,
                             chunk_title,
@@ -215,6 +216,7 @@ class DocumentIngester:
                             search_tokens,
                             subcategory,  # NEW
                             factory_id,
+                            public_approved and factory_id is None,
                         )
                         doc_ids.append(doc_id)
 
@@ -278,6 +280,7 @@ class DocumentIngester:
                 metadata=doc.get("metadata"),
                 operator=operator,
                 factory_id=doc.get("factory_id"),
+                public_approved=doc.get("public_approved", False),
             )
             results.append(result)
             if result.get("success"):

@@ -27,16 +27,18 @@ async def prepare(dsn, guard, data):
         raise RuntimeError('PostgreSQL data directory does not match the temporary instance')
     await conn.execute('CREATE TABLE foodkb_test_guard (marker text NOT NULL)')
     await conn.execute('INSERT INTO foodkb_test_guard VALUES ($1)', guard)
+    await conn.execute('CREATE EXTENSION vector')
     await conn.execute('''CREATE TABLE food_knowledge_documents (
         id bigserial PRIMARY KEY, title varchar(500), content text, category varchar(50),
         source varchar(200), source_url varchar(500), version varchar(50), effective_date date,
-        embedding text, chunk_index int, parent_doc_id bigint, metadata jsonb,
+        embedding vector(3), chunk_index int, parent_doc_id bigint, metadata jsonb,
         search_tokens text, subcategory varchar(64), is_active boolean DEFAULT true,
-        updated_at timestamp DEFAULT CURRENT_TIMESTAMP)''')
+        expiry_date date, updated_at timestamp DEFAULT CURRENT_TIMESTAMP)''')
     await conn.execute('''CREATE TABLE food_knowledge_audit_log (
         id bigserial PRIMARY KEY, document_id bigint, action text, new_version text,
         reason text, operator text)''')
     migration = (python_dir / 'food_kb/database/migrations/V20261130_01_food_kb_document_owner.sql').read_text(encoding='utf-8')
+    await conn.execute(migration)
     await conn.execute(migration)
     await conn.close()
 

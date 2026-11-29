@@ -1,5 +1,6 @@
 import json
 import time
+import asyncio
 
 import jwt
 import pytest
@@ -83,6 +84,13 @@ def auth(factory='F_A', platform=False, **extra):
 
 def doc(**kwargs):
     return {'title': 'test', 'content': 'a sufficiently long document', 'category': 'process', **kwargs}
+
+
+def test_pause_also_blocks_manual_rebuild(monkeypatch):
+    from food_kb.services.manual_ingester import ingest_all
+    monkeypatch.setenv('FOOD_KB_WRITES_ENABLED', 'false')
+    with pytest.raises(RuntimeError, match='disabled'):
+        asyncio.run(ingest_all())
 
 
 def test_factory_ownership_and_forgery(context):
