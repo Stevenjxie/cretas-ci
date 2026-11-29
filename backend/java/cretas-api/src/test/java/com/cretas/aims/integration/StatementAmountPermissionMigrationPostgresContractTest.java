@@ -29,7 +29,7 @@ class StatementAmountPermissionMigrationPostgresContractTest {
 
     @Test
     void seedsArApAmountGrantForSalesAndProcurementAndPreservesFactoryOverrides() throws Exception {
-        assertSeed("V20261128_74__ar_ap_amount_permission.sql", "20261128.74",
+        assertSeed("V20261130_10__ar_ap_amount_permission.sql", "20261130.10",
                 ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, "sales_manager,procurement_manager");
     }
 
