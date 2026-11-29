@@ -209,6 +209,7 @@ public class F006BossQuestionClient {
         }
         return new IOException(switch (code) {
             case "MINI_BUSY" -> "本地 AI 正忙，请稍后重试";
+            case "MINI_KB_UNAVAILABLE" -> "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。";
             // 2026-11-17 F006 数字成本会计: 只显示「未能完成回答」, 看不出是没连上还是答一半断了。原因说出来, 不静默
             case "MINI_UNAVAILABLE" -> "本地 AI 没能回答：本地模型服务连不上或返回了无法使用的内容，请稍后重试";
             case "MINI_INCOMPLETE" -> "本地 AI 没能回答：回答中途中断，请重试";

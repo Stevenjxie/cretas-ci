@@ -14,6 +14,7 @@ import httpx
 
 from common.llm_egress_audit import EgressAuditRecord, record_egress
 from common.llm_metrics import llm_caller_context, record_stream_usage
+from food_kb.services.knowledge_retriever import FoodKnowledgeUnavailable, query_food_knowledge
 from llm.f006_mini_lease import MiniBusy, acquire_host_lease
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ GATEWAY_WALL_S = 50
 # 按次冷启动)。读超时须长于网关墙钟, 让网关自己的超时错误帧先到; 又须短于总期限 55s。原 28s 会在
 # 网关仍在期限内时先把连接掐断 (2026-11-19)。
 READ_TIMEOUT_S = 52
+KB_TIMEOUT_S = 4  # Before the 55s model budget; Java's idle read limit is 60s.
+MAX_KB_CONTENT_CHARS = 600
 _inflight = asyncio.Lock()
 # 与 Java ChatBusinessFactGuard.PERSONA / NO_DATA_RULES 同一口径 (Java 侧另有输出闸兜底):
 # 「白垩纪」是公司名不是古生物; 这条通道没有任何工厂数据, 不得给业务数字或业务事实。
@@ -52,7 +55,21 @@ def _usage(frame: dict) -> dict | None:
             "totalTokens": values[0] + values[1]}
 
 
-async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator[dict]:
+async def _knowledge_for_question(question: str, factory_id: str) -> dict[str, str] | None:
+    async with asyncio.timeout(KB_TIMEOUT_S):
+        docs = await query_food_knowledge(question, factory_id=factory_id)
+    for doc in docs:
+        title = " ".join((doc.title or "").split())[:140]
+        excerpt = (doc.content or "").strip()[:MAX_KB_CONTENT_CHARS]
+        if title and excerpt:
+            return {"title": title, "source": " ".join((doc.source or "").split())[:200],
+                    "effective_date": doc.effective_date or "", "excerpt": excerpt}
+    if docs:
+        raise FoodKnowledgeUnavailable("Food knowledge results have no usable excerpt")
+    return None
+
+
+async def stream_question(question: str, enable_thinking: bool, *, factory_id: str) -> AsyncIterator[dict]:
     correlation = uuid.uuid4().hex
     if _inflight.locked():
         yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
@@ -66,6 +83,7 @@ async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator
     tokens = None
     usage_record_failed = False
     host_lease = None
+    prompt = _SYSTEM + question
     messages = [{"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": question}]
     payload = {"model": MODEL, "messages": messages, "stream": True,
@@ -81,7 +99,18 @@ async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator
         except (OSError, sqlite3.Error):
             yield {"type": "error", "code": "MINI_UNAVAILABLE", "message": "本地 AI 通道暂时不可用，请稍后重试"}
             return
-        with llm_caller_context("f006_boss_question", "F006"):
+        with llm_caller_context("f006_boss_question", factory_id):
+            try:
+                knowledge = await _knowledge_for_question(question, factory_id)
+            except (FoodKnowledgeUnavailable, TimeoutError) as exc:
+                logger.warning("f006_boss_question knowledge_lookup_failed correlation=%s reason=%s",
+                               correlation, type(exc.__cause__ or exc).__name__)
+                yield {"type": "error", "code": "MINI_KB_UNAVAILABLE",
+                       "message": "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。"}
+                return
+            if knowledge:
+                payload["knowledge"] = knowledge
+                prompt += json.dumps(knowledge, ensure_ascii=False)
             async with asyncio.timeout(TOTAL_TIMEOUT_S):
                 async with httpx.AsyncClient(
                     trust_env=False, follow_redirects=False,
@@ -114,7 +143,7 @@ async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator
                             content += delta
                             if len(content) > 12000:
                                 raise ValueError("oversized answer")
-                            if delta:
+                            if delta and not knowledge:
                                 yield {"type": "delta", "content": delta}
                             if frame.get("done") is True:
                                 if frame.get("done_reason") != "stop":
@@ -133,6 +162,11 @@ async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator
                                     except Exception:
                                         usage_record_failed = True
                                 status = 200
+                                if knowledge:
+                                    source = "；".join(knowledge[field] for field in
+                                                      ("title", "source", "effective_date") if knowledge[field])
+                                    content = content.replace("[KB1]", f"（来源：{source}）")
+                                    yield {"type": "delta", "content": content}
                                 yield {"type": "done", "content": content, "provider": PROVIDER,
                                        "model": MODEL, "usageAvailable": tokens is not None,
                                        "usage": tokens, "finishReason": frame["done_reason"],
@@ -163,11 +197,10 @@ async def stream_question(question: str, enable_thinking: bool) -> AsyncIterator
             elapsed = int((time.monotonic() - started) * 1000)
             audit_failed = False
             if attempted:
-                prompt = _SYSTEM + question
                 try:
                     record_egress(EgressAuditRecord(
                         call_site="f006_boss_question", provider=PROVIDER, model=MODEL,
-                        factory_id="F006", slot="chat", prompt_chars=len(prompt),
+                        factory_id=factory_id, slot="chat", prompt_chars=len(prompt),
                         prompt_sha256=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
                         status_code=status,
                     ))

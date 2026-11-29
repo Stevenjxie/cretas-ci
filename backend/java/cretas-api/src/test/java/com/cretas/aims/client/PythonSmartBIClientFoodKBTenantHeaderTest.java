@@ -49,6 +49,21 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
     }
 
     @Test
+    void queryForwardsTenantAndExistingSimilarityThreshold() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = newClient(server);
+
+        assertThat(client.queryFoodKnowledge(FACTORY, "食品召回", null, 5)).containsEntry("success", true);
+        RecordedRequest recorded = server.takeRequest();
+        assertThat(recorded.getPath()).isEqualTo("/api/food-kb/query");
+        assertThat(recorded.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(recorded.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+        assertThat(new ObjectMapper().readTree(recorded.getBody().readUtf8()).path("similarity_threshold")
+                .doubleValue()).isEqualTo(0.55);
+    }
+
+    @Test
     void submitFeedbackForwardsTenantHeader() throws Exception {
         MockWebServer server = startServer();
         server.enqueue(json("{\"success\":true,\"id\":1}"));

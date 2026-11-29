@@ -18,12 +18,15 @@ logger = logging.getLogger(__name__)
 # Project root (5 levels up from this file)
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
+# The legacy manual rows use this canonical source and the factory subcategory.
+F006_MANUAL_SOURCE = "f006-production-full-chain-sop.md"
+
 # Sources to ingest
 MANUAL_SOURCES = [
     {
         "path": "backend/python/food_kb/data/f006_production_sop.md",
         "title_prefix": "F006 生产全链路测试 SOP",
-        "source": "f006-production-full-chain-sop.md",
+        "source": F006_MANUAL_SOURCE,
         "type": "markdown",
         "subcategory": "factory",
     },

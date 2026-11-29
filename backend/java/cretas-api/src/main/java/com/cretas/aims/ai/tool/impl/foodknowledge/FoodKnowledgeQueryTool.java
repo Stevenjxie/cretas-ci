@@ -101,7 +101,7 @@ public class FoodKnowledgeQueryTool extends AbstractBusinessTool {
         }
 
         // Step 2: RAG vector search
-        Map<String, Object> ragResult = pythonClient.queryFoodKnowledge(query, null, topK);
+        Map<String, Object> ragResult = pythonClient.queryFoodKnowledge(factoryId, query, null, topK);
         if (ragResult == null || !Boolean.TRUE.equals(ragResult.get("success"))) {
             String errorMsg = ragResult != null ? String.valueOf(ragResult.get("message")) : "服务不可用";
             log.warn("RAG查询失败: {}", errorMsg);

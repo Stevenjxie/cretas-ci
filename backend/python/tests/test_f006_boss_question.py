@@ -1,22 +1,66 @@
 """Pilot auth/stream acceptance; all model traffic uses an in-process transport."""
 import asyncio
+import importlib.util
 import json
+from pathlib import Path
+import sys
+from types import ModuleType
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from auth_middleware import JWTAuthMiddleware
+from food_kb.api import knowledge as knowledge_api
+from food_kb.services import knowledge_retriever as kb
 from llm.api.f006_boss_question import router
 from llm import f006_mini_provider as provider
 
 PATH = "/api/llm/f006-boss-question-stream"
 SECRET = "unit-test-internal-secret-only"
+ASGI_CLIENT = httpx.AsyncClient
+RECALL_QUESTION = "一级召回多久内启动、多久完成"
+RECALL_SOURCE = "《食品召回管理办法》（国家市场监督管理总局令第122号，2026-12-01起施行）"
+RECALL_EXCERPT = "发现食品安全风险后24小时内完成召回启动；自报送召回计划之日起10日内完成召回。"
+
+
+@pytest.fixture(autouse=True)
+def knowledge_search(monkeypatch):
+    class Retriever:
+        docs = []
+        error = None
+
+        def __init__(self):
+            self.calls = []
+
+        async def retrieve(self, **kwargs):
+            self.calls.append(kwargs)
+            if self.error:
+                raise self.error
+            return self.docs
+
+    retriever = Retriever()
+    monkeypatch.setattr(kb, "get_knowledge_retriever", lambda: retriever)
+    return retriever
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    if sys.platform == "win32":
+        # The validation function is portable. Do not exercise the POSIX
+        # process supervisor when importing it on Windows.
+        monkeypatch.setitem(sys.modules, "fcntl", ModuleType("fcntl"))
+    path = Path(__file__).resolve().parents[3] / "scripts" / "ops" / "f006_aurora_runtime.py"
+    spec = importlib.util.spec_from_file_location("f006_test_gateway", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def app():
     api = FastAPI()
     api.include_router(router, prefix="/api/llm")
+    api.include_router(knowledge_api.router, prefix="/api/food-kb")
     api.add_middleware(JWTAuthMiddleware, jwt_secret="unit-test-jwt-only", enabled=False)
     return api
 
@@ -28,10 +72,10 @@ def headers(**overrides):
     return result
 
 
-def request(api, auth=None, body=None):
+def request(api, auth=None, body=None, path=PATH):
     async def call():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://unit") as client:
-            return await client.post(PATH, headers=auth or {}, json=body or {"question": "如何检查冷链？"})
+        async with ASGI_CLIENT(transport=httpx.ASGITransport(app=api), base_url="http://unit") as client:
+            return await client.post(path, headers=auth or {}, json=body or {"question": "如何检查冷链？"})
     return asyncio.run(call())
 
 
@@ -118,7 +162,7 @@ def install_model(monkeypatch, frames, status=200, slow=False):
 
 def collect(thinking=False):
     async def run():
-        return [event async for event in provider.stream_question("如何检查冷链？", thinking)]
+        return [event async for event in provider.stream_question("如何检查冷链？", thinking, factory_id="F006")]
     return asyncio.run(run())
 
 
@@ -210,7 +254,7 @@ def test_busy_rejects_without_any_outbound_model_request(monkeypatch):
     async def run():
         await provider._inflight.acquire()
         try:
-            return [event async for event in provider.stream_question("问题", False)]
+            return [event async for event in provider.stream_question("问题", False, factory_id="F006")]
         finally:
             provider._inflight.release()
 
@@ -274,7 +318,7 @@ def test_closing_generator_after_first_event_releases_lock_and_connection(monkey
     observed = install_model(monkeypatch, [frame("答案", done=True)])
 
     async def run():
-        generator = provider.stream_question("问题", False)
+        generator = provider.stream_question("问题", False, factory_id="F006")
         assert (await anext(generator))["type"] == "meta"
         assert provider._inflight.locked()
         await generator.aclose()
@@ -292,15 +336,15 @@ def test_authenticated_f006_route_streams_without_body_identity(monkeypatch):
     from llm.api import f006_boss_question as endpoint
     observed = []
 
-    async def fake(question, thinking):
-        observed.append((question, thinking))
+    async def fake(question, thinking, *, factory_id):
+        observed.append((question, thinking, factory_id))
         yield {"type": "delta", "content": "检查冷链。"}
         yield {"type": "done", "content": "检查冷链。"}
 
     monkeypatch.setattr(endpoint, "stream_question", fake)
     result = request(app(), headers(), {"question": "  如何检查冷链？  ", "enable_thinking": True})
     assert result.status_code == 200 and "检查冷链。" in result.text
-    assert observed == [("如何检查冷链？", True)]
+    assert observed == [("如何检查冷链？", True, "F006")]
 
 
 def test_production_parent_router_mounts_exact_authenticated_pilot(monkeypatch):
@@ -314,8 +358,8 @@ def test_production_parent_router_mounts_exact_authenticated_pilot(monkeypatch):
     assert len(routes) == 1 and routes[0].methods == {"POST"}
     observed = []
 
-    async def fake(question, thinking):
-        observed.append((question, thinking))
+    async def fake(question, thinking, *, factory_id):
+        observed.append((question, thinking, factory_id))
         yield {"type": "done", "content": "检查冷链。"}
 
     monkeypatch.setattr(endpoint, "stream_question", fake)
@@ -326,7 +370,7 @@ def test_production_parent_router_mounts_exact_authenticated_pilot(monkeypatch):
     assert observed == []
     result = request(api, headers())
     assert result.status_code == 200 and "检查冷链。" in result.text
-    assert observed == [("如何检查冷链？", False)]
+    assert observed == [("如何检查冷链？", False, "F006")]
 
 
 def test_upstream_http_error_logs_status_and_body_prefix(monkeypatch, caplog):
@@ -349,3 +393,98 @@ def test_client_read_timeout_outlasts_gateway_wall_but_not_total_deadline(monkey
     timeout = observed["client"][0]["timeout"]
     assert provider.GATEWAY_WALL_S < timeout.read < provider.TOTAL_TIMEOUT_S
     assert timeout.connect == 3 and timeout.pool == 1
+
+
+def _authenticated_app(monkeypatch):
+    monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
+    monkeypatch.setenv("F006_BOSS_MINI_ENABLED", "1")
+    return app()
+
+
+def _sse_events(response):
+    assert response.status_code == 200
+    return [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines()
+            if line.startswith("data: ")]
+
+
+def test_recall_answer_is_grounded_at_the_gateway_and_cites_the_retrieved_source(
+    monkeypatch, gateway, knowledge_search,
+):
+    api = _authenticated_app(monkeypatch)
+    title = "食品召回管理办法 - 三级召回制度"
+    knowledge_search.docs = [kb.KnowledgeDocument({
+        "id": 1, "title": title, "source": RECALL_SOURCE, "content": RECALL_EXCERPT + "余" * 1500,
+        "similarity": 0.74,
+    })]
+    observed = install_model(monkeypatch, [frame(RECALL_EXCERPT + " [KB"), frame("1]", done=True)])
+    response = request(api, headers(), {"question": RECALL_QUESTION})
+    events = _sse_events(response)
+
+    tool_response = request(api, headers(), {"query": RECALL_QUESTION, "top_k": 5, "similarity_threshold": 0.55},
+                            path="/api/food-kb/query")
+    assert tool_response.json()["data"][0]["source"] == RECALL_SOURCE
+    assert knowledge_search.calls == [{
+        "query": RECALL_QUESTION, "factory_id": "F006", "categories": None, "top_k": 5,
+        "similarity_threshold": 0.55, "include_expired": False, "scoped": True,
+    }] * 2
+
+    raw = observed["requests"][0].content
+    actual_prompt = gateway.validate_request(raw)["messages"]
+    assert actual_prompt[1]["content"] == RECALL_QUESTION
+    assert actual_prompt[0]["content"].startswith(gateway.SYSTEM)
+    assert RECALL_EXCERPT in actual_prompt[0]["content"]
+    assert RECALL_SOURCE in actual_prompt[0]["content"]
+    assert len(json.loads(raw)["knowledge"]["excerpt"]) == provider.MAX_KB_CONTENT_CHARS
+    assert [event["type"] for event in events] == ["meta", "delta", "done"]
+    assert events[1]["content"] == events[2]["content"] == f"{RECALL_EXCERPT} （来源：{title}；{RECALL_SOURCE}）"
+
+
+def test_no_knowledge_match_keeps_the_original_prompt_and_answer(monkeypatch, gateway, knowledge_search):
+    api = _authenticated_app(monkeypatch)
+    question = "怎样做一次简短的班前沟通？"
+    observed = install_model(monkeypatch, [frame("先说明今日任务与安全重点。", done=True)])
+    events = _sse_events(request(api, headers(), {"question": question}))
+
+    assert len(knowledge_search.calls) == 1
+    assert knowledge_search.calls[0]["query"] == question
+    raw = observed["requests"][0].content
+    assert "knowledge" not in json.loads(raw)
+    assert gateway.validate_request(raw)["messages"] == [
+        {"role": "system", "content": gateway.EFFECTIVE_SYSTEM}, {"role": "user", "content": question},
+    ]
+    assert events[-1]["content"] == "先说明今日任务与安全重点。"
+
+
+def test_gateway_rejects_oversized_knowledge(monkeypatch, gateway):
+    observed = install_model(monkeypatch, [frame("先检查温度。", done=True)])
+    assert collect()[-1]["type"] == "done"
+    payload = json.loads(observed["requests"][0].content)
+    payload["knowledge"] = {"title": "标题", "source": "", "effective_date": "",
+                            "excerpt": "字" * (provider.MAX_KB_CONTENT_CHARS + 1)}
+    with pytest.raises(ValueError, match="request_knowledge"):
+        gateway.validate_request(json.dumps(payload).encode())
+
+
+def test_knowledge_failure_is_logged_and_does_not_send_an_unverified_answer(
+    monkeypatch, caplog, knowledge_search,
+):
+    api = _authenticated_app(monkeypatch)
+    knowledge_search.error = kb.FoodKnowledgeUnavailable("private database information")
+    observed = install_model(monkeypatch, [frame("不应返回此回答。", done=True)])
+    events = _sse_events(request(api, headers(), {"question": RECALL_QUESTION}))
+
+    assert events == [{"type": "error", "code": "MINI_KB_UNAVAILABLE",
+                       "message": "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。"}]
+    assert observed["requests"] == []
+    assert "knowledge_lookup_failed correlation=" in caplog.text
+    assert "private database information" not in caplog.text
+    assert len(knowledge_search.calls) == 1
+    assert not provider._inflight.locked()
+
+
+def test_unverified_factory_header_cannot_scope_the_ordinary_knowledge_query(monkeypatch, knowledge_search):
+    api = _authenticated_app(monkeypatch)
+    response = request(api, {"X-Factory-Id": "F006"}, {"query": RECALL_QUESTION},
+                       path="/api/food-kb/query")
+    assert response.json()["success"] is True
+    assert knowledge_search.calls[0]["factory_id"] is None
