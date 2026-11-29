@@ -71,11 +71,15 @@ class ConversationTaskStateFactoryAllowlistContractTest {
 
         // 阴性对照: 未入名单的 B, 入口一次仓库都不碰, 行为与全局关逐字相同
         assertThat(service.tryResume("F-B", 1L, "回到刚才那个", s -> Optional.empty(), s -> List.of())).isEmpty();
+        assertThat(service.tryResumeSelectedTask("F-B", 1L, "WORK_PROCESS_TASK_COMPLETE", "继续报工", false,
+                s -> List.of(), null)).isEmpty();
         assertThat(service.summary("F-B", 1L, "s1")).isEmpty();
         verifyNoInteractions(repo);
 
         // 阳性对照: 名单内的 A 真的走到了仓库 (证明上面的「没碰」不是入口根本没跑)
         assertThat(service.tryResume("F-A", 1L, "回到刚才那个", s -> Optional.empty(), s -> List.of())).isEmpty();
-        verify(repo).findSuspendedByFactoryAndUser("F-A", 1L);
+        assertThat(service.tryResumeSelectedTask("F-A", 1L, "WORK_PROCESS_TASK_COMPLETE", "继续报工", false,
+                s -> List.of(), null)).isEmpty();
+        verify(repo, org.mockito.Mockito.times(2)).findSuspendedByFactoryAndUser("F-A", 1L);
     }
 }

@@ -224,13 +224,32 @@ public class ConversationTaskStateService {
                                        Function<String, List<String>> intentNames,
                                        BiFunction<String, String, String> paramLabels) {
         if (!isEnabledFor(factoryId)) return Optional.empty();
-        List<ConversationSession> stack = stack(factoryId, userId);
-        Optional<ConversationSession> target = TaskContinuationRule.resumeTarget(input, stack, phraseIntent, intentNames);
-        if (target.isEmpty()) return Optional.empty();
-        ConversationSession session = target.get();
+        return TaskContinuationRule.resumeTarget(input, stack(factoryId, userId), phraseIntent, intentNames)
+                .flatMap(session -> resume(session, intentNames, paramLabels));
+    }
+
+    /** 识别和写入准入通过后，恢复栈中最近挂起的同码任务。 */
+    @Transactional
+    public Optional<Resumed> tryResumeSelectedTask(String factoryId, Long userId, String intentCode,
+                                                   String input, boolean hasNewParameters,
+                                                   Function<String, List<String>> intentNames,
+                                                   BiFunction<String, String, String> paramLabels) {
+        if (!isEnabledFor(factoryId) || intentCode == null || hasNewParameters
+                || input == null || input.isBlank() || TaskContinuationRule.containsValue(input)) {
+            return Optional.empty();
+        }
+        return stack(factoryId, userId).stream()
+                .filter(session -> intentCode.equals(session.getKnownIntentCode()))
+                .findFirst()
+                .flatMap(session -> resume(session, intentNames, paramLabels));
+    }
+
+    private Optional<Resumed> resume(ConversationSession session, Function<String, List<String>> intentNames,
+                                     BiFunction<String, String, String> paramLabels) {
+        LocalDateTime now = clock.get();
         // 同一时刻只留一个在问的任务 (与 startParameterCollection 同口径); 挂起的不受影响
-        sessions.cancelActiveSessionsForUser(factoryId, userId, clock.get());
-        if (!session.resumeFromSuspension(clock.get())) return Optional.empty();
+        sessions.cancelActiveSessionsForUser(session.getFactoryId(), session.getUserId(), now);
+        if (!session.resumeFromSuspension(now)) return Optional.empty();
         String message = resumeMessage(session, intentNames, paramLabels);
         session.addAssistantMessage(message);
         sessions.save(session);
