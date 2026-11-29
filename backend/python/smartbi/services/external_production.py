@@ -230,10 +230,75 @@ def external_production_payload(data: ExternalProduction) -> dict:
 @dataclass
 class ExternalCost:
     snapshots: dict[str, datetime]
-    work_orders: list[asyncpg.Record]
-    issues: list[asyncpg.Record]
+    work_orders: list[dict]
+    issues: list[dict]
     # Labor split by process (Blacklake project_cost_detail labor rows); material has no process.
     process_labor: list[asyncpg.Record] = field(default_factory=list)
+
+
+_COST_FIELDS = ("material_cost", "labor_cost", "total_cost", "unit_cost")
+
+
+def negative_unit_price(issue) -> Decimal | None:
+    """The Blacklake unit price of a positive issue line when it is below zero.
+
+    Mirrors the ETL's ``invalid_valuation`` price checks (``external_cost_etl._issue_values``)
+    but keeps only a negative price on a positive quantity: a material return or zero
+    quantity is also ``invalid_valuation`` there and is a legitimate credit, not an entry error.
+    """
+    if issue.get("price_source") != "invalid_valuation" or (issue.get("quantity") or 0) <= 0:
+        return None
+    reported, moving = issue.get("cost_unit_price"), issue.get("moving_average_price")
+    if reported:
+        return reported if reported < 0 else None
+    return moving if moving is not None and moving < 0 else None
+
+
+def mark_unreliable_costs(work_orders, issues) -> tuple[list[dict], list[dict]]:
+    """Withhold Blacklake work-order cost that includes a negatively priced issue line.
+
+    Blacklake's own work-order totals already sum such a line, so the order's material,
+    labor, total and unit cost cannot be trusted. Every reader of ``load_external_cost``
+    (cost page, fixed BI, chart planner, Blacklake ask, yield) therefore sees ``None``
+    cost and the existing "cost missing" handling keeps it out of every sum. The source
+    values stay on the row under ``raw_*`` together with the offending lines, so the page
+    can show a visible "cost unreliable" marker and the alert can name them.
+    """
+    issues = [dict(row) for row in issues]
+    bad_lines = defaultdict(list)
+    for issue in issues:
+        price = negative_unit_price(issue)
+        if price is not None and issue.get("work_order_code"):
+            bad_lines[issue["work_order_code"]].append(issue)
+    orders = []
+    for row in work_orders:
+        order = dict(row)
+        lines = bad_lines.get(order["work_order_code"], [])
+        order["cost_unreliable"] = bool(lines)
+        order["unreliable_lines"] = lines
+        if lines:
+            for name in _COST_FIELDS:
+                order[f"raw_{name}"] = order.get(name)
+                order[name] = None
+        orders.append(order)
+    return orders, issues
+
+
+def cost_entry_alerts(issues) -> list[dict]:
+    """One alert per Blacklake issue line whose unit price is negative (an entry error)."""
+    alerts = []
+    for issue in issues:
+        price = negative_unit_price(issue)
+        if price is None:
+            continue
+        alerts.append({
+            "type": "negative_unit_price", "severity": "high",
+            "lineId": issue["line_id"], "issueDate": issue["issue_date"],
+            "workOrderCode": issue["work_order_code"], "materialCode": issue["material_code"],
+            "materialName": issue["material_name"], "unit": issue["unit"],
+            "quantity": issue["quantity"], "unitPrice": price,
+        })
+    return sorted(alerts, key=lambda row: (row["issueDate"], row["workOrderCode"] or "", row["lineId"]))
 
 
 async def load_external_cost(
@@ -278,7 +343,8 @@ async def load_external_cost(
         # An order can consume material on days outside the selected completion range.
         issues = await conn.fetch(
             """SELECT line_id, issue_date, work_order_code, material_code, material_name, unit, quantity,
-                      effective_unit_price, issue_cost, price_source, signed_cost_amount, snapshot_collected_at
+                      effective_unit_price, issue_cost, price_source, signed_cost_amount,
+                      cost_unit_price, moving_average_price, snapshot_collected_at
                FROM fact_external_material_issue
                WHERE factory_id = $1 AND source_system = 'blacklake'
                  AND ((($2::date IS NULL OR issue_date >= $2) AND ($3::date IS NULL OR issue_date <= $3))
@@ -293,7 +359,7 @@ async def load_external_cost(
                ORDER BY work_order_code, process_seq""",
             factory_id, [row["work_order_code"] for row in work_orders],
         )
-    return ExternalCost(snapshots, work_orders, issues, process_labor)
+    return ExternalCost(snapshots, *mark_unreliable_costs(work_orders, issues), process_labor)
 
 
 _MASS_UNITS = {
@@ -355,7 +421,7 @@ def _cost_metrics(entries: list, issues: list, *, issue_snapshot_available: bool
     for order, *_ in entries:
         unit, qty, cost = order["output_unit"], order["output_qty"], _reported_unit_cost(order)
         if cost is None:
-            missing_unit_costs += 1
+            missing_unit_costs += not order.get("cost_unreliable")
         elif unit and qty is not None and qty > 0:
             # Unit cost is per source unit. Keep kg and g separate here so a
             # weighted price never combines unlike denominators.
@@ -364,11 +430,14 @@ def _cost_metrics(entries: list, issues: list, *, issue_snapshot_available: bool
     comparable = [(output, used) for _, output, used, _ in entries if used is not None]
     return {
         "materialCost": _sum_present(order["material_cost"] for order, *_ in entries),
-        "materialCostMissingOrders": sum(order["material_cost"] is None for order, *_ in entries),
+        "materialCostMissingOrders": sum(order["material_cost"] is None and not order.get("cost_unreliable") for order, *_ in entries),
         "laborCost": _sum_present(order["labor_cost"] for order, *_ in entries),
-        "laborCostMissingOrders": sum(order["labor_cost"] is None for order, *_ in entries),
+        "laborCostMissingOrders": sum(order["labor_cost"] is None and not order.get("cost_unreliable") for order, *_ in entries),
         "totalCost": _sum_present(order["total_cost"] for order, *_ in entries),
-        "costMissingOrders": sum(order["total_cost"] is None for order, *_ in entries),
+        "costMissingOrders": sum(order["total_cost"] is None and not order.get("cost_unreliable")
+                                 for order, *_ in entries),
+        # Withheld by mark_unreliable_costs: Blacklake summed a negatively priced issue line.
+        "costUnreliableOrders": sum(bool(order.get("cost_unreliable")) for order, *_ in entries),
         "unitCosts": [
             {
                 "unit": unit,
@@ -410,6 +479,7 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
         "stale": any(datetime.now(timezone.utc) - at > timedelta(hours=36) for at in data.snapshots.values()),
         "permissionMessage": permission_message,
         "summary": None, "daily": [], "products": [], "workOrders": [], "materialIssues": [],
+        "alerts": [],
     }
     if permission_message:
         return result
@@ -443,7 +513,15 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
             "inputByUnit": _quantities(related), "yieldRate": output * 100 / used if used is not None else None,
             "yieldUnavailableReason": reason,
             "processLabor": process_by_order[code],
-            "processLaborMatchesOrder": _process_labor_matches(order["labor_cost"], process_by_order[code]),
+            "processLaborMatchesOrder": _process_labor_matches(order.get("raw_labor_cost", order["labor_cost"]), process_by_order[code]),
+            "costUnreliable": bool(order.get("cost_unreliable")),
+            "rawMaterialCost": order.get("raw_material_cost"), "rawTotalCost": order.get("raw_total_cost"),
+            "unreliableLines": [
+                {"lineId": line["line_id"], "materialCode": line["material_code"],
+                 "materialName": line["material_name"], "unit": line["unit"],
+                 "quantity": line["quantity"], "unitPrice": negative_unit_price(line)}
+                for line in order.get("unreliable_lines", [])
+            ],
         })
 
     def metrics(group):
@@ -478,7 +556,9 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
             "materialCode": row["material_code"], "materialName": row["material_name"], "unit": row["unit"],
             "quantity": row["quantity"], "effectiveUnitPrice": row["effective_unit_price"],
             "issueCost": row["issue_cost"], "priceSource": row["price_source"],
+            "negativeUnitPrice": negative_unit_price(row),
         }
         for row in issues
     ]
+    result["alerts"] = cost_entry_alerts(issues)
     return result
