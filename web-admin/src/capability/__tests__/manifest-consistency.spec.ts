@@ -115,4 +115,13 @@ describe('CARD_MANIFEST <-> CapabilityGate usage consistency', () => {
         violations.map((v) => v.id).join(', '),
     ).toEqual([]);
   });
+
+  it('Dashboard.vue region card :requires matches the manifest (one vocabulary, LSM-REGION-GATE-1129)', () => {
+    const entry = CARD_MANIFEST.find((c) => c.id === 'dashboard_region_sales')!;
+    const vue = readFileSync(join(VIEWS_DIR, 'smart-bi', 'Dashboard.vue'), 'utf-8');
+    const m = /<CapabilityGate\s+card-id="dashboard_region_sales"\s+:requires="\[([^\]]*)\]"/.exec(vue);
+    expect(m, 'region card CapabilityGate not found in Dashboard.vue').not.toBeNull();
+    const inline = m![1].split(',').map((x) => x.trim().replace(/['"]/g, ''));
+    expect(inline).toEqual(entry.requires);
+  });
 });

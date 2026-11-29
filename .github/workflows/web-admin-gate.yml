@@ -117,6 +117,13 @@ on:
     types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
+  # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发 (派发时 changes 一律 run=true)
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: '对比基线 SHA（公开仓库手动派发时代替 PR base）'
+        required: false
+        default: ''
 
 concurrency:
   # An unrelated label must never cancel a queued or running gate for this PR.
@@ -133,7 +140,7 @@ jobs:
   # 可信 base 路由验证合并组来源、心跳、空闲槽与队列，再输出 runner。
   changes:
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci-hosted' || github.event.label.name == 'java-full-ready' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -206,7 +213,7 @@ jobs:
     # 2026-11-19 (Steve「其他检查也上 mini」): 本仓库分支 PR / 合并队列且 changes 路由给了 cretas-mini 时跑 canada-mini
     # 共用槽池 (macOS arm64; setup-node 装 darwin node), 否则托管; fork PR / ci-hosted 标签一律托管。表达式逐字登记在
     # scripts/tests/test-public-repo-hosted-only.sh 的 SELF_HOSTED_ALLOWED。
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || (github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     # 2026-09-15: 自托管 job 一律带超时 (正常 21–25 分钟含 npm ci + vue-tsc; 见 rn-gate.yml jest 的 20 小时事故)
     timeout-minutes: 45
     defaults:
@@ -235,7 +242,7 @@ jobs:
         if: ${{ needs.changes.outputs.run != 'false' }}
         working-directory: .
         env:
-          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
+          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before || inputs.base_sha }}
           I18N_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then

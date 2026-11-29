@@ -8,6 +8,8 @@ import { formatDateTimeCell } from '@/utils/tableFormatters';
 import {
   summarizeBatch, toMaterialDetail, fetchAllPages, mapWithConcurrency, KPI_BATCH_CAP, type MaterialDetail,
 } from './bomAchievementSummary';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildBomAchievementAiContexts } from './bomAchievementAiContexts';
 
 // ---------- auth ----------
 const authStore = useAuthStore();
@@ -25,6 +27,9 @@ const tableData = computed(() => {
   return allRows.value.slice(start, start + pagination.value.size);
 });
 const dateRange = ref<[string, string] | null>(null);
+// 「问 AI」上下文要分清「没加载 / 加载失败 / 真的没有批次」
+const bomLoaded = ref(false);
+const bomLoadError = ref('');
 
 // Per-batch expanded detail (materialConsumptions)
 const expandedDetails = ref<Record<number, MaterialDetail[]>>({});
@@ -104,6 +109,7 @@ async function loadData() {
   if (!factoryId.value) return;
 
   loading.value = true;
+  bomLoadError.value = '';
   try {
     const all = await fetchAllPages<BatchRow>(async (page, size) => {
       const params: Record<string, unknown> = { page, size, status: 'COMPLETED' };
@@ -130,9 +136,11 @@ async function loadData() {
     if (pagination.value.page > lastPage) pagination.value.page = lastPage;
   } catch (error: any) {
     console.error('Failed to load batches:', error);
+    bomLoadError.value = error?.message || '加载批次数据失败';
     if (!error?.actionHint) ElMessage.error('加载批次数据失败');
   } finally {
     loading.value = false;
+    bomLoaded.value = true;
   }
 }
 
@@ -195,6 +203,15 @@ const kpiCaliber = computed(() => {
   if (k.ratedCount === k.total) return `基于全部 ${k.total} 个批次`;
   return `仅基于 ${k.ratedCount}/${k.total} 个有计划数据的批次`;
 });
+
+usePageAiContexts('BOM用量对比', computed(() => buildBomAchievementAiContexts({
+  rows: allRows.value,
+  kpi: kpi.value,
+  caliber: kpiCaliber.value,
+  dateRange: dateRange.value,
+  loaded: bomLoaded.value,
+  loadError: bomLoadError.value,
+})));
 
 // ---------- expand row ----------
 async function handleExpandChange(row: BatchRow, expandedRows: BatchRow[]) {

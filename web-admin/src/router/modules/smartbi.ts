@@ -5,6 +5,7 @@
 import type { RouteRecordRaw } from 'vue-router';
 import { buildHubRedirect, buildPathRedirect } from '../analysisHubRedirect';
 import { fixedBiRoute } from '../fixedBiRoute';
+import { withPageAiChat } from '../withPageAiChat';
 const platformAdminOnlyRoles = ['platform_admin'];
 
 const smartBIRoutes: RouteRecordRaw[] = [
@@ -65,7 +66,7 @@ const smartBIRoutes: RouteRecordRaw[] = [
       {
         path: 'data-completeness',
         name: 'SmartBIDataCompleteness',
-        component: () => import('@/views/smart-bi/DataCompletenessView.vue'),
+        component: withPageAiChat(() => import('@/views/smart-bi/DataCompletenessView.vue')),
         meta: {
           requiresAuth: true, title: '数据完整度', icon: 'Checked', module: 'analytics',
         },

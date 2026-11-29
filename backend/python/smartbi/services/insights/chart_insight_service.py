@@ -498,13 +498,20 @@ _MONTH = r"(?:0?[1-9]|1[0-2])"
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 _WEEK = r"(?:0?[1-9]|[1-4]\d|5[0-3])"
 _ISO_DAY = rf"{_YEAR}-{_MONTH}-{_DAY}"
+# B019: a bare 「N日/N号」 is a calendar day only when it is not a span of days. 「近30日」「连续5日」
+# 「7日内」 state a count of days, so the number must still be checked against the chart data.
+_DAY_SPAN_PREFIXES = ("近", "最近", "过去", "连续", "持续", "前", "后", "共", "累计", "超过", "不足", "约", "仅", "满", "每")
+_BARE_DAY = (
+    "".join(rf"(?<!{prefix})" for prefix in _DAY_SPAN_PREFIXES)
+    + rf"{_DAY}\s*[日号](?!\s*(?:内|以来|以上|以下|左右|之内|平均|均))"
+)
 _CALENDAR_REFERENCE_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?<!\d[-/])(?:"
     rf"{_ISO_DAY}/{_ISO_DAY}"
     rf"|{_YEAR}(?:-{_MONTH}(?:-{_DAY})?|/{_MONTH}(?:/{_DAY})?|\.{_MONTH}\.{_DAY})"
     rf"|{_MONTH}[-/]{_DAY}"
     rf"|{_YEAR}\s*年(?:\s*{_MONTH}\s*月(?:\s*{_DAY}\s*[日号])?)?"
-    rf"|{_MONTH}\s*月(?:\s*{_DAY}\s*[日号])?|{_DAY}\s*[日号]"
+    rf"|{_MONTH}\s*月(?:\s*{_DAY}\s*[日号])?|{_BARE_DAY}"
     rf"|(?:{_YEAR}-?)?W{_WEEK}|(?:{_YEAR}\s*)?Q[1-4]"
     rf"|(?:第\s*)?{_WEEK}\s*周|(?:第\s*)?[1-4]\s*(?:季度|季)"
     r")(?![A-Za-z0-9_]|[./-]\d)",

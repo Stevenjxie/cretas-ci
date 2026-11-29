@@ -159,6 +159,51 @@ class PythonLLMClientAnalysisTransportContractTest {
         }
     }
 
+    /**
+     * B019: the #2058 post-deploy check only saw 「当前时间范围内暂无销售数据」, which SalesAnalysisServiceImpl
+     * returns from buildEmptyDashboard() without calling the model. These cases cover a data-bearing analysis:
+     * a multi-row sales prompt, a chunked CJK reply, reuse inside the pool window and a fresh socket after it.
+     */
+    @Test
+    void dataBearingAnalysisReusesWarmConnectionThenOpensFreshOneAfterIdleWindow() throws Exception {
+        String prompt = salesRowsPrompt(400);
+        String content = "本期销售额前三产品合计占比 62.4%，其中 10 月与 11 月对比如下。".repeat(300);
+        String reply = new ObjectMapper().writeValueAsString(java.util.Map.of("choices", List.of(java.util.Map.of(
+                "message", java.util.Map.of("content", content), "finish_reason", "stop"))));
+        try (var server = new MockWebServer()) {
+            for (int i = 0; i < 3; i++) server.enqueue(new MockResponse().setChunkedBody(reply, 1024));
+            var client = client(server.url("/").toString().replaceFirst("/$", ""));
+
+            var first = analyze(client, prompt);
+            var warm = analyze(client, prompt);
+            TimeUnit.MILLISECONDS.sleep(4_600);
+            var afterIdle = analyze(client, prompt);
+
+            for (var result : List.of(first, warm, afterIdle)) {
+                assertThat(result.getContent()).as("analysis error: %s", result.getErrorMessage()).isEqualTo(content);
+            }
+            var sent = List.of(server.takeRequest(1, TimeUnit.SECONDS), server.takeRequest(1, TimeUnit.SECONDS),
+                    server.takeRequest(1, TimeUnit.SECONDS));
+            for (var request : sent) {
+                assertThat(request).isNotNull();
+                assertThat(request.getBody().readUtf8()).contains("2026-11-30").contains("2026-10-01");
+            }
+            assertThat(sent).extracting(okhttp3.mockwebserver.RecordedRequest::getSequenceNumber)
+                    .as("warm call reuses the socket; the call after the pool window opens a new one")
+                    .containsExactly(0, 1, 0);
+        }
+    }
+
+    private static String salesRowsPrompt(int rows) {
+        var prompt = new StringBuilder("按月对比销售数据（跨 10 月与 11 月）：\n");
+        for (int i = 0; i < rows; i++) {
+            int day = i % 30 + 1;
+            String date = i < rows / 2 ? String.format("2026-10-%02d", day) : String.format("2026-11-%02d", day);
+            prompt.append(date).append(",产品").append(i % 17).append(",销售额 ").append(1000 + i * 7).append(" 元\n");
+        }
+        return prompt.toString();
+    }
+
     @Test
     void doesNotReplayAPostWhenServerReadsItAndDisconnects() throws Exception {
         try (var server = new MockWebServer()) {

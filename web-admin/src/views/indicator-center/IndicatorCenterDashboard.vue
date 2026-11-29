@@ -264,6 +264,8 @@ import ProductProductionResults from './ProductProductionResults.vue';
 import IndicatorApplicability from '@/components/indicators/IndicatorApplicability.vue';
 import { isValidPeriod } from './actualFlowPeriod';
 import { i18n } from '@/i18n';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildIndicatorCenterAiContexts } from './indicatorCenterAiContexts';
 
 const authStore = useAuthStore();
 const route = useRoute();
@@ -375,6 +377,15 @@ const filteredIndicators = computed(() => {
   }
   return list;
 });
+
+// 问 AI (B525): 内嵌在经营分析里时外层用 providePageAiScope(false) 关掉, 这里照常登记即可。
+usePageAiContexts('指标中心', computed(() => buildIndicatorCenterAiContexts({
+  indicators: filteredIndicators.value,
+  stats: stats.value,
+  periodLabel: periodLabel.value,
+  periodError: periodError.value,
+  loading: loading.value,
+})));
 
 async function loadList() {
   const currentFactoryId = factoryId.value;

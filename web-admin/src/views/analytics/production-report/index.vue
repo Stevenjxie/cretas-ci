@@ -11,6 +11,8 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import DateWindowFallbackNotice from '@/components/common/DateWindowFallbackNotice.vue';
 import { loadErrorText } from '@/utils/listEmptyState';
 import { resolveWindowWithFallback, type DateWindow } from '@/utils/dateWindowFallback';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildProductionReportAiContexts } from './productionReportAiContexts';
 
 interface ProductionData {
   productTypeId: string;
@@ -52,6 +54,9 @@ const loadError = ref('');
 // 默认窗口（今日/本周/本月）没数据时自动回退到最近有数据的区间，并明示；用户可一键切回原窗口。
 const windowNotice = ref('');
 const windowFellBack = ref(false);
+// 「问 AI」上下文要报实际展示的区间 (回退后与所选不同) 和是否已加载过。
+const shownWindow = ref<DateWindow | null>(null);
+const productionLoaded = ref(false);
 const PERIOD_LABEL: Record<string, string> = { today: '今日', week: '最近 7 天', month: '本月' };
 
 // 图表实例
@@ -149,22 +154,35 @@ async function loadProductionData(opts: { fallback?: boolean } = {}) {
         original, windowLabel: label, fetchWindow: fetchProduction, hasData: (d) => d.length > 0,
       });
       productionData.value = outcome.data;
+      shownWindow.value = outcome.window;
       windowNotice.value = outcome.notice;
       windowFellBack.value = outcome.fellBack;
     } else {
       productionData.value = await fetchProduction(original);
+      shownWindow.value = original;
     }
     await nextTick();
     updateChart();
   } catch (error) {
     console.error('加载生产数据失败:', error);
     productionData.value = [];
+    shownWindow.value = null;
     loadError.value = loadErrorText(error, '加载生产数据失败');
     ElMessage.error('加载生产数据失败，请重试');
   } finally {
     loading.value = false;
+    productionLoaded.value = true;
   }
 }
+
+usePageAiContexts('车间实时生产报表', computed(() => buildProductionReportAiContexts({
+  rows: productionData.value,
+  loaded: productionLoaded.value,
+  loadError: loadError.value,
+  periodLabel: periodOptions.find((o) => o.value === selectedPeriod.value)?.label ?? '',
+  window: shownWindow.value,
+  windowNotice: windowNotice.value,
+})));
 
 function initChart() {
   const chartEl = document.getElementById('production-bar-chart');

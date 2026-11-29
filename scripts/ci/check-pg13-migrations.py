@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check migration changes in an isolated PostgreSQL 13 service container."""
+"""Check migration changes in an isolated PostgreSQL 13 service container (or job-local server)."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -70,8 +71,21 @@ def mask_literals_and_comments(sql):
     return "".join(parts)
 
 
+LOCAL_PREFIX = "local:"
+
+
 def psql(container, sql, *, db="postgres", transaction=False):
-    command = ["docker", "exec", "-i", container, "psql", "-X", "-qAt", "-U", "postgres",
+    # "local:<port>": a throwaway PostgreSQL 13 server started by the job itself on a
+    # self-hosted macOS runner (CI_RUNNER_ALL_MINI), where service containers are unsupported.
+    # PG13_PSQL names its psql binary; the server version check in main() still applies.
+    if container.startswith(LOCAL_PREFIX):
+        port = container[len(LOCAL_PREFIX):]
+        if not port.isdigit():
+            raise RuntimeError(f"invalid local PostgreSQL target: {container!r}")
+        target = [os.environ.get("PG13_PSQL", "psql"), "-h", "127.0.0.1", "-p", port]
+    else:
+        target = ["docker", "exec", "-i", container, "psql"]
+    command = [*target, "-X", "-qAt", "-U", "postgres",
                "-d", db, "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse"]
     if transaction:
         command.append("--single-transaction")
@@ -177,7 +191,7 @@ def replay_java(container, changed):
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--container", required=True, help="ID of the disposable PostgreSQL 13 container")
+    args.add_argument("--container", required=True, help="ID of the disposable PostgreSQL 13 container, or local:<port> for a job-local server")
     args.add_argument("--base", required=True, help="Base commit of the checked-out PR or merge group")
     options = args.parse_args()
     try:

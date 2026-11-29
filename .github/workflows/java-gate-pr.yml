@@ -20,6 +20,8 @@ on:
     types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
+  # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发 (派发时 changes 一律 run=true)
+  workflow_dispatch:
 
 concurrency:
   # merge_group 下没有 pull_request.number: 若只用它, 所有队列运行同组互相取消 ⇒ 回落到 github.ref
@@ -47,7 +49,7 @@ jobs:
   changes:
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci-hosted' || github.event.label.name == 'java-full-ready' }}
     # 可信 base 路由验证合并组来源、心跳、空闲槽与队列，再输出 runner / mini_window。
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -116,14 +118,15 @@ jobs:
     # 2026-11-18 (Steve「直接开始接托管那边的部分」) 上 canada-mini; 2026-11-19 21:5x 改为共用槽池 (标签 cretas-mini):
     # 白天只派第 3 片, 夜间 (mini_window=full) 派第 2、3 片; 其余并行在托管。近 60 次成功 run 实测 fast 一片
     # mini 7.2 分钟 vs 托管 12.6 分钟 + 排队 17-20 分钟, 夜里槽多就多派一片。
-    # (不派第 0 片: 2026-11-19 它在 mini 上有 OOM, 另一条线在查。) fork PR / ci-hosted 仍托管。
-    runs-on: ${{ (matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    # (老路由不派第 0 片: 2026-11-19 它在 mini 上有 OOM; 2026-11-28/29 备用仓库开关下第 0 片在 mini 上三轮全绿。) fork PR / ci-hosted 仍托管。
+    runs-on: ${{ ((vars.CI_RUNNER_ALL_MINI == '1' || vars.CI_RUNNER_JAVA_MINI == '1') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || ((matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3]
     # 2026-11-14: 正常一片 ≤16 分钟; 卡死会拖到平台 55 分钟取消。30 分钟必然是异常。
-    timeout-minutes: 30
+    # 2026-11-29: 35 = 下面 step 在自建机上的 30 分钟 + 签出/装 JDK/收尾; 托管机仍由 step 22 分钟先拦。
+    timeout-minutes: 35
     # GitHub-hosted (public repo: 4 vCPU / 16 GB): one shared surefire fork (Maven default) at 6g (2026-11-19: 10g→6g, 上下文缓存上限 8, 见 step 内根因)。
     # 下面 2026-11-14 那段是降到 10g 时的历史记录。
     # 2026-11-14: 12g→10g (Maven 保持 2g: 1g 实测编译测试就 OOM)。实测 (PR #1700 MEMGUARD): 存活堆 >8g (8g 会 GC 死循环后 OOM), 12g 吃光整机
@@ -240,8 +243,10 @@ jobs:
       # 1) 主兜底在 fork 里: src/test 的 IdleWatchdogTestExecutionListener, 7 分钟没有任何 JUnit 事件就
       #    打线程转储并 halt fork ⇒ surefire 报失败 (不是跳过)。
       # 2) 这里的 step 超时是第二道: 正常一片 ≤16 分钟 (含编译/下依赖), 25 分钟必然是卡死。
+      # 2026-11-29 (备用仓库 #2884): mini 上 4 片并发 + 同机 llama-server 占约 3 核时, 两片 0 失败跑到 22 分钟被掐
+      #   (同头前一轮 9-17 分钟)。自建机放宽到 30 分钟; 卡死仍由 fork 内 7 分钟看门狗先拦。托管机不变。
       - name: Compile all Java tests and run high-signal gates
-        timeout-minutes: 22
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 22 || 30 }}
         working-directory: backend/java/cretas-api
         env:
           MAVEN_OPTS: -Xmx2g
@@ -292,7 +297,7 @@ jobs:
     # 2026-11-18 mini 优先、满了溢出: 先看 changes 作业的路由输出 (mini 排队 >= 阈值 / 读不到 -> ubuntu-latest),
     # 守卫照旧串在后面, 路由输出只能把作业从 mini 挪到托管, fork PR 无论如何落托管。
     # ⚠️ 这一行是闸 scripts/tests/test-public-repo-hosted-only.sh 里唯一放行的表达式, 逐字钉住。
-    runs-on: ${{ (matrix.shard >= 3 || needs.changes.outputs.mini_window == 'full') && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ ((vars.CI_RUNNER_ALL_MINI == '1' || vars.CI_RUNNER_JAVA_MINI == '1') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || ((matrix.shard >= 3 || needs.changes.outputs.mini_window == 'full') && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     # 分片 (2026-11-10): 类清单 scripts/ci/java-gate-pg-tests.txt (一行一类, 新类追加到文件末尾)。
     strategy:
       fail-fast: false
@@ -453,7 +458,7 @@ jobs:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'ci-hosted' && github.event.label.name != 'java-full-ready') && 'fast-contracts (ignored label)' || 'fast-contracts' }}
     needs: [changes, fast-contracts-shard]
     if: ${{ always() && needs.changes.result != 'skipped' }}
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || (github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     timeout-minutes: 5
     # actions: read 只给判定脚本查「同一头 SHA 上有没有更新的 run」(被并发组取消 ⇒ 结论交给那条)。
     permissions:
@@ -485,7 +490,7 @@ jobs:
     if: ${{ always() && needs.changes.result != 'skipped' }}
     # 和 PG 分片同一条自建路由 (见 postgres-reversal-concurrency-shard 注释): PG 这条线首尾的小作业也在 mini 上,
     # 否则托管机排队 (2026-11-18 实测全仓 94 个 run 在排) 时, 分片要等托管机上的这个作业, mini 省下的排队又被吃回去。
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || (github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     timeout-minutes: 5
     # actions: read 只给判定脚本查「同一头 SHA 上有没有更新的 run」(被并发组取消 ⇒ 结论交给那条)。
     permissions:
@@ -516,7 +521,7 @@ jobs:
     name: factory-restore-cli
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.restore_cli != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
       MAVEN_OPTS: -Xmx2g
@@ -540,9 +545,27 @@ jobs:
           path: ~/.m2/repository
           key: maven-gate-${{ hashFiles('backend/java/cretas-api/pom.xml') }}
           restore-keys: maven-gate-
+      # setup-python 只在托管机上跑: 自建 macOS 上它往 /Users/runner 装, 必失败
+      # (2026-11-28 CI_RUNNER_ALL_MINI 实测「mkdir: /Users/runner: Permission denied」)。
       - uses: actions/setup-python@v5
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           python-version: '3.12'
+      - name: Python >= 3.12 venv (self-hosted)
+        if: ${{ runner.environment != 'github-hosted' }}
+        run: |
+          set -euo pipefail
+          for c in python3.12 python3.13 python3.14 python3; do
+            p=$(command -v "$c" || true)
+            [ -n "$p" ] || continue
+            if "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
+              "$p" -m venv "$RUNNER_TEMP/restore-venv"
+              echo "$RUNNER_TEMP/restore-venv/bin" >> "$GITHUB_PATH"
+              echo "READING: RESTORE_CLI_PYTHON=$p ($("$p" -V 2>&1))"
+              exit 0
+            fi
+          done
+          echo "::error::找不到 >=3.12 的 python (自建 runner)"; exit 1
       - name: Install restore CLI dependency
         run: python3 -m pip install 'psycopg2-binary>=2.9,<3'
       - name: Run and verify the isolated factory restore CLI cases
