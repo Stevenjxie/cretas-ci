@@ -22,6 +22,12 @@ public class DataScopeRouteInterceptor implements HandlerInterceptor {
     public static final String SCOPE_CONFIG_HINT="你的岗位数据范围不是「全工厂」，这里汇总的是全工厂数据，所以不能查看；"
             + "需要的话请工厂总监在网页后台「角色权限 → 数据范围」调整本岗位。";
     public static final String RESOURCE_ATTRIBUTE=DataScopeRouteInterceptor.class.getName()+".resource";
+    /** The active-customer endpoint returns a factory-wide list without row filtering. */
+    public static void requireActiveCustomerScope(DataScopeContext context) {
+        if (context != null && context.getScope() != DataScope.ALL)
+            throw new BusinessException(403, "当前数据范围不支持此快捷查询或批量操作，请使用主列表")
+                    .withCode(DATA_SCOPE_UNSUPPORTED).withHint(SCOPE_CONFIG_HINT);
+    }
     private record Resource(String root,String table,List<String> keys) {}
     private static final List<Resource> RESOURCES=List.of(
         new Resource("quotes","operational_quotes",List.of("quoteId")),
@@ -137,6 +143,10 @@ public class DataScopeRouteInterceptor implements HandlerInterceptor {
         }
         DataScopeContext context=resolver.resolve(actor.id());
         if (context==null || !factory.equals(context.getFactoryId())) throw new BusinessException(403,"无有效工厂数据身份");
+        if (request.getMethod().equals("GET") && path.equals("customers/active")) {
+            requireActiveCustomerScope(context);
+            return true;
+        }
         if (context.getScope()==DataScope.ALL) return true;
         if (request.getMethod().equals("GET") && path.equals("warehouse/receiving/tasks")
                 && ((HandlerMethod) handler).getBeanType().equals(com.cretas.aims.controller.warehouse.WarehouseReceivingController.class)

@@ -70,11 +70,7 @@ public class CustomerActiveTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行活跃客户查询 - 工厂ID: {}", factoryId);
 
-        if (businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context))
-                .creatorIds() != null) {
-            throw new com.cretas.aims.exception.BusinessException(403,
-                    com.cretas.aims.security.DataScopeRouteInterceptor.SCOPE_CONFIG_HINT);
-        }
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
 
         Integer limit = getInteger(params, "limit", 50);
 

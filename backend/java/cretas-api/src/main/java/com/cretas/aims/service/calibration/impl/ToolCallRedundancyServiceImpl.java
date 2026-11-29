@@ -74,7 +74,7 @@ public class ToolCallRedundancyServiceImpl implements ToolCallRedundancyService 
         String input = rawInput instanceof String text ? text : null;
         return switch (toolName) {
             // Recheck current row scope and price visibility even within the same session.
-            case "customer_search", "purchase_order_list", "purchase_order_period_summary" -> true;
+            case "customer_search", "customer_active", "batch_trace_by_customer_date", "purchase_order_list", "purchase_order_period_summary" -> true;
             // The session/parameter cache has no current ledger scope or amount permissions.
             case "report_finance", "finance_stats", "report_payment_status", "payment_status", "accounts_receivable_aging",
                     "finance_roe", "finance_roa", "finance_dupont", "finance_liquidity",

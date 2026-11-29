@@ -81,6 +81,10 @@ public class BusinessRowScope {
                 : new RecordAccess(recordCreatorsForContext(context), context.getRoleCode(), true);
     }
 
+    public void requireActiveCustomerScopeForExecution(String factoryId, Long userId, String userRole) {
+        DataScopeRouteInterceptor.requireActiveCustomerScope(executionContext(factoryId, userId, userRole));
+    }
+
     public record RecordAccess(List<Long> creatorIds, String role, boolean factoryUser) {}
 
     private List<Long> recordCreatorsForContext(DataScopeContext context) {
