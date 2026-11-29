@@ -25,7 +25,7 @@ import time
 from typing import Optional
 import asyncpg
 from fastapi import HTTPException
-from smartbi.canonical.aliases import to_canonical
+from smartbi.canonical.aliases import to_capability_canonical
 from smartbi.tenant_ctx import get_factory_id
 
 
@@ -127,7 +127,7 @@ class CapabilityCalculator:
 
         canonical_fields: set[str] = set()
         for row in rows:
-            canonical = to_canonical(row["original_name"])
+            canonical = to_capability_canonical(row["original_name"])
             if canonical:
                 canonical_fields.add(canonical)
         return canonical_fields

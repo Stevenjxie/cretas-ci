@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import CapabilityGate from '../CapabilityGate.vue';
+import { CARD_MANIFEST } from '@/capability/card-manifest';
 
 // Mock the composable — components under test should not exercise real composable logic
 const mockState = {
@@ -102,5 +103,30 @@ describe('CapabilityGate', () => {
     });
     expect(wrapper.text()).toContain('当前权限下不显示金额');
     expect(wrapper.text()).not.toContain('AMOUNT CONTENT');
+  });
+
+  // LSM-REGION-GATE-1129: 区域销售分布卡用 manifest 里真实的 requires, 后端 capability 认得
+  // 区域/销售额列后输出 store_name + net_amount, 卡片放行; 否则仍是同一句话术。
+  describe('dashboard_region_sales gate (manifest requires)', () => {
+    const requires = CARD_MANIFEST.find((c) => c.id === 'dashboard_region_sales')!.requires;
+    const mountRegion = () => mount(CapabilityGate, {
+      props: { requires, cardId: 'dashboard_region_sales' },
+      slots: { default: '<div class="card-content">REGION RANKING</div>' },
+      global: { stubs: globalStubs },
+    });
+
+    it('passes when capability reports the canonical region and amount fields', () => {
+      mockState.available.value = new Set(['date', 'store_name', 'net_amount']);
+      const wrapper = mountRegion();
+      expect(wrapper.html()).toContain('REGION RANKING');
+      expect(wrapper.find('.capability-placeholder').exists()).toBe(false);
+    });
+
+    it('stays gated with the same copy when only date/product_name/qty_sold exist', () => {
+      mockState.available.value = new Set(['date', 'product_name', 'qty_sold']);
+      const wrapper = mountRegion();
+      expect(wrapper.html()).not.toContain('REGION RANKING');
+      expect(wrapper.text()).toContain('该分析所需的数据维度当前工厂暂未提供，上传相关数据后即可查看');
+    });
   });
 });
