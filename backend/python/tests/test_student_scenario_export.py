@@ -1,4 +1,5 @@
 """Offline checks at the scenario export CLI boundary."""
+import hashlib
 import json
 from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import Mock
@@ -93,6 +94,49 @@ def test_cli_exports_only_after_both_rechecks(psql, capsys, scope):
     assert "t.secrecy_mode = 'PLAIN'" in sql_of(data)
     assert SECRECY_PREDICATE in sql_of(data)
     assert f"SELECT to_json({SECRECY_PREDICATE}) FROM public.factories f WHERE f.id = 'F006'" in sql_of(secrecy)
+
+
+def test_cli_success_output_excludes_source_values(psql, capsys):
+    first_values = ("张三", "PO-20261129-07", "85.25", "12.75")
+    second_values = ("李四", "PO-20261129-08", "92.25", "18.75")
+    template = "请问{}经手的 {} 订单，按 {}℃ 保温 {} 分钟，合计多少？"
+    first = template.format(*first_values)
+    second = template.format(*second_values)
+    psql.side_effect = [
+        result(ACTIVE),
+        result(["TEXT", first], ["TEXT", second], ["FOLLOWUP", first]),
+        result(True),
+        result(ACTIVE),
+    ]
+
+    assert scenarios.main() == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload.keys() == {"scenario_cards", "audit"}
+    cards = payload["scenario_cards"]
+    assert len(cards) == 2
+    assert payload["audit"]["emitted"] == 2
+    assert payload["audit"]["duplicate"] == 1
+
+    allowed_slot_types = {
+        "redacted_entity", "date", "identifier", "numeric_value", "entity_type", "opaque_slot",
+    }
+    for card in cards:
+        assert card.keys() == {"id", "turn_kind", "structure", "slot_types"}
+        structure = card["structure"]
+        assert card["slot_types"]
+        assert set(card["slot_types"]) <= set(structure) & allowed_slot_types
+        identity = json.dumps([card["turn_kind"], structure], separators=(",", ":"))
+        assert card["id"] == hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    assert {card["turn_kind"] for card in cards} == {"TEXT", "FOLLOWUP"}
+    assert cards[0]["structure"] == cards[1]["structure"]
+
+    # Decode JSON escapes so the full-output check also covers non-ASCII source values.
+    decoded_stdout = json.dumps(payload, ensure_ascii=False)
+    for value in (*first_values, *second_values):
+        assert value not in captured.out
+        assert value not in decoded_stdout
 
 
 @pytest.mark.parametrize("rows", [
