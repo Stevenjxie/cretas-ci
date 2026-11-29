@@ -577,17 +577,21 @@ public class FactoryDataService {
                         t.put("category", ts.category().name());
                         t.put("rows", ts.rows());
                         List<Map<String, Object>> files = new ArrayList<>();
+                        // Same preflight decision as the CHECK gate (FactoryDataRedaction.isHex64DigestCheck).
+                        Set<String> hex64 = sourceMetadata.hex64Columns(ts.table());
                         if (formats.contains(Format.CSV)) {
-                            FactoryDataPackageWriter.Entry e = writer.writeTable(conn, dir + "/csv", schema, ts, factoryId);
+                            FactoryDataPackageWriter.Entry e = writer.writeTable(conn, dir + "/csv", schema, ts, factoryId,
+                                    hex64);
                             requireRows(db, ts, e.rows());
                             files.add(Map.of("path", e.path(), "sha256", e.sha256()));
                         }
                         if (formats.contains(Format.JSON)) {
-                            FactoryDataPackageWriter.Entry e = writer.writeTableJson(conn, dir + "/json", schema, ts, factoryId);
+                            FactoryDataPackageWriter.Entry e = writer.writeTableJson(conn, dir + "/json", schema, ts, factoryId,
+                                    hex64);
                             requireRows(db, ts, e.rows());
                             files.add(Map.of("path", e.path(), "sha256", e.sha256()));
                         }
-                        if (book != null) requireRows(db, ts, writer.addToBook(conn, book, schema, ts, factoryId));
+                        if (book != null) requireRows(db, ts, writer.addToBook(conn, book, schema, ts, factoryId, hex64));
                         t.put("files", files);
                         tables.add(t);
                         total += ts.rows();

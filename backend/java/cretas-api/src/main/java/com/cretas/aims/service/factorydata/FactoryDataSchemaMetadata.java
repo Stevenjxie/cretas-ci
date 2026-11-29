@@ -33,7 +33,22 @@ public final class FactoryDataSchemaMetadata {
     private static final ObjectMapper JSON = new ObjectMapper()
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
-    public record Snapshot(Map<String, Object> schema, Map<String, Object> migrations) {}
+    /**
+     * {@code hex64Columns} ("table.column") is the preflight's record of sensitive columns whose CHECK was
+     * accepted by {@link FactoryDataRedaction#isHex64DigestCheck}; writers emit the hex-64 marker for exactly
+     * these columns so the gate and the writer cannot drift.
+     */
+    public record Snapshot(Map<String, Object> schema, Map<String, Object> migrations, Set<String> hex64Columns) {
+        public Snapshot {
+            hex64Columns = Set.copyOf(hex64Columns);
+        }
+
+        public Set<String> hex64Columns(String table) {
+            String prefix = table + ".";
+            return hex64Columns.stream().filter(key -> key.startsWith(prefix))
+                    .map(key -> key.substring(prefix.length())).collect(Collectors.toUnmodifiableSet());
+        }
+    }
     private record InternalForeignKey(String child, String parent, String name) {}
     private record ConstraintMetadata(List<Map<String, Object>> descriptors, Set<InternalForeignKey> matchFull) {}
 
@@ -85,7 +100,7 @@ public final class FactoryDataSchemaMetadata {
         constraintMetadata = allConstraints.descriptors();
         rejectCrossSchemaReferences(constraintMetadata, schema);
         validateColumnTypes(columnMetadata);
-        validateRedactionConstraints(queries, schema, columnMetadata, constraintMetadata);
+        Set<String> hex64Columns = validateRedactionConstraints(queries, schema, columnMetadata, constraintMetadata);
         rejectMissingInternalParents(queries, database, schema, allConstraints, exportedTables, factoryId);
         structure.put("columns", columnMetadata);
         structure.put("constraints", constraintMetadata);
@@ -114,7 +129,7 @@ public final class FactoryDataSchemaMetadata {
                 || fingerprint.isBlank()) {
             throw new IllegalStateException("源库缺少可验证的 migration ledger，拒绝生成成功 manifest: " + database);
         }
-        return new Snapshot(structure, migrationMetadata);
+        return new Snapshot(structure, migrationMetadata, hex64Columns);
     }
 
     private static List<Map<String, Object>> tableScopes(List<TableScope> tables) {
@@ -576,9 +591,13 @@ public final class FactoryDataSchemaMetadata {
         });
     }
 
-    private static void validateRedactionConstraints(FactoryDataPreflightQueries queries, String schema,
+    /** Returns the sensitive columns ("table.column") whose CHECK is the accepted hex-64 shape. */
+    private static Set<String> validateRedactionConstraints(FactoryDataPreflightQueries queries, String schema,
                                                      List<Map<String, Object>> columns,
                                                      List<Map<String, Object>> constraints) {
+        Map<String, Map<String, Object>> columnsByKey = new java.util.HashMap<>();
+        for (Map<String, Object> c : columns) columnsByKey.put(c.get("table") + "." + c.get("column"), c);
+        Set<String> hex64Columns = new TreeSet<>();
         Map<String, Integer> types = new java.util.HashMap<>();
         Set<String> sensitive = new java.util.HashSet<>();
         for (Map<String, Object> c : columns) {
@@ -651,6 +670,15 @@ public final class FactoryDataSchemaMetadata {
                                 + java.util.regex.Pattern.quote(parts[1])
                                 + "(?![A-Za-z0-9_])", java.util.regex.Pattern.CASE_INSENSITIVE)
                                 .matcher(definition).find()) {
+                            // Narrow allowlist: only "col IS NULL OR col ~ '^[0-9a-f]{64}$'" on
+                            // varchar(>=64). The writer then emits the package-keyed HMAC hex marker,
+                            // which provably satisfies it. Every other CHECK still refuses.
+                            Map<String, Object> column = columnsByKey.get(sensitiveColumn);
+                            if (column != null && FactoryDataRedaction.isHex64DigestCheck(parts[1], definition,
+                                    String.valueOf(column.get("dataType")), column.get("characterMaxLength"))) {
+                                hex64Columns.add(sensitiveColumn);
+                                continue;
+                            }
                             throw new IllegalStateException("敏感列参与 CHECK 约束，无法证明脱敏后仍满足: "
                                     + table + "." + parts[1]);
                         }
@@ -661,6 +689,7 @@ public final class FactoryDataSchemaMetadata {
         } catch (SQLException e) {
             throw new IllegalStateException("无法读取 CHECK 约束安全形状", e);
         }
+        return hex64Columns;
     }
 
     /**
