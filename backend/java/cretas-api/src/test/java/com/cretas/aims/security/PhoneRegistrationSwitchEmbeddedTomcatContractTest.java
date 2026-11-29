@@ -82,15 +82,15 @@ class PhoneRegistrationSwitchEmbeddedTomcatContractTest extends AccountSecurityT
         assertThat(hr.status()).isEqualTo(200);
         assertThat(boss.status()).isEqualTo(200);
         Reply created = post("/F001/users", hr.data().path("token").asText(),
-                Map.of("username", "created-employee", "fullName", "新员工", "password", PASSWORD,
+                Map.of("username", "created_employee", "fullName", "新员工", "password", PASSWORD,
                         "roleCode", "operator", "isActive", true));
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
 
         String resetPassword = "Temporary-Pass-456";
-        Reply reset = post("/auth/reset-password?factoryId=F001&username=created-employee"
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=created_employee"
                 + "&newPassword=" + query(resetPassword), boss.data().path("token").asText(), null);
         assertThat(reset.status()).as(reset.raw()).isEqualTo(200);
-        assertThat(login("F001", "created-employee", resetPassword).status()).isEqualTo(200);
+        assertThat(login("F001", "created_employee", resetPassword).status()).isEqualTo(200);
     }
 
     @Test
