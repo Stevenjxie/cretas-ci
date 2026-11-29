@@ -10,12 +10,18 @@
 ## 为什么不是一个组织变量
 
 第一版写的是 `runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}`。
-**实测不生效**: job 被派成 `labels=ubuntu-latest`, 即 `vars` 在 `runs-on` 求值时读到空。
+**实测不生效**: job 被派成 `labels=ubuntu-latest`, 即**组织变量**在 `runs-on` 求值时读到空。
 排查过并排除的: 变量 `visibility=all`、组织变量对本仓可见(API 查得到)、
 创建时间早于 run、PR 非 fork。
-⇒ `runs-on` 在 job 编排阶段求值, 那时的上下文比步骤里窄, `vars` 用不了。
 
 所以改成**改文件**。代价是要提交一次, 好处是它**确定可用**, 且改了什么一目了然。
+
+⚠️ 2026-11-28 实测 (备用仓库 Stevenjxie/cretas, probe PR #2885): **仓库变量**在 `runs-on` 里读得到。
+据此加了「全部作业上 mini」开关 `vars.CI_RUNNER_ALL_MINI` (下面的 ALL_MINI_*, 托管额度用完时由
+仓库 owner 设为 1, 默认不设 = 托管)。它包在 ALL_MINI_WORKFLOWS 每个 job 的 runs-on 外层, 只对
+本仓库分支 PR / push / 手动派发生效; fork PR、合并组和带 `ci-hosted` 标签的 PR 仍落原路由。
+`vars.X` 在 run 创建时取快照: 改开关只影响之后新建的 run。逐 job 登记与阴性对照在
+scripts/tests/test-public-repo-hosted-only.sh (它 import 本文件的 ALL_MINI_* 定义, 只有一份)。
 
 ## 用法
 
@@ -82,6 +88,93 @@ WORKFLOWS = [
 ]
 
 HOSTED = "    runs-on: ubuntu-latest"
+
+# 「全部作业上 mini」开关 (BACKUP-MINI-RUNNER-1128, Steve「如果额度没有了 那我们就用自建runner跑就好了」)。
+# ⚠️ 唯一定义处: test-public-repo-hosted-only.sh 从这里 import, workflow 里逐字使用。
+# merge_group 一律不走开关 (原路由): 组里可能有经批准的 fork PR, 已登记的 mini 路由要求 mini_group_verified,
+# 开关不重复那套逐项校验 (备用仓库是个人仓库, 没有合并队列)。2026-11-28 独立审查发现。
+_ALL_MINI_GUARDS = (" && github.event_name != 'merge_group' && "
+                    "(github.event_name != 'pull_request' || "
+                    "github.event.pull_request.head.repo.full_name == github.repository) && "
+                    "!contains(github.event.pull_request.labels.*.name, 'ci-hosted')")
+ALL_MINI_SWITCH = "vars.CI_RUNNER_ALL_MINI == '1'" + _ALL_MINI_GUARDS
+ALL_MINI_PREFIX = "${{ (" + ALL_MINI_SWITCH + ") && 'cretas-mini' || "
+ALL_MINI_HOSTED = ALL_MINI_PREFIX + "'ubuntu-latest' }}"
+# Java 两组重分片另有一个常开变量 CI_RUNNER_JAVA_MINI (2026-11-28 organizer39): 备用仓库是私有仓库, 托管机规格小,
+# #2877 上 fast-contracts 4 片被 MEMGUARD 杀 (可用 239-462MB, fork RSS 4.3-6GB), PG 5 片收 shutdown signal,
+# 测试本身 0 失败。备用仓库设 CI_RUNNER_JAVA_MINI=1 常开, 这两组不管额度都上 mini; 其余作业仍由 CI_RUNNER_ALL_MINI 控制。
+# 守卫 (合并组 / fork / ci-hosted) 与 ALL_MINI_SWITCH 完全相同。原仓库 (public, 4 vCPU/16GB) 不设。
+JAVA_MINI_SWITCH = "(vars.CI_RUNNER_ALL_MINI == '1' || vars.CI_RUNNER_JAVA_MINI == '1')" + _ALL_MINI_GUARDS
+JAVA_MINI_PREFIX = "${{ (" + JAVA_MINI_SWITCH + ") && 'cretas-mini' || "
+JAVA_MINI_JOBS = frozenset({
+    ("java-gate-pr.yml", "fast-contracts-shard"),
+    ("java-gate-pr.yml", "postgres-reversal-concurrency-shard"),
+})
+
+
+# fresh-db 专用 Linux 自建机 CI_RUNNER_FRESHDB_LINUX (2026-11-29 organizer39): 备用仓库私有托管机只有 2 核,
+# fresh-db preflight 要 >= 4 核 ⇒ 改迁移/entity 的 PR 在备用仓库上必红; mini 本机是 macOS 跑不了 (要 Linux + Docker)。
+# 落点: canada-mini 上 colima 的 ci 虚拟机 (Ubuntu aarch64, 4 核 / 10GiB, Docker daemon 名 colima-ci,
+# 不挂 rex 主目录), 里面一个只带 cretas-freshdb-linux 标签 (无默认标签) 的 runner canada-freshdb。
+# 只包 fresh-db-progress.yml 的 progress 一个 job; 守卫 (合并组 / fork / ci-hosted) 与 ALL_MINI_SWITCH 完全相同。
+# 备用仓库设 1; 原仓库不设 = 托管。不受 CI_RUNNER_ALL_MINI 影响 (那个开关落 macOS, 这个 job 去不了)。
+FRESHDB_LINUX_LABEL = "cretas-freshdb-linux"
+FRESHDB_LINUX_SWITCH = "vars.CI_RUNNER_FRESHDB_LINUX == '1'" + _ALL_MINI_GUARDS
+FRESHDB_LINUX_PREFIX = "${{ (" + FRESHDB_LINUX_SWITCH + ") && '" + FRESHDB_LINUX_LABEL + "' || "
+FRESHDB_LINUX_JOBS = frozenset({
+    ("fresh-db-progress.yml", "progress"),
+})
+
+
+def switch_prefix(workflow, job):
+    """该 job 应包的开关前缀 (Java 两组重分片 JAVA_MINI_PREFIX, fresh-db FRESHDB_LINUX_PREFIX, 其余 ALL_MINI_PREFIX)。"""
+    if (workflow, job) in FRESHDB_LINUX_JOBS:
+        return FRESHDB_LINUX_PREFIX
+    return JAVA_MINI_PREFIX if (workflow, job) in JAVA_MINI_JOBS else ALL_MINI_PREFIX
+
+
+def switch_allowed(workflow, job):
+    """这个 job 能不能包开关: ALL_MINI_WORKFLOWS 里的 job, 或 FRESHDB_LINUX_JOBS 登记的 job。"""
+    return workflow in ALL_MINI_WORKFLOWS or (workflow, job) in FRESHDB_LINUX_JOBS
+# 带 pull_request / merge_group 触发的工作流: 这里的每个 job 都包开关 (少一个, 额度用完时那个 job 就红)。
+ALL_MINI_WORKFLOWS = frozenset({
+    # fresh-db-progress.yml 不在内: 它要 Linux + Docker daemon (Testcontainers / compose), mini 没有 (只有 lima),
+    # 开关打开也走托管 (2026-11-28 开关实测 preflight「runner OS must be Linux」)。
+    # ops-script-tests.yml 不在内: 被测的是 Linux 服务器上的运维脚本, 测试按 bash 5 + GNU 工具写;
+    # 同次实测 mini 上 bash 3.2 无 mapfile、BSD awk 报错, 18+ 条检查红, 且 30 分钟超时。
+    "crosslang-contract-gate.yml", "factory-agentops-gate.yml",
+    "java-gate-pr.yml", "python-gate.yml", "rn-gate.yml",
+    "secret-regression.yml", "soft-delete-scan-surface.yml", "source-hygiene.yml",
+    "web-admin-gate.yml",
+})
+# services 容器在 macOS 自建 runner 上不支持: 开关打开时 image 为空串 (不起容器), 作业自己在本机起服务。
+# ⚠️ 必须是 `!(开关) && 镜像 || ''`; 反过来的 `开关 && '' || 镜像` 因为 '' 是假值, 永远取到镜像。
+ALL_MINI_SERVICE_IMAGE = "${{ !(" + ALL_MINI_SWITCH + ") && '%s' || '' }}"
+
+
+def unwrap_all_mini(value):
+    """(是否包了开关, 去掉开关后的 runs-on 原值)。没包开关时原样返回。"""
+    prefix = next((p for p in (ALL_MINI_PREFIX, JAVA_MINI_PREFIX, FRESHDB_LINUX_PREFIX) if value.startswith(p)), None)
+    if prefix is None:
+        return False, value
+    inner = value[len(prefix):]
+    if inner == "'ubuntu-latest' }}":
+        return True, "ubuntu-latest"
+    if inner.startswith("(") and inner.endswith(") }}"):
+        return True, "${{ " + inner[1:-len(") }}")] + " }}"
+    return True, None  # 包了开关但里面不是可识别的原路由
+
+
+def _unwrap_line(line):
+    body = line.rstrip("\r")
+    prefix = "    runs-on: "
+    if not body.startswith(prefix):
+        return line
+    value, sep, comment = body[len(prefix):].partition("  #")
+    wrapped, inner = unwrap_all_mini(value)
+    if not wrapped or inner is None:
+        return line
+    return prefix + inner + (sep + comment if sep else "") + line[len(body):]
 SELF = "    runs-on: [self-hosted, cretas]"
 # 2026-09-15: 跑 Maven 测试 fork 的 job 必须落在带 `java` 标签的 8G runner 上 ——
 # 同一台 WSL 上另有两个 4G 的 extra runner(给 jest/web 用), 也带 [self-hosted, cretas],
@@ -123,7 +216,11 @@ DEDICATED.update({name: SELF_QUICK for name in QUICK_WORKFLOWS})
 
 
 def read(p):
-    return io.open(p, "r", encoding="utf-8", newline="").read()
+    """文件内容; ALL_MINI_WORKFLOWS 的开关外层先剥掉, 后面按原字面量判定托管/自建。"""
+    text = io.open(p, "r", encoding="utf-8", newline="").read()
+    if pathlib.Path(p).name in ALL_MINI_WORKFLOWS:
+        text = "\n".join(_unwrap_line(line) for line in text.split("\n"))
+    return text
 
 
 def _count_lines(text, literal):

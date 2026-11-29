@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail-closed preflight for the Aurora-only Fresh DB progress job.
+# Fail-closed preflight for the Fresh DB progress job (hosted, or self-hosted aurora-cretas / canada-freshdb).
 #
 # This script deliberately owns only the runner contract and run-scoped
 # isolation.  The Fresh DB gate remains the owner of PostgreSQL, Flyway,
@@ -59,7 +59,7 @@ require_maven_major_at_least() {
 }
 
 # 2026-10-25: repo is public and CI runs on GitHub-hosted ubuntu-latest (x64, 4 vCPU / 16 GB).
-# The Aurora identity checks (name / ARM64 / colima-ci daemon) only apply to self-hosted runs;
+# The self-hosted identity checks (name aurora-cretas|canada-freshdb / ARM64 / colima-ci daemon) only apply to self-hosted runs;
 # resources, Docker, JDK and Maven are still checked everywhere.
 github_hosted() { [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; }
 
@@ -74,9 +74,10 @@ require_route() {
     [ "$(uname -m)" = aarch64 ] || fail "runner machine must be aarch64/ARM64"
     [ "${RUNNER_OS:-}" = Linux ] || fail "RUNNER_OS must be Linux"
     [ "${RUNNER_ARCH:-}" = ARM64 ] || fail "RUNNER_ARCH must be ARM64"
+    # canada-freshdb: 备用仓库专用, canada-mini 上 colima-ci 虚拟机 (2026-11-29, CI_RUNNER_FRESHDB_LINUX)。
     case "${RUNNER_NAME:-}" in
-        aurora-cretas) ;;
-        *) fail "runner must be aurora-cretas, got ${RUNNER_NAME:-<unset>}" ;;
+        aurora-cretas|canada-freshdb) ;;
+        *) fail "runner must be aurora-cretas or canada-freshdb, got ${RUNNER_NAME:-<unset>}" ;;
     esac
 }
 
