@@ -4,6 +4,23 @@ const { findAuthRequest, findReadonlyPost, READONLY_POST_WHITELIST } = require('
 const { sanitizeUrl, summarizePayload } = require('./sanitizer');
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+// B019: web-admin batches page-view telemetry to POST /api/mobile/{factoryId}/activity-events.
+// That endpoint inserts rows, so a read-only run must not send it; but it is not a business
+// mutation either, so it is aborted before send and counted separately instead of failing the run.
+const ACTIVITY_EVENTS_PATH = /^\/api\/mobile\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/activity-events$/;
+const ACTIVITY_EVENT_KEYS = new Set(['eventId', 'source', 'action', 'route', 'detail', 'occurredAt']);
+
+function pathnameOf(url) {
+  try { return new URL(url).pathname; } catch { return ''; }
+}
+
+function isActivityTelemetry(method, url, body) {
+  if (method !== 'POST' || !ACTIVITY_EVENTS_PATH.test(pathnameOf(url))) return false;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  if (Object.keys(body).length !== 1 || !Array.isArray(body.events) || body.events.length === 0) return false;
+  return body.events.every((event) => event && typeof event === 'object' && !Array.isArray(event)
+    && Object.keys(event).every((key) => ACTIVITY_EVENT_KEYS.has(key)));
+}
 
 function classifyMutation(method, url, whitelist = READONLY_POST_WHITELIST, body = null) {
   const upper = String(method || '').toUpperCase();
@@ -12,6 +29,7 @@ function classifyMutation(method, url, whitelist = READONLY_POST_WHITELIST, body
   if (auth) return { kind: 'auth', entry: auth };
   const readonly = findReadonlyPost(upper, url, whitelist, body);
   if (readonly) return { kind: 'readonly-post', entry: readonly };
+  if (isActivityTelemetry(upper, url, body)) return { kind: 'telemetry' };
   return { kind: 'business-mutation' };
 }
 
@@ -22,6 +40,7 @@ async function installMutationGuard(context, options = {}) {
   const readonlyPostRequests = [];
   const blockedMutationAttempts = [];
   const actualBusinessWriteRequests = [];
+  const suppressedTelemetryRequests = [];
   const allowedByRequest = new WeakMap();
 
   const handler = async (route) => {
@@ -61,6 +80,13 @@ async function installMutationGuard(context, options = {}) {
       return;
     }
 
+    if (classification.kind === 'telemetry') {
+      suppressedTelemetryRequests.push({ ...record, events: requestBody.events.length, blockedBeforeSend: true });
+      allowedByRequest.set(request, classification.kind);
+      await route.abort('blockedbyclient');
+      return;
+    }
+
     blockedMutationAttempts.push({
       ...record,
       requestPayload: summarizePayload(requestBody),
@@ -94,6 +120,7 @@ async function installMutationGuard(context, options = {}) {
     readonlyPostRequests,
     blockedMutationAttempts,
     actualBusinessWriteRequests,
+    suppressedTelemetryRequests,
     recordBlockedConfirmation(url, confirmationType) {
       blockedMutationAttempts.push({
         method: 'UI', url: sanitizeUrl(url), scenario: scenarioRef.value || 'unknown',
@@ -110,6 +137,7 @@ async function installMutationGuard(context, options = {}) {
         blockedMutationAttempts: blockedMutationAttempts.slice(),
         actualBusinessWriteRequests: actualBusinessWriteRequests.slice(),
         actualBusinessWrites: actualBusinessWriteRequests.length,
+        suppressedTelemetryRequests: suppressedTelemetryRequests.slice(),
       };
     },
     async dispose() {
@@ -119,4 +147,4 @@ async function installMutationGuard(context, options = {}) {
   };
 }
 
-module.exports = { MUTATING_METHODS, classifyMutation, installMutationGuard };
+module.exports = { MUTATING_METHODS, classifyMutation, installMutationGuard, isActivityTelemetry };
