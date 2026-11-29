@@ -189,6 +189,17 @@ jobs:
         shell: bash
         run: |
           set -u
+          # 仓库关了 issues(cretas-ci)时没有 issue 可开: 不用 issue, 改由本 job 自身三态退出码报告,
+          # 闸红时本 job 也红(不会把红吞成绿)。has_issues 读不到算仪器坏, 退 2。
+          has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_issues') || { echo "INSTRUMENT DEAD: gh api repo failed"; exit 2; }
+          if [ "$has_issues" != "true" ]; then
+            echo "issues disabled on $GITHUB_REPOSITORY; GATE_RESULT=$GATE_RESULT (no issue opened)"
+            case "$GATE_RESULT" in
+              success) exit 0;;
+              failure) echo "::error::JPA repository 查询启动闸在 main 上失败: $RUN_URL"; exit 1;;
+              *) echo "::error::没量到: 闸结论为 '$GATE_RESULT', 不能当成绿: $RUN_URL"; exit 2;;
+            esac
+          fi
           existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty') || { echo "INSTRUMENT DEAD: gh issue list failed"; exit 2; }
           echo "GATE_RESULT=$GATE_RESULT existing=${existing:-none}"
           case "$GATE_RESULT" in
