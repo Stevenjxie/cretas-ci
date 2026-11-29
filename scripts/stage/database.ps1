@@ -148,7 +148,36 @@ function Initialize-StageSmartBi {
         }
         Invoke-StageSql $database @('-q', '-f', $sharedLinks) *> (Join-Path $run 'smartbi-legacy-shared-links.log')
     }
-    Invoke-StageSmartBiMigrations $dir
+    $version = Invoke-StageSmartBiMigrations $dir
+    # These standalone production SQL files are outside the V* runner. Run
+    # after the base schema and V migrations, including for offline baselines.
+    foreach ($name in @('database/create_smart_bi_share_tokens.sql', 'database/smartbi_retry_migration.sql')) {
+        $file = Join-Path $StageRoot $name
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing SmartBI SQL: $name" }
+        Invoke-StageSql $database @('-q', '-f', $file) *>> (Join-Path $run 'smartbi-standalone.log')
+    }
+    Invoke-StageSql $database @('-q', '-c', 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO smartbi_user; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO smartbi_user')
+    Assert-StageSmartBiSchema
+    $version
+}
+
+function Assert-StageSmartBiSchema {
+    $sql = @'
+SELECT required.item
+FROM (VALUES
+    ('table public.smart_bi_pg_excel_uploads', to_regclass('public.smart_bi_pg_excel_uploads') IS NOT NULL),
+    ('table public.smart_bi_pg_field_definitions', to_regclass('public.smart_bi_pg_field_definitions') IS NOT NULL),
+    ('table public.smart_bi_dynamic_data', to_regclass('public.smart_bi_dynamic_data') IS NOT NULL),
+    ('table public.smart_bi_share_tokens', to_regclass('public.smart_bi_share_tokens') IS NOT NULL),
+    ('column public.smart_bi_pg_excel_uploads.stored_file_path', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='stored_file_path')),
+    ('column public.smart_bi_pg_excel_uploads.retry_count', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='retry_count')),
+    ('column public.smart_bi_pg_excel_uploads.last_error', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='smart_bi_pg_excel_uploads' AND column_name='last_error'))
+) AS required(item, present)
+WHERE NOT required.present
+ORDER BY required.item;
+'@
+    $missing = @(Invoke-StageSql smartbi_stage_db @('-tA', '-c', $sql) | Where-Object { $_ -and $_.Trim() })
+    if ($missing.Count) { throw "SmartBI schema missing: $($missing -join ', ')" }
 }
 
 function Invoke-StageSmartBiMigrations($dir) {
