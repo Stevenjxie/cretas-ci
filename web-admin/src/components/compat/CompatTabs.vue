@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useSlots } from 'vue';
+import { ref, useSlots, watch } from 'vue';
 import { CompatTabPane, CompatSlot } from './declarations';
 import { slotNodes } from './vnode';
 type Name = string | number;
@@ -10,6 +10,9 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [name: Name]; 'tab-change': [name: Name] }>();
 const local = ref<Name>();
 const visited = ref(new Set<Name>());
+watch(() => props.modelValue, value => {
+  if (value !== undefined) visited.value.add(value);
+}, { immediate: true });
 const slots = useSlots();
 function items() {
   return slotNodes(slots.default?.() ?? []).filter(node => node.type === CompatTabPane).map((node, index) => ({
