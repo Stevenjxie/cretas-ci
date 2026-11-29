@@ -20,6 +20,7 @@ async def prepare(dsn, guard, data):
         await conn.close()
         raise RuntimeError('PostgreSQL data directory does not match the temporary instance')
     await conn.execute('CREATE DATABASE foodkb_isolated_test')
+    await conn.execute('CREATE DATABASE cretas_workflow_verify_test')
     await conn.close()
     conn = await asyncpg.connect(dsn)
     if pathlib.Path(await conn.fetchval('SHOW data_directory')).resolve() != data.resolve():
@@ -52,7 +53,7 @@ def main():
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        subprocess.run([str(bin_dir / 'initdb.exe'), '-D', str(data), '-U', 'foodkb_test', '-A', 'trust', '--no-locale'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([str(bin_dir / 'initdb.exe'), '-D', str(data), '-U', 'foodkb_test', '-A', 'trust', '--no-locale', '-E', 'UTF8'], check=True, stdout=subprocess.DEVNULL)
         try:
             subprocess.run([str(bin_dir / 'pg_ctl.exe'), '-D', str(data), '-l', str(folder / 'server.log'), '-o', f'-p {port} -h 127.0.0.1', '-w', 'start'], check=True)
             dsn = f'postgresql://foodkb_test@127.0.0.1:{port}/foodkb_isolated_test'
@@ -61,7 +62,8 @@ def main():
             env = os.environ.copy()
             env['FOOD_KB_ISOLATED_TEST_DSN'] = dsn
             env['FOOD_KB_ISOLATED_TEST_GUARD'] = guard
-            result = subprocess.run([sys.executable, '-m', 'pytest', 'tests/test_food_kb_ingest_postgres.py', '-q', '--disable-warnings'], cwd=python_dir, env=env)
+            env['SMARTBI_PG_DSN'] = dsn.rsplit('/', 1)[0] + '/cretas_workflow_verify_test'
+            result = subprocess.run([sys.executable, '-m', 'pytest', 'tests/test_food_kb_ingest_postgres.py', 'tests/test_f006_boss_question.py', '-q', '--disable-warnings'], cwd=python_dir, env=env)
             print('isolated postgres pytest exit=', result.returncode, flush=True)
             if result.returncode:
                 sys.exit(result.returncode)

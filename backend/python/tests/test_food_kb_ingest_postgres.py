@@ -18,6 +18,7 @@ from tests.test_food_kb_ingest_ownership import SECRET, auth, doc
 
 @pytest.mark.skipif(not os.environ.get('FOOD_KB_ISOLATED_TEST_DSN'), reason='isolated PostgreSQL not configured')
 def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
+    monkeypatch.setenv('INTERNAL_API_SECRET', 'isolated-internal-secret')
     dsn = os.environ['FOOD_KB_ISOLATED_TEST_DSN']
     parsed = urlsplit(dsn)
     assert parsed.scheme == 'postgresql' and parsed.hostname == '127.0.0.1'
@@ -91,6 +92,12 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
         for headers, expected in ((auth(), {1, 3}), (auth('F_B'), {2, 3})):
             result = client.post('/api/food-kb/query', json={'query': 'sufficiently'}, headers=headers).json()
             assert result['success'] and {r['id'] for r in result['data']} == expected
+        internal = {'X-Internal-Secret': 'isolated-internal-secret', 'X-Factory-Id': 'F_A'}
+        result = client.post('/api/food-kb/query', json={'query': 'sufficiently'}, headers=internal)
+        assert result.status_code == 200 and {r['id'] for r in result.json()['data']} == {1, 3}
+        for headers in ({'X-Internal-Secret': 'isolated-internal-secret'}, {'X-Factory-Id': 'F_A'},
+                        {'X-Internal-Secret': 'isolated-internal-secret', 'X-Factory-Id': 'F A'}):
+            assert client.post('/api/food-kb/query', json={'query': 'sufficiently'}, headers=headers).status_code == 401
         asyncio.run(execute("UPDATE food_knowledge_documents SET embedding = '[1,0,0]', search_tokens = 'sufficiently'"))
         from food_kb.services.knowledge_retriever import _retrieval_factory
         for factory, expected in (('F_A', {1, 3}), ('F_B', {2, 3}), (None, {3})):
@@ -180,3 +187,19 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
         asyncio.run(execute(rollback))
         after = asyncio.run(read('SELECT id, factory_id, public_approved FROM food_knowledge_documents ORDER BY id'))
         assert before == after
+        asyncio.run(execute("UPDATE food_knowledge_documents SET source='public-law-source', category='regulation', metadata='{\"law\":\"public law\"}'::jsonb WHERE id=3"))
+        forged = doc(title='forged', content='uniqueforgeryneedle sufficiently long',
+                     category='regulation', source='public-law-source', factory_id='F_B',
+                     metadata={'law': 'public law', 'nested': {'factory_id': 'F_B', 'owner': 'F_B'}})
+        uploaded = client.post('/api/food-kb/ingest', json=forged, headers=auth())
+        assert uploaded.status_code == 200 and uploaded.json()['success']
+        forged_id, = uploaded.json()['doc_ids']
+        row, = asyncio.run(read('SELECT factory_id, public_approved, metadata FROM food_knowledge_documents WHERE id=$1', forged_id))
+        import json
+        metadata = json.loads(row['metadata']) if isinstance(row['metadata'], str) else row['metadata']
+        assert row['factory_id'] == 'F_A' and row['public_approved'] is False
+        assert metadata['nested'] == {}
+        for headers, present in ((auth(), True), (auth('F_B'), False)):
+            response = client.post('/api/food-kb/query', json={'query': 'uniqueforgeryneedle'}, headers=headers)
+            assert response.status_code == 200
+            assert (forged_id in {r['id'] for r in response.json()['data']}) is present

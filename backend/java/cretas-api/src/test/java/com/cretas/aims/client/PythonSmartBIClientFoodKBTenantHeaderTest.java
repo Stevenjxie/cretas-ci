@@ -49,6 +49,17 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
     }
 
     @Test
+    void queryForwardsTenantAndInternalSecret() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = newClient(server);
+        assertThat(client.queryFoodKnowledge(FACTORY, "query", null, 5)).containsEntry("success", true);
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+    }
+
+    @Test
     void submitFeedbackForwardsTenantHeader() throws Exception {
         MockWebServer server = startServer();
         server.enqueue(json("{\"success\":true,\"id\":1}"));

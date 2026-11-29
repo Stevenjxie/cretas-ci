@@ -2349,7 +2349,7 @@ public class PythonSmartBIClient {
      * 食品知识库 RAG 查询
      */
     @SuppressWarnings("unchecked")
-    public Map<String, Object> queryFoodKnowledge(String query, List<String> categories, int topK) {
+    public Map<String, Object> queryFoodKnowledge(String factoryId, String query, List<String> categories, int topK) {
         log.info("食品知识库查询: query={}, categories={}, topK={}", query, categories, topK);
         try {
             Map<String, Object> body = new java.util.HashMap<>();
@@ -2362,6 +2362,7 @@ public class PythonSmartBIClient {
             Request request = new Request.Builder()
                     .url(config.getFoodKbQueryUrl())
                     .post(RequestBody.create(JSON, objectMapper.writeValueAsString(body)))
+                    .header("X-Factory-Id", requireFactoryId(factoryId))
                     .build();
             return executeWithRetry(request, Map.class);
         } catch (IOException | PythonServiceUnavailableException e) {

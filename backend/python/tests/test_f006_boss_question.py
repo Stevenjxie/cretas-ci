@@ -584,13 +584,16 @@ def test_knowledge_failure_is_logged_and_does_not_send_an_unverified_answer(
 
 def test_factory_headers_do_not_change_the_base_knowledge_query(monkeypatch, knowledge_search):
     api = _authenticated_app(monkeypatch)
-    for auth in ({}, {"X-Factory-Id": "F006"}, headers(), headers(**{"X-Factory-Id": "F007"})):
+    for auth in ({}, {"X-Factory-Id": "F006"}, {"X-Internal-Secret": SECRET}):
+        response = request(api, auth, {"query": RECALL_QUESTION}, path="/api/food-kb/query")
+        assert response.status_code == 401
+    for auth in (headers(), headers(**{"X-Factory-Id": "F007"})):
         response = request(api, auth, {"query": RECALL_QUESTION}, path="/api/food-kb/query")
         assert response.json()["success"] is True
     assert knowledge_search.calls == [{
         "query": RECALL_QUESTION, "categories": None, "top_k": 5,
         "similarity_threshold": 0.60, "include_expired": False,
-    }] * 4
+    }] * 2
 
 
 @pytest_asyncio.fixture
@@ -611,7 +614,8 @@ async def pg_knowledge(monkeypatch):
                 source text, version text, metadata jsonb, subcategory text,
                 effective_date date, expiry_date date, is_active boolean DEFAULT TRUE,
                 embedding vector(2), search_tokens text, source_url text,
-                chunk_index integer, parent_doc_id bigint
+                chunk_index integer, parent_doc_id bigint,
+                factory_id text, public_approved boolean DEFAULT FALSE
             );
             CREATE TEMP TABLE food_knowledge_audit_log (
                 document_id bigint, action text, new_version text, reason text, operator text
@@ -653,6 +657,11 @@ async def pg_knowledge(monkeypatch):
                     NULL, NULL, TRUE, '[1,0.01]')
             ) AS seed(id, title, category, source, metadata, subcategory, expiry, active, embedding)
         """, RECALL_SOURCE, RECALL_EXCERPT)
+        await connection.execute("""
+            UPDATE food_knowledge_documents SET
+                factory_id = CASE WHEN id=2 THEN 'F006' WHEN id IN (3,10) THEN 'F007' END,
+                public_approved = id NOT IN (2,3,10)
+        """)
         # Pin the fixture versions even for rows meant to fail ownership,
         # category, activity, expiry, or relevance checks.
         pinned_rows = await connection.fetch(
