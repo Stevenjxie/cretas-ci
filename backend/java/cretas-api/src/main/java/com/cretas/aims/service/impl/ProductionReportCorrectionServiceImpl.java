@@ -432,6 +432,11 @@ public class ProductionReportCorrectionServiceImpl implements ProductionReportCo
     }
 
     private void assertCorrectionableReport(ProductionReport report) {
+        if (report.isClerkQuantityPrecision()) {
+            throw new BusinessException(409, correctionEligibilityReason(report))
+                    .withCode("PRODUCTION_REPORT_CORRECTION_USE_PROCESS_SHEET")
+                    .withHint("请回原生产计划的工序录入表更正该行");
+        }
         String kind = reportKind(report);
         if ("INPUT".equals(kind) || "SEGMENT".equals(kind)) {
             throw new BusinessException(409, "投入或过程报工不能作为产出修正")
@@ -449,10 +454,11 @@ public class ProductionReportCorrectionServiceImpl implements ProductionReportCo
 
     private boolean isCorrectionableKind(ProductionReport report) {
         String kind = reportKind(report);
-        return kind == null || "OUTPUT".equals(kind);
+        return !report.isClerkQuantityPrecision() && (kind == null || "OUTPUT".equals(kind));
     }
 
     private String correctionEligibilityReason(ProductionReport report) {
+        if (report.isClerkQuantityPrecision()) return "这笔数量来自工序录入表";
         String kind = reportKind(report);
         if (kind == null || "OUTPUT".equals(kind)) return null;
         if ("INPUT".equals(kind) || "SEGMENT".equals(kind)) return "投入或过程报工不能作为产出修正";

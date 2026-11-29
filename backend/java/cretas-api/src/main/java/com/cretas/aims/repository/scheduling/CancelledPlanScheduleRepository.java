@@ -22,13 +22,14 @@ public interface CancelledPlanScheduleRepository extends Repository<LineSchedule
 
     /** 级联作废时写进 adjustment_reason 的原话; 也用它数「这次取消作废了几条」。 */
     String CASCADE_REASON = "所属生产计划已取消，未开工的排程随之取消";
+    String COMPLETION_REASON = "所属生产计划已完成，未开工的排程随之作废";
 
     /** 名下 = 直接挂这个生产计划, 或批次属于它。 */
     String OWNED_BY_PLAN = "(ls.productionPlanId = :productionPlanId OR ls.batchId IN (SELECT b.id FROM ProductionBatch b "
             + "WHERE b.factoryId = :factoryId AND b.productionPlanId = :productionPlanId))";
 
     /**
-     * 一条语句作废: 这个生产计划<b>此刻在库里已是已取消</b>时, 它名下没开工 (待开始 / 延误, 且没有实际开始时间) 的排程置为
+     * 一条语句作废: 生产计划处于指定终态时，它名下没开工 (待开始 / 延误, 且没有实际开始时间) 的排程置为
      * cancelled。条件写在 UPDATE 里: 与「开工」并发时, 已提交开工的那条在 PostgreSQL 重判条件后被跳过。⛔ 不删行。
      * (UPDATE 不能走 {@code ls.plan} 路径, 工厂用子查询限定。)
      */
@@ -51,6 +52,11 @@ public interface CancelledPlanScheduleRepository extends Repository<LineSchedule
     default int cancelNotStartedOfCancelledPlan(String factoryId, String productionPlanId, LocalDateTime now) {
         return cancelNotStartedRows(factoryId, productionPlanId, LineSchedule.NOT_STARTED_STATUSES,
                 LineSchedule.ScheduleStatus.cancelled, ProductionPlanStatus.CANCELLED, CASCADE_REASON, now);
+    }
+
+    default int cancelNotStartedOfCompletedPlan(String factoryId, String productionPlanId, LocalDateTime now) {
+        return cancelNotStartedRows(factoryId, productionPlanId, LineSchedule.NOT_STARTED_STATUSES,
+                LineSchedule.ScheduleStatus.cancelled, ProductionPlanStatus.COMPLETED, COMPLETION_REASON, now);
     }
 
     /**

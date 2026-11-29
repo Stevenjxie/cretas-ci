@@ -359,9 +359,13 @@ class UrgentInsertScheduleReopenPostgresContractTest {
                 try {
                     // 等第二个插单真的开始、并在数据库里卡在对第一个事务的锁上 (pg_stat_activity 读数, 不靠睡眠猜), 再提交
                     secondStarted.await(10, TimeUnit.SECONDS);
+                    Integer holderPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
                     for (int i = 0; i < 300 && !sawSomeoneWaitingOnALock.get(); i++) {
+                        // 持锁事务内轮询时丢开上一次活动快照，否则可能始终看到等待前的状态。
+                        jdbc.execute("SELECT pg_stat_clear_snapshot()");
                         Long waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity "
-                                + "WHERE datname = current_database() AND wait_event_type = 'Lock'", Long.class);
+                                + "WHERE datname = current_database() AND wait_event_type = 'Lock' "
+                                + "AND ? = ANY(pg_blocking_pids(pid))", Long.class, holderPid);
                         if (waiting != null && waiting > 0) {
                             sawSomeoneWaitingOnALock.set(true);
                         } else {

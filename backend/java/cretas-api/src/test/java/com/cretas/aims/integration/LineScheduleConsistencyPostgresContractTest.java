@@ -1,6 +1,7 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.scheduling.CreateSchedulingPlanRequest;
+import com.cretas.aims.dto.scheduling.AssignWorkerRequest;
 import com.cretas.aims.dto.scheduling.GenerateScheduleRequest;
 import com.cretas.aims.dto.scheduling.LineScheduleDTO;
 import com.cretas.aims.i18n.RequestLocaleContext;
@@ -19,6 +20,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PushNotificationService;
+import com.cretas.aims.service.FeatureEngineeringService;
+import com.cretas.aims.service.LinUCBService;
 import com.cretas.aims.service.scheduling.SchedulingResourceWriteLock;
 import com.cretas.aims.service.scheduling.core.SchedulingAIService;
 import com.cretas.aims.service.scheduling.core.WorkerAssignmentService;
@@ -28,6 +31,7 @@ import com.cretas.aims.service.scheduling.daily.ProductDailyCapacityService;
 import com.cretas.aims.service.scheduling.daily.ScheduleConstraintReader;
 import com.cretas.aims.service.scheduling.impl.LineScheduleServiceImpl;
 import com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl;
+import com.cretas.aims.service.scheduling.impl.WorkerAssignmentServiceImpl;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,7 +104,7 @@ class LineScheduleConsistencyPostgresContractTest {
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({DailyCapacityScheduleGenerator.class, ExperienceCapacityService.class, ProductDailyCapacityService.class,
             ScheduleConstraintReader.class, SchedulingPlanCrudServiceImpl.class, SchedulingResourceWriteLock.class,
-            LineScheduleServiceImpl.class})
+            LineScheduleServiceImpl.class, WorkerAssignmentServiceImpl.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -116,7 +120,8 @@ class LineScheduleConsistencyPostgresContractTest {
 
     @MockBean NotificationService notificationService;
     @MockBean PushNotificationService pushNotificationService;
-    @MockBean WorkerAssignmentService workerAssignmentService;
+    @MockBean FeatureEngineeringService featureEngineeringService;
+    @MockBean LinUCBService linUCBService;
     @MockBean SchedulingAIService schedulingAIService;
 
     @Autowired JdbcTemplate jdbc;
@@ -125,11 +130,13 @@ class LineScheduleConsistencyPostgresContractTest {
     @Autowired DailyCapacityScheduleGenerator generator;
     @Autowired SchedulingPlanCrudServiceImpl crud;
     @Autowired LineScheduleServiceImpl schedules;
+    @Autowired WorkerAssignmentService workerAssignments;
 
     private TransactionTemplate tx;
     private String factory;
     private String lineId;
     private Long batchOfPlanA;
+    private Long workerId;
 
     @BeforeEach
     void committedFixture() {
@@ -145,8 +152,10 @@ class LineScheduleConsistencyPostgresContractTest {
             u.setUsername("lsv-" + UUID.randomUUID());
             u.setPasswordHash("unused-test-fixture");
             u.setRoleCode("factory_super_admin");
+            u.setIsActive(true);
             em.persist(u);
             em.flush();
+            workerId = u.getId();
             ProductionLine line = new ProductionLine();
             line.setFactoryId(factory);
             line.setName("一号线");
@@ -261,7 +270,7 @@ class LineScheduleConsistencyPostgresContractTest {
         assertThat(totalBatches(planId)).isEqualTo(1);
 
         var facade = new com.cretas.aims.service.impl.SchedulingServiceImpl(
-                crud, schedules, workerAssignmentService, schedulingAIService);
+                crud, schedules, workerAssignments, schedulingAIService);
         var controller = new com.cretas.aims.controller.SchedulingController(facade,
                 org.mockito.Mockito.mock(com.cretas.aims.service.UrgentInsertService.class),
                 org.mockito.Mockito.mock(com.cretas.aims.service.LinUCBService.class));
@@ -436,6 +445,61 @@ class LineScheduleConsistencyPostgresContractTest {
                 Integer.class, factory, planId);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void assigningOrRemovingAWorkerLocksTheDayBeforeWritingSchedules(boolean remove) throws Exception {
+        String rowId = oneGeneratedRow();
+        String dayId = dayPlanIdOf(rowId);
+        var request = new AssignWorkerRequest();
+        request.setScheduleId(rowId);
+        request.setWorkerIds(List.of(workerId));
+        String assignmentId = remove ? workerAssignments.assignWorkers(factory, request).getFirst().getId() : null;
+
+        assertThat(holdThenRace(() -> holdDayPlan(dayId), () -> {
+            if (remove) {
+                workerAssignments.removeWorkerAssignment(factory, assignmentId);
+            } else {
+                assertThat(workerAssignments.assignWorkers(factory, request)).hasSize(1);
+            }
+            return dayId;
+        }, "select status from scheduling_plans")).containsExactly(dayId, dayId);
+        assertThat(jdbc.queryForObject("select total_workers from scheduling_plans where id = ?", Integer.class, dayId))
+                .isEqualTo(remove ? 0 : 1);
+        assertThat(jdbc.queryForObject("select count(*) from worker_assignments where schedule_id = ? and user_id = ?",
+                Integer.class, rowId, workerId)).isEqualTo(remove ? 0 : 1);
+    }
+
+    @Test
+    void confirmingADayLocksItBeforeUpdatingItsSchedules() throws Exception {
+        String dayId = dayPlanIdOf(oneGeneratedRow());
+        jdbc.update("update scheduling_plans set status = 'draft' where id = ?", dayId);
+
+        assertThat(holdThenRace(() -> holdDayPlan(dayId), () -> crud.confirmPlan(factory, dayId, workerId).getId(),
+                "select status from scheduling_plans")).containsExactly(dayId, dayId);
+        assertThat(jdbc.queryForObject("select status from scheduling_plans where id = ?", String.class, dayId))
+                .isEqualTo("confirmed");
+    }
+
+    private String holdDayPlan(String dayId) {
+        return jdbc.queryForObject("select id from scheduling_plans where id = ? for update", String.class, dayId);
+    }
+
+    @Test
+    void cancelledScheduleRejectsWholeRowSaveWithReadableConflict() {
+        String rowId = oneGeneratedRow();
+        crud.cancelPlan(factory, dayPlanIdOf(rowId), "取消未执行排程");
+        UpdateScheduleRequest request = new UpdateScheduleRequest();
+        request.setPlannedQuantity(99);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> schedules.updateSchedule(factory, rowId, request))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getMessage()).contains("已作废");
+                    assertThat(error.getActionHint()).isNotBlank();
+                });
+        assertThat(scheduleStatus(rowId)).isEqualTo("cancelled");
+    }
+
     @Test
     void positiveControlBothEntriesWriteRowsWhenNobodyCancels() {
         SchedulingPlanDTO manual = crud.createPlan(factory, manualFor(batchOfPlanA), 3L);
@@ -525,6 +589,11 @@ class LineScheduleConsistencyPostgresContractTest {
      * 返回 [持锁方结果, 等待方结果]; BusinessException 记成状态码, 排程版本冲突记成 CONFLICT。
      */
     private List<String> holdThenRace(Supplier<String> holder, Supplier<String> waiter) throws Exception {
+        return holdThenRace(holder, waiter, null);
+    }
+
+    private List<String> holdThenRace(Supplier<String> holder, Supplier<String> waiter,
+                                      String expectedWaitingSql) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -543,6 +612,11 @@ class LineScheduleConsistencyPostgresContractTest {
                 Thread.sleep(50);
             }
             assertThat(lockWaiters()).as("等待方确实卡在库锁上 (否则测的不是并发)").isGreaterThan(waitersBefore);
+            if (expectedWaitingSql != null) {
+                assertThat(jdbc.queryForList("select lower(query) from pg_stat_activity "
+                        + "where datname = current_database() and wait_event_type = 'Lock'", String.class))
+                        .anySatisfy(query -> assertThat(query).contains(expectedWaitingSql));
+            }
             release.countDown();
             return List.of(h.get(60, TimeUnit.SECONDS), w.get(60, TimeUnit.SECONDS));
         } finally {

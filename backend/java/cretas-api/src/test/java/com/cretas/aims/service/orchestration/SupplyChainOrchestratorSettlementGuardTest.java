@@ -112,7 +112,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         plan.setStatus(com.cretas.aims.entity.enums.ProductionPlanStatus.IN_PROGRESS);
         plan.setActualQuantity(BigDecimal.ZERO);
         batch.setProductionPlanId("PP-A7");
-        when(productionPlanRepository.findById("PP-A7")).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdForUpdate("PP-A7")).thenReturn(Optional.of(plan));
         when(productionBatchRepository.countByProductionPlanIdAndStatusNot(
                 "PP-A7", ProductionBatchStatus.COMPLETED)).thenReturn(0L);   // 这是最后一个批次
         when(productionPlanRepository.save(any(com.cretas.aims.entity.ProductionPlan.class)))

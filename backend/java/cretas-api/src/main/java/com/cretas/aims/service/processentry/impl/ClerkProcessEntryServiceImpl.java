@@ -453,12 +453,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
                         !stepOutputWrittenBySeasoning);
             }
 
-            // SP-G G3a: 副产物/留样/包装明细 写 YIELD 报工，让 YieldCalculationServiceImpl.getYield
-            // 经 StepYieldDTO.byproducts/sampleRetainQuantity/packagingDetail 读取，
-            // 进而 OrderCostBreakdownService.computeByBatch 消费包装明细成本分桶。
-            if (hasAuxFields(st)) {
-                writeYieldAuxReport(ctx.getFactoryId(), batch.getId(), st, ctx.getUserId(), ctx.getProductTypeId());
-            }
+            writeRemainingYieldDetails(ctx, batch.getId(), st, stepOutputWrittenBySeasoning || laborCost.signum() > 0);
 
             // 追踪产出量 (取最后一道有产出的 step)
             if (st.getOutputQuantity() != null && st.getOutputQuantity().signum() > 0) {
@@ -579,10 +574,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
                         !stepOutputWrittenBySeasoning);
             }
 
-            // SP-G G3a: 重物化也写副产物/留样/包装明细 (镜像 materializeBatch)。
-            if (hasAuxFields(st)) {
-                writeYieldAuxReport(ctx.getFactoryId(), existingBatchId, st, ctx.getUserId(), ctx.getProductTypeId());
-            }
+            writeRemainingYieldDetails(ctx, existingBatchId, st, stepOutputWrittenBySeasoning || laborCost.signum() > 0);
 
             if (st.getOutputQuantity() != null && st.getOutputQuantity().signum() > 0) {
                 lastOutputQty = st.getOutputQuantity();
@@ -1072,10 +1064,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
         report.setCostCategory("SEASONING");
         report.setMaterialCost(seasoningCost);
         report.setProcessOrder(st.getProcessOrder());
-        report.setOutputQuantity(st.getOutputQuantity());
-        report.setInputQuantity(st.getInputQuantity());
-        report.setInputUnit(inputUnitOf(st));
-        report.setOutputUnit(outputUnitOf(st));
+        setClerkReportQuantities(report, st);
         report.setCustomFields(processEntryCustomFields(st));
         reportRepo.save(report);
         recordProcessParamDeviationCase(report);
@@ -1111,10 +1100,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
         // 该道 getYield totalOutput/totalInput 虚高 2× (与 writeYieldAuxReport L682-685 同一防呆)。
         // carryQuantities=false 仅当本道已写调料报工; 纯人工道 (无调料报工) 仍 true, 产出由人工报工承载。
         if (carryQuantities) {
-            report.setOutputQuantity(st.getOutputQuantity());
-            report.setInputQuantity(st.getInputQuantity());
-            report.setInputUnit(inputUnitOf(st));
-            report.setOutputUnit(outputUnitOf(st));
+            setClerkReportQuantities(report, st);
         }
         report.setCustomFields(processEntryCustomFields(st));
         reportRepo.save(report);
@@ -1134,6 +1120,16 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
                 || (st.getCustomFields() != null && !st.getCustomFields().isEmpty());
     }
 
+    private void writeRemainingYieldDetails(MaterializeContext ctx, Long batchId, StepEntry step,
+                                            boolean quantitiesAlreadyReported) {
+        boolean carryQuantities = !quantitiesAlreadyReported
+                && (step.getInputQuantity() != null || step.getOutputQuantity() != null);
+        boolean hasAux = hasAuxFields(step);
+        if (carryQuantities || hasAux) {
+            writeYieldAuxReport(ctx, batchId, step, carryQuantities, !hasAux);
+        }
+    }
+
     /**
      * SP-G G3a: 将副产物/留样/包装明细写入 ProductionReport (reportType=YIELD, costCategory=null)，
      * 让 YieldCalculationServiceImpl.getYield → StepYieldDTO 读取，
@@ -1144,21 +1140,25 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
      * 基础设施，故降级：仅在 req 显式提供 packagingDetail 时写入，不尝试模板继承。
      * 若将来需要继承，应在 SP-G 后续子项中为 ClerkProcessEntryService 引入 ProductWorkProcess 查找。
      */
-    private void writeYieldAuxReport(String factoryId, Long productionBatchId,
-                                     StepEntry st, Long operatorId, String productTypeId) {
+    private void writeYieldAuxReport(MaterializeContext ctx, Long productionBatchId, StepEntry st,
+                                     boolean carryQuantities, boolean quantityOnly) {
         ProductionReport report = new ProductionReport();
-        report.setFactoryId(factoryId);
+        report.setFactoryId(ctx.getFactoryId());
         report.setBatchId(productionBatchId);
-        report.setWorkerId(operatorId);
+        report.setWorkerId(ctx.getUserId());
         report.setReportType("YIELD");
         report.setReportMode(ReportMode.MODE_1);
         report.setReportDate(resolveReportDate(st));
         report.setProcessOrder(st.getProcessOrder());
-        report.setCustomFields(processEntryCustomFields(st));
-        // ⛔ 不设 output/input: YieldCalculationServiceImpl.getYield 对同 task(文员录入 task=null
-        // → 全批一组) Σ 所有 report 的 output/input (L115/L123)。本辅助报工只承载副产/留样/包装明细
-        // (getYield L160-179 独立读取, 不依赖 output), 设 output 会与 seasoning/labor 报工的 output
-        // 重复累加 → 虚高产出/盒数。故 output/input 留 null。
+        Map<String, Object> fields = processEntryCustomFields(st);
+        if (quantityOnly) {
+            fields.put(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true);
+        }
+        report.setCustomFields(fields);
+        // 每道工序只允许一条报工承载投入和产出。没有调料或人工报工时，由这条记录承载数量。
+        if (carryQuantities) {
+            setClerkReportQuantities(report, st);
+        }
         if (st.getByproducts() != null && !st.getByproducts().isEmpty()) {
             report.setByproducts(toByproductMaps(st.getByproducts()));
         }
@@ -1175,7 +1175,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
         if (byproductBatchMaterializer != null && report.getByproducts() != null
                 && !report.getByproducts().isEmpty()) {
             byproductBatchMaterializer.materialize(
-                    factoryId, productTypeId, report.getId(), report.getByproducts());
+                    ctx.getFactoryId(), ctx.getProductTypeId(), report.getId(), report.getByproducts());
         }
     }
 
@@ -1234,6 +1234,14 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
     }
 
     /** 将 ProcessChainEntryRequest.Byproduct 列表转换为 jsonb-ready Map 列表 (mirror YieldReportServiceImpl). */
+    private static void setClerkReportQuantities(ProductionReport report, StepEntry step) {
+        report.setClerkQuantityPrecision(true);
+        report.setInputQuantity(step.getInputQuantity());
+        report.setOutputQuantity(step.getOutputQuantity());
+        report.setInputUnit(inputUnitOf(step));
+        report.setOutputUnit(outputUnitOf(step));
+    }
+
     private Map<String, Object> processEntryCustomFields(StepEntry st) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("processEntryStepKey", processEntryStepKey(st));

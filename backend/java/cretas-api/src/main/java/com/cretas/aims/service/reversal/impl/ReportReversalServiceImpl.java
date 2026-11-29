@@ -378,12 +378,14 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // ---- SP12 快速撤回路径判断 ----
         // 条件: 本人提交 + 无下游消费(G1已通过) + 最新报工在时间窗口内
         // 注意: G1/G2 守卫已经在上方通过，快速撤回不绕过任何安全守卫，只免审批人环节。
-        String fastPathDeniedReason = null;
-        if (hasReports) {
-            fastPathDeniedReason = resolveFastPathDeniedReason(submittedBy, reports);
-        }
-
-        boolean isFastPath = hasReports && fastPathDeniedReason == null;
+        // 仅由工序行生成的数量台账参与冲销，仍按工序行原有流程审批。
+        List<ProductionReport> fastPathReports = reports.stream()
+                .filter(report -> report.getCustomFields() == null
+                        || !Boolean.TRUE.equals(report.getCustomFields().get(ProductionReport.CLERK_QUANTITY_LEDGER_KEY)))
+                .toList();
+        String fastPathDeniedReason = fastPathReports.isEmpty()
+                ? null : resolveFastPathDeniedReason(submittedBy, fastPathReports);
+        boolean isFastPath = !fastPathReports.isEmpty() && fastPathDeniedReason == null;
         // 无报工也无录入行 → 真 no-op 直接 DONE | 快速撤回通过 → APPROVED(自动批准,待 executeReversal 执行后置 DONE)
         // | 否则 (含只有录入行的逐道报工批次) → PENDING
         // ⚠️ BUG-GOLD-RERUN-FASTPATH-REVERSAL: 快速撤回不能预置 DONE —— executeReversal 对 DONE 幂等跳过

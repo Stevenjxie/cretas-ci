@@ -7,6 +7,8 @@ import com.cretas.aims.repository.*;
 import com.cretas.aims.service.FeatureEngineeringService;
 import com.cretas.aims.service.LinUCBService;
 import com.cretas.aims.service.scheduling.core.WorkerAssignmentService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,9 @@ public class WorkerAssignmentServiceImpl implements WorkerAssignmentService {
     private final FeatureEngineeringService featureEngineeringService;
     private final LinUCBService linUCBService;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
     @Override
     @Transactional
     public List<WorkerAssignmentDTO> assignWorkers(String factoryId, AssignWorkerRequest request) {
@@ -47,6 +52,7 @@ public class WorkerAssignmentServiceImpl implements WorkerAssignmentService {
         for (Long workerId : request.getWorkerIds()) {
             validateActiveWorkerTenant(factoryId, workerId);
         }
+        lockDayPlanBeforeChangingSchedule(factoryId, schedule);
 
         // === Phase 5B: LinUCB 集成 ===
         double[] taskFeatures = extractTaskFeaturesFromSchedule(factoryId, schedule);
@@ -123,7 +129,12 @@ public class WorkerAssignmentServiceImpl implements WorkerAssignmentService {
             .orElseThrow(() -> new EntityNotFoundException("WorkerAssignment", assignmentId));
 
         LineSchedule schedule = validateAssignmentTenant(factoryId, assignment, false);
+        lockDayPlanBeforeChangingSchedule(factoryId, schedule);
         String scheduleId = schedule.getId();
+        if (schedule.getWorkerAssignments() != null) {
+            // Keep the refreshed cascade collection in sync with the explicit delete.
+            schedule.getWorkerAssignments().removeIf(worker -> assignmentId.equals(worker.getId()));
+        }
         assignmentRepository.delete(assignment);
 
         schedule.setAssignedWorkers((int) assignmentRepository.countByScheduleId(scheduleId));
@@ -163,6 +174,16 @@ public class WorkerAssignmentServiceImpl implements WorkerAssignmentService {
         completeLinUCBFeedback(assignment, performanceScore);
 
         return enrichSingleAssignmentDTO(assignment);
+    }
+
+    /** Match the day-plan → schedule order used by completion and cancellation. */
+    private void lockDayPlanBeforeChangingSchedule(String factoryId, LineSchedule schedule) {
+        SchedulingPlan plan = schedule.getPlan();
+        planRepository.lockStatusForUpdate(plan.getId(), factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", plan.getId()));
+        // Tenant validation loaded these entities before the lock. Use the committed state after waiting.
+        entityManager.refresh(plan);
+        entityManager.refresh(schedule);
     }
 
     /** Persist the distinct assigned-worker summary for the affected plan. */

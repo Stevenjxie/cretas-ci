@@ -25,6 +25,7 @@ import java.util.Map;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ProductionReport {
+    public static final String CLERK_QUANTITY_LEDGER_KEY = "_clerkQuantityLedger";
 
     public static class ReportType {
         public static final String PROGRESS = "PROGRESS";
@@ -75,8 +76,14 @@ public class ProductionReport {
     @Column(name = "product_name", length = 200)
     private String productName;
 
-    @Column(name = "output_quantity", precision = 12, scale = 2)
+    @Column(name = "output_quantity", columnDefinition = "NUMERIC")
     private BigDecimal outputQuantity;
+
+    /** 仅由工序表物化写入，用于区分六位工序量与普通报工量。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @org.hibernate.annotations.ColumnDefault("false")
+    @Column(name = "clerk_quantity_precision", nullable = false)
+    private boolean clerkQuantityPrecision;
 
     @Column(name = "good_quantity", precision = 12, scale = 2)
     private BigDecimal goodQuantity;
@@ -185,7 +192,7 @@ public class ProductionReport {
     private String productTypeId;
 
     /** 本道投入量 (中道=实际上料, 预填上道产出可改; 首道=feedInQuantity) */
-    @Column(name = "input_quantity", precision = 12, scale = 2)
+    @Column(name = "input_quantity", columnDefinition = "NUMERIC")
     private BigDecimal inputQuantity;
 
     @Column(name = "input_unit", length = 16)

@@ -17,6 +17,7 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.service.lineage.FinishedBatchProductionAligner;
 import com.cretas.aims.service.lineage.LineageBackfillService;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
+import com.cretas.aims.service.lineage.LineageEdgeOutbox;
 import com.cretas.aims.service.lineage.LineageEdgeWriter;
 import com.cretas.aims.service.processentry.ClerkProcessEntryService;
 import com.cretas.aims.service.processentry.impl.ClerkProcessEntryServiceImpl;
@@ -79,7 +80,7 @@ class ClerkChainLineagePostgresIntegrationTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ClerkProcessEntryServiceImpl.class, LineageEdgeRecorder.class, LineageEdgeWriter.class,
+    @Import({ClerkProcessEntryServiceImpl.class, LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
             FinishedBatchProductionAligner.class, LineageBackfillService.class})
     static class Runtime { }
 
@@ -100,6 +101,8 @@ class ClerkChainLineagePostgresIntegrationTest {
     @Autowired ProductTypeRepository productTypes;
     @Autowired MaterialBatchRepository materialBatches;
     @Autowired LineageBackfillService backfill;
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.cretas.aims.service.production.SecondaryPlanFeedService secondaryPlanFeedService;
 
     @Test
     void threeStepClerkChainFinishedBatchReachesFirstStepRawMaterialInClosure() throws Exception {

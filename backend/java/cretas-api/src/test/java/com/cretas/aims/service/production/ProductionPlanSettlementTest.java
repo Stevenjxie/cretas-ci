@@ -288,7 +288,7 @@ class ProductionPlanSettlementTest {
     @Test
     @DisplayName("F006 旧 complete 入口必须提示走核对结单")
     void completeProduction_f006RequiresSettlement() {
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan()));
+        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan()));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.completeProduction(FACTORY_ID, PLAN_ID, new BigDecimal("90"), 1309L, null));
@@ -3095,7 +3095,7 @@ class ProductionPlanSettlementTest {
         discipline(java.util.Map.of());
         ProductionPlan p = plan();
         p.setFactoryId("F001");
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(p));
+        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(p));
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.completeProduction("F001", PLAN_ID, new BigDecimal("90"), 1309L, null));
         assertEquals("PRODUCTION_SETTLEMENT_REQUIRED", ex.getErrorCode());
@@ -3108,7 +3108,7 @@ class ProductionPlanSettlementTest {
     void a7_switchOffAllowsDirectCompletionEvenForF006() {
         discipline(DIRECT_COMPLETE);
         ProductionPlan p = plan();
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(p));
+        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(p));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID)).thenReturn(List.of());
 
@@ -3123,7 +3123,7 @@ class ProductionPlanSettlementTest {
     void a7_directCompletionOverPlanNeedsReason() {
         discipline(DIRECT_COMPLETE);
         ProductionPlan p = plan(); // 计划 100
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(p));
+        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(p));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID)).thenReturn(List.of());
 

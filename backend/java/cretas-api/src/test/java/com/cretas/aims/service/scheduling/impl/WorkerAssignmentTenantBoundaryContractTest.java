@@ -8,11 +8,14 @@ import com.cretas.aims.entity.WorkerAssignment;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.FeatureEngineeringService;
 import com.cretas.aims.service.LinUCBService;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -37,7 +40,14 @@ class WorkerAssignmentTenantBoundaryContractTest {
     @Mock private UserRepository userRepository;
     @Mock private FeatureEngineeringService featureEngineeringService;
     @Mock private LinUCBService linUCBService;
+    @Mock private EntityManager entityManager;
     @InjectMocks private WorkerAssignmentServiceImpl service;
+
+    @BeforeEach
+    void sameFactoryDayCanBeLocked() {
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
+        lenient().when(planRepository.lockStatusForUpdate("P1", FACTORY)).thenReturn(Optional.of("draft"));
+    }
 
     @Test
     void sameFactoryAssignmentRunsAfterAllTenantChecks() {
