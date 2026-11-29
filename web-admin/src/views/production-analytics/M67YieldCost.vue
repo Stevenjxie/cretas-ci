@@ -426,6 +426,8 @@ import {
   quantityInKilograms,
   sameCanonicalUnit,
 } from './m67YieldCostAudit';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildM67YieldCostAiContexts } from './m67YieldCostAiContexts';
 
 interface Step {
   processOrder: number; processName?: string;
@@ -1159,6 +1161,39 @@ const mixInsight = computed(() => mixSankeyInsightChart(
   finiteNumber(data.value?.totalLastOutput),
   data.value?.lastOutputUnit,
 ));
+
+// 「问 AI」上下文 (B525)：只交页面上已算好的读数，未归集/算不出的如实标明。
+usePageAiContexts('成品出厂核算', computed(() => buildM67YieldCostAiContexts({
+  target: data.value
+    ? (queryMode.value === 'batch' ? batchNumber.value : (selectedBusinessOrderNumber.value || activeOrderId.value))
+    : '',
+  mode: queryMode.value,
+  loading: loading.value,
+  error: error.value,
+  costError: costError.value,
+  hasData: data.value != null,
+  overallYield: overallYieldKpi.value,
+  singleBoxCost: singleBoxCost.value,
+  singleBoxLaborCost: singleBoxLaborCost.value,
+  boxCount: boxCount.value > 0 ? boxCount.value : null,
+  steps: groupedSteps.value,
+  costRows: costBreakdown.value.map((row) => ({
+    name: row.name,
+    amount: row.amount,
+    perBox: row.perBox,
+    collectionLabel: row.collection.label,
+    complete: row.collection.complete,
+  })),
+  totalCost: totalCostClosed.value,
+  missingCostItemCount: missingCostItemCount.value,
+  recon: recon.value
+    ? {
+      warnMessages: reconWarns.value.map((issue) => issue.message || issue.code || '').filter(Boolean),
+      auxOverCostTotal: recon.value.auxOverCostTotal ?? null,
+      overFeedRate: recon.value.overFeedRate ?? null,
+    }
+    : null,
+})));
 
 function renderSankey() {
   if (!sankeyEl.value || !groupedSteps.value.length) return;

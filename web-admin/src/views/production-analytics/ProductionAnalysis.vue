@@ -20,6 +20,8 @@ import type { ChartWithMeta } from '@/views/smart-bi/components/chartInsight';
 import { i18n } from '@/i18n';
 import { processPieByUnit } from './processPieByUnit';
 import BlacklakeProductionAnalysis from './BlacklakeProductionAnalysis.vue';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildProductionAnalysisAiContexts, filterProducts, productLabel } from './productionAnalysisAiContexts';
 
 const props = withDefaults(defineProps<{ forceExternalSource?: boolean }>(), { forceExternalSource: false });
 
@@ -50,6 +52,21 @@ function getQueryDates() {
 const gold = useProductionGold(factoryId);
 const external = useExternalProduction(factoryId);
 const externalDateRange = ref('');
+
+// ==================== 产品筛选 (B526) ====================
+// 后端 product-cost-compare 一次返回该期全部产品，筛选在前端做 (不改口径、不多发请求)。
+// 只作用于按产品的图和明细表；日产出 / 良品率 / 工序图是全厂合计，没有按产品的日数据。
+const selectedProducts = ref<string[]>([]);
+const allProducts = computed(() => gold.productData.value?.products ?? []);
+const productOptions = computed(() => allProducts.value.map(p => ({ value: p.productTypeId, label: productLabel(p) })));
+const filteredProducts = computed(() => filterProducts(allProducts.value, selectedProducts.value));
+watch(allProducts, (products) => {
+  // 换了日期后已不在本期的产品自动去掉，避免「选了却看不到」
+  const present = new Set(products.map(p => p.productTypeId));
+  const kept = selectedProducts.value.filter(id => present.has(id));
+  if (kept.length !== selectedProducts.value.length) selectedProducts.value = kept;
+});
+watch(selectedProducts, () => renderProductChart());
 
 const loading = ref(false);
 let loadRevision = 0;
@@ -223,7 +240,7 @@ function renderYieldChart() {
 function renderProductChart() {
   if (!productChartRef.value || !hasProductData.value) return;
   if (!productChart || productChart.isDisposed?.()) productChart = echarts.init(productChartRef.value, 'cretas');
-  const prods = gold.productData.value!.products.slice(0, 10);
+  const prods = filteredProducts.value.slice(0, 10);
   productChart.setOption({
     tooltip: {
       trigger: 'axis',
@@ -241,7 +258,7 @@ function renderProductChart() {
       type: 'bar', data: prods.map(p => p.totalActualQty ?? 0), barMaxWidth: 40,
       itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#667eea' }, { offset: 1, color: '#764ba2' }] } },
     }],
-  });
+  }, true); // notMerge: 筛选后柱子变少，旧柱子不能留着
 }
 
 // ── 工序分布 — 保留 Java byProcess (gold 无工序维度) ──
@@ -274,7 +291,7 @@ const hasTrendData = computed(() => {
 const hasYieldData = computed(() => gold.hasYieldTrend.value);
 
 // 产品产出对比: gold product-cost-compare totalActualQty
-const hasProductData = computed(() => gold.hasProducts.value);
+const hasProductData = computed(() => filteredProducts.value.length > 0);
 
 // 工序分布: Java byProcess (gold 无工序维度)
 const hasProcessData = computed(() => {
@@ -334,8 +351,8 @@ const { insight: prodYieldInsight, loading: prodYieldInsightLoading } = useChart
 
 const { insight: prodProductInsight, loading: prodProductInsightLoading } = useChartInsight(
   (): { chart: ChartWithMeta } | null => {
-    const prods = gold.productData.value?.products;
-    if (!prods || prods.length < 2) return null;
+    const prods = filteredProducts.value;
+    if (prods.length < 2) return null;
     const top = prods.slice(0, 10);
     return {
       chart: {
@@ -378,16 +395,34 @@ const { insight: prodProcessInsight, loading: prodProcessInsightLoading } = useC
 // ==================== 明细数据 (gold product-cost-compare) ====================
 
 const detailData = computed(() => {
-  const prods = gold.productData.value?.products ?? [];
-  return prods.map((p, i) => ({
+  return filteredProducts.value.map((p, i) => ({
     index: i + 1,
-    productName: p.productTypeId,
+    productName: productLabel(p),
     output: p.totalActualQty != null ? p.totalActualQty.toFixed(1) : '—',
     good: p.totalGoodQty != null ? p.totalGoodQty.toFixed(1) : '—',
     defect: '—', // gold 聚合层无不良数据 (依赖报工原始记录)
     yieldRate: p.avgYieldRate != null ? p.avgYieldRate.toFixed(1) + '%' : '—',
     reportCount: p.batchCount,
   }));
+});
+
+// ==================== 「问 AI」上下文 (B525) ====================
+
+usePageAiContexts('生产数据分析', computed(() => {
+  const [startDate, endDate] = dateRange.value;
+  const labels = new Map(productOptions.value.map(o => [o.value, o.label]));
+  return buildProductionAnalysisAiContexts({
+    startDate, endDate,
+    loading: loading.value || gold.loading.value,
+    kpis: dashboard.value?.kpis ?? null,
+    trend: gold.yieldData.value?.trend ?? null,
+    products: filteredProducts.value,
+    selectedProductLabels: selectedProducts.value.map(id => labels.get(id) ?? id),
+    processPie: processPie.value,
+  });
+}), {
+  // 黑湖 / 外部来源时页面换成 BlacklakeProductionAnalysis (自带对话分析)，这里不再交本系统摘要
+  enabled: () => !external.data.value && !configuredSource.value && !props.forceExternalSource,
 });
 
 // ==================== 生命周期 ====================
@@ -449,6 +484,22 @@ onBeforeUnmount(() => {
           @change="onDateChange"
           style="width: 280px"
         />
+        <el-select
+          v-if="!external.data.value && productOptions.length"
+          v-model="selectedProducts"
+          multiple
+          filterable
+          clearable
+          collapse-tags
+          collapse-tags-tooltip
+          :max-collapse-tags="2"
+          :placeholder="t('common.productFilter.placeholder')"
+          :aria-label="t('common.productFilter.label')"
+          data-testid="production-product-filter"
+          style="width: 240px"
+        >
+          <el-option v-for="o in productOptions" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
         <el-button :icon="Refresh" @click="loadData" aria-label="刷新生产数据" circle />
       </div>
     </div>
@@ -475,6 +526,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <p v-if="selectedProducts.length" class="product-filter-note" data-testid="product-filter-note">
+      {{ t('common.productFilter.scopeNote') }}
+    </p>
     <!-- 图表 2x2 -->
     <div class="charts-grid">
       <div class="chart-card">
@@ -533,6 +587,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.product-filter-note { margin: -8px 0 12px; font-size: 13px; color: var(--el-text-color-secondary); }
 .chart-unit-note { margin-left: 8px; font-size: 12px; font-weight: normal; color: var(--el-text-color-secondary); }
 .production-analysis {
   padding: 20px;

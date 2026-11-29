@@ -14,6 +14,8 @@ import { ElMessage } from 'element-plus'
 import { renderAiMarkdown } from '@/utils/aiMarkdown'
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue'
 import { loadErrorText } from '@/utils/listEmptyState'
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat'
+import { buildAlertDashboardAiContexts } from './alertDashboardAiContexts'
 
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
@@ -28,6 +30,10 @@ const canTriggerDetection = computed(() => permissionStore.canWrite('equipment')
 const loading = ref(false)
 const loadingAlerts = ref(false)
 const alertsError = ref('')
+// 「问 AI」上下文：分清汇总/列表「没加载 / 读取失败 / 真的为空」
+const summaryLoaded = ref(false)
+const summaryError = ref('')
+const alertsLoaded = ref(false)
 const detecting = ref(false)
 const resolving = ref(false)
 
@@ -137,18 +143,22 @@ async function loadData() {
     return
   }
   loading.value = true
+  summaryError.value = ''
   try {
     const res = await get<AlertSummary>(`/${factoryId.value}/alerts/summary`)
     if (res?.success) {
       summary.value = res.data || {}
     } else {
+      summaryError.value = res?.message || '加载告警汇总失败'
       ElMessage.error(res?.message || '加载告警汇总失败')
     }
   } catch (e) {
     console.error('Load alert summary failed:', e)
+    summaryError.value = loadErrorText(e, '加载告警汇总失败')
     ElMessage.error('加载告警汇总失败，请稍后重试')
   } finally {
     loading.value = false
+    summaryLoaded.value = true
   }
   await loadAlerts()
 }
@@ -190,8 +200,26 @@ async function loadAlerts() {
     ElMessage.error('加载告警列表失败，请稍后重试')
   } finally {
     loadingAlerts.value = false
+    alertsLoaded.value = true
   }
 }
+
+const STATUS_FILTER_LABEL: Record<string, string> = { ACTIVE: '待处理', ACKNOWLEDGED: '已确认', RESOLVED: '已解决', VERIFIED: '已验证' }
+const LEVEL_FILTER_LABEL: Record<string, string> = { CRITICAL: '严重', WARNING: '警告', INFO: '信息' }
+
+usePageAiContexts('生产异常预警', computed(() => buildAlertDashboardAiContexts({
+  summary: summary.value,
+  summaryLoaded: summaryLoaded.value,
+  summaryError: summaryError.value,
+  alerts: alerts.value,
+  totalAlerts: totalAlerts.value,
+  alertsLoaded: alertsLoaded.value,
+  alertsError: alertsError.value,
+  filterStatusLabel: filterStatus.value ? (STATUS_FILTER_LABEL[filterStatus.value] ?? filterStatus.value) : '',
+  filterLevelLabel: filterLevel.value ? (LEVEL_FILTER_LABEL[filterLevel.value] ?? filterLevel.value) : '',
+  page: currentPage.value,
+  labels: { level: levelLabel, status: statusLabel, alertType: alertTypeLabel, metric: metricLabel },
+})))
 
 async function triggerDetection() {
   detecting.value = true

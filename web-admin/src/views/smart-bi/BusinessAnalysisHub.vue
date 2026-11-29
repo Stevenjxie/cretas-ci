@@ -44,6 +44,7 @@ import { defaultFactoryChartPeriod } from './factoryChartState';
 import { resolveBusinessAnalysisTab, type BusinessAnalysisTab } from './businessAnalysisTab';
 import ChartInsights from './components/analysis/ChartInsights.vue';
 import AnalysisChatPanel from './components/analysis/AnalysisChatPanel.vue';
+import { providePageAiScope } from './components/analysis/pageAiChat';
 import { ChatDotRound, Close } from '@element-plus/icons-vue';
 import { vReveal } from '@/composables/useReveal';
 import { useChartAutoResize } from '@/composables/useChartAutoResize';
@@ -162,6 +163,8 @@ const analysisContexts = computed<AnalysisChartContext[]>(() => CARD_ORDER.map((
 
 // AI 分析面板放在右侧抽屉里, 默认收起: 看板占满宽度, 要问再打开 (不遮罩, 打开时仍可操作图表)。
 // 抽屉首次打开才渲染面板, 之后保留 (对话不丢)。
+// 经营分析自带 AI 抽屉；内嵌的子页 (如经营指标) 不再向外层统一「问 AI」登记，免得一页两个入口 (B525)。
+providePageAiScope(false);
 const aiPanelOpen = ref(false);
 const analysisChatPanelRef = ref<InstanceType<typeof AnalysisChatPanel> | null>(null);
 async function focusChart(key: string) {

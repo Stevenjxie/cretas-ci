@@ -24,6 +24,8 @@ import {
   type MatchState,
   type ReportComparison,
 } from '@/api/externalIntegrations';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildExternalSoftwareAiContexts } from './externalSoftwareAiContexts';
 
 const authStore = useAuthStore();
 const { t } = useT();
@@ -142,6 +144,16 @@ async function load() {
     loading.value = false;
   }
 }
+
+usePageAiContexts('外部软件对照', computed(() => buildExternalSoftwareAiContexts({
+  loading: loading.value,
+  error: error.value,
+  integration: blacklake.value,
+  comparison: comparison.value,
+  dataIssues: dataIssues.value,
+  issueError: issueError.value,
+  stateLabels: STATE_LABEL,
+})));
 
 onMounted(load);
 </script>

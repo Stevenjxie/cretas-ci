@@ -6,6 +6,7 @@ import { explicitNativeBiSource, useFixedBiSource } from '@/composables/useFixed
 import { resolveProductionAnalysisTab, canSeeFactoryTypeGatedTabs } from '@/views/production/productionAnalysisTab';
 import { resolveBusinessAnalysisTab } from './businessAnalysisTab';
 import BlacklakeFixedBoard from './BlacklakeFixedBoard.vue';
+import PageAiChatHost from './components/analysis/PageAiChatHost.vue';
 import type { FixedBiModule } from './blacklakeFixedBi';
 import { useT } from '@/i18n-pilot/useT';
 
@@ -87,9 +88,10 @@ function selectKpi(sub: string | number) {
       <p v-if="page === 'report'" class="bi-report-archive-note" data-testid="report-archive-note">{{ t('common.blacklakeFixed.source.reportArchiveNative') }}</p>
       <BlacklakeFixedBoard :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
     </template>
-    <slot v-else />
+    <!-- 本系统数据页统一挂「问 AI」抽屉 (B525)；黑湖固定看板自带对话分析，不重复挂 -->
+    <PageAiChatHost v-else><slot /></PageAiChatHost>
   </div>
-  <slot v-else />
+  <PageAiChatHost v-else><slot /></PageAiChatHost>
 </template>
 
 <style scoped>
