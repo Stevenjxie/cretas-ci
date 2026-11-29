@@ -51,6 +51,11 @@ public class ClarificationCandidateService {
             "OUT_OF_DOMAIN", "UNSUPPORTED_CAPABILITY",
             "CONTEXT_CONTINUE", "CONTINUE_LAST_OPERATION", "SYSTEM_RESUME_LAST_ACTION",
             "PAGINATION_NEXT", "PAGINATION_PREVIOUS", "NAVIGATION_NEXT_PAGE", "NAVIGATION_PREVIOUS_PAGE");
+
+    public static boolean isBusinessOption(String code) {
+        return code != null && !NON_BUSINESS_OPTIONS.contains(code);
+    }
+
     private static final String MODE_READ = "READ";
 
     private final IntentConfigManagementService configService;
@@ -222,7 +227,7 @@ public class ClarificationCandidateService {
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
                     // 排名最高的业务候选 = 识别顺序里第一个在本厂配置里存在的业务候选; 只有它的权限拒绝会被说出来
-                    boolean topRanked = config != null && !topRankedSeen && !NON_BUSINESS_OPTIONS.contains(code);
+                    boolean topRanked = config != null && !topRankedSeen && isBusinessOption(code);
                     if (topRanked) {
                         topRankedSeen = true;
                     }
@@ -240,7 +245,7 @@ public class ClarificationCandidateService {
                         }
                         continue;
                     }
-                    if (NON_BUSINESS_OPTIONS.contains(code)) {
+                    if (!isBusinessOption(code)) {
                         if (conversationOptions.size() < MAX_BUSINESS_CHOICES) {
                             conversationOptions.add(toSelectAction(config, factoryId, candidate));
                         }

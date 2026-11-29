@@ -760,7 +760,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                 return roleRepicker.repick(result, userInput, factoryId, userRole,
                         best -> clarificationCandidates.registeredReadDeniedByPermissions(
                                 best, factoryId, userId, userRole),
-                        candidate -> clarificationCandidates.canUseRegisteredRead(
+                        candidate -> ClarificationCandidateService.isBusinessOption(candidate.getIntentCode())
+                                && clarificationCandidates.canUseRegisteredRead(
                                 candidate, factoryId, userId, userRole));
             }
             return roleRepicker.repick(result, userInput, factoryId, userId, userRole);
@@ -798,7 +799,9 @@ public class AIIntentServiceImpl implements AIIntentService {
                 return original;
             }
             String code = retry.getBestMatch().getIntentCode();
-            if (!allowed.contains(code)) {
+            // A system exit can express that the model found no equivalent read.
+            // Keep the original match so the execution entry returns its permission denial.
+            if (!allowed.contains(code) || (readMode && !ClarificationCandidateService.isBusinessOption(code))) {
                 return original;
             }
             return roleRepicker.authorizedRead(factoryId, code, userId, userRole)

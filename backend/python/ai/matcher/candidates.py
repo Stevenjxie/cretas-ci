@@ -77,6 +77,7 @@ class BlendRetriever:
     async def match(self, query: str, factoryId: str, businessType: str,
                     top_k: Optional[int] = None, *,
                     eligible_codes: Optional[Collection[str]] = None,
+                    min_within_window: Optional[int] = None,
                     ranking_trace: Optional[dict] = None) -> List[CandidateIntentDto]:
         global _missing_table_warned
         if self.pool is None:
@@ -111,11 +112,21 @@ class BlendRetriever:
         limit = top_k or self.top_k
         if ranking_trace is not None:
             ranking_trace["beforeEligibilityCodes"] = [code for code, _ in ranked]
+        eligible_count = len(ranked)
         if eligible_codes is not None:
-            ranked = [item for item in ranked if item[0] in eligible_codes]
+            # Refill beyond the original vector window only when it cannot supply
+            # enough eligible options. Otherwise distant candidates can displace
+            # established options at the rerank cutoff even with a full slate.
+            eligible = [item for item in ranked if item[0] in eligible_codes]
+            eligible_count = len(eligible)
+            if min_within_window is not None:
+                within_window = [item for item in ranked[:limit] if item[0] in eligible_codes]
+                if len(within_window) >= min_within_window:
+                    eligible = within_window
+            ranked = eligible
         if ranking_trace is not None:
             ranking_trace.update({
-                "eligibleCount": len(ranked),
+                "eligibleCount": eligible_count,
                 "limit": limit,
                 "poolCodes": [code for code, _ in ranked[:limit]],
             })

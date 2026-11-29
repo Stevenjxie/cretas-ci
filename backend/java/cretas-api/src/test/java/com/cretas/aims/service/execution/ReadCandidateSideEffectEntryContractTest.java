@@ -5,9 +5,11 @@ import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
+import com.cretas.aims.ai.tool.impl.factorycatalog.ProductSalesRankingTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchCreateTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.impl.report.ReportInventoryTool;
+import com.cretas.aims.ai.tool.impl.system.UnsupportedCapabilityTool;
 import com.cretas.aims.cache.IntentResultCache;
 import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.controller.AIIntentConfigController;
@@ -22,6 +24,7 @@ import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import com.cretas.aims.service.intent.RoleAwareIntentRepicker;
+import com.cretas.aims.service.intent.catalog.ProductSalesRankingService;
 import com.cretas.aims.service.inventory.SalesService;
 import com.cretas.aims.service.skill.SkillExecutor;
 import com.cretas.aims.service.skill.SkillRegistry;
@@ -36,6 +39,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -117,6 +121,115 @@ class ReadCandidateSideEffectEntryContractTest {
         assertThat(catalog.size()).isEqualTo(5);
         verify(h.permissionGate, never()).check(any(), any(), any());
         assertThat(h.executedIntents).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void executeSalesRankingDenialSurvivesUnsupportedAuthorizedRetry(boolean intentAllowed) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+        String role = "hr_admin";
+        var actor = new AuthenticatedActor(h.actor().type(), h.actor().id(), h.actor().factoryId(), role);
+        String factory = actor.factoryId();
+        Long user = actor.id();
+        String query = "本月产品销售排行按销售数量排，不按金额，有哪些？";
+        var rankingService = mock(ProductSalesRankingService.class);
+        var rankingTool = new ProductSalesRankingTool(rankingService);
+        var unsupportedTool = new UnsupportedCapabilityTool();
+        var ranking = config("ranking", "PRODUCT_PRODUCT_SALES_RANKING", rankingTool.getToolName(), "sales:read");
+        var unsupported = config("unsupported", "UNSUPPORTED_CAPABILITY", unsupportedTool.getToolName(), "system:read");
+        for (var tool : List.of(rankingTool, unsupportedTool)) {
+            when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+            when(h.toolRegistry.isToolEnabledForFactory(factory, tool.getToolName())).thenReturn(true);
+        }
+        when(h.configService.getAllIntents(factory)).thenReturn(List.of(ranking, unsupported));
+        when(h.configService.getIntentByCode(factory, ranking.getIntentCode())).thenReturn(Optional.of(ranking));
+        when(h.configService.getIntentByCode(factory, unsupported.getIntentCode())).thenReturn(Optional.of(unsupported));
+        var gate = new IntentPermissionGate();
+        var rbac = mock(ToolRbacGuard.class);
+        when(rbac.hasAnyPermission(Map.of("userId", user), "sales:read")).thenReturn(intentAllowed);
+        when(rbac.hasAnyPermission(Map.of("userId", user), "system:read")).thenReturn(true);
+        ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
+        var guard = new WriteGuardService();
+        var filter = new IntentAccessModeFilter(h.configService, guard, h.toolRegistry);
+        var chain = mock(ToolPermissionChain.class);
+        when(chain.denyReason(same(rankingTool), eq(factory), eq(role), any(), any()))
+                .thenReturn(Optional.of("您没有权限查询销量排行。"));
+        var candidates = new ClarificationCandidateService(h.configService, gate, filter, guard,
+                mock(FrontlineAiWriteGrantService.class), h.toolRegistry, chain);
+        var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), h.configService, null);
+        var enforcer = mock(ToolRbacEnforcer.class);
+        when(enforcer.isAllowed(same(unsupportedTool), anyMap())).thenReturn(true);
+        wireRepicker(h, recognizer, filter, gate, enforcer);
+        var python = mock(PythonAiMatcherClient.class);
+        when(python.match(any())).thenReturn(
+                IntentMatchResult.builder().userInput(query).bestMatch(ranking).confidence(0.23)
+                        .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                        .timingMs(Map.of("decisionLayer", 1L)).build(),
+                IntentMatchResult.builder().userInput(query).bestMatch(unsupported).confidence(0.39)
+                        .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                        .timingMs(Map.of("decisionLayer", 1L, "authorizedReadOptions", 1L)).build());
+        var controller = controller(h, actor, recognizer, python, candidates);
+        ReflectionTestUtils.setField(h.sse, "intentPermissionGate", gate);
+
+        performExecute(controller, actor, query).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.intentCode").value(ranking.getIntentCode()))
+                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                .andExpect(jsonPath("$.data.resultData").doesNotExist())
+                .andExpect(jsonPath("$.data.suggestedActions").doesNotExist());
+        var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
+        verify(python, times(2)).match(sent.capture());
+        assertThat(sent.getAllValues().get(0).getAllowedReadIntentCodes()).isNull();
+        assertThat(sent.getAllValues().get(1).getAllowedReadIntentCodes()).containsExactly(unsupported.getIntentCode());
+        assertThat(h.executedIntents).isEmpty();
+        verifyNoInteractions(rankingService, h.slotFilling);
+        verify(h.sse, never()).sendSseEvent(any(), eq("intent_recognized"), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "今天生产了几批, PRODUCTION_BATCH_COUNT_QUERY, REPORT_PRODUCTION",
+            "查一下员工小王在哪个车间, HR_EMPLOYEE_WORK_LOCATION_QUERY, ATTENDANCE_HISTORY"
+    })
+    void executeDispatchesTheSelectedReadFromThePreservedRerankWindow(
+            String query, String targetCode, String otherCode) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+        var actor = h.actor();
+        String factory = actor.factoryId();
+        var target = config("1", targetCode, targetCode.toLowerCase(Locale.ROOT), "factory:read_write");
+        var other = config("2", otherCode, otherCode.toLowerCase(Locale.ROOT), "factory:read_write");
+        for (var intent : List.of(target, other)) {
+            var tool = mock(ToolExecutor.class);
+            when(tool.getToolName()).thenReturn(intent.getToolName());
+            when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+            when(tool.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+            when(h.toolRegistry.getExecutor(intent.getToolName())).thenReturn(Optional.of(tool));
+            when(h.toolRegistry.isToolEnabledForFactory(factory, intent.getToolName())).thenReturn(true);
+            when(h.configService.getIntentByCode(factory, intent.getIntentCode())).thenReturn(Optional.of(intent));
+        }
+        when(h.configService.getAllIntents(factory)).thenReturn(List.of(target, other));
+        var guard = new WriteGuardService();
+        var candidates = new ClarificationCandidateService(h.configService, h.permissionGate,
+                new IntentAccessModeFilter(h.configService, guard, h.toolRegistry), guard,
+                mock(FrontlineAiWriteGrantService.class), h.toolRegistry, mock(ToolPermissionChain.class));
+        var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), h.configService, null);
+        var python = mock(PythonAiMatcherClient.class);
+        when(python.match(any())).thenReturn(IntentMatchResult.builder().userInput(query)
+                .bestMatch(target).confidence(0.95).matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .timingMs(Map.of("decisionLayer", 1L, "rerankOk", 1L))
+                .topCandidates(List.of(IntentMatchResult.CandidateIntent.fromConfig(
+                        other, 0.01, 0, List.of(), IntentMatchResult.MatchMethod.LLM))).build());
+        var controller = controller(h, actor, recognizer, python, candidates);
+
+        performExecute(controller, actor, query).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.intentCode").value(targetCode));
+        var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
+        verify(python).match(sent.capture());
+        assertThat(sent.getValue().getReadCandidateModes()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "1:1:" + targetCode + ":" + target.getToolName(), ToolExecutor.AccessMode.READ,
+                "2:1:" + otherCode + ":" + other.getToolName(), ToolExecutor.AccessMode.READ));
+        assertThat(sent.getValue().getAllowedReadIntentCodes()).isNull();
+        assertThat(h.executedIntents).containsExactly(targetCode);
     }
 
     @ParameterizedTest

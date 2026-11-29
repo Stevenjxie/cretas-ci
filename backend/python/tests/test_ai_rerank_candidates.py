@@ -71,6 +71,52 @@ class Empty:
         return []
 
 
+class VectorPool:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def acquire(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+    async def fetch(self, sql, *args):
+        return self.rows if sql == DESC_SQL else []
+
+
+class ReadDecision(FakeDecision):
+    async def request_purpose(self, query, role, history, *, write_options):
+        return None
+
+
+def _read_entry(monkeypatch, rows, modes, cfg, rerank, decision, query, **body):
+    async def embedding(_query):
+        return [1.0]
+
+    monkeypatch.setattr("ai.matcher.candidates.get_embedding_cached", embedding)
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=rows))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.ai_orchestrator = _orch(BlendRetriever(VectorPool(rows)), rerank, cfg=cfg, dec=decision)
+
+    @app.middleware("http")
+    async def internal_request(request: Request, call_next):
+        request.state.auth_method = "internal"
+        request.state.factory_id = "F006"
+        return await call_next(request)
+
+    response = TestClient(app).post("/api/ai/intent/match", json={
+        "factoryId": "F006", "businessType": "FACTORY", "userId": "7", "role": "hr_admin",
+        "mode": "READ", "query": query, "readCandidateModes": modes, **body,
+    })
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
 def _orch(retriever, rerank, cfg=CFG_RERANK, dec=None):
     return Orchestrator(semantic_matcher=Empty(), classifier_matcher=Empty(), llm_matcher=Empty(),
                         decision_matcher=dec or FakeDecision(), candidate_retriever=retriever, config=cfg,
@@ -145,47 +191,11 @@ def test_read_entry_filters_before_vector_cutoff_and_reports_ranks(monkeypatch, 
         for i, code in enumerate(codes)
     }
 
-    class VectorPool:
-        def acquire(self):
-            return self
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def fetch(self, sql, *args):
-            return rows if sql == DESC_SQL else []
-
-    async def embedding(_query):
-        return [1.0]
-
-    class ReadDecision(FakeDecision):
-        async def request_purpose(self, query, role, history, *, write_options):
-            return None
-
-    monkeypatch.setattr("ai.matcher.candidates.get_embedding_cached", embedding)
-    monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=rows))
     cfg = replace(CFG_RERANK, rerank_top_k=1) if rerank_enabled else CFG
     rr, dec = FakeRerank([0.1, 0.9]), ReadDecision()
-    app = FastAPI()
-    app.include_router(api.router)
-    app.state.ai_orchestrator = _orch(BlendRetriever(VectorPool()), rr, cfg=cfg, dec=dec)
-
-    @app.middleware("http")
-    async def internal_request(request: Request, call_next):
-        request.state.auth_method = "internal"
-        request.state.factory_id = "F006"
-        return await call_next(request)
-
-    response = TestClient(app).post("/api/ai/intent/match", json={
-        "factoryId": "F006", "businessType": "FACTORY", "userId": "7", "role": "hr_admin",
-        "mode": "READ", "query": "库存汇总", "readCandidateModes": modes, "phraseCandidateCodes": [hint],
-    })
-    assert response.status_code == 200, response.text
+    data = _read_entry(monkeypatch, rows, modes, cfg, rr, dec, "库存汇总", phraseCandidateCodes=[hint])
     assert dec.seen == [hint, target]
-    trace = response.json()["data"]["decisionTrace"]
+    trace = data["decisionTrace"]
     assert trace["readEligibility"] == {"before": 60, "after": 2}
     ranking, = trace["candidateRetrieval"]
     vector = ranking["rerankVector" if rerank_enabled else "shortlistVector"]
@@ -202,6 +212,41 @@ def test_read_entry_filters_before_vector_cutoff_and_reports_ranks(monkeypatch, 
     attempt, = trace["decisionAttempts"]
     assert attempt["candidateCodes"] == dec.seen
     assert attempt["choice"] == hint
+
+
+@pytest.mark.parametrize(("query", "target", "nearby", "outside"), [
+    ("今天生产了几批", "PRODUCTION_BATCH_COUNT_QUERY", "REPORT_PRODUCTION", "ORDER_LIST"),
+    ("查一下员工小王在哪个车间", "HR_EMPLOYEE_WORK_LOCATION_QUERY", "ATTENDANCE_HISTORY", "BUSINESS_LINK_QUERY"),
+], ids=["batch-count", "work-location"])
+def test_read_entry_keeps_the_vector_window_when_it_can_fill_the_rerank_cutoff(
+    monkeypatch, query, target, nearby, outside,
+):
+    codes = ["UNKNOWN", target, nearby, *[f"WRITE_{i}" for i in range(47)], outside]
+    rows = [
+        {"id": str(i), "intent_code": code, "intent_name": code, "description": code,
+         "tool_name": code.lower(), "business_type": "FACTORY", "is_active": True,
+         "config_version": 1, "required_permission": "factory:read_write", "similarity": 1 - i / 100}
+        for i, code in enumerate(codes)
+    ]
+    modes = {f"{i}:1:{code}:{code.lower()}": "WRITE" if code.startswith("WRITE_") else "READ"
+             for i, code in enumerate(codes) if code != "UNKNOWN"}
+
+    class RecordedRerank(FakeRerank):
+        async def scores(self, query, documents):
+            self.calls.append(documents)
+            by_code = {target: 0.8, nearby: 0.7, outside: 0.9}
+            return [by_code[doc.split("：", 1)[0]] for doc in documents]
+
+    rr, dec = RecordedRerank(None), ReadDecision()
+    data = _read_entry(monkeypatch, rows, modes, CFG_RERANK, rr, dec, query)
+    assert dec.seen == [target, nearby]
+    assert data["bestMatch"]["intentCode"] == target
+    ranking, = data["decisionTrace"]["candidateRetrieval"]
+    assert ranking["rerankVector"]["beforeEligibilityCodes"][50] == outside
+    assert ranking["rerankVector"]["eligibleCount"] == 3
+    assert ranking["rerankVector"]["poolCodes"] == [target, nearby]
+    assert ranking["rerank"]["scoredCount"] == 2
+    assert len(rr.calls) == 1
 
 
 # ---------------- RerankClient ----------------

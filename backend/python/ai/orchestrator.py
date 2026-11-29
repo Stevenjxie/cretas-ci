@@ -800,11 +800,12 @@ class Orchestrator:
                                   visible_intents=visible_intents, min_confidence=1.01, timing=timing)
 
     async def _retrieve_candidates(self, retriever, query, factoryId, businessType, eligible_codes, *,
-                                   ranking_trace=None, phase, top_k=None):
+                                   ranking_trace=None, phase, top_k=None, min_within_window=None):
         if isinstance(retriever, BlendRetriever):
             vector_trace = None if ranking_trace is None else ranking_trace.setdefault(phase, {})
+            window = {"min_within_window": min_within_window} if min_within_window is not None else {}
             return await retriever.match(query, factoryId=factoryId, businessType=businessType, top_k=top_k,
-                                         eligible_codes=eligible_codes, ranking_trace=vector_trace)
+                                         eligible_codes=eligible_codes, ranking_trace=vector_trace, **window)
         return await retriever.match(query, factoryId=factoryId, businessType=businessType)
 
     async def _rerank_candidates(self, query, factoryId, businessType, retriever, by_code, timing, *,
@@ -814,7 +815,9 @@ class Orchestrator:
         try:
             pool = await self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
                                                    ranking_trace=ranking_trace, phase="rerankVector",
-                                                   top_k=self.config.rerank_pool_k)
+                                                   top_k=self.config.rerank_pool_k,
+                                                   min_within_window=self.config.rerank_top_k
+                                                   if eligible_codes is not None else None)
         except Exception as ex:  # noqa: BLE001
             logger.warning("decision: rerank pool retrieval failed: %s", ex)
             pool = []
