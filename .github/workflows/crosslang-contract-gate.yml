@@ -58,7 +58,7 @@ jobs:
   # 下游作业的 if 写成 `!cancelled() && needs.changes.outputs.run != 'false'`: 本作业自己失败
   # (输出为空) 时下游照跑, ⛔ 不让判定仪器坏掉变成「被跳过 = 必需检查通过」。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.filter.outputs.run }}
@@ -80,7 +80,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     # 与 web-admin-gate 同一台 runner。runner 路由见 .claude/rules/ci-runner-routing.md,
     # ⛔ 别用 `${{ vars.X }}` —— 实测在 runs-on 里求值为空。
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     # 2026-09-15: 自托管 job 一律带超时 (正常 ≤2 分钟)
     timeout-minutes: 15
     steps:
@@ -88,7 +88,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: web-admin/package-lock.json
       - name: Install web-admin deps
         working-directory: web-admin

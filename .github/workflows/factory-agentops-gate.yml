@@ -39,7 +39,7 @@ jobs:
   # 下游作业的 if 写成 `!cancelled() && needs.changes.outputs.run != 'false'`: 本作业自己失败
   # (输出为空) 时下游照跑, ⛔ 不让判定仪器坏掉变成「被跳过 = 必需检查通过」。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.filter.outputs.run }}
@@ -59,7 +59,7 @@ jobs:
   factory-agentops-gate:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -67,9 +67,20 @@ jobs:
           # The frozen factory evaluator is verified against pinned source blobs.
           fetch-depth: 0
 
+      # setup-python 只在托管机上跑: 自建 macOS 上它往 /Users/runner 装, 必失败
+      # (2026-11-28 CI_RUNNER_ALL_MINI 实测)。自建机用 3.11 建 venv, 下面各步的 `python` 指向它。
       - uses: actions/setup-python@v5
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           python-version: '3.11'
+      - name: Python 3.11 venv (self-hosted)
+        if: ${{ runner.environment != 'github-hosted' }}
+        run: |
+          set -euo pipefail
+          p=$(command -v python3.11) || { echo "::error::自建 runner 上没有 python3.11"; exit 1; }
+          "$p" -m venv "$RUNNER_TEMP/agentops-venv"
+          echo "$RUNNER_TEMP/agentops-venv/bin" >> "$GITHUB_PATH"
+          echo "READING: AGENTOPS_PYTHON=$p ($("$p" -V 2>&1))"
 
       - name: Verify frozen factory evaluator provenance
         run: python scripts/ci/check_factory_evaluator_provenance.py

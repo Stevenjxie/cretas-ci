@@ -338,8 +338,14 @@ if [ -z "${ROUTE_SCRIPT:-}" ]; then
   # workflow 清单: 路由 == refill == 实际 runs-on 写着 'cretas-mini' 的 workflow 集合 (新搬一个上 mini 漏登记就红)。
   sorted() { printf '%s\n' $1 | sort | tr '\n' ' ' | sed 's/ $//'; }
   # 先落变量再整理, 不走管道 (闸 test-pipeline-tail-swallows-rc.sh); grep 一个都没有 (rc=1) 时为空, 下面判红。
-  wf_hits=$(cd "$WFDIR" && grep -l "&& 'cretas-mini' || 'ubuntu-latest' }}" ./*.yml) || wf_hits=""
+  # 认「按 changes 路由上 mini」的 runs-on (needs.changes.outputs.runner == 'cretas-mini'); 备用仓库的
+  # CI_RUNNER_ALL_MINI 开关包装也写着 'cretas-mini' 字面量, 但不读路由输出, 不算进这个集合 (那套由
+  # test-public-repo-hosted-only.sh 守)。下面的缓存检查改按 mini_capable_wfs (runs-on 里出现 cretas-mini 的全部 workflow)。
+  wf_hits=$(cd "$WFDIR" && grep -lE "runs-on: .*needs\.changes\.outputs\.runner == 'cretas-mini'" ./*.yml) || wf_hits=""
   actual_wfs=$(sorted "${wf_hits//.\//}")
+  cap_hits=$(cd "$WFDIR" && grep -lE "runs-on: .*'cretas-mini'" ./*.yml) || cap_hits=""
+  mini_capable_wfs=$(sorted "${cap_hits//.\//}")
+  echo "READING: workflows that can land on mini=[$mini_capable_wfs]"
   echo "READING: workflows with mini runs-on=[$actual_wfs]"
   if [ -z "$actual_wfs" ] || [ "$(sorted "$route_wfs")" != "$actual_wfs" ] || [ "$(sorted "$refill_wfs")" != "$actual_wfs" ]; then
     echo "FAIL: 路由脚本 MINI_WORKFLOWS / refill MINI_WORKFLOWS 必须等于 runs-on 里有 cretas-mini 的 workflow 集合"
@@ -684,16 +690,17 @@ SH
     echo "  ok - 守卫变异对照: 删掉一处守卫后查出"
   fi
   # 同理: 上 mini 的 node 作业 (setup-node cache: 'npm') 只在托管机上用 actions/cache 恢复 npm 缓存。
+  #    setup-java 的 cache: 'maven' 同理 (共用 ~ghgate/.m2)。范围是所有可能落 mini 的 workflow (含全部上 mini 开关)。
   npm_bad=0; npm_n=0
-  for wf in $actual_wfs; do
+  for wf in $mini_capable_wfs; do
     f="$WFDIR/$wf"
     n=$(grep -c "cache: \${{ runner.environment == 'github-hosted' && 'npm' || '' }}" "$f"); npm_n=$((npm_n + n))
-    grep -nE "^ +cache: 'npm'" "$f" && npm_bad=1
+    grep -nE "^ +cache: '(npm|maven)'" "$f" && npm_bad=1
   done
   echo "READING: guarded npm cache inputs=$npm_n bare=$npm_bad"
   if [ "$npm_bad" != 0 ] || [ "$npm_n" -lt 2 ]; then
-    echo "FAIL: mini workflow 的 setup-node 不许无条件 cache: 'npm' (须按 runner.environment 只在托管机恢复)"; REAL_FAILS=$((REAL_FAILS + 1))
-  else echo "  ok - npm 缓存恢复只在托管机"; fi
+    echo "FAIL: mini workflow 的 setup-node 不许无条件 cache: 'npm' (须按 runner.environment 只在托管机恢复; setup-java 的 maven 同理)"; REAL_FAILS=$((REAL_FAILS + 1))
+  else echo "  ok - npm / maven 缓存恢复只在托管机"; fi
 fi
 [ "$PASSES" -ge 21 ] || { echo "FAIL: 阳性对照: 只跑通 $PASSES 个场景 (预期 >= 21)"; REAL_FAILS=$((REAL_FAILS + 1)); }
 

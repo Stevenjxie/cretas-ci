@@ -50,6 +50,10 @@ ROOT = sys.argv[1]
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 TP_DIR = os.path.join(ROOT, "scripts", "ci", "trigger-paths")
 CP = os.path.join(ROOT, "scripts", "ci", "changed-paths.py")
+# CI_RUNNER_ALL_MINI 开关 (定义只在 switch_ci_runner.py): 包了开关、里面是 ubuntu-latest 的 changes 也算托管字面量。
+_sw_spec = importlib.util.spec_from_file_location("switch_ci_runner", os.path.join(ROOT, "scripts", "ci", "switch_ci_runner.py"))
+SW = importlib.util.module_from_spec(_sw_spec)
+_sw_spec.loader.exec_module(SW)
 FILTERED = ["crosslang-contract-gate", "factory-agentops-gate", "fresh-db-progress", "java-gate-pr",
             "ops-script-tests", "python-gate", "rn-gate", "soft-delete-scan-surface", "web-admin-gate"]
 PLAIN = ["secret-regression", "source-hygiene"]
@@ -142,7 +146,9 @@ def filtered_problems(name, doc, patterns_file_text=None):
     else:
         # java-gate-pr 的 changes 兼做 mini/托管路由 (2026-11-18 #1888), ⛔ 必须在托管机上: 放 mini 上的话 mini 一满
         # 它自己也排队, 溢出失效。#1887 曾临时放行 mini 路由原文, #1888 收回 —— 所有 workflow 一律字面量。
-        if ch.get("runs-on") != "ubuntu-latest":
+        # 唯一例外: 外面包 CI_RUNNER_ALL_MINI 开关 (托管额度用完时全部上 mini, 排队是接受的代价; 闸在
+        # test-public-repo-hosted-only.sh), 剥掉开关后必须仍是字面量 ubuntu-latest。
+        if SW.unwrap_all_mini(str(ch.get("runs-on")))[1] != "ubuntu-latest":
             bad.append("%s/changes: runs-on 必须是字面量 ubuntu-latest, 实得 %r" % (name, ch.get("runs-on")))
         if not isinstance(ch.get("timeout-minutes"), int):
             bad.append("%s/changes: 缺 timeout-minutes" % name)

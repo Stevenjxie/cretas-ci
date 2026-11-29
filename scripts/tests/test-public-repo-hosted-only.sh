@@ -11,17 +11,24 @@
 # 阳性对照: 扫到的 job 数 >= 25; 阴性对照: 一段带 [self-hosted, cretas] 的样本必须被判红。
 # 2026-11-18 例外 (Steve 撤销「公开仓库禁自建 runner」): 只放行 SELF_HOSTED_ALLOWED 里逐字登记的表达式,
 # 且必须校验本仓库 PR 或经可信路由逐项验证的合并组。阴性对照只改合法 job 的 runs-on。
+# 2026-11-28「全部作业上 mini」开关 (仓库变量 CI_RUNNER_ALL_MINI, 定义只在 switch_ci_runner.py 的 ALL_MINI_*):
+# ALL_MINI_WORKFLOWS 的每个 job 都必须包这层开关, 别处一个都不许包; 剥掉开关后的原路由照旧按上面判定;
+# 包了开关的 job 必须带 timeout-minutes; 带 services 的 job 镜像必须是 `!(开关) && 镜像 || ''`。
 set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PY=${PYTHON:-python3}
 if ! "$PY" -c 'import sys' >/dev/null 2>&1; then PY=python; fi
 "$PY" - "$ROOT_DIR" <<'PY'
+import importlib.util
 import pathlib
 import re
 import subprocess
 import sys
 
 ROOT = pathlib.Path(sys.argv[1])
+_spec = importlib.util.spec_from_file_location('switch_ci_runner', ROOT / 'scripts/ci/switch_ci_runner.py')
+SW = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SW)
 WF = ROOT / '.github/workflows'
 HOSTED = re.compile(r'^(ubuntu|windows|macos)-[A-Za-z0-9.-]+$')
 FORMERLY_SELF_HOSTED = {
@@ -99,18 +106,50 @@ def runs_on(block):
     return m.group(1).split('#', 1)[0].strip()
 
 
+def all_mini_violations(name, job, block, value):
+    """开关外层: (剥掉开关后的值, 问题列表)。"""
+    wrapped, inner = SW.unwrap_all_mini(value)
+    bad = []
+    if name in SW.ALL_MINI_WORKFLOWS and not wrapped:
+        bad.append('%s/%s runs-on lacks the CI_RUNNER_ALL_MINI switch' % (name, job))
+    if (name, job) in SW.FRESHDB_LINUX_JOBS and not wrapped:
+        bad.append('%s/%s runs-on lacks the CI_RUNNER_FRESHDB_LINUX switch' % (name, job))
+    if wrapped and not SW.switch_allowed(name, job):
+        bad.append('%s/%s uses a runner switch outside ALL_MINI_WORKFLOWS / FRESHDB_LINUX_JOBS' % (name, job))
+    if wrapped and inner is None:
+        bad.append('%s/%s CI_RUNNER_ALL_MINI switch wraps an unrecognised route' % (name, job))
+    if wrapped:  # 自建 macOS 上 setup-python 往 /Users/runner 装, 必失败: 每一步都要只在托管机跑
+        for step in re.split(r'^      - ', block, flags=re.M)[1:]:
+            if re.match(r'uses: actions/setup-python@', step) or re.search(r'^        uses: actions/setup-python@', step, re.M):
+                if not re.search(r"^        if: (\$\{\{ )?runner\.environment == 'github-hosted'( \}\})?\s*$", step, re.M):
+                    bad.append('%s/%s setup-python is not limited to github-hosted' % (name, job))
+    if wrapped and not value.startswith(SW.switch_prefix(name, job)):
+        bad.append('%s/%s uses the wrong switch (CI_RUNNER_JAVA_MINI is only for JAVA_MINI_JOBS, CI_RUNNER_FRESHDB_LINUX only for FRESHDB_LINUX_JOBS)' % (name, job))
+    if wrapped and not re.search(r'^    timeout-minutes:\s*\d+', block, re.M):
+        bad.append('%s/%s has no timeout-minutes' % (name, job))
+    if wrapped and re.search(r'^    services:', block, re.M):
+        for image in re.findall(r'^        image:[ \t]*(.*)$', block, re.M):
+            m = re.fullmatch(re.escape(SW.ALL_MINI_SERVICE_IMAGE).replace(re.escape('%s'), "([^'\\s]+)"), image.strip())
+            if not m:
+                bad.append('%s/%s service image %r is not gated by the CI_RUNNER_ALL_MINI switch' % (name, job, image))
+    return (inner if wrapped and inner is not None else value), bad
+
+
 def violations(name, text):
     bad = []
     for job, block in jobs(text):
         value = runs_on(block)
         if value is None:
             continue  # reusable-workflow callers (`uses:`) have no runs-on
+        value, switch_bad = all_mini_violations(name, job, block, value)
+        bad += switch_bad
         allowed = SELF_HOSTED_ALLOWED.get((name, job))
         if allowed is not None and value == allowed and SAME_REPO_GUARD in value and value.endswith("|| 'ubuntu-latest' }}"):
             pass  # 登记过的自建路由: fork PR 落托管
         elif not HOSTED.match(value):
             bad.append('%s/%s runs-on %r is not a GitHub-hosted label' % (name, job, value))
-        if name in FORMERLY_SELF_HOSTED and not re.search(r'^    timeout-minutes:\s*\d+', block, re.M):
+        if (name in FORMERLY_SELF_HOSTED and not re.search(r'^    timeout-minutes:\s*\d+', block, re.M)
+                and not any(b.endswith('/%s has no timeout-minutes' % job) for b in switch_bad)):
             bad.append('%s/%s has no timeout-minutes' % (name, job))
         heap = HEAP.get((name, job))
         if heap and not re.search(r'^      %s:\s*\d+g\s*$' % heap, block, re.M):
@@ -136,9 +175,21 @@ if missing:
     print('FAIL: 阳性对照: 这些 Java 重任务 job 没扫到: %s' % missing)
     ok = False
 
+def wrap(value, prefix=SW.ALL_MINI_PREFIX):
+    """原路由包上开关 (与 workflow 里的写法逐字相同)。Java 两组重分片传 SW.JAVA_MINI_PREFIX。"""
+    if value == 'ubuntu-latest':
+        return prefix + "'ubuntu-latest' }}"
+    assert value.startswith('${{ ') and value.endswith(' }}'), value
+    return prefix + '(' + value[len('${{ '):-len(' }}')] + ') }}'
+
+
 def rejects_runs_on(wf, job, baseline, target, replacement, name):
     original = violations(wf, baseline)
-    changed = baseline.replace('    runs-on: ' + target + '\n', '    runs-on: ' + replacement + '\n', 1)
+    if wf in SW.ALL_MINI_WORKFLOWS:  # 真实 job 块带开关: 改的是开关里面那层原路由
+        pfx = SW.switch_prefix(wf, job)
+        changed = baseline.replace('    runs-on: ' + wrap(target, pfx) + '\n', '    runs-on: ' + wrap(replacement, pfx) + '\n', 1)
+    else:
+        changed = baseline.replace('    runs-on: ' + target + '\n', '    runs-on: ' + replacement + '\n', 1)
     expected = [f'{wf}/{job} runs-on {replacement!r} is not a GitHub-hosted label']
     result = violations(wf, changed)
     if original or changed == baseline or result != expected:
@@ -176,7 +227,8 @@ for wf, job, remove, unrelated in (
     ('java-gate-pr.yml', 'fast-contracts-shard', r'^      CRETAS_JAVA_FORK_XMX:.*\n', 'does not set CRETAS_JAVA_FORK_XMX in its job env'),
 ):
     block = dict(jobs((WF / wf).read_text(encoding='utf-8')))[job]
-    hosted = f'on: push\njobs:\n  {job}:\n{block.rstrip()}\n'.replace(SELF_HOSTED_ALLOWED[wf, job], 'ubuntu-latest')
+    pfx = SW.switch_prefix(wf, job)
+    hosted = f'on: push\njobs:\n  {job}:\n{block.rstrip()}\n'.replace(wrap(SELF_HOSTED_ALLOWED[wf, job], pfx), wrap('ubuntu-latest', pfx))
     incomplete = re.sub(remove, '', hosted, count=1, flags=re.M)
     result = violations(wf, incomplete)
     if violations(wf, hosted) or result != [f'{wf}/{job} {unrelated}']:
@@ -184,6 +236,81 @@ for wf, job, remove, unrelated in (
         ok = False
     else:
         print(f'  ok - {wf}/{job} old any-violation test would accept a hosted job: {unrelated}')
+
+# CI_RUNNER_ALL_MINI 开关的阴性对照: 每种坏法只改一处, 必须报出对应那一条。
+def switch_control(wf, text, old, new, expected, name):
+    base = violations(wf, text)
+    changed = text.replace(old, new, 1)
+    result = violations(wf, changed)
+    if base or changed == text or not any(expected in r for r in result):
+        print(f'FAIL: switch control {name}: baseline={base}, result={result}, expected~{expected!r}')
+        return False
+    print(f'  ok - switch control {name}: {wf} -> {expected}')
+    return True
+
+
+PREFIX_LINE = '    runs-on: ' + SW.ALL_MINI_PREFIX
+src = (WF / 'secret-regression.yml').read_text(encoding='utf-8')
+fork_guard = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && "
+label_guard = " && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')"
+ok &= switch_control('secret-regression.yml', src, fork_guard, '', 'is not a GitHub-hosted label', 'fork guard removed')
+# 合并组不走开关 (组里可能有经批准的 fork PR; 开关不做 mini_group_verified 逐项校验)
+ok &= switch_control('secret-regression.yml', src, "github.event_name != 'merge_group' && ", '', 'is not a GitHub-hosted label', 'merge_group guard removed')
+ok &= switch_control('secret-regression.yml', src, label_guard + ") && 'cretas-mini'", ") && 'cretas-mini'", 'is not a GitHub-hosted label', 'ci-hosted guard removed')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE, '    runs-on: ', 'is not a GitHub-hosted label', 'broken unwrap')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE + "'ubuntu-latest' }}", '    runs-on: ubuntu-latest', 'lacks the CI_RUNNER_ALL_MINI switch', 'job left off the switch')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE + "'ubuntu-latest' }}", PREFIX_LINE + "('cretas-mini') }}", 'is not a GitHub-hosted label', 'wraps a mini literal')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE + "'ubuntu-latest' }}", PREFIX_LINE + "'cretas-mini' }}", 'wraps an unrecognised route', 'unrecognised inner')
+ok &= switch_control('negative-control.yml', 'on: push\njobs:\n  probe:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n',
+                     '    runs-on: ubuntu-latest', '    runs-on: ' + SW.ALL_MINI_HOSTED, 'outside ALL_MINI_WORKFLOWS', 'switch outside registry')
+agentops = (WF / 'factory-agentops-gate.yml').read_text(encoding='utf-8')
+ok &= switch_control('factory-agentops-gate.yml', agentops, '\n    timeout-minutes:', '\n    x-timeout-minutes:', 'has no timeout-minutes', 'switched job without timeout')
+ok &= switch_control('factory-agentops-gate.yml', agentops, "      - uses: actions/setup-python@v5\n        if: ${{ runner.environment == 'github-hosted' }}\n",
+                     "      - uses: actions/setup-python@v5\n", 'setup-python is not limited to github-hosted', 'unguarded setup-python')
+hygiene = (WF / 'source-hygiene.yml').read_text(encoding='utf-8')
+pg_image = re.search(r"^        image: (\$\{\{ !\(.*\) && '([^']+)' \|\| '' \}\})$", hygiene, re.M)
+if not pg_image:
+    print('FAIL: source-hygiene.yml postgres service image is not gated by the switch')
+    ok = False
+else:
+    reversed_image = "${{ (" + SW.ALL_MINI_SWITCH + ") && '' || '" + pg_image.group(2) + "' }}"
+    ok &= switch_control('source-hygiene.yml', hygiene, pg_image.group(1), reversed_image, 'is not gated by the CI_RUNNER_ALL_MINI switch', 'reversed service image')
+    ok &= switch_control('source-hygiene.yml', hygiene, pg_image.group(1), pg_image.group(2), 'is not gated by the CI_RUNNER_ALL_MINI switch', 'ungated service image')
+# Java 两组重分片用 CI_RUNNER_JAVA_MINI 前缀: 用错前缀两个方向都要红。
+java = (WF / 'java-gate-pr.yml').read_text(encoding='utf-8')
+java_shard = dict(jobs(java))['fast-contracts-shard']
+java_line = re.search(r'^    runs-on: .*$', java_shard, re.M).group(0)
+ok &= switch_control('java-gate-pr.yml', java, java_line, java_line.replace(SW.JAVA_MINI_PREFIX, SW.ALL_MINI_PREFIX, 1),
+                     'uses the wrong switch', 'java shard on the ALL-only switch')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE, '    runs-on: ' + SW.JAVA_MINI_PREFIX,
+                     'uses the wrong switch', 'java switch outside JAVA_MINI_JOBS')
+java_switched = sum(1 for _, block in jobs(java) if (runs_on(block) or '').startswith(SW.JAVA_MINI_PREFIX))
+print('READING: CI_RUNNER_JAVA_MINI switched_jobs=%d (expect %d)' % (java_switched, len(SW.JAVA_MINI_JOBS)))
+if java_switched != len(SW.JAVA_MINI_JOBS):
+    print('FAIL: CI_RUNNER_JAVA_MINI 应恰好包 %d 个 Java 重分片 job, 实际 %d' % (len(SW.JAVA_MINI_JOBS), java_switched))
+    ok = False
+# fresh-db progress 用 CI_RUNNER_FRESHDB_LINUX 前缀 (2026-11-29): 漏包 / 包到别的 job / 守卫被删 都要红。
+freshdb = (WF / 'fresh-db-progress.yml').read_text(encoding='utf-8')
+freshdb_line = '    runs-on: ' + SW.FRESHDB_LINUX_PREFIX + "'ubuntu-latest' }}"
+ok &= switch_control('fresh-db-progress.yml', freshdb, freshdb_line, '    runs-on: ubuntu-latest',
+                     'lacks the CI_RUNNER_FRESHDB_LINUX switch', 'fresh-db progress left off its switch')
+ok &= switch_control('fresh-db-progress.yml', freshdb, '  changes:\n    runs-on: ubuntu-latest', '  changes:\n' + freshdb_line,
+                     'outside ALL_MINI_WORKFLOWS', 'freshdb switch on the changes job')
+ok &= switch_control('secret-regression.yml', src, PREFIX_LINE, '    runs-on: ' + SW.FRESHDB_LINUX_PREFIX,
+                     'uses the wrong switch', 'freshdb switch outside FRESHDB_LINUX_JOBS')
+ok &= switch_control('fresh-db-progress.yml', freshdb, fork_guard, '', 'is not a GitHub-hosted label', 'freshdb fork guard removed')
+freshdb_switched = sum(1 for path in WF.glob('*.yml') for _, block in jobs(path.read_text(encoding='utf-8'))
+                       if (runs_on(block) or '').startswith(SW.FRESHDB_LINUX_PREFIX))
+print('READING: CI_RUNNER_FRESHDB_LINUX switched_jobs=%d (expect %d)' % (freshdb_switched, len(SW.FRESHDB_LINUX_JOBS)))
+if freshdb_switched != len(SW.FRESHDB_LINUX_JOBS):
+    print('FAIL: CI_RUNNER_FRESHDB_LINUX 应恰好包 %d 个 job, 实际 %d' % (len(SW.FRESHDB_LINUX_JOBS), freshdb_switched))
+    ok = False
+switched = sum(1 for path in WF.glob('*.yml') for _, block in jobs(path.read_text(encoding='utf-8'))
+               if SW.unwrap_all_mini(runs_on(block) or '')[0])
+print('READING: CI_RUNNER_ALL_MINI switched_jobs=%d workflows=%d' % (switched, len(SW.ALL_MINI_WORKFLOWS)))
+if switched < 21:
+    print('FAIL: 阳性对照: 包了开关的 job 只有 %d 个 (预期 >= 21; fresh-db-progress、ops-script-tests 不在开关内)' % switched)
+    ok = False
 
 REQUIRED_LABEL_CHECKS = {
     'java-gate-pr.yml': ('fast-contracts', 'postgres-reversal-concurrency'),
@@ -212,7 +339,8 @@ def label_wiring_errors(wf, text, group_guard, job_condition, ignored):
 for wf in MINI_WORKFLOWS:
     text = (WF / wf).read_text(encoding='utf-8')
     changes = dict(jobs(text)).get('changes', '')
-    print('READING: %s/changes runs-on=%r' % (wf, runs_on(changes)))
+    changes_route = SW.unwrap_all_mini(runs_on(changes) or '')[1]
+    print('READING: %s/changes runs-on=%r (switch unwrapped)' % (wf, changes_route))
     required = ('route-mini-or-hosted.sh', 'git archive --output="$route_dir/router.tar" "$TRUSTED_MAIN_SHA"',
                 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main',
                 'TRUSTED_MAIN_SHA=$(git rev-parse --verify refs/remotes/origin/main^{commit})',
@@ -221,7 +349,7 @@ for wf in MINI_WORKFLOWS:
                 "github.event.label.name != 'ci-hosted'",  # A recovery label always bypasses mini routing.
                 "vars.MINI_POOL_V2_ENABLED == '1'", "vars.MINI_POOL_V2_ENABLED == '0'", 'outputs.runner', 'outputs.route_policy', 'outputs.mini_group_verified',
                 'continue-on-error: true', 'timeout 45s bash')
-    if (runs_on(changes) != 'ubuntu-latest' or any(part not in changes for part in required)
+    if (changes_route != 'ubuntu-latest' or any(part not in changes for part in required)
             or not 0 <= changes.find('- id: route') < changes.find('- id: filter')):
         print(f'FAIL: {wf}/changes trusted hosted route wiring is incomplete')
         ok = False
