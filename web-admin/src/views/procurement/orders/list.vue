@@ -20,7 +20,6 @@ import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
 import request, { get, post, put } from '@/api/request';
 
 import { pickPrefilled, readReadinessPrefill } from '@/views/factory-readiness/readinessPrefill';
-import { Plus, Search, Refresh, ChatDotRound, Download, QuestionFilled } from '@element-plus/icons-vue';
 import AiEntryDrawer from '@/components/ai-entry/AiEntryDrawer.vue';
 import { purchaseAiQuoteDifference } from './purchaseAiQuoteGuard';
 import AttachmentDropZone from '@/components/attachment/AttachmentDropZone.vue';
@@ -33,6 +32,7 @@ import CanvasDynamicFields from '@/components/canvas/CanvasDynamicFields.vue';
 import CanvasAwareWrapper from '@/components/canvas/CanvasAwareWrapper.vue';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
 import type { TableRow } from '@/types/api';
+import type { TableColumn } from '@nuxt/ui/components/Table.vue';
 import {
   RowActionMenu,
   TableFooter,
@@ -789,6 +789,73 @@ function filterPurchaseStatus(value: string, row: TableRow): boolean {
   return getPurchaseOrderStatusTier(String(row.status || ''))?.tierKey === value;
 }
 
+const purchaseSortColumns = ['orderNumber', 'supplierName', 'orderDate', 'totalAmount'] as const;
+function purchaseSortIcon(direction: false | 'asc' | 'desc'): string {
+  if (direction === 'asc') return 'i-lucide-arrow-up';
+  if (direction === 'desc') return 'i-lucide-arrow-down';
+  return 'i-lucide-arrow-up-down';
+}
+const purchaseColumnFilters = computed(() => ({
+  purchaseType: purchaseTypeColumnFilters,
+  status: purchaseStatusColumnFilters.value,
+}));
+const purchaseTablePinning = { right: ['actions'] };
+const purchaseTableSorting = ref<{ id: string; desc: boolean }[]>([]);
+const purchaseTableFilters = ref<{ id: string; value: unknown }[]>([]);
+
+function purchaseTableColumn(
+  key: string,
+  labelKey: string,
+  width: number,
+  align: 'left' | 'center' | 'right' = 'left',
+): TableColumn<TableRow> {
+  const style = { width: `${width}px`, minWidth: `${width}px`, textAlign: align };
+  return {
+    accessorKey: key,
+    header: t(labelKey),
+    size: width,
+    meta: { style: { th: style, td: { textAlign: align } } },
+    enableSorting: purchaseSortColumns.some(column => column === key),
+    sortDescFirst: false,
+    sortUndefined: false,
+    sortingFn: (a, b, id) => {
+      const left = a.original[id];
+      const right = b.original[id];
+      return left < right ? -1 : left > right ? 1 : 0;
+    },
+  };
+}
+
+const purchaseTableColumns = computed<TableColumn<TableRow>[]>(() => [
+  purchaseTableColumn('orderNumber', 'procurement.orders_list.label_fbcefbb4c11a', 170),
+  purchaseTableColumn('supplierName', 'procurement.orders_list.label_033ed5945254', 150),
+  ...(procurementColumnVisible('purchaseType') ? [{
+    ...purchaseTableColumn('purchaseType', 'procurement.orders_list.label_ba40014ff496', 120, 'center'),
+    filterFn: (row: { original: TableRow }, _id: string, value: string) => filterPurchaseType(value, row.original),
+  }] : []),
+  ...(procurementColumnVisible('orderDate') ? [
+    purchaseTableColumn('orderDate', 'procurement.orders_list.label_c0fe7b93ff48', 120),
+  ] : []),
+  // The price gate applies to the entire column, including its header.
+  ...(canViewPrice.value && procurementColumnVisible('totalAmount') ? [
+    purchaseTableColumn('totalAmount', 'procurement.orders_list.label_5443cff8d7ae', 130, 'right'),
+  ] : []),
+  {
+    ...purchaseTableColumn('status', 'procurement.orders_list.label_6320b4a8722a', 120, 'center'),
+    filterFn: (row, _id, value: string) => filterPurchaseStatus(value, row.original),
+  },
+  ...(procurementColumnVisible('attachments') ? [
+    purchaseTableColumn('attachments', 'procurement.orders_list.label_c7225dbf105e', 200, 'center'),
+  ] : []),
+  purchaseTableColumn('actions', 'procurement.orders_list.label_ed31fbb483ee', 260, 'center'),
+]);
+
+watch([purchaseTableColumns, viewMode], ([columns, mode]) => {
+  const activeKeys = new Set(columns.map(column => 'accessorKey' in column ? column.accessorKey : column.id));
+  purchaseTableSorting.value = purchaseTableSorting.value.filter(sort => mode === 'table' && activeKeys.has(sort.id));
+  purchaseTableFilters.value = purchaseTableFilters.value.filter(filter => mode === 'table' && activeKeys.has(filter.id));
+});
+
 // Kanban 视图按精确 row.status 分组 (KanbanView 内部是严格字符串匹配), 之前直接把
 // 只有 7 项的旧 statusMap 塞给它当 columns —— 意味着落在缺的 4 个状态上的行会被
 // discoveredColumns 判定为"不在已知列里"而整行从看板消失 (M-10 的又一个受害面, 不只是
@@ -1507,7 +1574,7 @@ async function handleAiFill(params: TableRow) {
       :other="t('procurement.orders_list.other_984991874bac')"
       other-path="/sales/orders"
     />
-    <UCard class="page-card" >
+    <UCard class="page-card" :ui="{ header: 'px-5 py-4', body: 'flex flex-1 flex-col p-5' }">
       <template #header>
         <div class="card-header">
           <div class="header-left">
@@ -1515,12 +1582,12 @@ async function handleAiFill(params: TableRow) {
             <span class="data-count">{{ t('procurement.orders_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('procurement.orders_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
-            <CompatButton v-if="canWrite" type="success" :icon="ChatDotRound" @click="aiEntryVisible = true">
+            <UButton v-if="canWrite" color="success" icon="i-lucide-message-circle" @click="aiEntryVisible = true">
               {{ t('procurement.orders_list.action_43f57b81b263') }}
-            </CompatButton>
-            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="openCreateDialog">
+            </UButton>
+            <UButton v-if="canWrite" color="primary" icon="i-lucide-plus" @click="openCreateDialog">
               {{ t('procurement.orders_list.action_50ef2f4cf6a4') }}{{ label('purchaseOrder') }}
-            </CompatButton>
+            </UButton>
           </div>
         </div>
       </template>
@@ -1541,7 +1608,7 @@ async function handleAiFill(params: TableRow) {
           :start-placeholder="t('procurement.orders_list.start_placeholder_3865d3e91785')"
           :end-placeholder="t('procurement.orders_list.end_placeholder_227208c5328e')"
           value-format="YYYY-MM-DD"
-          style="width: 280px"
+          class="date-filter"
           @change="handleSearch"
         />
         <CompatSelect v-model="statusFilter" :placeholder="t('procurement.orders_list.placeholder_df92cab4c6f3')" clearable style="width: 160px" @change="handleStatusChange">
@@ -1553,7 +1620,7 @@ async function handleAiFill(params: TableRow) {
           />
         </CompatSelect>
         <UButton color="primary" @click="handleSearch">{{ t('procurement.orders_list.action_44ce7ae909bb') }}</UButton>
-        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('procurement.orders_list.action_cb5d682bac3d') }}</CompatButton>
+        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="handleRefresh">{{ t('procurement.orders_list.action_cb5d682bac3d') }}</UButton>
         <ListColumnSelector
           v-model="procurementVisibleColumns"
           :columns="procurementColumnOptions"
@@ -1586,89 +1653,69 @@ async function handleAiFill(params: TableRow) {
       />
       <TimelinePlaceholder v-else-if="viewMode === 'timeline'" />
       <CalendarPlaceholder v-else-if="viewMode === 'calendar'" />
-      <el-table
+      <UTable
         v-else
+        v-model:sorting="purchaseTableSorting"
+        v-model:column-filters="purchaseTableFilters"
         :data="tableData"
-        v-loading="loading"
-        :empty-text="t('procurement.orders_list.empty_text_497c85690c4c')"
-        stripe
-        border
-        table-layout="fixed"
-        style="width: 100%"
-        :scrollbar-always-on="true"
-        class="wide-table business-list-table"
+        :columns="purchaseTableColumns"
+        :column-pinning="purchaseTablePinning"
+        :sorting-options="{ enableMultiSort: false }"
+        :loading="loading"
+        :inert="loading"
+        :aria-busy="loading"
+        :empty="t('procurement.orders_list.empty_text_497c85690c4c')"
+        class="purchase-table"
+        :ui="{ base: 'table-fixed w-full', th: 'px-3 py-2', td: 'px-3 py-2', tr: 'even:bg-elevated/50' }"
       >
-        <el-table-column prop="orderNumber" :label="t('procurement.orders_list.label_fbcefbb4c11a')" width="170" sortable />
-        <el-table-column prop="supplierName" :label="t('procurement.orders_list.label_033ed5945254')" min-width="150" show-overflow-tooltip sortable>
-          <template #default="{ row }">{{ row.supplierName || row.supplier?.name || row.supplierId || '-' }}</template>
-        </el-table-column>
-        <el-table-column
-          v-if="procurementColumnVisible('purchaseType')"
-          prop="purchaseType"
-          :label="t('procurement.orders_list.label_ba40014ff496')"
-          width="120"
-          align="center"
-          :filters="purchaseTypeColumnFilters"
-          :filter-method="filterPurchaseType"
-          :filter-multiple="false"
-        >
-          <template #default="{ row }">
+        <template v-for="key in purchaseSortColumns" :key="key" #[`${key}-header`]="{ column }">
+          <UButton
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            :trailing-icon="purchaseSortIcon(column.getIsSorted())"
+            @click="column.toggleSorting()"
+          >{{ column.columnDef.header }}</UButton>
+        </template>
+        <template v-for="(filters, key) in purchaseColumnFilters" :key="key" #[`${key}-header`]="{ column }">
+          <UDropdownMenu :items="[
+            { label: t('procurement.orders_list.action_cb5d682bac3d'), onSelect: () => column.setFilterValue(undefined) },
+            ...filters.map(filter => ({
+              label: filter.text,
+              icon: column.getFilterValue() === filter.value ? 'i-lucide-check' : undefined,
+              onSelect: () => column.setFilterValue(filter.value),
+            })),
+          ]">
+            <UButton :color="column.getIsFiltered() ? 'primary' : 'neutral'" variant="ghost" size="xs" trailing-icon="i-lucide-filter">
+              {{ column.columnDef.header }}
+            </UButton>
+          </UDropdownMenu>
+        </template>
+        <template #supplierName-cell="{ row: { original: row } }">
+          <span class="block truncate" :title="row.supplierName || row.supplier?.name || row.supplierId || '-'">
+            {{ row.supplierName || row.supplier?.name || row.supplierId || '-' }}
+          </span>
+        </template>
+        <template #purchaseType-cell="{ row: { original: row } }">
             <CompatTag size="small" :type="row.purchaseType === 'URGENT' ? 'danger' : ''">
               {{ row.purchaseType === 'DIRECT' ? t('procurement.orders_list.text_3f995fd2410c') : row.purchaseType === 'URGENT' ? t('procurement.orders_list.text_0efa477b24b1') : t('procurement.orders_list.text_a1108b489091') }}
             </CompatTag>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="procurementColumnVisible('orderDate')"
-          prop="orderDate"
-          :label="t('procurement.orders_list.label_c0fe7b93ff48')"
-          width="120"
-          sortable
-        />
-        <!--
-          RBAC defense-in-depth (PR #415 Option B 2026-05-12 + P3 column-hide fix):
-          backend PriceFieldResponseAdvice strips totalAmount → null for roles
-          lacking procurement:price:view. v-if on the column itself hides BOTH
-          the header and cells for non-whitelisted roles (warehouse_manager etc).
-          Without v-if on <el-table-column>, Element Plus still renders the
-          column header even when every cell template returns nothing → E2E
-          flagged 总金额 header visible despite null cells (misleading UX).
-        -->
-        <el-table-column
-          v-if="canViewPrice && procurementColumnVisible('totalAmount')"
-          prop="totalAmount"
-          :label="t('procurement.orders_list.label_5443cff8d7ae')"
-          width="130"
-          align="right"
-          sortable
-        >
-          <template #default="{ row }">
+        </template>
+        <template #totalAmount-cell="{ row: { original: row } }">
             <span v-if="row.totalAmount != null">{{ formatAmount(row.totalAmount) }}</span>
             <span v-else class="price-masked">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="status"
-          :label="t('procurement.orders_list.label_6320b4a8722a')"
-          width="120"
-          align="center"
-          :filters="purchaseStatusColumnFilters"
-          :filter-method="filterPurchaseStatus"
-          :filter-multiple="false"
-        >
-          <template #default="{ row }">
+        </template>
+        <template #status-cell="{ row: { original: row } }">
             <CompatTag :type="(getPurchaseOrderStatusTier(row.status)?.tagType) || 'info'" size="small">
               {{ getPurchaseOrderStatusTier(row.status)?.tierLabel || enumLabel(row.status) }}
             </CompatTag>
-          </template>
-        </el-table-column>
+        </template>
         <!--
           Sprint 6 W3-A — 行内 3-chip 链接计数 (文件 / 图片 / 合同).
           数据源: POST /attachments/batch-3chip-counts (batch, 避免 N+1).
           EntityType=PURCHASE_ORDER 由 useLinkChipCounts composable 锁定.
         -->
-        <el-table-column v-if="procurementColumnVisible('attachments')" :label="t('procurement.orders_list.label_c7225dbf105e')" width="200" align="center">
-          <template #header>
+        <template #attachments-header>
             <span style="display: inline-flex; align-items: center; gap: 4px;">
               {{ t('procurement.orders_list.text_c7225dbf105e') }}
               <CompatTooltip placement="top">
@@ -1680,29 +1727,21 @@ async function handleAiFill(params: TableRow) {
                     <div style="margin-top: 4px; color: var(--text-color-secondary);">{{ t('procurement.orders_list.text_937588fcf8ac') }}</div>
                   </div>
                 </template>
-                <span style="cursor: help; color: var(--text-color-secondary, #909399); font-size: 12px;"><QuestionFilled /></span>
+                <UIcon name="i-lucide-circle-help" class="size-3 cursor-help text-muted" />
               </CompatTooltip>
             </span>
-          </template>
-          <template #default="{ row }">
+        </template>
+        <template #attachments-cell="{ row: { original: row } }">
             <LinkChipCell :counts="linkCountsFor(row.id)" />
-          </template>
-        </el-table-column>
-        <el-table-column
-          :label="t('procurement.orders_list.label_ed31fbb483ee')"
-          width="260"
-          fixed="right"
-          align="center"
-          class-name="business-list-table__actions"
-        >
-          <template #default="{ row }">
+        </template>
+        <template #actions-cell="{ row: { original: row } }">
             <div class="business-action-row">
               <UButton color="primary" variant="link" size="sm" @click="goDetail(row.id)">{{ t('procurement.orders_list.action_979a332955c8') }}</UButton>
               <!-- P0 (六扇门 May 7 transcript): 下载 PDF 供货单 (含 Code128 + QR 条码) -->
               <!-- M-3 (2026-08-20): DRAFT 还没提交/审批, 不能先把对外供货单发出去 -->
-              <CompatButton v-if="canDownloadSupplyOrder(row.status)" type="info" link size="small" :icon="Download"
+              <UButton v-if="canDownloadSupplyOrder(row.status)" color="info" variant="link" size="sm" icon="i-lucide-download"
                 :loading="pdfDownloadingIds.has(String(row.id))"
-                @click="handleDownloadPdf(row)">{{ t('procurement.orders_list.action_2e38b5feb804') }}</CompatButton>
+                @click="handleDownloadPdf(row)">{{ t('procurement.orders_list.action_2e38b5feb804') }}</UButton>
               <UButton v-if="canSubmitPurchaseOrder(row.status, canWrite)" color="warning" variant="link" size="sm" @click="handleAction(row.id, 'submit')">{{ t('procurement.orders_list.action_08a85f4ab4ba') }}</UButton>
               <RowActionMenu
                 :actions="moreRowActionsFor(row)"
@@ -1711,9 +1750,9 @@ async function handleAiFill(params: TableRow) {
                 @ai-trigger="() => openAiForRow(row)"
               />
             </div>
-          </template>
-        </el-table-column>
-      </el-table>
+        </template>
+        <template #loading>{{ t('common.status.loading') }}</template>
+      </UTable>
 
       <TableFooter
         price-gate="purchase"
@@ -1911,6 +1950,7 @@ async function handleAiFill(params: TableRow) {
             :loading="dropdownsRefreshing"
             :disabled="!form.supplierId"
             popper-class="material-relation-select-popper"
+            class="item-select"
             style="width: 210px"
             @change="onSupplierMaterialChange(item)"
             @visible-change="handleMaterialRelationVisibleChange"
@@ -1959,6 +1999,7 @@ async function handleAiFill(params: TableRow) {
             v-model="item.purchasePackagingSpecId"
             :placeholder="specsForItem(item).length > 0 ? t('procurement.orders_list.placeholder_5828fdf4112f') : t('procurement.orders_list.placeholder_b95ca25b9550')"
             :disabled="!item.supplierMaterialId || specsForItem(item).length === 0"
+            class="item-select"
             style="width: 170px"
             @change="onPurchaseSpecChange(item)"
           >
@@ -1986,7 +2027,7 @@ async function handleAiFill(params: TableRow) {
                 {{ priceSourceLabel(item.priceSource) }} {{ t('procurement.orders_list.text_e5cf618beb9a') }}
                 {{ item.unitPrice == null ? '-' : item.unitPrice }} {{ t('procurement.orders_list.text_b8adbb848752') }}{{ localizedUnit(item.priceUnit) || '-' }}
               </template>
-              <span :class="['price-source-icon', { 'price-source-icon--missing': item.priceSource === 'MISSING' }]"><QuestionFilled /></span>
+              <span :class="['price-source-icon', { 'price-source-icon--missing': item.priceSource === 'MISSING' }]"><UIcon name="i-lucide-circle-help" /></span>
             </CompatTooltip>
           </div>
           <div class="tax-select-cell" style="width: 110px">
@@ -2116,19 +2157,24 @@ async function handleAiFill(params: TableRow) {
 </style>
 
 <style lang="scss" scoped>
-.wide-table :deep(.el-scrollbar__bar.is-horizontal) { opacity: 1; }
-.page-wrapper { height: 100%; width: 100%; display: flex; flex-direction: column; }
-.page-card { flex: 1; display: flex; flex-direction: column;
-  :deep(.el-card__header) { padding: 16px 20px; border-bottom: 1px solid #ebeef5; }
-  :deep(.el-card__body) { flex: 1; display: flex; flex-direction: column; padding: 20px; }
+.purchase-table { width: 100%; min-width: 0; overflow-x: auto; }
+.purchase-table :deep([data-pinned="right"]) {
+  background-color: var(--ui-bg);
+  box-shadow: -1px 0 var(--ui-border);
 }
+.purchase-table :deep(tr:nth-child(even) > [data-pinned="right"]) { background-color: var(--ui-bg-elevated); }
+.purchase-table :deep(.business-action-row) { flex-wrap: nowrap; }
+.page-wrapper { height: 100%; width: 100%; min-width: 0; display: flex; flex-direction: column; }
+.page-card { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .card-header { display: flex; justify-content: space-between; align-items: center;
+  .header-right { display: flex; gap: 8px; }
   .header-left { display: flex; align-items: baseline; gap: 12px;
     .page-title { font-size: 16px; font-weight: 600; color: #303133; }
     .data-count { font-size: 13px; color: #909399; }
   }
 }
-.search-bar { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.search-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.date-filter { width: 332px; }
 .pagination-wrapper { display: flex; justify-content: flex-end; padding-top: 16px; border-top: 1px solid #ebeef5; margin-top: 16px; }
 .item-detail-scroll { overflow-x: auto; padding-bottom: 4px; }
 /* 一行明细 = 可编辑主行 + 只读派生行 (缺陷 20)。整块加左侧色条与底部分隔,
@@ -2137,8 +2183,9 @@ async function handleAiFill(params: TableRow) {
   width: max-content; min-width: 100%;
   border-left: 2px solid #ebeef5; padding-left: 8px; margin-bottom: 10px;
 }
-.item-block:hover { border-left-color: var(--el-color-primary); }
+.item-block:hover { border-left-color: var(--ui-primary); }
 .item-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; width: max-content; min-width: 100%; }
+.item-select :deep(button[data-slot="base"]) { width: 100%; min-width: 0; }
 /* 只读派生读数: 折合入库量 / 未税金额 / 税额 / 含税金额。
    ⚠️ 它们不与表头对齐 —— 每个自带标签, 所以不吃主行的横向预算。 */
 .item-derived {
@@ -2164,7 +2211,7 @@ async function handleAiFill(params: TableRow) {
 }
 .amount-cell--pending { color: #909399; font-size: 12px; }
 .inventory-preview { color: #303133; font-size: 13px; text-align: center; }
-.tax-select-cell { :deep(.is-error-select .el-input__wrapper) { box-shadow: 0 0 0 1px var(--el-color-danger) inset; } }
+.tax-select-cell :deep(input[aria-invalid="true"]) { box-shadow: 0 0 0 1px var(--ui-error) inset; }
 .item-header { font-size: 13px; font-weight: 600; color: #606266; margin-bottom: 4px;
   span { text-align: center; display: inline-block; }
 }

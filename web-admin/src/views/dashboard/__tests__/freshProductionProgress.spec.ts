@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import { nuxtPilotStubs } from '@/components/compat/testStubs'
 import Wall from '../production-progress.vue'
 
 const h = vi.hoisted(() => ({
   auth: { factoryId: 'SIM24A' },
   get: vi.fn(),
+  showError: vi.fn(),
 }))
 vi.mock('@/store/modules/auth', async () => {
   const { reactive } = await import('vue')
@@ -13,6 +14,7 @@ vi.mock('@/store/modules/auth', async () => {
   return { useAuthStore: () => h.auth }
 })
 vi.mock('@/api/request', () => ({ get: h.get }))
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({ ElMessage: { error: h.showError } }) }))
 
 const busy = {
   date: '2026-10-02',
@@ -30,7 +32,7 @@ function defaults() {
   h.get.mockImplementation((url: string) => response(url.endsWith('delivery-warnings') ? overdue : busy))
 }
 async function wall() {
-  const w = mount(Wall, { global: { plugins: [ElementPlus], stubs: { teleport: true } } })
+  const w = mount(Wall, { global: { stubs: { UButton: nuxtPilotStubs.UButton, UProgress: true } } })
   wrappers.push(w)
   await flushPromises()
   return w
@@ -50,6 +52,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 9, 2, 10, 0, 0))
   h.auth.factoryId = 'SIM24A'
   h.get.mockReset()
+  h.showError.mockClear()
   defaults()
 })
 afterEach(() => {
@@ -180,6 +183,7 @@ describe('fresh B8 refresh at the rendered page entry', () => {
     await w.findAll('button').find(b => b.text() === '全屏展示')!.trigger('click')
     await flushPromises()
     expect(maskedWhenRequested).toBe(true)
+    expect(h.showError).toHaveBeenCalledWith('无法切换全屏展示，请重试')
     expect(w.text()).toContain('合成客户甲')
     expect(w.findAll('button').some(b => b.text() === '全屏展示')).toBe(true)
   })
