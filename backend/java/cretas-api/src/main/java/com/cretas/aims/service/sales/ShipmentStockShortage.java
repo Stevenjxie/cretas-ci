@@ -34,10 +34,12 @@ public final class ShipmentStockShortage {
         } else {
             document = ErrorMessages.text("inventory.shipmentOrderNumber", "orderNumber", orderNumber);
         }
-        String product = absent(item.getProductName()) ? item.getProductTypeId() : item.getProductName();
+        String product = !absent(item.getProductName()) ? item.getProductName()
+                : !absent(item.getProductTypeId()) ? item.getProductTypeId()
+                : ErrorMessages.text("inventory.shipmentUnknownProduct");
         var batches = batchNumbers.stream().filter(number -> !absent(number)).distinct().toList();
         String batchList = batches.isEmpty() ? ErrorMessages.text("inventory.shipmentNoEligibleBatch")
-                : String.join("、", batches.stream().limit(MAX_BATCHES).toList());
+                : String.join(ErrorMessages.text("locale.separator"), batches.stream().limit(MAX_BATCHES).toList());
         if (batches.size() > MAX_BATCHES) {
             batchList = ErrorMessages.text("inventory.shipmentMoreBatches", "batches", batchList,
                     "count", String.valueOf(batches.size()));
