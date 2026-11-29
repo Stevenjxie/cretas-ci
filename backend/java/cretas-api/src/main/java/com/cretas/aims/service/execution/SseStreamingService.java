@@ -852,8 +852,13 @@ public class SseStreamingService {
                 intent = canonicalIntent.get();
                 matchResult = matchResult.toBuilder().bestMatch(intent).build();
             }
-            if (SupplierComparisonReadIntent.CODE.equals(intent.getIntentCode())) {
+            boolean readMode = "READ".equalsIgnoreCase(request.getMode());
+            if (readMode || SupplierComparisonReadIntent.CODE.equals(intent.getIntentCode())) {
                 String admissionDenied = permissionDeniedMessage(factoryId, intent, userId, userRole);
+                if (admissionDenied == null && readMode && clarificationCandidateService != null) {
+                    admissionDenied = clarificationCandidateService
+                            .registeredReadPermissionDenial(intent, factoryId, userId, userRole).orElse(null);
+                }
                 if (admissionDenied != null) {
                     streamNoPermission(emitter, intent, admissionDenied, startTime);
                     return;
@@ -868,7 +873,7 @@ public class SseStreamingService {
             if (factoryPackConstrained) {
                 executeAndStreamResult(
                         emitter, factoryId, request, intent, userId, userRole, startTime,
-                        matchResult, factoryPackRoute);
+                        matchResult, factoryPackRoute, readMode);
                 return;
             }
 
@@ -902,7 +907,7 @@ public class SseStreamingService {
 
             // 6.5 意图权限 → 咨询 tab 拦写 → 审批, 与普通入口同序同判定 (IntentTurnSharedSteps):
             //     先于 Skill / 抽参 / 缺参追问 —— 咨询 tab 的写意图不追问参数, 需审批的不进执行层。
-            String intentDenied = permissionDeniedMessage(factoryId, intent, userId, userRole);
+            String intentDenied = readMode ? null : permissionDeniedMessage(factoryId, intent, userId, userRole);
             if (intentDenied != null) {
                 streamNoPermission(emitter, intent, intentDenied, startTime);
                 return;

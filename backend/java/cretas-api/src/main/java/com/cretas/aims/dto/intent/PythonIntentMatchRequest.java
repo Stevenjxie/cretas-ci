@@ -1,5 +1,6 @@
 package com.cretas.aims.dto.intent;
 
+import com.cretas.aims.ai.tool.ToolExecutor;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -39,8 +40,11 @@ public class PythonIntentMatchRequest {
     private List<String> phraseCandidateCodes;
     private Boolean requireDecision;
 
-    /** Options already checked by Java's intent and tool permission gates for a read decision retry. */
+    /** Server-authorized options for a second, read-only decision. */
     private List<String> allowedReadIntentCodes;
+
+    /** Java's registered side effects, keyed by config row, revision and binding. */
+    private Map<String, ToolExecutor.AccessMode> readCandidateModes;
 
     /**
      * P1 读写分块: Python matcher 目录过滤参数 (P1-P 消费); null=不过滤。

@@ -21,7 +21,12 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from ai.db import filter_intents_for_request, get_current_snapshot
+from ai.db import (
+    filter_intents_for_request,
+    filter_operate_candidates,
+    get_current_snapshot,
+    partition_read_candidates,
+)
 from ai.dto import (
     ApiResponse,
     IntentMatchRequest,
@@ -110,20 +115,20 @@ async def _do_match(
         factoryId=body.factoryId,
         businessType=body.businessType,
     )
-    # P1 读写分块 (2026-07-23 spec §4.3): 咨询 tab 剔除写意图 / 操作 tab
-    # 剔除无权限写意图。mode 为 None (老客户端) 时零行为变化。
-    from ai.db import _is_write_row, filter_rows_by_rw_mode
     write_options = None
-    if (body.mode or "").upper() == "READ":
-        write_options = {
-            row["intent_code"]: row.get("intent_name") or row["intent_code"]
-            for row in visible_rows if _is_write_row(row)
-        }
-    visible_rows = filter_rows_by_rw_mode(visible_rows, body.mode, body.userPermissions)
-    allowed_reads = body.allowedReadIntentCodes
+    mode = (body.mode or "").upper()
+    from ai.legacy_exit_metrics import note_trace
+    if mode == "READ":
+        before = len(visible_rows)
+        visible_rows, write_options = partition_read_candidates(visible_rows, body.readCandidateModes or {})
+        note_trace("readEligibility", {"before": before, "after": len(visible_rows)})
+    elif mode == "OPERATE":
+        visible_rows = filter_operate_candidates(visible_rows, body.userPermissions)
+    allowed_reads = body.allowedReadIntentCodes if mode != "READ" or body.requireDecision else None
     if allowed_reads is not None:
         allowed = set(allowed_reads)
         visible_rows = [row for row in visible_rows if row["intent_code"] in allowed]
+        write_options = None
     if (body.businessType or "").upper() == "RESTAURANT":
         # R30: RESTAURANT_OPS_* 分析家族已由 tiered-first 反转接管 —
         # LLM 候选里保留它们只会制造误匹配面 (审计 S 类: 该家族描述互相
@@ -138,8 +143,6 @@ async def _do_match(
     # minConfidence default comes from the request envelope (0.70) which
     # mirrors AIConfig.min_confidence_default; honour caller's value as-is.
     # 意图飞轮: 这次给决策层的候选集合摘要 (同一句话候选集合变了, 蒸馏时不能当同一道题)
-    from ai.legacy_exit_metrics import note_trace
-
     # B355-S1A: 请求带了 Java 验过的上传源才多一个 UPLOAD_ANALYSIS 候选 (读能力, 读写过滤之后加, 不是写意图);
     # 没带 = 候选集与改动前逐字相同。选不选由决策层定, 这里不判句子。
     upload_candidate = body.uploadSource is not None and allowed_reads is None

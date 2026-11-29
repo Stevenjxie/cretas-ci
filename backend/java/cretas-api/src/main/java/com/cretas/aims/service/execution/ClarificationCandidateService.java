@@ -1,10 +1,13 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.BusinessTypeScope;
+import com.cretas.aims.ai.tool.ToolAccessModes;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.FrontlineReadAudience;
@@ -19,6 +22,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -45,6 +51,11 @@ public class ClarificationCandidateService {
             "OUT_OF_DOMAIN", "UNSUPPORTED_CAPABILITY",
             "CONTEXT_CONTINUE", "CONTINUE_LAST_OPERATION", "SYSTEM_RESUME_LAST_ACTION",
             "PAGINATION_NEXT", "PAGINATION_PREVIOUS", "NAVIGATION_NEXT_PAGE", "NAVIGATION_PREVIOUS_PAGE");
+
+    public static boolean isBusinessOption(String code) {
+        return code != null && !NON_BUSINESS_OPTIONS.contains(code);
+    }
+
     private static final String MODE_READ = "READ";
 
     private final IntentConfigManagementService configService;
@@ -216,7 +227,7 @@ public class ClarificationCandidateService {
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
                     // 排名最高的业务候选 = 识别顺序里第一个在本厂配置里存在的业务候选; 只有它的权限拒绝会被说出来
-                    boolean topRanked = config != null && !topRankedSeen && !NON_BUSINESS_OPTIONS.contains(code);
+                    boolean topRanked = config != null && !topRankedSeen && isBusinessOption(code);
                     if (topRanked) {
                         topRankedSeen = true;
                     }
@@ -234,7 +245,7 @@ public class ClarificationCandidateService {
                         }
                         continue;
                     }
-                    if (NON_BUSINESS_OPTIONS.contains(code)) {
+                    if (!isBusinessOption(code)) {
                         if (conversationOptions.size() < MAX_BUSINESS_CHOICES) {
                             conversationOptions.add(toSelectAction(config, factoryId, candidate));
                         }
@@ -477,6 +488,89 @@ public class ClarificationCandidateService {
         return callerDenial(config, factoryId, userId, userRole).isEmpty();
     }
 
+    /**
+     * Per-turn READ catalog for the internal Python matcher. A factory override
+     * shadows the platform row even when its binding is unknown.
+     * Caller authorization belongs to execution and clarification, after recognition.
+     * Registered writes are available to the model only as switch-tab options.
+     */
+    public Map<String, ToolExecutor.AccessMode> matcherReadCatalog(String factoryId, String businessType) {
+        Map<String, AIIntentConfig> scoped = new HashMap<>();
+        for (AIIntentConfig config : configService.getAllIntents(factoryId)) {
+            if (Boolean.TRUE.equals(config.getIsActive())
+                    && BusinessTypeScope.isCompatible(config.getBusinessType(), businessType)) {
+                scoped.merge(config.getIntentCode(), config, (first, next) ->
+                        first.getFactoryId() == null && next.getFactoryId() != null ? next : first);
+            }
+        }
+        Map<String, ToolExecutor.AccessMode> catalog = new HashMap<>();
+        for (AIIntentConfig config : scoped.values()) {
+            if (config.getId() == null) {
+                continue;
+            }
+            ToolExecutor.AccessMode mode = registeredAccessMode(config, factoryId);
+            if (mode != null) {
+                // Bind to the exact catalog row, revision and projected binding across deployment skew.
+                String key = config.getId() + ":" + Objects.toString(config.getConfigVersion(), "")
+                        + ":" + config.getIntentCode() + ":" + Objects.toString(config.getToolName(), "");
+                catalog.put(key, mode);
+            }
+        }
+        return catalog;
+    }
+
+    private static final String READ_UNAVAILABLE = "当前无法使用这项查询，未执行操作。";
+
+    /** A recognized read must pass its existing tool or Skill gate before any continuation. */
+    Optional<String> registeredReadPermissionDenial(
+            AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        ToolExecutor.AccessMode mode = registeredAccessMode(config, factoryId);
+        if (mode == ToolExecutor.AccessMode.WRITE) {
+            return Optional.empty();
+        }
+        if (mode == null) {
+            return Optional.of(READ_UNAVAILABLE);
+        }
+        return toolGateDenial(config, factoryId, userId, userRole)
+                .map(denial -> denial.permission() ? denial.message() : READ_UNAVAILABLE);
+    }
+
+    /** Only an authorization denial of a registered read can trigger another decision. */
+    public boolean registeredReadDeniedByPermissions(
+            AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return registeredAccessMode(config, factoryId) == ToolExecutor.AccessMode.READ
+                && callerDenial(config, factoryId, userId, userRole).filter(Denial::permission).isPresent();
+    }
+
+    public boolean canUseRegisteredRead(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return registeredAccessMode(config, factoryId) == ToolExecutor.AccessMode.READ
+                && callerMayUse(config, factoryId, userId, userRole);
+    }
+
+    private ToolExecutor.AccessMode registeredAccessMode(AIIntentConfig config, String factoryId) {
+        try {
+            String toolName = config.getToolName();
+            ToolExecutor.AccessMode mode;
+            if (toolName != null && !toolName.isBlank()) {
+                ToolExecutor tool = toolRegistry.getExecutor(toolName).orElse(null);
+                if (tool == null) {
+                    return null;
+                }
+                mode = writeGuardService.isWriteTool(tool)
+                        ? ToolExecutor.AccessMode.WRITE : ToolExecutor.AccessMode.READ;
+            } else {
+                SkillDefinition skill = boundSkill(config, factoryId);
+                if (skill == null || !skill.isEnabled()) {
+                    return null;
+                }
+                mode = ToolAccessModes.resolveSkill(skill, name -> toolRegistry.getExecutor(name).orElse(null));
+            }
+            return writeGuardService.isWriteIntent(config) ? ToolExecutor.AccessMode.WRITE : mode;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     /** 不出这个选项的原因。{@code permission}=true: 当前账号没有权限 (消息即执行期那句拒答); false: 其它原因。 */
     record Denial(boolean permission, String message) {
         static java.util.Optional<Denial> permission(String message) {
@@ -553,18 +647,22 @@ public class ClarificationCandidateService {
      * 没有对应 Skill ⇒ 执行期不会跑任何工具, 不按此过滤。Skill 存在但预检器缺失 ⇒ fail-closed。
      */
     private java.util.Optional<String> skillGateRefusal(AIIntentConfig config, String factoryId, Long userId, String userRole) {
-        if (skillRegistry == null) {
-            return java.util.Optional.empty();
-        }
-        String skillName = DynamicToolSelectionService.intentCodeToSkillName(config.getIntentCode());
-        if (skillName == null || skillName.isBlank()) {
-            return java.util.Optional.empty();
-        }
-        com.cretas.aims.dto.skill.SkillDefinition skill = skillRegistry.getSkillForFactory(factoryId, skillName);
+        SkillDefinition skill = boundSkill(config, factoryId);
         if (skill == null || !skill.isEnabled()) {
             return java.util.Optional.empty();
         }
         return skillPermissionRefusal(skill, factoryId, userId, userRole);
+    }
+
+    private SkillDefinition boundSkill(AIIntentConfig config, String factoryId) {
+        if (skillRegistry == null) {
+            return null;
+        }
+        String skillName = DynamicToolSelectionService.intentCodeToSkillName(config.getIntentCode());
+        if (skillName == null || skillName.isBlank()) {
+            return null;
+        }
+        return skillRegistry.getSkillForFactory(factoryId, skillName);
     }
 
     /**

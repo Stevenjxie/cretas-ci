@@ -74,8 +74,11 @@ def test_read_mode_match_wire(monkeypatch, merged, question, purpose, model_code
     orchestrator = Orchestrator(empty, empty, empty, decision_matcher=matcher, config=config)
     monkeypatch.setattr(api, "_get_orchestrator", lambda request: orchestrator)
     request = SimpleNamespace(state=SimpleNamespace(auth_method="internal", factory_id="F006"))
+    modes = {f"{row['id']}::{row['intent_code']}:":
+             "READ" if row["intent_code"] == READ_CODE else "WRITE" for row in ROWS}
     body = IntentMatchRequest(query=question, factoryId="F006", businessType="FACTORY",
-                              userId="1707", role="factory_super_admin", mode="READ")
+                              userId="1707", role="factory_super_admin", mode="READ",
+                              readCandidateModes=modes)
 
     response = asyncio.run(api.match_intent(request, body))
     assert response["success"]
