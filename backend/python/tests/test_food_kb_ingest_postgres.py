@@ -30,7 +30,8 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
         conn = await asyncpg.connect(dsn)
         try:
             assert await conn.fetchval('SELECT marker FROM foodkb_test_guard') == guard
-            assert await conn.fetchval('SELECT count(*) FROM food_knowledge_documents') == 0
+            rows = await conn.fetch('SELECT id FROM food_knowledge_documents ORDER BY id')
+            assert [row['id'] for row in rows] == [-2, -1]
             assert await conn.fetchval('SELECT count(*) FROM food_knowledge_audit_log') == 0
         finally:
             await conn.close()
@@ -72,6 +73,12 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
             await conn.close()
 
     with TestClient(app) as client:
+        for headers in (auth(), auth('F_B')):
+            result = client.post('/api/food-kb/query', json={'query': 'migrationneedle'}, headers=headers).json()
+            assert result['success'] and {r['id'] for r in result['data']} == {-1}
+        rows = asyncio.run(read('SELECT id, public_approved FROM food_knowledge_documents ORDER BY id'))
+        assert [(row['id'], row['public_approved']) for row in rows] == [(-2, False), (-1, True)]
+        asyncio.run(execute('DELETE FROM food_knowledge_documents WHERE id IN (-1, -2)'))
         monkeypatch.setenv('FOOD_KB_WRITES_ENABLED', 'false')
         assert client.post('/api/food-kb/ingest', json=doc(), headers=auth()).status_code == 503
         assert client.post('/api/food-kb/ingest-batch', json={'documents': [doc()]}, headers=auth()).status_code == 503

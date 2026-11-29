@@ -1,7 +1,5 @@
--- Data-preserving rollback. Before executing, block all Food KB writes at the
--- gateway, stop manual rebuild jobs and drain in-flight writes. Keep those
--- controls in place if an older Python version is restored: it ignores the
--- FOOD_KB_WRITES_ENABLED switch. This script deliberately preserves both columns.
+-- Data-preserving rollback: retain both ownership and approval columns and data.
+-- Restoring an older Python version restores its pre-fix visibility and writes.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 DO $$
