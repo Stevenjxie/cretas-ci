@@ -83,6 +83,10 @@ class FactoryRoleAssignmentContractTest {
                 .thenReturn(Optional.of(new UserAuthorizationState(hr.role(), true)));
         var service = new UserServiceImpl(users, mock(FactoryRepository.class), new UserMapper(),
                 mock(PasswordEncoder.class), mock(ExcelUtil.class));
+        var permissions = mock(com.cretas.aims.service.PermissionService.class);
+        when(permissions.hasFreshPermission(any(User.class), org.mockito.ArgumentMatchers.eq("hr:read_write")))
+                .thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "permissionService", permissions);
 
         try (var ignored = AuthenticatedActor.trustedAsyncScope(hr);
              var authorization = mockStatic(FactoryRoleAssignment.class, CALLS_REAL_METHODS)) {

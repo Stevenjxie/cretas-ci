@@ -11,6 +11,7 @@ import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.security.FactoryRoleAssignment;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.WhitelistService;
 import com.cretas.aims.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +47,8 @@ public class WhitelistServiceImpl implements WhitelistService {
 
     @Autowired
     private JdbcTemplate organizationJdbc;
+    @Autowired
+    private PermissionService permissionService;
 
     @Value("${cretas.auth.phone-registration-enabled:false}")
     private boolean phoneRegistrationEnabled;
@@ -60,17 +63,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public WhitelistDTO.BatchResult batchAdd(String factoryId, Long userId, WhitelistDTO.BatchAddRequest request) {
         log.info("批量添加白名单: factoryId={}, count={}", factoryId, request.getEntries().size());
-        if (!phoneRegistrationEnabled) {
-            // 关闭期间新建的邀请员工无法领取, 不让管理员以为发出去就能用
-            throw new com.cretas.aims.exception.BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
-                    .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
-        }
-        // Reject authorization failures before saving any of the invitations.
-        FactoryUserRole invitedRole = validRoleForAuthorization(request.getRole());
-        FactoryRoleAssignment.requireCurrent(userRepository, factoryId, invitedRole);
-        for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
-            FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, entry.getPosition(), null);
-        }
+        requireInvitationsEnabled();
         WhitelistDTO.BatchResult result = WhitelistDTO.BatchResult.builder()
                 .successCount(0)
                 .failedCount(0)
@@ -78,6 +71,12 @@ public class WhitelistServiceImpl implements WhitelistService {
                 .failedEntries(new ArrayList<>())
                 .build();
         Long currentUserId = userId;//SecurityUtils.currentUserId();
+        // Reject authorization failures before saving any of the invitations.
+        FactoryUserRole invitedRole = validRoleForAuthorization(request.getRole());
+        FactoryRoleAssignment.requireCurrent(userRepository, factoryId, invitedRole);
+        for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
+            FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, entry.getPosition(), null);
+        }
         for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
             try {
                 // 检查是否已存在
@@ -527,13 +526,24 @@ public class WhitelistServiceImpl implements WhitelistService {
         return result;
     }
 
+    private void requireInvitationsEnabled() {
+        if (!phoneRegistrationEnabled) {
+            throw new BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
+                    .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
+        }
+    }
+
     @Override
     @Transactional
-    public Integer cleanupDeleted(Integer daysOld) {
-        log.info("清理已删除记录: daysOld={}", daysOld);
+    public Integer cleanupDeleted(String factoryId, Integer daysOld) {
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireHrWrite(permissionService, actor, factoryId);
+        FactoryRoleAssignment.requireInvitationAdministrator(actor, factoryId);
+        log.info("清理已删除记录: factoryId={}, daysOld={}", factoryId, daysOld);
         int days = daysOld != null ? daysOld : 30;
         LocalDateTime beforeDate = LocalDateTime.now().minusDays(days);
-        return whitelistRepository.cleanupDeleted(beforeDate);
+        return whitelistRepository.cleanupDeleted(factoryId, beforeDate);
     }
 
     @Override

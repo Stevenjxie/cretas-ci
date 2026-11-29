@@ -335,6 +335,10 @@ class UserDisableConfirmationContractTest {
         UserServiceImpl actualService = new UserServiceImpl(userRepository,
                 mock(FactoryRepository.class), mock(UserMapper.class), mock(PasswordEncoder.class),
                 mock(ExcelUtil.class));
+        when(permissionService.hasFreshPermission(argThat(caller -> actor.getId().equals(caller.getId())
+                && actor.getFactoryId().equals(caller.getFactoryId())
+                && actor.getRoleCode().equals(caller.getRoleCode())), eq("hr:read_write"))).thenReturn(true);
+        ReflectionTestUtils.setField(actualService, "permissionService", permissionService);
         UserDisableTool actualTool = new UserDisableTool();
         ReflectionTestUtils.setField(actualTool, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(actualTool, "userService", actualService);

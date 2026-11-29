@@ -113,7 +113,7 @@ public interface WhitelistService {
      * @param daysOld 多少天前的记录
      * @return 清理数量
       */
-    Integer cleanupDeleted(Integer daysOld);
+    Integer cleanupDeleted(String factoryId, Integer daysOld);
      /**
      * 重置使用次数
       */

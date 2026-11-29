@@ -18,6 +18,9 @@ import java.util.Set;
  * @since 2025-12-27
  */
 public interface PermissionService {
+    /** Re-evaluate the effective permission inside the caller's write transaction. */
+    boolean hasFreshPermission(User user, String permissionCode);
+
     /** Current financial read authority for protected ledger projections. */
     default boolean hasFreshFinanceRead(User user) {
         return false;

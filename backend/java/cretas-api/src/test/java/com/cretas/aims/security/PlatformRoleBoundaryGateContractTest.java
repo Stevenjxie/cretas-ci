@@ -53,6 +53,7 @@ class PlatformRoleBoundaryGateContractTest {
 
     /** Writes only fixed values, or a throwaway object that is never stored. */
     private static final Map<String, String> FIXED_WRITERS = Map.of(
+            "security/FactoryRoleAssignment#requireHrWrite", "synthetic permission subject copied from current actor, never stored",
             "service/impl/UserServiceImpl#provisionDefaultUsers", "fixed factory roles only",
             "service/platform/PlatformFactoryAccessService#roleLevels", "synthetic User, never stored",
             "controller/permission/PermissionMatrixController#writeCell",

@@ -184,6 +184,10 @@ class UserDisableConcurrencyPostgresContractTest {
         var service = new UserServiceImpl(repository, factories, new UserMapper(),
                 mock(PasswordEncoder.class), mock(ExcelUtil.class));
         ReflectionTestUtils.setField(service, "organizationJdbc", new JdbcTemplate(dataSource));
+        var permissions = mock(com.cretas.aims.service.PermissionService.class);
+        org.mockito.Mockito.when(permissions.hasFreshPermission(any(User.class),
+                org.mockito.ArgumentMatchers.eq("hr:read_write"))).thenReturn(true);
+        ReflectionTestUtils.setField(service, "permissionService", permissions);
         var tx = new TransactionTemplate(transactionManager);
         clearInvocations(repository);
 

@@ -235,6 +235,7 @@ abstract class AccountSecurityTomcatSupport {
         });
         when(permissionService.hasAnyPermission(any(), any(String[].class))).thenReturn(true);
         when(permissionService.hasAllPermissions(any(), any(String[].class))).thenReturn(true);
+        when(permissionService.hasFreshPermission(any(User.class), anyString())).thenReturn(true);
         when(factoryConfigService.isModuleEnabled(anyString(), anyString())).thenReturn(true);
         when(userModuleAccessService.canAccessModule(any(), anyString())).thenReturn(true);
         when(dataScopeResolver.resolve(anyLong())).thenReturn(com.cretas.aims.security.DataScopeContext.builder()

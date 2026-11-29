@@ -4,7 +4,11 @@ import com.cretas.aims.entity.PlatformAdmin;
 import com.cretas.aims.entity.enums.PlatformRole;
 import com.cretas.aims.entity.enums.Status;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 /**
@@ -20,6 +24,10 @@ public interface PlatformAdminRepository extends JpaRepository<PlatformAdmin, Lo
      * 根据用户名查找平台管理员
      */
     Optional<PlatformAdmin> findByUsername(String username);
+
+    @Modifying
+    @Query("UPDATE PlatformAdmin a SET a.lastLoginAt = :loggedInAt WHERE a.id = :id")
+    void updateLastLogin(@Param("id") Long id, @Param("loggedInAt") LocalDateTime loggedInAt);
      /**
      * 根据邮箱查找平台管理员
       */

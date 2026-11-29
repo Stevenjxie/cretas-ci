@@ -18,6 +18,7 @@ import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.security.PlatformRoleBoundary;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.UserService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,6 +57,8 @@ public class UserServiceImpl implements UserService {
     private final UserMapper userMapper;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate organizationJdbc;
+    @org.springframework.beans.factory.annotation.Autowired
+    private PermissionService permissionService;
     private final PasswordEncoder passwordEncoder;
     private final com.cretas.aims.utils.ExcelUtil excelUtil;
 
@@ -123,6 +126,7 @@ public class UserServiceImpl implements UserService {
                     .withHint("当前用户不属于该工厂, 无法操作");
         }
 
+        // Hibernate 只保存 User 的已变更字段，避免覆盖并发的人事修改。
         // 本人资料赋值始终使用明确的字段白名单。
         //    角色 / 工厂 / 启用状态 / 用户名 / 密码一律不碰(那是人事管理的事)。
         //    null 表示「这次不改」, 空串表示「清空」, 两者要分开。
@@ -150,6 +154,7 @@ public class UserServiceImpl implements UserService {
         lockUserAdministration(factoryId);
         User user = loadUserForAdministration(factoryId, userId);
         AuthenticatedActor actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireHrWrite(permissionService, actor, factoryId);
         FactoryRoleAssignment.requireManage(actor, user);
 
         String previousRoleCode = user.getRoleCode();
@@ -492,6 +497,7 @@ public class UserServiceImpl implements UserService {
         lockUserAdministration(factoryId);
         User user = loadUserForAdministration(factoryId, userId);
         AuthenticatedActor actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireHrWrite(permissionService, actor, factoryId);
         FactoryRoleAssignment.requireManage(actor, user);
         FactoryRoleAssignment.requireOtherUserForRoleChange(actor, user);
 
@@ -519,7 +525,9 @@ public class UserServiceImpl implements UserService {
     private User loadManagedUser(String factoryId, Long userId) {
         lockUserAdministration(factoryId);
         User user = loadUserForAdministration(factoryId, userId);
-        FactoryRoleAssignment.requireManage(FactoryRoleAssignment.currentActor(userRepository), user);
+        AuthenticatedActor actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireHrWrite(permissionService, actor, factoryId);
+        FactoryRoleAssignment.requireManage(actor, user);
         return user;
     }
 

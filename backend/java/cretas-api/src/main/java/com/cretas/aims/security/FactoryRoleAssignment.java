@@ -4,6 +4,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.service.PermissionService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 
@@ -76,6 +77,24 @@ public final class FactoryRoleAssignment {
             throw new BusinessException(403, "当前账号无权管理该用户")
                     .withCode("FACTORY_USER_MANAGEMENT_FORBIDDEN")
                     .withHint("请联系工厂超级管理员处理同级或更高权限的用户");
+        }
+    }
+
+    public static void requireHrWrite(PermissionService permissions, AuthenticatedActor actor, String factoryId) {
+        if (actor == null || actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId())) {
+            // The subsequent management or invitation guard checks actor scope and typed platform bypass.
+            return;
+        }
+        // The scalar projection supplies the current role even when JWT/OSIV cached an older User.
+        User caller = new User();
+        caller.setId(actor.id());
+        caller.setFactoryId(actor.factoryId());
+        caller.setRoleCode(actor.role());
+        caller.setIsActive(true);
+        if (!permissions.hasFreshPermission(caller, "hr:read_write")) {
+            throw new BusinessException(403, "当前账号没有人事管理写权限")
+                    .withCode("FACTORY_USER_MANAGEMENT_FORBIDDEN")
+                    .withHint("请联系管理员核对人事管理权限");
         }
     }
 

@@ -39,12 +39,13 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class MobilePasswordServiceImpl implements MobilePasswordService {
 
+    @Autowired
+    private JdbcTemplate organizationJdbc;
+
     private final UserRepository userRepository;
     private final SessionRepository sessionRepository;
     private final PasswordEncoder passwordEncoder;
     private final TempTokenService tempTokenService;
-    @Autowired
-    private JdbcTemplate organizationJdbc;
 
     private static final String PASSWORD_RESET = "password_reset";
     private static final Set<String> VERIFICATION_TYPES = Set.of(PASSWORD_RESET, "phone_verify", "login_verify");
@@ -104,7 +105,7 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
                     .withHint("请输入正确的当前密码").withHintTarget("oldPassword");
         }
 
-        // 更新密码
+        // User uses dirty-field updates, so this write leaves concurrent role and status changes intact.
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
 

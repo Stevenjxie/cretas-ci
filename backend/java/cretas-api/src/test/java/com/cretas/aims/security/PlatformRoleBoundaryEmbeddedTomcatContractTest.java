@@ -248,6 +248,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(permissionService.hasAnyPermission(any(), any(String[].class))).thenReturn(true);
         when(permissionService.hasAllPermissions(any(), any(String[].class))).thenReturn(true);
+        when(permissionService.hasFreshPermission(any(User.class), anyString())).thenReturn(true);
         when(factoryConfigService.isModuleEnabled(anyString(), anyString())).thenReturn(true);
         when(userModuleAccessService.canAccessModule(any(), anyString())).thenReturn(true);
         when(dataScopeResolver.resolve(ACTOR)).thenReturn(

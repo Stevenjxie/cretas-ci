@@ -211,8 +211,8 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         String refreshToken = jwtUtil.generateRefreshToken(user.getId().toString(), user.getPasswordHash());
 
         // 更新最后登录时间
-        user.setLastLogin(LocalDateTime.now());
-        userRepository.save(user);
+        LocalDateTime loggedInAt = LocalDateTime.now();
+        userRepository.updateLastLogin(user.getId(), loggedInAt);
 
         String factoryType = user.getFactory() != null && user.getFactory().getType() != null
                 ? user.getFactory().getType().name() : "FACTORY";
@@ -232,7 +232,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
                 .token(token)
                 .refreshToken(refreshToken)
                 .expiresIn(3600L) // 1小时
-                .lastLoginTime(user.getLastLogin())
+                .lastLoginTime(loggedInAt)
                 .profile(MobileDTO.UserProfile.builder()
                         .name(user.getName())
                         .avatar(user.getAvatar())
@@ -273,8 +273,8 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         String refreshToken = jwtUtil.generateRefreshToken("platform_" + admin.getId(), admin.getPasswordHash());
 
         // 更新最后登录时间
-        admin.setLastLoginAt(LocalDateTime.now());
-        platformAdminRepository.save(admin);
+        LocalDateTime loggedInAt = LocalDateTime.now();
+        platformAdminRepository.updateLastLogin(admin.getId(), loggedInAt);
 
         // 构建响应
         return MobileDTO.LoginResponse.builder()
@@ -288,7 +288,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
                 .token(token)
                 .refreshToken(refreshToken)
                 .expiresIn(3600L) // 1小时
-                .lastLoginTime(admin.getLastLoginAt())
+                .lastLoginTime(loggedInAt)
                 .profile(MobileDTO.UserProfile.builder()
                         .name(admin.getRealName())
                         .avatar(null)
