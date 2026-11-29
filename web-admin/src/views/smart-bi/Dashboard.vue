@@ -15,7 +15,7 @@ import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { getKpiSummary, getTrendBundle } from '@/api/smartbi/gold';
 import { getFactorySalesSummary } from '@/api/smartbi/factoryOverview';
 import { getUploadHistory } from '@/api/smartbi/upload';
-import { buildSystemSalesKpiCards, hasSystemSalesCards, SYS_KEY, SYSTEM_SALES_PERIOD } from './dashboardSystemSales';
+import { buildSystemSalesDashboard, buildSystemSalesKpiCards, hasSystemSalesCards, SYS_KEY, SYSTEM_SALES_PERIOD } from './dashboardSystemSales';
 import { ElMessage } from 'element-plus';
 import {
   TrendCharts,
@@ -1185,18 +1185,8 @@ async function loadDashboardData() {
         const sysCards = await loadSystemSalesCards();
         if (signal.aborted) return;
         if (sysCards) {
-          dashboardData.value = {
-            amountsHidden: dashboardData.value?.amountsHidden,
-            period: SYSTEM_SALES_PERIOD,
-            startDate: '',
-            endDate: '',
-            kpiCards: sysCards,
-            rankings: {},
-            charts: {},
-            aiInsights: [],
-            alerts: [],
-            generatedAt: new Date().toISOString(),
-          } as DashboardResponse;
+          // 只换 KPI 卡; 后端已给的 rankings(区域销售分布)/charts 保留 (LSM-REGION-FALLBACK-1130)
+          dashboardData.value = buildSystemSalesDashboard(dashboardData.value, sysCards);
           fallbackRangeLabel.value = '';
           fallbackDateRange.value = null;
           return;

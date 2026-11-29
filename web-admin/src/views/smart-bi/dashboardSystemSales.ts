@@ -6,7 +6,7 @@
  * 厂 (如 LSMDEMO) 驾驶舱空、分析页有数。这里把同一个接口的汇总映射成 KPI 卡,
  * 口径与分析页一致 (有效订单 = 不含已取消/草稿/财务驳回)。无订单返回 null, 不造数。
  */
-import type { KPICard } from '@/types/smartbi';
+import type { DashboardResponse, KPICard } from '@/types/smartbi';
 import type { FactorySalesSummaryLike } from './components/analysis/factoryOverviewBullets';
 
 export const SYSTEM_SALES_PERIOD = 'system-sales';
@@ -31,6 +31,31 @@ export function buildSystemSalesKpiCards(s: FactorySalesSummaryLike | null | und
   }
   cards.push({ key: SYS_KEY.inFlight, title: '在途订单', rawValue: s.inFlightCount, trend: 'flat' });
   return cards;
+}
+
+/**
+ * 回退到系统销售订单 KPI 时组装驾驶舱数据。
+ * LSM-REGION-FALLBACK-1130: 旧写法把整份响应换掉、rankings/charts 置空, 后端已算好的
+ * 区域销售分布(来自上传数据)被丢掉, 页面显示「暂无可用的区域销售数据」。
+ * 这里只替换 KPI 卡, 原响应里的 rankings / charts 原样保留。
+ */
+export function buildSystemSalesDashboard(
+  prev: DashboardResponse | null | undefined,
+  sysCards: KPICard[],
+  generatedAt: string = new Date().toISOString(),
+): DashboardResponse {
+  return {
+    amountsHidden: prev?.amountsHidden,
+    period: SYSTEM_SALES_PERIOD,
+    startDate: '',
+    endDate: '',
+    kpiCards: sysCards,
+    rankings: prev?.rankings ?? {},
+    charts: prev?.charts ?? {},
+    aiInsights: [],
+    alerts: [],
+    generatedAt,
+  } as DashboardResponse;
 }
 
 export function hasSystemSalesCards(cards: KPICard[] | undefined | null): boolean {

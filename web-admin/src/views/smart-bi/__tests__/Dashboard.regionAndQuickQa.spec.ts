@@ -9,6 +9,9 @@ import { mount } from '@vue/test-utils';
 import RegionSalesList from '../components/RegionSalesList.vue';
 import { buildRegionShares } from '../components/regionShare';
 import { manufacturingQuickQuestions } from '../components/dashboardQuickQuestions';
+import { buildSystemSalesDashboard, buildSystemSalesKpiCards, SYSTEM_SALES_PERIOD } from '../dashboardSystemSales';
+import type { DashboardResponse } from '@/types/smartbi';
+import type { FactorySalesSummaryLike } from '../components/analysis/factoryOverviewBullets';
 
 const ElEmpty = { props: ['description'], template: '<div class="el-empty">{{ description }}</div>' };
 const mountList = (items: { name: string; value: number }[]) =>
@@ -82,6 +85,49 @@ describe('区域销售分布', () => {
     expect(src).not.toMatch(/<RegionSalesList[^>]*has-data/);
     expect(src).not.toContain('item.percentage');
     expect(src).not.toMatch(/Math\.round\(\(item\.value \/ total\) \* 100\)/);
+  });
+});
+
+describe('LSM-REGION-FALLBACK-1130: 顶部指标回退到系统销售订单时保留区域排行', () => {
+  const summary: FactorySalesSummaryLike = {
+    orderCount: 3, effectiveOrderCount: 3, cancelledCount: 0, draftCount: 0, rejectedCount: 0,
+    inFlightCount: 1, orderAmount: 2391000, ordersWithoutAmount: 0,
+    firstOrderDate: null, lastOrderDate: null, topCustomers: [], topProducts: [],
+  };
+  const sysCards = buildSystemSalesKpiCards(summary)!;
+  const CITIES = [
+    { name: '上海', value: 900000 }, { name: '杭州', value: 600000 }, { name: '南京', value: 400000 },
+    { name: '苏州', value: 200000 }, { name: '宁波', value: 134676.5 },
+  ];
+  const prev = {
+    period: 'custom', startDate: '2026-06-01', endDate: '2026-11-29',
+    kpiCards: [], rankings: { region: CITIES }, charts: { trend: { data: [1] } },
+    aiInsights: [], alerts: [], generatedAt: 'x',
+  } as unknown as DashboardResponse;
+
+  it('kpiCards 为空 + 后端给了 rankings.region → 回退后区域行仍在, KPI 换成系统订单', () => {
+    const d = buildSystemSalesDashboard(prev, sysCards, 't');
+    expect(d.period).toBe(SYSTEM_SALES_PERIOD);
+    expect(d.kpiCards).toBe(sysCards);
+    expect((d.rankings as Record<string, unknown>).region).toEqual(CITIES);
+    expect(d.charts).toEqual(prev.charts);
+    // 区域卡渲染出 5 行, 不是空状态
+    const w = mountList(CITIES);
+    expect(w.findAll('.region-item')).toHaveLength(5);
+    expect(w.find('.el-empty').exists()).toBe(false);
+  });
+
+  it('阴性对照: 原响应没有排行时仍是空对象(不造数)', () => {
+    const d = buildSystemSalesDashboard(null, sysCards, 't');
+    expect(d.rankings).toEqual({});
+    expect(d.charts).toEqual({});
+  });
+
+  it('接线: Dashboard.vue 的系统订单回退用 buildSystemSalesDashboard, 不再整份替换清空排行', () => {
+    const src = readFileSync(resolve(__dirname, '../Dashboard.vue'), 'utf-8');
+    expect(src).toContain('dashboardData.value = buildSystemSalesDashboard(dashboardData.value, sysCards)');
+    const fallback = src.slice(src.indexOf('const sysCards = await loadSystemSalesCards()'));
+    expect(fallback.slice(0, 600)).not.toMatch(/rankings:\s*\{\}/);
   });
 });
 
