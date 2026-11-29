@@ -71,6 +71,7 @@ class YieldGoldStandardIT {
         ProductionBatch batch = ProductionBatch.builder()
                 .factoryId(f).batchNumber("ZS-IT-001").productTypeId("CPDX0001")
                 .quantity(new BigDecimal("998")).unit("kg").status(ProductionBatchStatus.IN_PROGRESS)
+                .customFields(null)
                 .build();
         batch = batchRepo.save(batch);
         Long bid = batch.getId();
@@ -103,6 +104,7 @@ class YieldGoldStandardIT {
         ProductionBatch batch = ProductionBatch.builder()
                 .factoryId(f).batchNumber("ZS-IT-002").productTypeId("CPDX0001")
                 .quantity(new BigDecimal("998")).unit("kg").status(ProductionBatchStatus.IN_PROGRESS)
+                .customFields(null)
                 .build();
         batch = batchRepo.save(batch);
         Long bid = batch.getId();

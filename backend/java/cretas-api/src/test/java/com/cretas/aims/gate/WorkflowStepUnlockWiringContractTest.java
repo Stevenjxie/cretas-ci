@@ -88,7 +88,7 @@ class WorkflowStepUnlockWiringContractTest {
     void startIsGated() {
         WorkProcessTaskRepository taskRepo = mock(WorkProcessTaskRepository.class);
         WorkProcessTask t = task();
-        when(taskRepo.findByFactoryIdAndId(F, 3L)).thenReturn(Optional.of(t));
+        when(taskRepo.findByFactoryIdAndIdForUpdate(F, 3L)).thenReturn(Optional.of(t));
         WorkProcessTaskServiceImpl svc = construct(WorkProcessTaskServiceImpl.class,
                 Map.of(WorkProcessTaskRepository.class, taskRepo));
         ReflectionTestUtils.setField(svc, "unlockGuard", rejectingGuard());

@@ -687,6 +687,12 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
                 .status(ReportReversalLog.ReversalStatus.DONE).build());
         if (newerRow) {
             saveClerkRow(f, "newer-row", removed, "0.2", "main", ProcessSheetRow.SUBMISSION_SUBMITTED);
+            // A coarse wall clock can stamp consecutive inserts at the same time.
+            var newerAt = oldDone.getCreatedAt().plusSeconds(1);
+            assertThat(jdbc.update("""
+                    UPDATE process_sheet_rows SET created_at=?, updated_at=?
+                    WHERE factory_id=? AND plan_id=? AND batch_id=? AND client_row_id=?
+                    """, newerAt, newerAt, F, f.planId(), removed, "newer-row")).isOne();
             List<Long> beforeRows = rows.findByFactoryIdAndPlanId(F, f.planId()).stream()
                     .map(ProcessSheetRow::getId).toList();
             assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "new materialization"))

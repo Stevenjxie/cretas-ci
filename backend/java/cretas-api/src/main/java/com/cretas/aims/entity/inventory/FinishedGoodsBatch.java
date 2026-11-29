@@ -290,6 +290,9 @@ public class FinishedGoodsBatch extends BaseEntity {
     /** 可用库存 = 实物余量 (生产入库 - 已发货 - 抽样消耗) - 预留 */
     @Transient
     public BigDecimal getAvailableQuantity() {
+        if (Status.REVERSED.equals(status) && reversalLogId != null) {
+            return BigDecimal.ZERO;
+        }
         return physicalBalance().subtract(nonNull(reservedQuantity));
     }
 

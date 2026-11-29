@@ -103,7 +103,8 @@ class RealtimeWipPostingTest {
                 recipeRepo, wipInventoryService, pwpAssigneeRepository,
                 mock(com.cretas.aims.repository.ProductWorkProcessRepository.class),
                 new com.cretas.aims.service.yield.CostReconcileService(),
-                mock(ProcessSheetRowRepository.class)
+                mock(ProcessSheetRowRepository.class),
+                mock(jakarta.persistence.EntityManager.class)
         );
     }
 

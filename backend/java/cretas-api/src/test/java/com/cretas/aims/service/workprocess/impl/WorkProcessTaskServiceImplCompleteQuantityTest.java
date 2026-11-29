@@ -55,7 +55,7 @@ class WorkProcessTaskServiceImplCompleteQuantityTest {
                 .workProcessId("wp-1")
                 .status(WorkProcessTask.Status.IN_PROGRESS)
                 .build();
-        when(taskRepository.findByFactoryIdAndId(FACTORY, TASK_ID)).thenReturn(Optional.of(inProgress));
+        when(taskRepository.findByFactoryIdAndIdForUpdate(FACTORY, TASK_ID)).thenReturn(Optional.of(inProgress));
         when(taskRepository.save(any(WorkProcessTask.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -73,7 +73,7 @@ class WorkProcessTaskServiceImplCompleteQuantityTest {
         }
         verify(taskRepository, never()).save(any(WorkProcessTask.class));
         // 对「被拒」的归因: 拒在读任务之前 (同预览的校验顺序), 不是任务状态/归属导致的
-        verify(taskRepository, never()).findByFactoryIdAndId(anyString(), any());
+        verify(taskRepository, never()).findByFactoryIdAndIdForUpdate(anyString(), any());
     }
 
     @Test
@@ -83,7 +83,7 @@ class WorkProcessTaskServiceImplCompleteQuantityTest {
             WorkProcessTask fresh = WorkProcessTask.builder()
                     .id(TASK_ID).factoryId(FACTORY).workProcessId("wp-1")
                     .status(WorkProcessTask.Status.IN_PROGRESS).build();
-            when(taskRepository.findByFactoryIdAndId(FACTORY, TASK_ID)).thenReturn(Optional.of(fresh));
+            when(taskRepository.findByFactoryIdAndIdForUpdate(FACTORY, TASK_ID)).thenReturn(Optional.of(fresh));
 
             WorkProcessTaskDTO dto = service.complete(FACTORY, TASK_ID, 42L, request(ok));
 

@@ -14,7 +14,9 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -100,6 +102,9 @@ class ProductionBatchSearchPostgresRepositoryQueryValidationTest {
                   created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, deleted_at TIMESTAMP
                 )
                 """);
+        new ResourceDatabasePopulator(new ClassPathResource(
+                "db/flyway/V20261128_75__settlement_batch_history.sql"))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         jdbcTemplate.execute("CREATE TABLE production_plans (id VARCHAR(191) PRIMARY KEY, factory_id VARCHAR(50) NOT NULL, plan_number VARCHAR(100) NOT NULL, planned_unit VARCHAR(32), deleted_at TIMESTAMP)");
         jdbcTemplate.execute("CREATE TABLE process_sheet_rows (id BIGSERIAL PRIMARY KEY, batch_id BIGINT, plan_id VARCHAR(191), deleted_at TIMESTAMP)");
         jdbcTemplate.update("INSERT INTO production_plans(id,factory_id,plan_number) VALUES (?,?,?)", "PLAN-PG-ONLY", FACTORY, "PB-PG-PLAN-ONLY");

@@ -27,6 +27,10 @@ public interface WorkProcessTaskRepository extends JpaRepository<WorkProcessTask
     List<WorkProcessTask> findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(
             String factoryId, Long productionBatchId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    List<WorkProcessTask> findByFactoryIdAndProductionBatchIdOrderByIdAsc(
+            String factoryId, Long productionBatchId);
+
     List<WorkProcessTask> findByFactoryIdAndWorkflowInstanceIdOrderByProcessOrderAsc(
             String factoryId, Long workflowInstanceId);
 

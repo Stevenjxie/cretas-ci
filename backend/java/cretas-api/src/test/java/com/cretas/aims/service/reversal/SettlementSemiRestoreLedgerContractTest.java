@@ -21,9 +21,12 @@ import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
 import com.cretas.aims.service.wip.WipLedgerEntries;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +48,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -132,6 +136,19 @@ class SettlementSemiRestoreLedgerContractTest {
         // 交接单 11-11 二.1: 数量恢复前问一次判没判过不合格 (两个仓储必注入; 空桩 = 没判过)
         ReflectionTestUtils.setField(service, "qcReleaseRecordRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.quality.QcReleaseRecordRepository.class));
         ReflectionTestUtils.setField(service, "processTimeLimitEventRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository.class));
+        ProductionWorkflowInstanceRepository workflowInstances = Mockito.mock(ProductionWorkflowInstanceRepository.class);
+        when(workflowInstances.findByFactoryIdAndProductionBatchId(FACTORY_ID, BATCH_ID))
+                .thenReturn(Optional.empty());
+        when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(FACTORY_ID, BATCH_ID))
+                .thenReturn(List.of());
+        ReflectionTestUtils.setField(service, "workflowInstanceRepository", workflowInstances);
+        // An empty task list still requires the batch-level deviation check.
+        EntityManager entityManager = Mockito.mock(EntityManager.class);
+        Query deviationQuery = Mockito.mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(deviationQuery);
+        when(deviationQuery.setParameter(anyString(), any())).thenReturn(deviationQuery);
+        when(deviationQuery.getSingleResult()).thenReturn(null);
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "materialBatchRepository", materialBatchRepository);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",

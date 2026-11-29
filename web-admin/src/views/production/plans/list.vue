@@ -2052,9 +2052,14 @@ async function openProcessEntry(row: any) {
     const planStatus = String(row?.status || '').toUpperCase();
     const needsBatch = planStatus === 'PENDING' || planStatus === 'IN_PROGRESS';
     if (row?.id && row?.productTypeId && needsBatch && factoryId.value) {
-      const act = await get<{ enabled?: boolean } | null>(
-        `/${factoryId.value}/product-process-workflows/${row.productTypeId}/activation`);
-      if (act.success && act.data && act.data.enabled === true) {
+      // Existing plans keep their pinned Workflow even if the SKU's current activation changes.
+      let needsWorkflowBatch = row.workflowSelectionMode === 'WORKFLOW';
+      if (!needsWorkflowBatch) {
+        const act = await get<{ enabled?: boolean } | null>(
+          `/${factoryId.value}/product-process-workflows/${row.productTypeId}/activation`);
+        needsWorkflowBatch = act.success && act.data?.enabled === true;
+      }
+      if (needsWorkflowBatch) {
         // 后端幂等: 已有批次时直接返回既有批次(不报错), 所以这里每次调用都是安全的。
         const br = await postCreateBatch(row);
         if (br === null) return; // 缺料未解决且用户放弃强制开工: 不开抽屉

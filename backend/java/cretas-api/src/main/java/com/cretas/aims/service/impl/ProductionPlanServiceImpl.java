@@ -41,6 +41,7 @@ import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.service.workprocess.TaskSoftReferences;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.entity.ProductionLine;
@@ -991,7 +992,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (instance == null) {
             return false;
         }
-        requireNoSoftReferencesToTasks(instance.getId());
+        requireNoSoftReferencesToTasks(factoryId, batchId, instance.getId());
         if (repinWorkflowTaskPortRepository != null) {
             repinWorkflowTaskPortRepository.deleteAll(repinWorkflowTaskPortRepository
                     .findByFactoryIdAndWorkflowInstanceId(factoryId, instance.getId()));
@@ -1010,24 +1011,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         return true;
     }
 
-    private void requireNoSoftReferencesToTasks(Long instanceId) {
-        Number referencing = (Number) entityManager.createNativeQuery("""
-                SELECT (SELECT COUNT(*) FROM production_reports r
-                         WHERE r.work_process_task_id IN (
-                               SELECT t.id FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                     + (SELECT COUNT(*) FROM semi_finished_inventory s
-                         WHERE s.source_work_process_task_id IN (
-                               SELECT t.id FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                     + (SELECT COUNT(*) FROM process_checkin_records c
-                         WHERE c.process_task_id IN (
-                               SELECT t.id::text FROM work_process_tasks t
-                                WHERE t.workflow_instance_id = :iid))
-                """)
-                .setParameter("iid", instanceId)
-                .getSingleResult();
-        if (referencing != null && referencing.longValue() > 0) {
+    private void requireNoSoftReferencesToTasks(String factoryId, Long batchId, Long instanceId) {
+        if (TaskSoftReferences.firstInBatch(entityManager, factoryId, batchId, instanceId)
+                != TaskSoftReferences.NONE) {
             throw new BusinessException(409, "该计划的报工任务已被引用，不能更换配方版本")
                     .withCode("PRODUCTION_PLAN_TASKS_REFERENCED")
                     .withHint("已有报工/入库/打卡记录挂在这些任务上；如需按新配方生产请新建计划")
@@ -3897,6 +3883,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         settlement.setSettledBy(settledBy);
         settlement.setSettledAt(LocalDateTime.now());
         settlement = productionSettlementRepository.save(settlement);
+        linkReplacementSettlement(factoryId, planId);
         // 先入半成品库再分摊产出成本: 转走的那笔成本要先落到结单上, 分摊时才不会算进成品
         if (semiStocking != null) {
             settlement.setSemiStockingDetail(
@@ -7008,6 +6995,39 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
     }
 
+    /** Called under the same plan lock that serializes the settlement and its reversal. */
+    private void linkReplacementSettlement(String factoryId, String planId) {
+        var archived = productionBatchRepository.findSettlementHistoryAwaitingReplacement(factoryId, planId);
+        if (archived.isEmpty()) {
+            return;
+        }
+        List<ProductionBatch> candidates = productionBatchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId)
+                .stream()
+                .filter(batch -> batch.getStatus() != ProductionBatchStatus.CANCELLED)
+                .toList();
+        if (candidates.size() != 1) {
+            throw replacementBatchRequired();
+        }
+        Long newBatchId = candidates.getFirst().getId();
+        boolean submitted = (processSheetRowRepository != null && processSheetRowRepository
+                .findByFactoryIdAndBatchId(factoryId, newBatchId).stream().anyMatch(this::isUsableProcessSheetRow))
+                || (productionReportRepository != null
+                && !productionReportRepository.findYieldReportsByBatch(factoryId, newBatchId).isEmpty());
+        if (!submitted) {
+            throw replacementBatchRequired();
+        }
+        ProductionBatch previous = archived.get();
+        previous.setReplacementBatchId(newBatchId);
+        previous.setReplacementSettlementNumber(
+                productionSettlementRepository.countSettlementGenerations(factoryId, planId));
+    }
+
+    private BusinessException replacementBatchRequired() {
+        return new BusinessException(409, ErrorMessages.text("productionSettlement.replacementBatchRequired"))
+                .withCode("RESETTLEMENT_BATCH_SCOPE_INVALID")
+                .withHint(ErrorMessages.text("productionSettlement.replacementBatchRequiredHint"));
+    }
+
     private int markReceiptProductionBatchesCompleted(String factoryId, String planId, ProductionSettlement settlement) {
         List<ProductionBatch> queriedBatches = productionBatchRepository
                 .findByFactoryIdAndProductionPlanId(factoryId, planId);
@@ -9462,6 +9482,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     private String finishedGoodsBatchNumber(ProductionSettlement settlement) {
         String planNumber = settlement.getPlanNumber() != null ? settlement.getPlanNumber() : settlement.getProductionPlanId();
         String raw = "FG-" + planNumber;
+        int generation = productionSettlementRepository.countSettlementGenerations(
+                settlement.getFactoryId(), settlement.getProductionPlanId());
+        if (generation > 1) {
+            String suffix = "-S" + generation + "-" + settlement.getId().substring(0, 8);
+            return raw.substring(0, Math.min(raw.length(), 64 - suffix.length())) + suffix;
+        }
         if (raw.length() <= 64) {
             return raw;
         }
@@ -10745,29 +10771,22 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 log.info("计划 {} 已有 {} 个批次, 直接复用 (幂等)", planId, existingBatches.size());
                 return existingBatches.get(0);
             }
-            // ⛔ 刻意**不**放行「IN_PROGRESS 且没有批次」去补建批次:
-            //   R6 并发守卫(ProductionPlanCancelConcurrencyTest)要求「并发第二个 create-batch
-            //   看到 IN_PROGRESS 就必须 409, 不许建出第二个批次」。放行会在第一笔事务尚未提交
-            //   批次时重新打开这个洞 —— 拿 UX 死锁换并发重复批次是亏的。
-            //
-            //   根因已在 2026-08-02 收敛: startProduction 现在持锁调用 materializeBatchForPlan,
-            //   新请求不会再生成「IN_PROGRESS 且无批次」。这里仍保留 fail-closed 分支, 只接住
-            //   V20261029_46 迁移前的存量或库外漂移; 不能自动补建, 否则会重开 R6 双批次并发洞。
-            //   删除条件: V20261029_46 已覆盖全部环境, 且连续一个发布周期的审计/遥测确认
-            //   IN_PROGRESS+无批次为 0 后, 可删专用提示并折叠为普通状态冲突。
-            if (plan.getStatus() == ProductionPlanStatus.IN_PROGRESS) {
-                // 「开工了但没有批次」—— 报工与结单都需要批次, 这个计划在 PC 端走不下去了。
-                // 说清楚处境比丢一句「只有待处理的计划可以转为批次」有用得多。
+            // 已撤回的正式结单留下待替换历史批。持同一把计划锁为这类计划补建，
+            // 包括免工序计划；随后进入的请求会读到已创建的新批次。
+            if (plan.getStatus() != ProductionPlanStatus.IN_PROGRESS) {
+                throw new BusinessException(409, "只有待处理的计划可以转为批次")
+                        .withHint("请刷新生产计划列表查看最新状态");
+            }
+            if (productionBatchRepository
+                    .findSettlementHistoryAwaitingReplacement(factoryId, planId).isEmpty()) {
                 throw new BusinessException(409, "该计划已开工但没有生产批次，无法报工或结单")
                         .withHint("请用 APP 对该计划逐道报工（会自动建批次）；"
                                 + "若现场不用 APP，请取消该计划后重新创建并直接点「逐道录入」")
                         .withHintTarget("productionPlan");
             }
-            throw new BusinessException(409, "只有待处理的计划可以转为批次")
-                    .withHint("请刷新生产计划列表查看最新状态");
         }
 
-        // S4-08: 到这里计划一定是待处理, 转批次会把它翻成生产中 = 开工 —— 与 startProduction 过同一道缺料闸
+        // S4-08: 首次开工和撤回结单后补建批次都经过与 startProduction 相同的缺料闸。
         //    (2026-11-03 验收 D-S410-01: 网页「逐道录入」「下发 APP 报工」都先调 create-batch, 曾绕过闸)。
         //    startProduction 不经过这里 (它直接调 materializeBatchForPlan), 所以同一次开工不会被记两次。
         // 1551-11: 同理, 待审批的强制插单不能经这里开工

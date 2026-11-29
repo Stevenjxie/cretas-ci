@@ -2,6 +2,7 @@ package com.cretas.aims.service.workflow;
 
 import com.cretas.aims.dto.WorkProcessTaskDTO;
 import com.cretas.aims.entity.ProductWorkProcess;
+import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -50,6 +51,7 @@ class ProductProcessWorkflowSpawnCompatibilityTest {
 
     @Test
     void activeWorkflowWinsAndPreservesRepeatedWorkProcessNodes() {
+        activeBatch(901L);
         List<WorkProcessTaskDTO> workflowTasks = List.of(
                 workflowTask("wf-node-trim-1", "TRIM"),
                 workflowTask("wf-node-trim-2", "TRIM"));
@@ -70,10 +72,7 @@ class ProductProcessWorkflowSpawnCompatibilityTest {
     void explicitSkipCreatesTwoSentinelTasksWithoutConsultingWorkflow() {
         // 🔴 单位契约那轮加了「批次没配单位就 fail closed」, 这个夹具没跟上 —— 缺的是批次,
         //    不是断言: 哨兵任务的 plannedUnit 就取自批次单位。
-        com.cretas.aims.entity.ProductionBatch batch = new com.cretas.aims.entity.ProductionBatch();
-        batch.setId(902L);
-        batch.setUnit("kg");
-        when(productionBatchRepository.findById(902L)).thenReturn(Optional.of(batch));
+        activeBatch(902L);
         when(taskRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         List<WorkProcessTaskDTO> result = service.spawnTasks(
@@ -86,6 +85,7 @@ class ProductProcessWorkflowSpawnCompatibilityTest {
 
     @Test
     void alreadySpawnedBatchReturnsExistingTasksBeforeWorkflowLookup() {
+        activeBatch(903L);
         WorkProcessTask existing = WorkProcessTask.builder()
                 .id(81L)
                 .factoryId("F006")
@@ -117,6 +117,7 @@ class ProductProcessWorkflowSpawnCompatibilityTest {
      */
     @Test
     void noActiveWorkflowFailsClosedInsteadOfFallingBackToTemplates() {
+        activeBatch(904L);
         when(runtimeService.materializeIfActive("F006", 904L, "PT-CHICKEN"))
                 .thenReturn(Optional.empty());
 
@@ -127,6 +128,11 @@ class ProductProcessWorkflowSpawnCompatibilityTest {
 
         assertEquals("WORKFLOW_REQUIRED", thrown.getErrorCode());
         verify(taskRepository, never()).saveAll(any());
+    }
+
+    private void activeBatch(long id) {
+        when(productionBatchRepository.findByIdAndFactoryIdForUpdate(id, "F006"))
+                .thenReturn(Optional.of(ProductionBatch.builder().id(id).unit("kg").build()));
     }
     private WorkProcessTaskDTO workflowTask(String nodeId, String processId) {
         return WorkProcessTaskDTO.builder()
