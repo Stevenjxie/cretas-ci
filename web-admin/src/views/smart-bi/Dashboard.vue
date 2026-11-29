@@ -47,6 +47,8 @@ import RegionSalesList from './components/RegionSalesList.vue';
 import { manufacturingQuickQuestions } from './components/dashboardQuickQuestions';
 import type { ChartWithMeta } from './components/chartInsight';
 import ChartInsightProvider from './components/ChartInsightProvider.vue';
+import { usePageAiContexts } from './components/analysis/pageAiChat';
+import { buildDashboardAiContexts } from './dashboardAiContexts';
 // Day 8 数据织网 Sub-Project A: capability-driven card visibility
 import { useCapability } from '@/composables/useCapability';
 import CapabilityGate from '@/components/CapabilityGate.vue';
@@ -1775,6 +1777,26 @@ onUnmounted(() => {
   trendChart?.dispose();
   pieChart?.dispose();
 });
+
+// ==================== 问 AI 上下文 (B525) ====================
+// 页面自带的「AI 问答」按钮照旧; 这里只把驾驶舱上正在显示的数交给统一抽屉。金额跟 amountsHidden 同一开关。
+usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
+  loading: loading.value,
+  error: hasError.value ? (errorMessage.value || '加载失败') : '',
+  loaded: dashboardData.value !== null,
+  amountsHidden: amountsHidden.value,
+  period: dashboardData.value
+    ? { startDate: dashboardData.value.startDate, endDate: dashboardData.value.endDate, fallbackLabel: fallbackRangeLabel.value }
+    : null,
+  kpi: kpiData.value,
+  departmentRanking: isRestaurantTenant.value ? [] : departmentRanking.value,
+  regionRanking: isRestaurantTenant.value ? [] : regionRanking.value,
+  trend: { title: trendChartTitle.value, chart: trendInsightChart.value },
+  category: { title: chartTitles[1], chart: categoryInsightChart.value },
+  blacklake: { error: blacklakeError.value, data: blacklakeData.value },
+  money: formatMoney,
+  count: formatCount,
+})));
 </script>
 
 <template>

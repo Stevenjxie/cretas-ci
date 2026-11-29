@@ -12,6 +12,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, DataAnalysis, Search, Plus, Edit, Delete } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/store/modules/auth'
 import { pythonFetch } from '@/api/smartbi/common'
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat'
+import { buildDataCompletenessAiContexts } from './dataCompletenessAiContexts'
 
 const authStore = useAuthStore()
 const factoryId = computed(() => authStore.factoryId)
@@ -263,6 +265,19 @@ function selectModule(item: CompletenessItem) {
 }
 
 let abortController: AbortController | null = null;
+const loadFailure = ref('')
+
+// 问 AI (B525): 只交页面上显示的完整度数字
+usePageAiContexts('数据完整度', computed(() => buildDataCompletenessAiContexts({
+  modules: completenessData.value,
+  selected: selectedModule.value,
+  loading: loading.value,
+  error: errorMessage.value || loadFailure.value,
+  serviceAvailable: serviceAvailable.value,
+  entityLabel,
+  fieldLabel,
+  moduleMeta: formatModuleMetadata,
+})))
 
 async function loadData() {
   if (!factoryId.value) {
@@ -273,6 +288,7 @@ async function loadData() {
   abortController = new AbortController();
   loading.value = true
   errorMessage.value = ''
+  loadFailure.value = ''
   serviceAvailable.value = true
 
   // Restaurant tenants: request only POS entity types (manufacturing tables
@@ -298,6 +314,8 @@ async function loadData() {
       }
     } else {
       completenessData.value = []
+      // 只弹错会让「问 AI」看到空列表当成没有数据; 记下失败原因 (页面不额外显示)
+      loadFailure.value = '加载完整度数据失败'
       ElMessage.error('加载完整度数据失败')
     }
   } catch (e: unknown) {

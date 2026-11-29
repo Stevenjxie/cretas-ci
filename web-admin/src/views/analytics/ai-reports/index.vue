@@ -10,6 +10,8 @@ import type { ReportExportFormat } from '@/api/aiReports';
 import { formatReportTime, renderReportMarkdown } from './reportMarkdown';
 import { markdownToPlainSummary } from '@/utils/markdownPlain';
 import type { AIReportDetail, AIReportSummary, OperatingReportType } from '@/api/aiReports';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildAiReportsAiContexts } from './aiReportsAiContexts';
 
 const { t } = i18n.global;
 const auth = useAuthStore();
@@ -46,6 +48,23 @@ const labels = computed<Record<string, string>>(() => ({
   daily: t('common.operatingReport.daily'), weekly: t('common.operatingReport.weekly'), monthly: t('common.operatingReport.monthly'), batch: t('common.operatingReport.batch'), custom: t('common.operatingReport.custom'),
 }));
 const dateText = formatReportTime;
+
+// 「问 AI」上下文 (B525)：打开的报告 (类型/期间/正文要点，截断) + 六膳门最新归档 + 列表概况。
+usePageAiContexts(() => t('common.operatingReport.title'), computed(() => buildAiReportsAiContexts({
+  titles: {
+    list: t('common.operatingReport.title'),
+    detail: t('common.operatingReport.detail'),
+    latestArchive: t('common.operatingReport.latestArchive'),
+  },
+  typeLabels: labels.value,
+  filterLabel: filter.value ? (labels.value[filter.value] ?? filter.value) : t('common.operatingReport.all'),
+  reports: reports.value,
+  loaded: loaded.value,
+  listError: error.value,
+  opened: detailOpen.value ? report.value : null,
+  openedError: detailOpen.value ? detailError.value : '',
+  latestArchived: latestArchived.value ? { detail: latestArchived.value, summary: latestArchiveSummary.value } : null,
+})));
 const bodyHtml = computed(() => renderReportMarkdown(body.value));
 const localDate = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 // 列表预览：摘要里常带 Markdown 标记（# ## - **），先转纯文本再取前 80 字。

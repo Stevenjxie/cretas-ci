@@ -36,6 +36,8 @@ import {
   snapshotPriceText,
 } from './costVarianceFormat';
 import { downloadSheet } from './costVarianceExport';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { buildCostVarianceAiContexts } from './costVarianceAiContexts';
 import type { CsTableColumn } from '@/types/csTable';
 import type { CsBadgeColor } from '@/utils/csBadge';
 
@@ -54,6 +56,8 @@ const range = ref<[string, string]>([isoDate(monthAgo), isoDate(today)]);
 
 const loading = ref(false);
 const report = ref<CostVarianceReport | null>(null);
+/** 最近一次期间报表读取失败的原因 (同时弹错; 这里留给「问 AI」照实说明, 不当成没有差异)。 */
+const loadError = ref('');
 type PlanCostVarianceSummaryRow = NonNullable<CostVarianceReport['planVariances']>[number];
 const plans = computed(() => report.value?.planVariances ?? []);
 
@@ -67,17 +71,20 @@ async function load() {
   const seq = ++loadSeq;
   loading.value = true;
   report.value = null; // 换期间/失败时不留旧数
+  loadError.value = '';
   try {
     const res = await getCostVarianceReport(factoryId.value, range.value[0], range.value[1]);
     if (seq !== loadSeq) return; // 慢的旧请求不覆盖新期间
     if (res.success) {
       report.value = res.data;
     } else {
-      ElMessage({ message: res.message || '成本差异报表加载失败', type: 'error', duration: 0, showClose: true });
+      loadError.value = res.message || '成本差异报表加载失败';
+      ElMessage({ message: loadError.value, type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
     if (seq !== loadSeq) return;
-    ElMessage({ message: errorText(e, '成本差异报表加载失败'), type: 'error', duration: 0, showClose: true });
+    loadError.value = errorText(e, '成本差异报表加载失败');
+    ElMessage({ message: loadError.value, type: 'error', duration: 0, showClose: true });
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -163,6 +170,10 @@ async function openDetail(planId: string) {
     detailLoading.value = false;
   }
 }
+
+usePageAiContexts('成本差异', computed(() => buildCostVarianceAiContexts({
+  report: report.value, range: range.value, loading: loading.value, error: loadError.value,
+})));
 
 onMounted(load);
 </script>

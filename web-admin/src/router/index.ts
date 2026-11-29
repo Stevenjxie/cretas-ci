@@ -13,6 +13,7 @@ import crmRoutes from './modules/crm';
 import opsRoutes from './modules/ops';
 import { buildHubRedirect } from './analysisHubRedirect';
 import { fixedBiRoute } from './fixedBiRoute';
+import { withPageAiChat } from './withPageAiChat';
 import { buildInventoryQueryRedirect, buildStocktakeQueryRedirect } from './warehouseHubRedirect';
 import {
   buildApprovalQueryRedirect,
@@ -255,7 +256,7 @@ const businessRoutes: RouteRecordRaw[] = [
         // 后端没授权同样 404）。只读：外部数据时点 + 报工对照列，不改任何一边、不回写外部系统。
         path: 'external-software',
         name: 'ExternalSoftwarePage',
-        component: () => import('@/views/external-software/ExternalSoftwarePage.vue'),
+        component: withPageAiChat(() => import('@/views/external-software/ExternalSoftwarePage.vue')),
         meta: { requiresAuth: true, title: '外部软件对照', module: 'production', externalIntegration: 'blacklake' }
       },
       {
