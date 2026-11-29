@@ -119,6 +119,11 @@ on:
     types: [checks_requested]
   # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发 (派发时 changes 一律 run=true)
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: '对比基线 SHA（公开仓库手动派发时代替 PR base）'
+        required: false
+        default: ''
 
 concurrency:
   # An unrelated label must never cancel a queued or running gate for this PR.
@@ -237,7 +242,7 @@ jobs:
         if: ${{ needs.changes.outputs.run != 'false' }}
         working-directory: .
         env:
-          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
+          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before || inputs.base_sha }}
           I18N_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
