@@ -75,7 +75,7 @@ jobs:
   # 可信 base 路由验证合并组来源、心跳、空闲槽与队列，再输出 runner。
   changes:
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci-hosted' || github.event.label.name == 'java-full-ready' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -148,7 +148,7 @@ jobs:
     # 2026-11-19 (Steve「其他检查也上 mini」): 本仓库分支 PR / 合并队列且 changes 路由给了 cretas-mini 时跑 canada-mini
     # 共用槽池 (macOS arm64; setup-node 装 darwin node), 否则托管; fork PR / ci-hosted 标签一律托管。表达式逐字登记在
     # scripts/tests/test-public-repo-hosted-only.sh 的 SELF_HOSTED_ALLOWED。
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || (github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     # 2026-09-15: 没有超时 + jest 在 CI 下 maxWorkers=50% (WSL 报 16 核 → 8 个 worker, RN 的 jest
     #   每个 ~1G) → 撞主 runner 的 cgroup MemoryHigh=7G 被节流 → 一个 job 跑了 20 小时, runner 连
     #   GitHub 的取消指令都收不到 (TLS 超时), 显示 offline, 之后所有 Java job 落到 4G 的 extra 上 OOM。

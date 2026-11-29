@@ -102,7 +102,7 @@ jobs:
   # 下游作业的 if 写成 `!cancelled() && needs.changes.outputs.run != 'false'`: 本作业自己失败
   # (输出为空) 时下游照跑, ⛔ 不让判定仪器坏掉变成「被跳过 = 必需检查通过」。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.filter.outputs.run }}
@@ -125,10 +125,12 @@ jobs:
     # ⛔ 不要手工改这一行 —— 它由 `python scripts/ci/switch_ci_runner.py hosted|self-hosted`
     #    统一切换(一次改全部已接入的工作流并断言各处一致)。
     #    见 `.claude/rules/ci-runner-routing.md`。
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
     services:
       redis:
-        image: redis:6.2
+        # CI_RUNNER_ALL_MINI: no service containers on macOS; the empty image skips it and
+        # the job starts its own Redis below. ⚠️ `!(switch) && image || ''` (the reverse never yields '').
+        image: ${{ !(vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'redis:6.2' || '' }}
         ports:
           - 6379/tcp
         options: >-
@@ -224,6 +226,22 @@ jobs:
           # 🔴 不装的后果实测过: 闸的「新增违规」那条会 skip(长得像绿),
           #    只有阳性对照会红。**闸不跑 = 没有闸。**
           python -m pip install pytest pytest-asyncio pytest-timeout flake8
+      # 自建 runner (CI_RUNNER_ALL_MINI) 没有 services 容器: 本作业自己起一个只听 127.0.0.1 的临时 Redis,
+      # 不落盘, pid/日志在 RUNNER_TEMP, 作业结束停掉。mini 上是 brew 的 redis (版本打进日志)。
+      - name: Start job-local Redis (self-hosted)
+        if: runner.environment != 'github-hosted'
+        run: |
+          set -euo pipefail
+          redis-server --version
+          PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          redis-server --port "$PORT" --bind 127.0.0.1 --save '' --appendonly no --daemonize yes \
+            --dir "$RUNNER_TEMP" --pidfile "$RUNNER_TEMP/redis.pid" --logfile "$RUNNER_TEMP/redis.log"
+          # 先登记端口再等就绪: ping 不通时停止步骤照样能关掉它 (daemonize 后命令行里没有工作目录, 槽清理 pkill 匹配不到)。
+          echo "LOCAL_REDIS_PORT=$PORT" >> "$GITHUB_ENV"
+          for _ in $(seq 1 50); do redis-cli -p "$PORT" ping 2>/dev/null | grep -q PONG && break; sleep 0.2; done
+          redis-cli -p "$PORT" ping | grep -q PONG
+          echo "READING: REDIS_LOCAL port=$PORT"
+          echo "LOCAL_REDIS_URL=redis://127.0.0.1:$PORT/0" >> "$GITHUB_ENV"
       - name: Run pytest
         # 没有 `|| true` —— 红就是红, 这是本 workflow 的全部意义。
         #
@@ -232,7 +250,8 @@ jobs:
         # 而不是变成 YAML 里一长串没人读的 --ignore。
         env:
           RUNNER_ENV: ${{ runner.environment }}
-          SMARTBI_TEST_ANALYSIS_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
+          # 托管: services 容器映射出的端口; 自建: 上一步的临时 Redis (run 里回退到 LOCAL_REDIS_URL)。
+          SMARTBI_TEST_ANALYSIS_REDIS_URL: ${{ job.services.redis.ports[6379] && format('redis://127.0.0.1:{0}/0', job.services.redis.ports[6379]) || '' }}
           SMARTBI_TEST_REQUIRE_ANALYSIS_REDIS: "1"
           PYTEST_ADDOPTS: -v
         run: |
@@ -240,6 +259,8 @@ jobs:
           #    `bash -e`(无 pipefail), 管道退出码取自 `tr` 所以侥幸没事 ——
           #    但文档里的 `shell: bash` 是 `-eo pipefail`, 谁哪天写上这一步就死。
           #    实测: 空清单 + `bash -eo pipefail` -> rc=1。⇒ 不靠侥幸。
+          export SMARTBI_TEST_ANALYSIS_REDIS_URL="${SMARTBI_TEST_ANALYSIS_REDIS_URL:-${LOCAL_REDIS_URL:-}}"
+          [ -n "$SMARTBI_TEST_ANALYSIS_REDIS_URL" ] || { echo "✗ 没有可用的测试 Redis (services 端口和本机临时 Redis 都没有)"; exit 1; }
           EXCLUDES=$({ grep -vE '^\s*#|^\s*$' ci-gate-excludes.txt || true; } \
             | sed 's/[[:space:]]*#.*$//' | sed 's/^/--ignore=/' | tr '\n' ' ')
           echo "排除 $(echo "$EXCLUDES" | wc -w) 个文件 (见 ci-gate-excludes.txt)"
@@ -272,6 +293,10 @@ jobs:
             $EXCLUDES \
             -k "not e2e and not integration" \
             --tb=short
+
+      - name: Stop job-local Redis (self-hosted)
+        if: always() && env.LOCAL_REDIS_PORT != ''
+        run: redis-cli -p "$LOCAL_REDIS_PORT" shutdown nosave || true
 
       - name: Factory ETL prune real PostgreSQL semantics (q49 + hard-delete)
         # 真 PG 才能证明「活批次不删 / 他厂不动 / agg 只删失去全部事实行的键 / 汇总行 batch_count==fact 行数」。

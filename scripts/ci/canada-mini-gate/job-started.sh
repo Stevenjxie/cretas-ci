@@ -10,9 +10,15 @@
 # 失败策略: 镜像更新失败不让任务失败 (exit 0), 任务照常从镜像拉; 镜像缺这次的提交时 checkout 会报
 # 「not our ref / couldn't find remote ref」, 那是真失败, 不会静默用错的树。
 set -u
-M=/Users/ghgate/mirror/cretas.git
-URL=https://github.com/cretasfuture-ai/cretas.git
-LOCK=/Users/ghgate/mirror/.fetch.lock
+# 镜像按仓库分开, 由 refill.sh 写进 runner .env (BACKUP-MINI-RUNNER-1128); 没有就是原仓库。
+M=${GH_GATE_MIRROR:-/Users/ghgate/mirror/cretas.git}
+URL=${GH_GATE_MIRROR_URL:-https://github.com/cretasfuture-ai/cretas.git}
+LOCK=$M.fetch.lock
+[ "$M" != /Users/ghgate/mirror/cretas.git ] || LOCK=/Users/ghgate/mirror/.fetch.lock
+# 私有备用仓库: 用只读 deploy key 经 ssh 拉取 (ghgate 没有 GitHub 账号令牌)。
+if [ -n "${GH_GATE_MIRROR_KEY:-}" ] && [ "$GH_GATE_MIRROR_KEY" != - ]; then
+  export GIT_SSH_COMMAND="ssh -i $GH_GATE_MIRROR_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/Users/ghgate/.ssh/known_hosts"
+fi
 # 本钩子自己要直连 GitHub: 去掉 .env 注入的 insteadOf, 否则镜像会向自己拉取。
 unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 

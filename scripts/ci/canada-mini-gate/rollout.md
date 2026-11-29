@@ -35,3 +35,20 @@
 - **组 SHA 已过期或 GitHub 拒绝重跑**：对仍需要合入的 PR 先加 `ci-hosted`，再由维护者重新入队。确认新合并组 SHA 已生成。含该 PR 或成员无法核对的整组走托管，回读三个工作流的作业状态及 runner；所需检查保持有效。
 
 这是值班恢复流程。五分钟是发起恢复的门槛，托管排队时间由 GitHub 决定。修改仓库变量及标签前已创建的 run 保留原快照，须按上述流程启动新 attempt 或新 run。
+
+## 备用仓库共用槽池（BACKUP-MINI-RUNNER-1128）
+
+2026-11-28 原仓库账号被封，备用私有仓库 `Stevenjxie/cretas` 也用同一组 4 个槽，每个槽同一时刻只跑一个 runner，所以两边加起来也不超过 4 个。仓库清单在 mini 的 `~/gh-gate/repos`，每行写 `<仓库> <GH_CONFIG_DIR|-> <镜像> <镜像拉取URL> <私钥|->`，按行序优先接单。文件不存在时只服务原仓库。备用仓库用 rex 的独立 gh 配置目录 `~/gh-gate/gh-stevenjxie` 注册 JIT runner、写容量心跳。镜像 `~ghgate/mirror/cretas-backup.git` 用只读 deploy key `~ghgate/.ssh/backup_deploy_ed25519` 经 `ssh.github.com:443` 拉取。合并组清理只对原仓库做。撤销方法：删掉 `repos` 里的备用仓库那一行，下一单起就生效；然后删除 gh 配置目录，在备用仓库删掉 deploy key 和 `MINI_POOL_V2_ENABLED`。
+
+## 全部作业上 mini 开关（CI_RUNNER_ALL_MINI，备用仓库）
+
+托管分钟用完时用。定义在 `scripts/ci/switch_ci_runner.py` 的 `ALL_MINI_*`，闸是 `scripts/tests/test-public-repo-hosted-only.sh`。
+
+- 打开：`GH_TOKEN=$(gh auth token -u Stevenjxie) gh variable set CI_RUNNER_ALL_MINI --repo Stevenjxie/cretas --body 1`。之后新建的 run 里，9 个 PR 工作流的全部作业都派到 `cretas-mini`；已在排队的 run 不变（`vars` 在 run 创建时取快照），要重新 push 或关开 PR 才会按新值派。
+- 关闭：`gh variable delete CI_RUNNER_ALL_MINI --repo Stevenjxie/cretas`（或设为 0）。默认就是关。
+- Java 两组重分片常开：`gh variable set CI_RUNNER_JAVA_MINI --repo Stevenjxie/cretas --body 1`（备用仓库一直开着）。只作用于 `java-gate-pr.yml` 的 `fast-contracts-shard`、`postgres-reversal-concurrency-shard`，其余作业仍看 `CI_RUNNER_ALL_MINI`。原因：私有仓库托管机内存不够跑 Java Gate（#2877）。原仓库不设。
+- fresh-db 专用 Linux runner（`CI_RUNNER_FRESHDB_LINUX=1`，备用仓库一直开着，2026-11-29）：只作用于 `fresh-db-progress.yml` 的 `progress`。落点是 rex 的 colima `ci` 虚拟机（`~/.colima/ci/colima.yaml`，cpu 4 / memory 10，`mounts` 只挂空目录 `/Users/Shared/cretas-freshdb-mnt` 只读；改前备份 `colima.yaml.bak-20261129-freshdb`），由 LaunchAgent `~/Library/LaunchAgents/com.cretas.colima-ci-freshdb.plist`（`colima start ci --foreground`，KeepAlive）常驻；虚拟机里用户 `ghrunner`（docker 组）下的 `~/actions-runner`，名 `canada-freshdb`，标签只有 `cretas-freshdb-linux`（`--no-default-labels`），systemd 服务。不占 mini 的 4 个槽。内存预算：64GB 机器，4 槽 Java 并发 + rex 的 llama-server 时实测可用最低约 21GB，虚拟机 10GiB 后余约 11GB。撤销：删变量 → `launchctl bootout gui/501/com.cretas.colima-ci-freshdb` → `colima stop ci` → 在备用仓库 Settings 删 runner。
+- 槽数不变（最多 4），一个 PR 约 40 个作业会排长队，这是接受的代价。refill 要数到这些作业：`~/gh-gate/repos` 备用仓库那一行第 6 列列全这 9 个工作流（逗号分隔）。
+- mini 上要有：`/Users/Shared/cretas-pg13`（`build-pg13.sh` 以 rex 构建，PostgreSQL 13.23 + pgvector 0.8.7）；brew 的 `redis`；`/Users/ghgate/gnu-timeout/timeout`（只这一个 GNU 命令，`setup.sh` 建，refill 写进 runner 的 `.path`）。
+- 核验：作业日志里 `runner_name` 为 `canada-mini-gate-*`；PG13 作业有 `READING: PG13_LOCAL port=`，pytest 作业有 `READING: REDIS_LOCAL port=`。
+- 不在开关内（额度用完时仍会失败）：fresh-db-progress（要 Linux + Docker daemon，mini 没有；备用仓库上由上面的 `CI_RUNNER_FRESHDB_LINUX` 接走）；ops-script-tests（测 Linux 服务器脚本，按 bash 5 + GNU 工具写，mini 上 18+ 条红）；只在 push / 定时触发的工作流，jpa-gate-main、maven-cache-warm、tool-inventory-gate、web-dist，以及各定时任务。
