@@ -1665,7 +1665,7 @@ async function handleAiFill(params: TableRow) {
         :inert="loading"
         :aria-busy="loading"
         :empty="t('procurement.orders_list.empty_text_497c85690c4c')"
-        class="purchase-table"
+        class="purchase-table business-list-table"
         :ui="{ base: 'table-fixed w-full', th: 'px-3 py-2', td: 'px-3 py-2', tr: 'even:bg-elevated/50' }"
       >
         <template v-for="key in purchaseSortColumns" :key="key" #[`${key}-header`]="{ column }">
