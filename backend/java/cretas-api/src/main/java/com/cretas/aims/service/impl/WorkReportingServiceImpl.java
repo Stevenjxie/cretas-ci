@@ -260,7 +260,17 @@ public class WorkReportingServiceImpl {
         if (request.getHourEntries() != null) report.setHourEntries(request.getHourEntries());
         if (request.getProductionStartTime() != null) report.setProductionStartTime(request.getProductionStartTime());
         if (request.getProductionEndTime() != null) report.setProductionEndTime(request.getProductionEndTime());
-        if (request.getCustomFields() != null) report.setCustomFields(request.getCustomFields());
+        if (request.getCustomFields() != null) {
+            Map<String, Object> customFields = request.getCustomFields();
+            if (report.isClerkQuantityPrecision()) {
+                customFields = new LinkedHashMap<>(customFields);
+                customFields.remove(ProductionReport.CLERK_QUANTITY_LEDGER_KEY);
+                if (report.hasClerkQuantityLedgerMarker()) {
+                    customFields.put(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true);
+                }
+            }
+            report.setCustomFields(customFields);
+        }
         if (request.getPhotos() != null) {
             Long actorId = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
                     .map(com.cretas.aims.security.AuthenticatedActor::id).orElse(null);

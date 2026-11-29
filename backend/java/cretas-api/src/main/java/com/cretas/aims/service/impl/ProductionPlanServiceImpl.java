@@ -3628,14 +3628,15 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     public ProductionPlanDTO completeProduction(String factoryId, String planId,
                                                 BigDecimal actualQuantity, Long completedBy,
                                                 String overPlanReason) {
-        ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
+        ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
+                .flatMap(status -> productionPlanRepository.findByIdAndFactoryId(planId, factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
+        // An earlier read in the request can leave an older copy in the persistence context.
+        if (entityManager != null) {
+            entityManager.refresh(plan);
+        }
         requireVisiblePlan(factoryId, plan);
 
-        if (!plan.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该生产计划")
-                    .withHint("当前生产计划不属于该工厂, 无法操作");
-        }
         if (requiresProductionSettlement(factoryId)) {
             throw new BusinessException(409, "本厂设置为生产完成必须先核对结单")
                     .withCode("PRODUCTION_SETTLEMENT_REQUIRED")

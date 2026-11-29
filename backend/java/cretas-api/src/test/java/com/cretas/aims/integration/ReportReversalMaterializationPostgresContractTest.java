@@ -232,6 +232,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Autowired WorkflowTaskPortRepository ports;
     @Autowired ProcessSheetService sheet;
     @Autowired ProductionPlanService planService;
+    @MockBean com.cretas.aims.service.discipline.FactoryDisciplinePolicy disciplinePolicy;
     @Autowired ReportReversalService reversals;
     @Autowired WorkflowTaskProgressWriter progress;
     @Autowired WorkflowClerkSheetService clerkSheetConfig;
@@ -459,7 +460,7 @@ class ReportReversalMaterializationPostgresContractTest {
                 INSERT INTO scheduling_plans(id, factory_id, plan_date, status, total_batches, total_workers,
                                              created_at, updated_at)
                 VALUES (?, ?, ?, 'confirmed', 4, 0, now(), now())
-                """, day, FACTORY, LocalDate.now());
+                """, day, FACTORY, LocalDate.of(2026, 1, 1));
         insertSchedule(day, direct, plan, null, "pending", null);
         insertSchedule(day, viaBatch, null, batch, "delayed", null);
         insertSchedule(day, started, plan, null, "in_progress", LocalDateTime.now());
@@ -476,6 +477,64 @@ class ReportReversalMaterializationPostgresContractTest {
                 .isEqualTo("pending");
         assertThat(jdbc.queryForObject("SELECT total_batches FROM scheduling_plans WHERE id = ?", Integer.class, day))
                 .isEqualTo(2);
+    }
+
+    @Test
+    void directlyCompletingPlanVoidsItsUnstartedSchedule() {
+        Object service = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(planService);
+        assertThat(org.springframework.test.util.ReflectionTestUtils.getField(service, "planScheduleCascade"))
+                .isInstanceOf(com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class);
+        when(disciplinePolicy.requireSettlementBeforeComplete(FACTORY)).thenReturn(false);
+        when(planMapper.toDTO(any(ProductionPlan.class)))
+                .thenReturn(new com.cretas.aims.dto.production.ProductionPlanDTO());
+        String plan = plan();
+        String day = UUID.randomUUID().toString();
+        String pending = UUID.randomUUID().toString();
+        String started = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO scheduling_plans(id, factory_id, plan_date, status, total_batches, total_workers,
+                                             created_at, updated_at)
+                VALUES (?, ?, ?, 'confirmed', 2, 0, now(), now())
+                """, day, FACTORY, LocalDate.of(2026, 1, 2));
+        insertSchedule(day, pending, plan, null, "pending", null);
+        insertSchedule(day, started, plan, null, "in_progress", LocalDateTime.now());
+
+        planService.completeProduction(FACTORY, plan, new BigDecimal("7"), OPERATOR, null);
+
+        assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow())
+                .satisfies(saved -> {
+                    assertThat(saved.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
+                    assertThat(saved.getActualQuantity()).isEqualByComparingTo("7");
+                });
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, pending))
+                .isEqualTo("cancelled");
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, started))
+                .isEqualTo("in_progress");
+        assertThat(jdbc.queryForObject("SELECT total_batches FROM scheduling_plans WHERE id = ?", Integer.class, day))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void directlyCompletingPlanRejectsCancellationCommittedAfterAnEarlierRead() {
+        when(disciplinePolicy.requireSettlementBeforeComplete(FACTORY)).thenReturn(false);
+        when(planMapper.toDTO(any(ProductionPlan.class)))
+                .thenReturn(new com.cretas.aims.dto.production.ProductionPlanDTO());
+        String plan = plan();
+        var caller = new TransactionTemplate(transactions);
+        var concurrentCancellation = new TransactionTemplate(transactions);
+        concurrentCancellation.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        assertThatThrownBy(() -> caller.executeWithoutResult(tx -> {
+            assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow().getStatus())
+                    .isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+            concurrentCancellation.executeWithoutResult(other -> assertThat(jdbc.update(
+                    "UPDATE production_plans SET status = 'CANCELLED' WHERE id = ? AND factory_id = ?",
+                    plan, FACTORY)).isEqualTo(1));
+
+            planService.completeProduction(FACTORY, plan, new BigDecimal("7"), OPERATOR, null);
+        })).isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+        assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow().getStatus())
+                .isEqualTo(ProductionPlanStatus.CANCELLED);
     }
 
     private void insertSchedule(String day, String id, String plan, Long batch, String status, LocalDateTime start) {

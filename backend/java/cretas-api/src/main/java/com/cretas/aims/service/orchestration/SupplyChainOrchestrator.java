@@ -1007,8 +1007,9 @@ public class SupplyChainOrchestrator {
      */
     private void updateProductionPlanProgress(ProductionBatch batch) {
         String planId = batch.getProductionPlanId();
-        ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
-                .filter(owner -> batch.getFactoryId().equals(owner.getFactoryId()))
+        String factoryId = batch.getFactoryId();
+        ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
+                .flatMap(status -> productionPlanRepository.findByIdAndFactoryId(planId, factoryId))
                 .orElse(null);
         if (plan == null) {
             log.warn("批次关联的PP不存在: planId={}, batchId={}", planId, batch.getId());

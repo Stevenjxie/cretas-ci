@@ -126,6 +126,11 @@ public class ProductionReport {
     @Column(name = "custom_fields", columnDefinition = "jsonb")
     private Map<String, Object> customFields;
 
+    public boolean hasClerkQuantityLedgerMarker() {
+        return clerkQuantityPrecision && customFields != null
+                && Boolean.TRUE.equals(customFields.get(CLERK_QUANTITY_LEDGER_KEY));
+    }
+
     @Type(JsonType.class)
     @Column(name = "photos", columnDefinition = "jsonb")
     private List<String> photos;

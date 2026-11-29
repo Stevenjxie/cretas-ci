@@ -149,6 +149,72 @@ class ProductionReportCorrectionLockedStatePostgresContractTest {
     }
 
     @Test
+    void quantityOnlyLedgerRequiresCorrectionInTheProcessSheet() {
+        Fixture fixture = persistClerkYieldReport(true);
+
+        assertThat(correctionEligibility(fixture)).isEqualTo(false);
+        assertThatThrownBy(() -> submit(fixture)).isInstanceOfSatisfying(BusinessException.class, error -> {
+            assertThat(error.getCode()).isEqualTo(409);
+            assertThat(error.getErrorCode()).isEqualTo("PRODUCTION_REPORT_CORRECTION_USE_PROCESS_SHEET");
+        });
+    }
+
+    @Test
+    void seasoningReportWithClerkPrecisionStillAllowsCorrection() {
+        Fixture fixture = persistClerkYieldReport(false);
+        ApprovalWorkflowInstance workflow = runningWorkflow();
+        when(workflowEngine.startWorkflowIfConfigured(eq(FACTORY), eq(ProductionReportCorrectionServiceImpl.MODULE_CODE),
+                any(), anyMap(), eq(fixture.actorId()))).thenReturn(Optional.of(workflow));
+
+        assertThat(correctionEligibility(fixture)).as("文员调料报工 correctionEligible").isEqualTo(true);
+        ProductionReportCorrectionDTO submitted = applicationService.submit(FACTORY, fixture.reportId(),
+                new ProductionReportCorrectionRequest(new BigDecimal("10"), new BigDecimal("9"),
+                        BigDecimal.ONE, 2, 90, "修正备注", "现场复核"), fixture.actorId());
+
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(correctionRepository.findByIdAndFactoryId(submitted.getId(), FACTORY))
+                .get().extracting(ProductionReportCorrection::getStatus)
+                .isEqualTo(ProductionReportCorrection.Status.PENDING_APPROVAL);
+    }
+
+    @Test
+    void ordinaryReportsWithTheSameCustomFieldRemainEligible() {
+        Fixture fixture = persistFixture();
+        ProductionReport report = reportRepository.findById(fixture.reportId()).orElseThrow();
+        report.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+        reportRepository.saveAndFlush(report);
+        entityManager.clear();
+
+        assertThat(correctionEligibility(fixture)).isEqualTo(true);
+    }
+
+    private Object correctionEligibility(Fixture fixture) {
+        return applicationService.listCorrectable(FACTORY, org.springframework.data.domain.Pageable.unpaged())
+                .stream().filter(row -> fixture.reportId().equals(row.get("id")))
+                .findFirst().orElseThrow().get("correctionEligible");
+    }
+
+    private Fixture persistClerkYieldReport(boolean quantityOnly) {
+        Fixture fixture = persistFixture();
+        ProductionReport report = reportRepository.findById(fixture.reportId()).orElseThrow();
+        report.setReportType("YIELD");
+        report.setReportKind(null);
+        report.setReportMode(com.cretas.aims.entity.enums.ReportMode.MODE_1);
+        report.setClerkQuantityPrecision(true);
+        if (quantityOnly) {
+            report.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+        } else {
+            report.setCostCategory("SEASONING");
+            report.setMaterialCost(BigDecimal.ONE);
+            report.setCustomFields(java.util.Map.of("processEntryStepKey", "test-seasoning"));
+        }
+        reportRepository.saveAndFlush(report);
+        entityManager.clear();
+        return fixture;
+    }
+
+    @Test
     void persistedPlanLockRejectsSubmitWithoutAnyCorrectionOrWorkflowWrite() {
         Fixture fixture = persistFixture();
         ProductionPlan locked = planRepository.findById(fixture.planId()).orElseThrow();
