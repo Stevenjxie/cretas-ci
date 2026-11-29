@@ -36,7 +36,7 @@ def tags(port=PORT):
         conn.close()
 
 
-def query(tag, message):
+def query(tag, message, schema):
     guard = runpy.run_path(str(GUARD_FILE))
     deadline = time.monotonic() + 240
     done = threading.Event()
@@ -69,7 +69,7 @@ def query(tag, message):
 
         watcher = threading.Thread(target=monitor)
         watcher.start()
-        body = {"model": tag, "messages": [{"role": "user", "content": message}], "format": SCHEMA,
+        body = {"model": tag, "messages": [{"role": "user", "content": message}], "format": schema,
                 "stream": True, "think": False, "keep_alive": 0,
                 "options": {"num_ctx": 4608, "num_batch": 32, "num_predict": 2400, "temperature": 0.3}}
         conn.request("POST", "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -107,6 +107,17 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
     candidates = [tag for tag in MODELS if tag in installed]
     if not candidates:
         raise ModelUnavailable("no approved local model installed")
+    properties = SCHEMA["properties"]
+    events = properties["events"]
+    targets = {kind: catalog["event_targets"][kind] for kind in events["properties"]
+               if catalog["event_targets"].get(kind)}
+    # Constrain Ollama's output to the same event choices offered in the prompt.
+    # The execution validator still checks the original plan against the full live catalog.
+    model_properties = {key: value for key, value in properties.items() if key != "events"}
+    if targets:
+        model_properties["events"] = {**events, "properties": {kind: {"enum": names} for kind, names in targets.items()}}
+    schema = {**SCHEMA, "properties": model_properties}
+    model_catalog = {**catalog, "event_targets": targets}
     error = None
     invalid_output = False
     for attempt in range(1, 4):
@@ -118,7 +129,7 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
         audit.append(record)
         started = time.monotonic()
         try:
-            content = infer(tag, prompt(day, catalog, history, error))
+            content = infer(tag, prompt(day, model_catalog, history, error), schema)
             plan = validate(unique_json(content), day, catalog)
         except ModelUnavailable:
             error = "local inference unavailable"
@@ -134,5 +145,6 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
             record["elapsed_seconds"] = round(time.monotonic() - started, 3)
         record["outcome"] = error
     if invalid_output:
-        raise InvalidPlan("no valid business plan after three local attempts")
+        failures = ", ".join(f"attempt {record['attempt']}: {record['outcome']}" for record in audit[-3:])
+        raise InvalidPlan(f"no valid business plan after three local attempts ({failures})")
     raise ModelUnavailable("no usable local inference after three local attempts")

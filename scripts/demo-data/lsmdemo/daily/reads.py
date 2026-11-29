@@ -1,6 +1,6 @@
 """Factory-scoped source data and reconciliation queries."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
 
@@ -114,42 +114,57 @@ def packaging_consumption(db, plan, batch):
     return read(db, PACKAGING_CONSUMPTION_SQL, {"plan": plan, "batch": batch})
 
 
+def active_workflow(db, product, revision):
+    return read(db, """
+        SELECT jsonb_build_object('id', r.id, 'workflow_id', r.workflow_id, 'version', r.definition_version,
+          'status', r.status, 'complete', r.structurally_complete, 'process_count', r.process_count)
+        FROM public.product_process_workflow_activations a
+        JOIN public.product_process_workflow_revisions r
+          ON r.factory_id = a.factory_id AND r.product_type_id = a.product_type_id
+          AND r.workflow_id = a.active_workflow_id AND r.definition_version = a.active_definition_version
+        WHERE a.factory_id = 'LSMDEMO' AND a.product_type_id = :'product'
+          AND a.enabled AND a.deleted_at IS NULL AND r.deleted_at IS NULL AND r.id = :'revision'::bigint;
+    """, {"product": product, "revision": revision})
+
+
 def load_catalog(db, master, material_rows, demands, supplier_ids):
     rows = db.rows((HERE / "catalog.sql").read_text(encoding="utf-8"))
     if not rows:
         raise EmptySample("LSMDEMO catalog query returned zero rows")
-    groups = defaultdict(dict)
-    duplicates = defaultdict(set)
+    groups = defaultdict(list)
     for row in rows:
-        if "name" not in row or not row["name"]:
-            continue
-        group = groups[row["kind"]]
-        if row["name"] in group:
-            duplicates[row["kind"]].add(row["name"])
-        group[row["name"]] = row["id"]
-    for kind, names in duplicates.items():
-        for name in names:
-            groups[kind].pop(name)
+        if row.get("name"):
+            groups[row["kind"]].append((row["name"], row["id"]))
 
-    def eligible(kind, ids):
-        return {name: ident for name, ident in groups[kind].items() if ident in ids}
+    def eligible(kind, ids=None):
+        candidates = [(name, ident) for name, ident in groups[kind] if ids is None or ident in ids]
+        counts = Counter(name for name, _ in candidates)
+        labels = {}
+        for name, ident in candidates:
+            if counts[name] > 1:
+                suffix = f" ({ident})"
+                name = name[:120 - len(suffix)] + suffix
+            if name in labels:
+                raise RuntimeError(f"Required LSMDEMO {kind} catalog labels collide")
+            labels[name] = ident
+        return labels
 
     skus = eligible("sku", {master["productId"]})
     suppliers = eligible("supplier", supplier_ids)
     materials = eligible("material", material_rows.keys())
-    customers = {name: ident for name, ident in groups["customer"].items() if name.startswith("演示·")}
-    if master["customerId"] not in customers.values():
-        customers.update(eligible("customer", {master["customerId"]}))
-    if not all((skus, suppliers, customers, groups["line"], groups["attendance"])) or set(materials.values()) != demands.keys():
-        raise RuntimeError("required LSMDEMO master catalog is empty or ambiguous")
+    customers = eligible("customer", {master["customerId"]})
+    lines = eligible("line")
+    employees = eligible("attendance")
+    if not all((skus, suppliers, customers, lines, employees)) or set(materials.values()) != demands.keys():
+        raise RuntimeError("required active LSMDEMO master IDs or operational catalog entries are missing")
     packaging, = [name for name, ident in materials.items() if ident == master["packagingId"]]
     mapping = {"sku": skus, "supplier": suppliers, "customer": customers, "material": materials}
-    events = {"equipment": groups["equipment"], "cold_chain": {}, "attendance": {}}
+    events = {"equipment": eligible("equipment"), "cold_chain": {}, "attendance": {}}
     if not equipment_alerts_are_local(db):
         events["equipment"] = {}
     catalog = {
         "skus": list(skus), "customers": list(customers), "suppliers": list(suppliers),
-        "materials": list(materials), "production_lines": list(groups["line"]), "employees": list(groups["attendance"]),
+        "materials": list(materials), "production_lines": list(lines), "employees": list(employees),
         "packaging": packaging, "demand_kg": {name: float(demands[ident]) for name, ident in materials.items()
                                               if name != packaging},
         "event_targets": {key: list(targets) for key, targets in events.items()},

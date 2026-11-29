@@ -63,7 +63,7 @@ def validate(plan, day, catalog):
             precision = Decimal(1) if name == catalog["packaging"] else Decimal("0.001")
             check(qty == qty.quantize(precision), "purchase quantity violates unit precision")
     for kind, name in plan.get("events", {}).items():
-        check(name in catalog["event_targets"][kind], "optional event target outside the active catalog")
+        check(name in catalog["event_targets"][kind], f"optional event target outside the active catalog (events.{kind})")
     return plan
 
 
@@ -83,7 +83,8 @@ def prompt(day, catalog, history, previous_error):
                 "Choose one quantity per material in raw_purchase_ranges_kg, within the inclusive bounds shown. "
                 "Add a packaging purchase between 105% and 120% of planned_boxes, as a whole number "
                 "(for example 95 to 108 for 90 planned boxes). Use the exact catalog.packaging name. "
-                "Events are optional; omit any event you do not choose.",
+                "Events are optional. Use only event types and exact target names listed in catalog.event_targets. "
+                "Omit events entirely if catalog.event_targets is empty or you choose no event.",
         "date": day.isoformat(), "batch_range": [low, high], "catalog": catalog,
         "raw_purchase_ranges_kg": purchase_ranges,
         "previous_seven_days": history, "previous_validation_error": previous_error,
