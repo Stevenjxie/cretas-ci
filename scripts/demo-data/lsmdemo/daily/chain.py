@@ -106,7 +106,9 @@ class DailyTransport(EXPAND["ScopedHttp"]):
                 if isinstance(target, str) and re.fullmatch(ID_PART, target):
                     return target
         if method == "PUT" and url.netloc in STORAGE_HOSTS:
-            storage = re.fullmatch(rf"/({ID_PART})/attachments/record/PURCHASE_RECEIPT/[0-9a-f]{{64}}/[^/]+", url.path)
+            # Product-signed receipt keys can place date folders and a generated prefix before the file name.
+            storage = re.fullmatch(rf"/({ID_PART})/attachments/record/PURCHASE_RECEIPT/[0-9a-f]{{64}}/"
+                                   r"(?:[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9a-f]{16}_)?[^/]+", url.path)
             if storage:
                 return storage[1]
         return "unknown"
@@ -202,24 +204,33 @@ class DailyChain(EXPAND["Expansion"]):
         if not rows:
             raise reads.EmptySample("Pinned-master preflight returned zero rows")
         observed = {row["type"]: row["id"] for row in rows if row["kind"] == "master"}
-        require(observed == {key: self.master[value] for key, value in keys.items() if key != "workflow"},
+        expected = {key: self.master[value] for key, value in keys.items() if key not in {"workflow", "supplier"}}
+        require(all(observed.get(key) == ident for key, ident in expected.items()),
                 "Pinned master ID no longer belongs to the active LSMDEMO tenant")
-        revision, = [row for row in rows if row["kind"] == "workflow_revision"]
-        require(revision["status"] == "PUBLISHED" and revision["complete"] and revision["process_count"] == 6,
-                "Published six-step workflow unavailable")
-        self.bom, = [row for row in rows if row["kind"] == "bom"]
+        boms = [row for row in rows if row["kind"] == "bom"]
+        require(len(boms) == 1, "Expected one current BOM for the LSMDEMO SKU")
+        self.bom = boms[0]
         recipe = self.bom["recipe"]
-        require((recipe["workflow_revision_id"], recipe["status"], recipe["unit"], recipe["net_content"], recipe["net_unit"])
-                == (self.master["workflowRevisionId"], "ACTIVE", "盒", 250, "g"), "BOM no longer matches the verified profile")
+        require((recipe["status"], recipe["unit"], recipe["net_content"], recipe["net_unit"])
+                == ("ACTIVE", "盒", 250, "g") and recipe["workflow_revision_id"],
+                "BOM no longer matches the verified profile")
+        revisions = reads.active_workflow(self.db, self.master["productId"], recipe["workflow_revision_id"])
+        require(len(revisions) == 1 and revisions[0]["id"] == recipe["workflow_revision_id"]
+                and revisions[0]["status"] == "PUBLISHED" and revisions[0]["complete"]
+                and revisions[0]["process_count"] == 6,
+                "Published six-step workflow unavailable for the current BOM")
+        self.workflow = revisions[0]
         self.materials = {row["id"]: row for row in rows if row["kind"] == "material"}
         relations = defaultdict(set)
         for row in rows:
-            if row["kind"] == "supplier_relation" and row["active"] and row["supplier_name"].startswith("演示·"):
+            if row["kind"] == "supplier_relation" and row["active"]:
                 relations[row["supplier_id"]].add(row["material_id"])
         self.supplier_ids = {ident for ident, materials in relations.items() if materials >= self.materials.keys()}
-        require(self.supplier_ids, "No active synthetic supplier covers the verified BOM")
-        self.supplier = self.master["supplierId"]
-        require(self.ordinal == 0 or self.supplier in self.supplier_ids, "Selected supplier no longer covers the verified BOM")
+        require(self.supplier_ids, "No active LSMDEMO supplier covers the verified BOM")
+        preferred = self.master["supplierId"]
+        if self.ordinal:
+            require(preferred in self.supplier_ids, "Selected LSMDEMO supplier no longer covers the verified BOM")
+        self.supplier = preferred if preferred in self.supplier_ids else min(self.supplier_ids)
         self.workflows = [row["workflow"] for row in rows if row["kind"] == "approval"
                           and row["workflow"]["enabled"] and row["workflow"]["publish_status"] == "published"]
         require(not any(row["kind"] == "trigger_chain" and row["chain"]["enabled"] for row in rows), "An enabled trigger chain is in scope")
@@ -235,6 +246,19 @@ class DailyChain(EXPAND["Expansion"]):
     def supplier_inputs(self):
         _, price, purchases = self.make_input()
         return price, purchases
+
+    def plan_and_batch(self, sale, packs):
+        plan, batch, config = super().plan_and_batch(sale, packs)
+        require((plan.get("selectedWorkflowId"), plan.get("selectedWorkflowVersion"))
+                == (self.workflow["workflow_id"], self.workflow["version"]),
+                "Plan did not pin the verified workflow")
+        processes = config.get("processes", [])
+        require(config.get("productTypeId") == self.master["productId"]
+                and sorted(row["processOrder"] for row in processes) == list(range(1, 7)),
+                "Batch workflow does not match the six-step LSMDEMO SKU")
+        require(all(row.get("processName") and "演示·" not in row["processName"] for row in processes),
+                "Batch workflow contains a missing or stale process name")
+        return plan, batch, config
 
     def mutation(self, step, path, body, **options):
         entry = self.chain.get(step)
@@ -379,10 +403,10 @@ class DailyChain(EXPAND["Expansion"]):
 
     def execute_plan(self, plan, catalog, mapping):
         self.preflight()
-        self.period_open()
         # Validate both actors before the first business mutation.
         self.login("lsmdemo_quality_insp", "quality_inspector", "LSMDEMO_QUALITY_PASSWORD")
         self.login()
+        self.period_open()
         packs = plan["planned_boxes"]
         price, purchases = self.supplier_inputs()
         require(price * packs < 5000, "Sales approval threshold would be exceeded")

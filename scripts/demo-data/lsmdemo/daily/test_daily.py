@@ -15,14 +15,16 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import Request
 
+from jsonschema import Draft202012Validator
+
 import alerts
 import model
 import reads
 import relay
 import run
 import schedule
-from chain import DailyChain, DailyTransport, EXPAND, TENANT
-from plan import InvalidPlan, unique_json, validate
+from chain import DailyChain, DailyTransport, DataProblem, EXPAND, PILOT, TENANT
+from plan import InvalidPlan, SCHEMA, unique_json, validate
 
 
 HERE = Path(__file__).resolve().parent
@@ -112,6 +114,124 @@ class PlanTest(unittest.TestCase):
                            list_tags=lambda: {"pomelox-eval-qwen38-gsq-iq3s:20260910"}, infer=inference)
         inference.assert_not_called()
 
+    def test_local_inference_schema_uses_only_live_event_choices(self):
+        no_targets = dict.fromkeys(SCHEMA["properties"]["events"]["properties"], [])
+        for names in ([], ["已改名机台 (25)"]):
+            with self.subTest(equipment=names):
+                targets = {**no_targets, "equipment": names}
+                catalog = {**CATALOG, "event_targets": targets}
+                payload = valid_plan()
+                if names:
+                    payload["events"] = {"equipment": names[0]}
+
+                def infer(_tag, message, schema=SCHEMA):
+                    validator = Draft202012Validator(schema)
+                    self.assertTrue(validator.is_valid(payload))
+                    self.assertTrue(validator.is_valid(valid_plan()))
+                    for bad_event in ({"attendance": "员工甲"}, {"cold_chain": "冷库"},
+                                      {"equipment": "演示·机台甲"}):
+                        bad = {**payload, "events": bad_event}
+                        self.assertFalse(validator.is_valid(bad))
+                        with self.assertRaisesRegex(InvalidPlan, "event target"):
+                            validate(bad, FRIDAY, catalog)
+                    if not names:
+                        self.assertNotIn("events", schema["properties"])
+                    self.assertEqual(json.loads(message)["catalog"]["event_targets"],
+                                     {"equipment": names} if names else {})
+                    return json.dumps(payload)
+
+                self.assertEqual(model.generate(FRIDAY, catalog, [], [],
+                                               list_tags=lambda: {model.MODELS[-1]}, infer=infer), payload)
+
+
+class MasterDataTest(unittest.TestCase):
+    master = {"productId": "sku", "customerId": "customer", "supplierId": "supplier", "rawWarehouseId": "raw-wh",
+              "materialId": "raw", "packagingId": "pack", "workflowRevisionId": 850}
+
+    def preflight(self, revision, supplier_name, *, complete=True, supplier_id="supplier"):
+        profile = {"kind": "workflow_revision", "id": revision, "status": "PUBLISHED",
+                   "workflow_id": 708, "version": 2, "process_count": 6, "complete": complete}
+        rows = [{"kind": "master", "type": key, "id": self.master[value]}
+                for key, value in PILOT["MASTER_VARS"].items() if key != "workflow"]
+        rows += [
+            {"kind": "workflow_revision", "id": 850, "status": "PUBLISHED", "process_count": 6, "complete": True},
+            {"kind": "bom", "recipe": {"id": "active-bom", "workflow_revision_id": revision, "status": "ACTIVE",
+                                      "unit": "盒", "net_content": 250, "net_unit": "g"}},
+            {"kind": "warehouse", "code": "WH-FG"},
+        ]
+        for ident in ("raw", "pack"):
+            rows.extend(({"kind": "material", "id": ident},
+                         {"kind": "supplier_relation", "supplier_id": supplier_id, "supplier_name": supplier_name,
+                          "active": True, "material_id": ident}))
+        with tempfile.TemporaryDirectory() as directory:
+            db = Mock()
+            db.rows.side_effect = [rows, [profile]]
+            chain = DailyChain(Path(directory), FRIDAY, 0, db, {"started": 1}, self.master)
+            try:
+                chain.preflight()
+            finally:
+                chain.session.close()
+        return chain
+
+    def test_republished_workflow_matches_active_bom_instead_of_old_manifest_revision(self):
+        chain = self.preflight(929, "演示·供应商")
+        self.assertEqual(chain.workflow["id"], 929)
+        self.assertEqual(chain.workflow["version"], 2)
+
+    def test_active_supplier_keeps_its_id_after_display_name_changes(self):
+        chain = self.preflight(850, "供应商")
+        self.assertEqual(chain.supplier_ids, {"supplier"})
+
+    def test_active_supplier_with_full_bom_coverage_can_replace_stale_pin(self):
+        chain = self.preflight(929, "覆盖全部物料的供应商", supplier_id="complete-supplier")
+        self.assertEqual(chain.supplier, "complete-supplier")
+        self.assertEqual(chain.supplier_ids, {"complete-supplier"})
+
+    def test_incomplete_active_workflow_fails_closed(self):
+        with self.assertRaisesRegex(DataProblem, "Published six-step workflow unavailable"):
+            self.preflight(929, "供应商", complete=False)
+
+    def test_batch_uses_renamed_processes_from_the_verified_workflow(self):
+        config = {"productTypeId": "sku", "processes": [
+            {"processOrder": order, "processName": name}
+            for order, name in enumerate(("修油", "滚揉", "腌制", "熟制", "分切", "包装"), 1)
+        ]}
+        plan = {"selectedWorkflowId": 708, "selectedWorkflowVersion": 2}
+        # Exercise the real override on a lightweight chain with a verified preflight.
+        with tempfile.TemporaryDirectory() as directory:
+            real_chain = DailyChain(Path(directory), FRIDAY, 0, Mock(), {"started": 1}, self.master)
+            real_chain.workflow = {"workflow_id": 708, "version": 2}
+            self.addCleanup(real_chain.session.close)
+        with patch.object(EXPAND["Expansion"], "plan_and_batch", return_value=(plan, {}, config)):
+            self.assertEqual(real_chain.plan_and_batch({}, 94)[2], config)
+            with patch.dict(plan, {"selectedWorkflowVersion": 1}):
+                with self.assertRaisesRegex(DataProblem, "Plan did not pin the verified workflow"):
+                    real_chain.plan_and_batch({}, 94)
+            with patch.dict(config["processes"][0], {"processName": "演示·修油"}):
+                with self.assertRaisesRegex(DataProblem, "stale process name"):
+                    real_chain.plan_and_batch({}, 94)
+
+    def test_duplicate_display_names_do_not_hide_pinned_ids_or_required_materials(self):
+        rows = [{"kind": "clock", "day": FRIDAY.isoformat(), "started": 1}]
+        rows.extend({"kind": "prior", "day": n} for n in range(7))
+        rows.extend({"kind": kind, "id": ident, "name": name} for kind, ident, name in (
+            ("sku", "sku", "礼盒"), ("sku", "other-sku", "礼盒"),
+            ("customer", "customer", "餐饮"), ("customer", "other-customer", "餐饮"),
+            ("customer", "other-prefixed", "演示·其他"),
+            ("supplier", "supplier", "供应商"), ("supplier", "other-supplier", "供应商"),
+            ("material", "raw", "耗材"), ("material", "pack", "耗材"),
+            ("line", "line", "产线"), ("attendance", "worker", "员工"),
+        ))
+        _, catalog, mapping, _, _ = reads.load_catalog(
+            Mock(rows=Mock(side_effect=[rows, [{"enabled": 0}]])),
+            self.master, {"raw": {}, "pack": {}}, {"raw": 25, "pack": 94}, {"supplier"})
+        self.assertEqual(mapping["sku"], {"礼盒": "sku"})
+        self.assertEqual(mapping["customer"], {"餐饮": "customer"})
+        self.assertEqual(mapping["supplier"], {"供应商": "supplier"})
+        self.assertEqual(set(mapping["material"].values()), {"raw", "pack"})
+        self.assertEqual(mapping["material"][catalog["packaging"]], "pack")
+        self.assertEqual(list(catalog["demand_kg"].values()), [25])
+
 
 class SafetyTest(unittest.TestCase):
     def test_tail_lot_allows_readonly_preflight(self):
@@ -172,6 +292,35 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(stock.call_count, 2)
         self.assertEqual(keys.call_count, 2)
         control.mutation.assert_not_called()
+
+    def test_fresh_chain_logs_in_before_scoped_accounting_period_read(self):
+        day = date(2026, 11, 29)
+        with tempfile.TemporaryDirectory() as directory:
+            chain = DailyChain(Path(directory), day, 1, Mock(), {"started": 1}, {})
+            session = chain.session
+            actors = []
+
+            def login(username=PILOT["USER"], role="factory_super_admin", _password_var=None):
+                actors.append(role)
+                chain.bearer = role
+
+            def open_period(request, *, timeout):
+                self.assertEqual(actors, ["quality_inspector", "factory_super_admin"])
+                self.assertEqual(request.get_header("Authorization"), "Bearer factory_super_admin")
+                self.assertEqual(request.get_method(), "GET")
+                self.assertTrue(request.full_url.endswith(TENANT + "/finance/accounting-periods/status?year=2026&month=11"))
+                period = {"status": "OPEN", "factoryId": "LSMDEMO", "year": 2026, "month": 11}
+                response = io.BytesIO(json.dumps({"success": True, "data": period}).encode())
+                response.status = 200
+                return response
+
+            with (patch.object(chain, "preflight"), patch.object(chain, "login", side_effect=login),
+                  patch.object(session, "open", side_effect=open_period) as transport,
+                  patch.object(chain, "supplier_inputs", side_effect=RuntimeError("input sentinel"))):
+                with self.assertRaisesRegex(RuntimeError, "input sentinel"):
+                    chain.execute_plan(valid_plan(day, 1)["batches"][0], CATALOG, {})
+            transport.assert_called_once()
+            self.assertEqual(chain.write_requests, [])
 
     def test_fefo_old_lot_is_used_first_and_exact_sources_conserve(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -359,6 +508,40 @@ class SafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "window closed"):
             transport.open(Request("https://example.invalid/object", method="PUT"), timeout=1)
 
+    def test_dated_receipt_object_put_preserves_tenant_scope_before_send(self):
+        owner = Mock(spec=DailyChain)
+        owner.write_requests = []
+        transport = DailyTransport(owner)
+        origin = "https://cretas-media-a.oss-cn-shanghai.aliyuncs.com"
+        receipt = "/attachments/record/PURCHASE_RECEIPT/" + "a" * 64
+        suffix = "/2026/11/29/0123456789abcdef_LSM-20261129-01-simulated-receipt.pdf"
+        with patch.object(DailyTransport.__bases__[0], "open") as send:
+            try:
+                allowed = Request(origin + "/LSMDEMO" + receipt + suffix + "?signature=fixture", method="PUT")
+                transport.open(allowed, timeout=1)
+                for path in ("/F006" + receipt + suffix, "/LSMDEMO" + receipt + "/extra" + suffix,
+                             "/LSMDEMO" + receipt + suffix.replace("/11/", "/../"),
+                             "/LSMDEMO" + receipt + suffix.replace("29/", "29%2F")):
+                    with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "outside LSMDEMO"):
+                        transport.open(Request(origin + path, method="PUT"), timeout=1)
+                send.assert_called_once_with(allowed, 1)
+                self.assertEqual([record["target"] for record in owner.write_requests],
+                                 ["LSMDEMO", "F006", "unknown", "unknown", "unknown"])
+            finally:
+                transport.close()
+
+    def test_optional_equipment_alert_opens_a_fresh_connection_after_chains(self):
+        control = Mock(day=date(2026, 11, 29))
+
+        def send_alert(*_args, **_kwargs):
+            control.session.close.assert_called_once_with()
+            return {"equipmentId": 25, "id": 9}
+
+        control.mutation.side_effect = send_alert
+        with patch.object(reads, "equipment_alerts_are_local", return_value=True):
+            result = run.peripherals(control, {"events": {"equipment": "设备"}}, {"equipment": {"设备": "25"}})
+        self.assertEqual(result, {"equipment_alert": 9})
+
     def test_alert_pull_requires_matching_ledger_status(self):
         row = dict.fromkeys(alerts.LEDGER_FIELDS)
         row.update(run_id="a" * 32, exit_code=2, mode="probe")
@@ -454,7 +637,7 @@ class SafetyTest(unittest.TestCase):
             for record in records:
                 self.assertEqual((record["exit_code"], record["chain_count"]), (2, 0))
                 status = json.loads((Path(temp) / f"status-{record['run_id']}.json").read_text())
-                self.assertEqual(status["reason"], "local model inventory unavailable")
+                self.assertEqual(status["reason"], "ModelUnavailable: local model inventory unavailable")
 
     def test_plist_targets_shanghai_23_in_both_aurora_seasons(self):
         state = HERE / "state"
@@ -527,6 +710,124 @@ class RunExitTest(unittest.TestCase):
             run.check_app_clock(Mock(gateway=lambda: {"app_business_date": "2026-11-28"}),
                                 {"day": FRIDAY.isoformat()}, evidence)
         self.measure(business, 1)
+
+    def test_failure_reason_keeps_class_and_message_without_credentials(self):
+        def business(_db, _state, _day, evidence, **_kwargs):
+            evidence["stage"] = "read_only_preflight"
+            raise RuntimeError("BOM assertion failed (test-secret)")
+
+        with patch.dict(os.environ, {"LSMDEMO_PREFLIGHT_PASSWORD": "test-secret"}):
+            status = self.measure(business, 1)
+        self.assertEqual(status["reason"], "RuntimeError: BOM assertion failed ([redacted])")
+
+    def test_invalid_model_plan_keeps_each_reason_in_status_and_ledger(self):
+        invalid_customer = valid_plan()
+        invalid_customer["batches"][0]["customer"] = "改名前的客户"
+        invalid_event = {**valid_plan(), "events": {"cold_chain": "冷库"}}
+        catalog = {**CATALOG, "event_targets": {**CATALOG["event_targets"], "cold_chain": []}}
+        infer = Mock(side_effect=["not JSON", json.dumps(invalid_customer), json.dumps(invalid_event)])
+
+        def business(_db, _state, _day, evidence, **_kwargs):
+            evidence["stage"] = "model_plan"
+            model.generate(FRIDAY, catalog, [], evidence["model"], list_tags=lambda: {model.MODELS[-1]}, infer=infer)
+
+        with patch.object(model.time, "sleep"):
+            status = self.measure(business, 1)
+        reasons = ["malformed JSON", "unknown or ineligible customer",
+                   "optional event target outside the active catalog (events.cold_chain)"]
+        self.assertEqual([row["outcome"] for row in status["model"]], reasons)
+        for attempt, reason in enumerate(reasons, 1):
+            self.assertIn(f"attempt {attempt}: {reason}", status["reason"])
+        self.assertNotIn("改名前的客户", status["reason"])
+
+    def test_scheduled_same_day_reuses_durable_plan_and_confirmed_documents(self):
+        day = date(2026, 11, 29)
+        key = "LSM-20261129-01"
+        catalog = CATALOG
+        mapping = {"sku": {"礼盒": "sku"}, "supplier": {"供应商甲": "supplier"}, "customer": {"客户甲": "customer"},
+                   "material": {"原料": "raw", "盐": "salt", "盒": "pack"}}
+        targets = {"equipment": {}, "cold_chain": {}, "attendance": {}}
+        master = {"productId": "sku", "supplierId": "supplier", "customerId": "customer",
+                  "materialId": "raw", "packagingId": "pack"}
+        model_audit = [{"tag": "qwen3:14b", "attempt": 1, "outcome": "validated"}]
+        purchases = [{"materialTypeId": ident, "quantity": quantity}
+                     for ident, quantity in {"raw": 25, "salt": 0.25, "pack": 94}.items()]
+        ids = {"sale": "sale", "purchase": "purchase", "receipt": "receipt", "parent": "delivery",
+               "child": "shipment", "plan": "plan", "settlement": "settled", "finished": "finished",
+               "quality": "inspection", "started": 1}
+        result = {"key": key, "batch": 21, "packs": 94, "ar": "10", "ap": "20", "counts": {}, "ids": ids,
+                  "vouchers": [], "packaging_sources": []}
+        facts = {"count": 1, "ids": ["21"]}
+        etl = {"status": "confirmed", "job_id": "etl"}
+        counters = {factory: {} for factory in ("LSMDEMO", *reads.OUTSIDE)}
+
+        def preflight(chain):
+            chain.workflow = {"id": 929}
+            chain.materials = {}
+            chain.supplier_ids = {"supplier"}
+
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            state = Path(directory)
+            daily = state / day.isoformat()
+            plan_file = daily / "plan.json"
+            chain_file = daily / key / "p2-created-ids.json"
+            control_file = daily / "control" / "p2-created-ids.json"
+            chain_file.parent.mkdir(parents=True)
+            control_file.parent.mkdir()
+            run.save(plan_file, {"plan": valid_plan(day, 1), "model": model_audit, "mapping": mapping,
+                                 "event_targets": targets, "started": 1})
+            steps = {step: {"status": "confirmed", "returned_id": ids[field]} for step, field in (
+                ("sales-order", "sale"), ("purchase-order", "purchase"), ("receipt", "receipt"),
+                ("delivery", "parent"), ("shipment", "child"), ("plan", "plan"))}
+            steps.update({"batch": {"returned_id": 21}, "process-6": {"result": {"batchId": 22}},
+                          "warehouse-in": {"result": {"settlementId": "settled", "finishedGoodsBatchId": "finished"}},
+                          "quality-inspection": {"result": {"inspection": {"id": "inspection"}}}})
+            run.save(chain_file, {"factory_id": "LSMDEMO", "key": key, "started": 1, "chains": {key: steps}})
+            control_key = "LSM-20261129-00"
+            run.save(control_file, {"factory_id": "LSMDEMO", "key": control_key, "started": 1,
+                                   "chains": {control_key: {"daily-etl": etl}}})
+            run.save(daily / key / "reconciled.json", result)
+            run.save(daily / "complete.json", {"run_id": "manual", "facts": facts})
+            files = {file: file.read_bytes() for file in (plan_file, chain_file, control_file)}
+
+            db = Mock()
+            db.gateway.return_value = {"app_business_date": day.isoformat()}
+            db.rows.return_value = [{"kind": "llm_usage", "count": 0}]
+            stack.enter_context(patch.dict(run.PILOT, {"read_master": Mock(return_value=master)}))
+            for module, name, value in (
+                (run, "DEFAULT_STATE", state), (run, "IS_POSIX", True), (run.sys, "platform", "darwin"),
+                (run.time, "tzset", Mock()), (run, "admission", Mock(return_value=nullcontext())),
+                (run, "credentials", Mock()), (run, "WindowsReads", Mock(return_value=nullcontext(db))),
+                (reads, "counts", Mock(return_value=counters)),
+                (reads, "key_owners", Mock(return_value=[{"key": key, "entity": item, "id": ids[item]}
+                                                        for item in ("sale", "purchase")])),
+                (reads, "load_catalog", Mock(return_value=({"day": day.isoformat(), "started": 2},
+                                                           catalog, mapping, targets, []))),
+                (reads, "workshop_packaging", Mock(return_value={"warehouse_id": "workshop"})),
+                (reads, "facts", Mock(return_value=facts)),
+                (DailyChain, "login", lambda self, *_: setattr(self, "actor", 1765)),
+                (DailyChain, "preflight", preflight),
+                (DailyChain, "period_open", Mock()), (DailyChain, "supplier_inputs", Mock(return_value=(1, purchases))),
+                (DailyChain, "verify_chain", Mock(return_value=result.copy())),
+                (DailyChain, "verify_yield", Mock(return_value="97.91")),
+            ):
+                stack.enter_context(patch.object(module, name, value, create=True))
+            no_writes = stack.enter_context(patch.object(DailyTransport, "open", side_effect=AssertionError("HTTP request")))
+            no_model = stack.enter_context(patch.object(model, "generate", side_effect=AssertionError("new model plan")))
+            evidence = {"run_id": "scheduled", "mode": "scheduled", "chains": [], "model": []}
+            now = datetime(2026, 11, 29, 23, tzinfo=run.SHANGHAI)
+            args = Mock(mode="scheduled", date=None, state=state)
+            self.assertEqual(run.measure_job(args, state, day, now, evidence), "completed")
+            no_writes.assert_not_called()
+            no_model.assert_not_called()
+            DailyChain.verify_chain.assert_called_once_with(94, {"raw": 25, "salt": Decimal("0.25"), "pack": 94},
+                {"raw": Decimal("26.25"), "salt": Decimal("0.263"), "pack": 99}, posted=True, prior=[])
+            self.assertEqual(evidence["stage"], "complete")
+            self.assertEqual([chain["batch"] for chain in evidence["chains"]], [21])
+            self.assertEqual(evidence["model"], model_audit)
+            self.assertEqual(evidence["write_requests"], [])
+            self.assertEqual(evidence["etl"], etl)
+            self.assertEqual({file: file.read_bytes() for file in files}, files)
 
     def test_scheduled_skip_and_invalid_arguments_each_append_once(self):
         def cli(*argv):

@@ -42,7 +42,8 @@ def queries():
         (reads.HERE.parent / "p2r2-pilot-preflight.sql").read_text(encoding="utf-8"),
         (reads.HERE.parent / "p2r2-chain-readback.sql").read_text(encoding="utf-8"),
     )}
-    for function in (reads.key_owners, reads.equipment_alerts_are_local, reads.workshop_packaging, reads.facts):
+    for function in (reads.key_owners, reads.equipment_alerts_are_local, reads.workshop_packaging,
+                     reads.active_workflow, reads.facts):
         statement, = [value for value in function.__code__.co_consts
                       if isinstance(value, str) and value.lstrip().startswith(("SELECT ", "WITH "))]
         sql[reads.read_statement(statement)] = defaults[1] if function is reads.facts else defaults[0]
