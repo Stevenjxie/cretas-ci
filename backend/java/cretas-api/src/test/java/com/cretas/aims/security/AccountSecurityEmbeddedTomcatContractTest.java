@@ -7,6 +7,10 @@ import ch.qos.logback.core.read.ListAppender;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.annotation.RateLimit;
 import com.cretas.aims.controller.MobileController;
+import com.cretas.aims.controller.UserController;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.filter.CorrelationIdFilter;
+import com.cretas.aims.service.impl.UserServiceImpl;
 import com.cretas.aims.entity.PlatformAdmin;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.Whitelist;
@@ -32,6 +36,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,6 +47,8 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -660,6 +668,114 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
         assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
         assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
+    }
+
+    @Test
+    void refreshUsesJsonAndNeverLogsTheSyntheticCredential() throws Exception {
+        account(7L, "F001", INVITED, INVITED, "operator");
+        Reply session = login("F001", INVITED, PASSWORD);
+        assertThat(session.status()).isEqualTo(200);
+        String fixtureToken = refreshOf(session);
+        assertThat(fixtureToken).isNotBlank();
+
+        try (var audit = new LogProbe(CorrelationIdFilter.class);
+             var errors = new LogProbe(GlobalExceptionHandler.class)) {
+            Reply rejected = post("/auth/refresh?refreshToken=" + query(fixtureToken), null, null);
+            assertThat(rejected.status()).isEqualTo(401);
+            assertSafeLog(audit.next("route=/api/mobile/auth/refresh"), "status=401", INVITED, fixtureToken);
+            assertSafeLog(errors.next("业务异常"), "code=401", INVITED, fixtureToken);
+
+            Reply renewed = refresh(fixtureToken);
+            assertThat(renewed.status()).isEqualTo(200);
+            assertThat(renewed.data().path("token").asText()).isNotBlank();
+            assertSafeLog(audit.next("route=/api/mobile/auth/refresh"), "status=200", INVITED, fixtureToken);
+        }
+    }
+
+    @Test
+    void actualUserCreationAndFailureLogOnlyNonSensitiveDetails() throws Exception {
+        account(7L, "F001", INVITED, INVITED, "factory_super_admin");
+        Reply admin = login("F001", INVITED, PASSWORD);
+        assertThat(admin.status()).isEqualTo(200);
+        String newLogin = "13800138168";
+        String fixturePassword = "Sample-Account-Pass1";
+        Map<String, ?> create = Map.of("username", newLogin, "phone", newLogin, "fullName", "员工样例",
+                "password", fixturePassword, "roleCode", "operator");
+        try (var audit = new LogProbe(CorrelationIdFilter.class);
+             var controller = new LogProbe(UserController.class);
+             var service = new LogProbe(UserServiceImpl.class);
+             var errors = new LogProbe(GlobalExceptionHandler.class)) {
+            Reply created = post("/F001/users", access(admin), create);
+            assertThat(created.status()).isEqualTo(200);
+            String[] secrets = { INVITED, newLogin, "13800138169", "13800138170", fixturePassword, access(admin) };
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "userId=7", secrets);
+            assertSafeLog(controller.next("创建用户"), "factoryId=F001", secrets);
+            assertSafeLog(service.next("创建用户成功"), "userId=", secrets);
+
+            doThrow(new RuntimeException("fixture " + newLogin + " " + fixturePassword))
+                    .when(userRepository).save(any(User.class));
+            Reply refused = post("/F001/users", access(admin), Map.of("username", "13800138169",
+                    "fullName", "另一样例", "password", fixturePassword, "roleCode", "operator"));
+            assertThat(refused.status()).isEqualTo(500);
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "status=500", secrets);
+            ILoggingEvent failure = errors.next("运行时异常");
+            assertSafeLog(failure, "RuntimeException", secrets);
+            assertThat(failure.getThrowableProxy()).isNull();
+
+            doThrow(new org.springframework.transaction.TransactionSystemException("fixture " + fixturePassword))
+                    .when(userRepository).save(any(User.class));
+            Reply rollback = post("/F001/users", access(admin), Map.of("username", "13800138170",
+                    "fullName", "事务样例", "password", fixturePassword, "roleCode", "operator"));
+            assertThat(rollback.status()).isEqualTo(409);
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "status=409", secrets);
+            ILoggingEvent transaction = errors.next("事务回滚");
+            assertSafeLog(transaction, "[REDACTED]", secrets);
+            assertThat(transaction.getThrowableProxy()).isNull();
+
+            var persisted = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.entity.datacenter.OperationLog.class);
+            org.mockito.Mockito.verify(operationLogService, times(3)).record(persisted.capture());
+            assertThat(persisted.getAllValues()).allSatisfy(event -> {
+                assertThat(event.getUserId()).isEqualTo(7L);
+                assertThat(event.getUsername()).contains("****").doesNotContain(secrets);
+                assertThat(String.valueOf(event.getErrorMessage())).doesNotContain(secrets);
+            });
+        }
+    }
+
+    private static void assertSafeLog(ILoggingEvent event, String required, String... secrets) {
+        assertThat(event.getFormattedMessage()).contains(required).doesNotContain(secrets);
+    }
+
+    private static final class LogProbe extends ch.qos.logback.core.AppenderBase<ILoggingEvent> implements AutoCloseable {
+        private final LinkedBlockingQueue<ILoggingEvent> events = new LinkedBlockingQueue<>();
+        private final Logger logger;
+
+        LogProbe(Class<?> type) {
+            logger = (Logger) LoggerFactory.getLogger(type);
+            start();
+            logger.addAppender(this);
+        }
+
+        @Override
+        protected void append(ILoggingEvent event) {
+            event.prepareForDeferredProcessing();
+            events.add(event);
+        }
+
+        ILoggingEvent next(String marker) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                ILoggingEvent event = events.poll(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                if (event != null && event.getFormattedMessage().contains(marker)) return event;
+            }
+            throw new AssertionError("Missing log event for " + marker);
+        }
+
+        @Override
+        public void close() {
+            logger.detachAppender(this);
+            stop();
+        }
     }
 
     @Test

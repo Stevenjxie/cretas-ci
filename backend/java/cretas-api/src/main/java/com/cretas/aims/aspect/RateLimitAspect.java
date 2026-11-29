@@ -21,6 +21,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,6 +57,7 @@ public class RateLimitAspect {
 
     private static final Pattern IPV4 = Pattern.compile("(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}");
     private static final Pattern IPV6 = Pattern.compile("[0-9a-fA-F:.]{2,45}");
+    private static final Pattern ACCOUNT_WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
     private final Set<String> trustedProxies;
 
     public RateLimitAspect(@Value("${cretas.rate-limit.trusted-proxies:}") String configuredProxies) {
@@ -114,7 +116,8 @@ public class RateLimitAspect {
     }
 
     private static String accountKey(String username) {
-        String normalized = username.strip().toLowerCase(Locale.ROOT);
+        String normalized = ACCOUNT_WHITESPACE.matcher(Normalizer.normalize(username, Normalizer.Form.NFKC))
+                .replaceAll(" ").strip().toLowerCase(Locale.ROOT);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(normalized.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);

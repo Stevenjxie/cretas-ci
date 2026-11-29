@@ -126,6 +126,10 @@ abstract class AccountSecurityTomcatSupport {
             ProcessSecretGuardInterceptor.class,
             PlatformDataAccessLogInterceptor.class,
             GlobalExceptionHandler.class,
+            com.cretas.aims.filter.CorrelationIdFilter.class,
+            com.cretas.aims.audit.RequestAuditResponseAdvice.class,
+            com.cretas.aims.audit.RequestAuditInterceptor.class,
+            com.cretas.aims.audit.RequestAuditWebMvcConfiguration.class,
             JwtUtil.class,
             CookieAuthHelper.class,
             UserMapper.class,
@@ -149,6 +153,7 @@ abstract class AccountSecurityTomcatSupport {
     }
 
     @MockBean WebLoginSessionService webLoginSessionService;
+    @MockBean com.cretas.aims.service.datacenter.OperationLogService operationLogService;
     @MockBean FactoryRepository factoryRepository;
     @MockBean UserRepository userRepository;
     @MockBean PlatformAdminRepository platformAdminRepository;

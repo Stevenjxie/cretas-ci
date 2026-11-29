@@ -90,19 +90,19 @@ public class CorrelationIdFilter implements Filter {
                         log.error("activity_event_record_failed type={}", auditFailure.getClass().getSimpleName());
                     }
                 }
-                log.info("request_audit phase={} method={} route={} status={} businessSuccess={} responseError={} errorCode={} elapsedMs={} correlation={} authenticated={} userId={} username={} factoryId={}",
+                log.info("request_audit phase={} method={} route={} status={} businessSuccess={} responseError={} errorCode={} elapsedMs={} correlation={} authenticated={} userId={} factoryId={}",
                         request.isAsyncStarted() ? "async_dispatch" : "response",
                         RequestAuditSupport.safeToken(request.getMethod(), 16),
                         RequestAuditSupport.route(request),
                         status,
                         request.getAttribute(RequestAuditSupport.RESPONSE_SUCCESS_ATTRIBUTE),
-                        RequestAuditSupport.safeToken(RequestAuditSupport.responseError(request), 200),
+                        RequestAuditSupport.isAccountRequest(request) ? "-"
+                                : RequestAuditSupport.safeToken(RequestAuditSupport.responseError(request), 200),
                         RequestAuditSupport.safeToken(RequestAuditSupport.responseErrorCode(request), 100),
                         elapsedMillis(startedAt),
                         RequestAuditSupport.safeToken(correlationId, 64),
                         RequestAuditSupport.authenticated(request),
                         RequestAuditSupport.safeToken(RequestAuditSupport.userId(request), 64),
-                        RequestAuditSupport.safeToken(RequestAuditSupport.username(request), 100),
                         RequestAuditSupport.safeToken(RequestAuditSupport.trustedFactoryId(request), 64));
             }
             // 6. Always clear MDC to prevent thread pool contamination

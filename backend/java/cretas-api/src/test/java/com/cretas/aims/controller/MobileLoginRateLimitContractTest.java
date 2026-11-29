@@ -53,6 +53,18 @@ class MobileLoginRateLimitContractTest {
     }
 
     @Test
+    void clientsBehindAnUnlistedIntermediaryShareItsBudget() throws Exception {
+        String firstNetwork = ", 198.51.100.14, 192.0.2.10";
+        for (int client = 1; client <= 30; client++) {
+            login("office-employee-" + client, "203.0.113." + client + firstNetwork)
+                    .andExpect(status().isOk());
+        }
+        login("office-employee-extra", "203.0.113.31" + firstNetwork)
+                .andExpect(status().isTooManyRequests());
+        login("another-office", "203.0.113.32, 198.51.100.15, 192.0.2.10").andExpect(status().isOk());
+    }
+
+    @Test
     void accountHasOneBudgetAcrossTrustedGatewayConnections() throws Exception {
         for (int request = 1; request <= 8; request++) {
             login("sample-employee", "198.51.100.10, 192.0.2.10").andExpect(status().isOk());
@@ -60,6 +72,17 @@ class MobileLoginRateLimitContractTest {
         login("sample-employee", "198.51.100.11, 192.0.2.10")
                 .andExpect(status().isTooManyRequests());
         login("another-employee", "198.51.100.11, 192.0.2.10").andExpect(status().isOk());
+    }
+
+    @Test
+    void unicodeWhitespaceAndCompatibilityCharactersShareTheAccountBudget() throws Exception {
+        for (String name : java.util.List.of("sample employee", "SAMPLE EMPLOYEE", " sample employee ",
+                "sample\u00a0employee", "\u3000sample employee\u3000", "sample\u2003employee",
+                "ＳＡＭＰＬＥ employee", "sample   employee")) {
+            login(name, "198.51.100.10, 192.0.2.10").andExpect(status().isOk());
+        }
+        login("sample employee", "198.51.100.10, 192.0.2.10").andExpect(status().isTooManyRequests());
+        login("another employee", "198.51.100.10, 192.0.2.10").andExpect(status().isOk());
     }
 
     private ResultActions login(String username, String forwardingChain) throws Exception {

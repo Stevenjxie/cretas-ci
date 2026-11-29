@@ -257,23 +257,23 @@ public class JwtUtil {
         } catch (ExpiredJwtException e) {
             // Expected — access tokens expire after 24h, refresh after 7d.
             // Client should refresh or re-login. Not a server bug.
-            log.debug("Token 已过期 (预期): {}", e.getMessage());
+            log.debug("Token 已过期 (预期)");
             return false;
         } catch (MalformedJwtException | UnsupportedJwtException | SignatureException e) {
             // Client sent a token that's not JWT / wrong format / forged signature.
             // Still "client problem", not server — WARN so it's searchable if
             // someone suspects abuse, but not ERROR-level pager noise.
-            log.warn("Token 格式/签名无效: {}", e.getMessage());
+            log.warn("Token 格式/签名无效: type={}", e.getClass().getSimpleName());
             return false;
         } catch (IllegalArgumentException e) {
             // jjwt throws this for null/empty token after we've already
             // short-circuited, OR for oddly-formed strings that aren't caught
             // by MalformedJwtException. Still a client-side problem.
-            log.debug("Token 参数非法: {}", e.getMessage());
+            log.debug("Token 参数非法");
             return false;
         } catch (Exception e) {
             // Anything else is unexpected — keep ERROR so real bugs surface.
-            log.error("Token验证失败 (未预期异常): {}", e.getMessage());
+            log.error("Token验证失败 (未预期异常): type={}", e.getClass().getSimpleName());
             return false;
         }
     }
@@ -289,16 +289,16 @@ public class JwtUtil {
         try {
             return parseVerifiedClaims(token);
         } catch (ExpiredJwtException e) {
-            log.debug("Token 已过期, 无法解析 Claims (预期): {}", e.getMessage());
+            log.debug("Token 已过期, 无法解析 Claims (预期)");
             return null;
         } catch (MalformedJwtException | UnsupportedJwtException | SignatureException e) {
-            log.warn("Token 格式/签名无效, 无法解析 Claims: {}", e.getMessage());
+            log.warn("Token 格式/签名无效, 无法解析 Claims: type={}", e.getClass().getSimpleName());
             return null;
         } catch (IllegalArgumentException e) {
-            log.debug("Token 参数非法, 无法解析 Claims: {}", e.getMessage());
+            log.debug("Token 参数非法, 无法解析 Claims");
             return null;
         } catch (Exception e) {
-            log.error("解析Token失败 (未预期异常): {}", e.getMessage());
+            log.error("解析Token失败 (未预期异常): type={}", e.getClass().getSimpleName());
             return null;
         }
     }
@@ -325,7 +325,7 @@ public class JwtUtil {
                     try {
                         return Long.parseLong(userIdStr);
                     } catch (NumberFormatException e) {
-                        log.error("无法将userId字符串转换为整数: {}", userIdStr);
+                        log.error("无法将userId字符串转换为整数");
                         return null;
                     }
                 } else if (userId instanceof Number) {

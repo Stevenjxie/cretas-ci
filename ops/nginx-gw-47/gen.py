@@ -53,18 +53,23 @@ TLS = f"""    ssl_certificate {CERT};
     ssl_session_timeout 1d;
 """
 ACME = f"    location ^~ /.well-known/acme-challenge/ {{ root {ACME_ROOT}; default_type text/plain; }}\n"
+PATH_ONLY_ACCESS = "    access_log /var/log/nginx/access.log cretas_path_only;\n"
+PUBLIC_INTERNAL_API_GUARD = "    location ^~ /api/internal/ { return 404; }\n"
 
 
-def vhost(names, body):
+def vhost(names, body, *, http_log="", app_log=""):
     names = " ".join(names)
     if phase == "http":
-        return f"server {{\n    listen 80;\n    server_name {names};\n{ACME}{body}}}\n"
-    return (f"server {{\n    listen 80;\n    server_name {names};\n{ACME}"
+        return f"server {{\n    listen 80;\n    server_name {names};\n{app_log}{ACME}{body}}}\n"
+    return (f"server {{\n    listen 80;\n    server_name {names};\n{http_log}{ACME}"
             f"    location / {{ return 301 https://$host$request_uri; }}\n}}\n\n"
-            f"server {{\n    listen 443 ssl http2;\n    server_name {names};\n{TLS}{body}}}\n")
+            f"server {{\n    listen 443 ssl http2;\n    server_name {names};\n{app_log}{TLS}{body}}}\n")
 
 
-admin_body = server_443_body(read("admin.cretaceousfuture.com.conf"))
+admin_body = server_443_body(read("admin.cretaceousfuture.com.conf")).replace(
+    "access_log /www/wwwlogs/web-admin-console.log;",
+    "access_log /www/wwwlogs/web-admin-console.log cretas_path_only;",
+)
 assert "root /www/wwwroot/web-admin;" in admin_body
 
 # www = official site + the same API routes as admin (the App's API base is https://www.cretaceousfuture.com)
@@ -72,14 +77,20 @@ www_body = admin_body.replace("root /www/wwwroot/web-admin;", "root /www/wwwroot
 www_body = www_body.replace("location / { try_files $uri $uri/ /index.html; }", "location / { try_files $uri $uri/ =404; }")
 assert "try_files $uri $uri/ =404;" in www_body
 
-api_body = server_443_body(read("api.cretaceousfuture.com.conf"))
+api_body = server_443_body(read("api.cretaceousfuture.com.conf")).replace(
+    "access_log /www/wwwlogs/api.cretaceousfuture.com.log;",
+    "access_log /www/wwwlogs/api.cretaceousfuture.com.log cretas_path_only;",
+)
 ota_body = server_443_body(read("ota.cretaceousfuture.com.conf"))
 gone_body = "    location / { return 410; }\n"
 
 files = {
-    "gw-10-admin.conf": vhost(["admin.cretaceousfuture.com"], admin_body),
-    "gw-11-www.conf": vhost(["www.cretaceousfuture.com", "cretaceousfuture.com"], www_body),
-    "gw-12-api.conf": vhost(["api.cretaceousfuture.com"], api_body),
+    "gw-10-admin.conf": vhost(["admin.cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + admin_body,
+                            http_log=PATH_ONLY_ACCESS, app_log=PATH_ONLY_ACCESS),
+    "gw-11-www.conf": vhost(["www.cretaceousfuture.com", "cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + www_body,
+                          http_log=PATH_ONLY_ACCESS, app_log=PATH_ONLY_ACCESS),
+    "gw-12-api.conf": vhost(["api.cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + api_body,
+                          http_log=PATH_ONLY_ACCESS),
     "gw-13-ota.conf": vhost(["ota.cretaceousfuture.com"], ota_body),
     "gw-14-centerapi.conf": vhost(["centerapi.cretaceousfuture.com"], gone_body),
     # APK download page (deploy-apk.sh publishes download-page/ here; APKs themselves live on the dl CDN)
@@ -110,11 +121,12 @@ files["gw-00-upstream.conf"] = (
     "upstream cretas_python { server 127.0.0.1:8083; keepalive 16; }\n")
 # local-only vhosts the release scripts check over ssh (8086 prod web-admin, 8097 test web-admin)
 files["gw-20-local-8086-8097.conf"] = (
-    "server {\n    listen 127.0.0.1:8086;\n    server_name _;\n" + admin_body + "}\n\n"
-    "server {\n    listen 127.0.0.1:8097;\n    server_name _;\n"
+    "server {\n    listen 127.0.0.1:8086;\n    server_name _;\n" + PATH_ONLY_ACCESS + admin_body + "}\n\n"
+    "server {\n    listen 127.0.0.1:8097;\n    server_name _;\n" + PATH_ONLY_ACCESS
     + admin_body.replace("root /www/wwwroot/web-admin;", "root /www/wwwroot/web-admin-test;") + "}\n")
 files["gw-01-ambiguous-map.conf"] = read("_cretas_ambiguous_path_map.conf")
 files["gw-02-word-gate-map.conf"] = read("_cretas_word_gate_map.conf")
+files["gw-03-access-log.conf"] = read("gw-03-access-log.conf")
 for name, text in files.items():
     (OUT / name).write_text(text, encoding="utf-8", newline="\n")
 snip = OUT / "snippets"

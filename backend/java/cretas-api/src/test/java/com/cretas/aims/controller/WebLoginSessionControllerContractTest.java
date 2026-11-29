@@ -104,7 +104,7 @@ class WebLoginSessionControllerContractTest {
         request.setCookies(new Cookie(CookieAuthHelper.WEB_SESSION_COOKIE, "owned-session"));
         var response = new MockHttpServletResponse();
         filter.doFilter(request, response, (req, res) -> {
-            var refreshed = controller.refreshToken(null, null, (HttpServletRequest) req, response).getData();
+            var refreshed = controller.refreshToken(null, (HttpServletRequest) req, response).getData();
             assertThat(refreshed.getToken()).isEqualTo("current-access");
             assertThat(refreshed.getUserId()).isEqualTo(7L);
             assertThat(refreshed.getFactoryId()).isEqualTo("F006");

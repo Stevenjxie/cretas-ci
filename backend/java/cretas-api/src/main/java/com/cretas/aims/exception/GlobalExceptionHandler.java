@@ -1,5 +1,9 @@
 package com.cretas.aims.exception;
 
+import com.cretas.aims.audit.RequestAuditSupport;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.enums.ErrorCode;
 import com.cretas.aims.i18n.ErrorMessages;
@@ -63,6 +67,19 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static boolean accountRequest() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && RequestAuditSupport.isAccountRequest(attributes.getRequest());
+    }
+
+    private static String logDetail(String detail) {
+        return accountRequest() ? "[REDACTED]" : detail;
+    }
+
+    private static Throwable logCause(Throwable cause) {
+        return accountRequest() ? null : cause;
+    }
+
     @Autowired(required = false)
     private FactoryLocaleResolver localeResolver;
 
@@ -208,7 +225,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(BusinessException.class)
     public org.springframework.http.ResponseEntity<ApiResponse<?>> handleBusinessException(BusinessException e) {
-        log.warn("业务异常: code={}, message={}", e.getCode(), e.getMessage());
+        log.warn("业务异常: code={}, message={}", e.getCode(), logDetail(e.getMessage()));
         // 业务异常的消息通常是开发者定义的，但仍需检查
         String message = isSafeMessage(e.getMessage()) ? e.getMessage() : ErrorCode.BUSINESS_RULE_VIOLATION.getUserMessage();
         // UX 2026-04-18 进阶: propagate actionHint/severity/hintTarget so frontend
@@ -300,7 +317,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<?> handleResourceNotFoundException(ResourceNotFoundException e) {
         // 404 — 客户端请求了不存在的资源, 不是服务端 bug
-        log.warn("资源未找到: {}", e.getMessage());
+        log.warn("资源未找到: {}", logDetail(e.getMessage()));
         return ApiResponse.error(404, e.getMessage());
     }
 
@@ -311,7 +328,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public ApiResponse<?> handleAuthenticationException(AuthenticationException e) {
         // 401 — 客户端没登录 / token 过期, 不是服务端 bug
-        log.warn("认证失败: {}", e.getMessage());
+        log.warn("认证失败: {}", logDetail(e.getMessage()));
         return ApiResponse.error(401, e.getMessage());
     }
 
@@ -322,7 +339,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public ApiResponse<?> handleAuthorizationException(AuthorizationException e) {
         // 403 — 客户端用了没权限的操作, 不是服务端 bug (但有价值审计)
-        log.warn("权限不足: {}", e.getMessage());
+        log.warn("权限不足: {}", logDetail(e.getMessage()));
         return ApiResponse.error(403, e.getMessage());
     }
 
@@ -342,7 +359,7 @@ public class GlobalExceptionHandler {
                 .map(GlobalExceptionHandler::formatFieldError)
                 .collect(Collectors.joining(", "));
         // 4xx — 客户端 form 没填全, 不是服务端 bug
-        log.warn("参数验证失败: {}", message);
+        log.warn("参数验证失败: {}", logDetail(message));
         // actionHint: first field with violation
         String firstField = e.getBindingResult().getFieldErrors().stream()
                 .map(FieldError::getField).findFirst().orElse(null);
@@ -404,7 +421,7 @@ public class GlobalExceptionHandler {
         if (message.isEmpty()) {
             message = msg("validation.paramsFailed");
         }
-        log.warn("Controller 参数校验失败: {}", message);
+        log.warn("Controller 参数校验失败: {}", logDetail(message));
         return ApiResponse.error(400, message);
     }
 
@@ -417,7 +434,7 @@ public class GlobalExceptionHandler {
         String message = e.getFieldErrors().stream()
                 .map(FieldError::getDefaultMessage)
                 .collect(Collectors.joining(", "));
-        log.warn("参数绑定失败: {}", message);
+        log.warn("参数绑定失败: {}", logDetail(message));
         return ApiResponse.error(400, message);
     }
 
@@ -430,7 +447,7 @@ public class GlobalExceptionHandler {
         String message = e.getConstraintViolations().stream()
                 .map(ConstraintViolation::getMessage)
                 .collect(Collectors.joining(", "));
-        log.warn("约束验证失败: {}", message);
+        log.warn("约束验证失败: {}", logDetail(message));
         return ApiResponse.error(400, message);
     }
 
@@ -455,7 +472,7 @@ public class GlobalExceptionHandler {
             message = msg("param.typeMismatch", "name", paramName, "value", invalidValue);
         }
 
-        log.warn("参数类型不匹配: {}", message);
+        log.warn("参数类型不匹配: {}", logDetail(message));
         return ApiResponse.error(400, message);
     }
 
@@ -469,7 +486,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleIllegalArgumentException(IllegalArgumentException e) {
-        log.warn("非法参数: {}", e.getMessage());
+        log.warn("非法参数: {}", logDetail(e.getMessage()));
         // 检查消息是否安全
         String message = isSafeMessage(e.getMessage()) ? e.getMessage() : ErrorCode.PARAM_INVALID.getUserMessage();
         ApiResponse<?> resp = ApiResponse.error(400, message);
@@ -484,7 +501,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(EntityNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<?> handleEntityNotFoundException(EntityNotFoundException e) {
-        log.warn("Entity not found: {}", e.getMessage());
+        log.warn("Entity not found: {}", logDetail(e.getMessage()));
         return ApiResponse.error(404, e.getMessage());
     }
 
@@ -494,7 +511,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ValidationException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleValidationException(ValidationException e) {
-        log.warn("Validation error: {}", e.getMessage());
+        log.warn("Validation error: {}", logDetail(e.getMessage()));
         return ApiResponse.error(400, e.getMessage());
     }
 
@@ -586,7 +603,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     public ApiResponse<?> handleIllegalStateException(IllegalStateException e) {
-        log.warn("非法状态: {}", e.getMessage());
+        log.warn("非法状态: {}", logDetail(e.getMessage()));
         // 检查消息是否安全
         String message = isSafeMessage(e.getMessage()) ? e.getMessage() : ErrorCode.STATE_CONFLICT.getUserMessage();
         ApiResponse<?> resp = ApiResponse.error(409, message);
@@ -691,7 +708,7 @@ public class GlobalExceptionHandler {
         // (防呆 Rule 1: 具体可读文案 + next action)。
         if (raw.contains("ck_material_batch_no_overconsume")) {
             log.warn("[{}] 库存超扣被 DB CHECK 拦截: method={}, raw={}", traceId, method,
-                    raw.split("\n")[0]);
+                    logDetail(raw.split("\n")[0]));
             ApiResponse<?> resp = ApiResponse.errorWithCode(409, "BATCH_OVER_CONSUMED",
                     msg("batchOverConsumed.message"),
                     msg("batchOverConsumed.hint"), "error");
@@ -709,9 +726,9 @@ public class GlobalExceptionHandler {
         if (isFkViolation || isUniqueViolation) {
             // 这类属"客户端想做但业务不允许", WARN 足够
             log.warn("[{}] 数据冲突 ({}): method={}, raw={}", traceId,
-                isFkViolation ? "FK 引用" : "唯一约束", method, raw.split("\n")[0]);
+                isFkViolation ? "FK 引用" : "唯一约束", method, logDetail(raw.split("\n")[0]));
         } else {
-            log.error("[{}] 数据完整性异常: {}", traceId, raw, e);
+            log.error("[{}] 数据完整性异常: {}", traceId, logDetail(raw), logCause(e));
         }
 
         // R25 (qa-prompt v2.4 reviewer #14 concern #3): every branch emits actionHint so
@@ -836,7 +853,7 @@ public class GlobalExceptionHandler {
         // 真因 "No enum constant WastageReason.加工损耗" (枚举列存了中文) 藏在最深层, log 看不到很难定位.
         Throwable deepest = (root != null) ? root : e;
         String rootMsg = (deepest.getMessage() != null) ? deepest.getMessage() : "";
-        log.warn("[{}] 数据访问异常: rootCause={}: {}", traceId, deepest.getClass().getSimpleName(), rootMsg);
+        log.warn("[{}] 数据访问异常: rootCause={}: {}", traceId, deepest.getClass().getSimpleName(), logDetail(rootMsg));
         // 枚举/格式转换失败 = 存储数据值越出允许范围, 不是"用户请求参数"问题 → 给更准确的提示 + traceId
         // (泛化的 "请求参数不符合要求" 对这种数据层问题极具误导性).
         if (rootMsg.contains("No enum constant") || rootMsg.contains("Unknown name value")) {
@@ -852,7 +869,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.GATEWAY_TIMEOUT)
     public ApiResponse<?> handleQueryTimeoutException(QueryTimeoutException e) {
         String traceId = generateTraceId();
-        log.error("[{}] 数据库查询超时: {}", traceId, e.getMessage(), e);
+        log.error("[{}] 数据库查询超时: {}", traceId, logDetail(e.getMessage()), logCause(e));
         return buildSanitizedResponse(ErrorCode.SERVICE_TIMEOUT, traceId);
     }
 
@@ -863,7 +880,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<?> handleDataAccessException(DataAccessException e) {
         String traceId = generateTraceId();
-        log.error("[{}] 数据访问异常: {}", traceId, e.getMessage(), e);
+        log.error("[{}] 数据访问异常: {}", traceId, logDetail(e.getMessage()), logCause(e));
         return buildSanitizedResponse(ErrorCode.DATABASE_ERROR, traceId);
     }
 
@@ -874,7 +891,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<?> handlePersistenceException(PersistenceException e) {
         String traceId = generateTraceId();
-        log.error("[{}] JPA持久化异常: {}", traceId, e.getMessage(), e);
+        log.error("[{}] JPA持久化异常: {}", traceId, logDetail(e.getMessage()), logCause(e));
         return buildSanitizedResponse(ErrorCode.DATABASE_ERROR, traceId);
     }
 
@@ -1015,7 +1032,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleHttpMessageNotReadableException(HttpMessageNotReadableException e) {
-        log.warn("请求体解析失败: {}", e.getMessage());
+        log.warn("请求体解析失败: {}", logDetail(e.getMessage()));
 
         // AUD-7 (2026-05-19): walk cause chain for explicit DateTimeParseException /
         // InvalidFormatException-targeting-LocalDate BEFORE falling back to regex on e.getMessage().
@@ -1245,7 +1262,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<?> handleNullPointerException(NullPointerException e) {
         String traceId = generateTraceId();
-        log.error("[{}] 空指针异常", traceId, e);
+        log.error("[{}] 空指针异常", traceId, logCause(e));
         return buildSanitizedResponse(ErrorCode.SYSTEM_ERROR, traceId);
     }
 
@@ -1256,7 +1273,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<?> handleClassCastException(ClassCastException e) {
         String traceId = generateTraceId();
-        log.error("[{}] 类型转换异常: {}", traceId, e.getMessage(), e);
+        log.error("[{}] 类型转换异常: {}", traceId, logDetail(e.getMessage()), logCause(e));
         return buildSanitizedResponse(ErrorCode.SYSTEM_ERROR, traceId);
     }
 
@@ -1267,7 +1284,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<?> handleArrayIndexOutOfBoundsException(ArrayIndexOutOfBoundsException e) {
         String traceId = generateTraceId();
-        log.error("[{}] 数组越界异常: {}", traceId, e.getMessage(), e);
+        log.error("[{}] 数组越界异常: {}", traceId, logDetail(e.getMessage()), logCause(e));
         return buildSanitizedResponse(ErrorCode.SYSTEM_ERROR, traceId);
     }
 
@@ -1277,7 +1294,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NumberFormatException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleNumberFormatException(NumberFormatException e) {
-        log.warn("数字格式异常: {}", e.getMessage());
+        log.warn("数字格式异常: {}", logDetail(e.getMessage()));
         return ApiResponse.error(400, msg("number.format"));
     }
 
@@ -1401,7 +1418,7 @@ public class GlobalExceptionHandler {
         String traceId = generateTraceId();
         // WARN not ERROR: 这通常是业务校验在错误时机抛出导致的事务回滚, 不是服务端崩溃。
         // 完整异常链记日志供排查 doom 源 (哪个方法 throw-after-write)。
-        log.warn("[{}] 事务回滚 (rollback-only / 事务系统异常): {}", traceId, e.getMessage(), e);
+        log.warn("[{}] 事务回滚 (rollback-only / 事务系统异常): {}", traceId, logDetail(e.getMessage()), logCause(e));
         return ApiResponse.errorWithHint(
                 409,
                 msg("tx.rollback.message"),
@@ -1451,7 +1468,7 @@ public class GlobalExceptionHandler {
             return ApiResponse.error(499, "client aborted");
         }
         String traceId = generateTraceId();
-        log.error("[{}] 运行时异常: {}", traceId, e.getClass().getName(), e);
+        log.error("[{}] 运行时异常: {}", traceId, e.getClass().getName(), logCause(e));
         return buildSanitizedResponse(ErrorCode.SYSTEM_ERROR, traceId);
     }
 
@@ -1468,7 +1485,7 @@ public class GlobalExceptionHandler {
             return ApiResponse.error(499, "client aborted");
         }
         String traceId = generateTraceId();
-        log.error("[{}] 未捕获异常: {}", traceId, e.getClass().getName(), e);
+        log.error("[{}] 未捕获异常: {}", traceId, e.getClass().getName(), logCause(e));
         return buildSanitizedResponse(ErrorCode.SYSTEM_ERROR, traceId);
     }
 }
