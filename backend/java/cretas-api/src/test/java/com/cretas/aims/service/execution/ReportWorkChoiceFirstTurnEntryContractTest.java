@@ -358,24 +358,30 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         @ValueSource(strings = {"/execute", "/execute/stream"})
         void modelSelectedReportResumesTheOriginalTaskAndStillRequiresWriteConfirmation(String endpoint)
                 throws Exception {
-            assertModelSelectionResumesOriginalReport(endpoint, true);
+            assertModelSelectionResumesOriginalReport(endpoint, Map.of("fallbackWriteHeld", 1L));
         }
 
         @ParameterizedTest
         @ValueSource(strings = {"/execute", "/execute/stream"})
         void lunaSelectionWithoutFallbackWriteHoldResumesTheOriginalTask(String endpoint) throws Exception {
-            assertModelSelectionResumesOriginalReport(endpoint, false);
+            assertModelSelectionResumesOriginalReport(endpoint, Map.of());
         }
 
-        private void assertModelSelectionResumesOriginalReport(String endpoint, boolean fallbackWriteHeld)
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void lunaSelectionBelowWriteThresholdResumesTheOriginalTask(String endpoint) throws Exception {
+            assertModelSelectionResumesOriginalReport(endpoint,
+                    Map.of("lunaWriteWeak", 1L, "decisionClarify", 1L, "lunaAskP", 30L));
+        }
+
+        private void assertModelSelectionResumesOriginalReport(String endpoint, Map<String, Long> decisionFlags)
                 throws Exception {
             setupResumeHttp();
             String sessionId = suspendReportThroughHttp(endpoint);
-            if (!fallbackWriteHeld) {
-                when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(),
-                        any(), any(), any(), anyList(), anyMap()))
-                        .thenReturn(recognized(RESUME_TURN));
-            }
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(),
+                    any(), any(), any(), anyList(), anyMap()))
+                    .thenReturn(recognized(RESUME_TURN).toBuilder().requiresConfirmation(!decisionFlags.isEmpty())
+                            .timingMs(decisionFlags).build());
 
             JsonNode resumed = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
 
@@ -494,6 +500,21 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
 
             JsonNode result = httpTurn(endpoint, input, sessionId, ROLE);
 
+            assertThat(result.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void lunaExplicitAskDoesNotResumeEvenWithTheSameTopIntent(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), anyList(), anyMap()))
+                    .thenReturn(recognized(RESUME_TURN).toBuilder().requiresConfirmation(true)
+                            .timingMs(Map.of("lunaAsk", 1L, "decisionClarify", 1L)).build());
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
             assertThat(result.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
             assertStillSuspended(result, sessionId);
         }

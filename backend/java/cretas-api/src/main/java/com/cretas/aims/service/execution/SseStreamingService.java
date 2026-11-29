@@ -1802,11 +1802,13 @@ public class SseStreamingService {
 
     private boolean mayResumeSelectedTask(IntentMatchResult match, String code, Map<String, Object> taskState) {
         Map<String, Long> timing = match.getTimingMs() == null ? Map.of() : match.getTimingMs();
-        // fallbackWriteHeld 是模型已有明确写目标的情况，仍由 Java 守写确认。其他需要澄清的候选不能恢复。
+        // 退路和 Luna 的写阈值都会保留已选写目标。这里只允许恢复槽位，补齐后仍走写确认。
+        // Luna 明确选择先问时返回 lunaAsk，不会返回 lunaWriteWeak。
+        boolean selectedWriteHeld = Long.valueOf(1L).equals(timing.get("fallbackWriteHeld"))
+                || Long.valueOf(1L).equals(timing.get("lunaWriteWeak"));
         if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
                 || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
-                || (Boolean.TRUE.equals(match.getRequiresConfirmation())
-                    && !Long.valueOf(1L).equals(timing.get("fallbackWriteHeld")))) {
+                || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld)) {
             return false;
         }
         return taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
