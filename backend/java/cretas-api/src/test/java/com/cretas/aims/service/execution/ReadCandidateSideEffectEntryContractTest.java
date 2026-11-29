@@ -14,11 +14,13 @@ import com.cretas.aims.cache.IntentResultCache;
 import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.execution.StreamTurnCollectorEntryParityContractTest.Entry;
 import com.cretas.aims.service.impl.AIIntentServiceImpl;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
@@ -36,6 +38,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
@@ -46,8 +49,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReadCandidateSideEffectEntryContractTest {
@@ -124,9 +129,11 @@ class ReadCandidateSideEffectEntryContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void executeSalesRankingDenialSurvivesUnsupportedAuthorizedRetry(boolean intentAllowed) throws Exception {
-        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+    @CsvSource({"EXECUTE, false, true", "EXECUTE, true, true", "STREAM, false, true", "STREAM, true, true",
+            "EXECUTE, false, false"})
+    void salesRankingDenialSurvivesUnsupportedReadRepick(Entry entry, boolean intentAllowed, boolean usePython)
+            throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
         String role = "hr_admin";
         var actor = new AuthenticatedActor(h.actor().type(), h.actor().id(), h.actor().factoryId(), role);
         String factory = actor.factoryId();
@@ -156,33 +163,66 @@ class ReadCandidateSideEffectEntryContractTest {
                 .thenReturn(Optional.of("您没有权限查询销量排行。"));
         var candidates = new ClarificationCandidateService(h.configService, gate, filter, guard,
                 mock(FrontlineAiWriteGrantService.class), h.toolRegistry, chain);
-        var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), h.configService, null);
+        var pipeline = mock(IntentRecognitionPipelineService.class);
+        var recognizer = new AIIntentServiceImpl(pipeline, h.configService, null);
         var enforcer = mock(ToolRbacEnforcer.class);
         when(enforcer.isAllowed(same(unsupportedTool), anyMap())).thenReturn(true);
         wireRepicker(h, recognizer, filter, gate, enforcer);
         var python = mock(PythonAiMatcherClient.class);
-        when(python.match(any())).thenReturn(
-                IntentMatchResult.builder().userInput(query).bestMatch(ranking).confidence(0.23)
-                        .matchMethod(IntentMatchResult.MatchMethod.LLM)
-                        .timingMs(Map.of("decisionLayer", 1L)).build(),
-                IntentMatchResult.builder().userInput(query).bestMatch(unsupported).confidence(0.39)
-                        .matchMethod(IntentMatchResult.MatchMethod.LLM)
-                        .timingMs(Map.of("decisionLayer", 1L, "authorizedReadOptions", 1L)).build());
+        var first = IntentMatchResult.builder().userInput(query).bestMatch(ranking).confidence(0.23)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).timingMs(Map.of("decisionLayer", 1L)).build();
+        if (usePython) {
+            when(python.match(any())).thenReturn(first,
+                    IntentMatchResult.builder().userInput(query).bestMatch(unsupported).confidence(0.39)
+                            .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                            .timingMs(Map.of("decisionLayer", 1L, "authorizedReadOptions", 1L)).build());
+        } else {
+            assertThat(candidates.canUseRegisteredRead(unsupported, factory, user, role)).isTrue();
+            when(pipeline.recognizeIntentWithConfidence(eq(query), eq(factory), anyInt(), eq(user), eq(role), any()))
+                    .thenReturn(first.toBuilder().topCandidates(List.of(IntentMatchResult.CandidateIntent.fromConfig(
+                            unsupported, 0.95, 0, List.of(), IntentMatchResult.MatchMethod.LLM))).build());
+        }
         var controller = controller(h, actor, recognizer, python, candidates);
+        ReflectionTestUtils.setField(recognizer, "usePythonMatcher", usePython);
         ReflectionTestUtils.setField(h.sse, "intentPermissionGate", gate);
 
-        performExecute(controller, actor, query).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.intentCode").value(ranking.getIntentCode()))
-                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
-                .andExpect(jsonPath("$.data.resultData").doesNotExist())
-                .andExpect(jsonPath("$.data.suggestedActions").doesNotExist());
-        var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
-        verify(python, times(2)).match(sent.capture());
-        assertThat(sent.getAllValues().get(0).getAllowedReadIntentCodes()).isNull();
-        assertThat(sent.getAllValues().get(1).getAllowedReadIntentCodes()).containsExactly(unsupported.getIntentCode());
+        if (entry == Entry.STREAM) {
+            var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+            try {
+                var pending = mvc.perform(readRequest("/execute/stream", actor, query))
+                        .andExpect(request().asyncStarted()).andReturn();
+                mvc.perform(asyncDispatch(pending)).andExpect(status().isOk());
+            } finally {
+                h.sse.getSseExecutor().shutdown();
+            }
+            var sentResult = ArgumentCaptor.forClass(IntentExecuteResponse.class);
+            verify(h.sse).sendSseEvent(any(), eq("result"), sentResult.capture());
+            var result = sentResult.getValue();
+            assertThat(result.getIntentCode()).isEqualTo(ranking.getIntentCode());
+            assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(result.getResultData()).isNull();
+            assertThat(result.getSuggestedActions()).isNullOrEmpty();
+            verify(h.sse, never()).sendSseEvent(any(), eq("intent_recognized"), any());
+        } else {
+            performExecute(controller, actor, query).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.intentCode").value(ranking.getIntentCode()))
+                    .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                    .andExpect(jsonPath("$.data.resultData").doesNotExist())
+                    .andExpect(jsonPath("$.data.suggestedActions").doesNotExist());
+        }
+        if (usePython) {
+            var sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
+            verify(python, times(2)).match(sent.capture());
+            verify(pipeline, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(),
+                    anyLong(), anyString(), any());
+            assertThat(sent.getAllValues().get(0).getAllowedReadIntentCodes()).isNull();
+            assertThat(sent.getAllValues().get(1).getAllowedReadIntentCodes()).containsExactly(unsupported.getIntentCode());
+        } else {
+            verify(pipeline).recognizeIntentWithConfidence(eq(query), eq(factory), anyInt(), eq(user), eq(role), any());
+            verifyNoInteractions(python);
+        }
         assertThat(h.executedIntents).isEmpty();
         verifyNoInteractions(rankingService, h.slotFilling);
-        verify(h.sse, never()).sendSseEvent(any(), eq("intent_recognized"), any());
     }
 
     @ParameterizedTest
@@ -190,7 +230,7 @@ class ReadCandidateSideEffectEntryContractTest {
             "今天生产了几批, PRODUCTION_BATCH_COUNT_QUERY, REPORT_PRODUCTION",
             "查一下员工小王在哪个车间, HR_EMPLOYEE_WORK_LOCATION_QUERY, ATTENDANCE_HISTORY"
     })
-    void executeDispatchesTheSelectedReadFromThePreservedRerankWindow(
+    void executeDispatchesTheReadSelectedByTheMatcher(
             String query, String targetCode, String otherCode) throws Exception {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
         var actor = h.actor();
@@ -470,10 +510,15 @@ class ReadCandidateSideEffectEntryContractTest {
     private static org.springframework.test.web.servlet.ResultActions performExecute(
             AIIntentConfigController controller, AuthenticatedActor actor, String query) throws Exception {
         return MockMvcBuilders.standaloneSetup(controller).build()
-                .perform(post("/api/mobile/{factoryId}/ai-intents/execute", actor.factoryId())
-                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
-                        .header("Authorization", "Bearer test-token").contentType("application/json")
-                        .content(new ObjectMapper().writeValueAsString(Map.of("userInput", query, "mode", "READ"))));
+                .perform(readRequest("/execute", actor, query));
+    }
+
+    private static MockHttpServletRequestBuilder readRequest(String path, AuthenticatedActor actor, String query)
+            throws Exception {
+        return post("/api/mobile/{factoryId}/ai-intents" + path, actor.factoryId())
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                .header("Authorization", "Bearer test-token").contentType("application/json")
+                .content(new ObjectMapper().writeValueAsString(Map.of("userInput", query, "mode", "READ")));
     }
 
     private static AIIntentConfig config(String id, String code, String tool, String permission) {

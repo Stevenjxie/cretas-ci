@@ -191,7 +191,7 @@ def test_read_entry_filters_before_vector_cutoff_and_reports_ranks(monkeypatch, 
         for i, code in enumerate(codes)
     }
 
-    cfg = replace(CFG_RERANK, rerank_top_k=1) if rerank_enabled else CFG
+    cfg = CFG_RERANK if rerank_enabled else CFG
     rr, dec = FakeRerank([0.1, 0.9]), ReadDecision()
     data = _read_entry(monkeypatch, rows, modes, cfg, rr, dec, "库存汇总", phraseCandidateCodes=[hint])
     assert dec.seen == [hint, target]
@@ -204,8 +204,8 @@ def test_read_entry_filters_before_vector_cutoff_and_reports_ranks(monkeypatch, 
     assert vector["limit"] == (50 if rerank_enabled else 20)
     assert vector["poolCodes"] == [hint, target]
     if rerank_enabled:
-        assert ranking["rerank"] == {"scoredCount": 2, "limit": 1, "boundary": {"code": target, "score": 0.9}}
-        assert ranking["beforePromptMergeCodes"] == [target]
+        assert ranking["rerank"] == {"scoredCount": 2, "limit": 2, "boundary": {"code": hint, "score": 0.1}}
+        assert ranking["beforePromptMergeCodes"] == [target, hint]
     else:
         assert ranking["beforePromptMergeCodes"] == [hint, target]
     assert ranking["afterPromptMergeCodes"] == [hint, target]
@@ -247,6 +247,39 @@ def test_read_entry_keeps_the_vector_window_when_it_can_fill_the_rerank_cutoff(
     assert ranking["rerankVector"]["poolCodes"] == [target, nearby]
     assert ranking["rerank"]["scoredCount"] == 2
     assert len(rr.calls) == 1
+
+
+def test_read_entry_only_refills_empty_rerank_slots_behind_the_vector_window(monkeypatch):
+    inside = [f"INSIDE_{i}" for i in range(6)]
+    outside = [f"OUTSIDE_{i}" for i in range(44)]
+    codes = [*inside, *[f"WRITE_{i}" for i in range(44)], *outside]
+    rows = [
+        {"id": str(i), "intent_code": code, "intent_name": code, "description": code,
+         "tool_name": code.lower(), "business_type": "FACTORY", "is_active": True,
+         "config_version": 1, "required_permission": "factory:read_write", "similarity": 1 - i / 100}
+        for i, code in enumerate(codes)
+    ]
+    modes = {f"{i}:1:{code}:{code.lower()}": "WRITE" if code.startswith("WRITE_") else "READ"
+             for i, code in enumerate(codes)}
+
+    class RecordedRerank(FakeRerank):
+        async def scores(self, query, documents):
+            self.calls.append([doc.split("：", 1)[0] for doc in documents])
+            scores = {**{code: i / 100 for i, code in enumerate(inside)},
+                      **{code: 0.5 + i / 100 for i, code in enumerate(outside)}}
+            return [scores[code] for code in self.calls[-1]]
+
+    rr, dec = RecordedRerank(None), ReadDecision()
+    cfg = replace(CFG_RERANK, rerank_top_k=10)
+    data = _read_entry(monkeypatch, rows, modes, cfg, rr, dec, "查看经营情况")
+
+    assert rr.calls == [[*inside, *outside[:4]]]
+    assert dec.seen == [*reversed(inside), *reversed(outside[:4])]
+    assert data["bestMatch"]["intentCode"] == inside[-1]
+    ranking, = data["decisionTrace"]["candidateRetrieval"]
+    assert ranking["rerankVector"]["eligibleCount"] == 50
+    assert ranking["rerankVector"]["poolCodes"] == rr.calls[0]
+    assert ranking["rerank"]["scoredCount"] == 10
 
 
 # ---------------- RerankClient ----------------

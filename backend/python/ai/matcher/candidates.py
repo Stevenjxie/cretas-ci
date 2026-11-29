@@ -77,15 +77,27 @@ class BlendRetriever:
     async def match(self, query: str, factoryId: str, businessType: str,
                     top_k: Optional[int] = None, *,
                     eligible_codes: Optional[Collection[str]] = None,
-                    min_within_window: Optional[int] = None,
                     ranking_trace: Optional[dict] = None) -> List[CandidateIntentDto]:
+        candidates, _ = await self._match(query, factoryId, businessType, top_k, eligible_codes, ranking_trace)
+        return candidates
+
+    async def match_read_rerank_pool(self, query: str, factoryId: str, businessType: str, *,
+                                     top_k: int, rerank_top_k: int, eligible_codes: Collection[str],
+                                     ranking_trace: Optional[dict] = None) -> tuple[List[CandidateIntentDto], int]:
+        """Return the rerank pool and the size of its protected vector-window prefix."""
+        return await self._match(query, factoryId, businessType, top_k, eligible_codes, ranking_trace,
+                                 refill_to=rerank_top_k)
+
+    async def _match(self, query: str, factoryId: str, businessType: str, top_k: Optional[int],
+                     eligible_codes: Optional[Collection[str]], ranking_trace: Optional[dict], *,
+                     refill_to: Optional[int] = None) -> tuple[List[CandidateIntentDto], int]:
         global _missing_table_warned
         if self.pool is None:
-            return []
+            return [], 0
         vec = await get_embedding_cached(query)
         if vec is None:
             logger.warning("BlendRetriever: embedding unavailable, no fill candidates")
-            return []
+            return [], 0
         vec_text = vec_to_pgvector_text(vec)
         async with self.pool.acquire() as conn:
             desc_rows = await conn.fetch(DESC_SQL, vec_text, factoryId, businessType)
@@ -112,31 +124,28 @@ class BlendRetriever:
         limit = top_k or self.top_k
         if ranking_trace is not None:
             ranking_trace["beforeEligibilityCodes"] = [code for code, _ in ranked]
-        eligible_count = len(ranked)
+        window_count = 0
+        pool_limit = limit
         if eligible_codes is not None:
-            # Refill beyond the original vector window only when it cannot supply
-            # enough eligible options. Otherwise distant candidates can displace
-            # established options at the rerank cutoff even with a full slate.
-            eligible = [item for item in ranked if item[0] in eligible_codes]
-            eligible_count = len(eligible)
-            if min_within_window is not None:
-                within_window = [item for item in ranked[:limit] if item[0] in eligible_codes]
-                if len(within_window) >= min_within_window:
-                    eligible = within_window
-            ranked = eligible
+            if refill_to is not None:
+                # The original window gets first claim on output slots. Fill only its shortfall.
+                window_count = sum(code in eligible_codes for code, _ in ranked[:limit])
+                pool_limit = min(limit, max(window_count, refill_to))
+            ranked = [item for item in ranked if item[0] in eligible_codes]
+        pool = ranked[:pool_limit]
         if ranking_trace is not None:
             ranking_trace.update({
-                "eligibleCount": eligible_count,
+                "eligibleCount": len(ranked),
                 "limit": limit,
-                "poolCodes": [code for code, _ in ranked[:limit]],
+                "poolCodes": [code for code, _ in pool],
             })
         return [
             CandidateIntentDto(
                 intentCode=c, intentName=meta[c]["intent_name"], intentCategory=meta[c].get("intent_category"),
                 confidence=round(s, 4), matchMethod=MatchMethod.SEMANTIC, description=meta[c].get("description"),
             )
-            for c, s in ranked[:limit]
-        ]
+            for c, s in pool
+        ], window_count
 
 
 __all__ = ["BlendRetriever", "blend_scores"]

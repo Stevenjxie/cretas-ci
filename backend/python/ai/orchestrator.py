@@ -800,24 +800,30 @@ class Orchestrator:
                                   visible_intents=visible_intents, min_confidence=1.01, timing=timing)
 
     async def _retrieve_candidates(self, retriever, query, factoryId, businessType, eligible_codes, *,
-                                   ranking_trace=None, phase, top_k=None, min_within_window=None):
+                                   ranking_trace=None, phase, top_k=None):
         if isinstance(retriever, BlendRetriever):
             vector_trace = None if ranking_trace is None else ranking_trace.setdefault(phase, {})
-            window = {"min_within_window": min_within_window} if min_within_window is not None else {}
             return await retriever.match(query, factoryId=factoryId, businessType=businessType, top_k=top_k,
-                                         eligible_codes=eligible_codes, ranking_trace=vector_trace, **window)
+                                         eligible_codes=eligible_codes, ranking_trace=vector_trace)
         return await retriever.match(query, factoryId=factoryId, businessType=businessType)
 
     async def _rerank_candidates(self, query, factoryId, businessType, retriever, by_code, timing, *,
                                  eligible_codes=None, ranking_trace=None):
         """向量 Top-N → 重排 → 前 K 个意图码; 任何一步拿不到结果 → None (调用方走 LLM 粗选)。"""
         t = time.time()
+        limit = self.config.rerank_top_k
+        window_count = 0
         try:
-            pool = await self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
-                                                   ranking_trace=ranking_trace, phase="rerankVector",
-                                                   top_k=self.config.rerank_pool_k,
-                                                   min_within_window=self.config.rerank_top_k
-                                                   if eligible_codes is not None else None)
+            if eligible_codes is not None and isinstance(retriever, BlendRetriever):
+                vector_trace = None if ranking_trace is None else ranking_trace.setdefault("rerankVector", {})
+                pool, window_count = await retriever.match_read_rerank_pool(
+                    query, factoryId, businessType, top_k=self.config.rerank_pool_k,
+                    rerank_top_k=limit, eligible_codes=eligible_codes, ranking_trace=vector_trace,
+                )
+            else:
+                pool = await self._retrieve_candidates(retriever, query, factoryId, businessType, eligible_codes,
+                                                       ranking_trace=ranking_trace, phase="rerankVector",
+                                                       top_k=self.config.rerank_pool_k)
         except Exception as ex:  # noqa: BLE001
             logger.warning("decision: rerank pool retrieval failed: %s", ex)
             pool = []
@@ -832,8 +838,10 @@ class Orchestrator:
             timing["rerankFallback"] = 1
             return None
         timing["rerankOk"] = 1
-        ranked = sorted(zip(pool_codes, scores), key=lambda kv: -kv[1])
-        limit = self.config.rerank_top_k
+        scored = list(zip(pool_codes, scores))
+        # A refill score can reorder the refill slots without outranking window candidates.
+        ranked = sorted(scored[:window_count], key=lambda kv: -kv[1])
+        ranked += sorted(scored[window_count:], key=lambda kv: -kv[1])
         if ranking_trace is not None:
             boundary = ranked[limit - 1] if 0 < limit <= len(ranked) else None
             ranking_trace["rerank"] = {
