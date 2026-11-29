@@ -350,6 +350,62 @@ async def test_unverified_tail_cannot_publish_unbound_data(monkeypatch, complete
     assert all("另一种语言" not in str(event) for event in events)
 
 
+@pytest.mark.parametrize("locale,question,unsupported", [
+    ("zh-CN", "解释醒发表里的最高实测温度。", "以38℃为上限；不能高于37℃；应维持在36℃；43.2℃峰值偏高。"),
+    ("en-US", "Explain the highest recorded proofing temperature.", "Keep it below 38°C."),
+    ("it-IT", "Spiega la temperatura massima registrata durante la lievitazione.", "Non deve superare 38 °C."),
+])
+async def test_upload_verification_fails_closed_in_each_language(monkeypatch, locale, question, unsupported):
+    from smartbi.services import upload_answer_binding
+
+    def unavailable(_outcome):
+        raise RuntimeError("synthetic verifier failure")
+
+    original = upload_answer_binding._executed_selections
+    monkeypatch.setattr(upload_answer_binding, "_executed_selections", unavailable)
+    events, done, narrative, planner = await post(
+        monkeypatch, question, unsupported, locale,
+        rows=[{"Date": "2026-11-01", "Temperature (°C)": 33}, {"Date": "2026-11-02", "Temperature (°C)": 43.2}],
+        plans=[{"intent": "compute", "metrics": [{"func": "max", "col": "Temperature (°C)"}]}],
+    )
+    assert_reason(events, done, "verification_failed")
+    assert planner and not narrative
+    assert unsupported not in done["answer"]
+    if locale != "zh-CN":
+        assert not re.search(r"[\u4e00-\u9fff]", done["answer"])
+
+    monkeypatch.setattr(upload_answer_binding, "_executed_selections", original)
+    events, done, narrative, planner = await post(
+        monkeypatch, question, unsupported, locale,
+        rows=[{"Date": "2026-11-01", "Temperature (°C)": 33}, {"Date": "2026-11-02", "Temperature (°C)": 43.2}],
+        plans=[{"intent": "compute", "publish": "exact", "metrics": [{"func": "max", "col": "Temperature (°C)"}]}],
+    )
+    assert_transport(events, done)
+    assert planner and not narrative and not done.get("incompleteReason")
+    assert ("43,20" if locale == "it-IT" else "43.20") in done["answer"]
+    assert all(value not in done["answer"] for value in ("38", "维持", "偏高", "superare", "below"))
+
+
+@pytest.mark.parametrize("locale,question,with_limit", [
+    ("zh-CN", "醒发表里有多少读数？", "醒发表里高于 38℃ 的读数有多少？"),
+    ("en-US", "How many proofing readings are in the upload?", "How many proofing readings exceed 38 °C?"),
+    ("it-IT", "Quante misurazioni di lievitazione ci sono?", "Quante misurazioni superano 38 °C?"),
+])
+async def test_upload_comparison_cannot_supply_its_own_limit(monkeypatch, locale, question, with_limit):
+    rows = [{"Temperature (°C)": 33}, {"Temperature (°C)": 43.2}]
+    plan = {"intent": "compute", "publish": "exact",
+            "filters": [{"col": "Temperature (°C)", "op": ">", "value": 38}],
+            "metrics": [{"name": "readings", "func": "count"}]}
+    events, done, _, _ = await post(monkeypatch, question, "", locale, rows=rows, plans=[plan])
+    assert_reason(events, done, "no_usable_plan")
+    events, done, narrative, _ = await post(monkeypatch, with_limit, "", locale, rows=rows, plans=[plan])
+    assert_transport(events, done)
+    assert not narrative and not done.get("incompleteReason")
+    assert "38" in done["answer"] and re.search(r"= 1(?:\s|$)", done["answer"]), done
+    if locale != "zh-CN":
+        assert not re.search(r"[\u4e00-\u9fff]", done["answer"])
+
+
 async def test_chinese_facts_stay_buffered_during_provider_pause(monkeypatch):
     async def provider(candidates):
         await asyncio.sleep(0.04)

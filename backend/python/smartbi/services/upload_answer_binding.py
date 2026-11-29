@@ -50,6 +50,11 @@ _REFUSALS = {
         "I could not confirm the requested result because verification did not finish.",
         "Non ho potuto confermare il risultato richiesto perché la verifica non è stata completata.",
     ),
+    "verification_failed": (
+        "未能核实本轮计算结果，未发布未核对的内容。",
+        "Verification failed. The unverified results were withheld.",
+        "La verifica non è riuscita. I risultati non verificati sono stati omessi.",
+    ),
 }
 _LOCALES = {"zh-CN": 0, "en-US": 1, "it-IT": 2}
 _OPERATIONS = {
@@ -358,7 +363,11 @@ async def bind_upload_answer(outcome, question, locale, select, **kwargs):
     The planner (not a rule on the sentence) sets judgement=true. The text after the notice is whatever
     the server verified: the table overview or the calculation the planner chose.
     """
-    bound = await _bind_upload_answer(outcome, question, locale, select, **kwargs)
+    try:
+        bound = await _bind_upload_answer(outcome, question, locale, select, **kwargs)
+    except Exception:
+        logger.exception("Unable to verify the upload answer")
+        return unavailable_upload_answer(locale, "verification_failed")
     if outcome and outcome.result and outcome.result.summary_uncertain and bound.computed:
         bound = replace(bound, text=f"{bound.text}\n{summary_warning(locale)}")
     marked = outcome is not None and (outcome.plan or {}).get("judgement") is True

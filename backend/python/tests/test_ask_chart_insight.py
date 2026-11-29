@@ -97,6 +97,27 @@ async def test_grouped_total_uses_full_upload_in_the_post_sse_chart(monkeypatch,
         assert f"{code}: {value:,.2f} kg" in done["answer"]
 
 
+@pytest.mark.parametrize("locale,question,label", [
+    ("zh-CN", "把相同产品的产量加到一起，画出结果。", "合计"),
+    ("en-US", "Combine quantities for matching products and plot the totals.", "Total"),
+    ("it-IT", "Somma le quantità dello stesso prodotto e mostra i totali in un grafico.", "Totale"),
+])
+async def test_bound_group_chart_keeps_one_production_series(monkeypatch, source_rows, locale, question, label):
+    rows = [{"Product": row["产品ID"], "Production (kg)": row["产量"], "Good units": 1} for row in source_rows]
+    plan = {"intent": "compute", "publish": "exact", "group_by": ["Product"],
+            "metrics": [{"name": "quantity", "func": "sum", "col": "Production (kg)"}]}
+    events, done, narrative, planner = await post(monkeypatch, question, rows, locale=locale, plans=[plan])
+    assert_complete(events, done)
+    assert not narrative and planner and label in done["answer"]
+    [chart] = done["charts"]
+    [production] = chart["option"]["series"]
+    assert dict(zip(chart["option"]["xAxis"]["data"], production["data"])) == pytest.approx({
+        "A01": 11880, "B01": 10216.8, "C01": 13543.2,
+    })
+    if locale != "zh-CN":
+        assert not any("\u4e00" <= char <= "\u9fff" for char in done["answer"])
+
+
 @pytest.mark.parametrize("metric", ["良品率", "平均单价"])
 async def test_grouped_total_for_a_nonadditive_metric_has_no_sample_chart(monkeypatch, source_rows, metric):
     for index, row in enumerate(source_rows):
