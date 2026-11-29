@@ -1,4 +1,12 @@
-"""Run on the production host via stdin. Only fixed-vocabulary projections leave it."""
+"""Run on the production host via stdin. Only fixed-vocabulary projections leave it.
+
+Snapshot contract (Steve, 2026-11-29): an export may finish if the initial F006
+authorization is valid and all four secrecy switches are off in the source
+query's snapshot. Withdrawal and secrecy changes govern subsequent exports.
+The pre-output rechecks still abort when they detect a change that blocks
+export. Each recheck narrows the window, and a change after its snapshot can
+still occur before stdout without aborting the current export.
+"""
 import hashlib
 import json
 import re

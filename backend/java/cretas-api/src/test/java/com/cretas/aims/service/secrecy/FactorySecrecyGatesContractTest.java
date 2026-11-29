@@ -104,6 +104,7 @@ class FactorySecrecyGatesContractTest {
             Map.entry("common/process_secret_terms.py", Set.of("TRAINING_FILTER")),
             Map.entry("scripts/training_filter_replay.py", Set.of("TRAINING_FILTER")),
             // 训练场景卡：授权有效的 F006 才可读；在同一只读查询中按当前 a/c/d/e 排除保密文本。
+            // 按快照口径，开跑时通过检查的导出可以完成，输出前复查仍拦截已发现的变化。
             // 出机只留脱敏后的固定词表结构和槽位类型，用合成实体造题；原问及其他厂数据不进训练语料。
             Map.entry("scripts/finetune/student_scenarios.py",
                     Set.of("PROCESS_SECRET", "EGRESS_REDACTION", "TRAINING_FILTER", "CUSTOMER_HELD")),

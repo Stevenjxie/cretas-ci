@@ -170,6 +170,79 @@ def test_cli_aborts_if_secrecy_cannot_be_cleared_after_projection(monkeypatch, p
     assert [call[0] for call in calls.mock_calls] == ["query", "query", "project", "query"]
 
 
+@pytest.mark.parametrize("change_after,expected_exit", [
+    ("initial-consent", 1),
+    ("final-consent", 0),
+    ("secrecy-recheck", 0),
+])
+def test_cli_follows_snapshot_contract_for_in_flight_changes(psql, capsys, change_after, expected_exit):
+    withdrawn = False
+    secrecy_enabled = False
+    checks = []
+
+    def respond(_command, *, input, **_kwargs):
+        nonlocal withdrawn, secrecy_enabled
+        if "public.training_consent" in input:
+            check = "final-consent" if checks else "initial-consent"
+            snapshot = result() if withdrawn else result(ACTIVE)
+        elif "public.ai_intent_flywheel_turns" in input:
+            check = "source"
+            snapshot = result() if secrecy_enabled else result(TURN)
+        else:
+            check = "secrecy-recheck"
+            snapshot = result(not secrecy_enabled)
+        checks.append(check)
+        # Capture the query result first, then commit the simulated change.
+        if check == change_after:
+            withdrawn = check != "secrecy-recheck"
+            secrecy_enabled = check == "secrecy-recheck"
+        return snapshot
+
+    psql.side_effect = respond
+
+    # Steve's 2026-11-29 contract: the current export uses the captured
+    # snapshots. It still aborts if the final check observes the withdrawal.
+    assert scenarios.main() == expected_exit
+    assert checks == ["initial-consent", "source", "secrecy-recheck", "final-consent"]
+    assert withdrawn or secrecy_enabled
+    captured = capsys.readouterr()
+    if expected_exit == 1:
+        assert captured.out == ""
+        assert captured.err == "Scenario export aborted.\n"
+    else:
+        assert captured.err == ""
+        line, = captured.out.splitlines()
+        payload = json.loads(line)
+        card, = payload["scenario_cards"]
+        assert card["structure"] == ["request", "domain", "totals", "question_end"]
+        assert payload["audit"]["emitted"] == 1
+
+
+def test_cli_does_not_read_business_text_when_consent_was_already_withdrawn(psql, capsys):
+    # The initial snapshot excludes the withdrawn grant.
+    psql.side_effect = [result()]
+
+    assert_aborted(capsys)
+    assert psql.call_count == 1
+    assert_consent_predicates(sql_of(psql.call_args))
+    assert "public.ai_intent_flywheel_turns" not in sql_of(psql.call_args)
+
+
+def test_cli_does_not_read_business_text_when_secrecy_is_already_enabled(monkeypatch, psql, capsys):
+    project = Mock(wraps=scenarios.project)
+    monkeypatch.setattr(scenarios, "project", project)
+    # The source SELECT filters out the turn before it can return its text.
+    psql.side_effect = [result(ACTIVE), result(), result(False)]
+
+    assert_aborted(capsys)
+    first, source, secrecy = psql.call_args_list
+    assert_consent_predicates(sql_of(first))
+    assert "FROM public.ai_intent_flywheel_turns" in sql_of(source)
+    assert SECRECY_PREDICATE in sql_of(source)
+    assert f"SELECT to_json({SECRECY_PREDICATE}) FROM public.factories" in sql_of(secrecy)
+    project.assert_not_called()
+
+
 @pytest.mark.parametrize("layer,failure", [
     ("redact_texts", Result(refusal=RAW)),
     ("redact_texts", ValueError(RAW)),
