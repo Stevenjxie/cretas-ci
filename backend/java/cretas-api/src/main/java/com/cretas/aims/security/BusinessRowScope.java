@@ -116,6 +116,32 @@ public class BusinessRowScope {
         return forActor(subject, factoryId, resolver, jdbc);
     }
 
+    /** Apply the record endpoints' inherited scope when execution already verified the typed subject. */
+    public List<Long> recordCreatorIdsForSubject(String factoryId, AuthenticatedActor subject) {
+        if (factoryId == null || factoryId.isBlank() || subject == null)
+            throw new BusinessException(401, "缺少已认证数据访问身份");
+        if (subject.hasFactoryBypass()) return null;
+        if (subject.isPlatformAdmin() || !factoryId.equals(subject.factoryId()))
+            throw new BusinessException(403, "无权访问其他工厂数据");
+        return recordCreatorsForContext(factoryContext(subject.id(), factoryId, resolver));
+    }
+
+    static final String SHIPMENT_OWNER_SQL = """
+            SELECT CASE WHEN NULLIF(d.sales_order_id,'') IS NULL THEN c.created_by ELSE o.created_by END
+            FROM sales_delivery_records d
+            LEFT JOIN sales_orders o ON o.id=d.sales_order_id AND o.factory_id=d.factory_id
+            LEFT JOIN customers c ON c.id=d.customer_id AND c.factory_id=d.factory_id
+            WHERE d.factory_id=? AND d.id::text=?
+            """;
+
+    public void requireShipmentRecord(String factoryId, String id, AuthenticatedActor subject) {
+        List<Long> creators = recordCreatorIdsForSubject(factoryId, subject);
+        if (creators == null) return;
+        List<Long> owners = jdbc.query(SHIPMENT_OWNER_SQL, (rs, n) -> rs.getObject(1, Long.class), factoryId, id);
+        if (owners.size() != 1 || owners.get(0) == null || !creators.contains(owners.get(0)))
+            throw new BusinessException(403, "该记录不在当前数据范围或不存在");
+    }
+
     private static List<Long> forActor(AuthenticatedActor actor, String factoryId,
                                        DataScopeResolver resolver, JdbcTemplate jdbc) {
         if (actor.hasFactoryBypass()) return null;

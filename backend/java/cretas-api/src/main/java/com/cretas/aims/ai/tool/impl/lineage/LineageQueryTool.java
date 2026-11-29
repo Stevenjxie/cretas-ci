@@ -1,5 +1,10 @@
 package com.cretas.aims.ai.tool.impl.lineage;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.source.SourceIndividualQueryTool;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
@@ -66,6 +71,12 @@ public class LineageQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private SalesDeliveryRecordRepository salesDeliveryRecordRepository;
+
+    @Autowired
+    private ToolRbacGuard rbac;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
 
     /** 允许的 batch_type 取值 (per BatchLineageEdge.sourceType 枚举). */
     private static final Set<String> ALLOWED_BATCH_TYPES = Set.of(
@@ -205,10 +216,25 @@ public class LineageQueryTool extends AbstractBusinessTool {
         }
         int depthCap = Math.min(Math.max(1, maxDepth == null ? DEFAULT_MAX_DEPTH : maxDepth), MAX_DEPTH_CAP);
 
+        var caller = rbac.subjectOf(context)
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        boolean canReadShipments = caller.hasFactoryBypass()
+                || rbac.hasAnyPermission(context, "sales:read", "sales:read_write", "warehouse:read", "warehouse:read_write");
+        Map<String, Boolean> shipmentVisibility = new java.util.HashMap<>();
+        java.util.function.Predicate<String> visibleShipment = id -> canReadShipments && id != null && !id.isBlank()
+                && shipmentVisibility.computeIfAbsent(id, key -> canReadShipment(factoryId, key, caller));
+        boolean shipmentRoot = "SHIPMENT_RECORD".equals(batchType);
+        if (shipmentRoot && !canReadShipments) {
+            throw new BusinessException(403, "没有权限查询发货单，请使用原料、生产或成品批次号追溯");
+        }
+
         // 0) 批次号 → 主键。查不到就到此为止, ⛔ 不拿批号当主键往下查。
         if (batchNumber != null) {
             Optional<String> resolved = resolveBatchId(factoryId, batchType, batchNumber);
             if (resolved.isEmpty()) {
+                if (shipmentRoot) {
+                    throw new BusinessException(403, "该记录不在当前数据范围或不存在");
+                }
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("status", "BATCH_NOT_FOUND");
                 data.put("batchType", batchType);
@@ -219,6 +245,9 @@ public class LineageQueryTool extends AbstractBusinessTool {
                         data);
             }
             batchId = resolved.get();
+        }
+        if (shipmentRoot && !visibleShipment.test(batchId)) {
+            throw new BusinessException(403, "该记录不在当前数据范围或不存在");
         }
 
         log.info("lineage_query factoryId={} type={} id={} number={} dir={} depth={}",
@@ -235,10 +264,10 @@ public class LineageQueryTool extends AbstractBusinessTool {
         List<Map<String, Object>> ancestors = new ArrayList<>();
         List<Map<String, Object>> descendants = new ArrayList<>();
         if (!"DESCENDANTS".equals(direction)) {
-            flatten(section.getAncestors(), ancestors);
+            flatten(section.getAncestors(), ancestors, visibleShipment);
         }
         if (includeDescendants) {
-            flatten(section.getDescendants(), descendants);
+            flatten(section.getDescendants(), descendants, visibleShipment);
         }
 
         // 2) Direct edges with metadata (quantityUsed / unit / eventTime / meta)
@@ -246,13 +275,13 @@ public class LineageQueryTool extends AbstractBusinessTool {
         if (!"DESCENDANTS".equals(direction)) {
             for (BatchLineageEdge e :
                     edgeRepository.findByFactoryIdAndTargetIdAndTargetType(factoryId, batchId, batchType)) {
-                edges.add(serializeEdge(e, "UPSTREAM"));
+                if (visibleEdge(e, visibleShipment)) edges.add(serializeEdge(e, "UPSTREAM"));
             }
         }
         if (!"ANCESTORS".equals(direction)) {
             for (BatchLineageEdge e :
                     edgeRepository.findByFactoryIdAndSourceIdAndSourceType(factoryId, batchId, batchType)) {
-                edges.add(serializeEdge(e, "DOWNSTREAM"));
+                if (visibleEdge(e, visibleShipment)) edges.add(serializeEdge(e, "DOWNSTREAM"));
             }
         }
 
@@ -317,11 +346,28 @@ public class LineageQueryTool extends AbstractBusinessTool {
     // ──────────────────────────────────────────────────────────────────
 
     /** 按跳数分组的节点 → 扁平 map 列表。nodeType / nodeId / depth 三个老字段不动, 其余追加。 */
-    private static void flatten(List<TraceabilityDTO.LineageDepthGroup> groups, List<Map<String, Object>> into) {
+    private boolean canReadShipment(String factoryId, String id, AuthenticatedActor caller) {
+        try {
+            businessRowScope.requireShipmentRecord(factoryId, id, caller);
+            return true;
+        } catch (BusinessException denied) {
+            if (denied.getCode() != 403) throw denied;
+            return false;
+        }
+    }
+
+    private static boolean visibleEdge(BatchLineageEdge edge, java.util.function.Predicate<String> visibleShipment) {
+        return (!"SHIPMENT_RECORD".equals(edge.getSourceType()) || visibleShipment.test(edge.getSourceId()))
+                && (!"SHIPMENT_RECORD".equals(edge.getTargetType()) || visibleShipment.test(edge.getTargetId()));
+    }
+
+    private static void flatten(List<TraceabilityDTO.LineageDepthGroup> groups, List<Map<String, Object>> into,
+            java.util.function.Predicate<String> visibleShipment) {
         if (groups == null) return;
         for (TraceabilityDTO.LineageDepthGroup g : groups) {
             if (g == null || g.getNodes() == null) continue;
             for (TraceabilityDTO.LineageNode n : g.getNodes()) {
+                if ("SHIPMENT_RECORD".equals(n.getNodeType()) && !visibleShipment.test(n.getNodeId())) continue;
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("nodeType", n.getNodeType());
                 m.put("nodeId", n.getNodeId());

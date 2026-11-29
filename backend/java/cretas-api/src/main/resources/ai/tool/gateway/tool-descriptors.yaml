@@ -7911,7 +7911,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["finance:read", "procurement:read", "sales:read", "sales:read_write"]
     version: "1.0.0"
     domainTags: ["production", "demand", "planning"]
     overrideFlags:
@@ -7920,7 +7920,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: true
     governanceStatus: REVIEW_REQUIRED

@@ -598,6 +598,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
                 anyString(), any())).thenReturn(List.of(capacity));
         when(lines.findByIdAndFactoryIdAndDeletedAtIsNull("LINE-1", FACTORY)).thenReturn(Optional.of(line));
         var tool = new ProductionDemandQueryTool();
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.allowFactoryOrders(tool, FACTORY);
         var settingsRepository = mock(FactorySettingsRepository.class);
         var settings = new FactorySettings();
         settings.setTimezone("Asia/Tokyo");

@@ -190,6 +190,7 @@ class AIEnterpriseServiceStreamTest {
                         .build()));
 
         MockHttpServletRequest httpRequest = new MockHttpServletRequest();
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryCostRequest(service, httpRequest, "FACTORY-SSE", 77L);
         httpRequest.setAttribute("role", "finance_manager");
         return new Fixture(
                 service,

@@ -82,6 +82,11 @@ class LineageQueryToolTest {
     @Mock
     private SalesDeliveryRecordRepository salesDeliveryRecordRepository;
 
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateTraceFixture() {
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.allowFactoryOrders(tool, FACTORY_ID);
+    }
+
     // ============================================================
     // 既有用例 (字段名 / 状态码一个不动)
     // ============================================================
@@ -109,6 +114,7 @@ class LineageQueryToolTest {
     @DisplayName("UT-LQT-02: happy path (老用法 batch_type+batch_id) — 1 上游 + 2 下游 + 3 边, 既有字段名不变")
     @SuppressWarnings("unchecked")
     void happyPath() throws Exception {
+        when(rbac().hasAnyPermission(org.mockito.ArgumentMatchers.anyMap(), any(String[].class))).thenReturn(true);
         TraceabilityDTO.LineageSection section = section(
                 List.of(group(1, node("MATERIAL_BATCH", "MB-rice-001", "MB-rice-001", "大米", null))),
                 List.of(group(1, node("SHIPMENT_RECORD", "SHP-001", "DN-001", "客户A", null)),
@@ -150,6 +156,42 @@ class LineageQueryToolTest {
         // 老用法只给主键 ⇒ 不去任何批次仓库反查批次号
         verifyNoInteractions(productionBatchRepository, materialBatchRepository,
                 finishedGoodsBatchRepository, salesDeliveryRecordRepository);
+    }
+
+    @Test
+    void realToolEntryKeepsBatchTraceAndHidesOutOfScopeShipmentDetails() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        var caller = com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryActor(FACTORY_ID, 1L);
+        var scope = (com.cretas.aims.security.BusinessRowScope) ReflectionTestUtils.getField(tool, "businessRowScope");
+        when(rbac().hasAnyPermission(org.mockito.ArgumentMatchers.anyMap(), any(String[].class))).thenReturn(true);
+        org.mockito.Mockito.doAnswer(call -> {
+            if ("S-DENIED".equals(call.getArgument(1))) {
+                throw new com.cretas.aims.exception.BusinessException(403, "该记录不在当前数据范围或不存在");
+            }
+            return null;
+        }).when(scope).requireShipmentRecord(eq(FACTORY_ID), anyString(), eq(caller));
+        when(lineageGraphAssembler.assemble(eq(FACTORY_ID), eq(BATCH_TYPE), eq(BATCH_ID), anyInt(), eq(true), eq(false)))
+                .thenReturn(section(List.of(group(1, node("MATERIAL_BATCH", "source-fixture", "SOURCE", "原料", null))),
+                        List.of(group(1, node("SHIPMENT_RECORD", "S-ALLOWED", "D-ALLOWED", "授权客户", null),
+                                node("SHIPMENT_RECORD", "S-DENIED", "D-DENIED", "其他客户", null))), 0));
+        when(edgeRepository.findByFactoryIdAndSourceIdAndSourceType(FACTORY_ID, BATCH_ID, BATCH_TYPE))
+                .thenReturn(List.of(edge("FINISHED_TO_SHIPMENT", BATCH_TYPE, BATCH_ID,
+                        "SHIPMENT_RECORD", "S-DENIED", BigDecimal.ONE, "kg")));
+        var call = new com.cretas.aims.ai.dto.ToolCall();
+        call.setId("trace-scope-fixture");
+        call.setFunction(new com.cretas.aims.ai.dto.ToolCall.FunctionCall(tool.getToolName(), mapper.writeValueAsString(
+                Map.of("batch_type", BATCH_TYPE, "batch_id", BATCH_ID))));
+        String response = tool.execute(call, Map.of("factoryId", FACTORY_ID, "userId", 1L));
+
+        assertTrue(mapper.readTree(response).path("success").asBoolean());
+        assertTrue(response.contains("source-fixture") && response.contains("D-ALLOWED"));
+        assertFalse(response.contains("S-DENIED") || response.contains("D-DENIED") || response.contains("其他客户"));
+        verify(scope).requireShipmentRecord(FACTORY_ID, "S-ALLOWED", caller);
+    }
+
+    private com.cretas.aims.ai.tool.ToolRbacGuard rbac() {
+        return (com.cretas.aims.ai.tool.ToolRbacGuard) ReflectionTestUtils.getField(tool, "rbac");
     }
 
     @Test

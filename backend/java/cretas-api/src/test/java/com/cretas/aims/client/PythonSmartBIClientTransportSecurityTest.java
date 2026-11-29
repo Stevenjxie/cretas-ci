@@ -1,6 +1,7 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -451,6 +452,32 @@ class PythonSmartBIClientTransportSecurityTest {
                 "/api/smartbi/REST-1/revenue-report/prepare",
                 Map.of(), "../REST-1", "restaurant_manager")).isNull();
         assertThat(origin.getRequestCount()).isZero();
+    }
+
+    @Test
+    void scopedJsonAndSseRetainAuthenticatedIdentityWithoutRetainingAnalysis() throws Exception {
+        MockWebServer origin = startServer();
+        origin.enqueue(json(200, "{\"success\":true,\"answer\":\"fixture\"}"));
+        origin.enqueue(new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream")
+                .setBody("event: chunk\ndata: \"fixture\"\n\nevent: done\ndata: {\"success\":true,\"answer\":\"fixture\"}\n\n"));
+        PythonSmartBIClient client = newClient(origin, 0, "fixture-secret");
+
+        client.analyzeGeneralForScopedRead("REST-1", PythonGeneralAnalysisRequest.builder()
+                .message("授权范围成本").allowTenantDataFallback(false).build());
+        var query = new PythonSmartBIClient.GeneralAnalysisCall(
+                "授权范围成本", List.of(Map.of("batchId", 89)), "time_range_cost", null, false, 20, false);
+        client.streamGeneralAnalysisForScopedRead("REST-1", query, event -> {});
+
+        for (String path : List.of("/api/chat/general-analysis", "/api/chat/general-analysis-stream")) {
+            RecordedRequest outgoing = origin.takeRequest();
+            assertThat(outgoing.getPath()).isEqualTo(path);
+            assertThat(outgoing.getHeader(PythonSmartBIClient.NO_CAPTURE_HEADER)).isEqualTo("1");
+            assertThat(outgoing.getHeader("X-Factory-Id")).isEqualTo("REST-1");
+            assertThat(outgoing.getHeader("X-User-Id")).isEqualTo("7");
+            var body = new ObjectMapper().readTree(outgoing.getBody().readUtf8());
+            assertThat(body.path("session_id").asText("")).isEmpty();
+            assertThat(body.path("allow_tenant_data_fallback").asBoolean(true)).isFalse();
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductionBatch;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 /**
@@ -296,6 +297,10 @@ public interface ProcessingService {
      * @param failed 取成本数据失败、被丢掉的批次数
      */
     record TimeRangeBatches(List<Map<String, Object>> rows, int found, int overLimit, int failed) { }
+
+    /** Scoped cost analysis filters batch creators before computing costs or applying the row limit. */
+    List<Map<String, Object>> getScopedTimeRangeBatchesCostAnalysis(
+            String factoryId, LocalDateTime startDate, LocalDateTime endDate, List<Long> creatorIds);
 
     /** 与 {@link #getTimeRangeBatchesCostAnalysis} 同一份取数, 只是把截断和失败的数量也交给调用方。 */
     TimeRangeBatches getTimeRangeBatchesWithCounts(

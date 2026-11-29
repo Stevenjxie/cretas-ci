@@ -1,7 +1,9 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.dto.MobileDTO;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.AIEnterpriseService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,9 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
     @Autowired
     @Lazy
     private AIEnterpriseService aiEnterpriseService;
+
+    @Autowired
+    private ToolRbacGuard rbac;
 
     @Override
     public String getToolName() {
@@ -109,15 +114,19 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
 
         try {
-            MobileDTO.AICostAnalysisResponse costResponse = aiEnterpriseService.analyzeTimeRangeCost(
+            var subject = rbac.subjectOf(context)
+                    .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+            MobileDTO.AICostAnalysisResponse costResponse = aiEnterpriseService.analyzeTimeRangeCostForTool(
                     factoryId,
-                    null,
+                    subject,
                     startDate.atStartOfDay(),
                     endDate.plusDays(1).atStartOfDay(),
                     dimension,
-                    question,
-                    null
+                    question
             );
+            if (!Boolean.TRUE.equals(costResponse.getSuccess())) {
+                throw new BusinessException(422, costResponse.getErrorMessage());
+            }
 
             result.put("analysis", costResponse.getAnalysis());
             result.put("reportId", costResponse.getReportId());
@@ -127,6 +136,8 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
             result.put("analysisType", "趋势分析");
             result.put("message", "成本趋势分析完成，已生成各成本类别的变动趋势和环比分析。");
 
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("成本趋势分析AI服务暂不可用: {}", e.getMessage());
             result.put("period", startDate + " 至 " + endDate);

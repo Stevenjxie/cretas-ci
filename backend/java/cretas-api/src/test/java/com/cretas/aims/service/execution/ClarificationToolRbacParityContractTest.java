@@ -532,7 +532,7 @@ class ClarificationToolRbacParityContractTest {
             for (var unit : task.parse()) scanner.scan(unit, null);
             assertThat(declarations).as("会话缓存共用一个局部开关").singleElement().satisfies(gate ->
                     assertThat(conjuncts(gate.getInitializer())).contains("!writeOperation", "!boundRead",
-                            supplierCacheCheck, "!VOUCHER_REPORT_TOOLS.contains(tool.getToolName())"));
+                            supplierCacheCheck, "!ROW_SCOPED_READ_TOOLS.contains(tool.getToolName())"));
             assertThat(branches.stream().map(IfTree::getCondition).map(ClarificationToolRbacParityContractTest::conjuncts)
                     .filter(terms -> terms.stream().anyMatch(term -> term.startsWith("redundancyService.isRedundant("))))
                     .as("会话缓存读取受同一个开关约束").singleElement().satisfies(terms ->

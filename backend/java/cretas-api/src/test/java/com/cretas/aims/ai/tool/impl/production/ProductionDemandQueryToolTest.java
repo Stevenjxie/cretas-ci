@@ -36,6 +36,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class ProductionDemandQueryToolTest {
@@ -68,8 +70,30 @@ class ProductionDemandQueryToolTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.allowFactoryOrders(tool, "F006");
         injectObjectMapper(tool);
         ReflectionTestUtils.setField(tool, "clock", Clock.fixed(Instant.parse("2026-11-20T09:00:00Z"), ZoneOffset.UTC));
+    }
+
+    @Test
+    void toolEntryReadsOnlyCreatorScopedOrdersBeforeLoadingTheirLines() throws Exception {
+        var caller = com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryActor(FACTORY_ID, 1L);
+        var scope = (com.cretas.aims.security.BusinessRowScope) ReflectionTestUtils.getField(tool, "businessRowScope");
+        when(scope.recordCreatorIdsForSubject(FACTORY_ID, caller)).thenReturn(List.of(1L));
+        var allowed = new SalesOrder();
+        allowed.setId("scope-order-fixture");
+        allowed.setFactoryId(FACTORY_ID);
+        allowed.setCreatedBy(1L);
+        when(salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                eq(FACTORY_ID), eq(List.of(1L)), any(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(allowed)));
+        when(salesOrderItemRepository.findBySalesOrderId("scope-order-fixture")).thenReturn(List.of());
+
+        String response = tool.execute(com.cretas.aims.ai.dto.ToolCall.of("scope-fixture", tool.getToolName(), "{}"),
+                Map.of("factoryId", FACTORY_ID, "userId", 1L));
+        assertTrue(new com.fasterxml.jackson.databind.ObjectMapper().readTree(response).path("success").asBoolean());
+        verify(salesOrderItemRepository).findBySalesOrderId("scope-order-fixture");
+        verify(salesOrderRepository, never()).findByFactoryIdAndStatusInOrderByCreatedAtDesc(anyString(), any(), any());
     }
 
     @Test

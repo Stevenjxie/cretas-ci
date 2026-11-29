@@ -1,5 +1,9 @@
 package com.cretas.aims.ai.tool.impl.production;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.config.BusinessQueryPhrases;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -112,6 +116,17 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
     private SalesOrderRepository salesOrderRepository;
 
     @Autowired
+    private ToolRbacGuard rbac;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
+    @Override
+    public Set<String> getRequiredPermissions() {
+        return Set.of("sales:read", "sales:read_write", "finance:read", "procurement:read");
+    }
+
+    @Autowired
     private SalesOrderItemRepository salesOrderItemRepository;
 
     @Autowired
@@ -182,9 +197,21 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             maxRows = 20;
         }
 
-        // 1. 获取所有 active SO + 行项目
-        List<SalesOrder> activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
-                factoryId, ACTIVE_SO_STATUSES, PageRequest.of(0, 500));
+        var subject = rbac.subjectOf(context)
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        List<Long> creators = businessRowScope.recordCreatorIdsForSubject(factoryId, subject);
+        // 1. Only aggregate lines belonging to orders the subject can read.
+        PageRequest firstPage = PageRequest.of(0, 500);
+        List<SalesOrder> activeOrders;
+        if (creators == null) {
+            activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
+                    factoryId, ACTIVE_SO_STATUSES, firstPage);
+        } else if (creators.isEmpty()) {
+            activeOrders = List.of();
+        } else {
+            activeOrders = salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                    factoryId, creators, ACTIVE_SO_STATUSES, firstPage).getContent();
+        }
         if (activeOrders.isEmpty()) {
             return buildSimpleResult(say("noOpenOrders"),
                     buildEmptyEnvelope());

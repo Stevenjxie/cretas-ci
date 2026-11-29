@@ -566,6 +566,11 @@ public class PythonSmartBIClient {
         return analyzeGeneral(PythonAnalysisIdentity.forFactory(factoryId), generalAnalysisCall(analysisRequest), true);
     }
 
+    public PythonGeneralAnalysisResponse analyzeGeneralForScopedRead(
+            String factoryId, PythonGeneralAnalysisRequest analysisRequest) throws IOException {
+        return analyzeGeneral(PythonAnalysisIdentity.forFactory(factoryId), generalAnalysisCall(analysisRequest), true, true);
+    }
+
     private static GeneralAnalysisCall generalAnalysisCall(PythonGeneralAnalysisRequest analysisRequest)
             throws IOException {
         if (analysisRequest == null) {
@@ -601,6 +606,12 @@ public class PythonSmartBIClient {
             PythonAnalysisIdentity identity,
             GeneralAnalysisCall analysisRequest,
             boolean withoutCapture) throws IOException {
+        return analyzeGeneral(identity, analysisRequest, withoutCapture, !withoutCapture);
+    }
+
+    private PythonGeneralAnalysisResponse analyzeGeneral(
+            PythonAnalysisIdentity identity, GeneralAnalysisCall analysisRequest,
+            boolean withoutCapture, boolean forwardAccessContext) throws IOException {
         if (analysisRequest == null) {
             throw new IOException("Python SmartBI general analysis request is invalid");
         }
@@ -611,10 +622,11 @@ public class PythonSmartBIClient {
             String requestJson = serializeBoundedGeneralAnalysisRequest(analysisRequest);
             Request.Builder builder = identity.apply(new Request.Builder()
                     .url(url)
-                    .post(RequestBody.create(JSON, requestJson)), !withoutCapture);
+                    .post(RequestBody.create(JSON, requestJson)), forwardAccessContext);
             if (withoutCapture) {
                 builder.header(NO_CAPTURE_HEADER, "1");
-            } else {
+            }
+            if (forwardAccessContext) {
                 forwardLevel(identity.factoryId(), builder);
             }
 
@@ -640,6 +652,16 @@ public class PythonSmartBIClient {
             String userRole,
             GeneralAnalysisCall analysisRequest,
             GeneralAnalysisEventConsumer consumer) throws IOException {
+        streamGeneralAnalysis(factoryId, analysisRequest, consumer, false);
+    }
+
+    public void streamGeneralAnalysisForScopedRead(String factoryId, GeneralAnalysisCall analysisRequest,
+            GeneralAnalysisEventConsumer consumer) throws IOException {
+        streamGeneralAnalysis(factoryId, analysisRequest, consumer, true);
+    }
+
+    private void streamGeneralAnalysis(String factoryId, GeneralAnalysisCall analysisRequest,
+            GeneralAnalysisEventConsumer consumer, boolean withoutCapture) throws IOException {
         if (analysisRequest == null || consumer == null) {
             throw new IOException("Python SmartBI general analysis stream request is invalid");
         }
@@ -654,6 +676,7 @@ public class PythonSmartBIClient {
                 .header("Accept", "text/event-stream")
                 .post(RequestBody.create(JSON, requestJson)), true);
         forwardLevel(identity.factoryId(), builder);
+        if (withoutCapture) builder.header(NO_CAPTURE_HEADER, "1");
 
         if (!circuitBreaker.isCallPermitted()) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");

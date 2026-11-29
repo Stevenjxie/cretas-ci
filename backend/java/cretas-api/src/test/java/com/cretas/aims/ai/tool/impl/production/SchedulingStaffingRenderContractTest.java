@@ -70,6 +70,7 @@ class SchedulingStaffingRenderContractTest {
         lines = mock(ProductionLineRepository.class);
         caps = mock(ProductionLineCapacityConfigRepository.class);
         demandTool = new ProductionDemandQueryTool();
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.allowFactoryOrders(demandTool, "F006");
         ReflectionTestUtils.setField(demandTool, "factorySettingsRepository", mock(FactorySettingsRepository.class));
         ReflectionTestUtils.setField(demandTool, "salesOrderRepository", orders);
         ReflectionTestUtils.setField(demandTool, "salesOrderItemRepository", items);

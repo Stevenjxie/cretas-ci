@@ -81,9 +81,9 @@ haccp_checkpoint_review	CODES	production:read,production:read_write,quality:read
 haccp_status_query	CODES	production:read,production:read_write,quality:read,quality:read_write
 hr_leave_submit	CODES	hr:read,hr:read_write
 income_statement_query	CODES	finance:read,finance:read_write
-indicator_alert	ROLES	factory_super_admin,operator,permission_admin
-indicator_comparison	ROLES	factory_super_admin,operator,permission_admin
-indicator_query	ROLES	factory_super_admin,operator,permission_admin
+indicator_alert	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
+indicator_comparison	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
+indicator_query	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
 ingredient_nutrition_fact_query	CODES	quality:read,quality:read_write
 leave_balance_query	CODES	hr:read,hr:read_write
 leave_request_query	CODES	hr:read_write
@@ -121,6 +121,7 @@ pricing_strategy_toggle	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_strategy_update	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_test_calculate	ROLES	factory_super_admin,finance_manager,permission_admin,sales_manager
 product_sales_ranking	CODES	sales:read,sales:read_write
+production_demand_query	CODES	finance:read,procurement:read,sales:read,sales:read_write
 production_line_output_rank	CODES	production:read,production:read_write
 production_plan_create	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 purchase_order_detail	CODES	finance:read,procurement:read,procurement:read_write,warehouse:read,warehouse:read_write
@@ -144,7 +145,6 @@ report_anomaly	CODES	finance:read,finance:read_write,procurement:price:view
 report_benefit_overview	CODES	finance:read,finance:read_write,procurement:price:view
 report_bom_cost	CODES	analytics:read_write
 report_bom_cost_rank	CODES	analytics:read_write
-report_labor_cost_share	CODES	analytics:read_write
 report_cost_query	CODES	analytics:read_write
 report_cost_trend_analysis	CODES	analytics:read_write
 report_cost_variance	CODES	finance:read,finance:read_write,procurement:price:view
@@ -154,6 +154,7 @@ report_finance	CODES	finance:read,finance:read_write,procurement:price:view	ALSO
 report_finance_ratio	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
 report_inventory	CODES	finance:read,finance:read_write,procurement:price:view
 report_kpi	CODES	finance:read,finance:read_write,procurement:price:view
+report_labor_cost_share	CODES	analytics:read_write
 report_mrp_calculation	CODES	finance:read,finance:read_write,procurement:price:view
 report_oee	CODES	finance:read,finance:read_write,procurement:price:view
 report_payment_status	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
@@ -195,13 +196,13 @@ ssop_execution_today	CODES	quality:read,quality:read_write
 ssop_monthly_audit_report	CODES	quality:read,quality:read_write
 ssop_procedure_create	CODES	quality:read_write
 ssop_production_gate_check	CODES	production:read,production:read_write,quality:read,quality:read_write
-system_finding_action_plan	CODES	inventory:read,inventory:read_write
 stock_alert	CODES	inventory:read,inventory:read_write,warehouse:read,warehouse:read_write
 supplier_can_order_check	CODES	procurement:read,procurement:read_write
 supplier_delivery_eta	ROLES	factory_super_admin,permission_admin,procurement_manager
 supplier_qualification_create	CODES	procurement:read_write
 supplier_qualification_lookup	CODES	procurement:read,procurement:read_write
 supplier_qualification_query_expiring	CODES	procurement:read,procurement:read_write
+system_finding_action_plan	CODES	inventory:read,inventory:read_write
 transfer_detail	CODES	inventory:read,inventory:write,warehouse:read,warehouse:read_write
 transfer_list	CODES	inventory:read,inventory:write
 transfer_statistics	CODES	inventory:read,inventory:write,report:read

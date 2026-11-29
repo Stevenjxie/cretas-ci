@@ -1,5 +1,9 @@
 package com.cretas.aims.ai.tool.impl.production;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
@@ -68,6 +72,12 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
 
     @Autowired
     private SalesOrderItemRepository salesOrderItemRepository;
+
+    @Autowired
+    private ToolRbacGuard rbac;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
 
     @Override
     public String getToolName() {
@@ -156,7 +166,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     protected Map<String, Object> doPreview(String factoryId,
                                               Map<String, Object> params,
                                               Map<String, Object> context) {
-        ValidationContext vc = validateAndCompute(factoryId, params);
+        ValidationContext vc = validateAndCompute(factoryId, params, context);
         if (vc.errorResult != null) {
             return vc.errorResult;
         }
@@ -215,7 +225,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId,
                                               Map<String, Object> params,
                                               Map<String, Object> context) throws Exception {
-        ValidationContext vc = validateAndCompute(factoryId, params);
+        ValidationContext vc = validateAndCompute(factoryId, params, context);
         if (vc.errorResult != null) {
             return vc.errorResult;
         }
@@ -298,7 +308,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
 
     // ==================== 内部 helper ====================
 
-    private ValidationContext validateAndCompute(String factoryId, Map<String, Object> params) {
+    private ValidationContext validateAndCompute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         ValidationContext vc = new ValidationContext();
 
         vc.productTypeId = getString(params, "productTypeId");
@@ -343,17 +353,19 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         }
 
         vc.salesOrderId = getString(params, "salesOrderId");
+        var subject = rbac.subjectOf(context)
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        List<Long> creators = businessRowScope.creatorIdsForSubject(factoryId, subject);
         // 校验 SO + 提取 orderNumber (R2 context)
         if (vc.salesOrderId != null && !vc.salesOrderId.isBlank()) {
-            salesOrderRepository.findById(vc.salesOrderId).ifPresent(so -> {
-                if (factoryId.equals(so.getFactoryId())) {
-                    vc.salesOrderNumber = so.getOrderNumber();
-                }
-            });
+            var order = salesOrderRepository.findByIdAndFactoryId(vc.salesOrderId, factoryId)
+                    .filter(so -> creators == null || so.getCreatedBy() != null && creators.contains(so.getCreatedBy()))
+                    .orElseThrow(() -> new BusinessException(403, "来源订单不存在或不在当前账号的数据范围内"));
+            vc.salesOrderNumber = order.getOrderNumber();
         }
 
         // 计算 maxAllowed (净缺量)
-        computeMaxAllowed(factoryId, vc);
+        computeMaxAllowed(factoryId, vc, creators);
         if (vc.quantity.compareTo(vc.maxAllowed) > 0) {
             vc.errorResult = buildErr(String.format(
                     "起产量 %s 超过当前净缺量上限 %s — 已扣已发货 %s 和在产 %s. 请减少数量或先取消在产批次.",
@@ -367,11 +379,20 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         return vc;
     }
 
-    private void computeMaxAllowed(String factoryId, ValidationContext vc) {
+    private void computeMaxAllowed(String factoryId, ValidationContext vc, List<Long> creators) {
         BigDecimal demand = BigDecimal.ZERO;
         // 1. 累加同 productTypeId 的 active SO 行 pending
-        List<SalesOrder> activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
-                factoryId, ACTIVE_SO_STATUSES, org.springframework.data.domain.PageRequest.of(0, 500));
+        var firstPage = org.springframework.data.domain.PageRequest.of(0, 500);
+        List<SalesOrder> activeOrders;
+        if (creators == null) {
+            activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
+                    factoryId, ACTIVE_SO_STATUSES, firstPage);
+        } else if (creators.isEmpty()) {
+            activeOrders = List.of();
+        } else {
+            activeOrders = salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                    factoryId, creators, ACTIVE_SO_STATUSES, firstPage).getContent();
+        }
         for (SalesOrder so : activeOrders) {
             List<SalesOrderItem> items = salesOrderItemRepository.findBySalesOrderId(so.getId());
             for (SalesOrderItem item : items) {
