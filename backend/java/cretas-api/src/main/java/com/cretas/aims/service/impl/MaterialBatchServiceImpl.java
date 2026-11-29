@@ -1589,11 +1589,25 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
     @Override
     @DataScope("created_by")
     public List<Map<String, Object>> getLowStockWarnings(String factoryId) {
+        return assessLowStock(factoryId).warnings();
+    }
+
+    @Override
+    @DataScope("created_by")
+    public LowStockAssessment assessLowStock(String factoryId) {
+        return assessLowStock(factoryId, null);
+    }
+
+    @Override
+    @DataScope("created_by")
+    public LowStockAssessment assessLowStock(String factoryId, String materialCategory) {
         List<Map<String, Object>> warnings = new ArrayList<>();
+        List<UnconfiguredMaterial> missingThresholds = new ArrayList<>();
+        int visibleMaterialCount = 0;
 
         DataScopeContext dsCtx = inventoryScope(factoryId);
 
-        List<String> visibleMaterialTypeIds = null;
+        Set<String> visibleMaterialTypeIds = null;
 
         // 1. 获取所有激活的原材料类型（含 minStock 阈值）
         List<com.cretas.aims.entity.RawMaterialType> materialTypes =
@@ -1604,9 +1618,9 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         if (dsCtx != null && dsCtx.isFiltered()) {
             List<Long> chain = inventoryCreatorIds(dsCtx);
             if (chain == null || chain.isEmpty()) {
-                return warnings;
+                return new LowStockAssessment(0, warnings, missingThresholds);
             }
-            visibleMaterialTypeIds = new ArrayList<>();
+            visibleMaterialTypeIds = new HashSet<>();
             for (MaterialBatch batch : materialBatchRepository
                     .findByFactoryIdAndCreatedByIn(factoryId, chain, Pageable.unpaged()).getContent()) {
                 if (batch.getMaterialTypeId() != null) {
@@ -1634,9 +1648,14 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
             if (visibleMaterialTypeIds != null && !visibleMaterialTypeIds.contains(mt.getId())) {
                 continue;
             }
+            if (materialCategory != null && !materialCategory.isBlank() && !materialCategory.equals(mt.getCategory())) {
+                continue;
+            }
+            visibleMaterialCount++;
             BigDecimal minStock = mt.getMinStock();
             if (minStock == null || minStock.compareTo(BigDecimal.ZERO) <= 0) {
-                continue; // 未设置安全库存
+                missingThresholds.add(new UnconfiguredMaterial(mt.getId(), mt.getName()));
+                continue;
             }
 
             BigDecimal currentStock = stockMap.getOrDefault(mt.getId(), BigDecimal.ZERO);
@@ -1679,7 +1698,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         });
 
         log.info("低库存预警查询: factoryId={}, 预警数量={}", factoryId, warnings.size());
-        return warnings;
+        return new LowStockAssessment(visibleMaterialCount, warnings, missingThresholds);
     }
 
     private static BigDecimal valueOrZero(BigDecimal value) {

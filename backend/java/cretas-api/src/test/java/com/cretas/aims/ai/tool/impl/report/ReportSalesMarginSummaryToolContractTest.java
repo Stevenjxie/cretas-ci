@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -22,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ReportSalesMarginSummaryToolContractTest {
@@ -74,7 +79,49 @@ class ReportSalesMarginSummaryToolContractTest {
     }
 
     private JsonNode run() throws Exception {
-        return mapper.readTree(tool.execute(ToolCall.of("t1", "report_sales_margin_summary", "{}"), Map.of("factoryId", "F1", "userId", 1L)));
+        return run("{}");
+    }
+
+    private JsonNode run(String args) throws Exception {
+        return mapper.readTree(tool.execute(ToolCall.of("t1", "report_sales_margin_summary", args), Map.of("factoryId", "F1", "userId", 1L)));
+    }
+
+    @Test
+    void explicitPreviousMonthDatesReachSalesQueryAndOverrideRelativePeriod() throws Exception {
+        LocalDate start = LocalDate.of(2026, 10, 1);
+        LocalDate end = LocalDate.of(2026, 10, 31);
+        when(query.fetch("F1", start, end))
+                .thenReturn(OperatingReportGrossMarginQuery.payload(
+                        List.of(row("A", "卤牛肉", "230", "230", "100")), false));
+        JsonNode properties = mapper.valueToTree(tool.getParametersSchema().get("properties"));
+        assertEquals("date", properties.path("startDate").path("format").asText());
+        assertEquals("date", properties.path("endDate").path("format").asText());
+
+        String args = mapper.writeValueAsString(Map.of(
+                "startDate", start.toString(), "endDate", end.toString(), "period", "this_month"));
+        JsonNode result = mapper.readTree(tool.execute(
+                ToolCall.of("t1", "report_sales_margin_summary", args), Map.of("factoryId", "F1", "userId", 1L)));
+        JsonNode data = result.path("data").path("data");
+        assertEquals(start.toString(), data.path("period").path("startDate").asText());
+        assertEquals(end.toString(), data.path("period").path("endDate").asText());
+        assertEquals(230.0, data.path("revenue").asDouble(), 0.001);
+        verify(query).fetch("F1", start, end);
+        verifyNoMoreInteractions(query);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "2026-10-31, 2026-10-01, 开始日期不能晚于结束日期",
+            "2026-02-30, 2026-10-31, 日期格式应为 yyyy-MM-dd",
+            "2026-10-01, 2026/10/31, 日期格式应为 yyyy-MM-dd"
+    })
+    void rejectsReversedOrInvalidDatesBeforeReadingSales(String start, String end, String error) throws Exception {
+        JsonNode result = run(mapper.writeValueAsString(Map.of(
+                "startDate", start, "endDate", end, "period", "this_month")));
+
+        verifyNoInteractions(query);
+        assertFalse(result.path("success").asBoolean(true), result::toString);
+        assertTrue(result.path("error").asText().contains(error), result::toString);
     }
 
     @Test

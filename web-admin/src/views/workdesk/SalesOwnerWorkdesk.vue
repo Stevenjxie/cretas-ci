@@ -681,46 +681,11 @@ function previewAlertType(preview: { status?: string }): 'warning' | 'info' | 's
   return 'info';
 }
 
-async function callReadIntent(input: string, intentCode?: string, context?: Record<string, unknown>): Promise<ExecuteResponse> {
+async function callReadIntent(input: string, intentCode?: string): Promise<ExecuteResponse> {
   if (props.employeeNavigationPending) throw new WorkdeskScopeChangedError();
-  return scopedRequests.run(() => employeeIntent.execute(input, context, { intentCode }));
-}
-
-/**
- * Parse month from user input. Returns canonical "YYYY-MM" or undefined.
- * Mirror logic in WarehouseKeeperWorkdesk.vue (kept inline rather than extracted
- * to a shared helper to keep this PR diff narrow per Q6 Option B scope).
- */
-function parseMonthFromInput(input: string): string | undefined {
-  if (!input) return undefined;
-  const isoMatch = input.match(/(\d{4})[-/](\d{1,2})/);
-  if (isoMatch) return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}`;
-  const cnYearMatch = input.match(/(\d{4})年(\d{1,2})月/);
-  if (cnYearMatch) return `${cnYearMatch[1]}-${String(cnYearMatch[2]).padStart(2, '0')}`;
-  if (input.includes('本月') || input.includes('这个月') || input.includes('当月')) {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  }
-  if (input.includes('上月') || input.includes('上个月') || input.includes('上一个月')) {
-    const now = new Date();
-    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
-  }
-  const cnMonthMatch = input.match(/(?<![\d年])(\d{1,2})月(?:份)?/);
-  if (cnMonthMatch) {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(cnMonthMatch[1]).padStart(2, '0')}`;
-  }
-  return undefined;
-}
-
-function looksLikeRestaurantEconomicsQuery(input: string): boolean {
-  if (!input) return false;
-  const economicsKeywords = [
-    '损溢', '损益', '亏', '利润', '毛利', '成本',
-    '盈利', '赚', 'P&L', 'p&l', '经营',
-  ];
-  return economicsKeywords.some((k) => input.includes(k));
+  return scopedRequests.run(() => intentCode
+    ? employeeIntent.execute(input, undefined, { intentCode })
+    : employeeIntent.ask(input));
 }
 
 async function triggerFollowupQuery() {
@@ -741,18 +706,7 @@ async function sendQuery(forceFollowup = false) {
 
   try {
     const intentCode = forceFollowup ? 'DAILY_CUSTOMER_FOLLOWUP' : undefined;
-    // Sprint 11 Q6 Option B: attach context.month for restaurant-economics queries
-    // (default "上月" per customer's most common ask).
-    let context: Record<string, unknown> | undefined;
-    if (!forceFollowup && looksLikeRestaurantEconomicsQuery(userInput.value)) {
-      const month = parseMonthFromInput(userInput.value) ?? (() => {
-        const now = new Date();
-        const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
-      })();
-      context = { month };
-    }
-    const response = await callReadIntent(userInput.value, intentCode, context);
+    const response = await callReadIntent(userInput.value, intentCode);
     responseStatus.value = response.status || '';
     // 🔴 后端的 WRITE_CONFIRM_REQUIRED / NEED_MORE_INFO / PERMISSION_DENIED 等回执
     //    不是答案。判据见 utils/intentResponseStatus.ts。
