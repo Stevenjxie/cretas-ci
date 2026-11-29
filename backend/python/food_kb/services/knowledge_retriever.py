@@ -29,13 +29,13 @@ RRF_K = 60
 # BM25 hybrid search toggle
 BM25_ENABLED = True
 TOOL_SIMILARITY_THRESHOLD = 0.55
-_RECALL_ORDER_SOURCE = "《食品召回管理办法》（国家市场监督管理总局令第122号，2026-12-01起施行）"
-# Reviewed public sources in the B037 recall corpus. A missing owner or the
-# regulation category alone does not establish that a document is public.
-_REVIEWED_PUBLIC_REGULATIONS = (
-    (_RECALL_ORDER_SOURCE, "食品召回管理办法"),
-    ("《食品安全法》第六十三条；" + _RECALL_ORDER_SOURCE, "食品安全法"),
-)
+# Mini only covers the B037 documents on this release allowlist. Future public
+# regulations and standards require a trusted publication workflow or review
+# of their exact document IDs and UTF-8 body versions.
+_MINI_PUBLIC_DOCUMENT_SHA256 = {
+    42106: "d55ac79ff266b9ce70ca0ed186cf28fa3a489224924f7aa20c44b8e6683bc737",
+    42108: "de596565ff5e440f1d46ebeb075562357852d8619fdf67890d074d19b44583a8",
+}
 
 CHUNK_SUFFIX_RE = re.compile(r"\s*\(#\d+\)\s*$")
 
@@ -45,19 +45,15 @@ class FoodKnowledgeUnavailable(RuntimeError):
 
 
 def _public_regulation_predicate(params: list) -> str:
-    sources, laws = zip(*_REVIEWED_PUBLIC_REGULATIONS)
-    params.extend([list(sources), list(laws)])
-    source_param, law_param = len(params) - 1, len(params)
+    params.extend([list(_MINI_PUBLIC_DOCUMENT_SHA256), list(_MINI_PUBLIC_DOCUMENT_SHA256.values())])
+    id_param, sha_param = len(params) - 1, len(params)
     return f"""
         AND metadata->>'factory_id' IS NULL
         AND subcategory IS NULL
         AND category = 'regulation'
-        AND EXISTS (
-            SELECT 1
-            FROM unnest(${source_param}::text[], ${law_param}::text[]) AS reviewed(source_name, law_name)
-            WHERE reviewed.source_name = food_knowledge_documents.source
-              AND reviewed.law_name = metadata->>'law'
-        )
+        AND id = ANY(${id_param}::bigint[])
+        AND encode(sha256(convert_to(content, 'UTF8')), 'hex') =
+            (${sha_param}::text[])[array_position(${id_param}::bigint[], id::bigint)]
     """
 
 
@@ -152,8 +148,8 @@ class KnowledgeRetriever:
             include_expired: Whether to include expired documents
             source_names: Optional canonical source allow-list. Use this when a
                 reviewed manual must be authoritative for a scoped product flow.
-            public_regulations_only: Restrict SQL to reviewed, unowned public
-                regulations and keep candidate text out of external reranking.
+            public_regulations_only: Require allowlisted public document IDs and
+                body versions in SQL. Keep candidate text out of external reranking.
 
         Returns:
             List of KnowledgeDocument sorted by relevance
