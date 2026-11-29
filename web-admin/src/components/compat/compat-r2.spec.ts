@@ -174,6 +174,22 @@ it('页签切换保留命名值、标题与内容，并执行 beforeLeave', asyn
   expect(wrapper.text()).toContain('内容乙');
 });
 
+it('外部路由切换后保留已经挂载的懒加载页签', async () => {
+  const wrapper = mountCompat(compat.CompatTabs, {
+    props: { modelValue: 'a' },
+    slots: { default: () => [
+      h(compat.CompatTabPane, { name: 'a', lazy: true }, () => '第一张'),
+      h(compat.CompatTabPane, { name: 'b', lazy: true }, () => '第二张'),
+    ] },
+  });
+  expect(wrapper.text()).toContain('第一张');
+  expect(wrapper.text()).not.toContain('第二张');
+  await wrapper.setProps({ modelValue: 'b' });
+  expect(wrapper.text()).toContain('第一张');
+  expect(wrapper.text()).toContain('第二张');
+  expect(wrapper.emitted('tab-change')).toBeUndefined();
+});
+
 it('折叠面板保留业务 name 与标题插槽', () => {
   const wrapper = mountCompat(compat.CompatCollapse, { props: { accordion: true, modelValue: '' },
     slots: { default: () => h(compat.CompatCollapseItem, { name: 7 }, { title: () => '面板', default: () => '内容' }) } });
