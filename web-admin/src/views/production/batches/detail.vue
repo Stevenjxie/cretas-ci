@@ -39,13 +39,16 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const batchId = computed(() => route.params.id as string);
+const batch = ref<TableRow | null>(null);
+const isSettlementHistory = computed(() => Boolean(batch.value?.settlementReversalLogId));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
-const canWrite = computed(() => permissionStore.canWrite('production'));
+const canWrite = computed(() => !isSettlementHistory.value && permissionStore.canWrite('production'));
 useNativeDemoAdapters('production-batch-detail-native-demo', createNativeProductionAdapters({
   canWrite: () => canWrite.value,
   canViewPrice: () => canViewPrice.value,
 }, ['supplemental-costs']));
 const canViewBatchQuality = computed(() => permissionStore.canAccess('quality')
+  && !isSettlementHistory.value
   && Boolean(factoryId.value) && batch.value?.factoryId === factoryId.value
   && Number.isSafeInteger(batch.value?.id) && Number(batch.value?.id) > 0
   && String(batch.value?.id) === batchId.value);
@@ -205,10 +208,9 @@ async function saveAssignments() {
 //  1. isEditMode 反映 query 状态
 //  2. 顶部 header 显示 mode tag (查看 / 编辑)
 //  3. 仅 edit 模式显示"返回列表编辑"按钮 (跳 list.vue 触发 edit dialog)
-const isEditMode = computed(() => route.query.mode === 'edit');
+const isEditMode = computed(() => !isSettlementHistory.value && route.query.mode === 'edit');
 
 const loading = ref(false);
-const batch = ref<TableRow | null>(null);
 interface StageRecordRow {
   id?: number;
   stageName?: string | null;
@@ -300,7 +302,11 @@ async function loadData() {
       batch.value = batchRes.value.data;
       // Once we know productionBatchId (= batchId), load consumption records.
       // Endpoint path uses productionBatchId param name; for batches, batchId === productionBatchId.
-      await Promise.allSettled([loadConsumptions(), loadBatchCost()]);
+      if (!isSettlementHistory.value) {
+        await Promise.allSettled([loadConsumptions(), loadBatchCost()]);
+      } else {
+        consumptions.value = [];
+      }
     } else {
       ElMessage.error('加载批次详情失败');
     }
@@ -360,7 +366,8 @@ async function loadBatchCost() {
   const isCurrent = () => costPageActive && request === costRequestSequence && identity === costIdentity()
     && costBatchMatches.value && batch.value?.batchNumber === expectedBatch;
   batchCost.value = null; batchCostError.value = ''; batchCostLoading.value = false;
-  if (!factoryId.value || !expectedBatch || !costBatchMatches.value || !canViewPrice.value || !costPageActive) return;
+  if (!factoryId.value || !expectedBatch || !costBatchMatches.value || !canViewPrice.value
+      || !costPageActive || isSettlementHistory.value) return;
   batchCostLoading.value = true;
   try {
     const batchNumber = encodeURIComponent(String(expectedBatch));
@@ -1006,7 +1013,10 @@ function goToReversalList() {
         <div class="header-left">
           <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
           <h2 class="batch-title">{{ batch.batchNumber }}</h2>
-          <el-tag :type="getStatusType(batch.status)" size="large">
+          <el-tag v-if="isSettlementHistory" type="info" size="large">
+            {{ evidenceText('production.batchHistory.archived') }}
+          </el-tag>
+          <el-tag v-else :type="getStatusType(batch.status)" size="large">
             {{ getStatusText(batch.status) }}
           </el-tag>
           <!-- Issue #760: 显式标记当前模式 -->
@@ -1030,14 +1040,28 @@ function goToReversalList() {
             @click="openReversalDialog"
           >撤回整单</el-button>
           <!-- Bug2 修复: 本页只读, 报工/工时录入入口在生产计划页, 头部加直达按钮 (次入口, 主提示见下方 banner) -->
-          <el-button type="success" plain @click="goToProcessEntry">前往逐道录入</el-button>
+          <el-button v-if="!isSettlementHistory" type="success" plain @click="goToProcessEntry">前往逐道录入</el-button>
           <el-button :icon="Refresh" @click="loadData">刷新</el-button>
         </div>
       </div>
 
+      <el-alert v-if="isSettlementHistory" type="info" :closable="false" show-icon>
+        <template #title>
+          {{ batch.replacementSettlementNumber == null
+            ? evidenceText('production.batchHistory.awaitingReplacement')
+            : evidenceText('production.batchHistory.replaced', { number: batch.replacementSettlementNumber }) }}
+          <RouterLink
+            v-if="batch.replacementBatchId != null"
+            :to="{ name: 'ProductionBatchDetail', params: { id: String(batch.replacementBatchId) } }"
+            class="ml-2 text-primary underline"
+          >{{ evidenceText('production.batchHistory.openReplacement') }}</RouterLink>
+        </template>
+      </el-alert>
+
       <!-- Bug2 修复 (fool-proof-design.md Rule 5): 本页全程只读, 明确告知报工/工时录入的真实入口,
            避免用户走"批次→详情"这条路径却找不到任何写入功能 (死胡同) -->
       <el-alert
+        v-if="!isSettlementHistory"
         type="info"
         :closable="false"
         show-icon
@@ -1168,7 +1192,7 @@ function goToReversalList() {
         </el-card>
 
         <!-- Cost Breakdown: only the current authoritative batch response can supply money. -->
-        <el-card v-if="canViewPrice" shadow="never" class="detail-card" data-testid="batch-cost-evidence">
+        <el-card v-if="canViewPrice && !isSettlementHistory" shadow="never" class="detail-card" data-testid="batch-cost-evidence">
           <template #header>
             <div class="cost-card-header">
               <div class="cost-card-title">
@@ -1953,7 +1977,7 @@ function goToReversalList() {
             :factory-id="factoryId"
             :refresh-key="attachmentRefreshKey"
           />
-          <div style="margin-top: 12px">
+          <div v-if="!isSettlementHistory" style="margin-top: 12px">
             <AttachmentUploadButton
               entity-type="PRODUCTION_BATCH"
               :entity-id="String(batchId)"

@@ -176,7 +176,7 @@ public class ProcessingController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
             @PathVariable @Parameter(description = "批次ID", example = "123") String batchId) {
         log.info("获取批次详情: factoryId={}, batchId={}", factoryId, batchId);
-        ProductionBatch batch = processingService.getBatchById(factoryId, batchId);
+        ProductionBatch batch = processingService.getBatchDetail(factoryId, batchId);
         return ApiResponse.success(batch);
     }
 

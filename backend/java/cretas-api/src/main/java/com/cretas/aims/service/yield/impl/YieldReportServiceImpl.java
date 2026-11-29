@@ -50,6 +50,7 @@ import com.cretas.aims.repository.workflow.WorkflowTaskPortRepository;
 import com.cretas.aims.entity.workflow.WorkflowTaskPort;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.wip.WipInventoryService;
+import com.cretas.aims.service.workprocess.WorkProcessTaskService;
 import com.cretas.aims.service.yield.CostReconcileService;
 import com.cretas.aims.service.yield.YieldCalculationService;
 import com.cretas.aims.service.yield.YieldReportService;
@@ -57,6 +58,7 @@ import com.cretas.aims.utils.ReportAuthGuard;
 import com.cretas.aims.util.BackdateWindowValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -119,6 +121,7 @@ public class YieldReportServiceImpl implements YieldReportService {
     private final com.cretas.aims.repository.ProductWorkProcessRepository productWorkProcessRepository;
     private final CostReconcileService costReconcileService;
     private final ProcessSheetRowRepository processSheetRowRepository;
+    private final EntityManager entityManager;
 
     @Autowired
     private com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
@@ -277,7 +280,22 @@ public class YieldReportServiceImpl implements YieldReportService {
         if (pb == null) {
             return null;
         }
-        ProductionBatchStatus st = pb.getStatus();
+        if (isWorkflowReport(pb)) {
+            // 整单撤回和 Workflow 逐道录入先锁计划，再锁批次。
+            String planId = pb.getProductionPlanId();
+            productionPlanRepository.findByIdAndFactoryId(planId, factoryId)
+                    .flatMap(plan -> productionPlanRepository.findByIdForUpdate(planId))
+                    .filter(plan -> factoryId.equals(plan.getFactoryId()))
+                    .orElseThrow(() -> new BusinessException(409, "生产计划状态已变化，请刷新后重试")
+                            .withCode("PRODUCTION_PLAN_CONFLICT")
+                            .withHint("请刷新后重新打开该计划，确认状态再报工"));
+        }
+        // A locking query can reuse the managed instance from the initial read.
+        entityManager.detach(pb);
+        ProductionBatch lockedBatch = productionBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
+                .filter(batch -> batch.getDeletedAt() == null)
+                .orElseThrow(this::archivedReportBatch);
+        ProductionBatchStatus st = lockedBatch.getStatus();
         if (st == ProductionBatchStatus.PLANNED || st == ProductionBatchStatus.PLANNING) {
             throw new BusinessException(409, "批次尚未开始生产，无法" + action)
                     .withHint("请先由主管在该批次点击「开始生产」后再" + action);
@@ -286,7 +304,18 @@ public class YieldReportServiceImpl implements YieldReportService {
             throw new BusinessException(409, "批次已" + st.getDescription() + "，不可再" + action)
                     .withHint("如需调整请走撤回/重开流程");
         }
-        return pb;
+        return lockedBatch;
+    }
+
+    private BusinessException archivedReportBatch() {
+        return new BusinessException(409, "生产批次已转历史，请刷新后重试")
+                .withCode("PRODUCTION_REPORT_BATCH_ARCHIVED")
+                .withHint("请刷新生产计划，从新批次重新打开报工");
+    }
+
+    private static boolean isWorkflowReport(ProductionBatch batch) {
+        return batch != null && batch.getProductionPlanId() != null
+                && batch.getWorkflowSelectionMode() == ProductionBatch.WorkflowSelectionMode.WORKFLOW;
     }
 
     @Override
@@ -343,18 +372,7 @@ public class YieldReportServiceImpl implements YieldReportService {
         }
         // A-F1/F2: 批次须已开工 (开工→报工 是六扇门明确需求顺序)。
         ProductionBatch reportBatch = assertBatchStartedForReport(factoryId, batchId, "报工");
-        boolean workflowReport = reportBatch != null && reportBatch.getProductionPlanId() != null
-                && reportBatch.getWorkflowSelectionMode() == ProductionBatch.WorkflowSelectionMode.WORKFLOW;
-        if (workflowReport) {
-            // 和逐道提交、整单撤回一样先锁计划，再读任务。防止撤回已复位后写回 App 读取的旧状态。
-            String planId = reportBatch.getProductionPlanId();
-            productionPlanRepository.findByIdAndFactoryId(planId, factoryId)
-                    .flatMap(plan -> productionPlanRepository.findByIdForUpdate(planId))
-                    .filter(plan -> factoryId.equals(plan.getFactoryId()))
-                    .orElseThrow(() -> new BusinessException(409, "生产计划状态已变化，请刷新后重试")
-                            .withCode("PRODUCTION_PLAN_CONFLICT")
-                            .withHint("请刷新后重新打开该计划，确认状态再报工"));
-        }
+        boolean workflowReport = isWorkflowReport(reportBatch);
         // 三阶段报工 (单元1): 阶段标记 INPUT/SEGMENT/OUTPUT; null = 旧式整合报工 (向后兼容)。
         String reportKind = normalizeReportKind(req.getReportKind());
         boolean isInput = "INPUT".equals(reportKind);
@@ -737,14 +755,14 @@ public class YieldReportServiceImpl implements YieldReportService {
         // 实测复现 (prod F006, task 1805): INPUT 报工 13:55 + SEGMENT 报工 13:59 均未推进 status,
         // 直到 14:00 OUTPUT 报工才转 IN_PROGRESS —— 中间 5 分钟 web-admin 显示与工人已报工的事实脱节。
         // ⇒ 任意阶段的第一条报工都算「已经在干这道工序」, 只要任务还停在初始 PENDING 就该推进到
-        //   IN_PROGRESS, 不再限定 isOutput||isLegacy。COMPLETED 仍然只由 isOutput||isLegacy +
-        //   markComplete 决定 (下面这段不变), 对既有行为零回归。
+        //   IN_PROGRESS。免工序的领料任务只收 INPUT，领料提交后需要完结以解锁同批的产出任务。
         if (t.getStatus() == WorkProcessTask.Status.PENDING) {
             t.setStatus(WorkProcessTask.Status.IN_PROGRESS);
         }
         boolean markComplete = !Boolean.FALSE.equals(req.getMarkComplete());  // null/true → 完工; false → 续报
         boolean taskCompleted = false;
-        if (isOutput || isLegacy) {
+        boolean sentinelInput = isInput && WorkProcessTaskService.SENTINEL_MATERIAL_INPUT.equals(t.getWorkProcessId());
+        if (isOutput || isLegacy || sentinelInput) {
             if (markComplete) {
                 t.setStatus(WorkProcessTask.Status.COMPLETED);
                 t.setCompletedBy(effectiveWorker);

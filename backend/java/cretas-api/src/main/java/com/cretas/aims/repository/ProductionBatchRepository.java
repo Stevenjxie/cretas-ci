@@ -123,6 +123,26 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
      */
     Optional<ProductionBatch> findByIdAndFactoryId(Long id, String factoryId);
 
+    // A native entity read also has to supply ProductionBatch's @Formula column.
+    String SETTLEMENT_HISTORY_SELECT = """
+            SELECT b.*, (SELECT p.planned_unit FROM production_plans p
+                         WHERE p.id = b.production_plan_id AND p.factory_id = b.factory_id) AS "sourcePlanUnit"
+            FROM production_batches b
+            WHERE b.factory_id = :factoryId AND b.deleted_at IS NOT NULL
+              AND b.settlement_reversal_log_id IS NOT NULL
+            """;
+
+    @Query(value = SETTLEMENT_HISTORY_SELECT + """
+              AND b.id = :id
+            """, nativeQuery = true)
+    Optional<ProductionBatch> findSettlementHistoryById(@Param("factoryId") String factoryId, @Param("id") Long id);
+
+    @Query(value = SETTLEMENT_HISTORY_SELECT + """
+              AND b.production_plan_id = :planId AND b.replacement_settlement_number IS NULL
+            """, nativeQuery = true)
+    Optional<ProductionBatch> findSettlementHistoryAwaitingReplacement(
+            @Param("factoryId") String factoryId, @Param("planId") String planId);
+
     /** The opening time remains historical evidence after a sibling output batch is withdrawn. */
     @Query(value = """
             SELECT b.start_time FROM production_batches b
@@ -333,7 +353,7 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
     @Query(value = "SELECT AVG(EXTRACT(EPOCH FROM (end_time - start_time)) / 60.0) " +
            "FROM production_batches WHERE factory_id = :factoryId AND status = 'COMPLETED' " +
            "AND start_time IS NOT NULL AND end_time IS NOT NULL " +
-           "AND end_time >= start_time " +
+           "AND end_time >= start_time AND deleted_at IS NULL " +
            "AND start_time >= :startTime AND start_time < :endTime", nativeQuery = true)
     Double calculateAvgCycleTimeMinutes(@Param("factoryId") String factoryId,
                                         @Param("startTime") LocalDateTime startTime,

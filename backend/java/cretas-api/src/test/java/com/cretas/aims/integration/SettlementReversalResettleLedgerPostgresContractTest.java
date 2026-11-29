@@ -371,7 +371,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
 
         // 改: 第 2 道重新录入, 半成品投料从 30 改成 25, 成品照旧 20
         tx.executeWithoutResult(state -> {
-            ProductionBatch fin = batches.findById(f.finalBatchId()).orElseThrow();
+            ProductionBatch fin = batch(f.planId(), "CLK-B-REDO-" + f.planId(), "REGULAR");
             rows.save(row(f.planId(), fin, 2, "step2-redo-" + f.planId(), true,
                     List.of(semiFeed(f.semiNo(), "25"), finishedFeed(f.finishedNo(), "20"))));
         });
@@ -392,7 +392,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         assertConserved(f, "整单撤回", "0", "0");
 
         tx.executeWithoutResult(state -> {
-            ProductionBatch fin = batches.findById(f.finalBatchId()).orElseThrow();
+            ProductionBatch fin = batch(f.planId(), "CLK-B-AGAIN-" + f.planId(), "REGULAR");
             rows.save(row(f.planId(), fin, 2, "step2-again-" + f.planId(), true,
                     List.of(semiFeed(f.semiNo(), "30"), finishedFeed(f.finishedNo(), "20"))));
         });

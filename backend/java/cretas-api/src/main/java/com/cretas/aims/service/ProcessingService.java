@@ -76,6 +76,8 @@ public interface ProcessingService {
       */
     ProductionBatch getBatchById(String factoryId, String batchId);
 
+    ProductionBatch getBatchDetail(String factoryId, String batchId);
+
     /**
      * Resolve a persisted production batch by its exact batch number within a factory.
      * This is a read-only lookup used by quality inspection scan/manual entry.

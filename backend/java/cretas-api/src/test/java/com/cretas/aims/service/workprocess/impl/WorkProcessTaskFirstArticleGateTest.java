@@ -89,6 +89,7 @@ class WorkProcessTaskFirstArticleGateTest {
                 .actualStartAt(status == WorkProcessTask.Status.IN_PROGRESS ? LocalDateTime.of(2026, 11, 16, 8, 0) : null)
                 .build();
         when(taskRepository.findByFactoryIdAndId(FACTORY, TASK_ID)).thenReturn(Optional.of(t));
+        when(taskRepository.findByFactoryIdAndIdForUpdate(FACTORY, TASK_ID)).thenReturn(Optional.of(t));
     }
 
     private static WorkProcessTaskDTO.CompleteRequest qty(String q) {

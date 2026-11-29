@@ -90,7 +90,8 @@ class YieldReportMaterialLineageTest {
                 mock(ProductTypeRepository.class), mock(ProductionBatchRepository.class),
                 mock(ProductionPlanRepository.class), wipRepo, mock(BatchLineageEdgeRepository.class),
                 new ObjectMapper(), recipeRepo, mock(WipInventoryService.class), pwpAssigneeRepository,
-                productWorkProcessRepository, new CostReconcileService(), processSheetRowRepository);
+                productWorkProcessRepository, new CostReconcileService(), processSheetRowRepository,
+                mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(svc, "wipTransactionRepository",
                 mock(SemiFinishedInventoryTransactionRepository.class));
         ReflectionTestUtils.setField(svc, "workflowTaskPortRepository",

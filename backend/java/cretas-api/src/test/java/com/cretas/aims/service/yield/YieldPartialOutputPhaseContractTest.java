@@ -63,6 +63,7 @@ class YieldPartialOutputPhaseContractTest {
         batchId = batchRepo.saveAndFlush(ProductionBatch.builder()
                 .factoryId(F).batchNumber("YPO-" + UUID.randomUUID().toString().substring(0, 8))
                 .productTypeId("YPO-PT").quantity(new BigDecimal("100")).unit("kg")
+                .customFields(null)
                 .status(ProductionBatchStatus.IN_PROGRESS).build()).getId();
 
         WorkProcessTask t = new WorkProcessTask();
