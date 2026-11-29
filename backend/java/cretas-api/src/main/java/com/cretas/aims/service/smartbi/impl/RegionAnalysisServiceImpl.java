@@ -9,6 +9,7 @@ import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.dto.smartbi.RegionOpportunityScore;
 import com.cretas.aims.entity.smartbi.SmartBiSalesData;
 import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
+import com.cretas.aims.service.smartbi.DynamicUploadRegionSales;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
 import com.cretas.aims.service.smartbi.RegionAnalysisService;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class RegionAnalysisServiceImpl implements RegionAnalysisService {
 
     private final SmartBiSalesDataRepository salesDataRepository;
     private final MetricCalculatorService metricCalculatorService;
+    private final DynamicUploadRegionSales dynamicUploadRegionSales;
 
     // ==================== 区域排名分析 ====================
 
@@ -57,12 +59,21 @@ public class RegionAnalysisServiceImpl implements RegionAnalysisService {
         List<SmartBiSalesData> salesData = salesDataRepository.findByFactoryIdAndOrderDateBetween(
                 factoryId, startDate, endDate);
 
-        if (salesData.isEmpty()) {
+        // 按区域分组聚合: 旧表 smart_bi_sales_data + 网页上传动态数据 (LSM-REGION-DYN-1128)。
+        // 去重键 (factory_id, upload_id): 旧表本期已有的 upload_id, 动态侧同 id 上传不再计入。
+        Map<String, RegionAggregation> regionAggregations = aggregateByRegion(salesData);
+        Set<Long> legacyUploadIds = salesData.stream()
+                .map(SmartBiSalesData::getUploadId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        dynamicUploadRegionSales.sumByRegion(factoryId, startDate, endDate, legacyUploadIds)
+                .forEach((region, amount) -> regionAggregations
+                        .computeIfAbsent(region, k -> new RegionAggregation())
+                        .addAmount(amount));
+
+        if (regionAggregations.isEmpty()) {
             return Collections.emptyList();
         }
-
-        // 按区域分组聚合
-        Map<String, RegionAggregation> regionAggregations = aggregateByRegion(salesData);
 
         // 转换为排名列表
         List<RankingItem> rankings = new ArrayList<>();
@@ -769,6 +780,12 @@ public class RegionAnalysisServiceImpl implements RegionAnalysisService {
                 customers.add(sale.getCustomerName());
             }
             customerCount = customers.size();
+        }
+
+        void addAmount(BigDecimal amount) {
+            if (amount != null) {
+                totalAmount = totalAmount.add(amount);
+            }
         }
 
         void calculateGrossMargin() {
