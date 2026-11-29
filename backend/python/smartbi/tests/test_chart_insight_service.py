@@ -551,6 +551,24 @@ def _ctx(values: List[float], labels: List[str], domain: str = "factory") -> Cha
     )
 
 
+_SHARE_CLAIMS = [{"entity": "堂食", "stat_type": "share", "value": 62.0},
+                 {"entity": "堂食", "stat_type": "ratio", "value": 1.6}]
+
+
+@pytest.mark.parametrize("lead", ["21日", "21号", "11月21日", "2026年11月21日"])
+def test_bare_calendar_day_is_context_not_a_statistic(lead):
+    """B019: a day reference (bare 「N日」 included) must not be read as an unverified statistic."""
+    obj = {"claims": _SHARE_CLAIMS, "finding": f"{lead}堂食占比62.0%，是外卖的1.6倍", "implication": None, "suggestion": None}
+    assert _validate_claims(obj, _ctx([62000.0, 38000.0], ["堂食", "外卖"])) is not None
+
+
+@pytest.mark.parametrize("lead", ["近30日", "最近7日", "连续5日", "过去14日", "7日内", "12日以来", "共9日"])
+def test_span_of_days_is_a_statistic_that_must_match_the_chart(lead):
+    """B019: 「近30日」 etc. state a count of days; the count is not in the chart, so the finding is rejected."""
+    obj = {"claims": _SHARE_CLAIMS, "finding": f"{lead}堂食占比62.0%，是外卖的1.6倍", "implication": None, "suggestion": None}
+    assert _validate_claims(obj, _ctx([62000.0, 38000.0], ["堂食", "外卖"])) is None
+
+
 class TestValidateClaims:
     """C1.2: _validate_claims 重算校验 + 数字邻接闸 — MF1 核心。"""
 
