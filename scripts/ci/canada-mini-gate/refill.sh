@@ -136,6 +136,27 @@ fi
 SLOT="${1:?slot}"
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 REPO=cretasfuture-ai/cretas
+# 多仓库共用同一个槽池 (BACKUP-MINI-RUNNER-1128: 11-28 原仓库账号被封, 备用仓库 Stevenjxie/cretas 也要用 mini)。
+# $REPOS_FILE 每行一个仓库, 字段用空格分隔:
+#   <owner/name> <GH_CONFIG_DIR, - 表示 rex 默认 gh> <本机镜像路径> <镜像拉取 URL> <拉取用 ssh 私钥, - 表示不用>
+#   [排队要数的 workflow 文件, 逗号分隔; 省略或 - 表示 $MINI_WORKFLOWS]
+#   备用仓库有「全部作业上 mini」开关 (仓库变量 CI_RUNNER_ALL_MINI=1), 开时任何 PR workflow 都可能有 mini 作业, 要列全。
+# 文件不存在时只有原仓库一行 (与改动前行为相同)。每个槽同一时刻只跑一个 runner, 无论哪个仓库 -> 总数仍 <= MAX_SLOTS。
+# 按行序优先: 第一个「待领数 >= 本槽空闲名次」的仓库得到这个槽。
+REPOS_FILE="${GH_GATE_REPOS_FILE:-/Users/rex/gh-gate/repos}"
+DEFAULT_REPO_LINE="cretasfuture-ai/cretas - /Users/ghgate/mirror/cretas.git https://github.com/cretasfuture-ai/cretas.git -"
+repo_lines() {
+  if [ -f "$REPOS_FILE" ]; then grep -vE '^[[:space:]]*(#|$)' "$REPOS_FILE"; else echo "$DEFAULT_REPO_LINE"; fi
+}
+use_repo() {  # <行>; 设置 REPO GHDIR MIRROR MIRROR_URL MIRROR_KEY REPO_WORKFLOWS QCACHE, 并切换 gh 配置目录
+  local wf extra
+  read -r REPO GHDIR MIRROR MIRROR_URL MIRROR_KEY wf extra <<< "$1"
+  if [ -z "${wf:-}" ] || [ "$wf" = - ]; then REPO_WORKFLOWS=$MINI_WORKFLOWS; else REPO_WORKFLOWS=${wf//,/ }; fi
+  [ -n "${MIRROR_KEY:-}" ] && [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 1
+  if [ "$GHDIR" = - ]; then unset GH_CONFIG_DIR; else export GH_CONFIG_DIR="$GHDIR"; fi
+  if [ "$REPO" = cretasfuture-ai/cretas ]; then QCACHE=/Users/rex/gh-gate/queue-refill-v3.cache
+  else QCACHE="/Users/rex/gh-gate/queue-refill-v3-${REPO//\//_}.cache"; fi
+}
 LABEL=$(slot_labels "$SLOT")
 PKG=/Users/ghgate/runner-pkg
 WORK=/Users/ghgate/slot-$SLOT
@@ -146,7 +167,7 @@ log() { echo "$(date '+%F %T') slot=$SLOT $*" >> "$LOG"; }
 # 按需起 runner (Steve 2026-11-18「没跑的时候不占内存, 用的时候才占」): 空闲时只有这个循环 (~10MB),
 # 不常驻 Runner.Listener (~120MB/槽)。完整标签可由槽满足的待领 job 数 >= 本槽在全部启用槽里的
 # 空闲名次才起。排队数缓存在 $QCACHE, 20 秒内各槽共用一次查询 (省 API 额度)。
-QCACHE=/Users/rex/gh-gate/queue-refill-v3.cache
+QCACHE=/Users/rex/gh-gate/queue-refill-v3.cache  # 每个仓库一份, use_repo 设置
 IDLE_KILL_SEC=180
 fresh_queue_cache() {
   local touched
@@ -167,7 +188,7 @@ mini_queued() {
     snapshot=$(read_queue_cache) || snapshot=
     if [ -z "$snapshot" ] || ! fresh_queue_cache; then
       [ -z "$snapshot" ] || cursor="${snapshot##* }"
-      if ! snapshot=$(mini_queue_snapshot "$REPO" "" "$MINI_WORKFLOWS" "$MINI_LABELS" "$cursor" 2>>"$LOG"); then
+      if ! snapshot=$(mini_queue_snapshot "$REPO" "" "${REPO_WORKFLOWS:-$MINI_WORKFLOWS}" "$MINI_LABELS" "$cursor" 2>>"$LOG"); then
         log "queue snapshot unavailable"
         [ -n "$snapshot" ] || snapshot="unavailable 0 $cursor"
       fi
@@ -202,10 +223,16 @@ beat() {
     echo "$p" > "$PRESSURE_FILE"
   fi
   if capacity=$(pool_capacity 2>>"$LOG"); then
-    gh variable set MINI_POOL_CAPACITY --repo "$REPO" --body "$(date +%s):$capacity" >/dev/null 2>>"$LOG" || log "heartbeat write failed"
+    # 同一个槽池容量发给每个仓库。子 shell: 不改调用方当前选中的仓库 (作业期间也会调 beat)。
+    ( repo_lines | while IFS= read -r line; do
+        use_repo "$line" || { log "bad repos line: $line"; continue; }
+        gh variable set MINI_POOL_CAPACITY --repo "$REPO" --body "$(date +%s):$capacity" >/dev/null 2>>"$LOG" \
+          || log "heartbeat write failed repo=$REPO"
+      done )
   else
     log "capacity snapshot unavailable"
   fi
+  # 合并组清理只对原仓库 (reap 脚本默认仓库; 备用仓库是个人仓库, 没有合并队列), 用 rex 默认 gh (函数内 unset GH_CONFIG_DIR)。
   reap_stale_merge_groups
 }
 
@@ -224,7 +251,7 @@ reap_stale_merge_groups() {
     [ -n "$(find "$REAP_STAMP.lock" -maxdepth 0 -mmin +15 2>/dev/null)" ] && rmdir "$REAP_STAMP.lock" 2>/dev/null
     return 0; }
   touch "$REAP_STAMP"
-  ( out=$(/bin/bash /Users/rex/gh-gate/reap-stale-merge-groups.sh 2>&1); rc=$?
+  ( unset GH_CONFIG_DIR; out=$(/bin/bash /Users/rex/gh-gate/reap-stale-merge-groups.sh 2>&1); rc=$?
     printf '%s rc=%s %s\n' "$(date '+%F %T')" "$rc" "${out##*$'\n'}" >> "$REAP_LOG"
     rmdir "$REAP_STAMP.lock" ) </dev/null >/dev/null 2>&1 &
 }
@@ -242,7 +269,9 @@ while :; do
   paused=0
   if lock_held; then log "release build holds lock, wait"; sleep 15; continue; fi
   # 残留的陈旧锁目录 (持锁进程已死) 超过 2 分钟就清掉
-  [ -d "$QCACHE.lock" ] && [ -n "$(find "$QCACHE.lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$QCACHE.lock" 2>/dev/null
+  for qlock in /Users/rex/gh-gate/queue-refill-v3*.cache.lock; do  # 每个仓库一把
+    [ -d "$qlock" ] && [ -n "$(find "$qlock" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$qlock" 2>/dev/null
+  done
   if thermal_hot; then
     [ "${hot:-0}" = 1 ] || log "thermal warning recorded, not taking new jobs: $(pmset -g therm 2>/dev/null | grep -i 'warning level' | tr '
 ' ' ')"
@@ -250,34 +279,45 @@ while :; do
   fi
   [ "${hot:-0}" = 1 ] && log "thermal warning cleared"
   hot=0
-  q=$(mini_queued) || { sleep 20; continue; }
   rank=$(idle_rank "$SLOT") || { sleep 20; continue; }
-  if [ "$q" -lt "$rank" ] || ! slot_enabled "$SLOT" || lock_held || thermal_hot; then sleep 20; continue; fi
+  picked=
+  while IFS= read -r line; do
+    use_repo "$line" || { log "bad repos line: $line"; continue; }
+    q=$(mini_queued) || continue
+    [ "$q" -lt "$rank" ] || { picked=$line; break; }
+  done < <(repo_lines)
+  [ -n "$picked" ] || { sleep 20; continue; }
+  use_repo "$picked"
+  if ! slot_enabled "$SLOT" || lock_held || thermal_hot; then sleep 20; continue; fi
   name="canada-mini-gate-$SLOT-$(date +%m%d%H%M%S)"
   # 每个槽注册全部 mini 标签 ($MINI_LABELS: 公共 cretas-mini + 旧 cretas-mini-pg / cretas-mini-fast), 什么作业都能领。
   lab_args=(); for l in $LABEL; do lab_args+=(-f "labels[]=$l"); done
   jit=$(gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
         -f name="$name" -F runner_group_id=1 "${lab_args[@]}" -f work_folder="../work-$SLOT" \
         -q .encoded_jit_config 2>>"$LOG")
-  if [ -z "$jit" ]; then log "jitconfig failed, retry in 30s"; sleep 30; continue; fi
+  if [ -z "$jit" ]; then log "repo=$REPO jitconfig failed, retry in 30s"; sleep 30; continue; fi
   full_wake
+  log "runner $name repo=$REPO"
   sudo -n -u ghgate -H /bin/bash -c '
     set -e
     rm -rf "$1"; cp -cR "$2" "$1"; cd "$1"
-    echo "/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" > .path
+    # /Users/ghgate/gnu-timeout 只有一个 GNU timeout 链接 (setup.sh 建; 工作流用 `timeout 45s` 等, macOS 自带没有)。
+    echo "/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/bin:/Users/ghgate/gnu-timeout:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" > .path
     printf "CRETAS_RELEASE_LOCK=%s\n" "$4" > .env
     # macOS 上 launchd 起的进程没有 locale, PostgreSQL 17 启动报
     # 「postmaster became multithreaded during startup / Set the LC_ALL」(2026-11-18 run 44294244372)。
     printf "%s\n" "LC_ALL=en_US.UTF-8" "LANG=en_US.UTF-8" >> .env
     # 本机镜像 (2026-11-18): 任务开始前钩子把镜像增量更新, 任务里的 git 改走镜像 (见 job-started.sh)。
-    if [ -d /Users/ghgate/mirror/cretas.git ] && [ -x /Users/ghgate/hooks/job-started.sh ]; then
+    # 镜像按仓库分开 ($5 镜像路径, $6 拉取 URL, $7 拉取私钥, $8 仓库): 备用仓库的 main 会和冻结的原仓库分叉。
+    if [ -d "$5" ] && [ -x /Users/ghgate/hooks/job-started.sh ]; then
       printf "%s\n" "ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/ghgate/hooks/job-started.sh" \
+        "GH_GATE_MIRROR=$5" "GH_GATE_MIRROR_URL=$6" "GH_GATE_MIRROR_KEY=$7" \
         "GIT_CONFIG_COUNT=1" \
-        "GIT_CONFIG_KEY_0=url.file:///Users/ghgate/mirror/cretas.git.insteadOf" \
-        "GIT_CONFIG_VALUE_0=https://github.com/cretasfuture-ai/cretas" >> .env
+        "GIT_CONFIG_KEY_0=url.file://$5.insteadOf" \
+        "GIT_CONFIG_VALUE_0=https://github.com/$8" >> .env
     fi
     ./run.sh --jitconfig "$3"
-  ' _ "$WORK" "$PKG" "$jit" "$LOCK" >> "$LOG" 2>&1 &
+  ' _ "$WORK" "$PKG" "$jit" "$LOCK" "$MIRROR" "$MIRROR_URL" "$MIRROR_KEY" "$REPO" >> "$LOG" 2>&1 &
   pid=$!
   # 作业期间禁止系统睡眠 (随 runner 进程退出自动释放)。
   command -v caffeinate >/dev/null 2>&1 && caffeinate -i -s -w "$pid" >/dev/null 2>&1 &

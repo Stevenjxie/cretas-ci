@@ -15,7 +15,8 @@ LEDGER_FIELDS = ("run_id", "business_date", "batch_count", "chain_count", "elaps
                  "exit_code", "stage", "mode")
 EVIDENCE_FIELDS = ("factory_id", "reason", "server_business_date", "app_clock", "factory_user_id", "smartbi_status",
                    "catalog_counts", "before_counts", "after_counts", "outside_counts_unchanged", "outside_changes",
-                   "workshop_packaging_baseline", "chains", "event_ids", "etl", "facts", "cretas_llm_count", "model")
+                   "after_counts_unavailable", "write_requests", "unavailable_event_apis", "workshop_packaging_baseline",
+                   "chains", "event_ids", "etl", "facts", "cretas_llm_count", "model")
 
 
 REMOTE = """
@@ -43,13 +44,14 @@ def verify(snapshot, *, now=None):
     ledger, status = snapshot["ledger"], snapshot["status"]
     run_ids = set()
     for row in ledger:
-        if (set(row) != set(LEDGER_FIELDS) or type(row["exit_code"]) is not int
+        if (set(row) - {"reason"} != set(LEDGER_FIELDS) or type(row["exit_code"]) is not int
+                or ("reason" in row and (not isinstance(row["reason"], str) or not row["reason"]))
                 or row["exit_code"] not in (0, 1, 2) or not re.fullmatch(r"[0-9a-f]{32}", row["run_id"])
                 or row["run_id"] in run_ids):
             raise ValueError("invalid Aurora ledger row")
         run_ids.add(row["run_id"])
     if (not ledger or status["factory_id"] != "LSMDEMO"
-            or any(status[key] != ledger[-1][key] for key in LEDGER_FIELDS)):
+            or any(status.get(key) != value for key, value in ledger[-1].items())):
         raise ValueError("Aurora status does not match the latest LSMDEMO ledger row")
     shanghai = ZoneInfo("Asia/Shanghai")
     local = (now or datetime.now(shanghai)).astimezone(shanghai)
@@ -62,13 +64,19 @@ def verify(snapshot, *, now=None):
     if snapshot["daily_sample_missing"]:
         return 2
     evidence = snapshot["daily_evidence"]
-    if (evidence["factory_id"] != "LSMDEMO" or any(evidence[key] != daily[key] for key in LEDGER_FIELDS)):
+    if (evidence["factory_id"] != "LSMDEMO" or any(evidence.get(key) != value for key, value in daily.items())):
         raise ValueError("Daily evidence does not match the LSMDEMO ledger row")
     if daily["exit_code"] == 0:
         ids = {str(chain["batch"]) for chain in evidence["chains"]}
         facts = evidence["facts"]
+        if "reason" in daily:
+            requests = evidence.get("write_requests")
+            isolated = isinstance(requests, list) and all(
+                isinstance(request, dict) and request.get("target") == "LSMDEMO" for request in requests)
+        else:
+            isolated = evidence.get("outside_counts_unchanged") is True
         if (not ids or len(ids) != daily["chain_count"] or facts["count"] != len(ids) or set(facts["ids"]) != ids
-                or evidence["outside_counts_unchanged"] is not True or evidence["cretas_llm_count"] != 0):
+                or not isolated or evidence["cretas_llm_count"] != 0):
             raise ValueError("Daily success lacks matching fact IDs or isolation evidence")
     return daily["exit_code"]
 

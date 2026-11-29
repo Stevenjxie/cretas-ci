@@ -14,11 +14,12 @@ name: Fresh DB progress ratchet
 # ═══════════════════════════════════════════════════════════════════════════
 # Fresh DB lane (GitHub-hosted since 2026-10-25; the repo is public)
 # ═══════════════════════════════════════════════════════════════════════════
-# `fresh-db-gate.sh` uses Docker Compose for pgvector/PG17.  The route is
-# deliberately pinned to the verified Aurora Linux ARM64 runner with Docker;
-# it must not be broadened to Windows, the retired Canada runner, or a generic
-# self-hosted label.  `fresh-db-runner-preflight.sh` repeats the machine and
-# daemon checks at job start and creates run-scoped project/ports/output.
+# `fresh-db-gate.sh` uses Docker Compose for pgvector/PG17.  Hosted by default;
+# the only self-hosted route is the CI_RUNNER_FRESHDB_LINUX switch (2026-11-29,
+# backup repo) to the dedicated `cretas-freshdb-linux` runner (canada-freshdb,
+# Linux ARM64 VM, Docker daemon colima-ci).  It must not be broadened to Windows,
+# macOS, or a generic self-hosted label.  `fresh-db-runner-preflight.sh` repeats
+# the machine and daemon checks at job start and creates run-scoped project/ports/output.
 
 on:
   # pull_request 不带 paths (合并队列/必需检查要求每个 PR 都报告结果); 触发路径清单在
@@ -73,8 +74,10 @@ jobs:
   progress:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
-    # Keep the verified Aurora label set literal.
-    runs-on: ubuntu-latest
+    # 2026-11-29: 备用仓库托管机只有 2 核 (preflight 要 >= 4), 仓库变量 CI_RUNNER_FRESHDB_LINUX=1 时改落
+    # canada-mini 上 colima-ci 虚拟机里的专用 runner (标签 cretas-freshdb-linux, 只接本 job)。
+    # 开关定义与守卫在 scripts/ci/switch_ci_runner.py (FRESHDB_LINUX_*); 不设 = 托管。
+    runs-on: ${{ (vars.CI_RUNNER_FRESHDB_LINUX == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-freshdb-linux' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -169,7 +172,7 @@ jobs:
           # 只缓存**依赖**(~/.m2), 与 ci.yml / java-artifact.yml 同一写法。
           # ⛔ 不缓存 target/: jpa-gate-main.yml 记着 2026-07-29 四轮实测净收益为负
           #    (maven-compiler 增量名不副实, 任何改动全量重编)。效果看 FRESH_DB_COMPILE 的 elapsed_s。
-          cache: 'maven'
+          cache: ${{ runner.environment == 'github-hosted' && 'maven' || '' }}
           cache-dependency-path: workflow-source/backend/java/cretas-api/pom.xml
 
       # After setup-java: on GitHub-hosted the default java is not 21 until setup-java runs.

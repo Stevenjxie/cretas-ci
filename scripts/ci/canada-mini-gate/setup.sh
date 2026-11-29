@@ -76,6 +76,15 @@ done
 mkdir -p /Users/rex/gh-gate
 cp /tmp/gh-gate-queue-snapshot.sh /Users/rex/gh-gate/queue-snapshot.sh
 cp /tmp/gh-gate-refill.sh /Users/rex/gh-gate/refill.sh && chmod 755 /Users/rex/gh-gate/refill.sh
+# GNU timeout (BACKUP-MINI-RUNNER-1128): 工作流里有 `timeout 45s ...`, macOS 没有。只把 timeout 这一个命令
+# 放进 runner PATH (refill.sh 的 .path), 不放整个 gnubin (会改掉 sed/date/stat 等的 BSD 行为)。
+brew list coreutils >/dev/null 2>&1 || brew install coreutils
+sudo mkdir -p /Users/$U/gnu-timeout
+sudo ln -sfn /opt/homebrew/opt/coreutils/libexec/gnubin/timeout /Users/$U/gnu-timeout/timeout
+sudo chown -h root:wheel /Users/$U/gnu-timeout /Users/$U/gnu-timeout/timeout && sudo chmod 755 /Users/$U/gnu-timeout
+# 「全部作业上 mini」开关的 PG13 作业要本机 PostgreSQL 13.23 + pgvector (brew 的 postgresql@13 已停用):
+# 源码构建到 /Users/Shared/cretas-pg13, 步骤见 rollout.md「全部作业上 mini 开关」; 这里只核对在不在。
+[ -x /Users/Shared/cretas-pg13/bin/postgres ] || echo "WARN: /Users/Shared/cretas-pg13 缺失, CI_RUNNER_ALL_MINI=1 时 PG13 迁移作业会红 (见 rollout.md)"
 # 失效合并组清理 (refill.sh beat 每 5 分钟后台调用); 先 scp 到 /tmp/gh-gate-reap.sh
 [ -f /tmp/gh-gate-reap.sh ] && cp /tmp/gh-gate-reap.sh /Users/rex/gh-gate/reap-stale-merge-groups.sh && chmod 755 /Users/rex/gh-gate/reap-stale-merge-groups.sh
 # 编号大于 $SLOTS 的旧槽 (如 2026-11-19 前的槽 5): 卸 LaunchAgent、删 plist; 它的检出目录 ~ghgate/work-N 留着无害。
