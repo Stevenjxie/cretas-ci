@@ -283,4 +283,41 @@ public interface SmartBiDynamicDataRepository extends JpaRepository<SmartBiDynam
             @Param("factoryId") String factoryId,
             @Param("uploadId") Long uploadId,
             @Param("measureField") String measureField);
+
+    /**
+     * 驾驶舱区域排名 (LSM-REGION-DYN-1128): 一个上传内按区域汇总金额, 只计日期落在 [startDate, endDate] 的行。
+     *
+     * <p>金额判定与 {@link #sumField} 完全相同 (同一正则 + DECIMAL(18,2)), 所以区域合计与上传 KPI 同口径。
+     * 区域为空/空白归「未分类」。日期取单元格开头的 年-月-日 (分隔符 - / . 年 月), 补零后按文本比较,
+     * 认不出日期的行不计入。上传必须属于同一工厂 (行与上传两侧都按 factory_id 过滤)。
+     *
+     * @return [region, amount] 行; amount 可能为 null (该区域没有可读金额)
+     */
+    @Query(value = """
+        SELECT COALESCE(NULLIF(btrim(d.row_data->>:regionField), ''), '未分类') AS region,
+               SUM(CASE
+                   WHEN d.row_data->>:amountField ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                       THEN (d.row_data->>:amountField)::DECIMAL(18,2)
+                   ELSE NULL
+               END) AS amount
+        FROM smart_bi_dynamic_data d
+        JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id AND u.factory_id = d.factory_id
+        CROSS JOIN LATERAL (
+            SELECT regexp_match(btrim(d.row_data->>:dateField),
+                   '^([0-9]{4})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})') AS parts
+        ) dm
+        WHERE d.factory_id = :factoryId AND u.factory_id = :factoryId AND d.upload_id = :uploadId
+          AND dm.parts IS NOT NULL
+          AND (dm.parts[1] || '-' || lpad(dm.parts[2], 2, '0') || '-' || lpad(dm.parts[3], 2, '0'))
+              BETWEEN :startDate AND :endDate
+        GROUP BY 1
+        """, nativeQuery = true)
+    List<Object[]> sumAmountByRegionInDateRange(
+            @Param("factoryId") String factoryId,
+            @Param("uploadId") Long uploadId,
+            @Param("regionField") String regionField,
+            @Param("amountField") String amountField,
+            @Param("dateField") String dateField,
+            @Param("startDate") String startDate,
+            @Param("endDate") String endDate);
 }
