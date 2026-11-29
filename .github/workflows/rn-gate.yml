@@ -59,6 +59,8 @@ on:
     types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
+  # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发 (派发时 changes 一律 run=true)
+  workflow_dispatch:
 
 concurrency:
   # An unrelated label must never cancel a queued or running gate for this PR.

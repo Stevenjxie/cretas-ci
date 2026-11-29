@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
  * LSM-REGION-DYN-1128: 驾驶舱区域排名 = 旧表 smart_bi_sales_data + 网页上传动态数据, 按 (factory_id, upload_id) 去重。
  * 真实 SQL (日期/金额解析、租户过滤) 见 DynamicUploadRegionSalesPostgresContractTest。
  */
-class RegionRankingDynamicMergeTest {
+class RegionRankingDynamicMergeContractTest {
 
     private static final String FACTORY = "LSMDEMO";
     private static final LocalDate START = LocalDate.of(2026, 6, 1);
