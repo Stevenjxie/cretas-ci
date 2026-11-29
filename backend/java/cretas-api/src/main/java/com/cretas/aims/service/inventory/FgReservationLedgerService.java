@@ -26,7 +26,7 @@ import java.util.List;
  * <ul>
  *   <li><b>{@link #reserve}</b> —— 预留 (财审): batch.reserved += qty <em>并</em> 建 ACTIVE 台账行。
  *       两者由本方法一并完成, 是 reserved 的<b>唯一新增入口</b>。</li>
- *   <li><b>{@link #syncReleaseOnShipment}</b> —— 发货 Pass2 <em>镜像</em>: 只削减台账行,
+ *   <li><b>{@link #releaseShipmentLine}</b> —— 发货 <em>镜像</em>: 只削减对应订单行的台账,
  *       <b>不动 batch.reserved</b> (调用方 {@code applyShipment} 已经在同一事务里把 reserved 减了)。
  *       仅负责让台账跟上, 维持不变式。</li>
  *   <li><b>{@link #releaseAllForOrder}</b> —— 取消/整单完成<em>清扫</em>: 台账行 <em>与</em>
@@ -77,39 +77,23 @@ public class FgReservationLedgerService {
         log.debug("预留台账入账: SO={}, batch={}, qty={}", salesOrderId, batch.getBatchNumber(), qty);
     }
 
-    /**
-     * 发货 Pass2 镜像 —— <b>只削台账, 不动 batch.reserved</b> (applyShipment 已减)。
-     *
-     * <p>削减顺序: 先削本 SO 在该批的 ACTIVE 行 (正确归属); 若本 SO 在该批不足 {@code qty}
-     * (罕见: 多 SO 共批 / 归属漂移), 再削该批其它 ACTIVE 行 —— 保证 Σ台账 与已减的 reserved 对齐,
-     * 维持不变式。返回实际削减量 (通常 == qty)。
-     */
-    @Transactional
-    public BigDecimal syncReleaseOnShipment(String salesOrderId, String batchId, BigDecimal qty) {
-        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
-            return BigDecimal.ZERO;
-        }
-        BigDecimal remaining = qty;
-        // Pass A: 本 SO 的行 (悲观锁串行)
-        remaining = reduceRows(ledgerRepository.lockActiveBySalesOrderAndBatch(salesOrderId, batchId), remaining);
-        // Pass B: 若还有剩 (本 SO 在该批不足), 削该批其它 ACTIVE 行, 兜底维持不变式
-        if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            remaining = reduceRows(ledgerRepository.lockActiveByBatch(batchId), remaining);
-        }
-        return qty.subtract(remaining);
-    }
-
     /** 分配发货只冲减对应订单行的台账。调用方已持有批次写锁。 */
     @Transactional
     public void releaseAllocatedLine(String salesOrderId, String salesOrderItemId, FinishedGoodsBatch batch, BigDecimal qty) {
-        var rows = ledgerRepository.lockActiveBySalesOrderAndBatch(salesOrderId, batch.getId()).stream()
-                .filter(row -> batch.getFactoryId().equals(row.getFactoryId())
-                        && salesOrderItemId.equals(row.getSalesOrderItemId())).toList();
-        if (reduceRows(rows, qty).signum() > 0) {
+        if (releaseShipmentLine(salesOrderId, salesOrderItemId, batch, qty).signum() > 0) {
             throw new BusinessException(409, ErrorMessages.text("inventory.allocatedReservationInsufficient"))
                     .withCode("FG_ALLOCATED_RESERVATION_INSUFFICIENT")
                     .withHint(ErrorMessages.text("inventory.allocatedReservationInsufficientHint"));
         }
+    }
+
+    /** 批次写锁内冲减本单本行的 ACTIVE 台账，返回未冲减量，由发货入口决定错误提示。 */
+    @Transactional
+    public BigDecimal releaseShipmentLine(String salesOrderId, String salesOrderItemId,
+                                          FinishedGoodsBatch batch, BigDecimal qty) {
+        var rows = ledgerRepository.lockActiveBySalesOrderItemAndBatch(
+                batch.getFactoryId(), salesOrderId, salesOrderItemId, batch.getId());
+        return reduceRows(rows, qty);
     }
 
     @Transactional(readOnly = true)
@@ -174,17 +158,6 @@ public class FgReservationLedgerService {
         BigDecimal quantity = ledgerRepository.sumActiveReservedBySalesOrderAndBatch(
                 salesOrderId, batchId);
         return quantity != null ? quantity : BigDecimal.ZERO;
-    }
-
-    /**
-     * 本单在该批可动用的预留：只认本单 ACTIVE 台账，封顶到批次预留量和实物余量。
-     * 别的订单的预留不在内。
-     */
-    @Transactional(readOnly = true)
-    public BigDecimal ownReservedIn(String salesOrderId, FinishedGoodsBatch batch) {
-        BigDecimal reserved = batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO;
-        return getActiveReservedForOrderAndBatch(salesOrderId, batch.getId())
-                .min(reserved).min(batch.physicalBalance()).max(BigDecimal.ZERO);
     }
 
     /**

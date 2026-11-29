@@ -1,7 +1,10 @@
 package com.cretas.aims.service.sales;
 
 import com.cretas.aims.dto.sales.BatchAllocationDTO;
+import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
+import com.cretas.aims.exception.BusinessException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -80,6 +83,9 @@ public interface SalesDeliveryBatchAllocationService {
 
     boolean autoAllocateFifo(String factoryId, String deliveryItemId, String productTypeId,
                              java.math.BigDecimal requiredQty, String unit, String sourceWarehouseCode);
+
+    /** Diagnose an unsuccessful automatic allocation while the shipment transaction holds its locks. */
+    BusinessException fifoShipmentShortfall(String factoryId, SalesDeliveryRecord delivery, SalesDeliveryItem item);
 
     /**
      * 子发运单创建时的先进先出预填 (Q3, 2026-11-09)。分配规则与 {@link #autoAllocateFifo} 完全相同

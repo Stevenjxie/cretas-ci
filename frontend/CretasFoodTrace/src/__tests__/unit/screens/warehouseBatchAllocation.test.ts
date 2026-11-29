@@ -168,9 +168,19 @@ describe('后端 · 确认发货时自动按先进先出分配', () => {
   });
 
   it('🔴 库存真不够时仍然拦，且话要说得仓管做得到', () => {
-    expect(salesService).toContain('可用库存不足，无法发货');
+    // B502 R3 起提示移进词条（写明单号/产品/批次/缺量）：钉「凑不齐就抛缺货」的调用点，再钉词条说人话
+    expect(salesService).toMatch(
+      /if \(!allocated\) \{\s*throw batchAllocationService\.fifoShipmentShortfall\(factoryId, record, item\);/,
+    );
+    const zhErrors = fs.readFileSync(
+      path.resolve(backendRoot, '../../../../resources/i18n/errors/errors_zh-CN.properties'),
+      'utf8',
+    );
+    expect(zhErrors).toMatch(/^inventory\.shipmentStockShortfall=.*可用库存不足.*还差 \{missing\}/m);
+    expect(zhErrors).toMatch(/^inventory\.shipmentFifoShortfallHint=请先入库补货/m);
     // ⛔ 不能再指向一个手机上没有的按钮
     expect(salesService).not.toContain('点击「分配批次」按钮');
+    expect(zhErrors).not.toContain('点击「分配批次」按钮');
   });
 
   it('🔴 HACCP 放行闸仍在（自动分配不该把食品安全一起省掉）', () => {

@@ -10,6 +10,7 @@ import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.factory.WarehouseCodes;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
@@ -25,6 +26,7 @@ import com.cretas.aims.entity.enums.CustomerStockFulfillmentMode;
 import com.cretas.aims.service.sales.AutoAllocationOutcome;
 import com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService;
 import com.cretas.aims.service.sales.SalesFinishedGoodsOwnershipGuard;
+import com.cretas.aims.service.sales.ShipmentStockShortage;
 import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -189,6 +191,8 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
 
         // 2. 校验每一条 allocation：batch 存在、同工厂、warehouse 匹配、有足够可用库存
         BigDecimal total = BigDecimal.ZERO;
+        BigDecimal missing = BigDecimal.ZERO;
+        List<String> shortBatches = new ArrayList<>();
         List<SalesDeliveryItemBatchAllocation> toPersist = new ArrayList<>();
         List<com.cretas.aims.entity.sales.SalesPackagingConversionConfirmation> confirmations = new ArrayList<>();
         java.time.LocalDateTime confirmedAt = java.time.LocalDateTime.now();
@@ -269,9 +273,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                         .withHintTarget("finishedGoodsBatchId");
             }
             if (available.compareTo(dto.getAllocatedQty()) < 0) {
-                throw new BusinessException(409, "成品批次 " + batch.getBatchNumber()
-                        + " 可用库存不足（可用=" + available + item.getUnit() + "，申请=" + dto.getAllocatedQty() + item.getUnit() + "）")
-                        .withHint("请减少分配数量, 或选择其他批次").withHintTarget("allocatedQty");
+                shortBatches.add(batch.getBatchNumber());
+                missing = missing.add(dto.getAllocatedQty().subtract(available));
+                continue;
             }
 
             SalesDeliveryItemBatchAllocation alloc = new SalesDeliveryItemBatchAllocation();
@@ -283,6 +287,11 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             alloc.setUnit(item.getUnit());
             toPersist.add(alloc);
             total = total.add(dto.getAllocatedQty());
+        }
+        if (missing.signum() > 0) {
+            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+                    salesOrder, itemDelivery, item, shortBatches, missing, item.getUnit(), gramsPerUnit))
+                    .withHint(ErrorMessages.text("inventory.shipmentAllocationShortfallHint")).withHintTarget("allocatedQty");
         }
 
         // 3. 总量不得超过发货行数量 (🔴 owner 2026-09-02 拍板: 短发是食品厂常态 ——
@@ -399,6 +408,13 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     private List<Map<String, Object>> recommend(
             String factoryId, String deliveryItemId, String productTypeId, BigDecimal requiredQty,
             String unit, String sourceWarehouseCode, boolean skipPackagingMismatch) {
+        return recommend(factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode,
+                skipPackagingMismatch, false);
+    }
+
+    private List<Map<String, Object>> recommend(
+            String factoryId, String deliveryItemId, String productTypeId, BigDecimal requiredQty,
+            String unit, String sourceWarehouseCode, boolean skipPackagingMismatch, boolean includeUnavailable) {
         if (factoryId == null || factoryId.isBlank()) {
             throw new BusinessException(400, "factoryId 不能为空")
                     .withHint("请重新登录获取有效的工厂上下文").withHintTarget("factoryId");
@@ -451,7 +467,8 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         boolean hasOwnReservation = !prestockedCustomerStock && salesOrder != null
                 && !reservationLedgerService.findActiveRows(factoryId, salesOrder.getId()).isEmpty();
         List<FinishedGoodsBatch> batches;
-        if (hasOwnReservation) {
+        // 错误提示也列出物理库存仍在、但已被预留的同范围批次。
+        if (hasOwnReservation || (includeUnavailable && !prestockedCustomerStock)) {
             batches = shippableForReservedOrder(factoryId, salesOrder, productTypeId, sourceWarehouseCode);
         } else if (hasExplicitSource) {
             String warehouseId = warehouseResolver.resolveId(factoryId, sourceWarehouseCode);
@@ -496,7 +513,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     ? reservationLedgerService.getActiveReservedForOrderAndBatch(
                             salesOrder.getId(), batch.getId())
                     : shippable(salesOrder, batch);
-            if (availableNative.compareTo(BigDecimal.ZERO) <= 0) continue;
+            if (!includeUnavailable && availableNative.signum() <= 0) continue;
 
             // 🔴 C1: convert this batch's native available quantity into targetUnit BEFORE it's
             // compared/summed against `remaining` (also in targetUnit). Batches whose native unit
@@ -512,9 +529,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                         factoryId, batch.getId(), batch.getUnit(), targetUnit, gramsPerUnit);
                 continue;
             }
-            if (availableInTargetUnit.compareTo(BigDecimal.ZERO) <= 0) continue;
+            if (!includeUnavailable && availableInTargetUnit.signum() <= 0) continue;
 
-            BigDecimal allocate = remaining.min(availableInTargetUnit);
+            BigDecimal allocate = remaining.min(availableInTargetUnit.max(BigDecimal.ZERO));
             Map<String, Object> rec = new LinkedHashMap<>();
             rec.put("batchId", batch.getId());
             rec.put("batchNumber", batch.getBatchNumber());
@@ -908,6 +925,26 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         log.info("[自动分配FIFO] factory={} item={} 已分配 {} 个批次, 合计={}",
                 factoryId, deliveryItemId, picks.size(), requiredQty);
         return true;
+    }
+
+    @Override
+    public BusinessException fifoShipmentShortfall(String factoryId, SalesDeliveryRecord delivery, SalesDeliveryItem item) {
+        SalesOrder order = resolveSalesOrder(factoryId, item);
+        ProductType product = productTypeRepository.findById(item.getProductTypeId()).orElse(null);
+        String unit = item.getUnit();
+        if ((unit == null || unit.isBlank()) && product != null) {
+            unit = product.getUnit();
+        }
+        BigDecimal missing = item.getDeliveredQuantity();
+        List<String> batches = new ArrayList<>();
+        for (Map<String, Object> row : recommend(factoryId, String.valueOf(item.getId()), item.getProductTypeId(),
+                item.getDeliveredQuantity(), unit, item.getSourceWarehouseCode(), true, true)) {
+            batches.add((String) row.get("batchNumber"));
+            missing = missing.subtract((BigDecimal) row.get("recommendedQuantity"));
+        }
+        return new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+                order, delivery, item, batches, missing, unit, product == null ? null : product.getGramsPerUnit()))
+                .withHint(ErrorMessages.text("inventory.shipmentFifoShortfallHint")).withHintTarget("库存");
     }
 
     @Override
