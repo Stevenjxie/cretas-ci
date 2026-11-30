@@ -123,6 +123,53 @@ class WorkReportingServiceImplTest {
     }
 
     @Test
+    void submittingOrdinaryReportDiscardsReservedQuantityLedgerMarker() {
+        var request = validRequest();
+        request.setBatchId(null);
+        request.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true,
+                "temperature", 25));
+        when(reportRepository.save(any(ProductionReport.class))).thenAnswer(call -> call.getArgument(0));
+
+        assertEquals(java.util.Map.of("temperature", 25),
+                service.submitReport(FACTORY_ID, WORKER_ID, request).getCustomFields());
+    }
+
+    @Test
+    void updatingCustomFieldsKeepsTheServerQuantityLedgerMarker() {
+        var report = ProductionReport.builder().id(21L).factoryId(FACTORY_ID)
+                .status(ProductionReport.Status.SUBMITTED).clerkQuantityPrecision(true)
+                .customFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true)).build();
+        when(reportRepository.findById(21L)).thenReturn(java.util.Optional.of(report));
+        when(reportRepository.save(report)).thenReturn(report);
+        var request = new WorkReportSubmitRequest();
+        request.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, false,
+                "temperature", 25));
+
+        service.updateReport(FACTORY_ID, report.getId(), request);
+
+        assertEquals(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true, "temperature", 25),
+                report.getCustomFields());
+        verify(reportRepository).save(report);
+    }
+
+    @Test
+    void updatingNonLedgerClerkReportDoesNotAddQuantityLedgerMarker() {
+        var report = ProductionReport.builder().id(22L).factoryId(FACTORY_ID)
+                .status(ProductionReport.Status.SUBMITTED).clerkQuantityPrecision(true)
+                .costCategory("SEASONING").build();
+        when(reportRepository.findById(22L)).thenReturn(java.util.Optional.of(report));
+        when(reportRepository.save(report)).thenReturn(report);
+        var request = new WorkReportSubmitRequest();
+        request.setCustomFields(java.util.Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true,
+                "temperature", 25));
+
+        service.updateReport(FACTORY_ID, report.getId(), request);
+
+        assertEquals(java.util.Map.of("temperature", 25), report.getCustomFields());
+        verify(reportRepository).save(report);
+    }
+
+    @Test
     @DisplayName("手动结单使用同厂悲观锁批次读取")
     void manualCompleteBatch_usesFactoryScopedPessimisticLookup() {
         ProductionBatch batch = ProductionBatch.builder()

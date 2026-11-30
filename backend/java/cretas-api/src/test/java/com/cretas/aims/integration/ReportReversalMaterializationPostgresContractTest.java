@@ -1,5 +1,6 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.dto.WorkReportSubmitRequest;
 import com.cretas.aims.dto.processentry.LaborSegment;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
@@ -50,6 +51,8 @@ import com.cretas.aims.repository.shortage.ProcessParamDeviationCaseDetailReposi
 import com.cretas.aims.repository.shortage.ShortageCaseRepository;
 import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workflow.WorkflowTaskPortRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PermissionService;
@@ -167,8 +170,10 @@ class ReportReversalMaterializationPostgresContractTest {
     @Configuration(proxyBeanMethods = false)
     @Import({ClosedRequisitionReversalReturnPostgresContractTest.Runtime.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, UnitContractServiceImpl.class,
+            com.cretas.aims.service.impl.WorkReportingServiceImpl.class, com.cretas.aims.util.BackdateWindowValidator.class,
             WorkProcessTaskServiceImpl.class, OutsourceService.class,
             WorkflowTaskProgressEventListener.class, OrderCostBreakdownService.class, YieldCalculationServiceImpl.class,
+            com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class,
             com.cretas.aims.service.yield.impl.PendingInterimFeedServiceImpl.class,
             com.cretas.aims.service.inventory.FinishedGoodsReservationLock.class})
     static class Runtime {}
@@ -214,6 +219,9 @@ class ReportReversalMaterializationPostgresContractTest {
 
     static final String APPLICATION_HISTORY_MIGRATION =
             "db/flyway/V20261126_01__report_reversal_application_history.sql";
+    static final String REPORT_QUANTITY_MIGRATION =
+            "db/flyway/V20261130_01__production_report_process_quantity_precision.sql";
+    private static final long LEGACY_QUANTITY_BATCH = -774L;
 
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
@@ -221,6 +229,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Autowired BomRecipeRepository recipes;
     @Autowired ProductionBatchRepository batches;
     @Autowired ProductionReportRepository reports;
+    @Autowired com.cretas.aims.service.impl.WorkReportingServiceImpl workReporting;
     @Autowired ProcessSheetRowRepository rows;
     @Autowired SemiFinishedInventoryRepository semi;
     @Autowired ProductionWorkflowInstanceRepository instances;
@@ -228,6 +237,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @Autowired WorkflowTaskPortRepository ports;
     @Autowired ProcessSheetService sheet;
     @Autowired ProductionPlanService planService;
+    @MockBean com.cretas.aims.service.discipline.FactoryDisciplinePolicy disciplinePolicy;
     @Autowired ReportReversalService reversals;
     @Autowired WorkflowTaskProgressWriter progress;
     @Autowired WorkflowClerkSheetService clerkSheetConfig;
@@ -288,6 +298,20 @@ class ReportReversalMaterializationPostgresContractTest {
                 "CREATE OR REPLACE FUNCTION " + SCHEMA + "." + PIN_FUNCTION));
         assertThat(jdbc.queryForList("SELECT status FROM report_reversal_logs WHERE batch_id < 0 ORDER BY batch_id",
                 String.class)).containsExactly("PENDING", "DONE");
+        jdbc.execute("""
+                ALTER TABLE production_reports
+                    DROP COLUMN clerk_quantity_precision,
+                    ALTER COLUMN input_quantity TYPE NUMERIC(12,2),
+                    ALTER COLUMN output_quantity TYPE NUMERIC(12,2)
+                """);
+        jdbc.update("""
+                INSERT INTO production_reports (factory_id, batch_id, worker_id, report_type, report_mode,
+                                                report_date, input_quantity, output_quantity, data_corrected)
+                VALUES (?, ?, ?, 'YIELD', 'MODE_1', current_date, 9999999999.99, 1234567890.12, FALSE)
+                """, OTHER, LEGACY_QUANTITY_BATCH, OPERATOR);
+        var quantityMigration = new ResourceDatabasePopulator(new ClassPathResource(REPORT_QUANTITY_MIGRATION));
+        quantityMigration.setSeparator(org.springframework.jdbc.datasource.init.ScriptUtils.EOF_STATEMENT_SEPARATOR);
+        quantityMigration.execute(java.util.Objects.requireNonNull(jdbc.getDataSource()));
         for (String id : List.of(PRODUCT, REWORK)) {
             var product = new ProductType();
             product.setId(id);
@@ -360,6 +384,240 @@ class ReportReversalMaterializationPostgresContractTest {
         assertThat(withdraw(producer).getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
         assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, anchor).orElseThrow()
                 .getAvailableQuantity()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"7", "0.004321"})
+    void quantityOnlyProcessRowHasTheSameOutputOnTheYieldLedger(String quantity) {
+        String plan = plan();
+        var first = finished("quantity-only");
+        first.setInputQuantity(new BigDecimal("10.000001"));
+        first.setOutputQuantity(new BigDecimal(quantity));
+        Long batch = sheet.submitRow(FACTORY, plan, first, OPERATOR).getBatchId();
+
+        BigDecimal rowOutput = jdbc.queryForObject("""
+                SELECT (row_payload ->> 'outputQuantity')::numeric FROM process_sheet_rows
+                WHERE factory_id = ? AND batch_id = ? AND submission_status = 'SUBMITTED'
+                """, BigDecimal.class, FACTORY, batch);
+        BigDecimal ledgerOutput = jdbc.queryForObject("""
+                SELECT sum(output_quantity) FROM production_reports
+                WHERE factory_id = ? AND batch_id = ? AND report_type = 'YIELD' AND deleted_at IS NULL
+                """, BigDecimal.class, FACTORY, batch);
+
+        assertThat(rowOutput).isEqualByComparingTo(quantity);
+        assertThat(ledgerOutput).as("有效 YIELD 台账产出，应与已提交工序行一致").isEqualByComparingTo(rowOutput);
+        assertThat(jdbc.queryForObject("""
+                SELECT sum(input_quantity) FROM production_reports
+                WHERE factory_id = ? AND batch_id = ? AND report_type = 'YIELD' AND deleted_at IS NULL
+                """, BigDecimal.class, FACTORY, batch)).isEqualByComparingTo("10.000001");
+    }
+
+    @Test
+    void reportPrecisionMigrationKeepsLegacyQuantitiesAndIntegerRange() {
+        var legacy = jdbc.queryForMap("""
+                SELECT input_quantity, output_quantity FROM production_reports WHERE factory_id = ? AND batch_id = ?
+                """, OTHER, LEGACY_QUANTITY_BATCH);
+        assertThat((BigDecimal) legacy.get("input_quantity")).isEqualByComparingTo("9999999999.99");
+        assertThat((BigDecimal) legacy.get("output_quantity")).isEqualByComparingTo("1234567890.12");
+        long ordinaryBatch = LEGACY_QUANTITY_BATCH - 1;
+        jdbc.update("""
+                INSERT INTO production_reports (factory_id, batch_id, worker_id, report_type, report_mode,
+                                                report_date, input_quantity, output_quantity, good_quantity, data_corrected)
+                VALUES (?, ?, ?, 'YIELD', 'MODE_1', current_date, 0.004321, 1.2349999, 1.2349999, FALSE)
+                """, OTHER, ordinaryBatch, OPERATOR);
+        var ordinary = jdbc.queryForMap("""
+                SELECT input_quantity, output_quantity, good_quantity, clerk_quantity_precision
+                FROM production_reports WHERE factory_id = ? AND batch_id = ?
+                """, OTHER, ordinaryBatch);
+        assertThat(ordinary.get("clerk_quantity_precision")).isEqualTo(false);
+        assertThat((BigDecimal) ordinary.get("input_quantity")).isEqualByComparingTo("0.00");
+        assertThat((BigDecimal) ordinary.get("output_quantity")).isEqualByComparingTo("1.23");
+        assertThat((BigDecimal) ordinary.get("good_quantity")).isEqualByComparingTo("1.23");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("""
+                UPDATE production_reports SET output_quantity = 10000000000 WHERE factory_id = ? AND batch_id = ?
+                """, OTHER, ordinaryBatch)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void quantityLedgerKeepsApprovalAndIsRemovedAfterApprovedReversal() {
+        String plan = plan();
+        Long batch = sheet.submitRow(FACTORY, plan, finished("ledger-reversal"), OPERATOR).getBatchId();
+        var ledgerReports = reports.findYieldReportsByBatch(FACTORY, batch);
+        assertThat(ledgerReports).hasSize(1);
+        var ledger = ledgerReports.getFirst();
+        assertThat(ledger.hasClerkQuantityLedgerMarker()).isTrue();
+        var edit = new WorkReportSubmitRequest();
+        edit.setReportType(ledger.getReportType());
+        edit.setReportDate(ledger.getReportDate());
+        edit.setCustomFields(Map.of());
+        workReporting.updateReport(FACTORY, ledger.getId(), edit);
+        assertThat(reports.findById(ledger.getId()).orElseThrow().hasClerkQuantityLedgerMarker()).isTrue();
+        edit.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, false));
+        workReporting.updateReport(FACTORY, ledger.getId(), edit);
+        assertThat(reports.findById(ledger.getId()).orElseThrow().hasClerkQuantityLedgerMarker()).isTrue();
+
+        var application = reversals.submitReversal(FACTORY, batch, OPERATOR, "withdraw");
+        assertThat(application.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).hasSize(1);
+        reversals.approveReversal(FACTORY, application.getId(), APPROVER);
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mixedWorkerReversalRequiresApprovalDespiteUntrustedLedgerMetadata(boolean legacyMetadata) {
+        Long batch = runtime(plan()).getProductionBatchId();
+        Long otherWorker = 9L;
+        ProductionReport first = ordinaryYieldReport(batch, OPERATOR);
+        ProductionReport second = ordinaryYieldReport(batch, otherWorker);
+        var edit = new WorkReportSubmitRequest();
+        edit.setReportType(first.getReportType());
+        edit.setReportDate(first.getReportDate());
+        edit.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true, "temperature", 25));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, otherWorker, FACTORY, "operator"))) {
+            workReporting.updateReport(FACTORY, first.getId(), edit);
+        }
+
+        var updated = reports.findById(first.getId()).orElseThrow();
+        assertThat(updated.getCustomFields()).containsExactlyEntriesOf(Map.of("temperature", 25));
+        assertThat(updated.isClerkQuantityPrecision()).isFalse();
+        if (legacyMetadata) {
+            // Existing rows can predate the write guard, so the reader must validate provenance independently.
+            updated.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+            reports.saveAndFlush(updated);
+        }
+
+        var application = reversals.submitReversal(FACTORY, batch, otherWorker, "withdraw");
+        assertThat(application.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertThat(application.getFastPath()).isFalse();
+        assertThat(application.getApprovedBy()).isNull();
+        assertThat(application.getReason()).contains("批次含有其他操作员的报工记录");
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch))
+                .extracting(ProductionReport::getId).containsExactlyInAnyOrder(first.getId(), second.getId());
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM production_reports WHERE factory_id = ? AND id = ?",
+                Boolean.class, FACTORY, first.getId())).isTrue();
+    }
+
+    @Test
+    void appYieldSubmissionRejectsReservedQuantityLedgerParameter() {
+        var task = runtime(plan());
+        Long batch = task.getProductionBatchId();
+        var request = appOutputRequest(task.getId(), batch, 1);
+        request.setMarkComplete(false);
+        request.setCustomFields(Map.of(ProductionReport.CLERK_QUANTITY_LEDGER_KEY, true));
+
+        assertThatThrownBy(() -> appReporting.submitReport(FACTORY, batch, OPERATOR, request))
+                .isInstanceOfSatisfying(BusinessException.class, denied -> {
+                    assertThat(denied.getCode()).isEqualTo(400);
+                    assertThat(denied).hasMessageContaining("工艺参数包含系统保留字段");
+                });
+        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).isEmpty();
+    }
+
+    private ProductionReport ordinaryYieldReport(Long batch, Long worker) {
+        return reports.saveAndFlush(ProductionReport.builder().factoryId(FACTORY).batchId(batch)
+                .workerId(worker).reportType("YIELD").reportDate(LocalDate.now())
+                .status(ProductionReport.Status.SUBMITTED).build());
+    }
+
+    @Test
+    void settlingPlanVoidsOnlyItsUnstartedSchedules() {
+        String plan = plan();
+        Long batch = sheet.submitRow(FACTORY, plan, finished("schedule-cleanup"), OPERATOR).getBatchId();
+        String day = UUID.randomUUID().toString();
+        String direct = UUID.randomUUID().toString();
+        String viaBatch = UUID.randomUUID().toString();
+        String started = UUID.randomUUID().toString();
+        String other = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO scheduling_plans(id, factory_id, plan_date, status, total_batches, total_workers,
+                                             created_at, updated_at)
+                VALUES (?, ?, ?, 'confirmed', 4, 0, now(), now())
+                """, day, FACTORY, LocalDate.of(2026, 1, 1));
+        insertSchedule(day, direct, plan, null, "pending", null);
+        insertSchedule(day, viaBatch, null, batch, "delayed", null);
+        insertSchedule(day, started, plan, null, "in_progress", LocalDateTime.now());
+        insertSchedule(day, other, plan(), null, "pending", null);
+
+        settle(plan, "schedule-cleanup");
+
+        assertThat(plans.findById(plan).orElseThrow().getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
+        assertThat(jdbc.queryForList("SELECT status FROM line_schedules WHERE id IN (?, ?) ORDER BY id",
+                String.class, direct, viaBatch)).containsExactly("cancelled", "cancelled");
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, started))
+                .isEqualTo("in_progress");
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, other))
+                .isEqualTo("pending");
+        assertThat(jdbc.queryForObject("SELECT total_batches FROM scheduling_plans WHERE id = ?", Integer.class, day))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void directlyCompletingPlanVoidsItsUnstartedSchedule() {
+        Object service = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(planService);
+        assertThat(org.springframework.test.util.ReflectionTestUtils.getField(service, "planScheduleCascade"))
+                .isInstanceOf(com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class);
+        when(disciplinePolicy.requireSettlementBeforeComplete(FACTORY)).thenReturn(false);
+        when(planMapper.toDTO(any(ProductionPlan.class)))
+                .thenReturn(new com.cretas.aims.dto.production.ProductionPlanDTO());
+        String plan = plan();
+        String day = UUID.randomUUID().toString();
+        String pending = UUID.randomUUID().toString();
+        String started = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO scheduling_plans(id, factory_id, plan_date, status, total_batches, total_workers,
+                                             created_at, updated_at)
+                VALUES (?, ?, ?, 'confirmed', 2, 0, now(), now())
+                """, day, FACTORY, LocalDate.of(2026, 1, 2));
+        insertSchedule(day, pending, plan, null, "pending", null);
+        insertSchedule(day, started, plan, null, "in_progress", LocalDateTime.now());
+
+        planService.completeProduction(FACTORY, plan, new BigDecimal("7"), OPERATOR, null);
+
+        assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow())
+                .satisfies(saved -> {
+                    assertThat(saved.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
+                    assertThat(saved.getActualQuantity()).isEqualByComparingTo("7");
+                });
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, pending))
+                .isEqualTo("cancelled");
+        assertThat(jdbc.queryForObject("SELECT status FROM line_schedules WHERE id = ?", String.class, started))
+                .isEqualTo("in_progress");
+        assertThat(jdbc.queryForObject("SELECT total_batches FROM scheduling_plans WHERE id = ?", Integer.class, day))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void directlyCompletingPlanRejectsCancellationCommittedAfterAnEarlierRead() {
+        when(disciplinePolicy.requireSettlementBeforeComplete(FACTORY)).thenReturn(false);
+        when(planMapper.toDTO(any(ProductionPlan.class)))
+                .thenReturn(new com.cretas.aims.dto.production.ProductionPlanDTO());
+        String plan = plan();
+        var caller = new TransactionTemplate(transactions);
+        var concurrentCancellation = new TransactionTemplate(transactions);
+        concurrentCancellation.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        assertThatThrownBy(() -> caller.executeWithoutResult(tx -> {
+            assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow().getStatus())
+                    .isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+            concurrentCancellation.executeWithoutResult(other -> assertThat(jdbc.update(
+                    "UPDATE production_plans SET status = 'CANCELLED' WHERE id = ? AND factory_id = ?",
+                    plan, FACTORY)).isEqualTo(1));
+
+            planService.completeProduction(FACTORY, plan, new BigDecimal("7"), OPERATOR, null);
+        })).isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+        assertThat(plans.findByIdAndFactoryId(plan, FACTORY).orElseThrow().getStatus())
+                .isEqualTo(ProductionPlanStatus.CANCELLED);
+    }
+
+    private void insertSchedule(String day, String id, String plan, Long batch, String status, LocalDateTime start) {
+        jdbc.update("""
+                INSERT INTO line_schedules(id, plan_id, production_line_id, production_plan_id, batch_id,
+                                           status, actual_start_time, assigned_workers, version)
+                VALUES (?, ?, 'test-line', ?, ?, ?, ?, 0, 0)
+                """, id, day, plan, batch, status, start);
     }
 
     @Test

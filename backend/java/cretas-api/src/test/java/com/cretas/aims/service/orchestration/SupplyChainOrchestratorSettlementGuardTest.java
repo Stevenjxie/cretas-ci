@@ -2,8 +2,10 @@ package com.cretas.aims.service.orchestration;
 
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.event.BatchCompletedEvent;
+import com.cretas.aims.event.FinishedGoodsCreatedEvent;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -29,6 +31,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -112,7 +115,10 @@ class SupplyChainOrchestratorSettlementGuardTest {
         plan.setStatus(com.cretas.aims.entity.enums.ProductionPlanStatus.IN_PROGRESS);
         plan.setActualQuantity(BigDecimal.ZERO);
         batch.setProductionPlanId("PP-A7");
-        when(productionPlanRepository.findById("PP-A7")).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.lockStatusForUpdate("PP-A7", batch.getFactoryId()))
+                .thenAnswer(inv -> Optional.of(plan.getStatus().name()));
+        when(productionPlanRepository.findByIdAndFactoryId("PP-A7", batch.getFactoryId()))
+                .thenReturn(Optional.of(plan));
         when(productionBatchRepository.countByProductionPlanIdAndStatusNot(
                 "PP-A7", ProductionBatchStatus.COMPLETED)).thenReturn(0L);   // 这是最后一个批次
         when(productionPlanRepository.save(any(com.cretas.aims.entity.ProductionPlan.class)))
@@ -198,6 +204,29 @@ class SupplyChainOrchestratorSettlementGuardTest {
                 .singleElement()
                 .satisfies(e -> assertThat(((com.cretas.aims.event.FinishedGoodsCreatedEvent) e).getSourceOrderId())
                         .isEqualTo("SO-A7"));
+    }
+
+    @Test
+    void lateBatchCompletionLeavesCancelledCustomerOrderPlanUntouched() {
+        ProductionBatch batch = completedBatch(303L, "F001");
+        var plan = customerOrderPlanWithLastBatch(batch);
+        plan.setStatus(ProductionPlanStatus.CANCELLED);
+        plan.setActualQuantity(new BigDecimal("7"));
+        discipline(SWITCH_OFF);
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
+                .thenReturn(Optional.empty());
+        when(productTypeRepository.findById(batch.getProductTypeId())).thenReturn(Optional.empty());
+        when(warehouseResolver.resolveWorkshopId(batch.getFactoryId())).thenReturn("WH-WKS-F001");
+        when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+
+        assertAll(
+                () -> verify(productionPlanRepository).lockStatusForUpdate(plan.getId(), batch.getFactoryId()),
+                () -> assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.CANCELLED),
+                () -> assertThat(plan.getActualQuantity()).isEqualByComparingTo("7"),
+                () -> verify(productionPlanRepository, never()).save(plan),
+                () -> verify(applicationEventPublisher, never()).publishEvent(any(FinishedGoodsCreatedEvent.class)));
     }
 
     private ProductionBatch completedBatch(long batchId, String factoryId) {

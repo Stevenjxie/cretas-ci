@@ -211,7 +211,8 @@ class ProductionPlanBatchCompletionChainTest {
     @DisplayName("计划完成: 关联 IN_PROGRESS 批次 → COMPLETED + goodQuantity=actualQuantity + 发 BatchCompletedEvent")
     void completeProduction_linkedBatch_completesAndPublishesEvent() {
         ProductionPlan plan = inProgressPlan();
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan.getStatus().name()));
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
 
         ProductionBatch batch = ProductionBatch.builder()
@@ -265,7 +266,8 @@ class ProductionPlanBatchCompletionChainTest {
     @DisplayName("计划完成: 无关联批次 → 计划仍 COMPLETED, 无异常, 不发 BatchCompletedEvent")
     void completeProduction_noLinkedBatch_planStillCompleted() {
         ProductionPlan plan = inProgressPlan();
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan.getStatus().name()));
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID))
                 .thenReturn(Collections.emptyList());
@@ -288,7 +290,8 @@ class ProductionPlanBatchCompletionChainTest {
     @DisplayName("N1b: PENDING plan can be completed directly from unfinished list")
     void completeProduction_pendingPlan_directCompletesAndSetsStartTime() {
         ProductionPlan plan = pendingPlan();
-        when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan.getStatus().name()));
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID))
                 .thenReturn(Collections.emptyList());

@@ -1478,6 +1478,10 @@ public class YieldReportServiceImpl implements YieldReportService {
         if (submitted == null || submitted.isEmpty()) {
             return null;
         }
+        if (submitted.containsKey(ProductionReport.CLERK_QUANTITY_LEDGER_KEY)) {
+            throw new BusinessException(400, "工艺参数包含系统保留字段")
+                    .withHintTarget("customFields");
+        }
         if (!("OUTPUT".equals(reportKind) || reportKind == null)) {
             throw new BusinessException(400, "工艺参数只在产出报工时填写")
                     .withHint("请在产出报工里填写这一锅的工艺参数")

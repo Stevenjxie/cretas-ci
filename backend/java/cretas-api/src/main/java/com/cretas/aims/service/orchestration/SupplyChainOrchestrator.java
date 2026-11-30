@@ -84,6 +84,9 @@ public class SupplyChainOrchestrator {
 
     @Autowired(required = false)
     private com.cretas.aims.service.production.SecondaryPlanFeedService secondaryPlanFeedService;
+
+    @Autowired(required = false)
+    private com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade planScheduleCascade;
     private final QualityInspectionService qualityInspectionService;
     private final BatchConsumptionService batchConsumptionService;
     private final ProductTypeRepository productTypeRepository;
@@ -1004,11 +1007,19 @@ public class SupplyChainOrchestrator {
      */
     private void updateProductionPlanProgress(ProductionBatch batch) {
         String planId = batch.getProductionPlanId();
-        ProductionPlan plan = productionPlanRepository.findById(planId).orElse(null);
+        String factoryId = batch.getFactoryId();
+        ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
+                .flatMap(status -> productionPlanRepository.findByIdAndFactoryId(planId, factoryId))
+                .orElse(null);
         if (plan == null) {
             log.warn("批次关联的PP不存在: planId={}, batchId={}", planId, batch.getId());
             return;
         }
+
+        if (plan.getStatus() == ProductionPlanStatus.CANCELLED) {
+            return;
+        }
+        boolean wasCompleted = plan.getStatus() == ProductionPlanStatus.COMPLETED;
 
         // 累加实际产量
         BigDecimal totalActual = plan.getActualQuantity() != null ? plan.getActualQuantity() : BigDecimal.ZERO;
@@ -1040,6 +1051,9 @@ public class SupplyChainOrchestrator {
         }
 
         productionPlanRepository.save(plan);
+        if (!wasCompleted && planJustCompleted && planScheduleCascade != null) {
+            planScheduleCascade.cascadeCompletion(batch.getFactoryId(), planId);
+        }
 
         // 如果PP来自SO → 发布 FinishedGoodsCreatedEvent 通知出库/发货模块
         // 纪律排查 A7: 本厂要求先结单时批次完工没有建成品 (成品在仓库确认实收时才建), ⛔ 不发「成品已生成」

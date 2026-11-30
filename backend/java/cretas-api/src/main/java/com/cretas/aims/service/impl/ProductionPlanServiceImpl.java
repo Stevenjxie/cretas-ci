@@ -61,6 +61,7 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.SchedulingService;
+import com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade;
 import com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.factory.WarehouseResolver;
@@ -145,6 +146,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     private final ProductionPlanMapper productionPlanMapper;
     private final ConversionRepository conversionRepository;
     private final SchedulingService schedulingService;
+
+    @Autowired(required = false)
+    private CancelledPlanScheduleCascade planScheduleCascade;
     private final ProductionLineRepository productionLineRepository;
     private final UserRepository userRepository;
     private final ExcelUtil excelUtil;
@@ -3624,14 +3628,15 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     public ProductionPlanDTO completeProduction(String factoryId, String planId,
                                                 BigDecimal actualQuantity, Long completedBy,
                                                 String overPlanReason) {
-        ProductionPlan plan = productionPlanRepository.findById(planId)
+        ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
+                .flatMap(status -> productionPlanRepository.findByIdAndFactoryId(planId, factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
+        // An earlier read in the request can leave an older copy in the persistence context.
+        if (entityManager != null) {
+            entityManager.refresh(plan);
+        }
         requireVisiblePlan(factoryId, plan);
 
-        if (!plan.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该生产计划")
-                    .withHint("当前生产计划不属于该工厂, 无法操作");
-        }
         if (requiresProductionSettlement(factoryId)) {
             throw new BusinessException(409, "本厂设置为生产完成必须先核对结单")
                     .withCode("PRODUCTION_SETTLEMENT_REQUIRED")
@@ -3669,6 +3674,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         plan.setActualQuantity(actualQuantity);
         plan.setOverPlanReason(overPlan ? overPlanReason.trim() : null);
         plan = productionPlanRepository.save(plan);
+        closeUnstartedSchedules(factoryId, planId);
 
         // GAP 6 (F006): 计划级完工应级联完成关联批次并发 BatchCompletedEvent,
         // 触发 SupplyChainOrchestrator.onBatchCompleted (扣料 REQUIRES_NEW + goodQuantity>0 时建成品).
@@ -3918,6 +3924,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         plan.setEndTime(LocalDateTime.now());
         plan.setActualQuantity(settlement.getActualFinishedQuantity());
         productionPlanRepository.save(plan);
+        closeUnstartedSchedules(factoryId, planId);
 
         // 🔴🔒🔒 结单族「扣减即打戳」根修 (bug fix 2026-07-04, #1216↔#1217 姊妹流根因闭合):
         //   延迟扣减设计下, 报工写的 MaterialConsumption 行恒 interimSettledAt IS NULL; SAFETY_STOCK 走
@@ -11190,6 +11197,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         plan.setStatus(ProductionPlanStatus.COMPLETED);
         plan.setEndTime(LocalDateTime.now());
         productionPlanRepository.save(plan);
+        closeUnstartedSchedules(factoryId, planId);
         // 小结已经完成库存动作；同一个计划锁内只补建仓库确认所需的元数据，不重放小结。
         if (facts != null) {
             saveByStockReceiptBridge(plan, productionSettlementRepository
@@ -11201,6 +11209,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
     private static boolean isStoppableStatus(ProductionPlanStatus status) {
         return status == ProductionPlanStatus.PENDING || status == ProductionPlanStatus.IN_PROGRESS;
+    }
+
+    private void closeUnstartedSchedules(String factoryId, String planId) {
+        if (planScheduleCascade != null) {
+            planScheduleCascade.cascadeCompletion(factoryId, planId);
+        }
     }
 
     /** Returns null when the eligible plan has no active interim session to bridge. */

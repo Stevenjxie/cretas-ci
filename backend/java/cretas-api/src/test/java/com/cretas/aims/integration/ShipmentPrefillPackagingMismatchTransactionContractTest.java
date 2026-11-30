@@ -1,10 +1,14 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.inventory.CreateDeliveryShipmentRequest;
+import com.cretas.aims.dto.inventory.CreateDeliveryRequest;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.canvas.FactoryThreshold;
+import com.cretas.aims.entity.canvas.ThresholdCategory;
+import com.cretas.aims.entity.canvas.ThresholdValueType;
 import com.cretas.aims.entity.enums.CustomerStockFulfillmentMode;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
@@ -17,10 +21,12 @@ import com.cretas.aims.entity.inventory.SalesDeliveryItem;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.canvas.FactoryThresholdRepository;
 import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
@@ -28,6 +34,9 @@ import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.factory.WarehouseResolver;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.inventory.FgReservationLedgerService;
@@ -64,6 +73,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Q3 (2026-11-09): 只剩规格不一致的库存时, 建子发运单不能整单失败。
@@ -90,7 +100,8 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class})
+    @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
+            ThresholdResolverServiceImpl.class})
     static class Runtime {
     }
 
@@ -126,6 +137,8 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @Autowired SalesService salesService;
     @Autowired com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService allocationService;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ThresholdResolverService thresholds;
+    @Autowired FactoryThresholdRepository thresholdRepository;
     @Autowired FactoryRepository factories;
     @Autowired UserRepository users;
     @Autowired CustomerRepository customers;
@@ -244,6 +257,55 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
 
     // ------------------------------------------------------------------ fixtures
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void disablingTheOnlyEffectiveOverShipCapAllowsAboveOrderQuantity() {
+        SalesOrderItem orderItem = seedOrder("10");
+        org.mockito.Mockito.when(productPackagingSpecService.resolveSelection(factoryId, productTypeId, "box", null))
+                .thenReturn(new ProductPackagingSpecService.PackagingSelection(null, false));
+        String key = ThresholdKeys.SALES_DELIVERY_OVER_SHIP_RATE;
+        var threshold = new FactoryThreshold();
+        threshold.setFactoryId(factoryId);
+        threshold.setThresholdKey(key);
+        threshold.setCategory(ThresholdCategory.SALES);
+        threshold.setValueType(ThresholdValueType.DECIMAL);
+        threshold.setThresholdValue("0.10");
+        threshold.setDefaultValue("0.10");
+        threshold.setEnabled(true);
+        thresholdRepository.saveAndFlush(threshold);
+
+        assertThatThrownBy(() -> salesService.createDeliveryRecord(factoryId, overShipRequest(orderItem), userId))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getErrorCode()).isEqualTo("DELIVERY_QUANTITY_EXCEEDS_REMAINING");
+                    assertThat(error.getMessage()).contains("11");
+                });
+        assertThat(deliveries.findBySalesOrderId(orderItem.getSalesOrderId())).isEmpty();
+
+        threshold.setEnabled(false);
+        thresholdRepository.saveAndFlush(threshold);
+        thresholds.invalidate(factoryId, key);
+        var delivery = salesService.createDeliveryRecord(factoryId, overShipRequest(orderItem), userId);
+        assertThat(jdbc.queryForObject("SELECT delivered_quantity FROM sales_delivery_items WHERE delivery_record_id = ?",
+                BigDecimal.class, delivery.getId())).isEqualByComparingTo("12");
+    }
+
+    private CreateDeliveryRequest overShipRequest(SalesOrderItem orderItem) {
+        var line = new CreateDeliveryRequest.DeliveryItemDTO();
+        line.setSalesOrderItemId(orderItem.getId());
+        line.setProductTypeId(productTypeId);
+        line.setProductName(orderItem.getProductName());
+        line.setUnit("box");
+        line.setUnitPrice(BigDecimal.ONE);
+        line.setDeliveredQuantity(new BigDecimal("12"));
+        var request = new CreateDeliveryRequest();
+        request.setCustomerId(customerId);
+        request.setSalesOrderId(orderItem.getSalesOrderId());
+        request.setDeliveryDate(LocalDate.now());
+        request.setDeliveryAddress("测试地址");
+        request.setItems(List.of(line));
+        return request;
+    }
+
     /** 成品批: 1箱 = factor 袋。 */
     private String batch(String number, String qty, String bagsPerBox) {
         FinishedGoodsBatch batch = new FinishedGoodsBatch();
@@ -265,8 +327,7 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         return finishedGoods.saveAndFlush(batch).getId();
     }
 
-    /** 母发货单一行 (规格 1箱 = lineBagsPerBox 袋), 然后走真实入口建子发运单。 */
-    private SalesDeliveryRecord createShipment(String lineBagsPerBox, String qty) {
+    private SalesOrderItem seedOrder(String qty) {
         SalesOrder order = new SalesOrder();
         order.setFactoryId(factoryId);
         order.setOrderNumber("SO-Q3-" + UUID.randomUUID());
@@ -287,13 +348,17 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         orderItem.setQuantity(new BigDecimal(qty));
         orderItem.setProcessingMode(order.getProcessingMode());
         orderItem.setMaterialSupplyMode(order.getMaterialSupplyMode());
-        Long orderItemId = orderItems.saveAndFlush(orderItem).getId();
+        return orderItems.saveAndFlush(orderItem);
+    }
 
+    /** 母发货单一行 (规格 1箱 = lineBagsPerBox 袋), 然后走真实入口建子发运单。 */
+    private SalesDeliveryRecord createShipment(String lineBagsPerBox, String qty) {
+        SalesOrderItem orderItem = seedOrder(qty);
         SalesDeliveryRecord master = new SalesDeliveryRecord();
         master.setFactoryId(factoryId);
         master.setDeliveryNumber("DLV-Q3-" + UUID.randomUUID().toString().substring(0, 8));
         master.setRecordRole("MASTER");
-        master.setSalesOrderId(order.getId());
+        master.setSalesOrderId(orderItem.getSalesOrderId());
         master.setCustomerId(customerId);
         master.setDeliveryDate(LocalDate.now());
         master.setDeliveryAddress("测试地址");
@@ -304,7 +369,7 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
 
         SalesDeliveryItem masterItem = new SalesDeliveryItem();
         masterItem.setDeliveryRecordId(master.getId());
-        masterItem.setSalesOrderItemId(orderItemId);
+        masterItem.setSalesOrderItemId(orderItem.getId());
         masterItem.setProductTypeId(productTypeId);
         masterItem.setProductName("卤猪蹄");
         masterItem.setDeliveredQuantity(new BigDecimal(qty));

@@ -78,6 +78,7 @@ public class LineScheduleServiceImpl implements LineScheduleService {
         if (request.getVersion() != null && !request.getVersion().equals(schedule.getVersion())) {
             throw new org.springframework.orm.ObjectOptimisticLockingFailureException(LineSchedule.class, scheduleId);
         }
+        requireLiveSchedule(schedule);
 
         if (request.getSequenceOrder() != null) {
             schedule.setSequenceOrder(request.getSequenceOrder());

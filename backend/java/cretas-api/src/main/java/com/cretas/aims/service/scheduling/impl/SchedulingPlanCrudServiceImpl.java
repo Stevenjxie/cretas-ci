@@ -470,8 +470,7 @@ public class SchedulingPlanCrudServiceImpl implements SchedulingPlanCrudService 
     @Override
     @Transactional
     public SchedulingPlanDTO updatePlan(String factoryId, String planId, CreateSchedulingPlanRequest request) {
-        SchedulingPlan plan = planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId)
-            .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
+        SchedulingPlan plan = lockDayPlanForEdit(factoryId, planId);
 
         if (plan.getStatus() != SchedulingPlan.PlanStatus.draft) {
             throw new BusinessException(409, "只能修改草稿状态的计划, 当前状态: " + plan.getStatus());
@@ -487,8 +486,7 @@ public class SchedulingPlanCrudServiceImpl implements SchedulingPlanCrudService 
     @Override
     @Transactional
     public SchedulingPlanDTO confirmPlan(String factoryId, String planId, Long userId) {
-        SchedulingPlan plan = planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId)
-            .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
+        SchedulingPlan plan = lockDayPlanForEdit(factoryId, planId);
 
         if (plan.getStatus() != SchedulingPlan.PlanStatus.draft) {
             throw new BusinessException(409, "只能确认草稿状态的计划, 当前状态: " + plan.getStatus());
@@ -532,6 +530,13 @@ public class SchedulingPlanCrudServiceImpl implements SchedulingPlanCrudService 
         }
 
         return enrichPlanDTO(SchedulingPlanDTO.fromEntity(plan));
+    }
+
+    private SchedulingPlan lockDayPlanForEdit(String factoryId, String planId) {
+        planRepository.lockStatusForUpdate(planId, factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
+        return planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
     }
 
     /**
