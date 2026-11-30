@@ -5,6 +5,7 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.entity.enums.QualityStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.quality.QcReleaseRecord;
 import com.cretas.aims.exception.BusinessException;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -33,6 +35,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static com.cretas.aims.service.lineage.LineageEdgeRecorder.NODE_FINISHED_BATCH;
+import static com.cretas.aims.service.lineage.LineageEdgeRecorder.NODE_MATERIAL_BATCH;
+import static com.cretas.aims.service.lineage.LineageEdgeRecorder.NODE_PRODUCTION_BATCH;
 
 /**
  * 质检放行 (缺口 11, owner 2026-10-25): 待检清单 + 放行 / 判不合格。
@@ -432,19 +438,104 @@ public class QcReleaseService {
                 .build());
     }
 
-    /** 退样让已耗尽的成品重新有实物。沿用质检放行的计划与报废归属判据。 */
-    public String finishedGoodsStatusAfterSampleReturn(String factoryId, FinishedGoodsBatch batch) {
-        try {
-            assertPlanQcNotFailed(factoryId, batch);
-            return FinishedGoodsBatch.Status.AVAILABLE;
-        } catch (BusinessException e) {
-            if (CODE_BLOCKED_BY_QC_FAILED.equals(e.getErrorCode())
-                    || CODE_BLOCKED_BY_SCRAPPED_BATCH.equals(e.getErrorCode())
-                    || CODE_OWNERSHIP_UNCLEAR.equals(e.getErrorCode())) {
-                return FinishedGoodsBatch.Status.DEFECTIVE;
+    /** 成品退样恢复可售和发货共用。调用方须先锁定成品行。 */
+    public void assertFinishedGoodsHoldsClear(String factoryId, FinishedGoodsBatch batch) {
+        assertFinishedStockHoldsClear(factoryId, batch);
+        assertPlanQcNotFailed(factoryId, batch);
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()));
+    }
+
+    /** 已耗尽的原料或在制批次退样时，沿用 CCP 与血缘扣留口径。 */
+    public void assertMaterialSampleReturnHoldsClear(String factoryId, MaterialBatch batch) {
+        assertMaterialStockHoldsClear(factoryId, batch);
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()));
+    }
+
+    private void assertAncestorHoldsClear(String factoryId, LineageNode root) {
+        var visited = new HashSet<LineageNode>();
+        var pending = new ArrayDeque<LineageNode>();
+        pending.add(root);
+        while (!pending.isEmpty()) {
+            LineageNode node = pending.removeFirst();
+            if (!visited.add(node)) {
+                continue;
             }
-            throw e;
+            if (!node.equals(root)) {
+                assertLineageNodeHoldsClear(factoryId, node);
+            }
+            for (var edge : batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(
+                    factoryId, node.id(), node.type())) {
+                pending.addLast(new LineageNode(edge.getSourceType(), edge.getSourceId()));
+            }
         }
+    }
+
+    private record LineageNode(String type, String id) {}
+
+    private void assertFinishedStockHoldsClear(String factoryId, FinishedGoodsBatch batch) {
+        if (finishedGoodsRecallGuard.hasRecallRecord(batch) || FinishedGoodsBatch.Status.FROZEN.equals(batch.getStatus())) {
+            throw recallHold(batch.getBatchNumber());
+        }
+        assertNoOpenDeviation(openDeviations(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS,
+                null, null, batch), batch.getBatchNumber());
+        var releases = recordRepo.findByTarget(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS, batch.getId());
+        if (FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus())
+                || FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus())
+                || (!releases.isEmpty() && QcReleaseRecord.Decision.REJECTED.equals(releases.get(0).getDecision()))) {
+            throw qualityHold(batch.getBatchNumber());
+        }
+    }
+
+    private void assertLineageNodeHoldsClear(String factoryId, LineageNode node) {
+        switch (node.type()) {
+            case NODE_FINISHED_BATCH -> finishedGoodsRepo.findByFactoryIdAndIdIn(factoryId, List.of(node.id()))
+                    .forEach(stock -> assertFinishedStockHoldsClear(factoryId, stock));
+            case NODE_PRODUCTION_BATCH -> productionBatchRepo.findByIdAndFactoryId(Long.valueOf(node.id()), factoryId)
+                    .ifPresent(production -> {
+                        if (finishedGoodsRecallGuard.hasProductionRecall(factoryId, production.getId())) {
+                            throw recallHold(production.getBatchNumber());
+                        }
+                        if (releaseBlocker != null) {
+                            assertNoOpenDeviation(releaseBlocker.openDeviationsForProduction(factoryId, production),
+                                    production.getBatchNumber());
+                        }
+                        QualityStatus quality = production.getQualityStatus();
+                        if (quality != null && (quality.isDispositionLocked()
+                                || quality == QualityStatus.PENDING_INSPECTION || quality == QualityStatus.INSPECTING
+                                || quality == QualityStatus.NEEDS_REVIEW)) {
+                            throw qualityHold(production.getBatchNumber());
+                        }
+                    });
+            case NODE_MATERIAL_BATCH -> materialBatchRepo.findByIdAndFactoryId(node.id(), factoryId)
+                    .ifPresent(material -> assertMaterialStockHoldsClear(factoryId, material));
+            default -> { /* 非库存节点只继续追溯，不参与扣留裁决。 */ }
+        }
+    }
+
+    private void assertMaterialStockHoldsClear(String factoryId, MaterialBatch material) {
+        if (releaseBlocker != null) {
+            long open = MaterialQcRejectionGuard.isWipBatch(material)
+                    ? releaseBlocker.openDeviationsForWipBatch(factoryId, material)
+                    : releaseBlocker.openDeviationsForRawMaterial(factoryId, material);
+            assertNoOpenDeviation(open, material.getBatchNumber());
+        }
+        if (MaterialBatchHoldService.HOLD_STATUS.equals(material.getStatus())
+                || MaterialBatchStatus.DEFECTIVE.equals(material.getStatus())
+                || MaterialBatchStatus.SCRAPPED.equals(material.getStatus())) {
+            throw qualityHold(material.getBatchNumber());
+        }
+    }
+
+    private static BusinessException recallHold(String batchNumber) {
+        return new BusinessException(409, "批次 " + batchNumber + " 处于召回冻结或隔离")
+                .withCode("QC_SAMPLE_RETURN_RECALL_HOLD")
+                .withHint("请到「质量管理 → 召回管理」核对冻结批次及处置记录");
+    }
+
+    private static BusinessException qualityHold(String batchNumber) {
+        return new BusinessException(409, "批次 " + batchNumber + " 处于质检扣留")
+                .withCode("QC_RELEASE_BLOCKED_BY_QC_FAILED")
+                .withHint("请到「质量管理」核对该批次的质检放行或不合格处置记录");
     }
 
     /** 审查中 5: 同计划有生产批次质检判 FAILED ⇒ 成品不能放行 (与质检失败隔离同一口径)。 */

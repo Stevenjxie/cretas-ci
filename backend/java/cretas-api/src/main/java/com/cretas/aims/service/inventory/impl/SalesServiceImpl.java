@@ -321,6 +321,9 @@ public class SalesServiceImpl implements SalesService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.SalesExceptionService salesExceptionService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService;
+
     /** HACCP 放行闸（可选注入，见 assertHaccpReleaseAllowed）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository haccpMonitoringRecordRepository;
@@ -5300,9 +5303,9 @@ public class SalesServiceImpl implements SalesService {
         BigDecimal remaining = item.getDeliveredQuantity();
 
         // Pass 1: 先扣未被预留的可用量 (available = produced - shipped - reserved) —— 不动任何预留。
-        for (FinishedGoodsBatch batch : prestockedCustomerStock ? List.<FinishedGoodsBatch>of() : batches) {
+        for (FinishedGoodsBatch candidate : prestockedCustomerStock ? List.<FinishedGoodsBatch>of() : batches) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-            lockAutomaticShipmentBatch(batch);
+            FinishedGoodsBatch batch = lockAutomaticShipmentBatch(factoryId, candidate);
             SalesFinishedGoodsOwnershipGuard.assertBatchAllowed(
                     salesOrder, batch, "finishedGoodsBatchId");
             BigDecimal availableNative = batch.getAvailableQuantity();
@@ -5329,9 +5332,9 @@ public class SalesServiceImpl implements SalesService {
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             String sourceOrderItemId = salesOrder != null && reservationLedgerService != null
                     ? resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString() : null;
-            for (FinishedGoodsBatch batch : batches) {
+            for (FinishedGoodsBatch candidate : batches) {
                 if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-                lockAutomaticShipmentBatch(batch);
+                FinishedGoodsBatch batch = lockAutomaticShipmentBatch(factoryId, candidate);
                 BigDecimal batchReserved = batch.getReservedQuantity() == null
                         ? BigDecimal.ZERO : batch.getReservedQuantity();
                 BigDecimal physicalUnshipped = batch.physicalBalance();
@@ -5405,10 +5408,20 @@ public class SalesServiceImpl implements SalesService {
         }
     }
 
-    private void lockAutomaticShipmentBatch(FinishedGoodsBatch batch) {
-        if (entityManager != null) {
-            entityManager.lock(batch, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    private FinishedGoodsBatch lockAutomaticShipmentBatch(String factoryId, FinishedGoodsBatch candidate) {
+        if (entityManager == null) {
+            return candidate;
         }
+        if (entityManager.contains(candidate)) {
+            if (entityManager.getLockMode(candidate) == jakarta.persistence.LockModeType.PESSIMISTIC_WRITE) {
+                return candidate;
+            }
+            // FEFO 查询可能早于冻结提交。丢弃候选快照，按工厂和批次重新加锁读取。
+            entityManager.detach(candidate);
+        }
+        return finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(candidate.getId(), factoryId)
+                .orElseThrow(() -> new BusinessException(409, "成品批次已移除，无法发货")
+                        .withHint("请刷新库存或重新分配发货批次"));
     }
 
     private BusinessException automaticShipmentReservationConflict(SalesOrder order, SalesDeliveryItem item,
@@ -5626,6 +5639,10 @@ public class SalesServiceImpl implements SalesService {
      */
     private void applyShipment(SalesDeliveryItem item, FinishedGoodsBatch batch,
                                BigDecimal shipQty, BigDecimal releaseReserved, Long operatorId, java.util.Map<String,ShipmentDeduction> deductions) {
+        FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
+        if (qcReleaseService != null) {
+            qcReleaseService.assertFinishedGoodsHoldsClear(batch.getFactoryId(), batch);
+        }
         deductions.merge(batch.getId(),new ShipmentDeduction(batch,shipQty),
                 (before,added)->new ShipmentDeduction(batch,before.quantity().add(added.quantity())));
         batch.setShippedQuantity(

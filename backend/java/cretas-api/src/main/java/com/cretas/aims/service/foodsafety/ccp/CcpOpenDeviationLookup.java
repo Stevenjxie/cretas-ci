@@ -170,6 +170,17 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                 batch.getProductionPlanId());
     }
 
+    @Override
+    public long openDeviationsForProduction(String factoryId, ProductionBatch batch) {
+        return countOpen(factoryId, java.util.List.of(nullToEmpty(batch.getBatchNumber())),
+                batch.getProductionPlanId());
+    }
+
+    @Override
+    public long openDeviationsForRawMaterial(String factoryId, MaterialBatch batch) {
+        return countOpen(factoryId, java.util.List.of(nullToEmpty(batch.getBatchNumber())), null);
+    }
+
     // ==================== 内部 ====================
 
     /**

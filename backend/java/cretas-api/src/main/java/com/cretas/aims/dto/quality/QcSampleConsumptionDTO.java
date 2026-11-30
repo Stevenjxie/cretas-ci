@@ -55,15 +55,19 @@ public final class QcSampleConsumptionDTO {
                        StockPortion stockPortion, Long holdLotId, BigDecimal quantity, String unit,
                        BigDecimal stockQuantity, String stockUnit, Status status, Disposition disposition,
                        Long registeredBy, LocalDateTime registeredAt, Long confirmedBy, LocalDateTime confirmedAt,
-                       Long closedBy, LocalDateTime closedAt, String closeReason) {
+                       Long closedBy, LocalDateTime closedAt, String closeReason, String stockActionHint) {
 
         public static View of(QcSampleConsumption c) {
+            return of(c, null);
+        }
+
+        public static View of(QcSampleConsumption c, String stockActionHint) {
             return new View(c.getId(), c.getSampleType(), c.getSourceRecordId(), c.getProductionBatchId(),
                     c.getStockType(), c.getStockId(), c.getStockBatchNumber(), c.getItemName(),
                     c.getStockPortion(), c.getHoldLotId(), plain(c.getQuantity()), c.getUnit(),
                     plain(c.getStockQuantity()), c.getStockUnit(), c.getStatus(), c.getDisposition(),
                     c.getRegisteredBy(), c.getRegisteredAt(), c.getConfirmedBy(), c.getConfirmedAt(),
-                    c.getClosedBy(), c.getClosedAt(), c.getCloseReason());
+                    c.getClosedBy(), c.getClosedAt(), c.getCloseReason(), stockActionHint);
         }
 
         private static BigDecimal plain(BigDecimal value) {

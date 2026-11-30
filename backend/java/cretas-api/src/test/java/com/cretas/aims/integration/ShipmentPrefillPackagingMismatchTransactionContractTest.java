@@ -101,7 +101,9 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
-            ThresholdResolverServiceImpl.class})
+            ThresholdResolverServiceImpl.class, com.cretas.aims.service.quality.release.QcReleaseService.class,
+            com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class,
+            com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup.class})
     static class Runtime {
     }
 
@@ -242,6 +244,38 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         Long lineId = shipment.getItems().get(0).getId();
         assertThat(jdbc.queryForObject("select finished_goods_batch_id from sales_delivery_item_batch_allocations "
                 + "where delivery_item_id = ?", String.class, String.valueOf(lineId))).isEqualTo(matching);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void selectedShipmentBatchWithUpstreamDeviationCannotBeDeducted() {
+        org.mockito.Mockito.when(reservationLedgerService.activeReservedForLine(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(BigDecimal.ZERO);
+        String stockId = batch("FG-Q3-CCP", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        jdbc.update("UPDATE sales_delivery_records SET delivery_date = current_date WHERE factory_id = ? AND id = ?",
+                factoryId, shipment.getId());
+        jdbc.update("UPDATE finished_goods_batches SET production_plan_id = ? WHERE factory_id = ? AND id = ?",
+                "CCP-PLAN", factoryId, stockId);
+        jdbc.update("INSERT INTO haccp_monitoring_records (factory_id, checkpoint_id, batch_number, monitoring_time,"
+                        + " measured_value, operator_user_id, is_deviation, production_plan_id, created_at, updated_at)"
+                        + " VALUES (?, 1, 'UPSTREAM-LOT', now(), 1, ?, true, 'CCP-PLAN', now(), now())",
+                factoryId, userId);
+        assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo(
+                            com.cretas.aims.service.quality.release.QcReleaseService.CODE_BLOCKED_BY_CCP);
+                    assertThat(e.getActionHint()).contains("CCP");
+                });
+        assertThat(finishedGoods.findByFactoryIdAndIdIn(factoryId, List.of(stockId)).getFirst().getShippedQuantity())
+                .isEqualByComparingTo("0");
+        jdbc.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", factoryId);
+        assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+        assertThat(finishedGoods.findByFactoryIdAndIdIn(factoryId, List.of(stockId)).getFirst().getShippedQuantity())
+                .isEqualByComparingTo("6");
     }
 
     @Test
