@@ -57,6 +57,8 @@ public class WriteConversationAdmission {
         if (actor == null || !Objects.equals(actor.id(), userId)
                 || (!Objects.equals(actor.factoryId(), factoryId) && !actor.hasFactoryBypass()))
             return Optional.of("没有权限执行此操作。");
+        if (intent != null && intent.getFactoryId() != null && !Objects.equals(actor.factoryId(), intent.getFactoryId()))
+            return Optional.of("没有权限执行此操作。");
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", factoryId);
         context.put("userId", userId);

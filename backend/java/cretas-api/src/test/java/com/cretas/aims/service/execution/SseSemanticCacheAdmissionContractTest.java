@@ -47,11 +47,36 @@ class SseSemanticCacheAdmissionContractTest {
         when(conversations.peekClarificationChoice("F006", 201L, "choice", "1"))
                 .thenReturn(Optional.of("PURCHASE_ORDER_CREATE"));
         WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.resolveForChoice("F006", "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of(
+                AIIntentConfig.builder().intentCode("PURCHASE_ORDER_CREATE").toolName("purchase_order_create").build()));
         when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of("没有权限"));
         ReflectionTestUtils.setField(h.service, "conversationService", conversations);
         ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
         assertThat(h.execute().getStatus()).isEqualTo("NO_PERMISSION");
+        verify(admission).byIntent("F006", 201L, "PURCHASE_ORDER_CREATE");
         verify(conversations, never()).resolveClarificationChoice(anyString(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void allowedClarificationChoiceReachesResolver() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("choice");
+        h.request.setUserInput("1");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.peekClarificationChoice("F006", 201L, "choice", "1"))
+                .thenReturn(Optional.of("PURCHASE_ORDER_CREATE"));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.resolveForChoice("F006", "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of(
+                AIIntentConfig.builder().intentCode("PURCHASE_ORDER_CREATE").toolName("purchase_order_create").build()));
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        when(h.intents.recognizeIntentWithConfidence(eq("1"), eq("F006"), eq(3), eq(201L), eq("viewer"),
+                any(), eq("READ"), any(), any())).thenReturn(h.currentMatch);
+        h.dispatchReturns(h.freshResponse());
+        assertThat(h.execute().getStatus()).isEqualTo("SUCCESS");
+        verify(admission).byIntent("F006", 201L, "PURCHASE_ORDER_CREATE");
+        verify(conversations).resolveClarificationChoice("F006", 201L, "choice", "1");
     }
 
     @Test

@@ -89,6 +89,17 @@ class WriteConversationAdmissionContractTest {
         }
     }
 
+    @Test void directAdmissionRejectsForeignConfigEvenForAuthorizedProcurement() {
+        intent.setFactoryId("F002");
+        try (var ignored = actor(11, "procurement_manager")) {
+            assertThat(admission.check(tool, "F006", 11L, intent)).isPresent();
+            intent.setFactoryId("F006");
+            assertThat(admission.check(tool, "F006", 11L, intent)).isEmpty();
+            intent.setFactoryId(null);
+            assertThat(admission.check(tool, "F006", 11L, intent)).isEmpty();
+        }
+    }
+
     @Test void choiceLookupDeniesBeforeReadingChoiceParameter() {
         ToolExecutor choiceTool = mock(ToolExecutor.class, withSettings().extraInterfaces(ParameterChoiceResolver.class));
         WriteConversationAdmission denied = mock(WriteConversationAdmission.class);

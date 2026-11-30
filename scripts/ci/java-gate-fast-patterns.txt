@@ -35,6 +35,8 @@ FactoryMaterialRequisitionTransferIntegrationTest
 ToolAccessModeDeclarationTest
 # INTENT-DISTILL-20261111 第二批任务状态: 「先看库存回头再报工」挂起/恢复跑在真实流式入口上的回归在这个类里
 SseStreamingServiceSlotContinuationTest
+# lastAction 写确认前的权限回归
+SseStreamingServiceFollowUpTest
 # 工具清册漂移闸: 源码 ToolExecutor ↔ tool-descriptors.yaml 逐字段比对。原先只在 tool-inventory-gate.yml (合并后) 跑, #1580 起在 main 红了数天无人知; 纳入 PR 门禁 (#1625 已修清册)
 ToolDescriptorInventoryDriftTest
 # 清册统计/权限登记闸: 夜间全量自 11-10 起因 order_approval 红 3 次, 不在 PR 门禁所以无人拦; 纳入

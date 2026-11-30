@@ -480,7 +480,7 @@ public class IntentExecutionOrchestrator {
         }
         log.info("使用显式意图代码执行: intentCode={}, factoryId={}", intentCode, factoryId);
 
-        Optional<AIIntentConfig> intentOpt = getIntentByCodeWithPlatformFallback(factoryId, intentCode);
+        Optional<AIIntentConfig> intentOpt = getIntentForConversationAdmission(factoryId, intentCode);
         if (intentOpt.isEmpty()) {
             if (factoryPackRoute.isConstrained()) {
                 return buildFactoryPackNoMatch(
