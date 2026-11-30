@@ -119,6 +119,30 @@ class LineageShipmentScopeContractTest {
         verify(graph, times(1)).assemble(eq(FACTORY), eq(SHIPMENT), eq("OWN-DELIVERY"), anyInt(), anyBoolean(), anyBoolean());
     }
 
+    /**
+     * The tool entries already bind the subject to the context factory, so this layer is pinned directly:
+     * the record scope used by lineage and demand reads must itself refuse an actor bound to another
+     * factory and a platform subject whose numeric ID collides with a factory user.
+     */
+    @Test
+    void recordScopeRefusesOtherFactoryActorAndSameNumberedPlatformSubject() {
+        fixture.factoryActor(FACTORY, 74L, "sales_manager", "SELF");
+        var bound = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 74L, FACTORY, "sales_manager");
+        assertThat(fixture.scope.recordCreatorIdsForSubject(FACTORY, bound)).contains(74L);
+        clearInvocations(fixture.users);
+
+        var otherFactory = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 74L, FOREIGN, "sales_manager");
+        var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 74L, null, "operation_admin");
+        for (var subject : List.of(otherFactory, platform)) {
+            var denied = org.assertj.core.api.Assertions.catchThrowableOfType(
+                    () -> fixture.scope.recordCreatorIdsForSubject(FACTORY, subject),
+                    com.cretas.aims.exception.BusinessException.class);
+            assertThat(denied).as(subject.toString()).isNotNull();
+            assertThat(denied.getCode()).isEqualTo(403);
+        }
+        verifyNoInteractions(fixture.users);
+    }
+
     @Test
     void realDispatchRunsScopedLineageWithoutConsultingTheSessionResultCache() throws Exception {
         graphFixture();
