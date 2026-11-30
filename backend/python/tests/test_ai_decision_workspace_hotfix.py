@@ -160,15 +160,16 @@ def _assert_redacted(inner):
 
 
 def test_1357_luna_off_and_every_existing_aliyun_entry_403_lands_on_b_workspace(prod_1357):
-    """① 能答: 意图 + 动作都由 B 工作空间决策模型给出, 不再掉进澄清。旧链下这条是红的(动作那一半全 403)。"""
-    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace")}))
+    """① 能答: 意图由 B 工作空间决策模型给出; 动作 (HOTFIX2) 只走 DECISION logprobs 链 ③ B qwen4-max, 不问工作空间。"""
+    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
     before = _hop("combo", "EXECUTE")
     res = _run()
     assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
     assert res.requiresConfirmation is False
     assert _hop("combo", "EXECUTE") == before + 1
     sends = _workspace_sends(inner)
-    assert ("aliyun_b_vl", B_URL, "intent") in sends and ("aliyun_b_vl", B_URL, "act") in sends
+    assert ("aliyun_b_vl", B_URL, "intent") in sends
+    assert not [n for _a, _u, n in sends if n == "act"], "动作题不得再发到工作空间 (HOTFIX2)"
     # C key 永不打到 B 工作区; 落点是 ① (B 成功后不再问 ②)
     assert all(not (a == "aliyun_c_vl" and u == B_URL) for a, u, _n in sends)
     assert not [s for s in sends if s[1] == C_URL]
@@ -176,16 +177,16 @@ def test_1357_luna_off_and_every_existing_aliyun_entry_403_lands_on_b_workspace(
 
 
 def test_b_workspace_down_falls_to_c_workspace(prod_1357):
-    """① 403 → ②: 同一句话, 意图 + 动作都由 C 工作空间给出; 顺序先 B 后 C。"""
-    inner = prod_1357(FakeInner(up={("aliyun_c_vl", "workspace")}))
+    """① 403 → ②: 同一句话, 意图由 C 工作空间给出, 顺序先 B 后 C; 动作走 logprobs 链 (HOTFIX2)。"""
+    inner = prod_1357(FakeInner(up={("aliyun_c_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
     before = _hop("combo", "EXECUTE")
     res = _run()
     assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
     assert _hop("combo", "EXECUTE") == before + 1
     sends = _workspace_sends(inner)
-    for name in ("intent", "act"):
-        order = [u for _a, u, n in sends if n == name]
-        assert order[:2] == [B_URL, C_URL], (name, order)
+    order = [u for _a, u, n in sends if n == "intent"]
+    assert order[:2] == [B_URL, C_URL], order
+    assert not [n for _a, _u, n in sends if n == "act"]
     _assert_redacted(inner)
 
 
@@ -202,3 +203,107 @@ def test_both_workspaces_down_fall_in_order_to_b_qwen4_max(prod_1357):
     # 读 logprobs 的调用不会落到 A/C 旧条目, 也不会落到没有读概率实测的 kimi / qwen3.8-max-0902
     assert not [a for a, m, _u, _b in inner.sent if m != "workspace" and a in ("aliyun_a_vl",) and m != "kimi-k3.1-pro"]
     _assert_redacted(inner)
+
+
+# ======================================================================
+# AI-DECISION-HOTFIX2-1130: 动作题不再问工作空间, 只走 DECISION logprobs 链
+# ======================================================================
+from ai import api  # noqa: E402
+from ai.dto import IntentMatchRequest  # noqa: E402
+
+#: 2026-11-30 organizer 在 47 上只读实测 (合成问句): 工作空间 decision-model-preview 对动作题的 P(NEED_CLARIFY)。
+#: 两条阴性句 47 上没量工作空间读数, 这里取 0.95 (同样偏「先问」), 不影响判据: 阴性两条看 logprobs 链。
+WS_ACT_CLARIFY = {"查库存": 0.87, "今天的生产统计": 0.91, "看看工序列表": 0.90,
+                  "帮我把那个改一下": 0.95, "把它删了": 0.95}
+#: 同一提示走 DECISION logprobs 链 (B qwen4-max) 的实测读数
+LOGPROB_ACT = {"查库存": {"NEW_TASK": 0.947, "NEED_CLARIFY": 0.053},
+               "今天的生产统计": {"NEW_TASK": 0.988, "NEED_CLARIFY": 0.009},
+               "看看工序列表": {"NEW_TASK": 0.98, "NEED_CLARIFY": 0.014},
+               "帮我把那个改一下": {"NEED_CLARIFY": 0.997, "NEW_TASK": 0.003},
+               "把它删了": {"NEED_CLARIFY": 0.976, "NEW_TASK": 0.024}}
+ACT_QUESTION = "这句话在对话中是什么动作"
+
+
+def _which(text):
+    hits = [q for q in LOGPROB_ACT if f"用户说：{q}" in text]
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+class Measured47(FakeInner):
+    """B 工作空间 + B qwen4-max 都能答; 动作题两边的分布照抄 47 实测。意图题仍由工作空间选 INVENTORY_QUERY。"""
+
+    def __init__(self):
+        super().__init__(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")})
+
+    async def post(self, url, *, json=None, headers=None, timeout=None, **kw):
+        url = str(url)
+        if url == B_URL and _owner(headers) == "aliyun_b_vl" and "act" in (json or {}).get("questions", {}):
+            self.sent.append(("aliyun_b_vl", "workspace", url, json))
+            q = _which(str(json))
+            values = list(json["questions"]["act"]["criteria"])
+            rest = (1 - WS_ACT_CLARIFY[q]) / (len(values) - 1)
+            probs = {v: (WS_ACT_CLARIFY[q] if v == "NEED_CLARIFY" else rest) for v in values}
+            return _resp(200, {"answers": {"act": {"choice": "NEED_CLARIFY", "probabilities": probs}},
+                               "usage": {"input_tokens": 10, "output_tokens": 1}, "latency_ms": 68}, url)
+        if url.endswith("/chat/completions") and json.get("logprobs") and ACT_QUESTION in str(json["messages"]):
+            acct = _owner(headers)
+            self.sent.append((acct, json["model"], url, json))
+            if (acct, json["model"]) not in self.up:
+                return _resp(403, FREE_TIER_EXHAUSTED, url)
+            dist = LOGPROB_ACT[_which(json["messages"][1]["content"])]
+            top = [{"token": LETTERS[fc.ACTS.index(a)], "logprob": math.log(p)} for a, p in dist.items()]
+            return _resp(200, {"choices": [{"message": {"content": top[0]["token"]},
+                                            "logprobs": {"content": [{"token": top[0]["token"], "top_logprobs": top}]}}],
+                               "usage": {"prompt_tokens": 10, "completion_tokens": 1}}, url)
+        return await super().post(url, json=json, headers=headers, timeout=timeout, **kw)
+
+
+def _via_orchestrator(query, _monkeypatch):
+    res = _run(query)
+    return None if res.bestMatch is None else res.bestMatch.intentCode
+
+
+def _via_http_route(query, monkeypatch):
+    """流式入口: Java SseStreamingService → AIIntentServiceImpl.recognizeIntentWithConfidence →
+    PythonAiMatcherClient.match → POST /api/ai/intent/match (ai.api.match_intent)。/execute 也走这条路由。"""
+    rows = [dict(r, business_type="FACTORY", factory_id="F006") for r in ROWS]
+    orch = Orchestrator(semantic_matcher=FakeRetriever(), classifier_matcher=FakeRetriever(),
+                        llm_matcher=LegacyMustNotRun(), decision_matcher=DecisionMatcher(),
+                        candidate_retriever=FakeRetriever(), config=CFG)
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
+    monkeypatch.setattr(api, "_get_orchestrator", lambda request: orch)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method="internal", factory_id="F006"))
+    body = IntentMatchRequest(query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator")
+    response = asyncio.run(api.match_intent(request, body))
+    assert response["success"], response
+    best = response["data"].get("bestMatch")
+    return None if best is None else best["intentCode"]
+
+
+ENTRIES = {"orchestrator_match": _via_orchestrator, "http_route_used_by_stream": _via_http_route}
+
+
+@pytest.mark.parametrize("entry", list(ENTRIES))
+@pytest.mark.parametrize("query,expected", [
+    ("查库存", "EXECUTE"), ("今天的生产统计", "EXECUTE"), ("看看工序列表", "EXECUTE"),
+    ("帮我把那个改一下", "CLARIFY"), ("把它删了", "CLARIFY"),
+])
+def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, entry, query, expected):
+    """Luna 没配: 普通读请求必须 EXECUTE (工作空间对动作题一律偏 NEED_CLARIFY 0.87–0.91, 按 logprobs 校准的
+    0.2 阈值会全进澄清); 指代不明的两句仍须 CLARIFY。动作题一次都不发到工作空间, 选意图仍由工作空间给。"""
+    inner = prod_1357(Measured47())
+    before = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
+    code = ENTRIES[entry](query, monkeypatch)
+    after = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
+    other = "CLARIFY" if expected == "EXECUTE" else "EXECUTE"
+    assert after[expected] == before[expected] + 1, (entry, query, before, after)
+    assert after[other] == before[other], (entry, query, before, after)
+    if expected == "EXECUTE":
+        assert code == "INVENTORY_QUERY"
+    sends = _workspace_sends(inner)
+    assert ("aliyun_b_vl", B_URL, "intent") in sends
+    assert not [n for _a, _u, n in sends if n == "act"], "动作题发到了工作空间"
+    acts = [(a, m) for a, m, _u, b in inner.sent
+            if m != "workspace" and b.get("logprobs") and ACT_QUESTION in str(b["messages"])]
+    assert acts and acts[0] == ("aliyun_b_vl", "qwen4-max")
