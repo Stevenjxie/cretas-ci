@@ -74,7 +74,11 @@ describe('Element 到 Nuxt UI 的适配组件', () => {
     expect(selected).toHaveBeenLastCalledWith([rows[1]]);
     const surface = wrapper.findComponent({ name: 'CompatTableSurface' });
     expect(surface.props('columnPinning')).toEqual({ left: ['column-2'], right: ['column-3'] });
-    expect(surface.props('columns')[2].meta?.style?.th).toEqual({ width: '120px', minWidth: '120px' });
+    expect(surface.props('columns')[2].meta?.style?.th).toMatchObject({
+      width: '120px',
+      minWidth: '120px',
+      backgroundColor: 'var(--ui-bg, white)',
+    });
   });
 
   it('按 prop 运行必填与异步规则，校验失败可见，resetFields 恢复字段快照', async () => {

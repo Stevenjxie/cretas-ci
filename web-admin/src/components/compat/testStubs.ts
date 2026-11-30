@@ -1,9 +1,9 @@
-import { defineComponent, h, type PropType, type VNodeChild } from 'vue';
+import { defineComponent, h, ref, type PropType, type VNodeChild } from 'vue';
 
 const pass = { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' };
 type Column = {
   id?: string; accessorKey?: string; accessorFn?: (row: object) => unknown;
-  cell?: (scope: { row: { original: object; index: number; id: string }; getValue: () => unknown }) => VNodeChild;
+  cell?: (scope: { row: { original: object; index: number; id: string; getIsExpanded: () => boolean; toggleExpanded: () => void }; getValue: () => unknown }) => VNodeChild;
 };
 
 export const nuxtPilotStubs = {
@@ -76,12 +76,19 @@ export const nuxtPilotStubs = {
         default: (): Column[] => [],
       },
       getRowId: Function,
+      empty: String,
     },
     setup(props, { slots }) {
+      const expanded = ref<Record<string, boolean>>({});
       return () => {
-        if (!props.data.length) return h('div', slots.empty?.());
-        const rows = props.data.map((original, index) => {
-          const row = { original, index, id: props.getRowId?.(original, index) ?? String(index) };
+        if (!props.data.length) return h('div', slots.empty?.() ?? props.empty);
+        const rows = props.data.flatMap((original, index) => {
+          const id = String(props.getRowId?.(original, index) ?? index);
+          const row = {
+            original, index, id,
+            getIsExpanded: () => Boolean(expanded.value[id]),
+            toggleExpanded: () => { expanded.value[id] = !expanded.value[id]; },
+          };
           const cells = props.columns.map((column, columnIndex) => {
             const key = column.id ?? column.accessorKey ?? String(columnIndex);
             const getValue = () => column.accessorFn ? column.accessorFn(original)
@@ -90,7 +97,10 @@ export const nuxtPilotStubs = {
             const value = slot ? slot({ row, getValue }) : column.cell ? column.cell({ row, getValue }) : String(getValue() ?? '');
             return h('td', { key }, [value]);
           });
-          return h('tr', { key: index }, cells);
+          const dataRow = h('tr', { key: id }, cells);
+          return row.getIsExpanded() && slots.expanded
+            ? [dataRow, h('tr', { key: id + '-details' }, [h('td', { colspan: props.columns.length }, slots.expanded({ row }))])]
+            : [dataRow];
         });
         return h('table', [h('tbody', rows)]);
       };

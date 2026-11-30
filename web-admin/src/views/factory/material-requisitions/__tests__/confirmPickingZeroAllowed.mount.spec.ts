@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 演示前卡点 (owner, 2026-09-02): 「用量待定」行(BOM 只登记配方资格、没有参考用量)
  * 的确认领料闸把「显式填 0」和「留空/不知道」当成了同一件事一起拦下来。
@@ -48,7 +49,7 @@ vi.mock('@/api/request', () => ({
   put: (...args: unknown[]) => harness.put(...args),
   default: { get: (...args: unknown[]) => harness.requestGet(...args) },
 }));
-vi.mock('element-plus', () => ({
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({
   // 生产代码里 missingPending 走的是 `ElMessage({...})` 可调用形式 (不是 .warning),
   // 必须桩成 Object.assign 的可调用对象, 否则 `ElMessage({...})` 会报 "not a function"。
   ElMessage: Object.assign(
@@ -61,7 +62,7 @@ vi.mock('element-plus', () => ({
     },
   ),
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
-}));
+}) }));
 
 import RequisitionList from '../list.vue';
 
@@ -110,22 +111,23 @@ function mountList() {
   const wrapper = shallowMount(RequisitionList, {
     global: {
       stubs: {
-        ElTable: ElTableStub,
-        ElTableColumn: ElTableColumnStub,
-        ElButton: PassThrough('ElButton'),
-        ElDialog: PassThrough('ElDialog'),
-        ElForm: PassThrough('ElForm'),
-        ElFormItem: PassThrough('ElFormItem'),
+        ...nuxtPilotStubs,
+        CompatTable: ElTableStub,
+        CompatTableColumn: ElTableColumnStub,
+        CompatButton: PassThrough('ElButton'),
+        CompatDialog: PassThrough('ElDialog'),
+        CompatForm: PassThrough('ElForm'),
+        CompatFormItem: PassThrough('ElFormItem'),
         ElDescriptions: PassThrough('ElDescriptions'),
         ElDescriptionsItem: PassThrough('ElDescriptionsItem'),
-        ElInput: PassThrough('ElInput'),
-        ElInputNumber: PassThrough('ElInputNumber'),
-        ElAlert: PassThrough('ElAlert'),
-        ElSelect: PassThrough('ElSelect'),
-        ElOption: PassThrough('ElOption'),
-        ElPagination: PassThrough('ElPagination'),
+        CompatInput: PassThrough('ElInput'),
+        CompatInputNumber: PassThrough('ElInputNumber'),
+        CompatAlert: PassThrough('ElAlert'),
+        CompatSelect: PassThrough('ElSelect'),
+        CompatOption: PassThrough('ElOption'),
+        CompatPagination: PassThrough('ElPagination'),
         ElCard: PassThrough('ElCard'),
-        ElTag: PassThrough('ElTag'),
+        CompatTag: PassThrough('ElTag'),
       },
     },
   });

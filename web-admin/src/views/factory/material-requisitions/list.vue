@@ -1,8 +1,15 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, onMounted, ref } from 'vue';
 import { deriveByShare } from '@/views/system/product-processes/workflow/workflowInputShare';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { useNativeDemoAdapters } from '@/demo/f006NativeBridge';
 import { createNativeProductionAdapters } from '@/demo/nativeProductionSteps';
 import { showSingletonNotification } from '@/utils/singletonNotification';
@@ -174,22 +181,22 @@ const cancelTarget = ref<Requisition | null>(null);
 const cancelForm = ref({ reason: '', otherReason: '' });
 
 const statusMap: Record<string, { text: string; type: 'info' | 'warning' | 'success' | 'danger' | '' }> = {
-  PENDING: { text: '待备料', type: 'warning' },
-  PICKING: { text: '备料中', type: 'warning' },
-  TRANSFERRED: { text: '已调拨', type: '' },
-  ISSUED: { text: '已签收', type: 'success' },
-  IN_USE: { text: '生产中', type: 'success' },
-  CLOSED: { text: '已关单', type: 'info' },
-  CANCELLED: { text: '已取消', type: 'danger' },
+  PENDING: { get text() { return t('factory.material_requisitions_list.display_3ad431ab7210'); }, type: 'warning' },
+  PICKING: { get text() { return t('factory.material_requisitions_list.display_10728add2f1c'); }, type: 'warning' },
+  TRANSFERRED: { get text() { return t('factory.material_requisitions_list.display_6a1dfa028f91'); }, type: '' },
+  ISSUED: { get text() { return t('factory.material_requisitions_list.display_ce5b2e0c1dad'); }, type: 'success' },
+  IN_USE: { get text() { return t('factory.material_requisitions_list.display_efc42eb363bc'); }, type: 'success' },
+  CLOSED: { get text() { return t('factory.material_requisitions_list.display_52ceca523b45'); }, type: 'info' },
+  CANCELLED: { get text() { return t('factory.material_requisitions_list.display_a37778f17c5f'); }, type: 'danger' },
 };
 
 // Fool-proof-design display fix: 详情弹窗类别列之前直显后端原始枚举 (RAW/AUXILIARY/PACKAGING/
 // SEMI_FINISHED, 对应 FactoryMaterialRequisitionItem.MaterialCategory), 仓管员看不懂英文缩写。
 const MATERIAL_CATEGORY_LABELS: Record<string, string> = {
-  RAW: '原料',
-  AUXILIARY: '辅料',
-  PACKAGING: '包装',
-  SEMI_FINISHED: '半成品',
+  RAW: t('factory.material_requisitions_list.display_e63280c7ebcc'),
+  AUXILIARY: t('factory.material_requisitions_list.display_5c1f8bc4209c'),
+  PACKAGING: t('factory.material_requisitions_list.display_9462867e7d5b'),
+  SEMI_FINISHED: t('factory.material_requisitions_list.display_763f1c2543bd'),
 };
 function materialCategoryLabel(category?: string | null): string {
   if (!category) return '-';
@@ -252,7 +259,7 @@ async function loadPlanOptions() {
       planCache.value[p.id] = { planNumber: p.planNumber, productName: p.productName, plannedDate: p.plannedDate };
     });
   } catch (e) {
-    handleCatchError(e, '加载生产计划列表失败');
+    handleCatchError(e, t('factory.material_requisitions_list.display_f9107ac8994c'));
   } finally {
     planOptionsLoading.value = false;
   }
@@ -273,7 +280,7 @@ function planLabel(planId?: string | null): string {
     const parts = [cached.planNumber, productLabel].filter(Boolean);
     if (parts.length > 0) return parts.join(' · ');
   }
-  return '原计划已删除/归档';
+  return t('factory.material_requisitions_list.display_db5715c101ca');
 }
 
 function toNumber(value: number | string | null | undefined): number {
@@ -300,7 +307,7 @@ function requiredQtyLabel(item: { requiredQty?: number | string | null; inputSha
   // 主料带份额: 不再只是一句「按实际领用」—— 告诉仓管填任一原料, 其余会按这个比例跳出来。
   // 份额 0 = 不参与推算(与 deriveByShare / InputShareRatios 同口径), 标签也不能说「按配比 0%」
   return item.inputShareRatio != null && Number(item.inputShareRatio) > 0
-    ? `按配比 ${Number(item.inputShareRatio)}%` : '按实际领用';
+    ? t('factory.material_requisitions_list.display_ba38fd473da0', { ratio: Number(item.inputShareRatio) }) : t('factory.material_requisitions_list.display_13f2983859d9');
 }
 
 /**
@@ -342,19 +349,19 @@ async function loadData() {
       tableData.value.forEach((row) => {
         if (row.productionPlanId) {
           planCache.value[row.productionPlanId] = {
-            planNumber: row.productionPlanNumber || '原计划已删除/归档',
+            planNumber: row.productionPlanNumber || t('factory.material_requisitions_list.display_db5715c101ca'),
             productName: row.productName,
           };
         }
       });
     } else {
       tableData.value = [];
-      loadError.value = res.message || '加载领料单失败';
+      loadError.value = res.message || t('factory.material_requisitions_list.display_42d3a5f28eb7');
     }
   } catch (e) {
     tableData.value = [];
-    loadError.value = loadErrorText(e, '加载领料单失败');
-    handleCatchError(e, '加载领料单失败');
+    loadError.value = loadErrorText(e, t('factory.material_requisitions_list.display_42d3a5f28eb7'));
+    handleCatchError(e, t('factory.material_requisitions_list.display_42d3a5f28eb7'));
   } finally {
     loading.value = false;
   }
@@ -384,11 +391,11 @@ function openCreateDialog() {
 async function handleCreate() {
   if (submitting.value) return;
   if (!createForm.value.productionPlanId) {
-    ElMessage.warning('请选择生产计划');
+    ElMessage.warning(t('factory.material_requisitions_list.message_7d9fc983ad6a'));
     return;
   }
   if (createForm.value.plannedRawInputKg !== null && createForm.value.plannedRawInputKg <= 0) {
-    ElMessage.warning('计划投入原料量必须大于 0，留空则按旧行为生成');
+    ElMessage.warning(t('factory.material_requisitions_list.message_d621df0312b2'));
     return;
   }
   submitting.value = true;
@@ -407,12 +414,12 @@ async function handleCreate() {
       if (seasoningStatus === 'UNAVAILABLE') {
         ElMessage({
           type: 'warning',
-          message: '领料单已生成，但配方调料读取失败，调料行未列入。请打开这张领料单人工补充调料后再领料。',
+          message: t('factory.material_requisitions_list.message_1ffd53e311c0'),
           duration: 0,
           showClose: true,
         });
       } else {
-        ElMessage.success('领料单已生成');
+        ElMessage.success(t('factory.material_requisitions_list.message_4d5be10d3ec4'));
       }
       loadData();
     }
@@ -434,13 +441,13 @@ async function openDetail(row: Requisition) {
       detailDialogVisible.value = true;
       if (data.productionPlanId) {
         planCache.value[data.productionPlanId] = {
-          planNumber: data.productionPlanNumber || '原计划已删除/归档',
+          planNumber: data.productionPlanNumber || t('factory.material_requisitions_list.display_db5715c101ca'),
           productName: data.productName,
         };
       }
     }
   } catch (e) {
-    handleCatchError(e, '加载领料单详情失败');
+    handleCatchError(e, t('factory.material_requisitions_list.display_1cf0a42fbde1'));
   }
 }
 
@@ -476,10 +483,10 @@ async function handlePrint(row: Requisition) {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    ElMessage.success('打印文件已生成');
+    ElMessage.success(t('factory.material_requisitions_list.message_a9efba84a267'));
   } catch (e) {
     console.error('[领料单打印失败]', e);
-    ElMessage.error('打印失败，请稍后重试');
+    ElMessage.error(t('factory.material_requisitions_list.message_e375afc2b11f'));
   } finally {
     printingIds.value.delete(id);
   }
@@ -488,7 +495,7 @@ async function handlePrint(row: Requisition) {
 async function handleAction(row: Requisition, action: string, confirmMsg: string, successMsg: string) {
   if (submitting.value) return;
   try {
-    await ElMessageBox.confirm(confirmMsg, '确认', { type: 'warning' });
+    await ElMessageBox.confirm(confirmMsg, t('factory.material_requisitions_list.message_36f33adaf094'), { type: 'warning' });
     submitting.value = true;
     const res = await put(`/${factoryId.value}/material-requisitions/${row.id}/${action}`, {});
     if (res.success) {
@@ -503,7 +510,7 @@ async function handleAction(row: Requisition, action: string, confirmMsg: string
 }
 
 const handleStartPicking = (row: Requisition) =>
-  handleAction(row, 'start-picking', `开始备料 ${row.requisitionNo}?`, '已进入备料状态');
+  handleAction(row, 'start-picking', t('factory.material_requisitions_list.display_7b7017c24c3f', { number: row.requisitionNo }), t('factory.material_requisitions_list.display_9bb99ac40210'));
 
 // 物料行摘要 HTML (供调拨/签收富确认弹窗使用) — Rule 2 防呆: 上下文带品名+数量+仓库, 不只给个单号。
 //
@@ -513,7 +520,7 @@ const handleStartPicking = (row: Requisition) =>
 // 摘要。这段 HTML 走 ElMessageBox 的 dangerouslyUseHTMLString, 没有 Vue 事件绑定,
 // 折叠交互只能用原生 <details>/<summary> (浏览器原生行为, 不需要 JS)。
 function buildItemsSummaryHtml(items: RequisitionItem[], qtyField: 'pickedQty' | 'issuedQty'): string {
-  if (items.length === 0) return '<div style="color:var(--cs-muted)">（无物料行）</div>';
+  if (items.length === 0) return `<div style="color:var(--cs-muted)">${t('factory.material_requisitions_list.noMaterialLines')}</div>`;
   const rowHtml = (it: RequisitionItem) => {
     const name = it.materialName || it.materialTypeId || '-';
     const amount = qty(it[qtyField] ?? it.pickedQty);
@@ -523,7 +530,7 @@ function buildItemsSummaryHtml(items: RequisitionItem[], qtyField: 'pickedQty' |
   const { nonZero, zero } = splitZeroQtyRows(items, (it) => toNumber(it[qtyField] ?? it.pickedQty));
   const nonZeroHtml = nonZero.map(rowHtml).join('');
   const zeroHtml = zero.length > 0
-    ? `<details style="margin-top:4px;color:var(--cs-muted)"><summary style="cursor:pointer">另有 ${zero.length} 项本次不领</summary>${zero.map(rowHtml).join('')}</details>`
+    ? `<details style="margin-top:4px;color:var(--cs-muted)"><summary style="cursor:pointer">${t('factory.material_requisitions_list.skippedLines', { count: zero.length })}</summary>${zero.map(rowHtml).join('')}</details>`
     : '';
   return `<div style="margin-top:8px;max-height:200px;overflow-y:auto">${nonZeroHtml}${zeroHtml}</div>`;
 }
@@ -598,7 +605,7 @@ function prepareConfirmDialog(data: Requisition) {
   confirmDialogVisible.value = true;
   if (data.productionPlanId) {
     planCache.value[data.productionPlanId] = {
-      planNumber: data.productionPlanNumber || '原计划已删除/归档',
+      planNumber: data.productionPlanNumber || t('factory.material_requisitions_list.display_db5715c101ca'),
       productName: data.productName,
     };
   }
@@ -617,23 +624,23 @@ async function handleTransfer(row: Requisition) {
     if (!data) return;
     const items = data.items || [];
     if (!hasPickedQuantity(items)) {
-      ElMessage.warning('请先确认领料数量，再调拨到生产仓');
+      ElMessage.warning(t('factory.material_requisitions_list.message_8bd278b054ea'));
       void prepareConfirmDialog(data);
       return;
     }
     const from = warehouseName(data.sourceWarehouseId);
     const to = warehouseName(data.targetWarehouseId);
     await ElMessageBox.confirm(
-      `<div>调拨单号：<b>${data.requisitionNo}</b></div>` +
+      `<div>${t('factory.material_requisitions_list.transferNumber')}<b>${data.requisitionNo}</b></div>` +
         `<div style="margin-top:4px">${from} → ${to}</div>` +
         buildItemsSummaryHtml(items, 'pickedQty'),
-      '确认调拨到生产仓',
-      { type: 'warning', dangerouslyUseHTMLString: true, confirmButtonText: '确认调拨', cancelButtonText: '取消' },
+      t('factory.material_requisitions_list.message_6446b0f3ccbd'),
+      { type: 'warning', dangerouslyUseHTMLString: true, confirmButtonText: t('factory.material_requisitions_list.confirmbuttontext_15454ae14bf2'), cancelButtonText: t('factory.material_requisitions_list.cancelbuttontext_2cd0f3be8738') },
     );
     submitting.value = true;
     const res = await put(`/${factoryId.value}/material-requisitions/${row.id}/transfer`, {});
     if (res.success) {
-      ElMessage.success('已调拨到生产仓');
+      ElMessage.success(t('factory.material_requisitions_list.message_bce527cb6a49'));
       loadData();
     }
   } catch {
@@ -653,16 +660,16 @@ async function handleReceive(row: Requisition) {
     const from = warehouseName(data.sourceWarehouseId);
     const to = warehouseName(data.targetWarehouseId);
     await ElMessageBox.confirm(
-      `<div>签收单号：<b>${data.requisitionNo}</b></div>` +
+      `<div>${t('factory.material_requisitions_list.receiptNumber')}<b>${data.requisitionNo}</b></div>` +
         `<div style="margin-top:4px">${from} → ${to}</div>` +
         buildItemsSummaryHtml(items, 'issuedQty'),
-      '确认签收',
-      { type: 'warning', dangerouslyUseHTMLString: true, confirmButtonText: '确认签收', cancelButtonText: '取消' },
+      t('factory.material_requisitions_list.message_8c3cb6da18c5'),
+      { type: 'warning', dangerouslyUseHTMLString: true, confirmButtonText: t('factory.material_requisitions_list.confirmbuttontext_8c3cb6da18c5'), cancelButtonText: t('factory.material_requisitions_list.cancelbuttontext_2cd0f3be8738') },
     );
     submitting.value = true;
     const res = await put(`/${factoryId.value}/material-requisitions/${row.id}/receive`, {});
     if (res.success) {
-      ElMessage.success('已签收');
+      ElMessage.success(t('factory.material_requisitions_list.message_ce5b2e0c1dad'));
       loadData();
     }
   } catch {
@@ -680,7 +687,7 @@ async function openConfirmDialog(row: Requisition) {
     if (!data) return;
     void prepareConfirmDialog(data);
   } catch (e) {
-    handleCatchError(e, '加载领料明细失败');
+    handleCatchError(e, t('factory.material_requisitions_list.display_0e536fc9bc30'));
   }
 }
 
@@ -688,7 +695,7 @@ async function submitConfirm() {
   if (!confirmTarget.value || submitting.value) return;
   const invalid = confirmRows.value.filter((row) => Number(row.pickedInput) < 0);
   if (invalid.length > 0) {
-    ElMessage.warning('拣货数量不能为负数');
+    ElMessage.warning(t('factory.material_requisitions_list.message_a0c7f26c166e'));
     return;
   }
   // 「用量待定」行没有参考数字可对照 —— 留空提交后 issuedQty=null, 调拨时那一味料会被整个跳过
@@ -715,8 +722,9 @@ async function submitConfirm() {
     // duration:0 + showClose 由用户手动关; 该修的是「堆多层」, 不是「不常驻」。
     // grouping:true 是 Element Plus 内置去重: 相同文案合并成一条并带次数徽标, 不再重复入栈。
     ElMessage({
-      message: `原料「${missingPending.map((row) => row.materialName).join('」「')}」按实际领用，`
-        + '请称重后录入实际领用数量（这些原料在 BOM 中只登记配方资格、没有参考用量）',
+      message: t('factory.material_requisitions_list.missingPickedQuantity', {
+        materials: missingPending.map((row) => row.materialName).join('」「'),
+      }),
       type: 'warning',
       duration: 0,
       showClose: true,
@@ -730,7 +738,7 @@ async function submitConfirm() {
       items: confirmRows.value.map((row) => ({ itemId: row.id, pickedQty: row.pickedInput ?? 0 })),
     });
     if (res.success) {
-      ElMessage.success('已确认领料，可调拨到生产仓');
+      ElMessage.success(t('factory.material_requisitions_list.message_97707f32da03'));
       confirmDialogVisible.value = false;
       loadData();
     }
@@ -756,7 +764,7 @@ async function openCloseDialog(row: Requisition) {
     });
     closeDialogVisible.value = true;
   } catch (e) {
-    handleCatchError(e, '加载退料预览失败');
+    handleCatchError(e, t('factory.material_requisitions_list.display_0ccb651a80eb'));
   }
 }
 
@@ -765,8 +773,10 @@ async function submitClose() {
   const invalidRows = closeRows.value.filter((row) => row.previewReturnQty < 0);
   if (invalidRows.length > 0) {
     showSingletonNotification({
-      title: '退料数据异常',
-      message: `${invalidRows.map((r) => r.materialName || r.materialTypeId || r.id).join('、')} 的实用量+损耗大于发出量。请修正损耗后再关单。`,
+      title: t('factory.material_requisitions_list.title_9057282829d4'),
+      message: t('factory.material_requisitions_list.invalidReturnQuantity', {
+        materials: invalidRows.map((r) => r.materialName || r.materialTypeId || r.id).join('、'),
+      }),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -774,13 +784,13 @@ async function submitClose() {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确认关单 ${closeTarget.value.requisitionNo} 并执行退料回库?`, '确认关单', { type: 'warning' });
+    await ElMessageBox.confirm(t('factory.material_requisitions_list.display_5af9e4046287', { number: closeTarget.value.requisitionNo }), t('factory.material_requisitions_list.message_cf12281e2c0b'), { type: 'warning' });
     submitting.value = true;
     const res = await put(`/${factoryId.value}/material-requisitions/${closeTarget.value.id}/close`, {
       items: closeRows.value.map((row) => ({ itemId: row.id, wastageQty: row.wastageInput || '0' })),
     });
     if (res.success) {
-      ElMessage.success('已关单并执行退料回库');
+      ElMessage.success(t('factory.material_requisitions_list.message_95e70eb8f22e'));
       closeDialogVisible.value = false;
       loadData();
     }
@@ -801,11 +811,11 @@ function openCancelDialog(row: Requisition) {
 async function submitCancel() {
   if (!cancelTarget.value || submitting.value) return;
   if (!cancelForm.value.reason) {
-    ElMessage.warning('请选择取消原因');
+    ElMessage.warning(t('factory.material_requisitions_list.message_59e5542fcb33'));
     return;
   }
   if (cancelForm.value.reason === '其他' && !cancelForm.value.otherReason.trim()) {
-    ElMessage.warning('请填写具体原因');
+    ElMessage.warning(t('factory.material_requisitions_list.message_2f3818cf536f'));
     return;
   }
   const reason = cancelForm.value.reason === '其他' ? cancelForm.value.otherReason.trim() : cancelForm.value.reason;
@@ -813,7 +823,7 @@ async function submitCancel() {
     submitting.value = true;
     const res = await put(`/${factoryId.value}/material-requisitions/${cancelTarget.value.id}/cancel`, { reason });
     if (res.success) {
-      ElMessage.success('已取消');
+      ElMessage.success(t('factory.material_requisitions_list.message_a37778f17c5f'));
       cancelDialogVisible.value = false;
       loadData();
     }
@@ -823,80 +833,103 @@ async function submitCancel() {
     submitting.value = false;
   }
 }
+
+const tableDisplay = useBusinessTableColumns({
+  storageKey: 'factory-material-requisitions-list-0-columns',
+  columns: () => [
+    { key: 'status', get label() { return t('factory.material_requisitions_list.label_6320b4a8722a'); } },
+    { key: 'plan', get label() { return t('factory.material_requisitions_list.label_d8393f4287a5'); } },
+    { key: 'type', get label() { return t('factory.material_requisitions_list.label_d9b1f63042b8'); } },
+    { key: 'requiredDate', get label() { return t('factory.material_requisitions_list.label_602540a9db7d'); } },
+    { key: 'requestedByName', get label() { return t('factory.material_requisitions_list.label_0a2a5c33dd5c'); } },
+    { key: 'createdAt', get label() { return t('factory.material_requisitions_list.label_07ec86e0f1d4'); } },
+  ],
+  defaults: ['status', 'plan', 'type', 'requiredDate', 'requestedByName', 'createdAt'],
+  max: 6,
+});
+const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDisplay;
 </script>
 
 <template>
   <div class="page-container">
     <div class="page-header">
       <div>
-        <h2>领料单</h2>
-        <span class="page-subtitle">领料、调拨、签收、关单退料</span>
+        <h2>{{ t('factory.material_requisitions_list.text_17b4e90233e2') }}</h2>
+        <span class="page-subtitle">{{ t('factory.material_requisitions_list.text_ae0a5e3c0d6c') }}</span>
       </div>
       <div class="header-actions">
-        <el-select v-model="statusFilter" placeholder="状态" clearable class="status-filter" @change="handleStatusChange">
-          <el-option label="待备料" value="PENDING" />
-          <el-option label="备料中" value="PICKING" />
-          <el-option label="已调拨" value="TRANSFERRED" />
-          <el-option label="已签收" value="ISSUED" />
-          <el-option label="生产中" value="IN_USE" />
-          <el-option label="已关单" value="CLOSED" />
-          <el-option label="已取消" value="CANCELLED" />
-        </el-select>
-        <el-button :icon="Tickets" @click="router.push('/production/material-returns')">退料记录</el-button>
-        <el-button :icon="Refresh" @click="loadData">刷新</el-button>
-        <el-button data-testid="material-requisition-create" v-if="canWrite" type="primary" :icon="Plus" @click="openCreateDialog">按计划生成</el-button>
+        <CompatSelect v-model="statusFilter" :placeholder="t('factory.material_requisitions_list.placeholder_6320b4a8722a')" clearable class="status-filter" @change="handleStatusChange">
+          <CompatOption :label="t('factory.material_requisitions_list.label_3ad431ab7210')" value="PENDING" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_10728add2f1c')" value="PICKING" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_6a1dfa028f91')" value="TRANSFERRED" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_ce5b2e0c1dad')" value="ISSUED" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_efc42eb363bc')" value="IN_USE" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_52ceca523b45')" value="CLOSED" />
+          <CompatOption :label="t('factory.material_requisitions_list.label_a37778f17c5f')" value="CANCELLED" />
+        </CompatSelect>
+        <CompatButton :icon="Tickets" @click="router.push('/production/material-returns')">{{ t('factory.material_requisitions_list.action_b2195b3972d2') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="loadData">{{ t('factory.material_requisitions_list.action_aee887434131') }}</CompatButton>
+        <CompatButton data-testid="material-requisition-create" v-if="canWrite" type="primary" :icon="Plus" @click="openCreateDialog">{{ t('factory.material_requisitions_list.action_e4ad15ba50a0') }}</CompatButton>
       </div>
     </div>
 
-    <el-card shadow="never" class="content-card">
-      <el-table v-loading="loading" :data="tableData" border stripe>
+    <UCard  class="content-card">
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector
+          v-model="tableDisplayKeys"
+          :columns="tableDisplayColumns"
+          :max="6"
+          @reset="tableDisplay.reset"
+        />
+      </div>
+      <CompatTable class="business-list-table" :loading="loading" :data="tableData" border stripe>
         <template #empty>
           <ListEmptyExplain
             :load-error="loadError"
             :filtered="!!statusFilter"
-            empty-title="还没有领料单"
-            empty-hint="领料单由生产计划生成：生产计划排定后，点右上角「按计划生成」，仓库按单备料、调拨、车间签收。"
+            :empty-title="t('factory.material_requisitions_list.display_07f51dfde31d')"
+            :empty-hint="t('factory.material_requisitions_list.display_1b57115b7f39')"
             @retry="loadData"
             @clear-filter="clearStatusFilter"
           />
         </template>
-        <el-table-column prop="requisitionNo" label="单号" min-width="150" />
-        <el-table-column label="状态" width="100" align="center">
+        <CompatTableColumn key="requisitionNo" prop="requisitionNo" :label="t('factory.material_requisitions_list.label_5c2eb0883fd7')" min-width="150" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('status')" key="status" :label="t('factory.material_requisitions_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusMap[row.status]?.type || 'info'" size="small">
+            <CompatTag :type="statusMap[row.status]?.type || 'info'" size="small">
               {{ statusMap[row.status]?.text || row.status }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="生产计划" min-width="180" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('plan')" key="plan" :label="t('factory.material_requisitions_list.label_d8393f4287a5')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ planLabel(row.productionPlanId) }}</template>
-        </el-table-column>
-        <el-table-column label="物料行" width="90" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('type')" key="type" :label="t('factory.material_requisitions_list.label_d9b1f63042b8')" width="90" align="center">
           <template #default="{ row }">{{ (row.items || []).length }}</template>
-        </el-table-column>
-        <el-table-column prop="requiredDate" label="需料日期" width="120" />
-        <el-table-column prop="requestedByName" label="申请人" width="110">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('requiredDate')" key="requiredDate" prop="requiredDate" :label="t('factory.material_requisitions_list.label_602540a9db7d')" width="120" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('requestedByName')" key="requestedByName" prop="requestedByName" :label="t('factory.material_requisitions_list.label_0a2a5c33dd5c')" width="110">
           <template #default="{ row }">{{ row.requestedByName || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" width="160">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('createdAt')" key="createdAt" prop="createdAt" :label="t('factory.material_requisitions_list.label_07ec86e0f1d4')" width="160">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="360" align="center" fixed="right">
+        </CompatTableColumn>
+        <CompatTableColumn key="actions" :label="t('factory.material_requisitions_list.label_ed31fbb483ee')" width="360" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" :icon="View" @click="openDetail(row)">详情</el-button>
-            <el-button type="info" link size="small" :icon="Printer" :loading="printingIds.has(row.id)" @click="handlePrint(row)">打印</el-button>
-            <el-button :data-testid="`material-requisition-start-${row.id}`" v-if="row.status === 'PENDING' && canPick" type="primary" link size="small" @click="handleStartPicking(row)">备料</el-button>
-            <el-button :data-testid="`material-requisition-confirm-${row.id}`" v-if="row.status === 'PICKING' && canPick" type="primary" link size="small" @click="openConfirmDialog(row)">确认领料</el-button>
-            <el-button :data-testid="`material-requisition-transfer-${row.id}`" v-if="row.status === 'PICKING' && canPick" type="primary" link size="small" @click="handleTransfer(row)">调拨</el-button>
-            <el-button :data-testid="`material-requisition-receive-${row.id}`" v-if="row.status === 'TRANSFERRED' && canWrite" type="success" link size="small" @click="handleReceive(row)">签收</el-button>
-            <el-button v-if="['ISSUED','IN_USE'].includes(row.status) && canWrite" type="warning" link size="small" @click="openCloseDialog(row)">关单</el-button>
-            <el-button v-if="['PENDING','PICKING'].includes(row.status) && canWrite" type="danger" link size="small" @click="openCancelDialog(row)">取消</el-button>
+            <CompatButton type="primary" link size="small" :icon="View" @click="openDetail(row)">{{ t('factory.material_requisitions_list.action_979a332955c8') }}</CompatButton>
+            <CompatButton type="info" link size="small" :icon="Printer" :loading="printingIds.has(row.id)" @click="handlePrint(row)">{{ t('factory.material_requisitions_list.action_d7bfe7b5055c') }}</CompatButton>
+            <UButton :data-testid="`material-requisition-start-${row.id}`" v-if="row.status === 'PENDING' && canPick" color="primary" variant="link" size="sm" @click="handleStartPicking(row)">{{ t('factory.material_requisitions_list.action_ab4256b2a479') }}</UButton>
+            <UButton :data-testid="`material-requisition-confirm-${row.id}`" v-if="row.status === 'PICKING' && canPick" color="primary" variant="link" size="sm" @click="openConfirmDialog(row)">{{ t('factory.material_requisitions_list.action_0926bbd0d722') }}</UButton>
+            <UButton :data-testid="`material-requisition-transfer-${row.id}`" v-if="row.status === 'PICKING' && canPick" color="primary" variant="link" size="sm" @click="handleTransfer(row)">{{ t('factory.material_requisitions_list.action_aa967b319af6') }}</UButton>
+            <UButton :data-testid="`material-requisition-receive-${row.id}`" v-if="row.status === 'TRANSFERRED' && canWrite" color="success" variant="link" size="sm" @click="handleReceive(row)">{{ t('factory.material_requisitions_list.action_31a2b5324d5a') }}</UButton>
+            <UButton v-if="['ISSUED','IN_USE'].includes(row.status) && canWrite" color="warning" variant="link" size="sm" @click="openCloseDialog(row)">{{ t('factory.material_requisitions_list.action_b94cd399c3d9') }}</UButton>
+            <UButton v-if="['PENDING','PICKING'].includes(row.status) && canWrite" color="error" variant="link" size="sm" @click="openCancelDialog(row)">{{ t('factory.material_requisitions_list.action_2cd0f3be8738') }}</UButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
       <div class="pagination-wrapper">
-        <el-pagination
+        <CompatPagination
           v-model:current-page="pagination.page"
           :page-size="pagination.size"
           :total="pagination.total"
@@ -904,110 +937,109 @@ async function submitCancel() {
           @current-change="handlePageChange"
         />
       </div>
-    </el-card>
+    </UCard>
 
-    <el-dialog v-model="createDialogVisible" title="按生产计划生成领料单" width="560px" destroy-on-close>
-      <el-form label-width="100px">
-        <el-form-item label="生产计划" required>
-          <el-select
+    <CompatDialog v-model="createDialogVisible" :title="t('factory.material_requisitions_list.title_42ea86347117')" width="560px" destroy-on-close>
+      <CompatForm label-width="100px">
+        <CompatFormItem :label="t('factory.material_requisitions_list.label_d8393f4287a5')" required>
+          <CompatSelect
             data-testid="material-requisition-plan"
             v-model="createForm.productionPlanId"
-            placeholder="搜索产品名 / 计划单号"
+            :placeholder="t('factory.material_requisitions_list.placeholder_b2aae4431c3d')"
             filterable
             :loading="planOptionsLoading"
             style="width: 100%"
           >
-            <el-option
+            <CompatOption
               v-for="plan in planOptions"
               :key="plan.id"
               :data-testid="`material-requisition-plan-option-${plan.id}`"
-              :label="`${plan.productName || '-'} · ${plan.plannedDate || '未定日期'} · ${plan.planNumber || plan.id}`"
+              :label="`${plan.productName || '-'} · ${plan.plannedDate || t('factory.material_requisitions_list.display_050c2403d9aa')} · ${plan.planNumber || plan.id}`"
               :value="plan.id"
             />
-          </el-select>
+          </CompatSelect>
           <div v-if="!planOptionsLoading && planOptions.length === 0" style="font-size: 12px; color: var(--cs-danger); margin-top: 6px">
-            暂无待生成领料单的生产计划(待执行/进行中)，请先
-            <el-button type="primary" link size="small" @click="createDialogVisible = false; router.push('/production/plans')">去创建生产计划</el-button>
+            {{ t('factory.material_requisitions_list.text_619bd60a6d24') }}
+            <UButton color="primary" variant="link" size="sm" @click="createDialogVisible = false; router.push('/production/plans')">{{ t('factory.material_requisitions_list.action_4e3f24c8f2d5') }}</UButton>
           </div>
-        </el-form-item>
-        <el-form-item label="计划投入原料量">
-          <el-input-number
+        </CompatFormItem>
+        <CompatFormItem :label="t('factory.material_requisitions_list.label_fa9bed7ccecc')">
+          <CompatInputNumber
             data-testid="material-requisition-amount"
             v-model="createForm.plannedRawInputKg"
             :min="0.001"
             :precision="3"
             :step="1"
             controls-position="right"
-            placeholder="选填，单位 kg"
+            :placeholder="t('factory.material_requisitions_list.placeholder_ab2c8475ca0d')"
             style="width: 220px"
           />
-          <span style="margin-left: 8px; font-size: 12px; color: var(--cs-muted)">kg，选填</span>
+          <span style="margin-left: 8px; font-size: 12px; color: var(--cs-muted)">{{ t('factory.material_requisitions_list.text_c46a2b7922c0') }}</span>
           <div style="font-size: 12px; color: var(--cs-muted); margin-top: 6px">
-            这批计划实际领多少原料，由你现场决定；填了才能按配方比例算出辅料/包材需求量，
-            留空则辅料/包材需求量显示「按实际领用」。
+            {{ t('factory.material_requisitions_list.text_eaf6d868e02c') }}
           </div>
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
-        <el-button data-testid="material-requisition-generate" type="primary" :loading="submitting" :disabled="!createForm.productionPlanId" @click="handleCreate">生成</el-button>
+        <UButton color="neutral" variant="outline" @click="createDialogVisible = false">{{ t('factory.material_requisitions_list.action_2cd0f3be8738') }}</UButton>
+        <UButton data-testid="material-requisition-generate" color="primary" :loading="submitting" :disabled="!createForm.productionPlanId" @click="handleCreate">{{ t('factory.material_requisitions_list.action_1ad1463fe16f') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog v-model="detailDialogVisible" :title="`领料单 ${detailData?.requisitionNo || ''}`" width="900px" destroy-on-close>
+    <CompatDialog v-model="detailDialogVisible" :title="t('factory.material_requisitions_list.display_c29ce8749055', { number: detailData?.requisitionNo || '' })" width="900px" destroy-on-close>
       <template v-if="detailData">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="单号">{{ detailData.requisitionNo }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="statusMap[String(detailData.status)]?.type || 'info'" size="small">
+        <CompatDescriptions :column="2" border size="small">
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_5c2eb0883fd7')">{{ detailData.requisitionNo }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_6320b4a8722a')">
+            <CompatTag :type="statusMap[String(detailData.status)]?.type || 'info'" size="small">
               {{ statusMap[String(detailData.status)]?.text || detailData.status }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="生产计划">{{ planLabel(detailData.productionPlanId) }}</el-descriptions-item>
-          <el-descriptions-item label="需料日期">{{ detailData.requiredDate || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="仓库路由">{{ warehouseName(detailData.sourceWarehouseId) }} → {{ warehouseName(detailData.targetWarehouseId) }}</el-descriptions-item>
-          <el-descriptions-item label="备注" :span="2">{{ detailData.remarks || '-' }}</el-descriptions-item>
-        </el-descriptions>
+            </CompatTag>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_d8393f4287a5')">{{ planLabel(detailData.productionPlanId) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_602540a9db7d')">{{ detailData.requiredDate || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_4e23c503f413')">{{ warehouseName(detailData.sourceWarehouseId) }} → {{ warehouseName(detailData.targetWarehouseId) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_daede9881787')" :span="2">{{ detailData.remarks || '-' }}</CompatDescriptionsItem>
+        </CompatDescriptions>
 
-        <el-table :data="detailData.items || []" border size="small" class="detail-table" max-height="360">
-          <el-table-column label="物料" min-width="150" show-overflow-tooltip>
+        <CompatTable :data="detailData.items || []" border size="small" class="detail-table" max-height="360">
+          <CompatTableColumn :label="t('factory.material_requisitions_list.label_6446454e8e36')" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">
               {{ row.materialName }}
-              <el-tag v-if="isSelfSupplied(row)" type="info" size="small" effect="plain" style="margin-left: 4px">自备料</el-tag>
+              <UBadge v-if="isSelfSupplied(row)" color="info" size="sm" variant="outline" style="margin-left: 4px">{{ t('factory.material_requisitions_list.text_7b1294164a24') }}</UBadge>
             </template>
-          </el-table-column>
-          <el-table-column label="类别" width="90" align="center">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('factory.material_requisitions_list.label_0d12cbd6562b')" width="90" align="center">
             <template #default="{ row }">{{ materialCategoryLabel(row.materialCategory) }}</template>
-          </el-table-column>
-          <el-table-column label="需求" width="110" align="right">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('factory.material_requisitions_list.label_128a7a03668b')" width="110" align="right">
             <template #default="{ row }">{{ requiredQtyLabel(row) }}</template>
-          </el-table-column>
-          <el-table-column prop="issuedQty" label="发出" width="90" align="right" />
-          <el-table-column prop="consumedQty" label="实用" width="90" align="right" />
-          <el-table-column prop="wastageQty" label="损耗" width="90" align="right" />
-          <el-table-column prop="returnedQty" label="退回" width="90" align="right" />
-          <el-table-column prop="unit" label="单位" width="70" align="center" />
-        </el-table>
+          </CompatTableColumn>
+          <CompatTableColumn prop="issuedQty" :label="t('factory.material_requisitions_list.label_0271678492b8')" width="90" align="right" />
+          <CompatTableColumn prop="consumedQty" :label="t('factory.material_requisitions_list.label_e3acd17ea04e')" width="90" align="right" />
+          <CompatTableColumn prop="wastageQty" :label="t('factory.material_requisitions_list.label_efb295278025')" width="90" align="right" />
+          <CompatTableColumn prop="returnedQty" :label="t('factory.material_requisitions_list.label_e608dd838557')" width="90" align="right" />
+          <CompatTableColumn prop="unit" :label="t('factory.material_requisitions_list.label_80b19d68b149')" width="70" align="center" />
+        </CompatTable>
       </template>
       <template #footer>
-        <el-button @click="detailDialogVisible = false">关闭</el-button>
+        <UButton color="neutral" variant="outline" @click="detailDialogVisible = false">{{ t('factory.material_requisitions_list.action_3fd47edce45b') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog v-model="confirmDialogVisible" :title="`确认领料 ${confirmTarget?.requisitionNo || ''}`" width="820px" destroy-on-close>
+    <CompatDialog v-model="confirmDialogVisible" :title="t('factory.material_requisitions_list.display_376772095bdc', { number: confirmTarget?.requisitionNo || '' })" width="820px" destroy-on-close>
       <!-- 只有后端给了配比 (AVAILABLE) 才说「辅料自动计算，无需手填」; 保密 / 没配比 / 读取出错时
            辅料一行都不会算, 再这么说就是让人漏填 (独立审查 #1558 L3)。 -->
-      <el-alert
+      <CompatAlert
         :title="auxAutoCalcAvailable
-          ? '原料请先称重录入实际拣货数量；辅料按原料合计自动实时计算，无需手填。改了原料，辅料会重新算；要人工改辅料也可以直接改，改后不再被覆盖（可点「恢复自动计算」重置）。确认后可调拨到生产仓。'
-          : '请称重录入每种物料的实际拣货数量。确认后可调拨到生产仓。'"
+          ? t('factory.material_requisitions_list.title_5738924413e8')
+          : t('factory.material_requisitions_list.title_c8d1f252c77b')"
         type="info"
         :closable="false"
         show-icon
         style="margin-bottom: 12px"
       />
       <!-- 辅料不能自动算 (保密 / 没配比 / 读取出错) —— 是提示不是错误, 措辞按原因不同 (2026-11-10)。 -->
-      <el-alert
+      <CompatAlert
         v-if="auxAutoCalcNote"
         data-testid="aux-auto-calc-note"
         :title="auxAutoCalcNote"
@@ -1016,27 +1048,27 @@ async function submitCancel() {
         show-icon
         style="margin-bottom: 12px"
       />
-      <el-descriptions v-if="confirmTarget" :column="2" border size="small" style="margin-bottom: 12px">
-        <el-descriptions-item label="单号">{{ confirmTarget.requisitionNo }}</el-descriptions-item>
-        <el-descriptions-item label="生产计划">{{ planLabel(confirmTarget.productionPlanId) }}</el-descriptions-item>
-      </el-descriptions>
-      <el-table :data="confirmRows" border size="small">
-        <el-table-column label="物料" min-width="180" show-overflow-tooltip>
+      <CompatDescriptions v-if="confirmTarget" :column="2" border size="small" style="margin-bottom: 12px">
+        <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_5c2eb0883fd7')">{{ confirmTarget.requisitionNo }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_d8393f4287a5')">{{ planLabel(confirmTarget.productionPlanId) }}</CompatDescriptionsItem>
+      </CompatDescriptions>
+      <CompatTable :data="confirmRows" border size="small">
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_6446454e8e36')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.materialName }}
-            <el-tag v-if="isSelfSupplied(row)" type="info" size="small" effect="plain" style="margin-left: 4px">自备料</el-tag>
+            <UBadge v-if="isSelfSupplied(row)" color="info" size="sm" variant="outline" style="margin-left: 4px">{{ t('factory.material_requisitions_list.text_7b1294164a24') }}</UBadge>
           </template>
-        </el-table-column>
-        <el-table-column label="需求量" width="130" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_bc0d9d1f751c')" width="130" align="right">
           <template #default="{ row }">{{ requiredQtyLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column label="实际拣货" width="220" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_6de59e357563')" width="220" align="right">
           <template #default="{ row }">
             <!-- 缺陷 47 (owner 2026-09-02 裁定「它没有所谓的库存一说」): 自备料不查库存、
                  不需要称重录入 —— 用一句说明替掉数量输入框, 不让人误以为漏填了。 -->
-            <span v-if="isSelfSupplied(row)" class="field-hint">现场取用，无需称重录入</span>
+            <span v-if="isSelfSupplied(row)" class="field-hint">{{ t('factory.material_requisitions_list.text_5677c2db8124') }}</span>
             <template v-else>
-              <el-input-number
+              <CompatInputNumber
                 v-model="row.pickedInput"
                 :min="0"
                 :precision="row.materialCategory === 'AUXILIARY' ? 4 : 3"
@@ -1044,39 +1076,39 @@ async function submitCancel() {
                 controls-position="right"
                 class="qty-input"
                 :data-testid="`picked-input-${row.id}`"
-                :placeholder="row.autoLocked && !row.manuallyTouched ? '按原料自动计算' : undefined"
+                :placeholder="row.autoLocked && !row.manuallyTouched ? t('factory.material_requisitions_list.placeholder_0332e77c5b48') : undefined"
                 @change="handlePickedInputChange(row)"
               />
               <div v-if="row.autoLocked" class="aux-auto-hint">
-                <el-tag v-if="!row.manuallyTouched" type="success" size="small" effect="plain">自动计算</el-tag>
+                <UBadge v-if="!row.manuallyTouched" color="success" size="sm" variant="outline">{{ t('factory.material_requisitions_list.text_da0acf3c841c') }}</UBadge>
                 <template v-else>
-                  <el-tag type="warning" size="small" effect="plain">手改</el-tag>
-                  <el-button link type="primary" size="small" @click="resetAuxToAuto(row)">恢复自动计算</el-button>
+                  <UBadge color="warning" size="sm" variant="outline">{{ t('factory.material_requisitions_list.text_4392a5fc50c7') }}</UBadge>
+                  <UButton variant="link" color="primary" size="sm" @click="resetAuxToAuto(row)">{{ t('factory.material_requisitions_list.action_96cd2359f739') }}</UButton>
                 </template>
               </div>
             </template>
           </template>
-        </el-table-column>
-        <el-table-column prop="unit" label="单位" width="80" align="center" />
-      </el-table>
+        </CompatTableColumn>
+        <CompatTableColumn prop="unit" :label="t('factory.material_requisitions_list.label_80b19d68b149')" width="80" align="center" />
+      </CompatTable>
       <template #footer>
-        <el-button @click="confirmDialogVisible = false">取消</el-button>
-        <el-button data-testid="material-requisition-submit" type="primary" :loading="submitting" @click="submitConfirm">确认领料</el-button>
+        <UButton color="neutral" variant="outline" @click="confirmDialogVisible = false">{{ t('factory.material_requisitions_list.action_2cd0f3be8738') }}</UButton>
+        <UButton data-testid="material-requisition-submit" color="primary" :loading="submitting" @click="submitConfirm">{{ t('factory.material_requisitions_list.action_0926bbd0d722') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog v-model="closeDialogVisible" :title="`关单退料 ${closeTarget?.requisitionNo || ''}`" width="980px" destroy-on-close>
-      <el-table :data="closeRows" border size="small">
-        <el-table-column prop="materialName" label="物料" min-width="170" show-overflow-tooltip />
-        <el-table-column label="发出" width="100" align="right">
+    <CompatDialog v-model="closeDialogVisible" :title="t('factory.material_requisitions_list.display_40709722b9c3', { number: closeTarget?.requisitionNo || '' })" width="980px" destroy-on-close>
+      <CompatTable :data="closeRows" border size="small">
+        <CompatTableColumn prop="materialName" :label="t('factory.material_requisitions_list.label_6446454e8e36')" min-width="170" show-overflow-tooltip />
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_0271678492b8')" width="100" align="right">
           <template #default="{ row }">{{ qty(row.issuedQty) }}</template>
-        </el-table-column>
-        <el-table-column label="实用" width="100" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_e3acd17ea04e')" width="100" align="right">
           <template #default="{ row }">{{ qty(row.consumedQty) }}</template>
-        </el-table-column>
-        <el-table-column label="损耗" width="160" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_efb295278025')" width="160" align="right">
           <template #default="{ row }">
-            <el-input-number
+            <CompatInputNumber
               v-model="row.wastageInput"
               :min="0"
               :precision="3"
@@ -1086,43 +1118,43 @@ async function submitCancel() {
               @change="recalcRow(row)"
             />
           </template>
-        </el-table-column>
-        <el-table-column label="退回" width="110" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('factory.material_requisitions_list.label_e608dd838557')" width="110" align="right">
           <template #default="{ row }">
             <span :class="{ danger: row.previewReturnQty < 0 }">{{ qty(row.previewReturnQty) }}</span>
           </template>
-        </el-table-column>
-        <el-table-column prop="unit" label="单位" width="80" align="center" />
-      </el-table>
+        </CompatTableColumn>
+        <CompatTableColumn prop="unit" :label="t('factory.material_requisitions_list.label_80b19d68b149')" width="80" align="center" />
+      </CompatTable>
       <template #footer>
-        <el-button @click="closeDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitClose">确认关单</el-button>
+        <UButton color="neutral" variant="outline" @click="closeDialogVisible = false">{{ t('factory.material_requisitions_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="submitting" @click="submitClose">{{ t('factory.material_requisitions_list.action_cf12281e2c0b') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog v-model="cancelDialogVisible" :title="`取消领料单 ${cancelTarget?.requisitionNo || ''}`" width="480px" destroy-on-close>
-      <el-alert
-        title="取消后该需求单不可恢复；已备料/已调拨的物料请另行走退料流程。"
+    <CompatDialog v-model="cancelDialogVisible" :title="t('factory.material_requisitions_list.display_e69ce48f5cf9', { number: cancelTarget?.requisitionNo || '' })" width="480px" destroy-on-close>
+      <CompatAlert
+        :title="t('factory.material_requisitions_list.title_2a9cb32c4a82')"
         type="warning"
         :closable="false"
         show-icon
         style="margin-bottom: 12px"
       />
-      <el-form label-width="90px">
-        <el-form-item label="取消原因" required>
-          <el-select v-model="cancelForm.reason" placeholder="请选择取消原因" style="width: 100%">
-            <el-option v-for="opt in CANCEL_REASON_OPTIONS" :key="opt" :label="opt" :value="opt" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="cancelForm.reason === '其他'" label="具体原因" required>
-          <el-input v-model="cancelForm.otherReason" type="textarea" :rows="3" placeholder="请填写具体取消原因" />
-        </el-form-item>
-      </el-form>
+      <CompatForm label-width="90px">
+        <CompatFormItem :label="t('factory.material_requisitions_list.label_b73005b16d22')" required>
+          <CompatSelect v-model="cancelForm.reason" :placeholder="t('factory.material_requisitions_list.placeholder_59e5542fcb33')" style="width: 100%">
+            <CompatOption v-for="opt in CANCEL_REASON_OPTIONS" :key="opt" :label="opt" :value="opt" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem v-if="cancelForm.reason === '其他'" :label="t('factory.material_requisitions_list.label_ff47a3a5341a')" required>
+          <CompatInput v-model="cancelForm.otherReason" type="textarea" :rows="3" :placeholder="t('factory.material_requisitions_list.placeholder_f8f660b70738')" />
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="cancelDialogVisible = false">返回</el-button>
-        <el-button type="danger" :loading="submitting" @click="submitCancel">确认取消</el-button>
+        <UButton color="neutral" variant="outline" @click="cancelDialogVisible = false">{{ t('factory.material_requisitions_list.action_572cf45ba436') }}</UButton>
+        <UButton color="error" :loading="submitting" @click="submitCancel">{{ t('factory.material_requisitions_list.action_b741efb628be') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

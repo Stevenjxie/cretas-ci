@@ -1,8 +1,9 @@
 import { defineComponent, h, ref, watch, type PropType, type Slots } from 'vue';
 import CompatTableSurface from './CompatTableSurface.vue';
 import CompatSelectionCheckbox from './CompatSelectionCheckbox.vue';
-import type { TableColumn } from '@nuxt/ui/components/Table.vue';
+import type { TableColumn, TableRow } from '@nuxt/ui/components/Table.vue';
 import { fieldValue, length, slotNodes } from './vnode';
+import { useT } from '@/i18n-pilot/useT';
 
 type Row = object;
 type ColumnProps = {
@@ -12,7 +13,9 @@ type ColumnProps = {
   minWidth?: string | number;
   fixed?: boolean | '' | 'left' | 'right';
   align?: 'left' | 'center' | 'right';
-  type?: 'default' | 'selection' | 'index';
+  headerAlign?: 'left' | 'center' | 'right';
+  className?: string;
+  type?: 'default' | 'selection' | 'index' | 'expand';
   index?: number | ((index: number) => number);
   showOverflowTooltip?: boolean | '';
   formatter?: (...args: never[]) => unknown;
@@ -36,6 +39,9 @@ export const TableAdapter = defineComponent({
     maxHeight: [String, Number],
     emptyText: String,
     highlightCurrentRow: Boolean,
+    loading: Boolean,
+    clearSelectionOnDataChange: Boolean,
+    rowClassName: Function as PropType<(scope: { row: Row; rowIndex: number }) => string>,
   },
   emits: {
     'selection-change': (_rows: Row[]) => true,
@@ -43,6 +49,7 @@ export const TableAdapter = defineComponent({
     'current-change': (_current: Row | undefined, _previous: Row | undefined) => true,
   },
   setup(props, { slots, attrs, emit, expose }) {
+    const { t } = useT();
     const selected = ref<Set<string>>(new Set());
     const current = ref<Row>();
     const keyFor = (row: Row, index: number) => String(typeof props.rowKey === 'function' ? props.rowKey(row as never)
@@ -70,13 +77,16 @@ export const TableAdapter = defineComponent({
     };
     watch(() => props.data, (rows) => {
       const keys = new Set(rows.map(keyFor));
-      setSelection(new Set([...selected.value].filter(key => props.rowKey && keys.has(key))));
+      if (props.clearSelectionOnDataChange) clearSelection();
+      else setSelection(new Set([...selected.value].filter(key => props.rowKey && keys.has(key))));
       if (current.value && !rows.includes(current.value)) setCurrentRow();
     });
     expose({ clearSelection, getSelectionRows, toggleRowSelection, setCurrentRow });
 
     return () => {
       const source = slotNodes(slots.default?.() ?? []).filter(node => node.type === CompatTableColumn);
+      const expandColumn = source.find(node => node.props?.type === 'expand');
+      const expandedSlot = (expandColumn?.children as Slots | null)?.default;
       const pinning: { left: string[]; right: string[] } = { left: [], right: [] };
       const columns: TableColumn<Row>[] = source.map((node, index) => {
         const column = node.props as ColumnProps | null ?? {};
@@ -85,7 +95,8 @@ export const TableAdapter = defineComponent({
         const cellSlot = (node.children as Slots | null)?.default;
         const headerSlot = (node.children as Slots | null)?.header;
         const id = `column-${String(node.key ?? index)}`;
-        if (column.fixed !== undefined && column.fixed !== false) {
+        const pinned = column.fixed !== undefined && column.fixed !== false;
+        if (pinned) {
           pinning[column.fixed === 'right' ? 'right' : 'left'].push(id);
         }
         const eligible = () => props.data.filter((row, itemIndex) => column.selectable?.(row as never, itemIndex as never) ?? true);
@@ -95,6 +106,7 @@ export const TableAdapter = defineComponent({
           ...(column.width !== undefined ? { width: length(column.width)!, minWidth: length(column.width)! } : {}),
           ...(minWidth !== undefined ? { minWidth: length(minWidth)! } : {}),
           ...(column.align ? { textAlign: column.align } : {}),
+          ...(pinned ? { backgroundColor: 'var(--ui-bg, white)' } : {}),
         };
         return {
           id,
@@ -117,6 +129,13 @@ export const TableAdapter = defineComponent({
           },
           cell: ({ row, getValue }) => {
             const scope = { row: row.original, column, $index: row.index };
+            if (column.type === 'expand') return h('button', {
+              type: 'button',
+              class: 'inline-flex size-7 cursor-pointer items-center justify-center rounded hover:bg-elevated',
+              'aria-expanded': row.getIsExpanded(),
+              'aria-label': t(row.getIsExpanded() ? 'common.compatTable.collapse' : 'common.compatTable.expand'),
+              onClick: (event: Event) => { event.stopPropagation(); row.toggleExpanded(); },
+            }, row.getIsExpanded() ? '⌄' : '›');
             if (column.type === 'index') return typeof column.index === 'function' ? column.index(row.index) : row.index + (column.index ?? 1);
             if (column.type === 'selection') return h(CompatSelectionCheckbox, {
               'aria-label': `选择第 ${row.index + 1} 行`,
@@ -130,7 +149,13 @@ export const TableAdapter = defineComponent({
             const display = formatted == null ? '' : String(formatted);
             return tooltip !== undefined && tooltip !== false ? h('span', { title: display, class: 'block truncate' }, display) : display;
           },
-          meta: { style: { th: style, td: style } },
+          meta: {
+            class: { th: column.className ?? node.props?.['class-name'], td: column.className ?? node.props?.['class-name'] },
+            style: {
+              th: { ...style, textAlign: column.headerAlign ?? node.props?.['header-align'] ?? column.align },
+              td: style,
+            },
+          },
         };
       });
       const padding = props.size === 'small' ? 'px-2 py-1.5' : 'px-3 py-2';
@@ -139,15 +164,26 @@ export const TableAdapter = defineComponent({
         class: [attrs.class, 'overflow-auto', props.border && 'rounded border border-default'],
         style: [attrs.style, { height: length(props.height), maxHeight: length(props.maxHeight) }],
         data: props.data, columns, getRowId: keyFor, columnPinning: pinning,
+        loading: props.loading,
+        getRowCanExpand: expandedSlot ? () => true : undefined,
         empty: props.emptyText, sticky: Boolean(props.height || props.maxHeight),
         ui: { th: padding, td: padding },
-        meta: { class: { tr: row => props.highlightCurrentRow && row.original === current.value ? 'bg-primary/10'
-          : props.stripe && row.index % 2 !== 0 ? 'bg-elevated/50' : '' } },
+        meta: { class: { tr: row => [
+          props.highlightCurrentRow && row.original === current.value ? 'bg-primary/10'
+            : props.stripe && row.index % 2 !== 0 ? 'bg-elevated/50' : '',
+          props.rowClassName?.({ row: row.original, rowIndex: row.index }),
+        ].filter(Boolean).join(' ') } },
         onSelect: (event, row) => {
           if (props.highlightCurrentRow) setCurrentRow(row.original);
           emit('row-click', row.original, undefined, event);
         },
-      }, { ...(slots.empty ? { empty: slots.empty } : {}), ...(slots.append ? { expanded: slots.append } : {}) });
+      }, {
+        ...(slots.empty ? { empty: slots.empty } : {}),
+        ...(expandedSlot && expandColumn ? {
+          expanded: ({ row }: { row: TableRow<Row> }) =>
+            expandedSlot({ row: row.original, column: expandColumn.props, $index: row.index }),
+        } : slots.append ? { expanded: slots.append } : {}),
+      });
     };
   },
 });

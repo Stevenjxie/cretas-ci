@@ -1,10 +1,11 @@
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const approval = readFileSync(resolve(here, '../list.vue'), 'utf8');
+const approval = sourceWithChinese(readFileSync(resolve(here, '../list.vue'), 'utf8'));
 const oaPending = readFileSync(resolve(here, '../../../workflow/pending.vue'), 'utf8');
 const stocktake = readFileSync(resolve(here, '../../../warehouse/stocktakes/index.vue'), 'utf8');
 const api = readFileSync(resolve(here, '../../../../api/processProduction.ts'), 'utf8');
