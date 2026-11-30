@@ -136,5 +136,6 @@
   "factory.material_requisitions_list.display_376772095bdc": "Confirm requisition {number}",
   "factory.material_requisitions_list.display_40709722b9c3": "Close and return materials {number}",
   "factory.material_requisitions_list.display_e69ce48f5cf9": "Cancel requisition order {number}",
-  "factory.material_returns_list.display_0ad21b62e95f": "Failed to load return records"
+  "factory.material_returns_list.display_0ad21b62e95f": "Failed to load return records",
+  "factory.material_requisitions_list.display_ec0d9bdb00a4": "Unknown status"
 }

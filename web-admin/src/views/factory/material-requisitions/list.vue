@@ -4,6 +4,7 @@ import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, 
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
+import { REQUISITION_STATUS_FILTER_ORDER, resolveRequisitionStatus } from './requisitionStatus';
 const { t } = useT();
 
 import { computed, onMounted, ref } from 'vue';
@@ -66,6 +67,7 @@ interface Requisition {
   id: string;
   requisitionNo: string;
   status: string;
+  statusDisplayName?: string | null;
   productionPlanId?: string | null;
   productionPlanNumber?: string | null;
   productName?: string | null;
@@ -180,15 +182,6 @@ const cancelDialogVisible = ref(false);
 const cancelTarget = ref<Requisition | null>(null);
 const cancelForm = ref({ reason: '', otherReason: '' });
 
-const statusMap: Record<string, { text: string; type: 'info' | 'warning' | 'success' | 'danger' | '' }> = {
-  PENDING: { get text() { return t('factory.material_requisitions_list.display_3ad431ab7210'); }, type: 'warning' },
-  PICKING: { get text() { return t('factory.material_requisitions_list.display_10728add2f1c'); }, type: 'warning' },
-  TRANSFERRED: { get text() { return t('factory.material_requisitions_list.display_6a1dfa028f91'); }, type: '' },
-  ISSUED: { get text() { return t('factory.material_requisitions_list.display_ce5b2e0c1dad'); }, type: 'success' },
-  IN_USE: { get text() { return t('factory.material_requisitions_list.display_efc42eb363bc'); }, type: 'success' },
-  CLOSED: { get text() { return t('factory.material_requisitions_list.display_52ceca523b45'); }, type: 'info' },
-  CANCELLED: { get text() { return t('factory.material_requisitions_list.display_a37778f17c5f'); }, type: 'danger' },
-};
 
 // Fool-proof-design display fix: 详情弹窗类别列之前直显后端原始枚举 (RAW/AUXILIARY/PACKAGING/
 // SEMI_FINISHED, 对应 FactoryMaterialRequisitionItem.MaterialCategory), 仓管员看不懂英文缩写。
@@ -859,13 +852,7 @@ const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDis
       </div>
       <div class="header-actions">
         <CompatSelect v-model="statusFilter" :placeholder="t('factory.material_requisitions_list.placeholder_6320b4a8722a')" clearable class="status-filter" @change="handleStatusChange">
-          <CompatOption :label="t('factory.material_requisitions_list.label_3ad431ab7210')" value="PENDING" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_10728add2f1c')" value="PICKING" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_6a1dfa028f91')" value="TRANSFERRED" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_ce5b2e0c1dad')" value="ISSUED" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_efc42eb363bc')" value="IN_USE" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_52ceca523b45')" value="CLOSED" />
-          <CompatOption :label="t('factory.material_requisitions_list.label_a37778f17c5f')" value="CANCELLED" />
+          <CompatOption v-for="code in REQUISITION_STATUS_FILTER_ORDER" :key="code" :label="resolveRequisitionStatus(code).text" :value="code" />
         </CompatSelect>
         <CompatButton :icon="Tickets" @click="router.push('/production/material-returns')">{{ t('factory.material_requisitions_list.action_b2195b3972d2') }}</CompatButton>
         <CompatButton :icon="Refresh" @click="loadData">{{ t('factory.material_requisitions_list.action_aee887434131') }}</CompatButton>
@@ -896,8 +883,8 @@ const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDis
         <CompatTableColumn key="requisitionNo" prop="requisitionNo" :label="t('factory.material_requisitions_list.label_5c2eb0883fd7')" min-width="150" />
         <CompatTableColumn v-if="tableDisplay.isVisible('status')" key="status" :label="t('factory.material_requisitions_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <CompatTag :type="statusMap[row.status]?.type || 'info'" size="small">
-              {{ statusMap[row.status]?.text || row.status }}
+            <CompatTag :type="resolveRequisitionStatus(row.status, row.statusDisplayName).type" size="small">
+              {{ resolveRequisitionStatus(row.status, row.statusDisplayName).text }}
             </CompatTag>
           </template>
         </CompatTableColumn>
@@ -991,8 +978,8 @@ const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDis
         <CompatDescriptions :column="2" border size="small">
           <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_5c2eb0883fd7')">{{ detailData.requisitionNo }}</CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_6320b4a8722a')">
-            <CompatTag :type="statusMap[String(detailData.status)]?.type || 'info'" size="small">
-              {{ statusMap[String(detailData.status)]?.text || detailData.status }}
+            <CompatTag :type="resolveRequisitionStatus(detailData.status, detailData.statusDisplayName).type" size="small">
+              {{ resolveRequisitionStatus(detailData.status, detailData.statusDisplayName).text }}
             </CompatTag>
           </CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('factory.material_requisitions_list.label_d8393f4287a5')">{{ planLabel(detailData.productionPlanId) }}</CompatDescriptionsItem>

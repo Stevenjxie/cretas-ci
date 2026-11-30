@@ -136,5 +136,6 @@
   "factory.material_requisitions_list.display_376772095bdc": "Conferma prelievo {number}",
   "factory.material_requisitions_list.display_40709722b9c3": "Chiusura e reso materiali {number}",
   "factory.material_requisitions_list.display_e69ce48f5cf9": "Annulla ordine di prelievo {number}",
-  "factory.material_returns_list.display_0ad21b62e95f": "Impossibile caricare i registri di reso"
+  "factory.material_returns_list.display_0ad21b62e95f": "Impossibile caricare i registri di reso",
+  "factory.material_requisitions_list.display_ec0d9bdb00a4": "Stato sconosciuto"
 }
