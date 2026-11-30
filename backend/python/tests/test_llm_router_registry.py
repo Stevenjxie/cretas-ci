@@ -110,11 +110,11 @@ def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not
     verdict, rc, out, calls = run(expiry - datetime.timedelta(days=1), key="")
     assert verdict == {pair: "empty_key"} and calls == [] and rc == 2
     # 对照: 前一天、有 key 照常探; 同场另一条不允许的只记跳过, 不算 dead
-    refused = ("aliyun_b_vl", "qwen4-max")
+    refused = ("aliyun_b_vl", "qwen-plus")
     verdict, rc, out, calls = run(expiry - datetime.timedelta(days=1), pairs=(pair, refused))
     assert rc == 0 and calls and {c[0] for c in calls} == {pair}
     body = json.loads(out.read_text(encoding="utf-8"))
-    assert body["dead"] == 0 and list(body["skipped"]) == ["aliyun_b_vl/qwen4-max"]
+    assert body["dead"] == 0 and list(body["skipped"]) == ["aliyun_b_vl/qwen-plus"]
 
 
 def test_liveness_probe_rejects_orphan_malformed_json_and_output_failure(monkeypatch, tmp_path):
@@ -211,6 +211,12 @@ _FROZEN_REGISTRY = {
     ("aliyun_c_vl", "qwen4-max"): datetime.date(2027, 2, 14),
     ("aliyun_a_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
     ("aliyun_c_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复 + C qwen3.8-max-0902 免费到 12-01。B 日期沿用同型号 A/C。
+    ("aliyun_b_vl", "qwen4-max"): datetime.date(2027, 2, 14),
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): datetime.date(2027, 1, 17),
+    ("aliyun_b_vl", "deepseek-v4.1-flash"): datetime.date(2026, 12, 13),
+    ("aliyun_b_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
+    ("aliyun_c_vl", "qwen3.8-max-0902"): datetime.date(2026, 12, 1),
     # 2026-11-03 Steve 裁定「换模型 用aurora或者加拿大macmini的模型」→ 加拿大 Mac mini 上的
     # ollama qwen3:8b 作文本槽最后一跳兜底(自有机器, 无计费面)。
     ("local_canada", "qwen3:8b"): None,
@@ -296,7 +302,7 @@ def test_absolute_last_mechanism_still_sinks_its_members(monkeypatch):
 
 #: 人写的「我们自己的阿里云逻辑账号」名单 —— 与 llm_router 的 `_ALIYUN_ACCOUNTS`
 #: **来源不同**(那张表还含 aliyun_a/b/c 等早已退役的名字), 不是恒真式。
-_OUR_ALIYUN_ACCOUNTS = frozenset({"aliyun_a_vl", "aliyun_c_vl"})
+_OUR_ALIYUN_ACCOUNTS = frozenset({"aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl"})  # 2026-11-30 B 恢复
 
 
 #: 2026-11-03 Steve 追加裁定: 自有机器上的本地模型(加拿大 Mac mini)也算「我们自己的」。
@@ -445,8 +451,9 @@ def test_registry_audit_date_is_not_stale():
     assert not llm_router._registry_stale(llm_router._today())
 
 
-def test_aliyun_b_is_gone_and_aliyun_c_is_back(monkeypatch):
-    """2026-11-25 Steve 定: B 账号不用, 阿里云只用 A、C。每一层都要成立。
+def test_aliyun_b_only_serves_the_decision_slot(monkeypatch):
+    """2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复, 但只服务决策槽白名单。原 11-25「B 不用」的各层断言改为:
+    注册表里的 B 全在决策白名单; DEFAULT_CHAIN 与决策槽以外的链没有 B; 点名 B 打聊天槽仍然没有候选。
 
     阴性: 注册表 / 最小集 / DEFAULT_CHAIN / 每个槽的链里没有 aliyun_b*; env 里留着 B 的 key 也发不出请求。
     阳性: 同一个入口点名 aliyun_c_vl, 配了 C 的 key 就真发请求; 没配 key 就跳过, 不发、不抛别的错。
@@ -454,15 +461,16 @@ def test_aliyun_b_is_gone_and_aliyun_c_is_back(monkeypatch):
     def _b(pairs):
         return [p for p in pairs if str(p[0]).startswith("aliyun_b")]
 
-    assert _b(llm_router._SAFE_MODELS) == [] and _b(llm_router._MINIMAL_SAFE_SET) == []
+    assert _b(llm_router._SAFE_MODELS) and all(llm_router._in_decision_allowlist(p) for p in _b(llm_router._SAFE_MODELS))
+    assert set(_b(llm_router._MINIMAL_SAFE_SET)) == set(_b(llm_router._SAFE_MODELS))
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     assert {"aliyun_a_vl", "aliyun_c_vl"} <= set(llm_router.DEFAULT_CHAIN)
     for slot, chain in llm_router.SLOT_MODELS.items():
-        assert _b(chain) == [], slot
+        assert slot is llm_router.SLOT.DECISION or _b(chain) == [], slot
         assert any(a == "aliyun_c_vl" for a, _m in chain), slot
     for name in ("LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_A_API_KEY", "LLM_ALIYUN_C_API_KEY"):
         monkeypatch.setenv(name, "key_fake_" + name)
-    assert llm_router._provider_config("aliyun_b_vl") == ("", "")
+    assert llm_router._provider_config("aliyun_b_vl")[1] == "key_fake_LLM_ALIYUN_B_API_KEY"
     sent = []
 
     class _Client:
@@ -492,7 +500,7 @@ def test_aliyun_b_is_gone_and_aliyun_c_is_back(monkeypatch):
 def test_free_quota_models_are_hard_refused_from_their_expiry_day():
     """到期那天就拒, 前一天放行 —— 「用完即停」之外的第二道计费护栏。"""
     pairs = {p: d for p, d in llm_router._SAFE_MODELS.items() if p[0] in llm_router._FREE_QUOTA_ACCOUNTS}
-    assert len(pairs) == 8 and all(pairs.values())
+    assert len(pairs) == 13 and all(pairs.values())
     with mock.patch.object(llm_router, "_registry_stale", lambda *a, **k: False):
         for pair, day in pairs.items():
             assert llm_router._refuse_reason(*pair, day - datetime.timedelta(days=1)) is None, pair
@@ -545,7 +553,7 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
 
 def test_disabled_account_mechanism_still_works(monkeypatch):
     """今天停用的是 aliyun_b*; 机制对任意账号都要有效(放进一个账号, 它就从每条链消失并被拒)。"""
-    assert llm_router._DISABLED_ACCOUNTS == frozenset({"aliyun_b", "aliyun_b_vl"})
+    assert llm_router._DISABLED_ACCOUNTS == frozenset()  # 2026-11-30 B 恢复; 机制仍由下面钉住
     before = {p for s in llm_router.SLOT for p in llm_router._build_chain(s)}
     assert any(p[0] == "aliyun_c_vl" for p in before)
     monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({"aliyun_c_vl"}))

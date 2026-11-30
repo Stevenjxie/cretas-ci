@@ -1,0 +1,385 @@
+"""AI-DECISION-HOTFIX-1130: Luna 不可用时决策调用回落 ① B 工作空间决策模型 → ② C 工作空间 → ③ B qwen4-max → ...
+
+真实入口: Orchestrator.match (orchestrator / /execute 用的同一条 Python 决策入口) + 真实 DecisionMatcher +
+真实 fallback_combo + 真实 llm_router + 真实脱敏客户端 (_RedactingLLMClient)。只替换最内层 httpx 客户端,
+响应形状照搬 2026-11-30 13:57 生产: Luna not_configured, 现有阿里云 chat 条目全部 403。
+
+⛔ 不发真实网络请求、不调 OpenAI: 出口与 OpenAI key 清空, 内层客户端只认下面登记的地址。
+"""
+import asyncio
+import math
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from prometheus_client import REGISTRY
+
+from ai import legacy_exit_metrics as em
+from ai import registry
+from ai.config import AIConfig
+from ai.matcher import fallback_combo as fc
+from ai.matcher.decision import LETTERS, DecisionMatcher
+from ai.orchestrator import Orchestrator
+from common import llm_client, llm_router
+from common.llm_metrics import _llm_factory
+
+ROWS = [
+    {"id": "1", "intent_code": "INVENTORY_QUERY", "intent_name": "查询库存", "description": "查看原料或成品库存",
+     "keywords": None, "intent_category": "WAREHOUSE", "is_active": True, "sensitivity_level": "LOW"},
+    {"id": "2", "intent_code": "ORDER_LIST", "intent_name": "订单列表", "description": "查订单", "keywords": None,
+     "intent_category": "SALES", "is_active": True, "sensitivity_level": "LOW"},
+]
+CODES = [r["intent_code"] for r in ROWS]
+CFG = AIConfig(decision_business_types="FACTORY", decision_special_options=True, decision_fallback="combo")
+B_URL = "https://ws-b-hotfix.test/compatible-mode/v1/systemone"
+C_URL = "https://ws-c-hotfix.test/compatible-mode/v1/systemone"
+KEYS = {"aliyun_a_vl": "fake-a-key", "aliyun_b_vl": "fake-b-key", "aliyun_c_vl": "fake-c-key"}
+PHONE = "13800138000"
+#: 阿里云真实 403 的两种形状: 工作区不认这个 key / 免费额度用完
+ACCESS_DENIED = {"error": {"message": "Access denied.", "type": "access_denied", "code": "access_denied"},
+                 "request_id": "fake-req"}
+FREE_TIER_EXHAUSTED = {"error": {"message": "The free tier of the model has been exhausted. If you wish to continue "
+                                            "access the model on a paid basis, please disable the \"use free tier only\" "
+                                            "mode in the management console.",
+                                 "type": "AllocationQuota.FreeTierOnly", "code": "AllocationQuota.FreeTierOnly"}}
+WINNER = {"intent": "INVENTORY_QUERY", "act": "NEW_TASK", "purpose": "CURRENT"}
+
+
+def _resp(status, body, url):
+    return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+
+def _owner(headers):
+    auth = (headers or {}).get("Authorization", "")
+    return next((a for a, k in KEYS.items() if auth == f"Bearer {k}"), None)
+
+
+class FakeInner:
+    """最内层 httpx 客户端。``up`` = 哪些 (账号, 型号或工作区) 今天能答; 其余一律 403。"""
+
+    def __init__(self, up):
+        self.up, self.sent = set(up), []
+
+    async def post(self, url, *, json=None, headers=None, timeout=None, **_kw):
+        url = str(url)
+        acct = _owner(headers)
+        if url in (B_URL, C_URL):
+            ws_owner = "aliyun_b_vl" if url == B_URL else "aliyun_c_vl"
+            self.sent.append((acct, "workspace", url, json))
+            if acct != ws_owner or (acct, "workspace") not in self.up:
+                return _resp(403, ACCESS_DENIED, url)
+            (name, q), = json["questions"].items()
+            values = list(q["criteria"])
+            win = WINNER[name] if WINNER.get(name) in values else values[0]
+            probs = {v: (0.9 if v == win else 0.1 / (len(values) - 1)) for v in values}
+            return _resp(200, {"answers": {name: {"choice": win, "probabilities": probs}},
+                                             "usage": {"input_tokens": 10, "output_tokens": 1}, "latency_ms": 68}, url)
+        if url.endswith("/chat/completions"):
+            self.sent.append((acct, json["model"], url, json))
+            if (acct, json["model"]) not in self.up:
+                return _resp(403, FREE_TIER_EXHAUSTED, url)
+            if not json.get("logprobs"):  # 生成短 JSON (粗选 / 目的): 一个合法答复, 两种调用各认各的字段
+                content = ('{"purpose": "CURRENT"}' if "交际目的" in json["messages"][0]["content"]
+                           else '{"candidates": ["INVENTORY_QUERY"]}')
+                return _resp(200, {"choices": [{"message": {"content": content}}],
+                                   "usage": {"prompt_tokens": 10, "completion_tokens": 5}}, url)
+            return _resp(200, {"choices": [{"message": {"content": "A"}, "logprobs": {"content": [
+                {"token": "A", "top_logprobs": [{"token": "A", "logprob": math.log(0.9)},
+                                                {"token": "B", "logprob": math.log(0.1)}]}]}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 1}}, url)
+        raise AssertionError("unexpected egress: " + url)
+
+    async def aclose(self):
+        return None
+
+
+class FakeRetriever:
+    async def match(self, query, factoryId=None, businessType=None, top_k=None):
+        return [SimpleNamespace(intentCode=c) for c in CODES]
+
+
+class LegacyMustNotRun:
+    async def match(self, *a, **k):
+        raise AssertionError("退路必须自己给出结论")
+
+
+@pytest.fixture
+def prod_1357(monkeypatch, egress_as_factory_request):
+    """13:57 生产形态: 没有 Luna 出口 / key; A/B/C key 与两个工作区地址都配着。"""
+    registry.set_registry(registry.RegistrySnapshot())
+    for k in ("LLM_EGRESS_PROXY", "LLM_OPENAI_API_KEY", "LLM_ANTHROPIC_API_KEY", "LLM_PAID_GENERATIVE"):
+        monkeypatch.delenv(k, raising=False)
+    for acct, env in (("aliyun_a_vl", "A"), ("aliyun_b_vl", "B"), ("aliyun_c_vl", "C")):
+        monkeypatch.setenv(f"LLM_ALIYUN_{env}_API_KEY", KEYS[acct])
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", B_URL)
+    monkeypatch.setenv("LLM_ALIYUN_C_DECISION_URL", C_URL)
+
+    async def _on(_factory):
+        return True
+    monkeypatch.setattr(llm_client, "_egress_redaction_on", _on)
+    monkeypatch.setattr(llm_client, "_process_secret_clause_needed", _on)
+    import datetime
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 30))
+    llm_router._CB_FAILURES.clear()
+    llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
+    assert llm_router.decision_choice_enabled() is False  # Luna not_configured
+
+    def use(inner):
+        client = llm_client._RedactingLLMClient(inner)
+        monkeypatch.setattr(llm_router, "_client_for", lambda account: client)
+        return inner
+    token = _llm_factory.set("F006")
+    yield use
+    _llm_factory.reset(token)
+    llm_router._CB_FAILURES.clear()
+    llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
+    registry.set_registry(registry.RegistrySnapshot())
+
+
+def _run(query=f"查库存 {PHONE}"):
+    orch = Orchestrator(semantic_matcher=FakeRetriever(), classifier_matcher=FakeRetriever(),
+                        llm_matcher=LegacyMustNotRun(), decision_matcher=DecisionMatcher(),
+                        candidate_retriever=FakeRetriever(), config=CFG)
+    return asyncio.run(orch.match(query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator",
+                                  visible_intents=ROWS, history=[], min_confidence=0.7, enable_llm=True))
+
+
+def _hop(hop, outcome):
+    return REGISTRY.get_sample_value("intent_decision_fallback_total", {"hop": hop, "outcome": outcome}) or 0.0
+
+
+def _workspace_sends(inner):
+    return [(a, url, next(iter(body["questions"]))) for a, kind, url, body in inner.sent if kind == "workspace"]
+
+
+def _assert_redacted(inner):
+    """新加的每一跳都经同一个脱敏出口: 号码不出网 (utterance_egress 只抹号码)。"""
+    assert inner.sent
+    for _a, _k, _u, body in inner.sent:
+        assert PHONE not in str(body), "号码原样出网 —— 这一跳没走脱敏出口"
+
+
+def test_1357_luna_off_and_every_existing_aliyun_entry_403_lands_on_b_workspace(prod_1357):
+    """① 能答: 意图由 B 工作空间决策模型给出; 动作 (HOTFIX2) 只走 DECISION logprobs 链 ③ B qwen4-max, 不问工作空间。"""
+    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
+    before = _hop("combo", "EXECUTE")
+    res = _run()
+    assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
+    assert res.requiresConfirmation is False
+    assert _hop("combo", "EXECUTE") == before + 1
+    sends = _workspace_sends(inner)
+    assert ("aliyun_b_vl", B_URL, "intent") in sends
+    assert not [n for _a, _u, n in sends if n == "act"], "动作题不得再发到工作空间 (HOTFIX2)"
+    # C key 永不打到 B 工作区; 落点是 ① (B 成功后不再问 ②)
+    assert all(not (a == "aliyun_c_vl" and u == B_URL) for a, u, _n in sends)
+    assert not [s for s in sends if s[1] == C_URL]
+    _assert_redacted(inner)
+
+
+def test_b_workspace_down_falls_to_c_workspace(prod_1357):
+    """① 403 → ②: 同一句话, 意图由 C 工作空间给出, 顺序先 B 后 C; 动作走 logprobs 链 (HOTFIX2)。"""
+    inner = prod_1357(FakeInner(up={("aliyun_c_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
+    before = _hop("combo", "EXECUTE")
+    res = _run()
+    assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
+    assert _hop("combo", "EXECUTE") == before + 1
+    sends = _workspace_sends(inner)
+    order = [u for _a, u, n in sends if n == "intent"]
+    assert order[:2] == [B_URL, C_URL], order
+    assert not [n for _a, _u, n in sends if n == "act"]
+    _assert_redacted(inner)
+
+
+def test_both_workspaces_down_fall_in_order_to_b_qwen4_max(prod_1357):
+    """①② 都 403 → ③ B qwen4-max 读 logprobs (动作与选意图都由它给出); A/C 旧条目一条都不再发。"""
+    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "qwen4-max")}))
+    before = _hop("qwen_only", "EXECUTE") + _hop("qwen_only", "CLARIFY")
+    res = _run()
+    assert _hop("qwen_only", "EXECUTE") + _hop("qwen_only", "CLARIFY") == before + 1
+    assert res.bestMatch is not None and res.bestMatch.intentCode in CODES
+    logprob_sends = [(a, m) for a, m, _u, body in inner.sent if m != "workspace" and body.get("logprobs")]
+    assert logprob_sends and logprob_sends[0] == ("aliyun_b_vl", "qwen4-max")
+    assert set(logprob_sends) <= {("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017")}
+    # 读 logprobs 的调用不会落到 A/C 旧条目, 也不会落到没有读概率实测的 kimi / qwen3.8-max-0902
+    assert not [a for a, m, _u, _b in inner.sent if m != "workspace" and a in ("aliyun_a_vl",) and m != "kimi-k3.1-pro"]
+    _assert_redacted(inner)
+
+
+# ======================================================================
+# AI-DECISION-HOTFIX2-1130: 动作题不再问工作空间, 只走 DECISION logprobs 链
+# ======================================================================
+from ai import api  # noqa: E402
+from ai.dto import IntentMatchRequest  # noqa: E402
+
+#: 2026-11-30 organizer 在 47 上只读实测 (合成问句): 工作空间 decision-model-preview 对动作题的 P(NEED_CLARIFY)。
+#: 两条阴性句 47 上没量工作空间读数, 这里取 0.95 (同样偏「先问」), 不影响判据: 阴性两条看 logprobs 链。
+WS_ACT_CLARIFY = {"查库存": 0.87, "今天的生产统计": 0.91, "看看工序列表": 0.90,
+                  "帮我把那个改一下": 0.95, "把它删了": 0.95}
+#: 同一提示走 DECISION logprobs 链 (B qwen4-max) 的实测读数
+LOGPROB_ACT = {"查库存": {"NEW_TASK": 0.947, "NEED_CLARIFY": 0.053},
+               "今天的生产统计": {"NEW_TASK": 0.988, "NEED_CLARIFY": 0.009},
+               "看看工序列表": {"NEW_TASK": 0.98, "NEED_CLARIFY": 0.014},
+               "帮我把那个改一下": {"NEED_CLARIFY": 0.997, "NEW_TASK": 0.003},
+               "把它删了": {"NEED_CLARIFY": 0.976, "NEW_TASK": 0.024}}
+ACT_QUESTION = "这句话在对话中是什么动作"
+#: HOTFIX3: 47 实测 B 工作空间对目的题 (bc85 那套提示) 的分布
+WS_PURPOSE = {"查库存": {"CURRENT": 0.88, "UNRESOLVED": 0.08, "CONSULTATION": 0.03, "INFORMATION_ONLY": 0.01},
+              "今天的生产统计": {"CURRENT": 0.78, "UNRESOLVED": 0.11, "CONSULTATION": 0.08, "INFORMATION_ONLY": 0.02},
+              "看看工序列表": {"CURRENT": 0.72, "UNRESOLVED": 0.18, "CONSULTATION": 0.07, "INFORMATION_ONLY": 0.02},
+              "帮我把那个改一下": {"CURRENT": 0.54, "UNRESOLVED": 0.28, "CONSULTATION": 0.15},
+              "把它删了": {"CURRENT": 0.47, "UNRESOLVED": 0.34, "CONSULTATION": 0.15}}
+#: HOTFIX3: 47 16:07 同时实测, qwen4-max 对目的题的 content 被截断 ⇒ parse_request_purpose 返回 None
+TRUNCATED_PURPOSE = ('{"purpose', '{"purpose": "')
+
+
+def _which(text):
+    hits = [q for q in LOGPROB_ACT if f"用户说：{q}" in text]
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+class Measured47(FakeInner):
+    """B 工作空间 + B qwen4-max 都能答; 动作题两边的分布照抄 47 实测。意图题仍由工作空间选 INVENTORY_QUERY。
+
+    HOTFIX3: 照 47 16:07 日志, DECISION 链对目的题生成的 JSON 一律非法 (bad_request_purpose_json);
+    ``purpose_ws_up=False`` 时工作空间对目的题也 403。
+    """
+
+    def __init__(self, purpose_ws_up=True):
+        super().__init__(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")})
+        self.purpose_ws_up, self.truncated = purpose_ws_up, 0
+
+    async def post(self, url, *, json=None, headers=None, timeout=None, **kw):
+        url = str(url)
+        if url in (B_URL, C_URL) and "purpose" in (json or {}).get("questions", {}):
+            acct = _owner(headers)
+            self.sent.append((acct, "workspace", url, json))
+            if not self.purpose_ws_up or url != B_URL or acct != "aliyun_b_vl":
+                return _resp(403, ACCESS_DENIED, url)
+            dist = WS_PURPOSE[_which(str(json))]
+            probs = {v: dist.get(v, 0.0) for v in json["questions"]["purpose"]["criteria"]}
+            return _resp(200, {"answers": {"purpose": {"choice": max(probs, key=probs.get), "probabilities": probs}},
+                               "usage": {"input_tokens": 10, "output_tokens": 1}, "latency_ms": 70}, url)
+        if (url.endswith("/chat/completions") and not json.get("logprobs")
+                and "交际目的" in json["messages"][0]["content"]):
+            acct = _owner(headers)
+            self.sent.append((acct, json["model"], url, json))
+            if (acct, json["model"]) not in self.up:
+                return _resp(403, FREE_TIER_EXHAUSTED, url)
+            self.truncated += 1  # 47 实测形状: qwen4-max 的目的 JSON 被截断
+            content = TRUNCATED_PURPOSE[self.truncated % len(TRUNCATED_PURPOSE)]
+            return _resp(200, {"choices": [{"message": {"content": content}}],
+                               "usage": {"prompt_tokens": 10, "completion_tokens": 32}}, url)
+        if url == B_URL and _owner(headers) == "aliyun_b_vl" and "act" in (json or {}).get("questions", {}):
+            self.sent.append(("aliyun_b_vl", "workspace", url, json))
+            q = _which(str(json))
+            values = list(json["questions"]["act"]["criteria"])
+            rest = (1 - WS_ACT_CLARIFY[q]) / (len(values) - 1)
+            probs = {v: (WS_ACT_CLARIFY[q] if v == "NEED_CLARIFY" else rest) for v in values}
+            return _resp(200, {"answers": {"act": {"choice": "NEED_CLARIFY", "probabilities": probs}},
+                               "usage": {"input_tokens": 10, "output_tokens": 1}, "latency_ms": 68}, url)
+        if url.endswith("/chat/completions") and json.get("logprobs") and ACT_QUESTION in str(json["messages"]):
+            acct = _owner(headers)
+            self.sent.append((acct, json["model"], url, json))
+            if (acct, json["model"]) not in self.up:
+                return _resp(403, FREE_TIER_EXHAUSTED, url)
+            dist = LOGPROB_ACT[_which(json["messages"][1]["content"])]
+            top = [{"token": LETTERS[fc.ACTS.index(a)], "logprob": math.log(p)} for a, p in dist.items()]
+            return _resp(200, {"choices": [{"message": {"content": top[0]["token"]},
+                                            "logprobs": {"content": [{"token": top[0]["token"], "top_logprobs": top}]}}],
+                               "usage": {"prompt_tokens": 10, "completion_tokens": 1}}, url)
+        return await super().post(url, json=json, headers=headers, timeout=timeout, **kw)
+
+
+QT = {}  # 入口 → 最近一次结果的 questionType (目的 CURRENT ⇒ OPERATIONAL_COMMAND, orchestrator._resolve_decision)
+
+
+def _via_orchestrator(query, _monkeypatch):
+    res = _run(query)
+    QT["last"] = None if res.questionType is None else getattr(res.questionType, "value", res.questionType)
+    return None if res.bestMatch is None else res.bestMatch.intentCode
+
+
+def _via_http_route(query, monkeypatch):
+    """流式入口: Java SseStreamingService → AIIntentServiceImpl.recognizeIntentWithConfidence →
+    PythonAiMatcherClient.match → POST /api/ai/intent/match (ai.api.match_intent)。/execute 也走这条路由。"""
+    rows = [dict(r, business_type="FACTORY", factory_id="F006") for r in ROWS]
+    orch = Orchestrator(semantic_matcher=FakeRetriever(), classifier_matcher=FakeRetriever(),
+                        llm_matcher=LegacyMustNotRun(), decision_matcher=DecisionMatcher(),
+                        candidate_retriever=FakeRetriever(), config=CFG)
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
+    monkeypatch.setattr(api, "_get_orchestrator", lambda request: orch)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method="internal", factory_id="F006"))
+    body = IntentMatchRequest(query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator")
+    response = asyncio.run(api.match_intent(request, body))
+    assert response["success"], response
+    QT["last"] = response["data"].get("questionType")
+    best = response["data"].get("bestMatch")
+    return None if best is None else best["intentCode"]
+
+
+ENTRIES = {"orchestrator_match": _via_orchestrator, "http_route_used_by_stream": _via_http_route}
+
+
+#: ⚠ ids 一律 ASCII: CI 跑 -k "not e2e", 中文 id 转义后 (帮 = 帮) 含 e2e 会被吞掉
+CASES = [("查库存", "EXECUTE"), ("今天的生产统计", "EXECUTE"), ("看看工序列表", "EXECUTE"),
+         ("帮我把那个改一下", "CLARIFY"), ("把它删了", "CLARIFY")]
+CASE_IDS = ["inventory", "prod_stats", "process_list", "neg_change_that", "neg_delete_it"]
+ENTRY_IDS = list(ENTRIES)
+
+
+@pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
+@pytest.mark.parametrize("query,expected", CASES, ids=CASE_IDS)
+def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, entry, query, expected):
+    """Luna 没配: 普通读请求必须 EXECUTE (工作空间对动作题一律偏 NEED_CLARIFY 0.87–0.91, 按 logprobs 校准的
+    0.2 阈值会全进澄清); 指代不明的两句仍须 CLARIFY。动作题一次都不发到工作空间, 选意图仍由工作空间给。
+    HOTFIX3: DECISION 链对目的题一律截断 JSON (47 16:07 实测), 目的由 B 工作空间给出。"""
+    inner = prod_1357(Measured47())
+    before = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
+    code = ENTRIES[entry](query, monkeypatch)
+    after = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
+    other = "CLARIFY" if expected == "EXECUTE" else "EXECUTE"
+    assert after[expected] == before[expected] + 1, (entry, query, before, after)
+    assert after[other] == before[other], (entry, query, before, after)
+    if expected == "EXECUTE":
+        assert code == "INVENTORY_QUERY"
+        # HOTFIX3: 拿到目的 CURRENT ⇒ 结果标成操作指令; 目的为 None (47a2 生产) 时这里是 None
+        assert QT["last"] == "OPERATIONAL_COMMAND", (entry, query, QT["last"])
+    sends = _workspace_sends(inner)
+    assert ("aliyun_b_vl", B_URL, "intent") in sends
+    assert not [n for _a, _u, n in sends if n == "act"], "动作题发到了工作空间"
+    acts = [(a, m) for a, m, _u, b in inner.sent
+            if m != "workspace" and b.get("logprobs") and ACT_QUESTION in str(b["messages"])]
+    assert acts and acts[0] == ("aliyun_b_vl", "qwen4-max")
+    # HOTFIX3: 目的题问到了 B 工作空间 (它答出了目的, 截断 JSON 的 DECISION 链不再是唯一来源)
+    assert ("aliyun_b_vl", B_URL, "purpose") in sends
+
+
+def test_hotfix3_purpose_comes_from_workspace_when_decision_chain_json_is_truncated(prod_1357):
+    """直接看目的: DECISION 链截断 JSON ⇒ 工作空间 B 给出 CURRENT (47 实测 0.88), 没有发生生成调用以外的造假。"""
+    from ai.matcher.decision import RequestPurpose
+    prod_1357(Measured47())
+    got = asyncio.run(DecisionMatcher().request_purpose("查库存", "operator", []))
+    assert got == RequestPurpose.CURRENT
+
+
+@pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
+def test_hotfix3_purpose_workspace_and_chain_both_fail_reports_unavailable(prod_1357, monkeypatch, entry):
+    """工作空间对目的题 403 (①B ②C 都问过) + DECISION 链截断 JSON: 入口拿到的目的如实为 None (原失败语义:
+    request_purpose 返回 None, 由下游按「没有目的信号」处理), 不造一个目的出来。
+    注: 工作空间 403 会让该账号熔断, 同一轮的选意图随之改走 logprobs 链 —— llm_router 现有熔断语义, 不在本卡改;
+    所以这里断言的是目的信号本身, 不断言最终 outcome (它取决于意图链桩的形状)。"""
+    inner = prod_1357(Measured47(purpose_ws_up=False))
+    seen = []
+    real = DecisionMatcher.request_purpose
+
+    async def spy(self, *a, **k):
+        out = await real(self, *a, **k)
+        seen.append(out)
+        return out
+    monkeypatch.setattr(DecisionMatcher, "request_purpose", spy)
+    ENTRIES[entry]("查库存", monkeypatch)
+    assert seen, "入口没有问目的 —— 这条测试没测到东西"
+    assert seen == [None] * len(seen), seen
+    assert inner.truncated >= 1  # DECISION 链确实被问到并返回了截断 JSON
+    assert [u for _a, u, n in _workspace_sends(inner) if n == "purpose"][:2] == [B_URL, C_URL]

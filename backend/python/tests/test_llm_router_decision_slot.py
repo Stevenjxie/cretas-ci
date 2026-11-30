@@ -22,9 +22,14 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     chain = llm_router.SLOT_MODELS[SLOT.DECISION]
     assert chain, "DECISION 链为空 —— 意图决策层会整体回落旧路径"
     # 2026-11-12: 登记表里的付费候选(openai/gpt-4.1-mini)默认不进链, 只在可选启用时追加。
-    expected = [p for p in llm_router._LOGPROB_ORDER
-                if p in llm_router._LOGPROB_VERIFIED and p[0] not in llm_router._PAID_ACCOUNTS]
-    assert chain == expected
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130): 阿里云部分 = 白名单内的 ③④⑤⑥ 书写顺序。
+    expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
+    assert chain == expected == [
+        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
+        ("aliyun_c_vl", "qwen3.8-max-0902")]
+    # 读首 token logprobs 的两跳(③④)有读概率登记
+    assert [p for p in chain if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
     for pair in chain:
         assert pair in llm_router._SAFE_MODELS, f"{pair} 有能力证据但不在计费白名单"
         # registry 超龄时也必须可用, 否则 21 天后决策层静默死掉(与 VL 同一个坑)
@@ -45,8 +50,7 @@ def test_decision_has_no_text_floor():
     # 2026-10-07: 原断言「zhipu 不在 DECISION 链上」—— zhipu 出局后它恒真。
     #    改成直接比: 链 == 登记表筛出的池, 一条都没被追加(文本地板的成员
     #    2026-11-25 起只剩 local)。
-    expected = [p for p in llm_router._LOGPROB_ORDER
-                if p in llm_router._LOGPROB_VERIFIED and p[0] not in llm_router._PAID_ACCOUNTS]
+    expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
     assert llm_router.SLOT_MODELS[SLOT.DECISION] == expected
     assert not set(llm_router._TEXT_TAIL) & set(llm_router.SLOT_MODELS[SLOT.DECISION]), (
         "文本地板里不在 logprob 登记表的那条被追加进来了")
@@ -168,3 +172,39 @@ def test_raising_body_validator_rejects_instead_of_crashing(monkeypatch, bad):
     monkeypatch.setattr(llm_router, "_provider_config", lambda account: ("http://x", "k"))
     with pytest.raises(RuntimeError, match="body_validator_error_ZeroDivisionError"):
         asyncio.run(llm_router.call_chain(SLOT.DECISION, {"messages": []}, body_validator=bad))
+
+
+# ── AI-DECISION-HOTFIX-1130: 决策槽阿里云白名单(唯一一份在 llm_router.DECISION_ALIYUN_ALLOWLIST) ──
+_ALIYUN = ("aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl")
+
+
+def _decision_aliyun_entries(chain):
+    return [p for p in chain if p[0].startswith("aliyun")] + list(llm_router.ALIYUN_DECISION_PAIRS)
+
+
+@pytest.mark.parametrize("paid_on", [False, True], ids=["default", "paid-generative-on"])
+def test_every_aliyun_entry_in_the_decision_slot_is_allowlisted(monkeypatch, paid_on):
+    if paid_on:
+        monkeypatch.setenv("LLM_EGRESS_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("LLM_OPENAI_API_KEY", "fixture-openai")
+        monkeypatch.setenv("LLM_ANTHROPIC_API_KEY", "fixture-anthropic")
+        monkeypatch.setenv("LLM_PAID_GENERATIVE", "1")
+    entries = _decision_aliyun_entries(llm_router._build_chain(SLOT.DECISION))
+    assert entries
+    bad = [p for p in entries if p[0] not in _ALIYUN or not llm_router._in_decision_allowlist(p)]
+    assert bad == []
+    for p in entries:
+        assert not llm_router.is_paid_denied(p[1]), p
+        assert "qwen3.8-flash" not in p[1]
+    # A 只允许 kimi; qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 一律不出现
+    assert llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_a_vl"] == frozenset({"kimi-k3.1-pro"})
+    for models in llm_router.DECISION_ALIYUN_ALLOWLIST.values():
+        for m in models:
+            assert not (m.startswith(("qwen-max", "qwen-plus", "qwen3.5-", "qwen3.7-flash", "qwen3.8-flash")))
+
+
+def test_allowlist_gate_turns_red_on_an_off_list_aliyun_entry(monkeypatch):
+    """阳性对照: 往决策槽塞一个白名单外的阿里云条目(A 的 qwen4-max), 同一判据当场挑出来。"""
+    chain = llm_router._build_chain(SLOT.DECISION) + [("aliyun_a_vl", "qwen4-max")]
+    bad = [p for p in _decision_aliyun_entries(chain) if not llm_router._in_decision_allowlist(p)]
+    assert bad == [("aliyun_a_vl", "qwen4-max")]

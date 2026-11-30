@@ -643,6 +643,13 @@ class DecisionMatcher:
         """
         def valid(content):
             return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
+        if write_options is None:
+            # AI-DECISION-HOTFIX3-1130: Luna 不可用时先问工作空间决策模型 ①B → ②C (选择题形状, 取最大概率的目的);
+            # 生产上 DECISION 链生成目的 JSON 全报 bad_request_purpose_json。带写操作目录的轮次要回写意图码,
+            # 选择题形状装不下 ⇒ 直接走 DECISION 链。动作 / 先问判断题仍只走 logprobs 链 (HOTFIX2)。
+            purpose = await self._request_purpose_workspace(query, role, history)
+            if purpose is not None:
+                return purpose
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
                    "max_tokens": 64 if write_options is not None else 32}
         try:
@@ -652,6 +659,28 @@ class DecisionMatcher:
         except Exception as ex:  # noqa: BLE001
             logger.warning("request purpose unavailable: %s",str(ex)[:200])
             return None
+
+    async def _request_purpose_workspace(self, query, role, history) -> Optional[RequestPurpose]:
+        from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_redactor import utterance_egress  # type: ignore
+        from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
+                                       decision_choice_available)
+
+        if decision_choice_available() or not aliyun_decision_enabled():
+            return None
+        # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则
+        described = dict(item.split("=", 1) for item in PURPOSE_OPTIONS.rstrip("。").split("；"))
+        choices = [(p.value, described[p.value]) for p in RequestPurpose]
+        messages = build_purpose_messages(query, role, history)
+        state = f"判断用户当前的交际目的，不选业务功能，也不判定操作权限。{REQUEST_PURPOSE_RULES}\n{messages[1]['content']}"
+        try:
+            with llm_caller_context("ai_decision"), utterance_egress():
+                dist = await call_aliyun_decision_choice(state, choices, name="purpose",
+                                                         timeout=min(2.0, self.timeout_s / 2))
+        except Exception as ex:  # noqa: BLE001
+            logger.warning("request purpose workspace fallback unavailable: %s", str(ex)[:200])
+            return None
+        return RequestPurpose(max(choices, key=lambda c: dist[c[0]])[0])
 
     async def understand(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
                          history: Optional[List[Dict[str, Any]]] = None,
