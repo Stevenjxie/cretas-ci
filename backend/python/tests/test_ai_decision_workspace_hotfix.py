@@ -222,6 +222,14 @@ LOGPROB_ACT = {"查库存": {"NEW_TASK": 0.947, "NEED_CLARIFY": 0.053},
                "帮我把那个改一下": {"NEED_CLARIFY": 0.997, "NEW_TASK": 0.003},
                "把它删了": {"NEED_CLARIFY": 0.976, "NEW_TASK": 0.024}}
 ACT_QUESTION = "这句话在对话中是什么动作"
+#: HOTFIX3: 47 实测 B 工作空间对目的题 (bc85 那套提示) 的分布
+WS_PURPOSE = {"查库存": {"CURRENT": 0.88, "UNRESOLVED": 0.08, "CONSULTATION": 0.03, "INFORMATION_ONLY": 0.01},
+              "今天的生产统计": {"CURRENT": 0.78, "UNRESOLVED": 0.11, "CONSULTATION": 0.08, "INFORMATION_ONLY": 0.02},
+              "看看工序列表": {"CURRENT": 0.72, "UNRESOLVED": 0.18, "CONSULTATION": 0.07, "INFORMATION_ONLY": 0.02},
+              "帮我把那个改一下": {"CURRENT": 0.54, "UNRESOLVED": 0.28, "CONSULTATION": 0.15},
+              "把它删了": {"CURRENT": 0.47, "UNRESOLVED": 0.34, "CONSULTATION": 0.15}}
+#: HOTFIX3: 47 16:07 同时实测, qwen4-max 对目的题的 content 被截断 ⇒ parse_request_purpose 返回 None
+TRUNCATED_PURPOSE = ('{"purpose', '{"purpose": "')
 
 
 def _which(text):
@@ -231,13 +239,37 @@ def _which(text):
 
 
 class Measured47(FakeInner):
-    """B 工作空间 + B qwen4-max 都能答; 动作题两边的分布照抄 47 实测。意图题仍由工作空间选 INVENTORY_QUERY。"""
+    """B 工作空间 + B qwen4-max 都能答; 动作题两边的分布照抄 47 实测。意图题仍由工作空间选 INVENTORY_QUERY。
 
-    def __init__(self):
+    HOTFIX3: 照 47 16:07 日志, DECISION 链对目的题生成的 JSON 一律非法 (bad_request_purpose_json);
+    ``purpose_ws_up=False`` 时工作空间对目的题也 403。
+    """
+
+    def __init__(self, purpose_ws_up=True):
         super().__init__(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")})
+        self.purpose_ws_up, self.truncated = purpose_ws_up, 0
 
     async def post(self, url, *, json=None, headers=None, timeout=None, **kw):
         url = str(url)
+        if url in (B_URL, C_URL) and "purpose" in (json or {}).get("questions", {}):
+            acct = _owner(headers)
+            self.sent.append((acct, "workspace", url, json))
+            if not self.purpose_ws_up or url != B_URL or acct != "aliyun_b_vl":
+                return _resp(403, ACCESS_DENIED, url)
+            dist = WS_PURPOSE[_which(str(json))]
+            probs = {v: dist.get(v, 0.0) for v in json["questions"]["purpose"]["criteria"]}
+            return _resp(200, {"answers": {"purpose": {"choice": max(probs, key=probs.get), "probabilities": probs}},
+                               "usage": {"input_tokens": 10, "output_tokens": 1}, "latency_ms": 70}, url)
+        if (url.endswith("/chat/completions") and not json.get("logprobs")
+                and "交际目的" in json["messages"][0]["content"]):
+            acct = _owner(headers)
+            self.sent.append((acct, json["model"], url, json))
+            if (acct, json["model"]) not in self.up:
+                return _resp(403, FREE_TIER_EXHAUSTED, url)
+            self.truncated += 1  # 47 实测形状: qwen4-max 的目的 JSON 被截断
+            content = TRUNCATED_PURPOSE[self.truncated % len(TRUNCATED_PURPOSE)]
+            return _resp(200, {"choices": [{"message": {"content": content}}],
+                               "usage": {"prompt_tokens": 10, "completion_tokens": 32}}, url)
         if url == B_URL and _owner(headers) == "aliyun_b_vl" and "act" in (json or {}).get("questions", {}):
             self.sent.append(("aliyun_b_vl", "workspace", url, json))
             q = _which(str(json))
@@ -259,8 +291,12 @@ class Measured47(FakeInner):
         return await super().post(url, json=json, headers=headers, timeout=timeout, **kw)
 
 
+QT = {}  # 入口 → 最近一次结果的 questionType (目的 CURRENT ⇒ OPERATIONAL_COMMAND, orchestrator._resolve_decision)
+
+
 def _via_orchestrator(query, _monkeypatch):
     res = _run(query)
+    QT["last"] = None if res.questionType is None else getattr(res.questionType, "value", res.questionType)
     return None if res.bestMatch is None else res.bestMatch.intentCode
 
 
@@ -277,6 +313,7 @@ def _via_http_route(query, monkeypatch):
     body = IntentMatchRequest(query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator")
     response = asyncio.run(api.match_intent(request, body))
     assert response["success"], response
+    QT["last"] = response["data"].get("questionType")
     best = response["data"].get("bestMatch")
     return None if best is None else best["intentCode"]
 
@@ -284,14 +321,19 @@ def _via_http_route(query, monkeypatch):
 ENTRIES = {"orchestrator_match": _via_orchestrator, "http_route_used_by_stream": _via_http_route}
 
 
-@pytest.mark.parametrize("entry", list(ENTRIES))
-@pytest.mark.parametrize("query,expected", [
-    ("查库存", "EXECUTE"), ("今天的生产统计", "EXECUTE"), ("看看工序列表", "EXECUTE"),
-    ("帮我把那个改一下", "CLARIFY"), ("把它删了", "CLARIFY"),
-])
+#: ⚠ ids 一律 ASCII: CI 跑 -k "not e2e", 中文 id 转义后 (帮 = 帮) 含 e2e 会被吞掉
+CASES = [("查库存", "EXECUTE"), ("今天的生产统计", "EXECUTE"), ("看看工序列表", "EXECUTE"),
+         ("帮我把那个改一下", "CLARIFY"), ("把它删了", "CLARIFY")]
+CASE_IDS = ["inventory", "prod_stats", "process_list", "neg_change_that", "neg_delete_it"]
+ENTRY_IDS = list(ENTRIES)
+
+
+@pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
+@pytest.mark.parametrize("query,expected", CASES, ids=CASE_IDS)
 def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, entry, query, expected):
     """Luna 没配: 普通读请求必须 EXECUTE (工作空间对动作题一律偏 NEED_CLARIFY 0.87–0.91, 按 logprobs 校准的
-    0.2 阈值会全进澄清); 指代不明的两句仍须 CLARIFY。动作题一次都不发到工作空间, 选意图仍由工作空间给。"""
+    0.2 阈值会全进澄清); 指代不明的两句仍须 CLARIFY。动作题一次都不发到工作空间, 选意图仍由工作空间给。
+    HOTFIX3: DECISION 链对目的题一律截断 JSON (47 16:07 实测), 目的由 B 工作空间给出。"""
     inner = prod_1357(Measured47())
     before = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
     code = ENTRIES[entry](query, monkeypatch)
@@ -301,9 +343,43 @@ def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, 
     assert after[other] == before[other], (entry, query, before, after)
     if expected == "EXECUTE":
         assert code == "INVENTORY_QUERY"
+        # HOTFIX3: 拿到目的 CURRENT ⇒ 结果标成操作指令; 目的为 None (47a2 生产) 时这里是 None
+        assert QT["last"] == "OPERATIONAL_COMMAND", (entry, query, QT["last"])
     sends = _workspace_sends(inner)
     assert ("aliyun_b_vl", B_URL, "intent") in sends
     assert not [n for _a, _u, n in sends if n == "act"], "动作题发到了工作空间"
     acts = [(a, m) for a, m, _u, b in inner.sent
             if m != "workspace" and b.get("logprobs") and ACT_QUESTION in str(b["messages"])]
     assert acts and acts[0] == ("aliyun_b_vl", "qwen4-max")
+    # HOTFIX3: 目的题问到了 B 工作空间 (它答出了目的, 截断 JSON 的 DECISION 链不再是唯一来源)
+    assert ("aliyun_b_vl", B_URL, "purpose") in sends
+
+
+def test_hotfix3_purpose_comes_from_workspace_when_decision_chain_json_is_truncated(prod_1357):
+    """直接看目的: DECISION 链截断 JSON ⇒ 工作空间 B 给出 CURRENT (47 实测 0.88), 没有发生生成调用以外的造假。"""
+    from ai.matcher.decision import RequestPurpose
+    prod_1357(Measured47())
+    got = asyncio.run(DecisionMatcher().request_purpose("查库存", "operator", []))
+    assert got == RequestPurpose.CURRENT
+
+
+@pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
+def test_hotfix3_purpose_workspace_and_chain_both_fail_reports_unavailable(prod_1357, monkeypatch, entry):
+    """工作空间对目的题 403 (①B ②C 都问过) + DECISION 链截断 JSON: 入口拿到的目的如实为 None (原失败语义:
+    request_purpose 返回 None, 由下游按「没有目的信号」处理), 不造一个目的出来。
+    注: 工作空间 403 会让该账号熔断, 同一轮的选意图随之改走 logprobs 链 —— llm_router 现有熔断语义, 不在本卡改;
+    所以这里断言的是目的信号本身, 不断言最终 outcome (它取决于意图链桩的形状)。"""
+    inner = prod_1357(Measured47(purpose_ws_up=False))
+    seen = []
+    real = DecisionMatcher.request_purpose
+
+    async def spy(self, *a, **k):
+        out = await real(self, *a, **k)
+        seen.append(out)
+        return out
+    monkeypatch.setattr(DecisionMatcher, "request_purpose", spy)
+    ENTRIES[entry]("查库存", monkeypatch)
+    assert seen, "入口没有问目的 —— 这条测试没测到东西"
+    assert seen == [None] * len(seen), seen
+    assert inner.truncated >= 1  # DECISION 链确实被问到并返回了截断 JSON
+    assert [u for _a, u, n in _workspace_sends(inner) if n == "purpose"][:2] == [B_URL, C_URL]
