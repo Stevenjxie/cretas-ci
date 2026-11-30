@@ -23,6 +23,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -133,16 +134,21 @@ class ShipmentScopePersistenceContractTest {
                 when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
                         .thenReturn(new BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
                 long c3Before = count();
+                assertThatThrownBy(() -> service.createDeliveryRecord("SCOPE-TEST", noOrderRequest("OTHER"), 42L))
+                        .hasMessageContaining("客户不存在或不属于当前组织");
+                assertThat(count()).isEqualTo(c3Before);
                 assertThat(aiTool.execute(noOrder, context)).contains("客户不存在或不属于当前组织");
                 assertThat(count()).isEqualTo(c3Before);
-                assertThat(aiTool.execute(ownNoOrder, context)).contains("发货单创建成功");
+                assertThat(aiTool.execute(ownNoOrder, context)).contains("客户/订单未维护收货地址");
+                assertThat(count()).isEqualTo(c3Before);
+                service.createDeliveryRecord("SCOPE-TEST", noOrderRequest("SCOPE-CUSTOMER"), 42L);
                 assertThat(count()).isEqualTo(c3Before + 1);
                 order.setCreatedBy(42L);
                 assertThat(aiTool.execute(mismatch, context)).contains("发货客户与订单客户不一致");
                 assertThat(count()).isEqualTo(c3Before + 1);
                 when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
                         .thenReturn(new BusinessRowScope.RecordAccess(null, "sales", true));
-                assertThat(aiTool.execute(noOrder, context)).contains("发货单创建成功");
+                service.createDeliveryRecord("SCOPE-TEST", noOrderRequest("OTHER"), 42L);
                 assertThat(count()).isEqualTo(c3Before + 2);
             } finally {
                 org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
@@ -195,6 +201,19 @@ class ShipmentScopePersistenceContractTest {
             em.createNativeQuery("DELETE FROM sales_delivery_records WHERE factory_id='SCOPE-TEST'").executeUpdate();
             em.createNativeQuery("SET REFERENTIAL_INTEGRITY TRUE").executeUpdate();
         }
+    }
+    private com.cretas.aims.dto.inventory.CreateDeliveryRequest noOrderRequest(String customerId) {
+        var request = new com.cretas.aims.dto.inventory.CreateDeliveryRequest();
+        request.setCustomerId(customerId);
+        request.setDeliveryAddress("test address");
+        request.setDeliveryDate(java.time.LocalDate.now());
+        var item = new com.cretas.aims.dto.inventory.CreateDeliveryRequest.DeliveryItemDTO();
+        item.setProductTypeId("SCOPE-PRODUCT");
+        item.setProductName("test product");
+        item.setDeliveredQuantity(BigDecimal.ONE);
+        item.setUnit("kg");
+        request.setItems(List.of(item));
+        return request;
     }
     private long count() {
         em.flush();

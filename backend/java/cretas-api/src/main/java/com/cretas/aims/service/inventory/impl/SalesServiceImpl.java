@@ -3214,8 +3214,6 @@ public class SalesServiceImpl implements SalesService {
                 var creators = businessRowScope.recordAccessForExecution(factoryId, actor.id(), actor.role()).creatorIds();
                 if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, deliveryCustomer, creators))
                     throw new ResourceNotFoundException("客户不存在或不属于当前组织");
-                if (request.getDeliveryAddress() == null || request.getDeliveryAddress().isBlank())
-                    request.setDeliveryAddress(deliveryCustomer.getShippingAddress());
             }
             DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, deliveryCustomer.getCreatedBy(), "sales_orders");
         }
