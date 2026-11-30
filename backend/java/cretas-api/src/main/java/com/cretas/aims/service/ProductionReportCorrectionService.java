@@ -17,6 +17,16 @@ public interface ProductionReportCorrectionService {
     ProductionReportCorrectionDTO applyWorkflowAction(String factoryId, String correctionId,
                                                        String workflowInstanceId, Long actorId,
                                                        String actorRole, HistoryAction action, String notes);
+
+    /**
+     * 审批中心专用 (SEC-APPROVAL-NODE-1201 R1, 同 PurchaseService#applyWorkflowActionAtNode): 先锁原报工行, 再由引擎
+     * 核对 {@code expectedNodeId} 仍是当前节点, 变了 409 {@code OA_TASK_NODE_CHANGED}; 锁内实例已结束 409
+     * {@code OA_TASK_ALREADY_ENDED}; 节点为空同样 409。
+     */
+    ProductionReportCorrectionDTO applyWorkflowActionAtNode(String factoryId, String correctionId,
+                                                             String workflowInstanceId, Long actorId,
+                                                             String actorRole, String expectedNodeId,
+                                                             HistoryAction action, String notes);
     List<ProductionReportCorrectionDTO> history(String factoryId, Long reportId);
     Page<Map<String, Object>> listCorrectable(String factoryId, Pageable pageable);
     void assertNoPendingForPlan(String factoryId, String planId);

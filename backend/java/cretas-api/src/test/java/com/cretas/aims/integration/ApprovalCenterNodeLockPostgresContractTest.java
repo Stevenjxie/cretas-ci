@@ -109,6 +109,7 @@ class ApprovalCenterNodeLockPostgresContractTest {
     @Autowired ApprovalWorkflowInstanceRepository instances;
     @Autowired ApprovalHistoryRepository histories;
     @Autowired OaActionIdempotencyLedgerRepository ledgers;
+    @Autowired com.cretas.aims.repository.inventory.InternalTransferRepository transfers;
 
     private String factory;
     private Long initiator;
@@ -216,6 +217,14 @@ class ApprovalCenterNodeLockPostgresContractTest {
         ReflectionTestUtils.setField(purchase, "workflowEngine", engine);
         ReflectionTestUtils.setField(purchase, "approvalWorkflowService", definitions);
 
+        // 调拨 (R1 补): 真 TransferServiceImpl, 调拨单行锁走 EntityManager 的 SELECT ... FOR UPDATE
+        com.cretas.aims.service.inventory.impl.TransferServiceImpl transfer = construct(
+                com.cretas.aims.service.inventory.impl.TransferServiceImpl.class, Map.of(
+                        com.cretas.aims.repository.inventory.InternalTransferRepository.class, transfers,
+                        ApplicationEventPublisher.class, mock(ApplicationEventPublisher.class)));
+        ReflectionTestUtils.setField(transfer, "workflowEngine", engine);
+        ReflectionTestUtils.setField(transfer, "entityManager", em);
+
         // 令牌 "Bearer u-<id>" → 用户编号 <id>; 用户本身由控制器按本厂账号读真库
         MobileService mobile = mock(MobileService.class);
         when(mobile.getUserFromToken(anyString())).thenAnswer(call -> {
@@ -227,7 +236,8 @@ class ApprovalCenterNodeLockPostgresContractTest {
                 ApprovalWorkflowService.class, definitions,
                 UserRepository.class, users,
                 MobileService.class, mobile,
-                PurchaseService.class, purchase));
+                PurchaseService.class, purchase,
+                com.cretas.aims.service.inventory.TransferService.class, transfer));
         // 生产上 @Transactional 由 Spring 代理开事务; 这里手工构造, 用同一个事务管理器包一层
         OaActionIdempotencyService idempotency = new OaActionIdempotencyService(ledgers, em, om) {
             @Override
@@ -293,8 +303,12 @@ class ApprovalCenterNodeLockPostgresContractTest {
     }
 
     private int sessionsWaitingOnPurchaseOrderLock() {
+        return sessionsWaitingOnLock("purchase_orders");
+    }
+
+    private int sessionsWaitingOnLock(String table) {
         Integer n = jdbc.queryForObject("select count(*) from pg_stat_activity where datname = current_database()"
-                + " and wait_event_type = 'Lock' and query ilike '%purchase_orders%'", Integer.class);
+                + " and wait_event_type = 'Lock' and query ilike ?", Integer.class, "%" + table + "%");
         return n == null ? 0 : n;
     }
 
@@ -392,5 +406,85 @@ class ApprovalCenterNodeLockPostgresContractTest {
         assertThat(decidedNodes(instanceId)).containsExactly("a1", "a2");
         assertThat(jdbc.queryForObject("select status from purchase_orders where id = ?", String.class, orderId))
                 .isEqualTo(PurchaseOrderStatus.FINANCE_APPROVED.name());
+    }
+    // ===== R1 补: 调拨单走同一条审批中心入口, 节点在调拨单行锁内核对 =====
+
+    /** 已提交的: 调拨单 (已申请) + 经真引擎启动的两级审批实例 (停在 a1)。 */
+    private String[] runningTransferApproval() {
+        String transferId = "TR-" + UUID.randomUUID().toString().substring(0, 8);
+        String instanceId = tx(() -> {
+            com.cretas.aims.entity.inventory.InternalTransfer t = new com.cretas.aims.entity.inventory.InternalTransfer();
+            t.setId(transferId);
+            t.setTransferNumber("AN-" + transferId);
+            t.setTransferType(com.cretas.aims.entity.enums.TransferType.values()[0]);
+            t.setSourceFactoryId(factory);
+            t.setTargetFactoryId(factory);
+            t.setTransferDate(LocalDate.now());
+            t.setStatus(com.cretas.aims.entity.enums.TransferStatus.REQUESTED);
+            transfers.saveAndFlush(t);
+            return engine.startWorkflowIfConfigured(factory, "INVENTORY_TRANSFER", transferId, new HashMap<>(), initiator)
+                    .orElseThrow().getId();
+        });
+        assertThat(instances.findById(instanceId).orElseThrow().getCurrentNodeIds()).containsExactly("a1");
+        return new String[] {transferId, instanceId};
+    }
+
+    @Test
+    void twoConcurrentTransferApprovalsOfTheSameNodeApproveOnlyThatNode() throws Exception {
+        String[] ids = runningTransferApproval();
+        String transferId = ids[0];
+        String instanceId = ids[1];
+
+        CountDownLatch rowLocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        List<String> outcomes = new CopyOnWriteArrayList<>();
+        int maxWaiting = 0;
+        try {
+            Future<?> holder = pool.submit(() -> tx(() -> {
+                jdbc.queryForObject("select id from internal_transfers where id = ? for update", String.class, transferId);
+                rowLocked.countDown();
+                try {
+                    release.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return null;
+            }));
+            assertThat(rowLocked.await(30, TimeUnit.SECONDS)).isTrue();
+
+            List<Future<?>> racers = new ArrayList<>();
+            for (Long user : List.of(approverA, approverB)) {
+                racers.add(pool.submit(() -> outcomes.add(outcome(user, instanceId, "a1"))));
+            }
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (System.currentTimeMillis() < deadline) {
+                maxWaiting = Math.max(maxWaiting, sessionsWaitingOnLock("internal_transfers"));
+                if (maxWaiting >= 2 || !outcomes.isEmpty()) {
+                    break;
+                }
+                Thread.sleep(50);
+            }
+            release.countDown();
+            holder.get(60, TimeUnit.SECONDS);
+            for (Future<?> f : racers) {
+                f.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+
+        ApprovalWorkflowInstance after = instances.findById(instanceId).orElseThrow();
+        String status = jdbc.queryForObject("select status from internal_transfers where id = ?", String.class, transferId);
+        System.out.println("R1-OBSERVE approval-center transfer concurrent: waiting=" + maxWaiting + " outcomes=" + outcomes
+                + " status=" + after.getStatus() + " nodes=" + after.getCurrentNodeIds()
+                + " decided=" + decidedNodes(instanceId) + " transfer=" + status);
+        assertThat(maxWaiting).as("两个审批请求都应卡在调拨单行锁上").isEqualTo(2);
+        assertThat(outcomes).containsExactlyInAnyOrder("OK", "HTTP409_OA_TASK_NODE_CHANGED");
+        assertThat(after.getStatus()).isEqualTo(InstanceStatus.RUNNING);
+        assertThat(after.getCurrentNodeIds()).containsExactly("a2");
+        assertThat(decidedNodes(instanceId)).containsExactly("a1");
+        assertThat(status).isEqualTo(com.cretas.aims.entity.enums.TransferStatus.REQUESTED.name());
     }
 }

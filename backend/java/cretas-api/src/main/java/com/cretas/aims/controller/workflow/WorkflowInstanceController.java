@@ -655,7 +655,8 @@ public class WorkflowInstanceController {
         Map<String, Object> extra = null;
         // SEC-APPROVAL-NODE-1201 R1: 上面 executeAction 里的节点核对在业务单锁外, 只是快速失败。
         // 两人并发批同一节点 a1 时, 后到的人拿到锁时实例已推进到 a2; 若他对 a2 也有权限, 旧路径会把 a2
-        // 一起批掉。采购/销售改走与 AI 审批工具同一个方法 applyWorkflowActionAtNode: 锁住业务单后由引擎
+        // 一起批掉。采购/销售/调拨/盘点/报工修正都走 applyWorkflowActionAtNode (采购/销售与 AI 审批工具同一个方法):
+        // 锁住业务单 (报工修正锁原报工行) 后由引擎
         // transitionNode(…, expectedNodeId) 再核对, 节点已变 409 OA_TASK_NODE_CHANGED, 已结束 409
         // OA_TASK_ALREADY_ENDED (规则只在业务服务 + 引擎里一份, 这里不另写)。
         if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
@@ -684,19 +685,21 @@ public class WorkflowInstanceController {
             businessStatus = order.getStatus().name();
         } else if ("INVENTORY_TRANSFER".equals(instance.getModuleCode())) {
             com.cretas.aims.entity.inventory.InternalTransfer transfer =
-                    transferService.applyWorkflowAction(
+                    transferService.applyWorkflowActionAtNode(
                             factoryId,
                             instance.getBusinessEntityId(),
                             instanceId,
                             user.getId(),
                             user.getRoleCode(),
+                            expectedNodeId,
                             action,
                             notes);
             businessEntityId = transfer.getId();
             businessStatus = transfer.getStatus().name();
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())) {
-            com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowAction(
-                    factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(), action, notes);
+            com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowActionAtNode(
+                    factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(),
+                    expectedNodeId, action, notes);
             businessEntityId = stocktake.getId();
             businessStatus = stocktake.getStatus().name();
         } else if ("BUDGET".equals(instance.getModuleCode())) {
@@ -719,9 +722,9 @@ public class WorkflowInstanceController {
                         .withCode("OA_REPORT_CORRECTION_SERVICE_UNAVAILABLE");
             }
             com.cretas.aims.dto.production.ProductionReportCorrectionDTO correction =
-                    productionReportCorrectionService.applyWorkflowAction(
+                    productionReportCorrectionService.applyWorkflowActionAtNode(
                             factoryId, instance.getBusinessEntityId(), instanceId,
-                            user.getId(), user.getRoleCode(), action, notes);
+                            user.getId(), user.getRoleCode(), expectedNodeId, action, notes);
             businessEntityId = correction.getId();
             businessStatus = correction.getStatus();
         } else if ("FORCE_INSERT".equals(instance.getModuleCode())) {

@@ -193,6 +193,14 @@ public interface FactoryStocktakeService {
             Long actorId, String actorRole, HistoryAction action, String notes);
 
     /**
+     * 审批中心专用 (SEC-APPROVAL-NODE-1201 R1, 同 PurchaseService#applyWorkflowActionAtNode): 锁住盘点单后由引擎核对
+     * {@code expectedNodeId} 仍是当前节点, 变了 409 {@code OA_TASK_NODE_CHANGED}; 锁内实例已结束 409
+     * {@code OA_TASK_ALREADY_ENDED}; 节点为空同样 409。
+     */
+    FactoryStocktake applyWorkflowActionAtNode(String factoryId, String stocktakeId, String instanceId,
+            Long actorId, String actorRole, String expectedNodeId, HistoryAction action, String notes);
+
+    /**
      * SP12 §5.2: 仅供 workflow callback 调用 — 审批通过后执行盘点调账 (APPROVED → APPLIED)。
      * 不对外暴露 REST 端点，只能被 WorkflowEngineService onApproved callback 触发。
      * 红线 §7.R1: 校验 workflowInstanceId 不为 null 且实例状态 APPROVED，否则 403。

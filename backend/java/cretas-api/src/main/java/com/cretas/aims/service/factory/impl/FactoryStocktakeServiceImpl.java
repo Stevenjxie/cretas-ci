@@ -1622,6 +1622,23 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Transactional
     public FactoryStocktake applyWorkflowAction(String factoryId, String stocktakeId, String instanceId,
             Long actorId, String actorRole, HistoryAction action, String notes) {
+        return applyWorkflowActionInternal(factoryId, stocktakeId, instanceId, actorId, actorRole, null, action, notes);
+    }
+
+    @Override
+    @Transactional
+    public FactoryStocktake applyWorkflowActionAtNode(String factoryId, String stocktakeId, String instanceId,
+            Long actorId, String actorRole, String expectedNodeId, HistoryAction action, String notes) {
+        if (expectedNodeId == null || expectedNodeId.isBlank()) {
+            throw com.cretas.aims.service.workflow.WorkflowEngineService.taskNodeChanged();
+        }
+        return applyWorkflowActionInternal(factoryId, stocktakeId, instanceId, actorId, actorRole,
+                expectedNodeId, action, notes);
+    }
+
+    /** {@code expectedNodeId} 非空 = 节点在盘点单行锁内由引擎核对 (SEC-APPROVAL-NODE-1201 R1)。 */
+    private FactoryStocktake applyWorkflowActionInternal(String factoryId, String stocktakeId, String instanceId,
+            Long actorId, String actorRole, String expectedNodeId, HistoryAction action, String notes) {
         FactoryStocktake stocktake = findAndValidateForUpdate(stocktakeId, factoryId);
         if (workflowEngine == null) {
             throw new BusinessException(503, "OA 审批服务不可用").withCode("STOCKTAKE_WORKFLOW_UNAVAILABLE");
@@ -1635,7 +1652,12 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             throw new BusinessException(400, "OA 审批实例与盘点任务不匹配")
                     .withCode("STOCKTAKE_WORKFLOW_IDENTITY_MISMATCH");
         }
-        if (instance.getStatus() != ApprovalWorkflowInstance.InstanceStatus.RUNNING) return stocktake;
+        if (instance.getStatus() != ApprovalWorkflowInstance.InstanceStatus.RUNNING) {
+            if (expectedNodeId != null) {
+                throw com.cretas.aims.service.workflow.WorkflowEngineService.actionOnEndedInstance(instance.getStatus());
+            }
+            return stocktake;
+        }
         // 纪律排查 B2 / #1580 权限审查 1: 现网盘点审批只走这里 (StocktakeController 直接审批恒 410),
         // 盘点差异审批权限码要在这里判, 否则「谁能批」改了不生效。批准与驳回同一个权限。
         // 未注入 (手工构造的单测) 时沿用改动前行为: 由 OA 节点的审批角色决定。
@@ -1669,7 +1691,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             stocktake.setSelfApproved(true);
             stocktake.setSelfApprovalReason(selfDecision.reason());
         }
-        ApprovalWorkflowInstance updated = workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
+        ApprovalWorkflowInstance updated = expectedNodeId != null
+                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         if (updated.getStatus() == ApprovalWorkflowInstance.InstanceStatus.APPROVED) {
             stocktake.setStatus(FactoryStocktake.Status.APPROVED);
             stocktake.setApprovedBy(actorId);
