@@ -108,7 +108,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/Cash
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CommissionPendingTotalToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/HaccpStatusQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialTodayReceivingQueryToolTest.java

@@ -60,3 +60,4 @@ ScaleDeviceProtocolFactoryScopeTest
 CustomerNotifyBatchToolTest
 ProductionDemandQueryToolTest
 TraceabilityServiceImplTest
+CustomerRevenueTrendToolTest
