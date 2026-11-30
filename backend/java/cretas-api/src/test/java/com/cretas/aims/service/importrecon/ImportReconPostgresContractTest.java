@@ -74,7 +74,7 @@ class ImportReconPostgresContractTest {
         primary = new JdbcTemplate(coreSource);
         smart = new JdbcTemplate(smartSource);
         new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql"),
-                new ClassPathResource("db/flyway/V20261130_10__import_recon_recorded_sources.sql"))
+                new ClassPathResource("db/flyway/V20261130_50__import_recon_recorded_sources.sql"))
                 .execute(coreSource);
         primary.execute("""
                 CREATE TABLE product_types (factory_id text, code text, unit text,
