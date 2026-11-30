@@ -2270,17 +2270,17 @@ descriptors:
   - toolName: "approval_action_execute"
     implementationClass: "com.cretas.aims.ai.tool.impl.workflow.ApprovalActionExecuteTool"
     provenance: LEGACY_INFERRED
-    actionType: READ
-    riskLevel: LOW
-    supportsPreview: false
+    actionType: UPDATE
+    riskLevel: HIGH
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
     domainTags: ["approval"]
     overrideFlags:
-      actionType: false
-      riskLevel: false
-      supportsPreview: false
+      actionType: true
+      riskLevel: true
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false

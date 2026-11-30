@@ -83,8 +83,11 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "执行审批操作 (批准 / 拒绝). 适用场景: 用户对待审工作流实例做决定 — 批准 / 通过 / 同意 / 驳回 / 拒绝. "
-                + "支持采购订单 / 销售订单, 其余单据请在审批中心处理. 幂等: 重复调返 409. 转换完返下一审批人或终态.";
+        return "执行审批操作 (批准 / 拒绝), 会改变审批单和业务单状态, 执行前需要用户确认. "
+                + "适用场景: 用户对待审工作流实例做决定 — 批准 / 通过 / 同意 / 驳回 / 拒绝. "
+                + "支持采购订单 / 销售订单, 其余单据请在审批中心处理. "
+                + "必须带 expectedNodeId = 待审批列表里这张单此刻的 currentNodeId; 重试或不确定时先重新查待审批列表, "
+                + "不要沿用旧节点、不要省略. 节点已变化返 409, 不会批下一级. 转换完返下一审批人或终态.";
     }
 
     @Override
@@ -113,17 +116,22 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         Map<String, Object> expectedNodeId = new HashMap<>();
         expectedNodeId.put("type", "string");
         expectedNodeId.put("description",
-                "用户看到的待审节点编号 (待审批列表里的 currentNodeId). 节点已变化时不会审批下一节点, 会提示刷新.");
+                "必填. 用户看到的待审节点编号 (待审批列表里的 currentNodeId). 节点已变化时不会审批下一节点, 会提示刷新. "
+                        + "重试前先重新查待审批列表取当前节点, 不要省略.");
         properties.put("expectedNodeId", expectedNodeId);
 
         schema.put("properties", properties);
-        schema.put("required", List.of("instanceId", "action"));
+        schema.put("required", List.of("instanceId", "action", "expectedNodeId"));
         return schema;
     }
 
+    /**
+     * SEC-APPROVAL-NODE-1201 R2: 节点必填。此前缺省时按「此刻本人负责的节点」补, 模型重试时漏带就会批到下一级
+     * (同一人对两级都有权限时把多级审批压成一步)。缺了就不执行, 让模型回去重新读当前节点。
+     */
     @Override
     protected List<String> getRequiredParameters() {
-        return List.of("instanceId", "action");
+        return List.of("instanceId", "action", "expectedNodeId");
     }
 
     @Override
@@ -132,14 +140,99 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
             case "instanceId" -> "请提供工作流实例 ID (可在 '我待审' 列表中查到).";
             case "action" -> "请选择审批动作: APPROVE (批准) 或 REJECT (拒绝).";
             case "notes" -> "请填写审批意见 (拒绝时建议说明原因).";
+            case "expectedNodeId" -> EXPECTED_NODE_HINT;
             default -> super.getParameterQuestion(paramName);
         };
+    }
+
+    /** 缺节点 / 节点对不上时给模型的提示: 回去重新读当前节点, 不猜。 */
+    static final String EXPECTED_NODE_HINT =
+            "请先重新查询待审批列表 (approval_pending_query), 读取这张单此刻的 currentNodeId 作为 expectedNodeId 再提交; "
+                    + "不要沿用上一次的节点, 也不要省略。";
+
+    /** 校验通过、可以执行 (或预览) 的一次审批。 */
+    private record Checked(String instanceId, ApprovalHistory.HistoryAction action, String notes,
+                           Long actorId, String actorRole, ApprovalWorkflowInstance instance,
+                           String expectedNodeId) {
+    }
+
+    @Override
+    public boolean supportsPreview() {
+        return true;
+    }
+
+    /** 审批会改审批单 + 业务单状态 (采购 / 销售订单放行), 是写操作 (SEC-APPROVAL-NODE-1201 R2, 原按工具名推断成 READ)。 */
+    @Override
+    public ActionType getActionType() {
+        return ActionType.UPDATE;
+    }
+
+    /** 放行采购 / 销售订单 (金额、供应链联动), 且不可由本工具撤回。 */
+    @Override
+    public RiskLevel getRiskLevel() {
+        return RiskLevel.HIGH;
+    }
+
+    /**
+     * 只读预览 (确认卡): 与执行同一套校验 (本厂在职账号、当前节点处理人、节点必填且仍是当前节点), 不调业务服务、不推进流程。
+     */
+    @Override
+    protected Map<String, Object> doPreview(String factoryId,
+                                            Map<String, Object> params,
+                                            Map<String, Object> context) {
+        Checked c = check(factoryId, params, context);
+        ApprovalWorkflowInstance instance = c.instance();
+        ApprovalWorkflowNode node = loadNode(factoryId, instance.getWorkflowId(), c.expectedNodeId());
+        String nodeLabel = node != null && node.getLabel() != null ? node.getLabel() : c.expectedNodeId();
+        String verb = c.action() == ApprovalHistory.HistoryAction.APPROVE ? "批准" : "驳回";
+        String moduleLabel = "PURCHASE_ORDER".equals(instance.getModuleCode()) ? "采购订单" : "销售订单";
+        Map<String, Object> preview = new HashMap<>();
+        preview.put("status", "PREVIEW");
+        preview.put("instanceId", instance.getId());
+        preview.put("moduleCode", instance.getModuleCode());
+        preview.put("businessEntityId", instance.getBusinessEntityId());
+        preview.put("expectedNodeId", c.expectedNodeId());
+        preview.put("nodeLabel", nodeLabel);
+        preview.put("action", c.action().name());
+        if (c.notes() != null) {
+            preview.put("notes", c.notes());
+        }
+        String message = String.format("将%s%s %s 的「%s」节点%s。确认后执行; 节点已变化会提示刷新, 不会批下一级。",
+                verb, moduleLabel,
+                instance.getBusinessEntityId() != null ? instance.getBusinessEntityId() : "—",
+                nodeLabel,
+                c.notes() != null && !c.notes().isBlank() ? (", 意见: " + c.notes()) : "");
+        preview.put("message", message);
+        return preview;
     }
 
     @Override
     protected Map<String, Object> doExecute(String factoryId,
                                             Map<String, Object> params,
                                             Map<String, Object> context) throws Exception {
+        Checked c = check(factoryId, params, context);
+        String instanceId = c.instanceId();
+        ApprovalHistory.HistoryAction action = c.action();
+        String notes = c.notes();
+        Long actorId = c.actorId();
+        String actorRole = c.actorRole();
+        ApprovalWorkflowInstance instance = c.instance();
+        String expectedNodeId = c.expectedNodeId();
+
+        // 6. 走业务服务 (与审批中心接口同一个方法): 业务单状态、四眼 / 本人审批策略、驳回必填原因都在那里;
+        //    锁住业务单后由引擎再核对一次节点: 并发 / 重试时节点已推进到下一级, 同一个人对下一级也有权限也只会 409
+        if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
+            purchaseService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
+                    actorId, actorRole, expectedNodeId, action, notes);
+        } else {
+            salesService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
+                    actorId, actorRole, expectedNodeId, action, notes);
+        }
+        return describeOutcome(factoryId, instanceId, instance, action, actorId, actorRole);
+    }
+
+    /** 执行与预览共用的校验 (只读)。 */
+    private Checked check(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         // 1. 解析参数
         String instanceId = getString(params, "instanceId");
         String actionStr = getString(params, "action");
@@ -214,19 +307,14 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
                     .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
         }
 
-        // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6): 用户在待审列表看到的节点优先, 没给就取此刻
-        //    本人负责的节点。业务服务锁住业务单后由引擎再核对一次: 并发 / 重试时节点已推进到下一级,
-        //    同一个人对下一级也有权限也只会 409, 不会把多级审批压成一步。
-        String expectedNodeId = resolveExpectedNode(instance, actorRole, getString(params, "expectedNodeId"));
+        // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6 / SEC-APPROVAL-NODE-1201 R2): 只认用户在待审列表看到的节点,
+        //    没给就不执行 (不再按「此刻本人负责的节点」补 —— 模型重试漏带时会批到下一级)。
+        String expectedNodeId = resolveExpectedNode(instance, getString(params, "expectedNodeId"));
+        return new Checked(instanceId, action, notes, actorId, actorRole, instance, expectedNodeId);
+    }
 
-        // 6. 走业务服务 (与审批中心接口同一个方法): 业务单状态、四眼 / 本人审批策略、驳回必填原因都在那里
-        if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
-            purchaseService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
-                    actorId, actorRole, expectedNodeId, action, notes);
-        } else {
-            salesService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
-                    actorId, actorRole, expectedNodeId, action, notes);
-        }
+    private Map<String, Object> describeOutcome(String factoryId, String instanceId, ApprovalWorkflowInstance instance,
+                                                ApprovalHistory.HistoryAction action, Long actorId, String actorRole) {
         ApprovalWorkflowInstance updated = workflowEngine.getInstance(factoryId, instanceId).orElse(instance);
 
         // 7. 找下一审批人 / 终态状态 (fool-proof Rule 2 — context 必带)
@@ -292,19 +380,18 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
 
     // ==================== helpers ====================
 
-    private String resolveExpectedNode(ApprovalWorkflowInstance instance, String actorRole, String seenNodeId) {
-        List<String> current = instance.getCurrentNodeIds();
-        if (seenNodeId != null && !seenNodeId.isBlank()) {
-            if (current == null || !current.contains(seenNodeId)) {
-                throw WorkflowEngineService.taskNodeChanged();
-            }
-            return seenNodeId;
+    private static String resolveExpectedNode(ApprovalWorkflowInstance instance, String seenNodeId) {
+        if (seenNodeId == null || seenNodeId.isBlank()) {
+            throw new BusinessException(400, "没有说明要审批的是哪个节点, 本次没有审批")
+                    .withCode("OA_EXPECTED_NODE_REQUIRED")
+                    .withHintTarget("expectedNodeId")
+                    .withHint(EXPECTED_NODE_HINT);
         }
-        String resolved = workflowEngine.resolveActiveNodeForRole(instance, actorRole);
-        if (resolved == null || resolved.isBlank()) {
+        List<String> current = instance.getCurrentNodeIds();
+        if (current == null || !current.contains(seenNodeId)) {
             throw WorkflowEngineService.taskNodeChanged();
         }
-        return resolved;
+        return seenNodeId;
     }
 
     private ApprovalWorkflowNode loadNode(String factoryId, String workflowId, String nodeId) {

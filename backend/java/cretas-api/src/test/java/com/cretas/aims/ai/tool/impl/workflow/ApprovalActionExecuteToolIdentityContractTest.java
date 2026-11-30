@@ -166,7 +166,8 @@ class ApprovalActionExecuteToolIdentityContractTest {
     }
 
     private static String approve(String extra) {
-        return "{\"instanceId\":\"inst-1\",\"action\":\"APPROVE\"" + extra + "}";
+        // SEC-APPROVAL-NODE-1201 R2: 节点必填, 带上待审列表里看到的第一级
+        return "{\"instanceId\":\"inst-1\",\"action\":\"APPROVE\",\"expectedNodeId\":\"a1\"" + extra + "}";
     }
 
     private void assertRefused(JsonNode result, String message) {
@@ -258,10 +259,10 @@ class ApprovalActionExecuteToolIdentityContractTest {
     @DisplayName("驳回走业务服务: 没写原因 422 不落库, 写了原因流程与采购单一起驳回")
     void rejectGoesThroughBusinessService() throws Exception {
         assertRefused(run(BUYER_MANAGER, "procurement_manager",
-                "{\"instanceId\":\"inst-1\",\"action\":\"REJECT\"}"), "驳回采购单必须填写原因");
+                "{\"instanceId\":\"inst-1\",\"action\":\"REJECT\",\"expectedNodeId\":\"a1\"}"), "驳回采购单必须填写原因");
 
         JsonNode result = run(BUYER_MANAGER, "procurement_manager",
-                "{\"instanceId\":\"inst-1\",\"action\":\"REJECT\",\"notes\":\"价格不对\"}");
+                "{\"instanceId\":\"inst-1\",\"action\":\"REJECT\",\"notes\":\"价格不对\",\"expectedNodeId\":\"a1\"}");
         assertThat(result.path("success").asBoolean()).as(result.toString()).isTrue();
         assertThat(instance.getStatus()).isEqualTo(InstanceStatus.REJECTED);
         assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.FINANCE_REJECTED);

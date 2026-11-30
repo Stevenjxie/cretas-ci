@@ -200,6 +200,9 @@ class ApprovalActionExecuteToolNodePinContractTest {
         }
     }
 
+    /** 用户在待审列表里看到的是第一级 (R2 起节点必填)。 */
+    private static final String AT_A1 = ",\"expectedNodeId\":\"a1\"";
+
     private static String act(String action, String extra) {
         return "{\"instanceId\":\"inst-1\",\"action\":\"" + action + "\",\"notes\":\"意见\"" + extra + "}";
     }
@@ -225,7 +228,7 @@ class ApprovalActionExecuteToolNodePinContractTest {
     void normalApprovalSucceedsLevelByLevel() {
         setUp(2, "PURCHASE_ORDER");
 
-        JsonNode first = run(MANAGER, act("APPROVE", ""));
+        JsonNode first = run(MANAGER, act("APPROVE", AT_A1));
         assertThat(first.path("success").asBoolean()).as(first.toString()).isTrue();
         assertThat(first.toString()).contains("已批准").contains("流转到下一节点");
         assertThat(instance.getStatus()).isEqualTo(InstanceStatus.RUNNING);
@@ -243,9 +246,9 @@ class ApprovalActionExecuteToolNodePinContractTest {
     void concurrentSecondApprovalDoesNotApproveNextLevel() {
         setUp(2, "PURCHASE_ORDER");
         JsonNode[] competing = new JsonNode[1];
-        beforeNextLock = () -> competing[0] = run(MANAGER, act("APPROVE", ""));
+        beforeNextLock = () -> competing[0] = run(MANAGER, act("APPROVE", AT_A1));
 
-        JsonNode second = run(MANAGER, act("APPROVE", ""));
+        JsonNode second = run(MANAGER, act("APPROVE", AT_A1));
 
         System.out.println("F6-OBSERVE purchase concurrent: competing=" + competing[0] + " second=" + second
                 + " status=" + instance.getStatus() + " nodes=" + instance.getCurrentNodeIds());
@@ -276,9 +279,9 @@ class ApprovalActionExecuteToolNodePinContractTest {
     @DisplayName("锁内实例已结束: 另一人先批完, 本次驳回 → 409 且不说成功、不报成已批准/已拒绝")
     void endedInsideLockRejectIsConflictNotSuccess() {
         setUp(1, "PURCHASE_ORDER");
-        beforeNextLock = () -> run(OTHER_MANAGER, act("APPROVE", ""));
+        beforeNextLock = () -> run(OTHER_MANAGER, act("APPROVE", AT_A1));
 
-        JsonNode reject = run(MANAGER, act("REJECT", ""));
+        JsonNode reject = run(MANAGER, act("REJECT", AT_A1));
 
         System.out.println("F6-OBSERVE purchase ended: reject=" + reject + " status=" + instance.getStatus());
         assertNotReportedAsDone(reject);
@@ -289,6 +292,64 @@ class ApprovalActionExecuteToolNodePinContractTest {
                 .containsExactly(ApprovalHistory.HistoryAction.APPROVE);
     }
 
+    // ==================== SEC-APPROVAL-NODE-1201 R2: 节点必填, 写操作走确认 ====================
+
+    @Test
+    @DisplayName("R2 阴性: 模型重试漏带节点 → 不执行 (要求补参并提示重新读当前节点), 第二级没有被批")
+    void retryWithoutExpectedNodeDoesNotApproveNextLevel() {
+        setUp(2, "PURCHASE_ORDER");
+        assertThat(run(MANAGER, act("APPROVE", AT_A1)).path("success").asBoolean()).isTrue();
+        assertThat(instance.getCurrentNodeIds()).containsExactly("a2");
+
+        JsonNode retry = run(MANAGER, act("APPROVE", ""));
+
+        System.out.println("R2-OBSERVE omitted node: " + retry);
+        assertNotReportedAsDone(retry);
+        assertThat(retry.toString()).contains("expectedNodeId").contains("重新查询待审批列表");
+        assertThat(instance.getStatus()).isEqualTo(InstanceStatus.RUNNING);
+        assertThat(instance.getCurrentNodeIds()).containsExactly("a2");
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.WORKFLOW_RUNNING);
+        assertThat(decisions()).extracting(ApprovalHistory::getNodeId).containsExactly("a1");
+    }
+
+    @Test
+    @DisplayName("R2 阴性: 节点给了空串 → 400 OA_EXPECTED_NODE_REQUIRED, 不按当前节点猜, 不批")
+    void blankExpectedNodeIsRefusedWithReReadHint() {
+        setUp(2, "PURCHASE_ORDER");
+
+        JsonNode blank = run(MANAGER, act("APPROVE", ",\"expectedNodeId\":\" \""));
+
+        System.out.println("R2-OBSERVE blank node: " + blank);
+        assertNotReportedAsDone(blank);
+        assertThat(blank.toString()).contains("重新查询待审批列表");
+        assertThat(instance.getCurrentNodeIds()).containsExactly("a1");
+        assertThat(decisions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("R2: 元数据如实 —— 写 (UPDATE / HIGH / WRITE), 有只读预览; 预览不推进流程、不动业务单")
+    void metadataIsAWriteWithAReadOnlyPreview() throws Exception {
+        setUp(2, "PURCHASE_ORDER");
+        assertThat(tool.getActionType()).isEqualTo(com.cretas.aims.ai.tool.ToolExecutor.ActionType.UPDATE);
+        assertThat(tool.getRiskLevel()).isEqualTo(com.cretas.aims.ai.tool.ToolExecutor.RiskLevel.HIGH);
+        assertThat(tool.getAccessMode()).isEqualTo(com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE);
+        assertThat(tool.supportsPreview()).isTrue();
+        @SuppressWarnings("unchecked")
+        List<String> required = (List<String>) tool.getParametersSchema().get("required");
+        assertThat(required).contains("expectedNodeId");
+
+        Map<String, Object> context = new HashMap<>();
+        context.put("factoryId", FACTORY);
+        context.put("userId", MANAGER);
+        JsonNode preview = new ObjectMapper().readTree(
+                tool.preview(ToolCall.of("p-1", "approval_action_execute", act("APPROVE", AT_A1)), context));
+        System.out.println("R2-OBSERVE preview: " + preview);
+        assertThat(preview.toString()).contains("PREVIEW").contains("第1级采购经理");
+        assertThat(instance.getCurrentNodeIds()).containsExactly("a1");
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.WORKFLOW_RUNNING);
+        assertThat(decisions()).isEmpty();
+    }
+
     // ==================== 销售 (SalesServiceImpl.applyWorkflowAction 锁内) ====================
 
     @Test
@@ -296,9 +357,9 @@ class ApprovalActionExecuteToolNodePinContractTest {
     void salesConcurrentSecondApprovalDoesNotApproveNextLevel() {
         setUp(2, "SALES_ORDER");
         JsonNode[] competing = new JsonNode[1];
-        beforeNextLock = () -> competing[0] = run(MANAGER, act("APPROVE", ""));
+        beforeNextLock = () -> competing[0] = run(MANAGER, act("APPROVE", AT_A1));
 
-        JsonNode second = run(MANAGER, act("APPROVE", ""));
+        JsonNode second = run(MANAGER, act("APPROVE", AT_A1));
 
         System.out.println("F6-OBSERVE sales concurrent: competing=" + competing[0] + " second=" + second
                 + " status=" + instance.getStatus() + " nodes=" + instance.getCurrentNodeIds());
@@ -320,7 +381,7 @@ class ApprovalActionExecuteToolNodePinContractTest {
             instance.setCurrentNodeIds(new ArrayList<>());
         };
 
-        JsonNode reject = run(MANAGER, act("REJECT", ""));
+        JsonNode reject = run(MANAGER, act("REJECT", AT_A1));
 
         System.out.println("F6-OBSERVE sales ended: reject=" + reject + " status=" + instance.getStatus());
         assertNotReportedAsDone(reject);
