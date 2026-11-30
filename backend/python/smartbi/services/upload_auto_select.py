@@ -185,13 +185,14 @@ async def decide_upload(question: str, candidates: Sequence[UploadCandidate], *,
         context = json.dumps(context, ensure_ascii=False)
         if len(context) > 16_000:
             return None
-        system = with_process_secret_harness(instruction)
         try:
             scores = await call_decision_choice(
-                [{"role": "system", "content": system}, {"role": "user", "content": context}], choices, name=name,
+                [{"role": "system", "content": with_process_secret_harness(instruction)},
+                 {"role": "user", "content": context}], choices, name=name,
             )
         except LLMChainExhausted:
-            scores = await call_aliyun_decision_choice(f"{system}\n{context}", choices, name=name)
+            scores = await call_aliyun_decision_choice(
+                f"{with_process_secret_harness(instruction)}\n{context}", choices, name=name)
         if set(scores) != {key for key, _ in choices} or any(not 0 <= p <= 1 for p in scores.values()):
             return None
         first, second, *_ = sorted(scores, key=scores.__getitem__, reverse=True)
