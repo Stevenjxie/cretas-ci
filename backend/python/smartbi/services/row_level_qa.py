@@ -2661,32 +2661,105 @@ def _is_summary_label(value: str) -> bool:
     return summary.total_label(value) or summary._label(value) in summary._AVERAGES
 
 
+def _category_columns(df: pd.DataFrame, field_meta: Optional[Sequence[dict]]) -> list:
+    """Text columns that field_meta does not declare as time or as a measure (a declared measure is not a category)."""
+    roles = {f.get("original_name"): f for f in (field_meta or [])}
+    out = []
+    for col in df.columns:
+        role = roles.get(col) or roles.get(str(col)) or {}
+        series = df[col]
+        if role.get("is_time") or (role.get("is_measure") and not role.get("is_dimension")):
+            continue
+        if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
+                or isinstance(series.dtype, pd.CategoricalDtype)):
+            continue
+        out.append(col)
+    return out
+
+
+def _blank(series: pd.Series) -> pd.Series:
+    return series.isna() | series.astype(str).str.strip().eq("")
+
+
+def _summary_row_mask(df: pd.DataFrame, field_meta: Optional[Sequence[dict]], text_cols: list):
+    """Rows that are summary rows by the table's own structure, whatever their label language.
+
+    1. rows the shared detector (upload_summary_rows.summary_rows) verified as totals;
+    2. a row whose label is the only filled category cell while the other category columns are filled elsewhere
+       (Totale / Grand Total / 汇总 rows leave 车间 / 班次 blank);
+    3. with a single category column (so 2 cannot apply): the first or last row, in a table of at least 4 rows,
+       whose every readable measure equals the sum of all other rows (a trailing / leading grand total).
+    """
+    import numpy as np
+
+    from smartbi.services import upload_summary_rows as summary
+
+    size = len(df)
+    mask = np.zeros(size, dtype=bool)
+    found = summary.summary_rows(df, field_meta)
+    if found.positions:
+        mask[list(found.positions)] = True
+    if len(text_cols) >= 2:
+        blank = {col: _blank(df[col]).to_numpy() for col in text_cols}
+        filled = np.stack([~blank[c] for c in text_cols], axis=1)
+        lone = filled.sum(axis=1) == 1
+        for i in np.flatnonzero(lone):
+            others = [j for j, c in enumerate(text_cols) if not filled[i, j]]
+            rest = np.ones(size, dtype=bool)
+            rest[i] = False
+            # the blank columns must be real categories: filled in most of the other rows
+            if others and all(filled[rest, j].mean() >= 0.5 for j in others):
+                mask[i] = True
+    if len(text_cols) == 1 and size >= 4:
+        roles = {f.get("original_name"): f for f in (field_meta or [])}
+        numeric = [c for c in df.columns
+                   if pd.api.types.is_numeric_dtype(df[c].dtype) and not pd.api.types.is_bool_dtype(df[c].dtype)
+                   and not (roles.get(c) or roles.get(str(c)) or {}).get("is_time")]
+        if numeric:
+            values = df[numeric].to_numpy(dtype=float, na_value=np.nan)
+            finite = np.isfinite(values)
+            totals = np.where(finite, values, 0.0).sum(axis=0)
+            for i in (0, size - 1):
+                cols = finite[i]
+                if not cols.any():
+                    continue
+                expected = totals[cols] - values[i, cols]
+                if np.any(expected != 0) and bool(np.all(summary._matches(values[i, cols], expected))):
+                    mask[i] = True
+    return mask
+
+
 def _named_categorical_values(question: str, df: pd.DataFrame,
                               field_meta: Optional[Sequence[dict]]) -> Dict[str, set]:
     """Values of text columns of THIS table that the question spells out, mapped to the columns holding them.
 
     Longest value first; an occurrence is dropped only when it lies inside a header of this table typed in the
     question (夜班 inside 夜班产量), so a value that merely contains a header (二车间 / 车间) still counts.
-    Numbers, dates, summary labels and short values (one CJK char / under 3 ASCII chars) are never matched.
+    Numbers, dates, summary labels / summary rows and short values (one CJK char / under 3 ASCII chars) are
+    never matched.
     """
     if df is None or df.empty or not question:
         return {}
-    roles = {f.get("original_name"): f for f in (field_meta or [])}
+    text_cols = _category_columns(df, field_meta)
+    if not text_cols:
+        return {}
+    summary_mask = _summary_row_mask(df, field_meta, text_cols)
     candidates: Dict[str, set] = {}
-    for col in df.columns:
-        role = roles.get(col) or roles.get(str(col)) or {}
-        series = df[col]
-        if role.get("is_time") or not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
-                                       or isinstance(series.dtype, pd.CategoricalDtype)):
-            continue
-        uniques = series.dropna().astype(str).str.strip().unique()
+    summary_values: set = set()  # labels of summary rows: never named, but still mask a shorter value inside them
+    for col in text_cols:
+        labels = df[col].astype(object).where(df[col].notna(), None)
+        detail = {str(v).strip() for v in labels[~summary_mask] if v is not None}
+        uniques = {str(v).strip() for v in labels if v is not None}
         if len(uniques) > _VALUE_COLUMN_MAX_UNIQUE:
             continue  # free text / identifiers, not a category
         for value in uniques:
-            if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value) or _is_summary_label(value):
+            if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value):
                 continue
             cjk = re.search(r"[㐀-鿿]", value) is not None
             if len(value) < (2 if cjk else 3):
+                continue
+            if _is_summary_label(value) or value not in detail:
+                summary_values.add(value)
                 continue
             candidates.setdefault(value, set()).add(str(col))
     if not candidates:
@@ -2699,7 +2772,8 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
             header_spans.append((start, start + len(name)))
             start = text.find(name, start + 1)
     named: Dict[str, set] = {}
-    for value in sorted(candidates, key=len, reverse=True):  # longest first, so a shorter value inside it is masked
+    # longest first, so a shorter value inside it is masked (a summary label masks too, but is never named)
+    for value in sorted(set(candidates) | summary_values, key=lambda v: (-len(v), v)):
         key = value.casefold()
         start = text.find(key)
         hit = False
@@ -2714,32 +2788,65 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
             if not inside_word:
                 text = text[:start] + " " * len(key) + text[end:]
             start = text.find(key, end)
-        if hit:
+        if hit and value in candidates:
             named[value] = candidates[value]
     return named
 
 
-def _plan_used(node, used: dict, key=None, op=None) -> None:
-    """Sort the plan's strings into exact values / contains-values / dimensions / source columns."""
+def _plan_used(node, used: dict, key=None, op=None, col=None) -> None:
+    """Sort the plan's strings into exact values / contains-filters / dimensions / source / listed columns."""
     if isinstance(node, dict):
         node_op = node.get("op") if isinstance(node.get("op"), str) else None
+        node_col = node.get("col") if isinstance(node.get("col"), str) else None
         for k, item in node.items():
             if not isinstance(k, str):
                 continue
-            _plan_used(item, used, k, node_op)
+            _plan_used(item, used, k, node_op, node_col)
     elif isinstance(node, (list, tuple, set)):
         for item in node:
-            _plan_used(item, used, key, op)
+            _plan_used(item, used, key, op, col)
     elif isinstance(node, str):
         text = node.strip()
         if key in _PLAN_VALUE_KEYS:
-            used["contains" if op == "contains" else "values"].append(text)
+            if op == "contains":
+                used["contains"].append((col, text))
+            else:
+                used["values"].append(text)
         elif key in _PLAN_DIMENSION_KEYS:
-            used["dimensions"].add(node)
+            used["dimensions"].append(text)
         elif key in _PLAN_SOURCE_COLUMN_KEYS:
             used["columns"].append(text)
+        elif key == "columns":
+            used["listed"].append(text)
     elif isinstance(node, (int, float)) and not isinstance(node, bool) and key in _PLAN_VALUE_KEYS:
         used["values"].append(str(node))
+
+
+def _plan_column(name: str, columns: Sequence[str]) -> Optional[str]:
+    """The table column a plan reference resolves to, exactly as execution resolves it (_resolve_col)."""
+    try:
+        return _resolve_col(name, columns)
+    except PlanError:
+        return None
+
+
+def _contains_covers(key: str, col: Optional[str], text: str, df: pd.DataFrame, holders: set,
+                     columns: Sequence[str]) -> bool:
+    """A contains-filter covers the named value only if it keeps that value and nothing broader.
+
+    With a resolvable column, every value of that column the filter keeps must itself contain the named value
+    (contains 车间 keeps 一车间 too, so it does not cover 二车间). Without a column, the filter text must contain
+    the named value.
+    """
+    t = text.casefold()
+    if len(t) < 2:
+        return False
+    resolved = _plan_column(col, columns) if col else None
+    if resolved is None or resolved not in holders:
+        return key in t
+    kept = {str(v).strip().casefold() for v in df[resolved].dropna().astype(str).unique()
+            if t in str(v).strip().casefold()}
+    return key in kept and all(key in v for v in kept)
 
 
 def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Sequence[dict]],
@@ -2748,20 +2855,24 @@ def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Se
     named = _named_categorical_values(question, df, field_meta)
     if not named:
         return None
-    used = {"values": [], "contains": [], "dimensions": set(), "columns": []}
+    used = {"values": [], "contains": [], "dimensions": [], "columns": [], "listed": []}
     _plan_used(plan, used)
+    columns = [str(c) for c in df.columns]
     exact = {t.casefold() for t in used["values"]}
-    contains = [t.casefold() for t in used["contains"] if len(t) >= 2]
-    table_columns = {str(c).casefold() for c in df.columns}
-    source_columns = [t.casefold() for t in used["columns"] if t.casefold() in table_columns]
+    # Column references count by the column execution resolves them to (产品名称 / product -> 产品 / Product).
+    dimensions = {c for c in (_plan_column(d, columns) for d in used["dimensions"]) if c}
+    source_columns = [c.casefold() for c in (_plan_column(s, columns) for s in used["columns"]) if c]
+    # A row listing (no aggregate) shows the listed column on every row, so each of its values is in the answer.
+    listing = isinstance(plan, dict) and not any(plan.get(k) for k in ("metrics", "operation", "daily"))
+    listed = {c for c in (_plan_column(s, columns) for s in used["listed"]) if c} if listing else set()
     for value, holders in named.items():
         key = value.casefold()
         if key in exact:
             continue  # filtered / compared by that very value (whole-value comparison)
-        if any(key in t or t in key for t in contains):
-            continue  # a contains-filter on (part of) the value
-        if holders & used["dimensions"]:
-            continue  # grouped by the column that holds it: every value of it is in the answer
+        if any(_contains_covers(key, col, text, df, holders, columns) for col, text in used["contains"]):
+            continue  # a contains-filter that keeps this value and nothing broader
+        if holders & dimensions or holders & listed:
+            continue  # grouped by / listing the column that holds it: every value of it is in the answer
         if any(key in c for c in source_columns):
             continue  # measured from a real column whose header carries it (e.g. 夜班产量)
         return value

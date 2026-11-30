@@ -244,3 +244,135 @@ async def test_operator_strings_do_not_excuse_an_english_value():
     plan["filters"] = [{"col": "Line", "op": "==", "value": "Linea Summer"}]
     outcome, _ = await _ask("Production of Linea Summer only", plan, LINES, LINES_META)
     assert outcome.kind == "computed"
+
+
+# ---- review round 2 (R1 existing tests, R2 summary rows, R3 resolved columns, F1 broader contains) ----
+
+PLAN_STATUS = pd.DataFrame([
+    {"日期": "2026-10-01", "结论": "计划外生产", "产线": "A线", "产量": 10.0},
+    {"日期": "2026-10-02", "结论": "Outside", "产线": "B线", "产量": 20.0},
+    {"日期": "2026-10-03", "结论": "Outside", "产线": "A线", "产量": 30.0},
+])
+
+
+def _status_meta(role):
+    return [{"original_name": "日期", "is_time": True},
+            {"original_name": "结论", "is_measure": role == "measure", "is_dimension": role == "dimension"},
+            {"original_name": "产线", "is_dimension": True}, {"original_name": "产量", "is_measure": True}]
+
+
+async def test_text_column_declared_a_measure_is_not_a_category():
+    # R1 (test_weimei_retest_r4b p1_5): the upload's field_meta declares 结论 a measure, so its text is not a
+    # category value the post-check holds the plan to; the same column declared a dimension is held to it.
+    plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "Outside"}]}
+    question = "10月计划vs实产里哪些是计划外生产？"
+    outcome, _ = await _ask(question, plan, PLAN_STATUS, _status_meta("measure"))
+    assert outcome.kind == "computed" and outcome.result is not None
+    outcome, _ = await _ask(question, plan, PLAN_STATUS, _status_meta("dimension"))
+    assert outcome.kind == "refuse" and "计划外生产" in outcome.text
+
+
+STATUS_ROWS = pd.DataFrame([
+    {"产品": "A产品", "异常原因": "故障", "状态": "正常", "产量": 1.0},
+    {"产品": "B产品", "异常原因": "复核", "状态": "达标", "产量": 2.0},
+])
+STATUS_META = [{"original_name": "产品", "is_dimension": True}, {"original_name": "异常原因", "is_dimension": True},
+               {"original_name": "状态", "is_dimension": True}, {"original_name": "产量", "is_measure": True}]
+
+
+async def test_row_listing_that_shows_the_value_column_uses_its_values():
+    # R1 (test_general_analysis_answer_grounding:621): listing every row with 状态 shown answers 「是否有『正常』」.
+    question = "是否有『正常』状态？请列出『异常』原因。"
+    outcome, _ = await _ask(question, {"columns": ["异常原因", "状态"]}, STATUS_ROWS, STATUS_META)
+    assert outcome.kind == "computed" and outcome.result is not None
+    # listing other columns only does not show 正常; an aggregate over all rows does not either
+    outcome, _ = await _ask(question, {"columns": ["异常原因"]}, STATUS_ROWS, STATUS_META)
+    assert outcome.kind == "refuse" and "正常" in outcome.text
+    plan = {"intent": "compute", "columns": ["状态"], "metrics": [{"name": "产量", "func": "sum", "col": "产量"}]}
+    assert dropped_named_value(question, STATUS_ROWS, STATUS_META, plan) == "正常"
+
+
+def _summary_table(label):
+    return pd.DataFrame([
+        {"Date": "2026-10-01", "Line": "Linea 1", "Product": "Pasta", "Production": 10.0},
+        {"Date": "2026-10-02", "Line": "Linea 2", "Product": "Pizza", "Production": 20.0},
+        {"Date": "2026-10-02", "Line": "", "Product": label, "Production": 30.0},
+    ])
+
+
+SUMMARY_META = [{"original_name": "Date", "is_time": True}, {"original_name": "Line", "is_dimension": True},
+                {"original_name": "Product", "is_dimension": True}, {"original_name": "Production", "is_measure": True}]
+SUM_EN = {"intent": "compute", "metrics": [{"name": "Production", "func": "sum", "col": "Production"}]}
+
+
+@pytest.mark.parametrize("label, question", [
+    ("Totale", "Qual è la produzione totale?"), ("TOTALE", "Mostra il totale della produzione"),
+    ("Grand Total", "What is the grand total of production?"), ("Totals", "Show production totals"),
+    ("Sum", "What is the sum of production?"), ("总合计", "产量总合计是多少"), ("累计", "累计产量是多少"),
+    ("汇总", "汇总一下产量"), ("共计", "产量共计多少"),
+])
+async def test_summary_row_found_by_structure_is_not_a_named_value(label, question):
+    # R2: the label row leaves the other category column blank; no word list decides it.
+    frame = _summary_table(label)
+    outcome, _ = await _ask(question, SUM_EN, frame, SUMMARY_META)
+    assert outcome.kind == "computed" and outcome.result is not None, outcome.text
+    # the same table still refuses a real value the plan drops
+    outcome, _ = await _ask(f"{question} Pasta", SUM_EN, frame, SUMMARY_META)
+    assert outcome.kind == "refuse" and "Pasta" in outcome.text
+
+
+async def test_grand_total_row_in_a_single_category_table_is_found_by_its_sums():
+    frame = pd.DataFrame([
+        {"Prodotto": "Pasta", "Quantità": 10.0, "Peso": 1.0},
+        {"Prodotto": "Pizza", "Quantità": 20.0, "Peso": 2.0},
+        {"Prodotto": "Pane", "Quantità": 5.0, "Peso": 4.0},
+        {"Prodotto": "Totale", "Quantità": 35.0, "Peso": 7.0},
+    ])
+    meta = [{"original_name": "Prodotto", "is_dimension": True}, {"original_name": "Quantità", "is_measure": True},
+            {"original_name": "Peso", "is_measure": True}]
+    plan = {"intent": "compute", "metrics": [{"name": "q", "func": "sum", "col": "Quantità"}]}
+    outcome, _ = await _ask("Qual è la quantità totale?", plan, frame, meta)
+    assert outcome.kind == "computed", outcome.text
+    outcome, _ = await _ask("Quantità di Pizza", plan, frame, meta)
+    assert outcome.kind == "refuse" and "Pizza" in outcome.text
+
+
+def test_a_detail_value_with_its_category_cells_filled_is_still_a_candidate():
+    # a row is a summary row only when the other category columns are blank there and filled elsewhere
+    frame = _summary_table("Totale")
+    assert "Pizza" in _named_categorical_values("Pizza", frame, SUMMARY_META)
+    assert _named_categorical_values("Totale", frame, SUMMARY_META) == {}
+
+
+@pytest.mark.parametrize("group_col, frame, meta, question", [
+    ("产品名称", WORKSHOP, WORKSHOP_META, "A产品和B产品的产量"),
+    ("product", pd.DataFrame([{"Product": "Pasta", "Production": 1.0}, {"Product": "Pizza", "Production": 2.0}]),
+     [{"original_name": "Product", "is_dimension": True}, {"original_name": "Production", "is_measure": True}],
+     "Pasta vs Pizza production"),
+])
+async def test_group_by_counts_by_the_resolved_column(group_col, frame, meta, question):
+    # R3: execution resolves 产品名称 -> 产品 and product -> Product; the post-check compares the same column.
+    metric = [c for c in frame.columns if c in ("产量", "Production")][0]
+    plan = {"intent": "compute", "group_by": [group_col], "metrics": [{"name": "x", "func": "sum", "col": metric}]}
+    outcome, _ = await _ask(question, plan, frame, meta)
+    assert outcome.kind == "computed" and outcome.result is not None, outcome.text
+
+
+async def test_broader_contains_filter_does_not_cover_the_named_value():
+    # F1: contains 车间 keeps 一车间 too, so it is not a filter on 二车间.
+    plan = {**TOTAL_PRODUCTION, "filters": [{"col": "车间", "op": "contains", "value": "车间"}]}
+    outcome, _ = await _ask("二车间的产量合计", plan, WORKSHOP, WORKSHOP_META)
+    assert outcome.kind == "refuse" and "二车间" in outcome.text
+    plan = {**TOTAL_PRODUCTION, "filters": [{"col": "车间", "op": "contains", "value": "二车"}]}
+    outcome, _ = await _ask("二车间的产量合计", plan, WORKSHOP, WORKSHOP_META)
+    assert outcome.kind == "computed"
+
+
+async def test_total_label_alone_marks_a_summary_row_the_sums_cannot_verify():
+    # B1 by label only: the 合计 row fills every category cell and its sum does not match (rounded / partial),
+    # so neither the structure nor the arithmetic finds it; total_label() still does.
+    frame = pd.concat([FRAME, pd.DataFrame([
+        {"日期": "2026-10-02", "班次": "合计", "产品": "合计", "订单号": "合计", "产量": 99.0, "夜班产量": 9.0},
+    ])], ignore_index=True)
+    outcome, _ = await _ask("产量合计是多少", SUM_PRODUCTION, frame, META)
+    assert outcome.kind == "computed" and outcome.result is not None, outcome.text
