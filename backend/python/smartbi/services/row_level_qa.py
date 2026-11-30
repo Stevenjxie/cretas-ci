@@ -594,6 +594,8 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
 
     source_rows = len(frame)
     summary = summary_rows(frame, field_meta)
+    if summary.ambiguous:
+        return _ambiguous_total_refusal(frame, field_meta)
     frame = summary.details(frame)
     date_col, dates = _date_column(frame, field_meta)
     if dates is None or dates.duplicated().any() or (match["month"] and dates.dt.year.nunique() != 1):
@@ -973,6 +975,8 @@ class ExecResult:
     filters_desc: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     summary_uncertain: bool = False
+    # Non-empty when the computed rows add an ambiguous total-like row to other rows: the answer must refuse.
+    ambiguous_total: str = ""
     breakdown: Optional[str] = None
     group_by: List[str] = field(default_factory=list)
     mode: str = "rows"
@@ -1446,6 +1450,8 @@ class UnreadableReading(PlanError):
 
 
 _SKIPPED_CELLS: ContextVar = ContextVar("upload_skipped_cells", default=None)
+# Set by _execute_plan when its matched rows add an ambiguous total-like row (upload_summary_rows) to other rows.
+_AMBIGUOUS_INCLUDED: ContextVar = ContextVar("upload_ambiguous_included", default=None)
 
 
 _READING_WITH_UNIT = re.compile(r"^([+-]?(?:[\d,.]+)(?:[eE][+-]?\d+)?)\s*([^\d\s].*)$")
@@ -1786,7 +1792,7 @@ def render_upload_facts(facts, locale="zh-CN", *, for_prompt=False):
 
 def execute_plan(df: pd.DataFrame, plan: dict, question: str = "",
                  field_meta: Optional[Sequence[dict]] = None, strict_values: bool = True) -> ExecResult:
-    from smartbi.services.upload_summary_rows import summary_rows
+    from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows
 
     summary = summary_rows(df, field_meta)
     roles = {f.get("original_name"): f for f in (field_meta or [])}
@@ -1794,15 +1800,23 @@ def execute_plan(df: pd.DataFrame, plan: dict, question: str = "",
     if "operation" in plan:
         res = _execute_operation(summary.details(df), plan["operation"], roles, hash_cols)
         res.summary_uncertain = summary.uncertain
+        if summary.ambiguous:
+            # A share / ratio reads its operands over the table: an ambiguous total row may be in any of them.
+            res.ambiguous_total = ambiguous_total_note(summary)
         return res
     bag: dict = {}
+    included: list = []
     token = _SKIPPED_CELLS.set(bag)
+    ambiguous_token = _AMBIGUOUS_INCLUDED.set(included)
     try:
         res = _execute_plan(df, plan, question, strict_values, roles, hash_cols, summary)
     finally:
         _SKIPPED_CELLS.reset(token)
+        _AMBIGUOUS_INCLUDED.reset(ambiguous_token)
     res.skipped_cells = dict(bag)
     res.summary_uncertain = summary.uncertain
+    if included:
+        res.ambiguous_total = ambiguous_total_note(summary)
     res.asks_total = asks_total(question)
     res.code_cols = set(identifier_columns(res.columns, field_meta, df))
     res.hash_cols = res.code_cols & hash_cols
@@ -1944,6 +1958,10 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
         matched_mask.iloc[list(summary.positions)] &= explicit_summary.iloc[list(summary.positions)].to_numpy()
     work = df[matched_mask] if fdesc or not matched_mask.all() else df
     matched = len(work)
+    included = _AMBIGUOUS_INCLUDED.get()
+    if included is not None and matched > 1:
+        # an ambiguous total-like row computed together with other rows (filtering on its own value alone is fine)
+        included.extend(row for row, _ in summary.ambiguous if matched_mask.iloc[row])
     gb, metrics = plan["group_by"], plan["metrics"]
     pct_cols: set = set()
 
@@ -2476,6 +2494,8 @@ def _production_detail_answer(
     from smartbi.services.upload_summary_rows import summary_rows, summary_warning
 
     summary = summary_rows(df, field_meta)
+    if summary.ambiguous:
+        return _ambiguous_total_refusal(df, field_meta)
     df = summary.details(df)
     _, dates = _date_column(df, field_meta)
     if dates is None or (match["month"] and dates.dt.year.nunique() != 1):
@@ -2661,7 +2681,7 @@ _VALUE_MAX_LEN = 24
 def _is_summary_label(value: str) -> bool:
     """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name.
 
-    Only the existing shared recognisers: upload_summary_rows (合计/总计/小计/Total/全部, 平均 ...) and the chart
+    Only the existing shared recognisers: upload_summary_rows (合计/总计/小计/Total, 平均 ...) and the chart
     label recogniser (Totale / Subtotale / 本页小计 / Grand Total ...). No list of its own.
     """
     from smartbi.services import upload_summary_rows as summary
@@ -2940,6 +2960,16 @@ def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Se
     return None
 
 
+def _ambiguous_total_refusal(df, field_meta, plan=None) -> Optional["RowLevelOutcome"]:
+    """Refusal for a whole-table answer on a table with an ambiguous total-like first / last row, else None."""
+    from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows
+
+    summary = summary_rows(df, field_meta)
+    if not summary.ambiguous:
+        return None
+    return RowLevelOutcome("refuse", ambiguous_total_note(summary), plan=plan, native_refusal=True)
+
+
 def _dropped_value_refusal(value: str, plan: dict) -> "RowLevelOutcome":
     # native_refusal: grounding must not rewrite this into "the table has no field", the value does exist.
     return RowLevelOutcome("refuse", DROPPED_VALUE_NOTE.format(value=value), plan=plan, missing=value,
@@ -3133,6 +3163,9 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             if daily_locale is not None:
                 from smartbi.services.upload_daily_ask import answer_daily_plan
 
+                if intent in ("compute", "query") and (
+                        ambiguous := _ambiguous_total_refusal(df, field_meta, plan)):
+                    return ambiguous  # daily aggregates over the table's rows: no row-level exemption
                 with execution_timer():
                     outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale,
                                                 bound_plan=bind_answer and plan.get("publish") == "exact")
@@ -3181,6 +3214,10 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             # for a wrong value keeps that retry): the question names a value of this very table that the plan
             # drops, so computing would answer a different question. Refuse by name; never cached.
             return _dropped_value_refusal(dropped, plan)
+        if res.ambiguous_total and not _plain_listing(plan, res):
+            # 降本40: a first / last 全部 row equal to the sum of the others may be the total or a detail row;
+            # adding it to the other rows would count it twice or drop it silently. Refuse by row; never cached.
+            return RowLevelOutcome("refuse", res.ambiguous_total, plan=plan, native_refusal=True)
         if attempt == 1 and cache_key is not None:
             # 只缓存「严格校验也通过」的计划: 取值确实存在于这份数据。第二次 (非严格) 才跑通的不缓存,
             # 否则同一个零结果问题第二次会因命中缓存而与第一次不同。

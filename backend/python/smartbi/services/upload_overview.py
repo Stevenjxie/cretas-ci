@@ -18,7 +18,7 @@ import pandas as pd
 from smartbi.services.answer_blocks import _display_label
 from smartbi.services.row_level_qa import _format_fact_number, _is_blank_mark, _measure_values
 from smartbi.services.upload_ask.schema_card import build_card, present
-from smartbi.services.upload_summary_rows import summary_rows, summary_warning
+from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows, summary_warning
 
 _MAX_METRICS = 5
 _MAX_MISSING = 5
@@ -84,6 +84,9 @@ def overview_upload_text(frame: pd.DataFrame, field_meta, locale: str) -> str | 
         )[lang])
     if summary.uncertain:
         lines.append(summary_warning(locale))
+    if summary.ambiguous:
+        # the overview still describes the table (min / max), but gives no total; the row and reason are named
+        lines.append(ambiguous_total_note(summary, locale))
 
     entries = []
     for col, kind in kinds.items():
@@ -121,7 +124,7 @@ def overview_upload_text(frame: pd.DataFrame, field_meta, locale: str) -> str | 
         low, high = _decimal(values.min()), _decimal(values.max())
         additive = kind.role == "measure" and kind.additive and unit != "%"
         parts = []
-        if additive:
+        if additive and not summary.ambiguous:  # the sum would hold the ambiguous row: no total, the row is named
             parts.append((
                 f"合计 {number(_decimal(values.sum()), unit, precision)}",
                 f"total {number(_decimal(values.sum()), unit, precision)}",

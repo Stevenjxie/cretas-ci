@@ -9,6 +9,10 @@ import pandas as pd
 
 
 _TOTALS = {"合计", "总计", "小计", "total", "subtotal"}
+# Labels that read like a total but are also real categories (发货情况 部分/全部), so they are never in _TOTALS.
+# Only a whole label counts (总 inside 总装车间 does not). A first or last row carrying one, equal to the sum of
+# the other rows, cannot be told from a detail row: it is kept and reported as ambiguous (降本40, 12-01).
+_TOTAL_LIKE = {"全部", "所有", "总", "汇总", "all", "sum"}
 _SUBTOTALS = {"小计", "subtotal"}
 _AVERAGES = {"平均", "平均值", "均值", "日均", "小结", "average", "avg", "mean", "media"}
 _NOT_DIMENSIONS = re.compile(
@@ -30,6 +34,9 @@ def total_label(value):
 class SummaryRows:
     positions: tuple[int, ...] = ()
     uncertain: bool = False
+    # (position, label) of first / last rows that equal the sum of the other rows under a total-like label
+    # that is not a total label: kept in the arithmetic; an answer adding them to other rows must refuse.
+    ambiguous: tuple[tuple[int, str], ...] = ()
 
     def details(self, frame):
         if not self.positions:
@@ -46,8 +53,9 @@ def summary_rows(frame: pd.DataFrame, field_meta=(), _edge_totals=True) -> Summa
     total covers the table after verified subtotals are removed. Unverified
     rows stay in the arithmetic.
 
-    A leading or trailing total whose label is in no list (a 「全部」 row) is
-    found by structure only; see _unlabelled_edge_totals.
+    A leading or trailing row that equals the sum of the other rows is
+    looked at by _unlabelled_edge_totals: under a total-like label (全部) it is
+    ambiguous, never removed; see there for the one structural shape removed.
     """
     if "upload_summary_rows" in frame.attrs:
         return frame.attrs["upload_summary_rows"]
@@ -89,9 +97,9 @@ def summary_rows(frame: pd.DataFrame, field_meta=(), _edge_totals=True) -> Summa
         if not excluded and not identifier and (declared or not role.get("is_dimension")):
             numeric_columns.append((series, is_numeric, declared))
 
-    unsure = False
+    ambiguous = ()
     if _edge_totals:
-        found, unsure = _unlabelled_edge_totals(
+        found, ambiguous = _unlabelled_edge_totals(
             frame, dimension_columns, date_columns, numeric_columns, candidate | average)
         if found:
             keep = np.ones(size, dtype=bool)
@@ -99,11 +107,11 @@ def summary_rows(frame: pd.DataFrame, field_meta=(), _edge_totals=True) -> Summa
             kept = np.flatnonzero(keep)
             inner = summary_rows(frame.iloc[keep], field_meta, _edge_totals=False)
             removed = sorted(found + kept[list(inner.positions)].tolist())
-            return SummaryRows(tuple(removed), inner.uncertain or unsure)
+            return SummaryRows(tuple(removed), inner.uncertain, ambiguous)
 
     positions = np.flatnonzero(candidate)
     if not len(positions) or candidate.all():
-        return SummaryRows(uncertain=bool(len(positions)) or unsure)
+        return SummaryRows(uncertain=bool(len(positions)), ambiguous=ambiguous)
 
     closes_block = local[positions] | ((positions > 0) & (positions < size - 1))
     blocks = positions[closes_block]
@@ -153,7 +161,7 @@ def summary_rows(frame: pd.DataFrame, field_meta=(), _edge_totals=True) -> Summa
     removed_mask[verified] = True
     removed_mask[edges[edge_ok]] = True
     removed = tuple(np.flatnonzero(removed_mask).tolist())
-    return SummaryRows(removed, len(removed) != len(positions) or unsure)
+    return SummaryRows(removed, len(removed) != len(positions), ambiguous)
 
 
 _EMPTY_CELLS = ["", "无", "-", "—", "/", "空"]
@@ -179,34 +187,32 @@ def _cells(series):
 
 
 def _unlabelled_edge_totals(frame, dimension_columns, date_columns, numeric_columns, labelled):
-    """A first or last row that totals the table although its label is in no list (「全部」).
+    """First / last rows, not labelled summary rows, whose every readable measure equals the sum of the other rows.
 
-    By structure only, in a table of at least 4 rows, for a row that is not a labelled summary row:
-    1. every readable measure equals the sum of the other rows (labelled summary rows left out), with at
-       least 3 readable other rows and nothing unreadable;
-    2. one of its category cells holds a value no other row has, in a column whose other rows repeat their
-       values (发货情况 部分/部分/部分, then 全部): the odd label of a real category column;
-    3. none of its category cells repeats a value of another row, and its date cells are blank. An odd value
-       in a column of unique values (订单 D1..D4) says nothing either way.
-    Such a row is removed. A row meeting 1 that has an odd value but fails 2 or 3 (its 全部 sits beside a
-    detail row's 车间 or a date, or its only odd value is in a column of unique values) cannot be told from a
-    detail row that happens to equal the sum: it stays in the arithmetic and the result is flagged uncertain,
-    never silently counted twice. A row with no odd value at all is a detail row.
-    Returns (rows to remove, uncertain).
+    The sum check: a table of at least 4 rows, at least 3 readable other rows (labelled summary rows left out),
+    nothing unreadable, and a non-zero sum. Among such rows:
+    1. a category cell whose whole label is total-like (_TOTAL_LIKE: 全部 / 汇总 ...) makes the row ambiguous:
+       it may be the total or a real category, so it stays in the arithmetic and is returned to be refused by
+       any answer that adds it to other rows (降本40: 判断不了就如实拒绝, 不出数);
+    2. otherwise, the shape the upload checker already treats as a summary row: its only filled category cell
+       is the label, the other category columns are blank on it but filled in most other rows, and its date
+       cells are blank (Totale complessivo with Reparto / Turno / Data empty). Such a row is removed;
+    3. any other row (白 / 夜 / 张三 / 乙 with the other columns filled) is a detail row, whatever its sum.
+    Returns (positions to remove, ((position, label), ...) ambiguous).
     """
     size = len(frame)
     if size < 4 or not dimension_columns:
-        return [], False
+        return [], ()
     measures = []
     for series, is_numeric, declared in numeric_columns:
         values, unreadable = _readings(series, is_numeric)
         if np.isfinite(values).any():
             measures.append((values, unreadable))
     if not measures:
-        return [], False
+        return [], ()
     dimensions = [_cells(series) for series in dimension_columns]
     dates = [_cells(frame[name]) for name in date_columns]
-    found, unsure = [], False
+    found, ambiguous = [], []
     for row in sorted({0, size - 1}):
         if labelled[row]:
             continue
@@ -224,24 +230,29 @@ def _unlabelled_edge_totals(frame, dimension_columns, date_columns, numeric_colu
                 break
         if not sums_match:
             continue
-        odd_label = like_detail = odd_unique = False
-        for cells in dimensions:
-            cell = cells[row]
-            if cell is None:
-                continue
-            rest = [c for c in cells[others] if c is not None]
-            if cell in rest:
-                like_detail = True
-            elif len(set(rest)) < len(rest):
-                odd_label = True
-            else:
-                odd_unique = True
-        like_detail |= any(cells[row] is not None for cells in dates)
-        if odd_label and not like_detail:
+        filled = [cells[row] for cells in dimensions if cells[row] is not None]
+        total_like = [cell for cell in filled if _label(cell) in _TOTAL_LIKE]
+        if total_like:
+            ambiguous.append((row, total_like[0]))
+            continue
+        blank_elsewhere_filled = [
+            cells for cells in dimensions
+            if cells[row] is None and np.mean([c is not None for c in cells[others]]) >= 0.5]
+        if (len(filled) == 1 and blank_elsewhere_filled
+                and not any(cells[row] is not None for cells in dates)):
             found.append(row)
-        elif odd_label or odd_unique:
-            unsure = True
-    return found, unsure
+    return found, tuple(ambiguous)
+
+
+def ambiguous_total_note(summary: "SummaryRows", locale: str = "zh-CN") -> str:
+    """The refusal for an answer that would add an ambiguous total-like row to other rows: row and reason."""
+    row, label = summary.ambiguous[0]
+    return {
+        "en-US": (f"Row {row + 1} («{label}») equals the sum of the other rows, so it cannot be told whether it is"
+                  " a total row or a detail row. Please confirm and ask again."),
+        "it-IT": (f"La riga {row + 1} («{label}») è uguale alla somma delle altre righe: non si può stabilire se sia"
+                  " una riga di totale o di dettaglio. Confermare e chiedere di nuovo."),
+    }.get(locale, f"第{row + 1}行「{label}」的数值恰好等于其余各行之和，无法判断它是合计行还是明细，请确认后再问。")
 
 
 def _matches(actual, expected):

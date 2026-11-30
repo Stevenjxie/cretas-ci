@@ -23,7 +23,7 @@ from smartbi.services.row_level_qa import (
     all_field_names, execute_plan, hash_escaped_column, identifier_columns, render_upload_facts, strip_code_hash,
     validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal, _validate_plan_comparisons,
 )
-from smartbi.services.upload_summary_rows import summary_rows, summary_warning, total_label
+from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows, summary_warning, total_label
 
 
 _WORDS = {
@@ -1092,7 +1092,17 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
                 filter_labels=[*([match[0] for match in calendars] if len(calendars) > 1 else []), *filters], form=remainder)
 
 
+def _ambiguous_total(frame, field_meta, locale):
+    """Refusal when a first / last total-like row equals the sum of the others (upload_summary_rows), else None."""
+    summary = summary_rows(frame, field_meta)
+    if not summary.ambiguous:
+        return None
+    return RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
+
+
 def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False, bound_plan=False):
+    if ambiguous := _ambiguous_total(frame, field_meta, locale):
+        return ambiguous
     if "operation" in plan:
         validated = validate_plan(plan, frame)
         if bound_plan:
@@ -1271,6 +1281,8 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
     refuse = partial(upload_rollup_refusal, question, locale)
     if frame.empty or not frame.columns.is_unique:
         return refuse
+    if ambiguous := _ambiguous_total(frame, field_meta, locale):
+        return lambda: ambiguous
     roles = {field.get("original_name"): field for field in field_meta or []}
     date_fields = [col for col in frame if _has_date_role(frame[col], roles.get(col))]
     named_dates = [col for col in date_fields if _mentions(question, col)]
@@ -1511,6 +1523,8 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         return None
 
     summary = summary_rows(frame, field_meta)
+    if summary.ambiguous:
+        return RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
     return _answer_parsed_aggregate(
         summary.details(frame), locale, roles=roles, metric=metric, group=group, date_col=date_col,
         signals=signals, kind=kind, bucket=bucket, calendar=calendar[0] if calendar else None,
