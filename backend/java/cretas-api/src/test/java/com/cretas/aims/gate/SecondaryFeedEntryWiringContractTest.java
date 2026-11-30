@@ -243,7 +243,9 @@ class SecondaryFeedEntryWiringContractTest {
         plan.setId("P1");
         plan.setPlanSourceType("SECONDARY");
         plan.setSecondarySourceWipId(403L);
-        when(planRepo.findById("P1")).thenReturn(Optional.of(plan));
+        // updateProductionPlanProgress now locks the plan row by factory before reading it (aps-disc-tail).
+        when(planRepo.lockStatusForUpdate("P1", F)).thenReturn(Optional.of("IN_PROGRESS"));
+        when(planRepo.findByIdAndFactoryId("P1", F)).thenReturn(Optional.of(plan));
         when(batchRepo.countByProductionPlanIdAndStatusNot(eq("P1"), any())).thenReturn(0L);
         var orchestrator = WorkflowStepUnlockWiringContractTest.construct(
                 com.cretas.aims.service.orchestration.SupplyChainOrchestrator.class,
