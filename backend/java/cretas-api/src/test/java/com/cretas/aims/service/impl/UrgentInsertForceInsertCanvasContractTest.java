@@ -856,7 +856,7 @@ class UrgentInsertForceInsertCanvasContractTest {
 
     private UserRepository userRepoWith(long id) {
         UserRepository repo = mock(UserRepository.class);
-        when(repo.findById(id)).thenReturn(Optional.of(user(id, "生产经理")));
+        when(repo.findByIdAndFactoryId(eq(id), anyString())).thenReturn(Optional.of(user(id, "生产经理")));
         return repo;
     }
 }
