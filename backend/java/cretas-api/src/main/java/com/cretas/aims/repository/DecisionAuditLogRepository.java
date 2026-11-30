@@ -107,16 +107,18 @@ public interface DecisionAuditLogRepository extends JpaRepository<DecisionAuditL
             @Param("decisionMade") String decisionMade);
 
     /**
-     * 查询我的特批申请
+     * 查询我的特批申请。编号要连同类型一起比 (SEC-APPROVAL-NODE-1201 R6): 平台 900 的申请不是工厂用户 900 的。
      */
     @Query("SELECT d FROM DecisionAuditLog d WHERE d.factoryId = :factoryId " +
            "AND d.entityType = 'QualityInspection' " +
            "AND d.executorId = :requesterId " +
+           "AND d.executorActorType = :requesterType " +
            "AND d.requiresApproval = true " +
            "ORDER BY d.createdAt DESC")
     List<DecisionAuditLog> findMyQualityApprovalRequests(
             @Param("factoryId") String factoryId,
-            @Param("requesterId") Long requesterId);
+            @Param("requesterId") Long requesterId,
+            @Param("requesterType") com.cretas.aims.security.AuthenticatedActorType requesterType);
 
     /**
      * 查询我审批过的特批申请
@@ -124,11 +126,13 @@ public interface DecisionAuditLogRepository extends JpaRepository<DecisionAuditL
     @Query("SELECT d FROM DecisionAuditLog d WHERE d.factoryId = :factoryId " +
            "AND d.entityType = 'QualityInspection' " +
            "AND d.approverId = :approverId " +
+           "AND d.approverActorType = :approverType " +
            "AND d.approvalStatus IN ('APPROVED', 'REJECTED') " +
            "ORDER BY d.approvedAt DESC")
     List<DecisionAuditLog> findMyQualityApprovalDecisions(
             @Param("factoryId") String factoryId,
-            @Param("approverId") Long approverId);
+            @Param("approverId") Long approverId,
+            @Param("approverType") com.cretas.aims.security.AuthenticatedActorType approverType);
 
     /**
      * 根据工厂ID、实体类型和实体ID查询审计日志

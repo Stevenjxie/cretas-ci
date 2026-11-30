@@ -47,6 +47,26 @@ public final class ActorIdentityGuard {
         return users.findByIdAndFactoryId(actorId, factoryId);
     }
 
+    /**
+     * SEC-APPROVAL-NODE-1201 R6: 落「谁做的」编号时同时落类型, 判定与 {@link #resolveActingUser} 完全一致:
+     * 当前执行主体是平台账号且编号就是本人 → 平台; 其余 → 工厂账号。
+     */
+    public static AuthenticatedActorType actingActorType(Long actorId) {
+        return AuthenticatedActor.fromCurrentExecution()
+                .filter(actor -> actor.isPlatformAdmin() && actorId != null && actorId.equals(actor.id()))
+                .map(actor -> AuthenticatedActorType.PLATFORM_ADMIN)
+                .orElse(AuthenticatedActorType.FACTORY_USER);
+    }
+
+    /** 两个 (类型, 编号) 是不是同一个人。存量行类型为空按工厂账号算 (V20261201_31 的默认值)。 */
+    public static boolean sameActor(AuthenticatedActorType typeA, Long idA, AuthenticatedActorType typeB, Long idB) {
+        return idA != null && idA.equals(idB) && orFactory(typeA) == orFactory(typeB);
+    }
+
+    private static AuthenticatedActorType orFactory(AuthenticatedActorType type) {
+        return type != null ? type : AuthenticatedActorType.FACTORY_USER;
+    }
+
     /** HTTP 入口: 认证主体取 {@code JwtAuthInterceptor} 写入的 userId。 */
     public static Long requireCurrentUser(Long claimedId, String actorLabel) {
         return requireSelf(claimedId, SecurityUtils.currentUserId(), actorLabel);

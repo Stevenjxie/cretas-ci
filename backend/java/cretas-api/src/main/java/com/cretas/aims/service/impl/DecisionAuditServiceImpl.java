@@ -58,6 +58,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .rulesApplied(toJson(rulesApplied))
                 .decisionMade(decisionMade)
                 .executorId(executorId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(executorId))
                 .executorName(executorName)
                 .executorRole(executorRole)
                 .executionMode(ExecutionMode.AUTOMATIC)
@@ -90,6 +91,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .reason(reason)
                 .decisionMade(String.format("状态从 [%s] 转换为 [%s]", previousState, newState))
                 .executorId(executorId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(executorId))
                 .executorName(executorName)
                 .executorRole(executorRole)
                 .executionMode(ExecutionMode.MANUAL)
@@ -128,6 +130,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .requiresApproval(requiresApproval)
                 .approvalStatus(requiresApproval ? ApprovalStatus.PENDING : null)
                 .executorId(executorId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(executorId))
                 .executorName(executorName)
                 .executorRole(executorRole)
                 .executionMode(ExecutionMode.OVERRIDE)
@@ -164,6 +167,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .requiresApproval(requiresApproval)
                 .approvalStatus(requiresApproval ? ApprovalStatus.PENDING : null)
                 .executorId(executorId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(executorId))
                 .executorName(executorName)
                 .executorRole(executorRole)
                 .executionMode(ExecutionMode.OVERRIDE)
@@ -208,6 +212,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .requiresApproval(true)
                 .approvalStatus(ApprovalStatus.PENDING)
                 .executorId(executorId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(executorId))
                 .executorName(executorName)
                 .executorRole(executorRole)
                 .executionMode(ExecutionMode.MANUAL)
@@ -262,6 +267,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
                 .approvalStatus(status)
                 .approvalComment(approvalComment)
                 .approverId(approverId)
+                .approverActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(approverId))
                 .approverName(approverName)
                 .approvedAt(LocalDateTime.now())
                 .selfApproved(selfApproved)
@@ -315,6 +321,7 @@ public class DecisionAuditServiceImpl implements DecisionAuditService {
         auditLog.setApprovalStatus(status);
         auditLog.setApprovalComment(comment);
         auditLog.setApproverId(approverId);
+        auditLog.setApproverActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(approverId));
         auditLog.setApproverName(approverName);
         auditLog.setApprovedAt(LocalDateTime.now());
 

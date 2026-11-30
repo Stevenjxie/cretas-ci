@@ -540,6 +540,113 @@ class QualityDispositionInventoryPostgresContractTest {
         assertDbFinishedGoods(f.firstFgId(), FinishedGoodsBatch.Status.DEFECTIVE);
     }
 
+    // ===== SEC-APPROVAL-NODE-1201 R6: 平台账号与工厂账号同号 (900) 时, 按编号匹配人必须同时比类型 =====
+
+    private static final Long SHARED_ID = 900L;
+
+    private static com.cretas.aims.security.AuthenticatedActor.ActorScope actingAs(
+            com.cretas.aims.security.AuthenticatedActorType type, String factoryId, String role) {
+        return com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(type, SHARED_ID, factoryId, role));
+    }
+
+    private java.util.List<String> ids(java.util.List<com.cretas.aims.dto.quality.SpecialApprovalDTO> rows) {
+        return rows.stream().map(com.cretas.aims.dto.quality.SpecialApprovalDTO::getApprovalId).toList();
+    }
+
+    @Test
+    void platformRequestIsNotTheSameIdFactoryUsersOwn() {
+        stubUsers();
+        Fixture f = fixture(false);
+        String approvalId;
+        try (var platform = actingAs(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN,
+                null, "super_admin")) {
+            SpecialApprovalRequest request = new SpecialApprovalRequest();
+            request.setRequestedAction("CONDITIONAL_RELEASE");
+            request.setReason("平台代提交");
+            approvalId = specialApprovals.submitSpecialApproval(
+                    f.factoryId(), f.inspectionId(), request, SHARED_ID).getApprovalId();
+            // 平台 900 自己的「我的申请」里有这一条
+            assertThat(ids(specialApprovals.getMyRequests(f.factoryId(), SHARED_ID))).contains(approvalId);
+        }
+        assertThat(jdbc.queryForObject("select executor_id || ':' || executor_actor_type from decision_audit_logs"
+                + " where id = ?", String.class, approvalId)).isEqualTo("900:PLATFORM_ADMIN");
+
+        try (var factoryUser = actingAs(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                f.factoryId(), "quality_manager")) {
+            // 工厂用户 900 的「我的申请」里不能出现平台 900 的申请
+            assertThat(ids(specialApprovals.getMyRequests(f.factoryId(), SHARED_ID))).doesNotContain(approvalId);
+
+            // 工厂没开本人审批: 若把平台 900 的申请当成工厂用户 900 本人的, 这里会 403 SPECIAL_APPROVAL_SELF_APPROVAL
+            ApprovalDecisionRequest decision = new ApprovalDecisionRequest();
+            decision.setDecision(ApprovalDecisionRequest.ApprovalDecision.APPROVE);
+            decision.setComment("同意");
+            specialApprovals.processDecision(f.factoryId(), approvalId, decision,
+                    SHARED_ID, SHARED_ID, "quality_manager");
+
+            assertThat(ids(specialApprovals.getMyApprovals(f.factoryId(), SHARED_ID))).contains(approvalId);
+        }
+        assertThat(jdbc.queryForObject("select approval_status || ':' || self_approved || ':' || approver_id"
+                + " || ':' || approver_actor_type from decision_audit_logs where id = ?", String.class, approvalId))
+                .isEqualTo("APPROVED:false:900:FACTORY_USER");
+
+        // 反向: 平台 900 的「我审批过的」里没有工厂用户 900 批的这一条
+        try (var platform = actingAs(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN,
+                null, "super_admin")) {
+            assertThat(ids(specialApprovals.getMyApprovals(f.factoryId(), SHARED_ID))).doesNotContain(approvalId);
+        }
+    }
+
+    @Test
+    void factoryUserStillCannotApproveOwnRequestWhenSelfApprovalIsOff() {
+        // 阳性对照: 类型条件没有把真正的本人审批放掉 (工厂用户 900 提交、工厂用户 900 自己批 → 403)
+        stubUsers();
+        Fixture f = fixture(false);
+        try (var factoryUser = actingAs(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                f.factoryId(), "quality_manager")) {
+            SpecialApprovalRequest request = new SpecialApprovalRequest();
+            request.setRequestedAction("CONDITIONAL_RELEASE");
+            request.setReason("本人提交");
+            String approvalId = specialApprovals.submitSpecialApproval(
+                    f.factoryId(), f.inspectionId(), request, SHARED_ID).getApprovalId();
+            assertThat(ids(specialApprovals.getMyRequests(f.factoryId(), SHARED_ID))).contains(approvalId);
+
+            ApprovalDecisionRequest decision = new ApprovalDecisionRequest();
+            decision.setDecision(ApprovalDecisionRequest.ApprovalDecision.APPROVE);
+            decision.setComment("同意");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> specialApprovals.processDecision(
+                            f.factoryId(), approvalId, decision, SHARED_ID, SHARED_ID, "quality_manager"))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                            .isEqualTo(SpecialApprovalServiceImpl.SPECIAL_APPROVAL_SELF_APPROVAL));
+            assertThat(approvalStatus(approvalId)).isEqualTo("PENDING");
+        }
+    }
+
+    @Test
+    void actorTypeMigrationDefaultsLegacyRowsToFactoryUserAndIsIdempotent() throws Exception {
+        String legacyId = UUID.randomUUID().toString();
+        String migration = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/flyway/V20261201_31__decision_audit_log_actor_types.sql"));
+        try {
+            jdbc.execute("ALTER TABLE decision_audit_logs DROP COLUMN executor_actor_type, "
+                    + "DROP COLUMN approver_actor_type");
+            jdbc.update("insert into decision_audit_logs (id, decision_type, entity_type, entity_id, factory_id,"
+                    + " executor_id, self_approved) values (?, 'APPROVAL', 'QualityInspection', 'legacy', ?, 900, false)",
+                    legacyId, FACTORY);
+        } finally {
+            // 两次: 第二次必须是空操作 (IF NOT EXISTS), 同时把列补回给本类其它用例
+            tx.executeWithoutResult(status -> jdbc.execute(migration));
+            tx.executeWithoutResult(status -> jdbc.execute(migration));
+        }
+        assertThat(jdbc.queryForObject("select executor_actor_type || ':' || approver_actor_type"
+                + " from decision_audit_logs where id = ?", String.class, legacyId))
+                .isEqualTo("FACTORY_USER:FACTORY_USER");
+        assertThat(jdbc.queryForObject("select count(*) from information_schema.columns"
+                + " where table_name = 'decision_audit_logs' and column_name like '%_actor_type'"
+                + " and is_nullable = 'NO' and character_maximum_length = 32", Long.class)).isEqualTo(2);
+    }
+
     private Fixture fixture(boolean inspectionRequired) {
         String token = suffix();
         String planId = "PLAN-QC-" + token;
