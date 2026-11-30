@@ -1,7 +1,10 @@
 """Offline checks at the scenario export CLI boundary."""
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 from subprocess import CompletedProcess, TimeoutExpired
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -144,10 +147,15 @@ def test_cli_success_output_excludes_source_values(psql, capsys):
     pytest.param([["none", AUTHORIZED_AT]], id="none"),
     pytest.param([ACTIVE, ACTIVE], id="multiple"),
 ])
-def test_cli_rejects_invalid_initial_authorization(psql, capsys, rows):
-    psql.side_effect = [result(*rows)]
+def test_cli_rejects_invalid_initial_authorization(monkeypatch, psql, capsys, rows):
+    project = Mock(wraps=scenarios.project)
+    monkeypatch.setattr(scenarios, "project", project)
+    psql.side_effect = [result(*rows), result(TURN), result(True), result(*rows)]
+
     assert_aborted(capsys)
     assert psql.call_count == 1
+    assert_consent_predicates(sql_of(psql.call_args))
+    project.assert_not_called()
 
 
 def test_cli_rejects_blank_contract(psql, capsys):
@@ -164,10 +172,19 @@ def test_cli_rejects_blank_contract(psql, capsys):
     pytest.param(result(ACTIVE, returncode=2), id="psql-error"),
     pytest.param(TimeoutExpired(["psql"], 30, output=RAW), id="psql-timeout"),
 ])
-def test_cli_rejects_psql_errors_before_data_query(psql, capsys, outcome):
-    psql.side_effect = [outcome]
+def test_cli_rejects_psql_errors_before_data_query(monkeypatch, psql, capsys, outcome):
+    project = Mock(wraps=scenarios.project)
+    monkeypatch.setattr(scenarios, "project", project)
+    psql.side_effect = [outcome, result(TURN), result(True), result(ACTIVE)]
+
     assert_aborted(capsys)
-    assert psql.call_count == 1
+    psql.assert_called_once()
+    assert_consent_predicates(sql_of(psql.call_args))
+    assert psql.call_args.args[0] == [
+        "sudo", "-n", "-u", "postgres", "psql", "-XAtq",
+        "-v", "ON_ERROR_STOP=1", "-d", "smartbi_prod_db",
+    ]
+    project.assert_not_called()
 
 
 @pytest.mark.parametrize("final", [
@@ -272,19 +289,75 @@ def test_cli_does_not_read_business_text_when_consent_was_already_withdrawn(psql
     assert "public.ai_intent_flywheel_turns" not in sql_of(psql.call_args)
 
 
-def test_cli_does_not_read_business_text_when_secrecy_is_already_enabled(monkeypatch, psql, capsys):
+@pytest.fixture
+def source_db():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.create_function("json_build_array", 2, lambda *values: json.dumps(values))
+        db.executescript("""
+            ATTACH DATABASE ':memory:' AS public;
+            CREATE TABLE public.factories (id TEXT);
+            CREATE TABLE public.factory_secrecy_settings (factory_id TEXT, item_code TEXT, enabled BOOLEAN);
+            CREATE TABLE public.ai_intent_flywheel_turns
+                (id INTEGER, factory_id TEXT, input_kind TEXT, user_input_export TEXT, secrecy_mode TEXT);
+            INSERT INTO public.factories VALUES ('F006'), ('F007');
+            INSERT INTO public.ai_intent_flywheel_turns VALUES
+                (2, 'F007', 'TEXT', '请问另一工厂工单合计？', 'PLAIN'),
+                (3, 'F006', 'VOICE', '请问订单合计？', 'PLAIN'),
+                (4, 'F006', 'TEXT', '请问保密库存合计？', 'REDACTED');
+        """)
+        db.execute("INSERT INTO public.ai_intent_flywheel_turns VALUES (1, 'F006', ?, ?, 'PLAIN')", TURN)
+        yield db
+
+
+def source_rows(db, transaction):
+    sql = transaction.split("SHOW transaction_read_only;", 1)[1].rsplit("ROLLBACK;", 1)[0]
+    return [json.loads(row[0]) for row in db.execute(sql)]
+
+
+def test_cli_source_excludes_other_factory_and_ineligible_turns(monkeypatch, psql, capsys, source_db):
     project = Mock(wraps=scenarios.project)
     monkeypatch.setattr(scenarios, "project", project)
-    # The source SELECT filters out the turn before it can return its text.
-    psql.side_effect = [result(ACTIVE), result(), result(False)]
 
+    def respond(_command, *, input, **_kwargs):
+        if "public.ai_intent_flywheel_turns" in input:
+            return result(*source_rows(source_db, input))
+        if "public.training_consent" in input:
+            return result(ACTIVE)
+        return result(True)
+
+    psql.side_effect = respond
+    assert scenarios.main() == 0
+    project.assert_called_once_with(TURN[1], "F006")
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out)["audit"]["read"] == 1
+
+
+@pytest.mark.parametrize("item", ["PROCESS_SECRET", "EGRESS_REDACTION", "TRAINING_FILTER", "CUSTOMER_HELD"])
+def test_cli_does_not_read_business_text_when_secrecy_is_already_enabled(monkeypatch, psql, capsys, item, source_db):
+    project = Mock(wraps=scenarios.project)
+    monkeypatch.setattr(scenarios, "project", project)
+
+    def run_source(_command, *, input, **_kwargs):
+        assert source_rows(source_db, input) == [TURN]
+        source_db.execute("INSERT INTO public.factory_secrecy_settings VALUES ('F006', ?, TRUE)", (item,))
+        return result(*source_rows(source_db, input))
+
+    responses = iter([result(ACTIVE), run_source, result(False)])
+
+    def respond(*args, **kwargs):
+        response = next(responses)
+        return response(*args, **kwargs) if callable(response) else response
+
+    psql.side_effect = respond
     assert_aborted(capsys)
+
+    project.assert_not_called()
     first, source, secrecy = psql.call_args_list
     assert_consent_predicates(sql_of(first))
     assert "FROM public.ai_intent_flywheel_turns" in sql_of(source)
     assert SECRECY_PREDICATE in sql_of(source)
     assert f"SELECT to_json({SECRECY_PREDICATE}) FROM public.factories" in sql_of(secrecy)
-    project.assert_not_called()
 
 
 @pytest.mark.parametrize("layer,failure", [

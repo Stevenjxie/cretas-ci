@@ -195,6 +195,18 @@ def test_negative_constraints_have_program_evidence(family):
     assert len({goal["reason"] for _, goal, _ in cases}) == {"clarify": 2, "refuse": 3}[family]
 
 
+PROJECTION_VOCABULARY = {
+    "request", "inspect", "totals", "average", "extreme", "share", "rank", "compare",
+    "missing", "weekend", "period", "reference", "condition", "question", "operation",
+    "domain", "entity_type", "question_end", "sentence_end", "pause", "redacted_entity",
+    "date", "identifier", "numeric_value", "opaque_slot",
+}
+
+
+def assert_projection_vocabulary(tokens):
+    assert set(tokens) <= PROJECTION_VOCABULARY, "Projection emitted an unknown token"
+
+
 @pytest.mark.parametrize("passthrough", [False, True], ids=["redacted", "passthrough"])
 def test_raw_text_cannot_pass_projection(monkeypatch, passthrough):
     raw = "请问客户朝阳商贸给李小云的订单 D-72189 单价129.80元，查一下汇总？"
@@ -204,14 +216,18 @@ def test_raw_text_cannot_pass_projection(monkeypatch, passthrough):
         monkeypatch.setattr(student_scenarios, "redact_text", lambda text, **_: SimpleNamespace(text=text))
     tokens = project(raw, "F006")
     assert tokens and "request" in tokens and "totals" in tokens
-    vocabulary = {
-        "request", "inspect", "totals", "average", "extreme", "share", "rank", "compare",
-        "missing", "weekend", "period", "reference", "condition", "question", "operation",
-        "domain", "entity_type", "question_end", "sentence_end", "pause", "redacted_entity",
-        "date", "identifier", "numeric_value", "opaque_slot",
-    }
-    assert all(token in vocabulary for token in tokens)
+    assert_projection_vocabulary(tokens)
     assert project("张三丰", "F006") is None
+
+
+def test_projection_vocabulary_rejects_a_raw_token_alongside_valid_tokens():
+    raw_code = "LX-67152"
+    tokens = project(f"请问合成订单 {raw_code} 合计？", "F006")
+    assert tokens and "request" in tokens
+    assert_projection_vocabulary(tokens)
+
+    with pytest.raises(AssertionError, match="Projection emitted an unknown token"):
+        assert_projection_vocabulary([*tokens, raw_code])
 
 
 def test_projection_uses_both_redaction_results(monkeypatch):
