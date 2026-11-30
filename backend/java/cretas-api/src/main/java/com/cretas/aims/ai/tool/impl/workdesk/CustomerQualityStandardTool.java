@@ -31,6 +31,11 @@ import java.util.Optional;
  *   <li><b>FACTORY_DEFAULT</b>: 无任何客户级数据 → 返工厂默认 + actionHint 引导去 CRM 登记</li>
  * </ol>
  *
+ * <p><b>B563 数据范围 (2026-12-01)</b>: 上述三档只对 ALL 调用者和范围内客户生效. 受限调用者 (SELF/DEPT 等)
+ * 查范围外客户或不存在的客户时走同一分支, 不读客户行, 只回标准本身: 有登记标准回登记标准 (CUSTOMER_REGISTERED),
+ * 否则回工厂默认 (FACTORY_DEFAULT) 并附固定提示 {@link #UNREGISTERED_REQUIREMENT_HINT}; 不回客户名称/类型/行业/
+ * notes/customerFound/actionHint, 两种情况回复逐字相同, 不泄露客户是否存在.
+ *
  * <p>R5 dead-end (fallback) 路径保留以保证 backwards-compat (Sprint 8 行为不破坏).
  *
  * <p>LLM 触发场景:
@@ -62,6 +67,13 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
             standard("中心温度", "煮制 ≥ 75°C", "HACCP CCP-2")
     );
 
+    /**
+     * B563 P2-1: fixed hint for restricted callers who fall back to the factory default. Customer notes may hold
+     * unregistered requirements the caller can no longer see; the same sentence is used whether the customer is
+     * missing or out of scope, so it carries no existence signal.
+     */
+    static final String UNREGISTERED_REQUIREMENT_HINT = "可能另有未登记的客户特殊要求，请向有权限的同事确认后再放行。";
+
     @Autowired
     private CustomerRepository customerRepository;
 
@@ -81,6 +93,8 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         return "客户质量标准查询 — 查指定 customer 的产品质量要求 / COA / 接收检测项. "
                 + "优先查独立 CustomerQualityStandard entity (Sprint 9 P1.1), "
                 + "若客户暂无登记标准则返回工厂默认标准 + actionHint 引导去 CRM 配置. "
+                + "受限数据范围的调用者查范围外或不存在的客户时只返回标准本身 (登记标准或工厂默认), "
+                + "不返回客户名称/类型/行业/备注, 回工厂默认时提示可能另有未登记的客户特殊要求、需向有权限的同事确认. "
                 + "LLM 触发: 'X 客户的质量标准是什么' / '鲜湘缘要什么 COA' / "
                 + "'客户接收检测项' / '客户质量要求'. read-only.";
     }
@@ -209,8 +223,8 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         }
         data.put("standards", DEFAULT_STANDARDS);
         data.put("source", "FACTORY_DEFAULT");
-        return buildSimpleResult(String.format("ℹ️ 该客户编号无可用的登记标准, 使用工厂默认质量标准 %d 项",
-                DEFAULT_STANDARDS.size()), data);
+        return buildSimpleResult(String.format("ℹ️ 该客户编号无可用的登记标准, 使用工厂默认质量标准 %d 项. %s",
+                DEFAULT_STANDARDS.size(), UNREGISTERED_REQUIREMENT_HINT), data);
     }
 
     private List<Map<String, Object>> registeredStandards(String factoryId, String customerId) {

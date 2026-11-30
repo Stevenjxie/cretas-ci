@@ -25,6 +25,7 @@ import static org.mockito.Mockito.*;
  * with the real BusinessRowScope and a trusted actor.
  */
 class CustomerQualityStandardScopeContractTest {
+    private static final String HINT = "可能另有未登记的客户特殊要求，请向有权限的同事确认后再放行。";
     private static final String[] IDENTITY = {"private-customer", "PRIVATE_TYPE", "private-industry", "secret-notes"};
     private final DataScopeResolver scopes = mock(DataScopeResolver.class);
     private final BusinessRowScope rowScope = new BusinessRowScope(scopes, mock(JdbcTemplate.class));
@@ -77,15 +78,21 @@ class CustomerQualityStandardScopeContractTest {
         String hidden = call("other");
         assertThat(hidden).contains("\"success\":true", "微生物总数", "FACTORY_DEFAULT").doesNotContain(IDENTITY);
         assertThat(hidden).doesNotContain("customerFound", "customerName", "customerType", "industry");
+        assertThat(hidden).contains(HINT);
     }
 
     @Test
     void missingAndOutOfScopeCustomersGetTheSameReply() throws Exception {
         scope(DataScope.SELF);
         String hidden = call("other");
-        assertThat(call("missing-x").replace("missing-x", "other")).isEqualTo(hidden);
+        String missing = call("missing-x");
+        assertThat(hidden).contains(HINT);
+        assertThat(missing).contains(HINT);
+        assertThat(missing.replace("missing-x", "other")).isEqualTo(hidden);
         assertThat(call("foreign").replace("foreign", "other")).isEqualTo(hidden);
         scope(DataScope.DEPT_AND_BELOW);
+        assertThat(call("other")).contains(HINT);
+        assertThat(call("missing-x")).contains(HINT);
         assertThat(call("missing-x").replace("missing-x", "other")).isEqualTo(call("other"));
     }
 
@@ -100,10 +107,12 @@ class CustomerQualityStandardScopeContractTest {
     @Test
     void inScopeAndAllCallersKeepCustomerIdentity() throws Exception {
         scope(DataScope.SELF);
-        assertThat(call("own")).contains("visible-customer", "VISIBLE_TYPE", "visible-industry", "\"customerFound\":true");
+        assertThat(call("own")).contains("visible-customer", "VISIBLE_TYPE", "visible-industry", "\"customerFound\":true")
+                .doesNotContain(HINT);
         scope(DataScope.ALL);
-        assertThat(call("other")).contains("private-customer", "PRIVATE_TYPE", "private-industry", "secret-notes");
-        assertThat(call("reg-other")).contains("private-customer", "registered-colony-limit");
-        assertThat(call("missing-x")).contains("\"customerFound\":false", "未找到");
+        assertThat(call("other")).contains("private-customer", "PRIVATE_TYPE", "private-industry", "secret-notes")
+                .doesNotContain(HINT);
+        assertThat(call("reg-other")).contains("private-customer", "registered-colony-limit").doesNotContain(HINT);
+        assertThat(call("missing-x")).contains("\"customerFound\":false", "未找到").doesNotContain(HINT);
     }
 }
