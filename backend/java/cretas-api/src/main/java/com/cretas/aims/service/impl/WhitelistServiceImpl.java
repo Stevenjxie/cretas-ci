@@ -10,6 +10,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.WhitelistRepository;
+import com.cretas.aims.security.FactoryRoleAssignment;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.WhitelistService;
 import com.cretas.aims.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +21,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -41,6 +45,11 @@ public class WhitelistServiceImpl implements WhitelistService {
     private final WhitelistRepository whitelistRepository;
     private final UserRepository userRepository;
 
+    @Autowired
+    private JdbcTemplate organizationJdbc;
+    @Autowired
+    private PermissionService permissionService;
+
     @Value("${cretas.auth.phone-registration-enabled:false}")
     private boolean phoneRegistrationEnabled;
 
@@ -54,11 +63,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public WhitelistDTO.BatchResult batchAdd(String factoryId, Long userId, WhitelistDTO.BatchAddRequest request) {
         log.info("批量添加白名单: factoryId={}, count={}", factoryId, request.getEntries().size());
-        if (!phoneRegistrationEnabled) {
-            // 关闭期间新建的邀请员工无法领取, 不让管理员以为发出去就能用
-            throw new com.cretas.aims.exception.BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
-                    .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
-        }
+        requireInvitationsEnabled();
         WhitelistDTO.BatchResult result = WhitelistDTO.BatchResult.builder()
                 .successCount(0)
                 .failedCount(0)
@@ -66,6 +71,12 @@ public class WhitelistServiceImpl implements WhitelistService {
                 .failedEntries(new ArrayList<>())
                 .build();
         Long currentUserId = userId;//SecurityUtils.currentUserId();
+        // Reject authorization failures before saving any of the invitations.
+        FactoryUserRole invitedRole = validRoleForAuthorization(request.getRole());
+        FactoryRoleAssignment.requireCurrent(userRepository, factoryId, invitedRole);
+        for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
+            FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, entry.getPosition(), null);
+        }
         for (WhitelistDTO.WhitelistEntry entry : request.getEntries()) {
             try {
                 // 检查是否已存在
@@ -145,9 +156,35 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public WhitelistDTO updateWhitelist(String factoryId, Integer id, WhitelistDTO.UpdateRequest request) {
         log.info("更新白名单: factoryId={}, id={}", factoryId, id);
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         Whitelist whitelist = whitelistRepository.findById(id)
                 .filter(w -> w.getFactoryId().equals(factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("白名单记录不存在: " + id));
+
+        WhitelistStatus requestedStatus = StringUtils.hasText(request.getStatus())
+                ? WhitelistStatus.fromCode(request.getStatus()) : null;
+        boolean renewsInvitation = requestedStatus == WhitelistStatus.ACTIVE
+                || (requestedStatus == null && whitelist.getStatus() == WhitelistStatus.ACTIVE
+                    && request.getExpiresAt() != null
+                    && whitelist.getExpiresAt() != null
+                    && request.getExpiresAt().isAfter(whitelist.getExpiresAt()));
+        FactoryUserRole invitedRole = StringUtils.hasText(request.getRole()) ? parseInvitedRole(request.getRole()) : null;
+        boolean changesPosition = StringUtils.hasText(request.getPosition());
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireInvitationAdministrator(actor, factoryId);
+        if (renewsInvitation) {
+            FactoryRoleAssignment.requireInvitationRenewal(actor, factoryId,
+                    whitelist.getInvitedRoleCode(), whitelist.getPosition());
+        }
+        FactoryRoleAssignment.require(actor, factoryId, invitedRole);
+        if (changesPosition) {
+            FactoryRoleAssignment.requireRoleValue(actor, factoryId, request.getPosition(), whitelist.getPosition());
+        }
+        if (invitedRole != null
+                && userRepository.findByFactoryIdAndPhone(factoryId, whitelist.getPhoneNumber()).isPresent()) {
+            throw new BusinessException(409, "该手机号已完成开户，不能再修改邀请角色")
+                    .withHint("请到用户管理中调整账号角色");
+        }
 
         // 更新字段
         if (StringUtils.hasText(request.getName())) {
@@ -156,18 +193,14 @@ public class WhitelistServiceImpl implements WhitelistService {
         if (StringUtils.hasText(request.getDepartment())) {
             whitelist.setDepartment(request.getDepartment());
         }
-        if (StringUtils.hasText(request.getPosition())) {
+        if (changesPosition) {
             whitelist.setPosition(request.getPosition());
         }
-        if (StringUtils.hasText(request.getRole())) {
-            if (userRepository.findByFactoryIdAndPhone(factoryId, whitelist.getPhoneNumber()).isPresent()) {
-                throw new BusinessException(409, "该手机号已完成开户，不能再修改邀请角色")
-                        .withHint("请到用户管理中调整账号角色");
-            }
-            whitelist.setInvitedRoleCode(parseInvitedRole(request.getRole()));
+        if (invitedRole != null) {
+            whitelist.setInvitedRoleCode(invitedRole);
         }
-        if (StringUtils.hasText(request.getStatus())) {
-            whitelist.setStatus(WhitelistStatus.fromCode(request.getStatus()));
+        if (requestedStatus != null) {
+            whitelist.setStatus(requestedStatus);
         }
         if (request.getExpiresAt() != null) {
             whitelist.setExpiresAt(request.getExpiresAt());
@@ -183,6 +216,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public void deleteWhitelist(String factoryId, Integer id) {
         log.info("删除白名单: factoryId={}, id={}", factoryId, id);
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         Whitelist whitelist = whitelistRepository.findById(id)
                 .filter(w -> w.getFactoryId().equals(factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("白名单记录不存在: " + id));
@@ -199,6 +233,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public Integer batchDelete(String factoryId, List<Integer> ids) {
         log.info("批量删除白名单: factoryId={}, ids={}", factoryId, ids);
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         List<Whitelist> factoryInvitations = whitelistRepository.findAllById(ids).stream()
                 .filter(whitelist -> factoryId.equals(whitelist.getFactoryId()))
                 .toList();
@@ -286,6 +321,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     public Integer updateExpiredWhitelist(String factoryId) {
         // 2026-08-02: 加 factoryId —— 原来这条是全租户 UPDATE, 挂在按工厂分段的路径下。
         log.info("更新过期的白名单状态: factoryId={}", factoryId);
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         return whitelistRepository.updateExpiredStatus(factoryId, LocalDateTime.now());
     }
 
@@ -422,6 +458,13 @@ public class WhitelistServiceImpl implements WhitelistService {
         String[] lines = csvData.split("\n");
         Long currentUserId = SecurityUtils.currentUserId();
 
+        for (int i = 1; i < lines.length; i++) {
+            String[] fields = lines[i].trim().split(",");
+            if (fields.length >= 4) {
+                FactoryRoleAssignment.requireRoleValue(userRepository, factoryId, fields[3].trim(), null);
+            }
+        }
+
         // 跳过标题行
         for (int i = 1; i < lines.length; i++) {
             String line = lines[i].trim();
@@ -483,13 +526,24 @@ public class WhitelistServiceImpl implements WhitelistService {
         return result;
     }
 
+    private void requireInvitationsEnabled() {
+        if (!phoneRegistrationEnabled) {
+            throw new BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
+                    .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
+        }
+    }
+
     @Override
     @Transactional
-    public Integer cleanupDeleted(Integer daysOld) {
-        log.info("清理已删除记录: daysOld={}", daysOld);
+    public Integer cleanupDeleted(String factoryId, Integer daysOld) {
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireHrWrite(permissionService, actor, factoryId);
+        FactoryRoleAssignment.requireInvitationAdministrator(actor, factoryId);
+        log.info("清理已删除记录: factoryId={}, daysOld={}", factoryId, daysOld);
         int days = daysOld != null ? daysOld : 30;
         LocalDateTime beforeDate = LocalDateTime.now().minusDays(days);
-        return whitelistRepository.cleanupDeleted(beforeDate);
+        return whitelistRepository.cleanupDeleted(factoryId, beforeDate);
     }
 
     @Override
@@ -503,9 +557,14 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public WhitelistDTO extendExpiration(String factoryId, Integer id, Integer days) {
         log.info("延长有效期: factoryId={}, id={}, days={}", factoryId, id, days);
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         Whitelist whitelist = whitelistRepository.findById(id)
                 .filter(w -> w.getFactoryId().equals(factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("白名单记录不存在: " + id));
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        FactoryRoleAssignment.requireInvitationAdministrator(actor, factoryId);
+        FactoryRoleAssignment.requireInvitationRenewal(actor, factoryId,
+                whitelist.getInvitedRoleCode(), whitelist.getPosition());
 
         LocalDateTime newExpiration;
         if (whitelist.getExpiresAt() == null || whitelist.getExpiresAt().isBefore(LocalDateTime.now())) {
@@ -608,4 +667,14 @@ public class WhitelistServiceImpl implements WhitelistService {
         }
         return role;
     }
+
+    // Keep validation errors in the batch's existing row feedback. Authorization is batch-wide.
+    private FactoryUserRole validRoleForAuthorization(String roleCode) {
+        try {
+            return parseInvitedRole(roleCode);
+        } catch (BusinessException invalidRole) {
+            return null;
+        }
+    }
+
 }

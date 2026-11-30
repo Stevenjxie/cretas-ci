@@ -6,11 +6,15 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.mobile.MobilePasswordService;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +38,9 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class MobilePasswordServiceImpl implements MobilePasswordService {
+
+    @Autowired
+    private JdbcTemplate organizationJdbc;
 
     private final UserRepository userRepository;
     private final SessionRepository sessionRepository;
@@ -98,7 +105,7 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
                     .withHint("请输入正确的当前密码").withHintTarget("oldPassword");
         }
 
-        // 更新密码
+        // User uses dirty-field updates, so this write leaves concurrent role and status changes intact.
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
 
@@ -109,8 +116,19 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     @Override
     @Transactional
     public void resetPassword(String factoryId, String username, String newPassword) {
+        FactoryRoleAssignment.lockUserAdministration(organizationJdbc, factoryId);
         User user = userRepository.findByFactoryIdAndUsername(factoryId, username)
                 .orElseThrow(() -> new ResourceNotFoundException("用户不存在"));
+        userRepository.refreshForAdministration(user);
+        if (user.getDeletedAt() != null || !factoryId.equals(user.getFactoryId())) {
+            throw new ResourceNotFoundException("用户不存在");
+        }
+        var actor = FactoryRoleAssignment.currentActor(userRepository);
+        if (actor != null && actor.type() == AuthenticatedActorType.FACTORY_USER
+                && !"factory_super_admin".equals(actor.role()) && !"hr_admin".equals(actor.role())) {
+            throw new BusinessException(403, "无权重置密码，需要管理员权限").withSeverity("error");
+        }
+        FactoryRoleAssignment.requireManage(actor, user);
 
         // 更新密码
         user.setPasswordHash(passwordEncoder.encode(newPassword));

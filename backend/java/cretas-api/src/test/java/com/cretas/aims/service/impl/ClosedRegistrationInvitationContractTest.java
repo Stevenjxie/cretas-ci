@@ -1,14 +1,18 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.dto.WhitelistDTO;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.Whitelist;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.WhitelistRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -16,11 +20,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** An invitation nobody can accept must not be created as if it would work. */
 class ClosedRegistrationInvitationContractTest {
 
     private final WhitelistRepository invitations = mock(WhitelistRepository.class);
+    private final UserRepository users = mock(UserRepository.class);
 
     @Test
     void closedRegistrationCreatesNoInvitationAndSaysWhatToDo() {
@@ -33,7 +39,15 @@ class ClosedRegistrationInvitationContractTest {
 
     @Test
     void openRegistrationStillCreatesTheInvitation() {
-        assertThat(service(true).batchAdd("F001", 77L, request()).getSuccessCount()).isEqualTo(1);
+        var user = new User();
+        user.setFactoryId("F001");
+        user.setRoleCode("hr_admin");
+        user.setIsActive(true);
+        when(users.findByIdAndFactoryId(77L, "F001")).thenReturn(Optional.of(user));
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 77L, "F001", "hr_admin");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            assertThat(service(true).batchAdd("F001", 77L, request()).getSuccessCount()).isEqualTo(1);
+        }
         verify(invitations).save(any(Whitelist.class));
     }
 
@@ -50,7 +64,7 @@ class ClosedRegistrationInvitationContractTest {
     }
 
     private WhitelistServiceImpl service(boolean registrationOpen) {
-        WhitelistServiceImpl service = new WhitelistServiceImpl(invitations, mock(UserRepository.class));
+        WhitelistServiceImpl service = new WhitelistServiceImpl(invitations, users);
         ReflectionTestUtils.setField(service, "phoneRegistrationEnabled", registrationOpen);
         return service;
     }

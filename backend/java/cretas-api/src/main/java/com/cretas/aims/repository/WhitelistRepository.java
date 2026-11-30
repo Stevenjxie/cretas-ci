@@ -142,9 +142,9 @@ public interface WhitelistRepository extends JpaRepository<Whitelist, Integer> {
      */
     @Modifying
     @Transactional
-    @Query("DELETE FROM Whitelist w WHERE w.status = 'DELETED' " +
+    @Query("DELETE FROM Whitelist w WHERE w.factoryId = :factoryId AND w.status = 'DELETED' " +
            "AND w.updatedAt < :beforeDate")
-    int cleanupDeleted(@Param("beforeDate") LocalDateTime beforeDate);
+    int cleanupDeleted(@Param("factoryId") String factoryId, @Param("beforeDate") LocalDateTime beforeDate);
 
     /**
      * 获取今日新增数量

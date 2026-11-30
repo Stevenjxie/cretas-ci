@@ -28,6 +28,7 @@ import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.UserAuthorizationState;
 import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
@@ -135,7 +136,9 @@ abstract class AccountSecurityTomcatSupport {
             MobileServiceImpl.class,
             MobileController.class,
             UserServiceImpl.class,
-            UserController.class
+            UserController.class,
+            com.cretas.aims.controller.WhitelistController.class,
+            com.cretas.aims.service.impl.WhitelistServiceImpl.class
     })
     static class Harness {
         @Bean PasswordEncoder passwordEncoder() {
@@ -203,6 +206,10 @@ abstract class AccountSecurityTomcatSupport {
         when(userRepository.findByIdAndFactoryId(anyLong(), anyString()))
                 .thenAnswer(call -> Optional.ofNullable(users.get(call.<Long>getArgument(0)))
                         .filter(user -> user.getFactoryId().equals(call.getArgument(1))));
+        when(userRepository.findAuthorizationState(anyLong(), anyString()))
+                .thenAnswer(call -> Optional.ofNullable(users.get(call.<Long>getArgument(0)))
+                        .filter(user -> user.getFactoryId().equals(call.getArgument(1)))
+                        .map(user -> new UserAuthorizationState(user.getRoleCode(), user.getIsActive())));
         when(userRepository.findByFactoryIdAndUsername(anyString(), anyString()))
                 .thenAnswer(call -> users.values().stream()
                         .filter(user -> user.getFactoryId().equals(call.getArgument(0))
@@ -228,6 +235,7 @@ abstract class AccountSecurityTomcatSupport {
         });
         when(permissionService.hasAnyPermission(any(), any(String[].class))).thenReturn(true);
         when(permissionService.hasAllPermissions(any(), any(String[].class))).thenReturn(true);
+        when(permissionService.hasFreshPermission(any(User.class), anyString())).thenReturn(true);
         when(factoryConfigService.isModuleEnabled(anyString(), anyString())).thenReturn(true);
         when(userModuleAccessService.canAccessModule(any(), anyString())).thenReturn(true);
         when(dataScopeResolver.resolve(anyLong())).thenReturn(com.cretas.aims.security.DataScopeContext.builder()

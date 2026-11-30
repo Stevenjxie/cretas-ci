@@ -8,6 +8,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.service.PermissionService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +39,9 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Autowired(required = false)
     private com.cretas.aims.service.platform.PlatformEmployeeModulePermissions employeeModulePermissions;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     /** 可配置默认岗位的权限码读工厂阈值; 没有这个 bean (单测直接 new) 时按默认名单。 */
     @Autowired(required = false)
@@ -521,6 +526,10 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     private boolean hasPermission(User user, String permissionCode, boolean useCache) {
+        return hasPermission(user, permissionCode, useCache, false);
+    }
+
+    private boolean hasPermission(User user, String permissionCode, boolean useCache, boolean refreshConfig) {
         if (user == null || permissionCode == null || permissionCode.isEmpty()) {
             return false;
         }
@@ -592,7 +601,7 @@ public class PermissionServiceImpl implements PermissionService {
         String module = parts[0];
         String action = parts[1];
 
-        if (!useCache) return resolveUserModulePermission(user, role, module, action);
+        if (!useCache) return resolveUserModulePermission(user, role, module, action, refreshConfig);
 
         // 缓存查询 (5min TTL)
         // 岗位也进缓存键: 无 id 的探针账号 (roleHasPermission) 只靠岗位区分, 不带岗位会把 A 岗位的答案发给 B 岗位
@@ -607,27 +616,41 @@ public class PermissionServiceImpl implements PermissionService {
             if (cached != null) return cached;
         }
 
-        boolean result = resolveUserModulePermission(user, role, module, action);
+        boolean result = resolveUserModulePermission(user, role, module, action, false);
         resolveCache.put(cacheKey, new long[]{now + CACHE_TTL_MS});
         resolveResult.put(cacheKey, result);
         return result;
     }
 
-    private boolean resolveUserModulePermission(User user, FactoryUserRole role, String module, String action) {
+    private boolean resolveUserModulePermission(User user, FactoryUserRole role, String module, String action,
+                                                boolean refreshConfig) {
         // 按 L2 → L1 → hardcoded fallback 顺序解析 permission level —— 唯一的一份链, 登录响应
         // modulePermissions (resolveModuleLevels) 也走它, ⛔ 不要在别处再抄一遍这三步。
         // A fresh authorization read must distinguish a successful empty result from an
         // unavailable repository.  Only successful empty rows may reach the hardcoded fallback.
-        String permType = resolveEffectiveLevel(user.getFactoryId(), role, module, null, true);
+        String permType = resolveEffectiveLevel(user.getFactoryId(), role, module, null, true, refreshConfig);
         // 审批码的默认授权要看前提 / 来源模块的<b>个人</b>有效级别 (#1580 权限独立审查 2): 岗位级的链不含个人覆盖
         if (employeeModulePermissions != null && APPROVAL_MODULES.contains(module)
-                && !approvalExplicitlyConfigured(user.getFactoryId(), role, module)) {
-            permType = approvalDefaultLevel(role, module, source -> employeeModulePermissions.apply(user, source,
-                    resolveEffectiveLevel(user.getFactoryId(), role, source, null, true)));
+                && !approvalExplicitlyConfigured(user.getFactoryId(), role, module, refreshConfig)) {
+            permType = approvalDefaultLevel(role, module, source -> applyEmployeePermission(user, source,
+                    resolveEffectiveLevel(user.getFactoryId(), role, source, null, true, refreshConfig),
+                    refreshConfig));
         }
-        if (employeeModulePermissions != null) permType = employeeModulePermissions.apply(user, module, permType);
+        if (employeeModulePermissions != null) {
+            permType = applyEmployeePermission(user, module, permType, refreshConfig);
+        }
 
         return checkAction(permType, action);
+    }
+
+    private String applyEmployeePermission(User user, String module, String baseLevel, boolean refreshConfig) {
+        return refreshConfig ? employeeModulePermissions.apply(user, module, baseLevel, true)
+                : employeeModulePermissions.apply(user, module, baseLevel);
+    }
+
+    @Override
+    public boolean hasFreshPermission(User user, String permissionCode) {
+        return hasPermission(user, permissionCode, false, true);
     }
 
     @Override
@@ -780,6 +803,11 @@ public class PermissionServiceImpl implements PermissionService {
      */
     private String resolveLayer2(String factoryId, String roleCode, String moduleCode,
                                  boolean requireAvailable) {
+        return resolveLayer2(factoryId, roleCode, moduleCode, requireAvailable, false);
+    }
+
+    private String resolveLayer2(String factoryId, String roleCode, String moduleCode,
+                                 boolean requireAvailable, boolean refreshConfig) {
         if (factoryConfigRepo == null) {
             if (requireAvailable) {
                 throw permissionConfigUnavailable(null);
@@ -789,6 +817,8 @@ public class PermissionServiceImpl implements PermissionService {
         try {
             List<FactoryModuleConfig> configs = factoryConfigRepo.findByFactoryIdAndConfigVersion(factoryId, 1);
             for (FactoryModuleConfig cfg : configs) {
+                // The pre-lock HTTP checks may have loaded these rows through OSIV.
+                if (refreshConfig) entityManager.refresh(cfg);
                 Map<String, Map<String, String>> override = cfg.getRoleModuleOverride();
                 if (override == null || override.isEmpty()) continue;
                 Map<String, String> roleOverrides = override.get(roleCode);
@@ -1039,6 +1069,11 @@ public class PermissionServiceImpl implements PermissionService {
 
     private String resolveEffectiveLevel(String factoryId, FactoryUserRole role, String module,
                                          LayerSnapshot snapshot, boolean requireAvailable) {
+        return resolveEffectiveLevel(factoryId, role, module, snapshot, requireAvailable, false);
+    }
+
+    private String resolveEffectiveLevel(String factoryId, FactoryUserRole role, String module,
+                                         LayerSnapshot snapshot, boolean requireAvailable, boolean refreshConfig) {
         if (isRetiredRestaurantModule(module)) {
             return null;
         }
@@ -1050,19 +1085,19 @@ public class PermissionServiceImpl implements PermissionService {
         // L2: factory-level override
         if (factoryId != null) {
             permType = snapshot != null ? snapshot.l2().get(module)
-                    : resolveLayer2(factoryId, role.name(), module, requireAvailable);
+                    : resolveLayer2(factoryId, role.name(), module, requireAvailable, refreshConfig);
         }
 
         // L1: platform global default (from DB, seeded by Flyway V20260419_01)
         if (permType == null) {
             permType = snapshot != null ? denormalizeLevel(snapshot.l1().get(module))
-                    : resolveLayer1(role.name(), module, requireAvailable);
+                    : resolveLayer1(role.name(), module, requireAvailable, refreshConfig);
         }
 
         // 审批码: L2 / L1 都没显式配置时用默认授权 (= 改动前的名单与模块门槛, 见 approvalDefaultLevel)
         if (permType == null && APPROVAL_MODULES.contains(module)) {
             return approvalDefaultLevel(role, module,
-                    source -> resolveEffectiveLevel(factoryId, role, source, snapshot, requireAvailable));
+                    source -> resolveEffectiveLevel(factoryId, role, source, snapshot, requireAvailable, refreshConfig));
         }
 
         // Fallback: hardcoded PERMISSION_MATRIX (safety net)
@@ -1112,9 +1147,10 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     /** 审批码在本厂 (L2) 或平台 (L1) 有没有显式配置。 */
-    private boolean approvalExplicitlyConfigured(String factoryId, FactoryUserRole role, String module) {
-        return (factoryId != null && resolveLayer2(factoryId, role.name(), module, true) != null)
-                || resolveLayer1(role.name(), module, true) != null;
+    private boolean approvalExplicitlyConfigured(String factoryId, FactoryUserRole role, String module,
+                                                 boolean refreshConfig) {
+        return (factoryId != null && resolveLayer2(factoryId, role.name(), module, true, refreshConfig) != null)
+                || resolveLayer1(role.name(), module, true, refreshConfig) != null;
     }
 
     /** L1 该角色的全部有效行, 一次查询, 值 normalize 成 rw/r/w/-. 查询失败 → 空 map (与 resolveLayer1 的 null 同义). */
@@ -1169,6 +1205,10 @@ public class PermissionServiceImpl implements PermissionService {
      * 返回 legacy-format level (read_write/read/write/none) 或 null.
      */
     private String resolveLayer1(String roleCode, String moduleCode, boolean requireAvailable) {
+        return resolveLayer1(roleCode, moduleCode, requireAvailable, false);
+    }
+
+    private String resolveLayer1(String roleCode, String moduleCode, boolean requireAvailable, boolean refreshConfig) {
         if (platformRepo == null) {
             if (requireAvailable) {
                 throw permissionConfigUnavailable(null);
@@ -1177,6 +1217,10 @@ public class PermissionServiceImpl implements PermissionService {
         }
         try {
             return platformRepo.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(roleCode, moduleCode)
+                .map(row -> {
+                    if (refreshConfig) entityManager.refresh(row);
+                    return row;
+                })
                 .map(PlatformRolePermission::getPermissionLevel)
                 .map(this::denormalizeLevel)  // DB 存 rw/r/w/-, checkAction 用 legacy format
                 .orElse(null);

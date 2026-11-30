@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool.gateway;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.utils.SecurityUtils;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -401,6 +403,7 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
         ToolCall toolCall = ToolCall.of(command.requestId(), command.toolName(), arguments);
         ToolExecutor executor = resolved.executor();
         try (SecurityUtils.Scope trustedUser = trustedUserScope(current);
+                AuthenticatedActor.ActorScope trustedActor = trustedActorScope(current);
                 PriceSensitiveContext.Scope ignored = PriceSensitiveContext.scopedSpecs(hiddenPriceSpecs(current))) {
             String rawResponse = executor.execute(
                     toolCall, trustedExecutionContext(command, current, resolved));
@@ -496,6 +499,19 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
             }
         }
         return SecurityUtils.trustedUserIdScope(null);
+    }
+
+    private static AuthenticatedActor.ActorScope trustedActorScope(RehydratedPrincipal current) {
+        var principal = current.principal();
+        if (principal.principalType() == PrincipalType.USER) {
+            long id = Long.parseLong(principal.principalId());
+            if (id > 0) {
+                String role = (String) current.executionContext().get("roleCode");
+                return AuthenticatedActor.trustedAsyncScope(
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, principal.tenantId(), role));
+            }
+        }
+        return AuthenticatedActor.trustedAsyncScope(null);
     }
 
     /** 本次工具调用要隐藏的价格口径 (S5-12: 默认名单口径 / 采购 / 采购或财务 分开判)。 */

@@ -56,6 +56,7 @@ class UserAccountManagementTest {
     @Mock private ExcelUtil excelUtil;
 
     private UserServiceImpl service;
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
 
     /** ⚠️ 用真的 UserMapper，⛔ 不 mock —— 「更新路径漏字段」的缺陷就长在 mapper 里， */
     /*     mock 掉它等于把被测的东西替换成一个必然正确的替身。 */
@@ -63,9 +64,17 @@ class UserAccountManagementTest {
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 90L, null, "super_admin"));
         service = new UserServiceImpl(userRepository, factoryRepository, userMapper,
                 passwordEncoder, excelUtil);
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeActorScope() {
+        actorScope.close();
     }
 
     private User existing() {

@@ -111,6 +111,9 @@ public class UserCreateTool extends AbstractBusinessTool {
 
         // 解析角色
         FactoryUserRole parsedRole = parseRole(roleStr);
+        if (parsedRole == null && roleStr != null && !roleStr.isBlank()) {
+            throw new IllegalArgumentException("无法识别所选工厂角色，请重新选择角色");
+        }
         createRequest.setRoleCode(parsedRole != null ? parsedRole : FactoryUserRole.operator);
 
         if (phone != null) {

@@ -9,6 +9,8 @@ import com.cretas.aims.repository.auth.UserMenuPermissionRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.security.ActorRef;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,12 +25,19 @@ public class PlatformEmployeeModulePermissions {
     private final UserRepository users;
     private final PlatformRolePermissionRepository globalPermissions;
     private final PlatformFactoryControlAuthority authority;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public Map<String, String> overrides(User user) {
+        return overrides(user, false);
+    }
+
+    private Map<String, String> overrides(User user, boolean refreshConfig) {
         if (user == null || user.getId() == null || user.getFactoryId() == null) return Map.of();
         Map<String, EnumMap<Action, Boolean>> values = new TreeMap<>();
         try {
             for (UserMenuPermission row : repository.findByFactoryIdAndUserId(user.getFactoryId(), String.valueOf(user.getId()))) {
+                if (refreshConfig) entityManager.refresh(row);
                 String code = row.getMenuCode();
                 if (code == null || !code.startsWith(PREFIX)) continue;
                 String key = code.substring(PREFIX.length());
@@ -64,9 +73,13 @@ public class PlatformEmployeeModulePermissions {
     }
 
     public String apply(User user, String module, String baseLevel) {
+        return apply(user, module, baseLevel, false);
+    }
+
+    public String apply(User user, String module, String baseLevel, boolean refreshConfig) {
         if (isRetiredRestaurantModule(module)) return "-";
         if (protectedRole(user)) return baseLevel;
-        return overrides(user).getOrDefault(module, baseLevel);
+        return overrides(user, refreshConfig).getOrDefault(module, baseLevel);
     }
 
     @Transactional

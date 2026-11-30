@@ -4,23 +4,37 @@ import com.cretas.aims.annotation.RateLimit;
 import com.cretas.aims.controller.MobileController;
 import com.cretas.aims.entity.PlatformAdmin;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.Whitelist;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.enums.Status;
 import com.cretas.aims.entity.enums.WhitelistStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Mockito;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 import java.lang.reflect.Method;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -36,10 +50,135 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
     private static final String INVITED = "13800138101";
     private static final String SHARED = "13800138102";
     private static final String UNKNOWN = "13800138199";
+    private static final DateTimeFormatter INVITATION_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Autowired private ServletWebServerApplicationContext serverContext;
 
     // ---------- registration ----------
+
+    private enum Renewal {
+        EXTEND, ROLELESS_UPDATE
+    }
+
+    @ParameterizedTest
+    @EnumSource(Renewal.class)
+    void hrCannotReopenInvitationsAtOrAboveItsRoleCeiling(Renewal renewal) {
+        String hr = invitationAdministrator("hr_admin");
+        assertInvitationCannotBeReopened(renewal, hr, FactoryUserRole.permission_admin, null);
+        assertInvitationCannotBeReopened(renewal, hr, FactoryUserRole.factory_super_admin, null);
+        assertInvitationCannotBeReopened(renewal, hr, FactoryUserRole.operator, "factory_admin");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Renewal.class)
+    void authorizedInvitationRenewalRestoresEligibility(Renewal renewal) {
+        String hr = invitationAdministrator("hr_admin");
+        String boss = invitationAdministrator("factory_super_admin");
+        assertInvitationCanBeReopened(renewal, hr, FactoryUserRole.operator, "包装线班长");
+        assertInvitationCanBeReopened(renewal, boss, FactoryUserRole.factory_super_admin, "factory_admin");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Renewal.class)
+    void previousHrTokenCannotRenewAnInvitationAfterTheCallerLosesWhitelistAccess(Renewal renewal) {
+        User caller = account(100L, "F001", "hr", null, "hr_admin");
+        Reply login = login("F001", "hr", PASSWORD);
+        assertThat(login.status()).as(login.raw()).isEqualTo(200);
+        caller.setRoleCode(FactoryUserRole.workshop_supervisor.name());
+        assertThat(FactoryUserRole.workshop_supervisor.getLevel()).isLessThan(FactoryUserRole.operator.getLevel());
+
+        assertInvitationCannotBeReopened(renewal, access(login), FactoryUserRole.operator, null);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Renewal.class)
+    void renewalRequiresAnInvitationInTheRequestedFactory(Renewal renewal) {
+        String hr = invitationAdministrator("hr_admin");
+        var row = expiredInvitation("F002", FactoryUserRole.operator, null);
+
+        Reply refused = renewInvitation(renewal, row, hr);
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(404);
+        Mockito.verify(whitelistRepository, never()).save(any(Whitelist.class));
+        assertThat(phaseOne(row.getPhoneNumber(), "F002").status()).isEqualTo(403);
+    }
+
+    @Test
+    void rolelessExpiryUpdateAlsoChecksTheCeilingForAnActiveInvitation() {
+        String hr = invitationAdministrator("hr_admin");
+        var row = expiredInvitation("F001", FactoryUserRole.factory_super_admin, null);
+        row.setStatus(WhitelistStatus.ACTIVE);
+        LocalDateTime oldExpiry = row.getExpiresAt();
+
+        Reply refused = send("PUT", "/F001/whitelist/" + row.getId(), hr,
+                Map.of("expiresAt", INVITATION_DATE.format(LocalDateTime.now().plusDays(30))));
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN");
+        Mockito.verify(whitelistRepository, never()).save(any(Whitelist.class));
+        assertThat(row.getExpiresAt()).isEqualTo(oldExpiry);
+        assertThat(phaseOne(row.getPhoneNumber(), "F001").status()).isEqualTo(403);
+    }
+
+    private String invitationAdministrator(String role) {
+        account(100L + users.size(), "F001", role, null, role);
+        Reply login = login("F001", role, PASSWORD);
+        assertThat(login.status()).as(login.raw()).isEqualTo(200);
+        return access(login);
+    }
+
+    private Whitelist expiredInvitation(String factoryId, FactoryUserRole role, String position) {
+        int index = invitations.size() + 1;
+        Whitelist row = invitation(factoryId, "1380013820" + index, role);
+        row.setId(index);
+        row.setPosition(position);
+        row.setStatus(WhitelistStatus.EXPIRED);
+        row.setExpiresAt(LocalDateTime.now().minusDays(1));
+        when(whitelistRepository.findById(index)).thenReturn(java.util.Optional.of(row));
+        when(whitelistRepository.save(any(Whitelist.class))).thenAnswer(call -> call.getArgument(0));
+        return row;
+    }
+
+    private Reply renewInvitation(Renewal renewal, Whitelist row, String accessToken) {
+        String path = "/F001/whitelist/" + row.getId();
+        return switch (renewal) {
+            case EXTEND -> send("PUT", path + "/extend?days=30", accessToken, null);
+            case ROLELESS_UPDATE -> send("PUT", path, accessToken,
+                    Map.of("status", "ACTIVE", "expiresAt", INVITATION_DATE.format(LocalDateTime.now().plusDays(30))));
+        };
+    }
+
+    private void assertInvitationCannotBeReopened(Renewal renewal, String accessToken, FactoryUserRole role,
+                                                   String position) {
+        Whitelist row = expiredInvitation("F001", role, position);
+        LocalDateTime oldExpiry = row.getExpiresAt();
+
+        Reply refused = renewInvitation(renewal, row, accessToken);
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_ROLE_ASSIGNMENT_FORBIDDEN");
+        Mockito.verify(whitelistRepository, never()).save(any(Whitelist.class));
+        assertThat(row.getStatus()).isEqualTo(WhitelistStatus.EXPIRED);
+        assertThat(row.getExpiresAt()).isEqualTo(oldExpiry);
+        Reply registration = phaseOne(row.getPhoneNumber(), "F001");
+        assertThat(registration.status()).as(registration.raw()).isEqualTo(403);
+        assertThat(registration.data().hasNonNull("tempToken")).isFalse();
+    }
+
+    private void assertInvitationCanBeReopened(Renewal renewal, String accessToken, FactoryUserRole role,
+                                               String position) {
+        Whitelist row = expiredInvitation("F001", role, position);
+        assertThat(phaseOne(row.getPhoneNumber(), "F001").status()).isEqualTo(403);
+        clearInvocations(whitelistRepository);
+
+        Reply restored = renewInvitation(renewal, row, accessToken);
+
+        assertThat(restored.status()).as(restored.raw()).isEqualTo(200);
+        Mockito.verify(whitelistRepository).save(row);
+        assertThat(restored.data().path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(restored.data().path("role").asText()).isEqualTo(role.name());
+        assertThat(phaseOne(row.getPhoneNumber(), "F001").status()).isEqualTo(200);
+    }
 
     @Test
     @DisplayName("invitation flow still works and phase one tells an unverified caller neither name nor role")
@@ -303,6 +442,167 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(refresh(refreshOf(worker)).status()).isEqualTo(401);
         assertThat(me(access(boss))).isEqualTo(200);
         assertThat(login("F001", "worker", "New-Pass-456").status()).isEqualTo(200);
+    }
+
+    @Test
+    void hrCannotResetAHigherRankedAccountPassword() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        Reply caller = login("F001", "hr", PASSWORD);
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=boss&newPassword=" + query("New-Pass-456"),
+                access(caller), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(403);
+        assertThat(reset.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        assertThat(login("F001", "boss", PASSWORD).status()).isEqualTo(200);
+    }
+
+    @Test
+    void hrCannotResetASameRankedPermissionAdminPassword() {
+        account(1L, "F001", "permission-account", null, "permission_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        Reply caller = login("F001", "hr", PASSWORD);
+        assertThat(caller.status()).isEqualTo(200);
+        org.mockito.Mockito.clearInvocations(userRepository);
+
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=permission-account&newPassword="
+                + query("New-Pass-456"), access(caller), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(403);
+        assertThat(reset.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+        assertThat(login("F001", "permission-account", PASSWORD).status()).isEqualTo(200);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"permission_admin", "factory_super_admin"})
+    void hrCannotChangeEmployeeCodesOfSameOrHigherRanks(String targetRole) {
+        var target = account(1L, "F001", "managed-user", null, targetRole);
+        target.setEmployeeCode("041");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+        clearInvocations(userRepository);
+
+        Reply refused = send("PUT", "/F001/users/1/employee-code?employeeCode=042", hr, null);
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        Mockito.verify(userRepository, never()).save(any(User.class));
+        Reply readBack = send("GET", "/F001/users/1", hr, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("employeeCode").asText()).isEqualTo("041");
+    }
+
+    @Test
+    void previousHrTokenCannotResetPasswordAfterTheCallerLosesResetAccess() {
+        User caller = account(100L, "F001", "hr", null, "hr_admin");
+        User target = account(101L, "F001", "worker", null, "operator");
+        Reply login = login("F001", "hr", PASSWORD);
+        assertThat(login.status()).as(login.raw()).isEqualTo(200);
+        caller.setRoleCode(FactoryUserRole.workshop_supervisor.name());
+        clearInvocations(userRepository);
+
+        Reply refused = post("/auth/reset-password?factoryId=F001&username=worker&newPassword="
+                + query("New-Pass-456"), access(login), null);
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        Mockito.verify(userRepository, never()).save(any(User.class));
+        assertThat(passwordEncoder.matches(PASSWORD, target.getPasswordHash())).isTrue();
+    }
+
+    @Test
+    void hrCanChangeAndReadBackALowerRankedEmployeeCode() {
+        var target = account(1L, "F001", "managed-user", null, "operator");
+        target.setEmployeeCode("041");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+
+        Reply updated = send("PUT", "/F001/users/1/employee-code?employeeCode=042", hr, null);
+
+        assertThat(updated.status()).as(updated.raw()).isEqualTo(200);
+        var writes = inOrder(jdbcTemplate, userRepository);
+        writes.verify(jdbcTemplate).query(contains("pg_advisory_xact_lock(hashtextextended('user-reporting:'"),
+                any(RowCallbackHandler.class), eq("F001"));
+        writes.verify(userRepository).findById(1L);
+        writes.verify(userRepository).save(target);
+        Reply readBack = send("GET", "/F001/users/1", hr, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("employeeCode").asText()).isEqualTo("042");
+    }
+
+    @Test
+    void genericRoleDemotionLetsHrEditDepartmentAndResetPassword() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        account(3L, "F001", "managed-user", null, "permission_admin").setPosition("permission_admin");
+        String boss = access(login("F001", "boss", PASSWORD));
+        String hr = access(login("F001", "hr", PASSWORD));
+        String path = "/F001/users/3";
+        String newPassword = "New-Pass-456";
+
+        Reply demoted = send("PUT", path, boss, Map.of("roleCode", "operator"));
+        assertThat(demoted.status()).as(demoted.raw()).isEqualTo(200);
+        Reply readBack = send("GET", path, boss, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+        assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
+
+        Reply edited = send("PUT", path, hr, Map.of("department", "包装车间"));
+        assertThat(edited.status()).as(edited.raw()).isEqualTo(200);
+        assertThat(send("GET", path, hr, null).data().path("departmentCode").asText()).isEqualTo("包装车间");
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=managed-user&newPassword="
+                + query(newPassword), hr, null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(200);
+        assertThat(login("F001", "managed-user", newPassword).status()).isEqualTo(200);
+        assertThat(login("F001", "managed-user", PASSWORD).status()).isEqualTo(401);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"permission_admin", "包装线班长"})
+    void bothRoleChangeEndpointsPreserveJobTitlesAndSyncRolePositions(String position) {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "generic-target", null, "permission_admin").setPosition(position);
+        account(3L, "F001", "dedicated-target", null, "permission_admin").setPosition(position);
+        String boss = access(login("F001", "boss", PASSWORD));
+        String expectedPosition = "permission_admin".equals(position) ? "operator" : position;
+
+        Reply generic = send("PUT", "/F001/users/2", boss, Map.of("roleCode", "operator"));
+        Reply dedicated = send("PUT", "/F001/users/3/role?newRole=operator", boss, null);
+        assertThat(generic.status()).as(generic.raw()).isEqualTo(200);
+        assertThat(dedicated.status()).as(dedicated.raw()).isEqualTo(200);
+        for (String path : List.of("/F001/users/2", "/F001/users/3")) {
+            Reply readBack = send("GET", path, boss, null);
+            assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+            assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+            assertThat(readBack.data().path("position").asText()).isEqualTo(expectedPosition);
+        }
+    }
+
+    @Test
+    void hrCannotManageAnAccountProtectedByItsHistoricalPosition() {
+        account(1L, "F001", "legacy-admin", null, "operator").setPosition("factory_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        String hr = access(login("F001", "hr", PASSWORD));
+        clearInvocations(userRepository);
+
+        Reply refused = send("PUT", "/F001/users/1", hr, Map.of("department", "包装车间"));
+
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(403);
+        assertThat(refused.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        Mockito.verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void dedicatedRoleEndpointCanRepairAnAlreadyDemotedAccount() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "legacy-admin", null, "operator").setPosition("permission_admin");
+        String boss = access(login("F001", "boss", PASSWORD));
+
+        Reply repaired = send("PUT", "/F001/users/2/role?newRole=operator", boss, null);
+
+        assertThat(repaired.status()).as(repaired.raw()).isEqualTo(200);
+        Reply readBack = send("GET", "/F001/users/2", boss, null);
+        assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
+        assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
+        assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
     }
 
     // ---------- helpers ----------

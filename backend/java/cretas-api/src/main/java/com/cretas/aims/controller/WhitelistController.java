@@ -341,7 +341,7 @@ public class WhitelistController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
             @RequestParam(defaultValue = "30") @Parameter(description = "删除多少天前的记录", example = "30") Integer daysOld) {
         log.info("清理已删除记录: factoryId={}, daysOld={}", factoryId, daysOld);
-        Integer count = whitelistService.cleanupDeleted(daysOld);
+        Integer count = whitelistService.cleanupDeleted(factoryId, daysOld);
         return ApiResponse.success(count);
     }
 
