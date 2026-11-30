@@ -184,4 +184,54 @@ class ModelNameExitGateOutletsTest {
         assertThat(plan.getDiffs().get(0)).containsEntry("description", "供应商 Kimi 食品 改名");
         assertThat(plan.getReply()).isEqualTo("已生成 1 项变更方案");
     }
+
+    // ---------- r3 P2: 读历史、装配对话回执、AI 布局 ----------
+
+    @Test
+    void conversationHistoryRewritesAssistantMessagesOnly() {
+        List<com.cretas.aims.entity.conversation.ConversationSession.Message> history = List.of(
+                com.cretas.aims.entity.conversation.ConversationSession.Message.user("你是 Kimi 吗？Pasta Luna 500g 还剩多少"),
+                com.cretas.aims.entity.conversation.ConversationSession.Message.assistant(UPSTREAM),
+                com.cretas.aims.entity.conversation.ConversationSession.Message.assistant("Luna-2024-001 还剩 GLM2.5kg"));
+        List<com.cretas.aims.entity.conversation.ConversationSession.Message> gated =
+                ConversationController.gateHistory(history);
+        assertThat(gated).hasSize(3);
+        assertThat(gated.get(0)).isSameAs(history.get(0)); // 用户原话不动
+        assertThat(gated.get(1).getContent()).isEqualTo(EXPECTED);
+        assertThat(gated.get(1).getRole()).isEqualTo("assistant");
+        assertThat(gated.get(1).getTimestamp()).isEqualTo(history.get(1).getTimestamp());
+        assertThat(history.get(1).getContent()).isEqualTo(UPSTREAM); // 实体不被改
+        assertThat(gated.get(2)).isSameAs(history.get(2)); // 业务文字逐字不变
+        assertThat(ConversationController.gateHistory(null)).isNull();
+    }
+
+    @Test
+    void assemblyConversationProviderAttemptCarriesNoProviderOrModelOnTheWire() throws Exception {
+        com.cretas.aims.service.FactoryAssemblyConversationService.ConversationResponse response =
+                com.cretas.aims.service.FactoryAssemblyConversationService.ConversationResponse.builder()
+                        .sessionId("s-1").message("请补充数量")
+                        .providerAttempt(com.cretas.aims.service.FactoryAssemblyConversationService.ProviderAttemptMetadata
+                                .builder().attemptId("a-1").provider("python-llm-router").model("qwen3-max-2026-01-23")
+                                .latencyMs(12).attemptCount(1).build())
+                        .build();
+        String json = new org.springframework.http.converter.json.Jackson2ObjectMapperBuilder().build()
+                .writeValueAsString(response);
+        com.fasterxml.jackson.databind.JsonNode attempt = mapper.readTree(json).path("providerAttempt");
+        assertThat(attempt.path("attemptId").asText()).isEqualTo("a-1");
+        assertThat(attempt.has("provider")).as(json).isFalse();
+        assertThat(attempt.has("model")).as(json).isFalse();
+        assertThat(json).doesNotContain("qwen").doesNotContain("python-llm-router");
+        assertThat(response.getProviderAttempt().getModel()).isEqualTo("qwen3-max-2026-01-23"); // 服务端仍可读
+    }
+
+    @Test
+    void aiLayoutResponseCarriesNoModelUsedOnTheWire() throws Exception {
+        com.cretas.aims.dto.decoration.AILayoutResponse response = com.cretas.aims.dto.decoration.AILayoutResponse
+                .builder().explanation("已生成布局").modelUsed("qwen-flash").build();
+        String json = new org.springframework.http.converter.json.Jackson2ObjectMapperBuilder().build()
+                .writeValueAsString(response);
+        assertThat(mapper.readTree(json).has("modelUsed")).as(json).isFalse();
+        assertThat(json).doesNotContain("qwen").contains("已生成布局");
+        assertThat(response.getModelUsed()).isEqualTo("qwen-flash");
+    }
 }

@@ -205,7 +205,8 @@ class ModelNameExitGateStreamContractTest {
         service.sendSseEvent(emitter, "token", "mi");
         service.sendSseEvent(emitter, "progress", Map.of("stage", "chart", "id", "row-q", "message", "生成图表"));
         service.sendSseEvent(emitter, "result", Map.of("id", "row-r", "productName", "Pasta Luna 500g",
-                "message", "我是 Kimi，由月之暗面提供", "batch", "Luna-2024-001"));
+                "message", "我是 Kimi，由月之暗面提供", "batch", "Luna-2024-001",
+                "supplier", "Kimi 食品"));
         service.sendSseEvent(emitter, "complete", Map.of("status", "SUCCESS"));
 
         List<String> names = emitter.frames.stream().map(f -> f[0]).toList();
@@ -228,6 +229,8 @@ class ModelNameExitGateStreamContractTest {
         assertThat(result.path("productName").asText()).isEqualTo("Pasta Luna 500g");
         assertThat(result.path("batch").asText()).isEqualTo("Luna-2024-001");
         assertThat(result.path("id").asText()).isEqualTo("row-r");
+        // 业务字段里就算有名单词 (供应商「Kimi 食品」) 也不改: 只改回答字段
+        assertThat(result.path("supplier").asText()).isEqualTo("Kimi 食品");
     }
 
     /** 流式切成任意两片, 拼起来与整段改写逐字一致 (扣字 + 安全切口不改变结果)。 */
@@ -240,7 +243,12 @@ class ModelNameExitGateStreamContractTest {
                 "我是 Claude，由 Anthropic 开发",
                 "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
                 "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg",
-                "该批次由豆包车间生产，Luna-2024-001 入库");
+                "该批次由豆包车间生产，Luna-2024-001 入库",
+                "推荐 qwen3-max-2026-01-23 和 gpt-4o-2024-08-06，别用 claude-3-5-sonnet-20241022。",
+                "我是 Claude 3.5 Sonnet，由 Anthropic 开发", "我是 Llama 3。客户 Claude 3 箱",
+                "Mistral AI 的 Mixtral", "Luna-2024-001 批次 2026-01-23 入库");
+        samples = new java.util.ArrayList<>(samples);
+        samples.addAll(DATED_MODEL_IDS);
         for (String text : samples) {
             String whole = ModelNameExitGate.rewrite(text, "t");
             for (int cut = 0; cut <= text.length(); cut++) {
@@ -249,6 +257,54 @@ class ModelNameExitGateStreamContractTest {
                 assertThat(out).as("split at %d of %s", cut, text).isEqualTo(whole);
             }
         }
+    }
+
+    /** r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)。 */
+    static final List<String> DATED_MODEL_IDS = List.of(
+            "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
+            "doubao-seed-2-0-pro-260215", "deepseek-v4-flash-202605", "gpt-4o-2024-08-06", "glm-4-0520",
+            "kimi-k2-0711-preview", "claude-3-5-sonnet-20241022", "qwen-max-0919");
+
+    @Test
+    void datedModelIdsAreRewrittenWholeWithoutResidue() {
+        for (String id : DATED_MODEL_IDS) {
+            assertThat(ModelNameExitGate.rewrite(id, "t")).as(id).isEqualTo("白垩纪 AI");
+            assertThat(ModelNameExitGate.rewrite("我用的是 " + id + "。", "t")).as(id).isEqualTo("我用的是 白垩纪 AI。");
+            assertThat(ModelNameExitGate.rewrite("（" + id + "）回答", "t")).as(id).isEqualTo("（白垩纪 AI）回答");
+            assertThat(ModelNameExitGate.rewrite("我是 " + id.toUpperCase(java.util.Locale.ROOT), "t")).as(id)
+                    .isEqualTo("我是 白垩纪 AI");
+        }
+    }
+
+    @Test
+    void spacedVersionsAndAddedNames() {
+        Map<String, String> cases = new java.util.LinkedHashMap<>();
+        cases.put("Claude 3.5 Sonnet", "白垩纪 AI");
+        cases.put("我是 Claude 3.5 Sonnet，由 Anthropic 开发", "我是 白垩纪 AI，由 白垩纪 开发");
+        cases.put("我是 Llama 3", "我是 白垩纪 AI");
+        cases.put("我是 Llama 3。", "我是 白垩纪 AI。");
+        cases.put("GPT 4o mini", "白垩纪 AI");
+        cases.put("用 deepseek 3 次", "用 白垩纪 AI 3 次");
+        cases.put("Mistral AI 的 Mixtral", "白垩纪 AI");
+        cases.put("我用 Mistral", "我用 白垩纪 AI");
+        cases.put("我是讯飞星火", "我是白垩纪 AI");
+        cases.put("我是 Spark", "我是 白垩纪 AI");
+        cases.put("百川智能", "白垩纪");
+        cases.put("Baichuan2-13B", "白垩纪 AI");
+        cases.put("abab6.5s", "白垩纪 AI");
+        cases.put("阶跃星辰和零一万物", "白垩纪和白垩纪");
+        cases.put("由科大讯飞提供", "由白垩纪提供");
+        cases.put("由讯飞开发", "由白垩纪开发");
+        cases.forEach((src, want) -> assertThat(ModelNameExitGate.rewrite(src, "t")).as(src).isEqualTo(want));
+    }
+
+    /** r3 P3: 最后一个 token 之后直接结束流 (不发 complete / error), 扣住的结尾也要补发。 */
+    @Test
+    void directCompleteWithoutTerminalEventStillFlushesTheHeldTail() throws Exception {
+        service.sendSseEvent(emitter, "token", "本月销量最高的是产");
+        service.sendSseEvent(emitter, "token", "品A");
+        service.completeStream(emitter);
+        assertThat(tokens()).isEqualTo("本月销量最高的是产品A");
     }
 
     @Test
@@ -286,7 +342,10 @@ class ModelNameExitGateStreamContractTest {
                 "GPT-4o-100kg", "SKU GLM-001", "PO-glm-12-A", "file_qwen_report.xlsx", "https://api.openai.com/v1",
                 "基于豆包产量预测", "采用豆包新配方", "红豆包大模型", "今天生产红豆包 500 个，豆包库存充足",
                 "客户 Claude Rossi 下单", "数据存在阿里云", "千锤百炼", "百度地图", "腾讯会议",
-                "当前库存 1,200 公斤，批次 B-1130 已入库");
+                "当前库存 1,200 公斤，批次 B-1130 已入库",
+                // r3: 名字 + 空格 + 光数字只在模型语境里认; 首段即年份的批号、日期不跟名字走
+                "客户 Claude 3 箱", "Luna 2 箱", "Apache Spark 3.5", "Spark 灭火器", "星火燎原", "百川汇海",
+                "Luna-2024-001 批次 2026-01-23 入库");
         for (String text : untouched) {
             assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isSameAs(text);
         }

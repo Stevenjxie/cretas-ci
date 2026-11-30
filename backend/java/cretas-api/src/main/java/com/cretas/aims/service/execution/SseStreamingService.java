@@ -786,7 +786,7 @@ public class SseStreamingService {
                         "cacheHit", false,
                         "totalLatencyMs", System.currentTimeMillis() - startTime
                 ));
-                emitter.complete();
+                completeStream(emitter);
                 return;
             }
 
@@ -876,7 +876,7 @@ public class SseStreamingService {
                                 "cacheHit", false,
                                 "totalLatencyMs", System.currentTimeMillis() - startTime
                         ));
-                        emitter.complete();
+                        completeStream(emitter);
                     }
                 }
                 return;
@@ -1025,7 +1025,7 @@ public class SseStreamingService {
                                 "cacheHit", false,
                                 "totalLatencyMs", System.currentTimeMillis() - startTime
                         ));
-                        emitter.complete();
+                        completeStream(emitter);
                         return;
                     }
                 } catch (Exception e) {
@@ -1083,7 +1083,7 @@ public class SseStreamingService {
                                 "cacheHit", false,
                                 "totalLatencyMs", System.currentTimeMillis() - startTime
                         ));
-                        emitter.complete();
+                        completeStream(emitter);
                         return;
                     }
                 } catch (Exception e) {
@@ -1361,7 +1361,7 @@ public class SseStreamingService {
                             "status", gateResponse.getStatus() != null ? gateResponse.getStatus() : "NOT_APPLICABLE",
                             "totalLatencyMs", System.currentTimeMillis() - startTime
                     ));
-                    emitter.complete();
+                    completeStream(emitter);
                     return;
                 }
             }
@@ -1458,7 +1458,7 @@ public class SseStreamingService {
             complete.put("sessionId", request.getSessionId());
         }
         sendSseEvent(emitter, "complete", complete);
-        emitter.complete();
+        completeStream(emitter);
     }
 
     private IntentExecuteResponse enrichNeedMoreInfo(IntentExecuteResponse response,
@@ -1553,7 +1553,7 @@ public class SseStreamingService {
                 "status", "NO_PERMISSION",
                 "totalLatencyMs", System.currentTimeMillis() - startTime
         ));
-        emitter.complete();
+        completeStream(emitter);
     }
 
     private String permissionDeniedMessage(String factoryId, AIIntentConfig intent, Long userId, String userRole) {
@@ -2232,7 +2232,7 @@ public class SseStreamingService {
                     try {
                         if (response == null || !response.isCompleteText()) {
                             sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
-                            emitter.complete();
+                            completeStream(emitter);
                             return;
                         }
                         String modelContent = redacted.restore(response.getContent());
@@ -2242,7 +2242,7 @@ public class SseStreamingService {
                                 ? response.getUsage().getTotalTokens() : null;
                         if (!AiOutputLanguage.valid(redacted.withoutRestoredNames(fullContent), language)) {
                             sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
-                            emitter.complete();
+                            completeStream(emitter);
                             return;
                         }
                         String finishReason = response.getChoices().getFirst().getFinishReason();
@@ -2264,7 +2264,7 @@ public class SseStreamingService {
                                 "finishReason", finishReason,
                                 "totalLatencyMs", System.currentTimeMillis() - startTime
                         ));
-                        emitter.complete();
+                        completeStream(emitter);
                     } catch (Exception e) {
                         log.debug("Error sending stream complete: {}", e.getMessage());
                     }
@@ -2289,7 +2289,7 @@ public class SseStreamingService {
                     "fullContent", fallback,
                     "totalLatencyMs", System.currentTimeMillis() - startTime
             ));
-            emitter.complete();
+            completeStream(emitter);
         }
     }
 
@@ -2341,7 +2341,7 @@ public class SseStreamingService {
             if (!ChatCompletionResponse.isCompleteText(answer.finishReason(), answer.content())
                     || !AiOutputLanguage.valid(redacted.withoutRestoredNames(content), language)) {
                 sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
-                emitter.complete();
+                completeStream(emitter);
                 return;
             }
             if (content != null && !content.isEmpty()) {
@@ -2370,7 +2370,7 @@ public class SseStreamingService {
             complete.put("finishReason", answer.finishReason());
             complete.put("totalLatencyMs", System.currentTimeMillis() - startTime);
             sendSseEvent(emitter, "complete", complete);
-            emitter.complete();
+            completeStream(emitter);
             log.info("F006 Mini question completed: userId={}, correlationId={}, usageAvailable={}",
                     userId, answer.correlationId(), answer.usage() != null);
         } catch (java.io.UncheckedIOException disconnected) {
@@ -2388,7 +2388,7 @@ public class SseStreamingService {
             // 说明先脱敏再下发 (两入口同一句; 本地通道地址 / 内部类名不出门)
             sendSseEvent(emitter, "error", Map.of("status", "FAILED",
                     "message", ErrorSanitizer.sanitize(unavailable.getMessage())));
-            emitter.complete();
+            completeStream(emitter);
         }
     }
 
@@ -2412,7 +2412,7 @@ public class SseStreamingService {
                 complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
                 complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
                 sendSseEvent(emitter, "complete", complete);
-                if (!lifecycle.cancellation.isCancelled()) emitter.complete();
+                if (!lifecycle.cancellation.isCancelled()) completeStream(emitter);
             } catch (IOException | IllegalStateException disconnected) {
                 log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
             } finally {
@@ -2533,7 +2533,7 @@ public class SseStreamingService {
                 "status", response.getStatus() != null ? response.getStatus() : "COMPLETED",
                 "cacheHit", false,
                 "totalLatencyMs", System.currentTimeMillis() - startTime));
-        emitter.complete();
+        completeStream(emitter);
     }
 
     void sendSseEvent(SseEmitter emitter, String eventName, Object data) throws IOException {
@@ -2579,6 +2579,25 @@ public class SseStreamingService {
             modelNameStreams.remove(emitter);
         }
         writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), cancellation);
+    }
+
+    /**
+     * 结束一条流 (本类里所有 {@code emitter.complete()} 都走这里): 没发 complete / error 就直接收尾时,
+     * 先把名字闸扣住的 token 结尾放出去 (r3 P3, 否则最后几个字会丢)。发过终止事件的流这里已经没有扣住的字。
+     */
+    void completeStream(SseEmitter emitter) {
+        ModelNameExitGate.Stream tokens = modelNameStreams.remove(emitter);
+        if (tokens != null) {
+            String tail = tokens.flush();
+            if (!tail.isEmpty()) {
+                try {
+                    writeWireEvent(emitter, "token", tail, null);
+                } catch (IOException | IllegalStateException disconnected) {
+                    log.debug("SSE 收尾补发扣住的结尾失败 (连接已断): {}", disconnected.getMessage());
+                }
+            }
+        }
+        emitter.complete();
     }
 
     private void writeWireEvent(SseEmitter emitter, String eventName, Object data,

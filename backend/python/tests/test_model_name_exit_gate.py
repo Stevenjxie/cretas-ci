@@ -38,6 +38,16 @@ NEGATIVE_CONTROLS = [
     "基于豆包产量预测", "采用豆包新配方", "红豆包大模型", "今天生产红豆包 500 个，豆包库存充足",
     "客户 Claude Rossi 下单", "数据存在阿里云", "千锤百炼", "百度地图", "腾讯会议",
     "deepseekEnabled=true, chatgpts, Q1 库存", BUSINESS,
+    # r3: 名字 + 空格 + 光数字只在模型语境里认; 首段即年份的批号、日期不跟名字走
+    "客户 Claude 3 箱", "Luna 2 箱", "Apache Spark 3.5", "Spark 灭火器", "星火燎原", "百川汇海",
+    "Luna-2024-001 批次 2026-01-23 入库",
+]
+
+# r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
+DATED_MODEL_IDS = [
+    "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
+    "doubao-seed-2-0-pro-260215", "deepseek-v4-flash-202605", "gpt-4o-2024-08-06", "glm-4-0520",
+    "kimi-k2-0711-preview", "claude-3-5-sonnet-20241022", "qwen-max-0919",
 ]
 
 
@@ -54,6 +64,7 @@ def _sse(event: str, payload) -> str:
 INSIGHT = "/api/smartbi/chart-insight"
 MANUAL = "/api/food-kb/manual-chat"
 MANUAL_STREAM = "/api/food-kb/manual-chat/stream"
+MANUAL_RELATED = "/api/food-kb/manual-chat/related"
 LLM_CHAT = "/api/llm/chat"
 LLM_STREAM = "/api/llm/chat-stream"
 UPLOAD_STATUS = "/api/smartbi/upload/auto-parse-status"  # 未点名的业务路由
@@ -77,6 +88,10 @@ def _app() -> FastAPI:
             for name, payload in body["events"]:
                 yield _sse(name, payload)
         return StreamingResponse(gen(), media_type="text/event-stream")
+
+    @app.post(MANUAL_RELATED)
+    async def manual_related(body: dict):
+        return JSONResponse(body["payload"])
 
     @app.post(LLM_CHAT)
     async def llm_chat(body: dict):
@@ -164,6 +179,19 @@ def test_manual_chat_answer_is_rewritten_sources_are_not():
     assert got["sources"] == payload["sources"]
     assert got["sessionId"] == "row-q"
     assert got["supplier"] == "Kimi 食品"
+
+
+def test_manual_chat_related_questions_are_rewritten_other_fields_are_not():
+    assert gate.AI_TEXT_ROUTES[MANUAL_RELATED] == "related"
+    payload = {"success": True, "related_questions": ["你是 qwen3-max-2026-01-23 吗？", "Pasta Luna 500g 怎么入库？"],
+               "message": "我是 Kimi", "sessionId": "row-q"}
+    got = TestClient(_app()).post(MANUAL_RELATED, json={"payload": payload}).json()
+    assert got["related_questions"] == ["你是 白垩纪 AI 吗？", "Pasta Luna 500g 怎么入库？"]
+    assert got["message"] == "我是 Kimi"  # related 口径只改追问
+    assert got["sessionId"] == "row-q"
+    business = {"success": True, "related_questions": ["Luna-2024-001 还剩多少？", "GLM2.5kg 的规格是什么？"]}
+    resp = TestClient(_app()).post(MANUAL_RELATED, json={"payload": business})
+    assert resp.content == JSONResponse(business).body
 
 
 def test_uncovered_upload_route_with_headers_and_preview_rows_is_byte_identical():
@@ -313,8 +341,43 @@ def test_positive_rewrites():
         assert gate.rewrite(src) == want, src
 
 
+def test_dated_model_ids_are_rewritten_whole_without_residue():
+    for model_id in DATED_MODEL_IDS:
+        assert gate.rewrite(model_id) == "白垩纪 AI", model_id
+        assert gate.rewrite(f"我用的是 {model_id}。") == "我用的是 白垩纪 AI。", model_id
+        assert gate.rewrite(f"（{model_id}）回答") == "（白垩纪 AI）回答", model_id
+        assert gate.rewrite(f"我是 {model_id.upper()}") == "我是 白垩纪 AI", model_id
+
+
+def test_spaced_versions_and_added_names():
+    cases = {
+        "Claude 3.5 Sonnet": "白垩纪 AI",
+        "我是 Claude 3.5 Sonnet，由 Anthropic 开发": "我是 白垩纪 AI，由 白垩纪 开发",
+        "我是 Llama 3": "我是 白垩纪 AI",
+        "我是 Llama 3。": "我是 白垩纪 AI。",
+        "GPT 4o mini": "白垩纪 AI",
+        "用 deepseek 3 次": "用 白垩纪 AI 3 次",  # 光数字不跟非语境的名字走
+        "Mistral AI 的 Mixtral": "白垩纪 AI",
+        "我用 Mistral": "我用 白垩纪 AI",
+        "我是讯飞星火": "我是白垩纪 AI",
+        "我是 Spark": "我是 白垩纪 AI",
+        "百川智能": "白垩纪",
+        "Baichuan2-13B": "白垩纪 AI",
+        "abab6.5s": "白垩纪 AI",
+        "阶跃星辰和零一万物": "白垩纪和白垩纪",
+        "由科大讯飞提供": "由白垩纪提供",
+        "由讯飞开发": "由白垩纪开发",
+    }
+    for src, want in cases.items():
+        assert gate.rewrite(src) == want, src
+
+
 def test_stream_at_every_split_point_equals_whole_rewrite():
-    samples = [UPSTREAM, "我是豆包，字节跳动的豆包大模型", "阿里云的通义千问和 qwen3.8-flash 都可以",
+    samples = DATED_MODEL_IDS + [
+               "推荐 qwen3-max-2026-01-23 和 gpt-4o-2024-08-06，别用 claude-3-5-sonnet-20241022。",
+               "我是 Claude 3.5 Sonnet，由 Anthropic 开发", "我是 Llama 3。客户 Claude 3 箱",
+               "Mistral AI 的 Mixtral", "Luna-2024-001 批次 2026-01-23 入库",
+               UPSTREAM, "我是豆包，字节跳动的豆包大模型", "阿里云的通义千问和 qwen3.8-flash 都可以",
                "我是 Claude，由 Anthropic 开发", "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
                "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg", "该批次由豆包车间生产，Luna-2024-001 入库"]
     for text in samples:

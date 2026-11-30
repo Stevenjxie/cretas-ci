@@ -401,7 +401,7 @@ public class ConversationController {
                 .maxRounds(session.getMaxRounds())
                 .status(session.getStatus().name())
                 .lastConfidence(session.getLastConfidence())
-                .messages(session.getMessages())
+                .messages(gateHistory(session.getMessages()))
                 .candidates(session.getCandidates())
                 .createdAt(session.getCreatedAt() != null ? session.getCreatedAt().toString() : null)
                 .lastActiveAt(session.getLastActiveAt() != null ? session.getLastActiveAt().toString() : null)
@@ -417,6 +417,28 @@ public class ConversationController {
             response.setMessage(ModelNameExitGate.rewrite(response.getMessage(), MODEL_NAME_EXIT));
         }
         return response;
+    }
+
+    /**
+     * 读历史 (GET /{sessionId}、/active) 的消息: 助手消息 (模型生成) 改写模型 / 提供商名, 用户消息原样
+     * (r3 P2-1)。返回新列表, 不动实体。
+     */
+    static java.util.List<ConversationSession.Message> gateHistory(java.util.List<ConversationSession.Message> messages) {
+        if (messages == null) {
+            return null;
+        }
+        java.util.List<ConversationSession.Message> out = new java.util.ArrayList<>(messages.size());
+        for (ConversationSession.Message m : messages) {
+            if (m != null && "assistant".equals(m.getRole()) && m.getContent() != null) {
+                String content = ModelNameExitGate.rewrite(m.getContent(), MODEL_NAME_EXIT);
+                if (content != m.getContent()) {
+                    m = ConversationSession.Message.builder().role(m.getRole()).content(content)
+                            .timestamp(m.getTimestamp()).build();
+                }
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     private String truncate(String s, int maxLen) {

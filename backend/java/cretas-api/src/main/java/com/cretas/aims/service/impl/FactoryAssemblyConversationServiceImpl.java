@@ -1228,6 +1228,8 @@ public class FactoryAssemblyConversationServiceImpl implements FactoryAssemblyCo
             if (call == null || call.hasError() || call.getContent() == null || call.getContent().isBlank()) {
                 throw new IllegalStateException("provider returned no extraction result");
             }
+            log.info("LLM 参数提取完成: session={}, attempt={}, model={}",
+                    session.getSessionId(), attemptId, call.getModel());
             ProviderAttemptMetadata metadata = ProviderAttemptMetadata.builder()
                     .attemptId(attemptId)
                     .provider("python-llm-router")

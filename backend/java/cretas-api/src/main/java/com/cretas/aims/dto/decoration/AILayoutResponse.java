@@ -39,7 +39,8 @@ public class AILayoutResponse {
     @Schema(description = "生成耗时(毫秒)", example = "1500")
     private Long generationTimeMs;
 
-    @Schema(description = "使用的AI模型 (来自 PythonLLMClient slot 路由)", example = "qwen-flash")
+    /** 服务端内部 / 测试用, 不出线路 (AI-NAME-EXIT-GATE-1130 r3: 用户看不到模型名; 只进服务端日志)。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String modelUsed;
 
     @Schema(description = "后续指令建议 (字符串数组，对齐前端 suggestions: string[])")

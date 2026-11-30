@@ -225,7 +225,11 @@ public interface FactoryAssemblyConversationService {
     @AllArgsConstructor
     class ProviderAttemptMetadata {
         private String attemptId;
+        /** 服务端内部 (回执 / 日志) 用, 不出线路 (AI-NAME-EXIT-GATE-1130 r3: 用户看不到模型 / 提供商名)。 */
+        @com.fasterxml.jackson.annotation.JsonIgnore
         private String provider;
+        /** 同上: 真实模型名只进服务端回执与日志。 */
+        @com.fasterxml.jackson.annotation.JsonIgnore
         private String model;
         private long latencyMs;
         private int attemptCount;

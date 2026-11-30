@@ -97,26 +97,37 @@ _LLB = r"(?<![A-Za-z0-9_/\\])(?<![A-Za-z0-9][-.])"
 _RB = r"(?![A-Za-z0-9_/\\])(?![-.][A-Za-z0-9])"
 _CJK_LETTER = r"[一-鿿]"
 _SP = r"[ \t]*"
-_SEG_NUM = r"(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})*[obk]?(?![0-9]))"
+_SEG_NUM = r"(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})*[obks]?(?![0-9]))"
 _SEG_WORD = r"(?:" + _alt(_VERSION_SUFFIXES) + r")(?![A-Za-z])"
-_TAIL = r"(?:[-_]?" + _SEG_NUM + r"|[-_]" + _SEG_WORD + r")(?:[-_]" + _SEG_NUM + r"|[-_]" + _SEG_WORD + r")*"
+# r3 P1: 日期段 (0902 / 20241022 / 2026-01-23) 只认在第一段之后, 所以 Luna-2024-001 这种首段即年份的批号不动
+_SEG_DATE = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4,8})(?![0-9])"
+_TAIL = (r"(?:[-_]?" + _SEG_NUM + r"|[-_]" + _SEG_WORD + r")(?:[-_]" + _SEG_NUM + r"|[-_]" + _SEG_WORD
+         + r"|[-_]" + _SEG_DATE + r")*")
+# r3 P3: 带空格的写法。「数字 + 已知词」(Claude 3.5 Sonnet) 到处认; 光一个数字 (Llama 3) 只在已确定的模型语境里认
+_SP_WORD_TAIL = r"(?: " + _SEG_NUM + r"(?: " + _SEG_WORD + r")+)"
+_SP_NUM_TAIL = r"(?: " + _SEG_NUM + r")"
+_TAIL_ANY = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r"|" + _SP_NUM_TAIL + r")"
+_TAIL_WORD = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r")"
 _SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
                       for s in sorted(_SUFFIX, key=len, reverse=True))
 
 _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt(_LINKS) + r")" + _SP
-       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")(?:" + _TAIL + r")?" + _RB
+       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
-_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<selfl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL
-            + r")?" + _RB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
+_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY
+            + r"?" + _RB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
-_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")(?:" + _TAIL + r")?" + _RB
+_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
 _CJK = r"(?P<cjk>" + _alt(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r")"
-_SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL + r")?|(?:(?<!" + _CJK_LETTER
+_SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + r"?|(?:(?<!" + _CJK_LETTER
         + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
-_VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL + r")" + _RB
+_VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + _RB
 
 _PATTERN = re.compile("|".join([_PV, _SELF_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)
+# 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」时先扣住, 空格写法的版本尾巴可能还在路上
+_SPACED_HOLD = re.compile(_LLB + r"(?P<term>" + _alt(_LATIN_TERMS) + r")(?:" + _TAIL
+                          + r")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}| )\Z", re.IGNORECASE)
 
 
 def _build_trigger_prefixes() -> Tuple[set, int]:
@@ -223,6 +234,17 @@ def _full_term_at_start(s: str) -> Optional[str]:
     return None
 
 
+def _with_leading_trigger(low: str, p: int, full: str, hold: int) -> int:
+    """「阿里云的」+「qwen3.8-fl」: 名字前面的厂商 / 我是 / 由 也要一起扣住。"""
+    n = len(low)
+    virtual = low[:p] + full
+    vlen = len(virtual)
+    for ln in range(min(_MAX_TRIGGER, vlen), len(full), -1):
+        if virtual[vlen - ln:] in _TRIGGER_PREFIXES:
+            return max(hold, n - (vlen - ln))
+    return hold
+
+
 def hold_length(buf: str) -> int:
     """结尾可能是名字 / 语境组合开头的长度 (要先扣住等下一片)。与 Java ``ModelNameExitGate.holdLength`` 相同。"""
     n = len(buf)
@@ -239,13 +261,11 @@ def hold_length(buf: str) -> int:
         if full is not None or _is_term_prefix(run):
             hold = n - p
             if full is not None:
-                virtual = low[:p] + full
-                vlen = len(virtual)
-                for ln in range(min(_MAX_TRIGGER, vlen), len(full), -1):
-                    if virtual[vlen - ln:] in _TRIGGER_PREFIXES:
-                        hold = max(hold, n - (vlen - ln))
-                        break
+                hold = _with_leading_trigger(low, p, full, hold)
             break
+    spaced = _SPACED_HOLD.search(low, max(0, n - _MAX_LATIN_HOLD))
+    if spaced is not None and n - spaced.start() > hold:
+        hold = _with_leading_trigger(low, spaced.start(), spaced.group("term").lower(), n - spaced.start())
     for ln in range(min(_MAX_TRIGGER, n), hold, -1):
         if low[n - ln:] in _TRIGGER_PREFIXES:
             hold = ln
@@ -358,6 +378,19 @@ def rewrite_completion(obj: Any, exit_name: str) -> Tuple[Any, bool]:
             changed = True
         new["choices"][i]["message"]["content"] = out
     return new, changed
+
+
+def rewrite_related(obj: Any, exit_name: str) -> Tuple[Any, bool]:
+    """/api/food-kb/manual-chat/related 响应: 只改顶层 ``related_questions`` (模型生成的追问) 字符串列表。"""
+    if not isinstance(obj, dict) or not isinstance(obj.get("related_questions"), list):
+        return obj, False
+    questions = obj["related_questions"]
+    out = [rewrite(q, exit_name) if isinstance(q, str) else q for q in questions]
+    if all(a is b for a, b in zip(out, questions)):
+        return obj, False
+    new = dict(obj)
+    new["related_questions"] = out
+    return new, True
 
 
 # ---------------------------------------------------------------- SSE
@@ -521,6 +554,8 @@ AI_TEXT_ROUTES: Dict[str, str] = {
     "/api/insight/generate-stream": "answer",
     "/api/food-kb/manual-chat": "answer",
     "/api/food-kb/manual-chat/stream": "answer",
+    # r3 P3: 回答之后另取的追问 (模型生成); 只改 related_questions
+    "/api/food-kb/manual-chat/related": "related",
     "/api/llm/chat": "completion",
     "/api/llm/chat-stream": "completion",
 }
@@ -586,6 +621,8 @@ class ModelNameExitGateMiddleware:
                     obj = json.loads(raw.decode("utf-8"))
                     if completion:
                         new, changed = rewrite_completion(obj, self.exit_name + "-completion")
+                    elif profile == "related":
+                        new, changed = rewrite_related(obj, self.exit_name + "-related")
                     else:
                         new, changed = rewrite_answer_fields(obj, self.exit_name + "-json")
                     if changed:

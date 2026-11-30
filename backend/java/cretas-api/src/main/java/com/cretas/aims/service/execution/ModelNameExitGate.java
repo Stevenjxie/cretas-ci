@@ -65,6 +65,7 @@ public final class ModelNameExitGate {
     /** 改写已发出文字的左边界只看前 2 个字符。 */
     private static final int CONTEXT_CHARS = 2;
     private static final Pattern PATTERN;
+    private static final Pattern SPACED_HOLD;
     /** 回答对象 / SSE 事件里属于 AI 回答文字的键 (名单 answer_fields); 其余键一律不动。 */
     static final List<String> ANSWER_FIELDS;
 
@@ -118,9 +119,18 @@ public final class ModelNameExitGate {
         String rb = "(?![A-Za-z0-9_/\\\\])(?![-.][A-Za-z0-9])";
         String cjkLetter = "[\\u4e00-\\u9fff]";
         String sp = "[ \\t]*";
-        String segNum = "(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\\.[0-9]{1,2})*[obk]?(?![0-9]))";
+        String segNum = "(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\\.[0-9]{1,2})*[obks]?(?![0-9]))";
         String segWord = "(?:" + alternation(versionSuffixes) + ")(?![A-Za-z])";
-        String tail = "(?:[-_]?" + segNum + "|[-_]" + segWord + ")(?:[-_]" + segNum + "|[-_]" + segWord + ")*";
+        // r3 P1: 日期段 (0902 / 20241022 / 2026-01-23) 只认在第一段之后, 所以 Luna-2024-001 这种首段即年份的批号不动
+        String segDate = "(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4,8})(?![0-9])";
+        String tail = "(?:[-_]?" + segNum + "|[-_]" + segWord + ")(?:[-_]" + segNum + "|[-_]" + segWord
+                + "|[-_]" + segDate + ")*";
+        // r3 P3: 带空格的写法。「数字 + 已知词」(Claude 3.5 Sonnet) 到处认; 光一个数字 (Llama 3) 只在已确定的模型语境
+        // (我是 X / 某厂商的 X) 里认, 免得「deepseek 3 次」「客户 Claude 3 箱」被吃掉数字
+        String spWordTail = "(?: " + segNum + "(?: " + segWord + ")+)";
+        String spNumTail = "(?: " + segNum + ")";
+        String tailAny = "(?:" + tail + "|" + spWordTail + "|" + spNumTail + ")";
+        String tailWord = "(?:" + tail + "|" + spWordTail + ")";
         StringBuilder suffix = new StringBuilder();
         for (String s : sorted(modelSuffix)) {
             if (suffix.length() > 0) suffix.append('|');
@@ -129,20 +139,23 @@ public final class ModelNameExitGate {
         }
 
         String pv = llb + "(?<pvp>(?:" + alternation(providersAll) + ")" + sp + "(?:" + alternation(links) + ")" + sp
-                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")(?:" + tail + ")?" + rb
+                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
         String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<selfl>" + alternation(ctxLatin)
-                + ")(?:" + tail + ")?" + rb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
+                + ")" + tailAny + "?" + rb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
-        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")(?:" + tail + ")?" + rb;
+        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb;
         String cjk = "(?<cjk>" + alternation(concat(alwaysCjkModel, alwaysCjkProvider)) + ")";
-        String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")(?:" + tail + ")?|(?:(?<!" + cjkLetter
+        String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")" + tailWord + "?|(?:(?<!" + cjkLetter
                 + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
                 + suffix + "))";
-        String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")(?:" + tail + ")" + rb;
+        String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")" + tailWord + rb;
         PATTERN = Pattern.compile(String.join("|", pv, self, maker, latin, cjk, sfx, versioned),
                 Pattern.CASE_INSENSITIVE);
+        // 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」时先扣住, 空格写法的版本尾巴可能还在路上
+        SPACED_HOLD = Pattern.compile(llb + "(?<term>" + alternation(LATIN_TERMS) + ")(?:" + tail
+                + ")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}| )\\z", Pattern.CASE_INSENSITIVE);
 
         // 流式扣尾: 会跨片的组合 (中文名 / 我是X / X大模型 / 由X开发 / 某厂商的某模型) 的全部前缀
         List<String> triggers = new ArrayList<>(concat(alwaysCjkModel, alwaysCjkProvider));
@@ -334,24 +347,34 @@ public final class ModelNameExitGate {
             String full = fullTermAtStart(run);
             if (full != null || isTermPrefix(run)) {
                 hold = len - p;
-                if (full != null) {
-                    // 「阿里云的」+「qwen3.8-fl」: 名字前面的厂商 / 我是 / 由 也要一起扣住
-                    String virtual = lower.substring(0, p) + full;
-                    int vlen = virtual.length();
-                    for (int l = Math.min(maxTrigger, vlen); l > full.length(); l--) {
-                        if (TRIGGER_PREFIXES.contains(virtual.substring(vlen - l))) {
-                            hold = Math.max(hold, len - (vlen - l));
-                            break;
-                        }
-                    }
-                }
+                if (full != null) hold = withLeadingTrigger(lower, p, full, hold);
                 break;
             }
+        }
+        Matcher spaced = SPACED_HOLD.matcher(lower);
+        spaced.useTransparentBounds(true);
+        spaced.region(Math.max(0, len - MAX_LATIN_HOLD), len);
+        if (spaced.find() && len - spaced.start() > hold) {
+            hold = withLeadingTrigger(lower, spaced.start(), spaced.group("term").toLowerCase(Locale.ROOT),
+                    len - spaced.start());
         }
         for (int l = Math.min(maxTrigger, len); l > hold; l--) {
             if (TRIGGER_PREFIXES.contains(lower.substring(len - l))) {
                 hold = l;
                 break;
+            }
+        }
+        return hold;
+    }
+
+    /** 「阿里云的」+「qwen3.8-fl」: 名字前面的厂商 / 我是 / 由 也要一起扣住。 */
+    private static int withLeadingTrigger(String lower, int p, String full, int hold) {
+        int len = lower.length();
+        String virtual = lower.substring(0, p) + full;
+        int vlen = virtual.length();
+        for (int l = Math.min(maxTrigger, vlen); l > full.length(); l--) {
+            if (TRIGGER_PREFIXES.contains(virtual.substring(vlen - l))) {
+                return Math.max(hold, len - (vlen - l));
             }
         }
         return hold;
