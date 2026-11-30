@@ -1,9 +1,10 @@
 import { get, put } from './request';
 
-export type ReconStatus = 'NOT_CONFIGURED' | 'NOT_MEASURED' | 'PENDING' | 'MEASURED' | 'PARTIAL' | 'FAILED';
+export type ReconStatus = 'NOT_CONFIGURED' | 'NOT_MEASURED' | 'PENDING' | 'MEASURED' | 'PARTIAL' | 'FAILED'
+  | 'MISSING_SOURCE';
 type ReconSource = 'OUTPUT_BY_DAY' | 'OUTPUT_BY_LOT';
 type ReconReason = 'NO_MATCHING_SOURCE' | 'MISSING_SOURCE' | 'INCOMPLETE_SOURCE' | 'DUPLICATE_SOURCE'
-  | 'UNIT_UNAVAILABLE' | 'INPUT_LIMIT' | 'UNVERIFIED_UPLOAD';
+  | 'UNIT_UNAVAILABLE' | 'INPUT_LIMIT' | 'UNVERIFIED_UPLOAD' | 'MISSING_RECORDED_OUTPUT';
 
 interface Side {
   file: string;
@@ -12,18 +13,31 @@ interface Side {
   quantity: number | null;
 }
 
+export interface ReconUnchecked {
+  date: string | null;
+  source: ReconSource | null;
+  reason: ReconReason;
+  sourceName?: string | null;
+  code?: string | null;
+  batch?: string | null;
+}
+
 export interface ImportReconSummary {
   status: ReconStatus;
   run: {
     checkedDays: number;
     differences: number;
     omitted: number;
-    unchecked: { date: string | null; source: ReconSource | null; reason: ReconReason }[];
+    unchecked: ReconUnchecked[];
+    checkedBatches?: number;
   } | null;
   openCount: number;
   tolerance?: ImportReconTolerance;
   canEditTolerance?: boolean;
-  differences: { date: string; code: string; unit: 'BOX' | 'KG'; day: Side; lot: Side; difference: number }[];
+  differences: {
+    date: string; code: string; unit: 'BOX' | 'KG'; day: Side; lot: Side; difference: number;
+    batch?: string | null; recorded?: boolean;
+  }[];
 }
 
 export interface ImportReconTolerance {

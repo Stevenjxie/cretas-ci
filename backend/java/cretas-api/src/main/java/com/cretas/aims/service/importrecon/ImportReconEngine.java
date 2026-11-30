@@ -18,16 +18,47 @@ final class ImportReconEngine {
     enum Role { OUTPUT_BY_DAY, OUTPUT_BY_LOT }
     enum Unit { BOX, KG }
     enum Reason { NO_MATCHING_SOURCE, MISSING_SOURCE, INCOMPLETE_SOURCE, DUPLICATE_SOURCE, UNIT_UNAVAILABLE, INPUT_LIMIT,
-        UNVERIFIED_UPLOAD }
+        UNVERIFIED_UPLOAD, MISSING_RECORDED_OUTPUT }
 
     record Profile(Role role, String dateColumn, String codeColumn, String lotColumn, String quantityColumn, Unit unit) {}
     record Sheet(String name, String signature, int expectedRows, List<Long> readings, List<Long> observed) {}
     record Workbook(String hash, String name, List<Sheet> sheets) {}
     record Row(int index, String date, String code, String lot, String quantity) {}
-    record Unchecked(LocalDate date, Role source, Reason reason) {}
-    record Key(LocalDate date, String code) {}
+    record Unchecked(LocalDate date, Role source, Reason reason, String sourceName, String code, String batch) {
+        Unchecked(LocalDate date, Role source, Reason reason) {
+            this(date, source, reason, null, null, null);
+        }
+    }
+    record Key(LocalDate date, String code, String batch) {
+        Key(LocalDate date, String code) {
+            this(date, code, null);
+        }
+    }
     record Side(String file, List<String> sheets, List<String> lots, BigDecimal quantity) {}
-    record Difference(LocalDate date, String code, Unit unit, Side day, Side lot, BigDecimal difference) {}
+    record Difference(LocalDate date, String code, Unit unit, Side day, Side lot, BigDecimal difference,
+                      String batch, boolean recorded) {
+        Difference(LocalDate date, String code, Unit unit, Side day, Side lot, BigDecimal difference) {
+            this(date, code, unit, day, lot, difference, null, false);
+        }
+    }
+    record SavedOutput(LocalDate date, String code, String batch, BigDecimal quantity, Unit unit) {}
+    record RecordedScope(LocalDate from, LocalDate to, String daySource, String batchSource, Long uploadId,
+                         Profile uploadProfile) {
+        String name(Role role) {
+            return role == Role.OUTPUT_BY_DAY ? daySource : batchSource;
+        }
+    }
+    record RecordedResult(int checkedDays, int checkedBatches, int found, List<Unchecked> unchecked,
+                          List<Difference> differences) {
+        static RecordedResult unchecked(Reason reason) {
+            return new RecordedResult(0, 0, 0, List.of(new Unchecked(null, null, reason)), List.of());
+        }
+
+        String status() {
+            if (checkedDays == 0 && checkedBatches == 0) return "NOT_MEASURED";
+            return unchecked.isEmpty() ? "MEASURED" : "PARTIAL";
+        }
+    }
     record Result(int checkedDays, int found, List<Unchecked> unchecked, List<Difference> differences, Set<Key> matched) {
         static Result unchecked(Reason reason) {
             return new Result(0, 0, List.of(new Unchecked(null, null, reason)), List.of(), Set.of());
@@ -46,8 +77,8 @@ final class ImportReconEngine {
         Unit unit;
         boolean mixedUnits;
 
-        void add(Sheet sheet, String lot, BigDecimal value, Unit rowUnit) {
-            sheets.add(sheet.name());
+        void add(String sheet, String lot, BigDecimal value, Unit rowUnit) {
+            if (sheet != null) sheets.add(sheet);
             if (lot != null && lots.size() < 50) lots.add(lot);
             quantity = quantity.add(value);
             if (unit != null && unit != rowUnit) mixedUnits = true;
@@ -62,6 +93,7 @@ final class ImportReconEngine {
     private static final class SourceFile {
         final Workbook workbook;
         final Map<LocalDate, Map<String, Total>> days = new HashMap<>();
+        final Map<LocalDate, Map<Key, Total>> batches = new HashMap<>();
         final Set<LocalDate> incomplete = new HashSet<>();
         boolean unknownDate;
 
@@ -78,9 +110,28 @@ final class ImportReconEngine {
     static Result compare(List<Workbook> books, Map<String, Profile> profiles, Map<String, BigDecimal> kgPerBox,
                           ImportReconTolerance policy,
                           BiFunction<Sheet, Profile, List<Row>> load) {
+        var sources = sources(books, profiles, load, false);
+        if (sources == null) return Result.unchecked(Reason.INPUT_LIMIT);
+        if (sources.values().stream().allMatch(List::isEmpty)) return Result.unchecked(Reason.NO_MATCHING_SOURCE);
+        Set<LocalDate> dates = sourceDates(sources);
+        if (dates.isEmpty()) return Result.unchecked(Reason.INCOMPLETE_SOURCE);
+
+        return compareWorkbooks(sources, dates, kgPerBox, policy);
+    }
+
+    private static Set<LocalDate> sourceDates(Map<Role, List<SourceFile>> sources) {
+        Set<LocalDate> dates = new TreeSet<>();
+        sources.values().forEach(files -> files.forEach(file -> {
+            dates.addAll(file.days.keySet());
+            dates.addAll(file.incomplete);
+        }));
+        return dates;
+    }
+
+    private static Map<Role, List<SourceFile>> sources(List<Workbook> books, Map<String, Profile> profiles,
+                                                       BiFunction<Sheet, Profile, List<Row>> load, boolean batches) {
         EnumMap<Role, List<SourceFile>> sources = new EnumMap<>(Role.class);
         for (Role role : Role.values()) sources.put(role, new ArrayList<>());
-        Set<LocalDate> dates = new TreeSet<>();
         int rowBudget = MAX_ROWS_PER_RUN;
         for (Workbook book : books) {
             EnumMap<Role, SourceFile> fileSources = new EnumMap<>(Role.class);
@@ -100,20 +151,18 @@ final class ImportReconEngine {
                 if (!sheet.readings().isEmpty() && sheet.expectedRows() > 0
                         && sheet.expectedRows() <= MAX_ROWS_PER_SHEET) {
                     rowBudget -= sheet.expectedRows();
-                    if (rowBudget < 0) return Result.unchecked(Reason.INPUT_LIMIT);
+                    if (rowBudget < 0) return null;
                     rows = load.apply(sheet, profile);
                 }
-                readSheet(sheet, profile, source, rows);
+                readSheet(sheet, profile, source, rows, batches);
             }
-            fileSources.forEach((role, file) -> {
-                sources.get(role).add(file);
-                dates.addAll(file.days.keySet());
-                dates.addAll(file.incomplete);
-            });
+            fileSources.forEach((role, file) -> sources.get(role).add(file));
         }
-        if (sources.values().stream().allMatch(List::isEmpty)) return Result.unchecked(Reason.NO_MATCHING_SOURCE);
-        if (dates.isEmpty()) return Result.unchecked(Reason.INCOMPLETE_SOURCE);
+        return sources;
+    }
 
+    private static Result compareWorkbooks(Map<Role, List<SourceFile>> sources, Set<LocalDate> dates,
+                                           Map<String, BigDecimal> kgPerBox, ImportReconTolerance policy) {
         List<Difference> differences = new ArrayList<>();
         List<Unchecked> unchecked = new ArrayList<>();
         Set<Key> matched = new HashSet<>();
@@ -163,7 +212,7 @@ final class ImportReconEngine {
                     foundToday++;
                     if (differences.size() + dayDifferences.size() < MAX_DIFFERENCES) {
                         dayDifferences.add(new Difference(date, code, unit,
-                                side(day, a, left), side(lot, b, right), delta));
+                                side(day.workbook.name(), a, left), side(lot.workbook.name(), b, right), delta));
                     }
                 }
             }
@@ -179,7 +228,161 @@ final class ImportReconEngine {
         return new Result(checked, found, unchecked, differences, matched);
     }
 
-    private static void readSheet(Sheet sheet, Profile profile, SourceFile source, List<Row> rows) {
+    private static final Comparator<Key> BUSINESS_KEY = Comparator.comparing(Key::code)
+            .thenComparing(Key::batch, Comparator.nullsFirst(Comparator.naturalOrder()));
+
+    static RecordedResult compareRecorded(RecordedScope scope, List<Workbook> books, Map<String, Profile> profiles,
+                                          List<SavedOutput> production, List<SavedOutput> uploaded,
+                                          Map<String, BigDecimal> conversions, ImportReconTolerance policy,
+                                          BiFunction<Sheet, Profile, List<Row>> load) {
+        var sources = sources(books, profiles, load, true);
+        if (sources == null) return RecordedResult.unchecked(Reason.INPUT_LIMIT);
+        Map<LocalDate, Map<Key, Total>> day = new TreeMap<>();
+        Map<LocalDate, Map<Key, Total>> batch = new TreeMap<>();
+        Map<LocalDate, Map<Key, Total>> importedDay = new TreeMap<>();
+        for (SavedOutput row : production) {
+            addSaved(day, row, null);
+            if (row.batch() != null) addSaved(batch, row, row.batch());
+        }
+        uploaded.forEach(row -> addSaved(importedDay, row, null));
+        Set<LocalDate> dates = sourceDates(sources);
+        dates.addAll(day.keySet());
+        dates.addAll(importedDay.keySet());
+        dates.removeIf(date -> date.isBefore(scope.from()) || date.isAfter(scope.to()));
+        var comparison = new RecordedComparison(conversions, policy);
+        if (dates.isEmpty()) {
+            for (Role role : Role.values()) {
+                boolean noWorkbook = sources.get(role).isEmpty();
+                comparison.warning(new Unchecked(null, role,
+                        noWorkbook ? Reason.MISSING_SOURCE : Reason.INCOMPLETE_SOURCE, scope.name(role), null, null));
+            }
+        }
+        for (LocalDate date : dates) {
+            comparison.compareDay(date, scope, sources.get(Role.OUTPUT_BY_DAY), day.getOrDefault(date, Map.of()),
+                    importedDay.getOrDefault(date, Map.of()));
+            comparison.compareBatches(date, scope, sources.get(Role.OUTPUT_BY_LOT), batch.getOrDefault(date, Map.of()));
+        }
+        return new RecordedResult(comparison.days, comparison.batches, comparison.found,
+                comparison.warnings, comparison.differences);
+    }
+
+    private static void addSaved(Map<LocalDate, Map<Key, Total>> totals, SavedOutput row, String batch) {
+        Total total = totals.computeIfAbsent(row.date(), ignored -> new HashMap<>())
+                .computeIfAbsent(new Key(row.date(), row.code(), batch), ignored -> new Total());
+        if (row.quantity() == null || row.unit() == null) {
+            total.mixedUnits = true;
+        } else {
+            total.add(null, batch, row.quantity(), row.unit());
+        }
+    }
+
+    private static final class RecordedComparison {
+        final List<Unchecked> warnings = new ArrayList<>();
+        final List<Difference> differences = new ArrayList<>();
+        final Map<String, BigDecimal> conversions;
+        final ImportReconTolerance policy;
+        int days;
+        int batches;
+        int found;
+
+        RecordedComparison(Map<String, BigDecimal> conversions, ImportReconTolerance policy) {
+            this.conversions = conversions;
+            this.policy = policy;
+        }
+
+        void warning(Unchecked warning) {
+            warnings.add(warning);
+        }
+
+        SourceFile source(LocalDate date, RecordedScope scope, Role role, List<SourceFile> files) {
+            List<Unchecked> reasons = new ArrayList<>();
+            SourceFile source = completeFile(files, date, role, reasons);
+            for (Unchecked item : reasons) {
+                warning(new Unchecked(date, role, item.reason(), scope.name(role), null, null));
+            }
+            return source;
+        }
+
+        void compareDay(LocalDate date, RecordedScope scope, List<SourceFile> files, Map<Key, Total> production,
+                        Map<Key, Total> uploaded) {
+            SourceFile workbook = source(date, scope, Role.OUTPUT_BY_DAY, files);
+            if (workbook == null) return;
+            Map<String, Total> originals = workbook.days.get(date);
+            Set<Key> keys = new TreeSet<>(BUSINESS_KEY);
+            keys.addAll(production.keySet());
+            keys.addAll(uploaded.keySet());
+            originals.keySet().forEach(code -> keys.add(new Key(date, code)));
+            boolean compared = false;
+            for (Key key : keys) {
+                // Select one baseline per product so uploads neither double-count nor hide formal output.
+                Total upload = uploaded.get(key);
+                Total saved = upload == null ? production.get(key) : upload;
+                String baseline = upload == null ? "RECORDED_PRODUCTION" : "RECORDED_UPLOAD";
+                compared |= compare(key, saved, originals.get(key.code()), baseline, workbook,
+                        Role.OUTPUT_BY_DAY, scope.daySource());
+            }
+            if (compared) days++;
+        }
+
+        void compareBatches(LocalDate date, RecordedScope scope, List<SourceFile> files, Map<Key, Total> saved) {
+            Role role = Role.OUTPUT_BY_LOT;
+            List<Unchecked> reasons = new ArrayList<>();
+            SourceFile workbook = completeFile(files, date, role, reasons);
+            if (workbook == null) {
+                Reason reason = reasons.getFirst().reason();
+                if (reason == Reason.MISSING_SOURCE && !saved.isEmpty()) {
+                    saved.keySet().stream().sorted(BUSINESS_KEY).forEach(key -> warning(new Unchecked(
+                            date, role, reason, scope.batchSource(), key.code(), key.batch())));
+                } else {
+                    warning(new Unchecked(date, role, reason, scope.batchSource(), null, null));
+                }
+                return;
+            }
+            Map<Key, Total> originals = workbook.batches.getOrDefault(date, Map.of());
+            Set<Key> keys = new TreeSet<>(BUSINESS_KEY);
+            keys.addAll(saved.keySet());
+            keys.addAll(originals.keySet());
+            for (Key key : keys) {
+                if (compare(key, saved.get(key), originals.get(key), "RECORDED_PRODUCTION", workbook, role,
+                        scope.batchSource())) batches++;
+            }
+        }
+
+        boolean compare(Key key, Total saved, Total original, String baseline, SourceFile workbook, Role role,
+                        String sourceName) {
+            if (role == Role.OUTPUT_BY_LOT && original == null) {
+                warning(new Unchecked(key.date(), role, Reason.MISSING_SOURCE, sourceName, key.code(), key.batch()));
+                return false;
+            }
+            if (key.code().isEmpty() || (role == Role.OUTPUT_BY_LOT && saved == null)) {
+                warning(new Unchecked(key.date(), null, Reason.MISSING_RECORDED_OUTPUT, null, key.code(), key.batch()));
+                return false;
+            }
+            Unit savedUnit = saved == null ? original.unit : saved.unit;
+            Unit originalUnit = original == null ? savedUnit : original.unit;
+            Unit unit = savedUnit == originalUnit ? savedUnit : Unit.KG;
+            BigDecimal coefficient = conversions.get(key.code());
+            BigDecimal left = quantity(saved, unit, coefficient);
+            BigDecimal right = quantity(original, unit, coefficient);
+            if ((saved != null && left == null) || (original != null && right == null)) {
+                warning(new Unchecked(key.date(), role, Reason.UNIT_UNAVAILABLE, sourceName, key.code(), key.batch()));
+                return false;
+            }
+            BigDecimal delta = (left == null ? BigDecimal.ZERO : left)
+                    .subtract(right == null ? BigDecimal.ZERO : right);
+            if (delta.abs().compareTo(unit == Unit.BOX ? BigDecimal.ZERO : policy.limit(maxMagnitude(left, right))) > 0) {
+                found++;
+                if (differences.size() < MAX_DIFFERENCES) {
+                    differences.add(new Difference(key.date(), key.code(), unit, side(baseline, saved, left),
+                            side(workbook.workbook.name(), original, right), delta, key.batch(), true));
+                }
+            }
+            return true;
+        }
+    }
+
+    private static void readSheet(Sheet sheet, Profile profile, SourceFile source, List<Row> rows,
+                                  boolean collectBatches) {
         LocalDate sheetDate = date(sheet.name());
         LocalDate fixedDate = profile.dateColumn() == null ? sheetDate : null;
         if (rows.isEmpty() || rows.size() != sheet.expectedRows()
@@ -205,7 +408,12 @@ final class ImportReconEngine {
                 continue;
             }
             source.days.computeIfAbsent(currentDate, ignored -> new HashMap<>())
-                    .computeIfAbsent(code, ignored -> new Total()).add(sheet, lot, quantity, profile.unit());
+                    .computeIfAbsent(code, ignored -> new Total()).add(sheet.name(), lot, quantity, profile.unit());
+            if (collectBatches && profile.role() == Role.OUTPUT_BY_LOT) {
+                Key key = new Key(currentDate, code, lot);
+                source.batches.computeIfAbsent(currentDate, ignored -> new HashMap<>())
+                        .computeIfAbsent(key, ignored -> new Total()).add(sheet.name(), lot, quantity, profile.unit());
+            }
         }
     }
 
@@ -243,16 +451,15 @@ final class ImportReconEngine {
         return (a == null ? BigDecimal.ZERO : a.abs()).max(b == null ? BigDecimal.ZERO : b.abs());
     }
 
-    private static Side side(SourceFile file, Total total, BigDecimal quantity) {
-        return total == null ? new Side(file.workbook.name(), List.of(), List.of(), null)
-                : total.side(file.workbook.name(), quantity);
+    private static Side side(String file, Total total, BigDecimal quantity) {
+        return total == null ? new Side(file, List.of(), List.of(), null) : total.side(file, quantity);
     }
 
     private static String text(String value) {
         return value == null || value.isBlank() ? null : value.strip();
     }
 
-    private static BigDecimal number(String raw) {
+    static BigDecimal number(String raw) {
         String value = text(raw);
         if (value == null || !value.matches("[+]?[0-9]{1,10}(\\.[0-9]{1,6})?")) return null;
         BigDecimal number = new BigDecimal(value);

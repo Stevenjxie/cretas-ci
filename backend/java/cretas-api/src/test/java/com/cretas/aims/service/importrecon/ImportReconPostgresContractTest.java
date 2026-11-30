@@ -2,12 +2,20 @@ package com.cretas.aims.service.importrecon;
 
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.controller.ImportReconController;
 import com.cretas.aims.controller.SmartBIUploadController;
 import com.cretas.aims.dto.smartbi.ExcelParseResponse;
 import com.cretas.aims.dto.smartbi.SheetConfig;
 import com.cretas.aims.dto.smartbi.SheetInfo;
 import com.cretas.aims.dto.smartbi.SheetUploadResult;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.entity.enums.DataScope;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.DataScopeContext;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
 import com.cretas.aims.service.smartbi.SmartBIUploadFlowService;
 import com.cretas.aims.service.smartbi.ChartTemplateService;
 import com.cretas.aims.service.smartbi.DynamicDataPersistenceService;
@@ -24,7 +32,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -62,7 +73,8 @@ class ImportReconPostgresContractTest {
         var smartSource = source(url + "?currentSchema=" + smartSchema);
         primary = new JdbcTemplate(coreSource);
         smart = new JdbcTemplate(smartSource);
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql"))
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql"),
+                new ClassPathResource("db/flyway/V20261130_50__import_recon_recorded_sources.sql"))
                 .execute(coreSource);
         primary.execute("""
                 CREATE TABLE product_types (factory_id text, code text, unit text,
@@ -507,6 +519,252 @@ class ImportReconPostgresContractTest {
         assertThat(summary().run().omitted()).isEqualTo(3);
         assertThat(summary().openCount()).isEqualTo(MAX_DIFFERENCES);
         assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_diffs", Integer.class)).isEqualTo(MAX_DIFFERENCES);
+    }
+
+    @Test
+    void recordedDayAndBatchMatchIndependentWorkbooks() {
+        recordedScope();
+        recordedBaseline();
+        profiles();
+        originalDay(5);
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.status()).isEqualTo("MEASURED");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().checkedBatches()).isEqualTo(1);
+        assertThat(result.run().unchecked()).isEmpty();
+        assertThat(result.openCount()).isZero();
+        assertThat(result.differences()).isEmpty();
+    }
+
+    @Test
+    void recordedDayAndBatchDifferencesRaiseSeparateAlerts() {
+        recordedScope();
+        recordedBaseline();
+        profiles();
+        originalDay(4);
+        originalBatch("261013", 6);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.openCount()).isEqualTo(2);
+        assertThat(result.run().differences()).isEqualTo(2);
+        assertThat(result.differences()).satisfiesExactly(day -> {
+            assertThat(day.batch()).isNull();
+            assertThat(day.unit()).isEqualTo(Unit.KG);
+            assertThat(day.day().file()).isEqualTo("RECORDED_UPLOAD");
+            assertThat(day.difference()).isEqualByComparingTo("1");
+        }, batch -> {
+            assertThat(batch.batch()).isEqualTo("261013");
+            assertThat(batch.day().file()).isEqualTo("RECORDED_PRODUCTION");
+            assertThat(batch.difference()).isEqualByComparingTo("2");
+        });
+    }
+
+    @Test
+    void productOnlyInCompleteDayWorkbookRaisesDifferenceAgainstZero() {
+        recordedScope();
+        recordedBaseline();
+        primary.update("""
+                INSERT INTO product_types(factory_id,code,unit,id) VALUES (?, '24011', 'kg', 'pt-source-only')
+                """, FACTORY);
+        profiles();
+        originalDay(Map.of("24010", 5, "24011", 10));
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.openCount()).as("source-only product alert count").isEqualTo(1);
+        assertThat(result.status()).isEqualTo("MEASURED");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().differences()).isEqualTo(1);
+        assertThat(result.run().unchecked()).isEmpty();
+        assertThat(result.differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24011");
+            assertThat(diff.batch()).isNull();
+            assertThat(diff.unit()).isEqualTo(Unit.KG);
+            assertThat(diff.day().quantity()).isNull();
+            assertThat(diff.lot().quantity()).isEqualByComparingTo("10");
+            assertThat(diff.difference()).isEqualByComparingTo("-10");
+        });
+    }
+
+    @Test
+    void productOnlyInFormalOutputRaisesDifferenceEvenWithStockUploadForDay() {
+        recordedScope();
+        recordedBaseline();
+        primary.update("""
+                INSERT INTO product_types(factory_id,code,unit,id) VALUES (?, '24012', 'kg', 'pt-erp-only')
+                """, FACTORY);
+        primary.update("""
+                INSERT INTO production_batches
+                VALUES (4, ?, 'pt-erp-only', NULL, '261014', TIMESTAMP '2026-10-13 10:00',
+                        8, 'kg', 'COMPLETED', false, 'REGULAR', NULL, NULL)
+                """, FACTORY);
+        profiles();
+        originalDay(5);
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.openCount()).as("formal-output-only product alert count").isEqualTo(1);
+        assertThat(result.status()).isEqualTo("PARTIAL");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().differences()).isEqualTo(1);
+        assertThat(result.run().unchecked()).containsExactly(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_LOT, Reason.MISSING_SOURCE, "Weekly production", "24012", "261014"));
+        assertThat(result.differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24012");
+            assertThat(diff.batch()).isNull();
+            assertThat(diff.unit()).isEqualTo(Unit.KG);
+            assertThat(diff.day().file()).isEqualTo("RECORDED_PRODUCTION");
+            assertThat(diff.day().quantity()).isEqualByComparingTo("8");
+            assertThat(diff.lot().file()).isEqualTo("capacity.xlsx");
+            assertThat(diff.lot().quantity()).isNull();
+            assertThat(diff.difference()).isEqualByComparingTo("8");
+        });
+    }
+
+    @Test
+    void namedMissingSourcesHaveNoCheckedTotalsOrDifferences() {
+        recordedScope();
+        recordedBaseline();
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.status()).isEqualTo("MISSING_SOURCE");
+        assertThat(result.run().unchecked()).containsExactly(
+                new Unchecked(LocalDate.parse(DATE), Role.OUTPUT_BY_DAY, Reason.MISSING_SOURCE, "Capacity", null, null),
+                new Unchecked(LocalDate.parse(DATE), Role.OUTPUT_BY_LOT, Reason.MISSING_SOURCE, "Weekly production",
+                        "24010", "261013"));
+        assertThat(result.run().checkedDays()).isZero();
+        assertThat(result.run().checkedBatches()).isZero();
+        assertThat(result.run().differences()).isZero();
+        assertThat(result.openCount()).isZero();
+        assertThat(result.differences()).isEmpty();
+        assertThat(store.summary("F_OTHER", null, null, null).status()).isEqualTo("NOT_CONFIGURED");
+    }
+
+    @Test
+    void supplementalImportClearsMissingAndReconcilesNextRun() {
+        recordedScope();
+        recordedBaseline();
+        capture.poll();
+        assertThat(recordedSummary().status()).isEqualTo("MISSING_SOURCE");
+        profiles();
+        originalDay(5);
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.status()).isEqualTo("MEASURED");
+        assertThat(result.run().unchecked()).isEmpty();
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().checkedBatches()).isEqualTo(1);
+        assertThat(result.openCount()).isZero();
+        assertThat(primary.queryForObject("SELECT count(*) FROM import_recon_runs", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void workbookWithOtherBatchDoesNotMakeAnUncoveredBatchADifference() {
+        recordedScope();
+        recordedBaseline();
+        primary.update("""
+                INSERT INTO production_batches
+                VALUES (4, ?, 'pt-recon', NULL, '261014', TIMESTAMP '2026-10-13 10:00',
+                        19, 'kg', 'COMPLETED', false, 'REGULAR', NULL, NULL)
+                """, FACTORY);
+        profiles();
+        originalDay(5);
+        originalBatch("261013", 6);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.status()).isEqualTo("PARTIAL");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().checkedBatches()).isEqualTo(1);
+        assertThat(result.run().unchecked()).containsExactly(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_LOT, Reason.MISSING_SOURCE, "Weekly production", "24010", "261014"));
+        assertThat(result.openCount()).isEqualTo(1);
+        assertThat(result.differences()).extracting(Difference::batch).containsExactly("261013");
+    }
+
+    private void recordedScope() {
+        primary.update("""
+                INSERT INTO import_recon_recorded_scope
+                VALUES (?, true, DATE '2026-10-13', DATE '2026-10-13', 'Capacity', 'Weekly production',
+                        100, 'businessDate', 'sku', 'actualGoodKg')
+                """, FACTORY);
+    }
+
+    private void recordedBaseline() {
+        primary.execute("ALTER TABLE product_types ADD COLUMN id text");
+        primary.update("""
+                INSERT INTO product_types(factory_id,code,unit,id) VALUES (?, '24010', 'kg', 'pt-recon')
+                """, FACTORY);
+        primary.execute("""
+                CREATE TABLE production_batches (
+                    id bigint, factory_id text, product_type_id text, production_plan_id text, batch_number text,
+                    end_time timestamp, good_quantity numeric, unit text, status text, is_trial boolean,
+                    batch_type text, settlement_reversal_log_id bigint, deleted_at timestamp
+                );
+                CREATE TABLE production_plans (id text, factory_id text, status text, deleted_at timestamp);
+                CREATE TABLE production_settlements (id bigint, factory_id text, production_plan_id text, deleted_at timestamp);
+                CREATE TABLE production_settlement_output_lines (settlement_id bigint, factory_id text,
+                    production_plan_id text, reported_batch_number text, product_type_id text, deleted_at timestamp);
+                """);
+        primary.update("""
+                INSERT INTO production_batches VALUES
+                    (1, ?, 'pt-recon', NULL, '261013', TIMESTAMP '2026-10-13 09:00', 8, 'kg', 'COMPLETED', false, 'REGULAR', NULL, NULL),
+                    (2, ?, 'pt-recon', NULL, 'trial', TIMESTAMP '2026-10-13 09:00', 50, 'kg', 'COMPLETED', true, 'REGULAR', NULL, NULL),
+                    (3, 'F_OTHER', 'pt-recon', NULL, 'foreign', TIMESTAMP '2026-10-13 09:00',
+                        20, 'kg', 'COMPLETED', false, 'REGULAR', NULL, NULL)
+                """, FACTORY, FACTORY);
+        smart.update("INSERT INTO smart_bi_pg_excel_uploads VALUES (100, ?, 'saved', 'COMPLETED', 1, NULL, 'GENERAL')",
+                FACTORY);
+        smart.update("""
+                INSERT INTO smart_bi_dynamic_data VALUES
+                    (100, ?, 0, '{"businessDate":"2026-10-13","sku":"24010","actualGoodKg":5}')
+                """, FACTORY);
+    }
+
+    private void originalDay(int kilograms) {
+        originalDay(Map.of("24010", kilograms));
+    }
+
+    private void originalDay(Map<String, Integer> quantities) {
+        primary.update("UPDATE import_recon_source_profiles SET unit = 'KG' WHERE role = 'OUTPUT_BY_DAY'");
+        rows(1, DATE, false, quantities);
+        upload("capacity.xlsx", "capacity original", sheet(DATE, "day", quantities.size(), 1L));
+    }
+
+    private void originalBatch(String batch, int kilograms) {
+        primary.update("UPDATE import_recon_source_profiles SET unit = 'KG' WHERE role = 'OUTPUT_BY_LOT'");
+        rows(2, DATE, true, Map.of("24010", kilograms));
+        smart.update("""
+                UPDATE smart_bi_dynamic_data SET row_data = row_data || jsonb_build_object('lot', ?::text)
+                 WHERE factory_id = ? AND upload_id = 2
+                """, batch, FACTORY);
+        upload("weekly.xlsx", "weekly original", sheet(DATE, "lot", 1, 2L));
+    }
+
+    private ImportReconStore.Summary recordedSummary() {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 17L, FACTORY, "production_manager"));
+        var resolver = mock(DataScopeResolver.class);
+        when(resolver.resolve(17L)).thenReturn(DataScopeContext.builder().scope(DataScope.ALL)
+                .factoryId(FACTORY).userId(17L).roleCode("production_manager").build());
+        var controller = new ImportReconController(store, new BusinessRowScope(resolver, null),
+                mock(ImportReconToleranceConfig.class));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            return controller.summary(FACTORY, null, null, null, request).getData().summary();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     private void profiles() {

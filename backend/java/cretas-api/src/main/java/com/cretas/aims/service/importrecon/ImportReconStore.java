@@ -1,5 +1,6 @@
 package com.cretas.aims.service.importrecon;
 
+import com.cretas.aims.service.production.FormalFinishedOutputScope;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,7 +43,8 @@ public class ImportReconStore {
         return Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM import_recon_source_profiles
                                WHERE factory_id = ? AND enabled AND independent)
-                """, Boolean.class, factory));
+                    OR EXISTS(SELECT 1 FROM import_recon_recorded_scope WHERE factory_id = ? AND enabled)
+                """, Boolean.class, factory, factory));
     }
 
     void register(String factory, Workbook workbook) {
@@ -89,33 +91,50 @@ public class ImportReconStore {
         Boolean linked = db.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM import_recon_workbooks WHERE factory_id = ?
                     AND sheets @> jsonb_build_array(jsonb_build_object('observed', jsonb_build_array(?::bigint))))
-                """, Boolean.class, factory, uploadId);
+                    OR EXISTS(SELECT 1 FROM import_recon_recorded_scope
+                        WHERE factory_id = ? AND enabled AND day_upload_id = ?)
+                """, Boolean.class, factory, uploadId, factory, uploadId);
         if (Boolean.TRUE.equals(linked)) queue(factory);
     }
 
     void poll(ImportReconRows rows) {
         transaction.executeWithoutResult(status -> {
+            db.update("""
+                    INSERT INTO import_recon_queue(factory_id)
+                    SELECT s.factory_id FROM import_recon_recorded_scope s
+                     WHERE s.enabled AND NOT EXISTS (SELECT 1 FROM import_recon_queue q WHERE q.factory_id = s.factory_id)
+                       AND NOT EXISTS (SELECT 1 FROM import_recon_runs r
+                            WHERE r.factory_id = s.factory_id AND r.recorded_differences IS NOT NULL)
+                    ORDER BY s.factory_id LIMIT 1 ON CONFLICT DO NOTHING
+                    """);
             List<String> factories = db.queryForList("""
                     SELECT factory_id FROM import_recon_queue ORDER BY queued_at
                      LIMIT 1 FOR UPDATE SKIP LOCKED
                     """, String.class);
             if (factories.isEmpty()) return;
             String factory = factories.getFirst();
+            RecordedScope scope = recordedScope(factory);
             Object savepoint = status.createSavepoint();
             try {
-                measure(factory, rows);
+                measure(factory, rows, scope);
             } catch (RuntimeException ex) {
                 status.rollbackToSavepoint(savepoint);
                 log.warn("Import reconciliation failed for factory {} ({})", factory, ex.getClass().getSimpleName());
-                insertRun(factory, "FAILED", Result.unchecked(Reason.INCOMPLETE_SOURCE));
+                if (scope == null) insertRun(factory, "FAILED", Result.unchecked(Reason.INCOMPLETE_SOURCE));
+                else insertRecordedRun(factory, "FAILED", RecordedResult.unchecked(Reason.INCOMPLETE_SOURCE));
             }
             status.releaseSavepoint(savepoint);
             db.update("DELETE FROM import_recon_queue WHERE factory_id = ?", factory);
         });
     }
 
-    private void measure(String factory, ImportReconRows reader) {
+    private void measure(String factory, ImportReconRows reader, RecordedScope scope) {
         Map<String, Profile> profiles = profiles(factory);
+        if (scope != null) {
+            RecordedResult result = reader.snapshot(() -> measureRecorded(factory, reader, profiles, scope));
+            insertRecordedRun(factory, result.status(), result);
+            return;
+        }
         if (profiles.isEmpty()) return;
         Result result = reader.snapshot(() -> measureSnapshot(factory, reader, profiles));
         long run = insertRun(factory, result.status(), result);
@@ -138,6 +157,16 @@ public class ImportReconStore {
     }
 
     private Result measureSnapshot(String factory, ImportReconRows reader, Map<String, Profile> profiles) {
+        List<Workbook> active = activeWorkbooks(factory, reader);
+        if (active == null) return Result.unchecked(Reason.INPUT_LIMIT);
+        if (reader.hasUnverifiedSource(factory, profiles.keySet(), observed(active))) {
+            return Result.unchecked(Reason.UNVERIFIED_UPLOAD);
+        }
+        return compare(active, profiles, conversions(factory), tolerance(factory),
+                (sheet, profile) -> reader.read(factory, sheet, profile));
+    }
+
+    private List<Workbook> activeWorkbooks(String factory, ImportReconRows reader) {
         List<Workbook> active = new ArrayList<>();
         List<String> retired = new ArrayList<>();
         int sheetCount = 0;
@@ -163,12 +192,69 @@ public class ImportReconStore {
             db.batchUpdate("DELETE FROM import_recon_workbooks WHERE factory_id = ? AND file_hash = ?",
                     retired.stream().map(hash -> new Object[]{factory, hash}).toList());
         }
-        if (active.size() > MAX_FILES || sheetCount > MAX_SHEETS) return Result.unchecked(Reason.INPUT_LIMIT);
+        if (active.size() > MAX_FILES || sheetCount > MAX_SHEETS) return null;
+        return active;
+    }
+
+    private static Set<Long> observed(List<Workbook> active) {
         Set<Long> known = new HashSet<>();
         active.forEach(book -> book.sheets().forEach(sheet -> known.addAll(sheet.observed())));
-        if (reader.hasUnverifiedSource(factory, profiles.keySet(), known)) return Result.unchecked(Reason.UNVERIFIED_UPLOAD);
-        return compare(active, profiles, conversions(factory), tolerance(factory),
+        return known;
+    }
+
+    private RecordedResult measureRecorded(String factory, ImportReconRows reader, Map<String, Profile> profiles,
+                                           RecordedScope scope) {
+        List<Workbook> active = activeWorkbooks(factory, reader);
+        if (active == null) return RecordedResult.unchecked(Reason.INPUT_LIMIT);
+        Set<Long> known = observed(active);
+        if (scope.uploadId() != null) {
+            known.add(scope.uploadId());
+            active = active.stream().filter(book -> book.sheets().stream()
+                    .noneMatch(sheet -> sheet.observed().contains(scope.uploadId()))).toList();
+        }
+        if (!profiles.isEmpty() && reader.hasUnverifiedSource(factory, profiles.keySet(), known)) {
+            return RecordedResult.unchecked(Reason.UNVERIFIED_UPLOAD);
+        }
+        List<SavedOutput> production = productionOutput(factory, scope);
+        if (production.size() > MAX_ROWS_PER_RUN) return RecordedResult.unchecked(Reason.INPUT_LIMIT);
+        List<SavedOutput> upload = reader.recordedUpload(factory, scope);
+        if (upload == null) return RecordedResult.unchecked(Reason.INCOMPLETE_SOURCE);
+        return compareRecorded(scope, active, profiles, production, upload, conversions(factory), tolerance(factory),
                 (sheet, profile) -> reader.read(factory, sheet, profile));
+    }
+
+    private RecordedScope recordedScope(String factory) {
+        return db.query("""
+                SELECT date_from, date_to, day_source_name, batch_source_name, day_upload_id,
+                       day_upload_date_column, day_upload_code_column, day_upload_quantity_column
+                  FROM import_recon_recorded_scope WHERE factory_id = ? AND enabled
+                """, (rs, i) -> new RecordedScope(rs.getObject(1, LocalDate.class), rs.getObject(2, LocalDate.class),
+                rs.getString(3), rs.getString(4), rs.getObject(5, Long.class),
+                new Profile(Role.OUTPUT_BY_DAY, rs.getString(6), rs.getString(7), null, rs.getString(8), Unit.KG)),
+                factory).stream().findFirst().orElse(null);
+    }
+
+    private List<SavedOutput> productionOutput(String factory, RecordedScope scope) {
+        return db.query("""
+                SELECT CAST(b.end_time AS date), pt.code, b.batch_number, b.good_quantity,
+                       CASE WHEN lower(trim(b.unit)) IN ('kg', '公斤', '千克') THEN 'KG'
+                            WHEN lower(trim(b.unit)) IN ('箱', 'box', 'boxes', 'case', 'carton') THEN 'BOX' END
+                  FROM production_batches b
+                  LEFT JOIN product_types pt ON pt.factory_id = b.factory_id AND pt.id = b.product_type_id
+                  LEFT JOIN production_plans p ON p.factory_id = b.factory_id AND p.id = b.production_plan_id
+                 WHERE b.factory_id = ? AND b.deleted_at IS NULL AND b.status = 'COMPLETED'
+                   AND b.end_time >= ? AND b.end_time < ?
+                   AND NOT coalesce(b.is_trial, false) AND b.batch_type IS DISTINCT FROM 'CLERK_WIP'
+                   AND b.settlement_reversal_log_id IS NULL
+                   AND (b.production_plan_id IS NULL OR (p.status = 'COMPLETED' AND p.deleted_at IS NULL))
+                """ + FormalFinishedOutputScope.SQL_PREDICATE + " ORDER BY b.id LIMIT ?", (rs, i) -> {
+                    String code = rs.getString(2);
+                    String batch = rs.getString(3);
+                    String unit = rs.getString(5);
+                    return new SavedOutput(rs.getObject(1, LocalDate.class), code == null ? "" : code.strip(),
+                            batch == null || batch.isBlank() ? null : batch.strip(), rs.getBigDecimal(4),
+                            unit == null ? null : Unit.valueOf(unit));
+                }, factory, scope.from().atStartOfDay(), scope.to().plusDays(1).atStartOfDay(), MAX_ROWS_PER_RUN + 1);
     }
 
     Map<String, Profile> profiles(String factory) {
@@ -208,8 +294,17 @@ public class ImportReconStore {
                 result.found() - result.differences().size(), encode(result.unchecked())));
     }
 
+    private void insertRecordedRun(String factory, String state, RecordedResult result) {
+        db.update("""
+                INSERT INTO import_recon_runs(factory_id, status, checked_days, differences, omitted, unchecked,
+                                             recorded_differences, checked_batches)
+                VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?)
+                """, factory, state, result.checkedDays(), result.found(), result.found() - result.differences().size(),
+                encode(result.unchecked()), encode(result.differences()), result.checkedBatches());
+    }
+
     public record Run(String status, int checkedDays, int differences, int omitted,
-                      List<Unchecked> unchecked, String checkedAt) {}
+                      List<Unchecked> unchecked, String checkedAt, int checkedBatches) {}
     public record Summary(String status, Run run, long openCount, List<Difference> differences,
                           ImportReconTolerance tolerance) {}
 
@@ -223,16 +318,15 @@ public class ImportReconStore {
     public Summary summary(String factory, LocalDate from, LocalDate to, String code) {
         Map<String, Profile> profiles = profiles(factory);
         ImportReconTolerance tolerance = tolerance(factory);
+        if (recordedScope(factory) != null) return recordedSummary(factory, from, to, code, tolerance);
         if (profiles.isEmpty()) return new Summary("NOT_CONFIGURED", null, 0, List.of(), tolerance);
         List<Run> runs = db.query("""
                 SELECT status, checked_days, differences, omitted, unchecked, checked_at
-                  FROM import_recon_runs WHERE factory_id = ? ORDER BY id DESC LIMIT 1
+                  FROM import_recon_runs WHERE factory_id = ? AND recorded_differences IS NULL ORDER BY id DESC LIMIT 1
                 """, (rs, i) -> new Run(rs.getString(1), rs.getInt(2), rs.getInt(3), rs.getInt(4),
-                decode(rs.getString(5), new TypeReference<List<Unchecked>>() {}), rs.getString(6)), factory);
+                decode(rs.getString(5), new TypeReference<List<Unchecked>>() {}), rs.getString(6), 0), factory);
         Run run = runs.isEmpty() ? null : runs.getFirst();
-        boolean pending = Boolean.TRUE.equals(db.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM import_recon_queue WHERE factory_id = ?)
-                """, Boolean.class, factory));
+        boolean pending = pending(factory);
         if (!pending && liveRows != null && (run == null || !"FAILED".equals(run.status()))) {
             List<Long> known = db.queryForList("""
                     SELECT DISTINCT observed.value::bigint
@@ -243,7 +337,7 @@ public class ImportReconStore {
                     """, Long.class, factory);
             if (liveRows.hasUnverifiedSource(factory, profiles.keySet(), new HashSet<>(known))) {
                 run = new Run("NOT_MEASURED", 0, 0, 0,
-                        List.of(new Unchecked(null, null, Reason.UNVERIFIED_UPLOAD)), null);
+                        List.of(new Unchecked(null, null, Reason.UNVERIFIED_UPLOAD)), null, 0);
             }
         }
         String predicate = """
@@ -257,6 +351,42 @@ public class ImportReconStore {
                 (rs, i) -> decode(rs.getString(1), new TypeReference<Difference>() {}), factory, start, end, code, code, MAX_DIFFERENCES);
         return new Summary(pending ? "PENDING" : run == null ? "NOT_MEASURED" : run.status(), run,
                 Objects.requireNonNull(count), diffs, tolerance);
+    }
+
+    private boolean pending(String factory) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM import_recon_queue WHERE factory_id = ?)
+                """, Boolean.class, factory));
+    }
+
+    private Summary recordedSummary(String factory, LocalDate from, LocalDate to, String code,
+                                    ImportReconTolerance tolerance) {
+        boolean pending = pending(factory);
+        return db.query("""
+                SELECT status, checked_days, differences, omitted, unchecked, checked_at,
+                       checked_batches, recorded_differences
+                  FROM import_recon_runs WHERE factory_id = ? AND recorded_differences IS NOT NULL
+                 ORDER BY id DESC LIMIT 1
+                """, (rs, i) -> {
+                    List<Unchecked> warnings = decode(rs.getString(5), new TypeReference<List<Unchecked>>() {});
+                    String state = rs.getString(1);
+                    if ("NOT_MEASURED".equals(state) && warnings.stream().anyMatch(w -> w.reason() == Reason.MISSING_SOURCE)) {
+                        state = "MISSING_SOURCE";
+                    }
+                    List<Difference> measured = decode(rs.getString(8), new TypeReference<List<Difference>>() {});
+                    List<Difference> differences = measured.stream()
+                            .filter(diff -> matches(diff.date(), diff.code(), from, to, code)).toList();
+                    List<Unchecked> unchecked = warnings.stream()
+                            .filter(item -> matches(item.date(), item.code(), from, to, code)).toList();
+                    Run run = new Run(state, rs.getInt(2), rs.getInt(3), rs.getInt(4), unchecked, rs.getString(6), rs.getInt(7));
+                    long count = from == null && to == null && code == null ? run.differences() : differences.size();
+                    return new Summary(pending ? "PENDING" : state, run, count, differences, tolerance);
+                }, factory).stream().findFirst().orElse(new Summary("PENDING", null, 0, List.of(), tolerance));
+    }
+
+    private static boolean matches(LocalDate date, String rowCode, LocalDate from, LocalDate to, String code) {
+        return (date == null || (from == null || !date.isBefore(from)) && (to == null || !date.isAfter(to)))
+                && (rowCode == null || code == null || code.equals(rowCode));
     }
 
     private String encode(Object value) {

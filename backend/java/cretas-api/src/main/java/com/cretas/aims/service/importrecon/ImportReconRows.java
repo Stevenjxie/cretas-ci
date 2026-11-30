@@ -12,6 +12,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -62,6 +63,29 @@ class ImportReconRows {
                 """, (rs, i) -> new Row(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)),
                 factory, idArray(sheet.readings()), sheet.name(), sheet.expectedRows(), idArray(sheet.readings()),
                 profile.dateColumn(), profile.codeColumn(), profile.lotColumn(), profile.quantityColumn(), sheet.expectedRows() + 1);
+    }
+
+    List<SavedOutput> recordedUpload(String factory, RecordedScope scope) {
+        if (scope.uploadId() == null) return List.of();
+        List<Sheet> sheets = db.query("""
+                SELECT sheet_name, row_count FROM smart_bi_pg_excel_uploads
+                 WHERE factory_id = ? AND id = ? AND upload_status = 'COMPLETED'
+                """, (rs, index) -> new Sheet(rs.getString(1), "", rs.getInt(2),
+                List.of(scope.uploadId()), List.of(scope.uploadId())), factory, scope.uploadId());
+        if (sheets.isEmpty() || sheets.getFirst().expectedRows() <= 0
+                || sheets.getFirst().expectedRows() > MAX_ROWS_PER_SHEET) return null;
+        Sheet sheet = sheets.getFirst();
+        List<Row> rows = read(factory, sheet, scope.uploadProfile());
+        if (rows.size() != sheet.expectedRows()) return null;
+        var result = new ArrayList<SavedOutput>();
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            var day = date(row.date());
+            String code = row.code() == null ? "" : row.code().strip();
+            if (row.index() != i || day == null || code.isEmpty() || code.length() > 100) return null;
+            result.add(new SavedOutput(day, code, null, number(row.quantity()), Unit.KG));
+        }
+        return result;
     }
 
     boolean hasUnverifiedSource(String factory, Set<String> signatures, Set<Long> known) {
