@@ -691,6 +691,31 @@ class QcSampleConsumptionPostgresContractTest {
         }
     }
 
+    /** QC-B290 B1: 上游原料报废是已处理的终态, 不扣下游成品退样; 冻结待检 / 不良品待处置才扣。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"SCRAPPED", "INSPECTING", "DEFECTIVE"})
+    void upstreamRawMaterialOnlyBlocksSampleReturnWhileUnhandled(String materialStatus) {
+        String id = "FG-RAW-UP";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("raw-upstream", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        material("RAW-UP", FACTORY, "MANUAL_ADJUST", "10", "kg", materialStatus);
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "RAW_TO_PRODUCTION",
+                "source_type", "MATERIAL_BATCH", "source_id", "RAW-UP", "target_type", "PRODUCTION_BATCH",
+                "target_id", "503"));
+
+        if ("SCRAPPED".equals(materialStatus)) {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+        } else {
+            assertConflict("QC_RELEASE_BLOCKED_BY_QC_FAILED",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+            assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+        }
+    }
+
     @Test
     void openDeviationBlocksRestoringDepletedWipUntilHandled() {
         material("WIP-HOLD", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");

@@ -519,9 +519,10 @@ public class QcReleaseService {
                     : releaseBlocker.openDeviationsForRawMaterial(factoryId, material);
             assertNoOpenDeviation(open, material.getBatchNumber());
         }
+        // 只认未处理的扣留: 冻结待检 (HOLD) 和待处置的不良品。报废 (SCRAPPED) 是已经处理完的终态,
+        // 剩料报废不代表早先领出去的部分有问题; 怀疑下游时走召回或冻结, 不让下游被隐式永久卡住 (QC-B290 B1)。
         if (MaterialBatchHoldService.HOLD_STATUS.equals(material.getStatus())
-                || MaterialBatchStatus.DEFECTIVE.equals(material.getStatus())
-                || MaterialBatchStatus.SCRAPPED.equals(material.getStatus())) {
+                || MaterialBatchStatus.DEFECTIVE.equals(material.getStatus())) {
             throw qualityHold(material.getBatchNumber());
         }
     }

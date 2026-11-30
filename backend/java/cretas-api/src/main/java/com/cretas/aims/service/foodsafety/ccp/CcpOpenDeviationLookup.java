@@ -143,21 +143,9 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         if (wipBatch.getBatchNumber() != null) {
             nos.add(wipBatch.getBatchNumber());
         }
-        String planId = null;
         Long pbId = parseLong(wipBatch.getSourceDocId());
-        if (pbId != null) {
-            ProductionBatch pb = productionBatchRepo.findByIdAndFactoryId(pbId, factoryId).orElse(null);
-            if (pb != null) {
-                if (pb.getBatchNumber() != null) {
-                    nos.add(pb.getBatchNumber());
-                }
-                planId = pb.getProductionPlanId();
-            }
-        }
-        Integer order = scope == null ? null : scope.orderOfProductionBatch(factoryId, pbId);
-        return countCovering(factoryId, candidates(factoryId, nos,
-                        planId == null || planId.isBlank() ? Set.of() : Set.of(planId), false),
-                order, pbId == null ? Set.of() : Set.of(pbId), nos);
+        ProductionBatch pb = pbId == null ? null : productionBatchRepo.findByIdAndFactoryId(pbId, factoryId).orElse(null);
+        return countForProductionOutput(factoryId, nos, pbId, pb);
     }
 
     /** 成品批次是整条链的终点 ⇒ 同计划 / 同批号的偏离都算它的上游, 不分道。 */
@@ -170,10 +158,16 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                 batch.getProductionPlanId());
     }
 
+    /**
+     * 血缘上的生产批节点: 与在制批次同一口径 (工序序 + 本批 id / 批号), 同计划的别的批次偏离不扣这一批
+     * (#1371: 出事这一批 + 工艺图下游)。只有成品节点是链尾, 才按同计划全算。
+     */
     @Override
     public long openDeviationsForProduction(String factoryId, ProductionBatch batch) {
-        return countOpen(factoryId, java.util.List.of(nullToEmpty(batch.getBatchNumber())),
-                batch.getProductionPlanId());
+        if (batch == null) {
+            return 0L;
+        }
+        return countForProductionOutput(factoryId, new LinkedHashSet<>(), batch.getId(), batch);
     }
 
     @Override
@@ -182,6 +176,24 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
     }
 
     // ==================== 内部 ====================
+
+    /**
+     * 一个生产批次 (pbId; pb 为本厂查到的行, 可为 null) 的产出有没有归它管的未处理偏离:
+     * 候选 = 批号 ∪ 计划, 再按工序序和本批范围过滤 ({@link #countCovering})。在制批次与血缘生产批节点共用。
+     */
+    private long countForProductionOutput(String factoryId, Set<String> nos, Long pbId, ProductionBatch pb) {
+        String planId = null;
+        if (pb != null) {
+            if (pb.getBatchNumber() != null && !pb.getBatchNumber().isBlank()) {
+                nos.add(pb.getBatchNumber());
+            }
+            planId = pb.getProductionPlanId();
+        }
+        Integer order = scope == null ? null : scope.orderOfProductionBatch(factoryId, pbId);
+        return countCovering(factoryId, candidates(factoryId, nos,
+                        planId == null || planId.isBlank() ? Set.of() : Set.of(planId), false),
+                order, pbId == null ? Set.of() : Set.of(pbId), nos);
+    }
 
     /**
      * 候选未处理偏离 (按记录 id 去重): 批号命中 ∪ 计划命中 ∪ (withAnchors) 锚号 CLK-SEMI-<计划前8位>-… 按计划 id 前缀。

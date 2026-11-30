@@ -5301,6 +5301,10 @@ public class SalesServiceImpl implements SalesService {
                 : null;
 
         BigDecimal remaining = item.getDeliveredQuantity();
+        // QC-B290 N1: 自动 FEFO 锁定后才做扣留检查; 被扣的批次跳过 (不动它的数量), 批号写进缺货提示。
+        // 结论按批次 id 缓存, Pass 2 不重复追血缘。
+        java.util.Map<String, Boolean> heldByBatchId = new java.util.HashMap<>();
+        java.util.Set<String> heldBatchesSkipped = new java.util.LinkedHashSet<>();
 
         // Pass 1: 先扣未被预留的可用量 (available = produced - shipped - reserved) —— 不动任何预留。
         for (FinishedGoodsBatch candidate : prestockedCustomerStock ? List.<FinishedGoodsBatch>of() : batches) {
@@ -5310,6 +5314,7 @@ public class SalesServiceImpl implements SalesService {
                     salesOrder, batch, "finishedGoodsBatchId");
             BigDecimal availableNative = batch.getAvailableQuantity();
             if (availableNative.compareTo(BigDecimal.ZERO) <= 0) continue;
+            if (automaticShipmentBatchHeld(batch, heldByBatchId, heldBatchesSkipped)) continue;
             BigDecimal availableInTargetUnit = convertBatchToDeliveryUnit(
                     availableNative, batch, item, gramsPerUnit);
             if (availableInTargetUnit == null) {
@@ -5322,7 +5327,7 @@ public class SalesServiceImpl implements SalesService {
             BigDecimal deductNative = toNativeDeductAmount(
                     deductInTargetUnit, item, batch, gramsPerUnit, availableNative);
             if (deductNative == null || deductNative.compareTo(BigDecimal.ZERO) <= 0) continue;
-            applyShipment(item, batch, deductNative, BigDecimal.ZERO, operatorId,deductions);  // 不释放预留 (扣的是未预留部分)
+            applyShipment(item, batch, deductNative, BigDecimal.ZERO, operatorId,deductions, true);  // 不释放预留 (扣的是未预留部分)
             recordDeductedBatch(item, batch);
             remaining = remaining.subtract(deductInTargetUnit);
         }
@@ -5340,6 +5345,7 @@ public class SalesServiceImpl implements SalesService {
                 BigDecimal physicalUnshipped = batch.physicalBalance();
                 BigDecimal physicalReserved = batchReserved.min(physicalUnshipped);
                 if (physicalReserved.signum() <= 0) continue;
+                if (automaticShipmentBatchHeld(batch, heldByBatchId, heldBatchesSkipped)) continue;
 
                 BigDecimal ownReserved = sourceOrderItemId == null ? BigDecimal.ZERO
                         : reservationLedgerService.activeReservedForLine(salesOrderId, sourceOrderItemId, batch);
@@ -5372,7 +5378,7 @@ public class SalesServiceImpl implements SalesService {
                 BigDecimal deductNative = toNativeDeductAmount(
                         deductInTargetUnit, item, batch, gramsPerUnit, fromReservedNative);
                 if (deductNative == null || deductNative.compareTo(BigDecimal.ZERO) <= 0) continue;
-                applyShipment(item, batch, deductNative, deductNative, operatorId,deductions);  // 发 deduct 同时释放 deduct 预留 (预留转已发)
+                applyShipment(item, batch, deductNative, deductNative, operatorId,deductions, true);  // 发 deduct 同时释放 deduct 预留 (预留转已发)
                 BigDecimal ledgerDeduction = deductNative.min(ownReserved);
                 if (ledgerDeduction.signum() > 0) {
                     BigDecimal unreleased = reservationLedgerService.releaseShipmentLine(
@@ -5399,13 +5405,53 @@ public class SalesServiceImpl implements SalesService {
             String expiredNote = expiredBatchesSkipped > 0
                     ? "（另有 " + expiredBatchesSkipped + " 个已过期批次未计入，过期成品不可发货，请走报损处理）"
                     : "";
-            throw new BusinessException(String.format("成品库存不足: 产品=%s, 仓库=%s, 缺少数量=%s%s",
-                item.getProductTypeId(), warehouseDisplay, remaining.toPlainString(), expiredNote))
-                .withHint(prestockedCustomerStock
+            String heldNote = heldBatchesSkipped.isEmpty() ? ""
+                    : "（另有 " + heldBatchesSkipped.size() + " 个批次因质检、CCP 偏离或召回扣留已跳过："
+                            + String.join("、", heldBatchesSkipped) + "）";
+            throw new BusinessException(String.format("成品库存不足: 产品=%s, 仓库=%s, 缺少数量=%s%s%s",
+                item.getProductTypeId(), warehouseDisplay, remaining.toPlainString(), expiredNote, heldNote))
+                .withHint((prestockedCustomerStock
                         ? "请先完成该订单的客户已有库存预留，再按预留数量发货"
                         : "请检查 " + warehouseDisplay + " 的成品库存, 或先完成生产入库后再发货")
+                        + (heldBatchesSkipped.isEmpty() ? ""
+                        : "；被扣留的批次需先到「质量管理」处理扣留后才能发货"))
                 .withHintTarget("生产计划");
         }
+    }
+
+    /** 发货扣减前的扣留检查 (可售状态 + 本厂批次及血缘上游的 CCP / 召回 / 质检扣留)。调用方须先锁定成品行。 */
+    private void assertShipmentHoldsClear(FinishedGoodsBatch batch) {
+        FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
+        if (qcReleaseService != null) {
+            qcReleaseService.assertFinishedGoodsHoldsClear(batch.getFactoryId(), batch);
+        }
+    }
+
+    /**
+     * 自动 FEFO: 锁定后的批次被扣留 (409) 时返回 true, 调用方跳过它, 批号记进 skipped;
+     * 其它异常照常抛出。结论按批次 id 缓存。
+     */
+    private boolean automaticShipmentBatchHeld(FinishedGoodsBatch batch, java.util.Map<String, Boolean> heldByBatchId,
+                                               java.util.Set<String> skipped) {
+        Boolean cached = heldByBatchId.get(batch.getId());
+        if (cached != null) {
+            return cached;
+        }
+        boolean held;
+        try {
+            assertShipmentHoldsClear(batch);
+            held = false;
+        } catch (BusinessException hold) {
+            if (!Integer.valueOf(409).equals(hold.getCode())) {
+                throw hold;
+            }
+            log.info("自动发货跳过被扣留的成品批次: factoryId={}, batchId={}, batchNumber={}, reason={}",
+                    batch.getFactoryId(), batch.getId(), batch.getBatchNumber(), hold.getMessage());
+            skipped.add(batch.getBatchNumber());
+            held = true;
+        }
+        heldByBatchId.put(batch.getId(), held);
+        return held;
     }
 
     private FinishedGoodsBatch lockAutomaticShipmentBatch(String factoryId, FinishedGoodsBatch candidate) {
@@ -5537,7 +5583,7 @@ public class SalesServiceImpl implements SalesService {
             }
             // 普通订单先发本行预留，再扣未预留量；PRESTOCKED 的上限就是本行预留。
             BigDecimal releaseNative = shipNative.min(lineReservedNative);
-            applyShipment(item, batch, shipNative, releaseNative, operatorId,deductions);
+            applyShipment(item, batch, shipNative, releaseNative, operatorId,deductions, false);
             if (releaseNative.signum() > 0) {
                 reservationLedgerService.releaseAllocatedLine(
                         salesOrder.getId(), sourceOrderItemId, batch, releaseNative);
@@ -5638,10 +5684,23 @@ public class SalesServiceImpl implements SalesService {
      * R6 #6: releaseReserved 让发货释放对应预留, 避免 available 双扣低估。
      */
     private void applyShipment(SalesDeliveryItem item, FinishedGoodsBatch batch,
-                               BigDecimal shipQty, BigDecimal releaseReserved, Long operatorId, java.util.Map<String,ShipmentDeduction> deductions) {
-        FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
-        if (qcReleaseService != null) {
-            qcReleaseService.assertFinishedGoodsHoldsClear(batch.getFactoryId(), batch);
+                               BigDecimal shipQty, BigDecimal releaseReserved, Long operatorId,
+                               java.util.Map<String,ShipmentDeduction> deductions, boolean holdsCheckedAfterLock) {
+        if (!holdsCheckedAfterLock) {
+            FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
+            try {
+                if (qcReleaseService != null) {
+                    qcReleaseService.assertFinishedGoodsHoldsClear(batch.getFactoryId(), batch);
+                }
+            } catch (BusinessException hold) {
+                // 指定批次发货保持 409; 提示里补上出路: 改指定别的可发批次。
+                if (Integer.valueOf(409).equals(hold.getCode())) {
+                    String hint = hold.getActionHint();
+                    hold.withHint((hint == null || hint.isBlank() ? "" : hint + "；")
+                            + "也可以在发货批次分配里改为指定其他可发批次发货");
+                }
+                throw hold;
+            }
         }
         deductions.merge(batch.getId(),new ShipmentDeduction(batch,shipQty),
                 (before,added)->new ShipmentDeduction(batch,before.quantity().add(added.quantity())));
