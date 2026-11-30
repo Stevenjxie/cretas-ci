@@ -32,6 +32,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class OperatingReportEntryProjectionContractTest {
+    /** MockMvc does not restore the thread's request attributes when a request throws; never leak them to later classes. */
+    @org.junit.jupiter.api.AfterEach
+    void clearRequestContext() { RequestContextHolder.resetRequestAttributes(); }
+
     private record ExportHints(String locale, String failedMessage, String failedHint,
                                String emptyMessage, String emptyHint) { }
 
@@ -82,12 +86,16 @@ class OperatingReportEntryProjectionContractTest {
         var permissions=mock(PermissionService.class);var mobile=mock(MobileService.class);var users=mock(com.cretas.aims.repository.UserRepository.class);
         var rowScope=mock(BusinessRowScope.class);
         when(rowScope.creatorIdsForExecution("SYNTH-A",321L,"production_manager")).thenReturn(null);
+        // Production injects the same BusinessRowScope into AIEnterpriseService (required @Autowired); the
+        // report list/detail entries read the request's row policy through it. Both views come from one policy.
+        when(rowScope.creatorIds("SYNTH-A")).thenReturn(null);
         var reader=new OperatingReportReadAccess(mobile,new com.cretas.aims.security.PriceVisibility(permissions),users,rowScope);
         var repository=mock(AIAnalysisResultRepository.class);var service=new AIEnterpriseService();var controller=new AIController();
         var generator=mock(OperatingReportGenerator.class);when(generator.isFactory("SYNTH-A")).thenReturn(true);
         ReflectionTestUtils.setField(service,"operatingReports",generator);
         ReflectionTestUtils.setField(service,"analysisResultRepository",repository);ReflectionTestUtils.setField(service,"operatingProjection",projection);
         ReflectionTestUtils.setField(service,"operatingCodec",codec);ReflectionTestUtils.setField(service,"operatingReadAccess",reader);
+        ReflectionTestUtils.setField(service,"businessRowScope",rowScope);
         ReflectionTestUtils.setField(controller,"aiEnterpriseService",service);ReflectionTestUtils.setField(controller,"mobileService",mobile);ReflectionTestUtils.setField(controller,"operatingReadAccess",reader);
         var snapshot=new OperatingReportSnapshot(OperatingReportSnapshot.SCHEMA,OperatingReportSnapshot.Status.SUCCESS,"daily","2026-01-01","2026-01-01","synthetic",List.of(),
                 List.of(new OperatingReportSnapshot.Section("profit","成本毛利",true,"synthetic query",List.of(new OperatingReportSnapshot.Metric("synthetic.profit","毛利",new BigDecimal("55321"),"元",null,BigDecimal.ONE,"synthetic.sql")))),
@@ -118,6 +126,7 @@ class OperatingReportEntryProjectionContractTest {
         }
         // The same user still has price permission, but now has an explicit row restriction.
         when(rowScope.creatorIdsForExecution("SYNTH-A",321L,"production_manager")).thenReturn(List.of(321L));
+        when(rowScope.creatorIds("SYNTH-A")).thenReturn(List.of(321L));
         String detail=mvc.perform(get("/api/mobile/SYNTH-A/ai/reports/42").header("Authorization","Bearer SYNTHETIC_TOKEN"))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         String list=mvc.perform(get("/api/mobile/SYNTH-A/ai/reports").header("Authorization","Bearer SYNTHETIC_TOKEN"))
@@ -154,6 +163,9 @@ class OperatingReportEntryProjectionContractTest {
         ReflectionTestUtils.setField(service,"analysisResultRepository",repository);ReflectionTestUtils.setField(service,"operatingReports",generator);
         ReflectionTestUtils.setField(service,"operatingCodec",codec);ReflectionTestUtils.setField(service,"operatingProjection",new OperatingReportProjection(codec));
         ReflectionTestUtils.setField(service,"operatingReadAccess",reader);
+        var rowScope=mock(BusinessRowScope.class);
+        when(rowScope.creatorIds("SYNTH-R")).thenReturn(null);
+        ReflectionTestUtils.setField(service,"businessRowScope",rowScope);
         doReturn(com.cretas.aims.dto.MobileDTO.AIQuotaInfo.builder().total(100).used(0).remaining(100).build()).when(service).getQuotaInfo("SYNTH-R");
         String legacy="# Existing restaurant cost report 55321\n"+"query text ".repeat(30);
         var record=AIAnalysisResult.builder().id(43L).factoryId("SYNTH-R").reportType("weekly").analysisText(legacy).periodStart(LocalDateTime.of(2026,1,1,0,0)).periodEnd(LocalDateTime.of(2026,1,7,23,59,59)).expiresAt(LocalDateTime.now().plusDays(30)).build();record.setCreatedAt(LocalDateTime.now());
@@ -174,6 +186,17 @@ class OperatingReportEntryProjectionContractTest {
         verify(service).analyzeTimeRangeCost(eq("SYNTH-R"),eq(321L),any(),any(),eq("weekly"),isNull(),eq(http));
         verify(reader,times(2)).canView(eq("SYNTH-R"),any());
         verifyNoMoreInteractions(reader);
+        // Negative control through the real controller: a row-restricted caller no longer gets the legacy
+        // whole-factory cost report (SEC-SURFACE), while the same request with full scope above did.
+        when(rowScope.creatorIds("SYNTH-R")).thenReturn(List.of(321L));
+        try {
+            var scopedOut=assertThrows(jakarta.servlet.ServletException.class,()->mvc.perform(get("/api/mobile/SYNTH-R/ai/reports/43")));
+            assertTrue(scopedOut.getCause() instanceof BusinessException scoped && scoped.getMessage().contains("全工厂数据范围"));
+        } finally {RequestContextHolder.resetRequestAttributes();}
+        var scopedList=mapper.readTree(mvc.perform(get("/api/mobile/SYNTH-R/ai/reports")).andReturn().getResponse().getContentAsString());
+        assertEquals(0,scopedList.path("data").path("reports").size());
+        assertFalse(scopedList.toString().contains("55321"));
+        when(rowScope.creatorIds("SYNTH-R")).thenReturn(null);
         record.setIsAutoGenerated(true);
         assertFalse(service.getReportList("SYNTH-R",request,false).getReports().get(0).getSummaryText().contains("55321"));
         assertFalse(service.getReportDetail("SYNTH-R",43L,false).getAnalysis().contains("55321"));
