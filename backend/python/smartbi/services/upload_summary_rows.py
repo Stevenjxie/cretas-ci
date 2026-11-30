@@ -39,12 +39,15 @@ class SummaryRows:
         return frame.iloc[keep]
 
 
-def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
+def summary_rows(frame: pd.DataFrame, field_meta=(), _edge_totals=True) -> SummaryRows:
     """A dated subtotal can cover its day's rows even when they are interleaved.
 
     Other subtotals close preceding detail blocks. A leading or trailing grand
     total covers the table after verified subtotals are removed. Unverified
     rows stay in the arithmetic.
+
+    A leading or trailing total whose label is in no list (a 「全部」 row) is
+    found by structure only; see _unlabelled_edge_totals.
     """
     if "upload_summary_rows" in frame.attrs:
         return frame.attrs["upload_summary_rows"]
@@ -61,6 +64,7 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
     average = np.zeros(size, dtype=bool)
     numeric_columns = []
     date_columns = []
+    dimension_columns = []
     for name, series in frame.items():
         role = roles.get(name, {})
         name = str(name)
@@ -81,12 +85,25 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
             if not declared and not excluded:
                 candidate |= labels.isin(_TOTALS).to_numpy()
                 local |= labels.isin(_SUBTOTALS).to_numpy()
+                dimension_columns.append(series)
         if not excluded and not identifier and (declared or not role.get("is_dimension")):
             numeric_columns.append((series, is_numeric, declared))
 
+    unsure = False
+    if _edge_totals:
+        found, unsure = _unlabelled_edge_totals(
+            frame, dimension_columns, date_columns, numeric_columns, candidate | average)
+        if found:
+            keep = np.ones(size, dtype=bool)
+            keep[found] = False
+            kept = np.flatnonzero(keep)
+            inner = summary_rows(frame.iloc[keep], field_meta, _edge_totals=False)
+            removed = sorted(found + kept[list(inner.positions)].tolist())
+            return SummaryRows(tuple(removed), inner.uncertain or unsure)
+
     positions = np.flatnonzero(candidate)
     if not len(positions) or candidate.all():
-        return SummaryRows(uncertain=bool(len(positions)))
+        return SummaryRows(uncertain=bool(len(positions)) or unsure)
 
     closes_block = local[positions] | ((positions > 0) & (positions < size - 1))
     blocks = positions[closes_block]
@@ -106,15 +123,7 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
 
     checked = []
     for series, is_numeric, declared in numeric_columns:
-        if is_numeric:
-            values = series.to_numpy(dtype=float, na_value=np.nan)
-            unreadable = series.notna().to_numpy() & ~np.isfinite(values)
-        else:
-            raw = series.astype("string").str.strip()
-            cleaned = raw.str.replace(r"^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?(%?)$",
-                                      lambda m: m[0].replace(",", ""), regex=True)
-            values = pd.to_numeric(cleaned.str.rstrip("%"), errors="coerce").to_numpy(dtype=float, na_value=np.nan)
-            unreadable = (raw.notna() & ~raw.isin(["", "无", "-", "—", "/", "空"])).to_numpy() & ~np.isfinite(values)
+        values, unreadable = _readings(series, is_numeric)
         valid = np.isfinite(values)
         if not (valid.any() or is_numeric or declared):
             continue
@@ -144,7 +153,95 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
     removed_mask[verified] = True
     removed_mask[edges[edge_ok]] = True
     removed = tuple(np.flatnonzero(removed_mask).tolist())
-    return SummaryRows(removed, len(removed) != len(positions))
+    return SummaryRows(removed, len(removed) != len(positions) or unsure)
+
+
+_EMPTY_CELLS = ["", "无", "-", "—", "/", "空"]
+
+
+def _readings(series, is_numeric):
+    """The numbers of a measure column, and which filled cells are not numbers."""
+    if is_numeric:
+        values = series.to_numpy(dtype=float, na_value=np.nan)
+        return values, series.notna().to_numpy() & ~np.isfinite(values)
+    raw = series.astype("string").str.strip()
+    cleaned = raw.str.replace(r"^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?(%?)$",
+                              lambda m: m[0].replace(",", ""), regex=True)
+    values = pd.to_numeric(cleaned.str.rstrip("%"), errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    return values, (raw.notna() & ~raw.isin(_EMPTY_CELLS)).to_numpy() & ~np.isfinite(values)
+
+
+def _cells(series):
+    raw = series.astype("string").str.strip()
+    cells = raw.astype(object).to_numpy()
+    cells[~(raw.notna() & ~raw.isin(_EMPTY_CELLS)).to_numpy()] = None
+    return cells
+
+
+def _unlabelled_edge_totals(frame, dimension_columns, date_columns, numeric_columns, labelled):
+    """A first or last row that totals the table although its label is in no list (「全部」).
+
+    By structure only, in a table of at least 4 rows, for a row that is not a labelled summary row:
+    1. every readable measure equals the sum of the other rows (labelled summary rows left out), with at
+       least 3 readable other rows and nothing unreadable;
+    2. one of its category cells holds a value no other row has, in a column whose other rows repeat their
+       values (发货情况 部分/部分/部分, then 全部): the odd label of a real category column;
+    3. none of its category cells repeats a value of another row, and its date cells are blank. An odd value
+       in a column of unique values (订单 D1..D4) says nothing either way.
+    Such a row is removed. A row meeting 1 that has an odd value but fails 2 or 3 (its 全部 sits beside a
+    detail row's 车间 or a date, or its only odd value is in a column of unique values) cannot be told from a
+    detail row that happens to equal the sum: it stays in the arithmetic and the result is flagged uncertain,
+    never silently counted twice. A row with no odd value at all is a detail row.
+    Returns (rows to remove, uncertain).
+    """
+    size = len(frame)
+    if size < 4 or not dimension_columns:
+        return [], False
+    measures = []
+    for series, is_numeric, declared in numeric_columns:
+        values, unreadable = _readings(series, is_numeric)
+        if np.isfinite(values).any():
+            measures.append((values, unreadable))
+    if not measures:
+        return [], False
+    dimensions = [_cells(series) for series in dimension_columns]
+    dates = [_cells(frame[name]) for name in date_columns]
+    found, unsure = [], False
+    for row in sorted({0, size - 1}):
+        if labelled[row]:
+            continue
+        others = ~labelled
+        others[row] = False
+        sums_match = True
+        for values, unreadable in measures:
+            valid = np.isfinite(values)
+            expected = np.where(valid, values, 0.0)[others].sum()
+            if not valid[row] or valid[others].sum() < 3 or unreadable[others].any() or expected == 0:
+                sums_match = False
+                break
+            sums_match = bool(_matches(values[row:row + 1], np.array([expected]))[0])
+            if not sums_match:
+                break
+        if not sums_match:
+            continue
+        odd_label = like_detail = odd_unique = False
+        for cells in dimensions:
+            cell = cells[row]
+            if cell is None:
+                continue
+            rest = [c for c in cells[others] if c is not None]
+            if cell in rest:
+                like_detail = True
+            elif len(set(rest)) < len(rest):
+                odd_label = True
+            else:
+                odd_unique = True
+        like_detail |= any(cells[row] is not None for cells in dates)
+        if odd_label and not like_detail:
+            found.append(row)
+        elif odd_label or odd_unique:
+            unsure = True
+    return found, unsure
 
 
 def _matches(actual, expected):
