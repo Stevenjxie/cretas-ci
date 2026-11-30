@@ -62,8 +62,10 @@ class ProductionWipOverflowPolicyContractTest {
         first = identities.factoryActor(FACTORY, 81L, "production_manager", "SELF");
         second = identities.factoryActor(FACTORY, 82L, "production_manager", "SELF");
         admin = identities.factoryActor(FACTORY, 83L, "factory_super_admin", "ALL");
-        // Full data scope but not a factory-config role: may see question A, never question B.
-        allViewer = identities.factoryActor(FACTORY, 84L, "production_manager", "ALL");
+        // Full data scope but not a factory-config role: may see question A, never question B. The fixture keys
+        // the configured scope by (factory, role), so this must be a role other than production_manager, or it
+        // would turn first/second into ALL as well.
+        allViewer = identities.factoryActor(FACTORY, 84L, "dispatcher", "ALL");
         firstOrder = order("FIRST-ORDER", first.id());
         var secondOrder = order("SECOND-ORDER", second.id());
         var orders = mock(SalesOrderRepository.class);
@@ -121,11 +123,14 @@ class ProductionWipOverflowPolicyContractTest {
         JsonNode row = all.path("products").get(0);
         assertThat(row.path("totalDemand").decimalValue()).isEqualByComparingTo("200");
         assertThat(row.path("inProgressQuantity").decimalValue()).isEqualByComparingTo("125");
-        assertPolicy(all, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(all, "ownOrderOnly", "default");
         assertThat(all.path("wipExcessQuantity").decimalValue()).isEqualByComparingTo("50");
         assertThat(questionIds(all)).containsExactly(ProductionWipOverflowPolicy.QUESTION_THIS_TIME,
                 ProductionWipOverflowPolicy.QUESTION_ENABLE_DEFAULT);
         assertThat(lastMessage).contains("只抵本单（默认）", "本次是否把超出部分挪去抵其他订单", "以后是否自动开启");
+        // Policy, question ids and sources reach the model, so they must not look like UPPER_SNAKE internal codes.
+        assertThat(java.util.regex.Pattern.compile("\\b[A-Z]+(_[A-Z]+)+\\b").matcher(all.toString()).find())
+                .as(all.toString()).isFalse();
 
         // Full scope without a config role: question A, and B only as the plain needs-admin notice.
         JsonNode viewer = demandData(allViewer, Map.of());
@@ -137,7 +142,7 @@ class ProductionWipOverflowPolicyContractTest {
         JsonNode preview = preview(admin, Map.of());
         assertThat(preview.path("maxAllowed").decimalValue()).isEqualByComparingTo("75");
         assertThat(preview.path("inProgressQuantity").decimalValue()).isEqualByComparingTo("125");
-        assertPolicy(preview, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(preview, "ownOrderOnly", "default");
         assertThat(questionIds(preview)).containsExactly(ProductionWipOverflowPolicy.QUESTION_THIS_TIME,
                 ProductionWipOverflowPolicy.QUESTION_ENABLE_DEFAULT);
         verify(settings, never()).save(any());
@@ -150,7 +155,7 @@ class ProductionWipOverflowPolicyContractTest {
         JsonNode all = demandData(admin, Map.of());
         assertThat(all.path("products").get(0).path("inProgressQuantity").decimalValue()).isEqualByComparingTo("175");
         assertThat(all.path("products").get(0).path("netShortage").decimalValue()).isEqualByComparingTo("25");
-        assertPolicy(all, "OVERFLOW_OFFSETS_OTHER_ORDERS", "FACTORY_SWITCH");
+        assertPolicy(all, "overflowOffsetsOtherOrders", "factorySwitch");
         assertThat(questionIds(all)).isEmpty();
         assertThat(lastMessage).contains("工厂设置已开启");
         JsonNode preview = preview(admin, Map.of());
@@ -162,7 +167,7 @@ class ProductionWipOverflowPolicyContractTest {
         // never the other user's 150, and sees no question and no excess figure.
         JsonNode own = demandData(first, Map.of());
         assertThat(own.path("products").get(0).path("inProgressQuantity").decimalValue()).isEqualByComparingTo("25");
-        assertPolicy(own, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(own, "ownOrderOnly", "default");
         assertThat(own.has("wipExcessQuantity")).isFalse();
         assertThat(questionIds(own)).isEmpty();
         assertThat(preview(first, Map.of()).path("maxAllowed").decimalValue()).isEqualByComparingTo("75");
@@ -178,17 +183,17 @@ class ProductionWipOverflowPolicyContractTest {
         switchState(false);
         JsonNode yes = demandData(admin, Map.of(P, true));
         assertThat(yes.path("products").get(0).path("inProgressQuantity").decimalValue()).isEqualByComparingTo("175");
-        assertPolicy(yes, "OVERFLOW_OFFSETS_OTHER_ORDERS", "THIS_TIME");
+        assertPolicy(yes, "overflowOffsetsOtherOrders", "thisTime");
         assertThat(lastMessage).contains("仅本次，未改工厂设置");
         // A is answered, so only B is left.
         assertThat(questionIds(yes)).containsExactly(ProductionWipOverflowPolicy.QUESTION_ENABLE_DEFAULT);
         JsonNode previewYes = preview(admin, Map.of(P, true));
         assertThat(previewYes.path("maxAllowed").decimalValue()).isEqualByComparingTo("25");
-        assertPolicy(previewYes, "OVERFLOW_OFFSETS_OTHER_ORDERS", "THIS_TIME");
+        assertPolicy(previewYes, "overflowOffsetsOtherOrders", "thisTime");
 
         JsonNode no = demandData(admin, Map.of(P, false));
         assertThat(no.path("products").get(0).path("inProgressQuantity").decimalValue()).isEqualByComparingTo("125");
-        assertPolicy(no, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(no, "ownOrderOnly", "default");
         assertThat(questionIds(no)).containsExactly(ProductionWipOverflowPolicy.QUESTION_ENABLE_DEFAULT);
 
         // The next plain query is back to the default: the answer was not remembered anywhere.
@@ -207,7 +212,9 @@ class ProductionWipOverflowPolicyContractTest {
         assertThat(all.path("products").get(0).path("inProgressQuantity").decimalValue()).isEqualByComparingTo("105");
         assertThat(all.path("wipExcessQuantity").decimalValue()).isEqualByComparingTo("0");
         assertThat(questionIds(all)).isEmpty();
-        assertPolicy(all, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(all, "ownOrderOnly", "default");
+        // Nothing to choose between: the reply text stays as before (the wipPolicy field still says default).
+        assertThat(lastMessage).doesNotContain("在产抵扣口径");
         assertThat(questionIds(preview(admin, Map.of()))).isEmpty();
     }
 
@@ -217,7 +224,7 @@ class ProductionWipOverflowPolicyContractTest {
         Map<String, Object> params = new HashMap<>(Map.of("productTypeId", PRODUCT, "quantity", 90));
         JsonNode refused = previewRaw(admin, params);
         assertThat(refused.path("code").asText()).isEqualTo("QUANTITY_EXCEEDS_MAX");
-        assertPolicy(refused, "OWN_ORDER_ONLY", "DEFAULT");
+        assertPolicy(refused, "ownOrderOnly", "default");
         assertThat(questionIds(refused)).hasSize(2);
         assertThat(refused.path("message").asText()).contains("只抵本单（默认）");
     }

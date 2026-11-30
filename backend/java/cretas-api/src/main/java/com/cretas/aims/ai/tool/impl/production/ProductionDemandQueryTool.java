@@ -301,7 +301,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             }
             Map<String, Object> covered = buildEmptyEnvelope();
             ProductionWipOverflowPolicy.annotate(covered, wipPolicy, wipExcess, wipQuestions);
-            ProductionWipOverflowPolicy.appendText(text, wipPolicy, wipQuestions);
+            ProductionWipOverflowPolicy.appendText(text, wipPolicy, wip.hasExcess(), wipQuestions);
             return buildSimpleResult(text.toString(), covered);
         }
 
@@ -336,7 +336,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         data.put("totalCount", rows.size());
         data.put("products", rows);
         ProductionWipOverflowPolicy.annotate(data, wipPolicy, wipExcess, wipQuestions);
-        ProductionWipOverflowPolicy.appendText(text, wipPolicy, wipQuestions);
+        ProductionWipOverflowPolicy.appendText(text, wipPolicy, wip.hasExcess(), wipQuestions);
         return buildSimpleResult(text.toString(), data);
     }
 

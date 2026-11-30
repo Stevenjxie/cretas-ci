@@ -16,13 +16,23 @@ import java.util.Map;
  */
 final class ProductionWipOverflowPolicy {
     static final String PARAM = "wipOverflowThisTime";
-    static final String QUESTION_THIS_TIME = "WIP_OVERFLOW_THIS_TIME";
-    static final String QUESTION_ENABLE_DEFAULT = "WIP_OVERFLOW_ENABLE_DEFAULT";
-    static final String NOTICE_NEEDS_ADMIN = "WIP_OVERFLOW_NEEDS_ADMIN";
+    // Identifiers in tool output are lowerCamel on purpose: the demand reply is guarded against leaking
+    // UPPER_SNAKE internal codes to the model (SchedulingStaffingRenderContractTest).
+    static final String QUESTION_THIS_TIME = "askWipOverflowThisTime";
+    static final String QUESTION_ENABLE_DEFAULT = "askWipOverflowEnableDefault";
+    static final String NOTICE_NEEDS_ADMIN = "wipOverflowNeedsAdmin";
     static final String PARAM_DESCRIPTION = "仅当用户对「本次是否把超出来源订单的在产挪去抵其他订单」明确回答后填写: "
             + "回答挪用填 true, 回答不挪填 false; 用户没回答就不填, 不得替用户选择。只对全厂数据范围生效。";
 
-    enum Source { DEFAULT, FACTORY_SWITCH, THIS_TIME }
+    enum Source {
+        DEFAULT("default"), FACTORY_SWITCH("factorySwitch"), THIS_TIME("thisTime");
+
+        final String key;
+
+        Source(String key) {
+            this.key = key;
+        }
+    }
 
     /**
      * @param allScope full data scope (creators == null)
@@ -36,8 +46,8 @@ final class ProductionWipOverflowPolicy {
 
         Map<String, Object> describe() {
             Map<String, Object> policy = new LinkedHashMap<>();
-            policy.put("code", overflow() ? "OVERFLOW_OFFSETS_OTHER_ORDERS" : "OWN_ORDER_ONLY");
-            policy.put("source", source.name());
+            policy.put("code", overflow() ? "overflowOffsetsOtherOrders" : "ownOrderOnly");
+            policy.put("source", source.key);
             policy.put("label", label());
             return policy;
         }
@@ -97,9 +107,19 @@ final class ProductionWipOverflowPolicy {
         return questions;
     }
 
-    /** The reply names the policy for every full-scope result (the only scope where it can differ). */
-    static void appendText(StringBuilder text, Decision decision, List<Map<String, Object>> questions) {
-        if (!decision.allScope()) {
+    /**
+     * The reply names the policy for a full-scope result (the only scope where it can differ) whenever it
+     * matters: some WIP exceeds its source orders, or the user answered question A, or the factory switch
+     * is on. Without excess and with the default policy both policies give the same figure, so the reply is
+     * left as before (the {@code wipPolicy} field is still on every result).
+     */
+    static boolean worthStating(Decision decision, boolean excessPresent) {
+        return decision.allScope() && (excessPresent || decision.thisTime() != null || decision.switchOn());
+    }
+
+    static void appendText(StringBuilder text, Decision decision, boolean excessPresent,
+                           List<Map<String, Object>> questions) {
+        if (!worthStating(decision, excessPresent)) {
             return;
         }
         text.append('\n').append(decision.label());

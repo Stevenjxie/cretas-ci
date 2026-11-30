@@ -217,7 +217,8 @@ class FactoryWipOverflowConfigJpaContractTest {
     private void saveFactory(String id) {
         var f = new Factory();
         f.setId(id);
-        f.setName("在产挪用夹具厂");
+        // factories.name is unique and this class does not roll back between tests.
+        f.setName("在产挪用夹具厂-" + id);
         factories.saveAndFlush(f);
     }
 }

@@ -220,7 +220,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                 vc.netShortage.stripTrailingZeros().toPlainString(),
                 vc.inProgress.stripTrailingZeros().toPlainString());
         StringBuilder text = new StringBuilder(msg);
-        ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipQuestions);
+        ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipExcess.signum() > 0, vc.wipQuestions);
         result.put("message", text.toString());
         return result;
     }
@@ -310,7 +310,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                 saved.getBatchNumber(),
                 vc.quantity.stripTrailingZeros().toPlainString(),
                 vc.unit,
-                saved.getId()) + (vc.wipPolicy.allScope() ? "\n" + vc.wipPolicy.label() : ""));
+                saved.getId())
+                + (ProductionWipOverflowPolicy.worthStating(vc.wipPolicy, vc.wipExcess.signum() > 0)
+                        ? "\n" + vc.wipPolicy.label() : ""));
         return result;
     }
 
@@ -387,7 +389,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                     vc.maxAllowed.stripTrailingZeros().toPlainString(),
                     vc.totalDemand.stripTrailingZeros().toPlainString(),
                     vc.inProgress.stripTrailingZeros().toPlainString()));
-            ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipQuestions);
+            ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipExcess.signum() > 0, vc.wipQuestions);
             vc.errorResult = buildErr(text.toString(), "QUANTITY_EXCEEDS_MAX");
             vc.errorResult.put("maxAllowed", vc.maxAllowed);
             vc.errorResult.put("inProgressQuantity", vc.inProgress);
