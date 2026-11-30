@@ -195,7 +195,7 @@ public class DataScopeRouteInterceptor implements HandlerInterceptor {
                     sql="SELECT created_by FROM sales_orders WHERE factory_id=? AND id::text=?";
                 else if (resource.table().equals("sales_delivery_records"))
                     // Linked deliveries inherit order ownership; standalone samples inherit customer ownership.
-                    sql="SELECT CASE WHEN NULLIF(d.sales_order_id,'') IS NULL THEN c.created_by ELSE o.created_by END FROM sales_delivery_records d LEFT JOIN sales_orders o ON o.id=d.sales_order_id AND o.factory_id=d.factory_id LEFT JOIN customers c ON c.id=d.customer_id AND c.factory_id=d.factory_id WHERE d.factory_id=? AND d.id::text=?";
+                    sql=BusinessRowScope.SHIPMENT_OWNER_SQL;
                 else if(resource.table().equals("purchase_receive_records") && (key.equals("receiveId") || key.equals("receiptId")))
                     sql="SELECT o.created_by FROM purchase_receive_records r JOIN purchase_orders o ON o.id=r.purchase_order_id AND o.factory_id=r.factory_id WHERE r.factory_id=? AND r.id::text=?";
                 else {

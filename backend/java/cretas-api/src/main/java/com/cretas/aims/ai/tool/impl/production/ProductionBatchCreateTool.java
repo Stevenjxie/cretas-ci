@@ -1,5 +1,9 @@
 package com.cretas.aims.ai.tool.impl.production;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
@@ -7,6 +11,7 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -46,13 +51,6 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     private static final Set<String> VALID_LINES = Set.of(
             "DEDICATED_LINE_A", "DEDICATED_LINE_B", "SHARED_LINE", "OTHER");
     private static final int DEDUP_WINDOW_MINUTES = 5;
-    private static final Set<ProductionBatchStatus> IN_PROGRESS_BATCH_STATUSES = Set.of(
-            ProductionBatchStatus.PLANNED,
-            ProductionBatchStatus.PLANNING,
-            ProductionBatchStatus.IN_PROGRESS,
-            ProductionBatchStatus.PRODUCING,
-            ProductionBatchStatus.PAUSED
-    );
     private static final Set<SalesOrderStatus> ACTIVE_SO_STATUSES = Set.of(
             SalesOrderStatus.CONFIRMED,
             SalesOrderStatus.FINANCE_APPROVED,
@@ -64,10 +62,19 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     private ProductionBatchRepository productionBatchRepository;
 
     @Autowired
+    private ProductionPlanRepository productionPlanRepository;
+
+    @Autowired
     private SalesOrderRepository salesOrderRepository;
 
     @Autowired
     private SalesOrderItemRepository salesOrderItemRepository;
+
+    @Autowired
+    private ToolRbacGuard rbac;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
 
     @Override
     public String getToolName() {
@@ -156,7 +163,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     protected Map<String, Object> doPreview(String factoryId,
                                               Map<String, Object> params,
                                               Map<String, Object> context) {
-        ValidationContext vc = validateAndCompute(factoryId, params);
+        ValidationContext vc = validateAndCompute(factoryId, params, context);
         if (vc.errorResult != null) {
             return vc.errorResult;
         }
@@ -215,7 +222,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId,
                                               Map<String, Object> params,
                                               Map<String, Object> context) throws Exception {
-        ValidationContext vc = validateAndCompute(factoryId, params);
+        ValidationContext vc = validateAndCompute(factoryId, params, context);
         if (vc.errorResult != null) {
             return vc.errorResult;
         }
@@ -298,7 +305,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
 
     // ==================== 内部 helper ====================
 
-    private ValidationContext validateAndCompute(String factoryId, Map<String, Object> params) {
+    private ValidationContext validateAndCompute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         ValidationContext vc = new ValidationContext();
 
         vc.productTypeId = getString(params, "productTypeId");
@@ -343,17 +350,19 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         }
 
         vc.salesOrderId = getString(params, "salesOrderId");
+        var subject = rbac.subjectOf(context)
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        List<Long> creators = businessRowScope.creatorIdsForSubject(factoryId, subject);
         // 校验 SO + 提取 orderNumber (R2 context)
         if (vc.salesOrderId != null && !vc.salesOrderId.isBlank()) {
-            salesOrderRepository.findById(vc.salesOrderId).ifPresent(so -> {
-                if (factoryId.equals(so.getFactoryId())) {
-                    vc.salesOrderNumber = so.getOrderNumber();
-                }
-            });
+            var order = salesOrderRepository.findByIdAndFactoryId(vc.salesOrderId, factoryId)
+                    .filter(so -> creators == null || so.getCreatedBy() != null && creators.contains(so.getCreatedBy()))
+                    .orElseThrow(() -> new BusinessException(403, "来源订单不存在或不在当前账号的数据范围内"));
+            vc.salesOrderNumber = order.getOrderNumber();
         }
 
         // 计算 maxAllowed (净缺量)
-        computeMaxAllowed(factoryId, vc);
+        computeMaxAllowed(factoryId, vc, creators);
         if (vc.quantity.compareTo(vc.maxAllowed) > 0) {
             vc.errorResult = buildErr(String.format(
                     "起产量 %s 超过当前净缺量上限 %s — 已扣已发货 %s 和在产 %s. 请减少数量或先取消在产批次.",
@@ -367,11 +376,21 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         return vc;
     }
 
-    private void computeMaxAllowed(String factoryId, ValidationContext vc) {
+    private void computeMaxAllowed(String factoryId, ValidationContext vc, List<Long> creators) {
         BigDecimal demand = BigDecimal.ZERO;
+        Map<String, BigDecimal> pendingByOrder = new HashMap<>();
         // 1. 累加同 productTypeId 的 active SO 行 pending
-        List<SalesOrder> activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
-                factoryId, ACTIVE_SO_STATUSES, org.springframework.data.domain.PageRequest.of(0, 500));
+        var firstPage = org.springframework.data.domain.PageRequest.of(0, 500);
+        List<SalesOrder> activeOrders;
+        if (creators == null) {
+            activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
+                    factoryId, ACTIVE_SO_STATUSES, firstPage);
+        } else if (creators.isEmpty()) {
+            activeOrders = List.of();
+        } else {
+            activeOrders = salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                    factoryId, creators, ACTIVE_SO_STATUSES, firstPage).getContent();
+        }
         for (SalesOrder so : activeOrders) {
             List<SalesOrderItem> items = salesOrderItemRepository.findBySalesOrderId(so.getId());
             for (SalesOrderItem item : items) {
@@ -382,26 +401,19 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                 BigDecimal pending = q.subtract(d);
                 if (pending.compareTo(BigDecimal.ZERO) > 0) {
                     demand = demand.add(pending);
+                    pendingByOrder.merge(so.getId(), pending, BigDecimal::add);
                 }
             }
         }
         vc.totalDemand = demand;
 
-        // 2. 累加同 productTypeId 的在产批次 remaining
-        BigDecimal inProg = BigDecimal.ZERO;
+        // 2. 在产批次 remaining: 只抵扣当前范围可见需求能归属的在产 (SEC-SURFACE R4)
         LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
         List<ProductionBatch> recent = productionBatchRepository
                 .findByFactoryIdAndCreatedAtAfter(factoryId, cutoff);
-        for (ProductionBatch b : recent) {
-            if (!vc.productTypeId.equals(b.getProductTypeId())) continue;
-            if (!IN_PROGRESS_BATCH_STATUSES.contains(b.getStatus())) continue;
-            BigDecimal planned = b.getPlannedQuantity() != null
-                    ? b.getPlannedQuantity() : BigDecimal.ZERO;
-            BigDecimal actual = b.getActualQuantity() != null
-                    ? b.getActualQuantity() : BigDecimal.ZERO;
-            BigDecimal remaining = planned.subtract(actual).max(BigDecimal.ZERO);
-            inProg = inProg.add(remaining);
-        }
+        BigDecimal inProg = ProductionOrderWorkInProgress.credit(factoryId, recent,
+                        Map.of(vc.productTypeId, pendingByOrder), creators, productionPlanRepository)
+                .getOrDefault(vc.productTypeId, BigDecimal.ZERO);
         vc.inProgress = inProg;
         vc.netShortage = demand.subtract(inProg).max(BigDecimal.ZERO);
         vc.maxAllowed = vc.netShortage;

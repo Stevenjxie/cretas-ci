@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -106,8 +107,13 @@ class OperatingReportSecretMaskTest {
 
     @Test
     void theOwnerAndAGranteeSeeTheFullReport() {
+        BigDecimal revenue = new BigDecimal("9999.99");
+        BigDecimal grossMargin = revenue.subtract(SECRET_COST);
+        String displayedRate = grossMargin.movePointRight(2).divide(revenue, 0, RoundingMode.HALF_UP).toPlainString();
         for (AuthenticatedActor actor : List.of(owner(), grantee())) {
-            assertThat(financialTextAs(actor)).as("caller %s", actor).contains("2222.22", "22%")
+            assertThat(financialTextAs(actor)).as("caller %s", actor)
+                    .contains(SECRET_NAME + " 毛利：" + grossMargin.toPlainString())
+                    .contains(SECRET_NAME + " 毛利率：" + displayedRate + "%")
                     .doesNotContain(OperatingReportCodec.PROCESS_SECRET_MASK);
         }
     }

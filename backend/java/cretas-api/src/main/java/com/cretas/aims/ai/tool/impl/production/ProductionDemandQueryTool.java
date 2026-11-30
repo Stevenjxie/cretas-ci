@@ -1,10 +1,13 @@
 package com.cretas.aims.ai.tool.impl.production;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.config.BusinessQueryPhrases;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.FactorySettings;
-import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -14,6 +17,7 @@ import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -100,22 +104,29 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             SalesOrderStatus.PARTIAL_DELIVERED
     );
 
-    private static final Set<ProductionBatchStatus> IN_PROGRESS_BATCH_STATUSES = Set.of(
-            ProductionBatchStatus.PLANNED,
-            ProductionBatchStatus.PLANNING,
-            ProductionBatchStatus.IN_PROGRESS,
-            ProductionBatchStatus.PRODUCING,
-            ProductionBatchStatus.PAUSED
-    );
 
     @Autowired
     private SalesOrderRepository salesOrderRepository;
+
+    @Autowired
+    private ToolRbacGuard rbac;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
+    @Override
+    public Set<String> getRequiredPermissions() {
+        return Set.of("sales:read", "sales:read_write", "finance:read", "procurement:read");
+    }
 
     @Autowired
     private SalesOrderItemRepository salesOrderItemRepository;
 
     @Autowired
     private ProductionBatchRepository productionBatchRepository;
+
+    @Autowired
+    private ProductionPlanRepository productionPlanRepository;
 
     @Autowired
     private ProductionLineRepository productionLineRepository;
@@ -182,9 +193,21 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             maxRows = 20;
         }
 
-        // 1. 获取所有 active SO + 行项目
-        List<SalesOrder> activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
-                factoryId, ACTIVE_SO_STATUSES, PageRequest.of(0, 500));
+        var subject = rbac.subjectOf(context)
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        List<Long> creators = businessRowScope.recordCreatorIdsForSubject(factoryId, subject);
+        // 1. Only aggregate lines belonging to orders the subject can read.
+        PageRequest firstPage = PageRequest.of(0, 500);
+        List<SalesOrder> activeOrders;
+        if (creators == null) {
+            activeOrders = salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(
+                    factoryId, ACTIVE_SO_STATUSES, firstPage);
+        } else if (creators.isEmpty()) {
+            activeOrders = List.of();
+        } else {
+            activeOrders = salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                    factoryId, creators, ACTIVE_SO_STATUSES, firstPage).getContent();
+        }
         if (activeOrders.isEmpty()) {
             return buildSimpleResult(say("noOpenOrders"),
                     buildEmptyEnvelope());
@@ -192,6 +215,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
         // 2. 聚合各产品的 (quantity - deliveredQuantity)
         Map<String, ProductDemand> demandByProduct = new LinkedHashMap<>();
+        Map<String, Map<String, BigDecimal>> pendingByProduct = new HashMap<>();
         for (SalesOrder so : activeOrders) {
             List<SalesOrderItem> items = salesOrderItemRepository.findBySalesOrderId(so.getId());
             for (SalesOrderItem item : items) {
@@ -207,6 +231,8 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                         item.getProductTypeId(),
                         k -> new ProductDemand(k, item.getProductName(), orderUnit));
                 pd.addOrderLine(so, pending, orderUnit);
+                pendingByProduct.computeIfAbsent(item.getProductTypeId(), k -> new HashMap<>())
+                        .merge(so.getId(), pending, BigDecimal::add);
             }
         }
 
@@ -216,7 +242,12 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         }
 
         // 3. 减去在产数量 (PLANNED/IN_PROGRESS 批次的 plannedQuantity - actualQuantity)
-        deductInProgressProduction(factoryId, demandByProduct);
+        //    只抵扣当前范围可见需求能归属的在产 (SEC-SURFACE R4)
+        List<ProductionBatch> recentBatches = productionBatchRepository
+                .findByFactoryIdAndCreatedAtAfter(factoryId, LocalDateTime.now().minusDays(30));
+        ProductionOrderWorkInProgress.credit(factoryId, recentBatches, pendingByProduct, creators,
+                        productionPlanRepository)
+                .forEach((product, quantity) -> demandByProduct.get(product).addInProgress(quantity));
 
         // 4. 待交订单按交期判断逾期；在产量只影响是否需要新排产。
         LocalDate today = factoryToday(factoryId);
@@ -477,25 +508,6 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
     private static String tableCell(String value) {
         return value.replace("|", "\\|").replaceAll("\\R", " ");
-    }
-
-    private void deductInProgressProduction(String factoryId, Map<String, ProductDemand> map) {
-        // 近 30 天创建 + 状态为 active 的 batch
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
-        List<ProductionBatch> recent = productionBatchRepository
-                .findByFactoryIdAndCreatedAtAfter(factoryId, cutoff);
-        for (ProductionBatch b : recent) {
-            if (b.getProductTypeId() == null) continue;
-            if (!IN_PROGRESS_BATCH_STATUSES.contains(b.getStatus())) continue;
-            ProductDemand pd = map.get(b.getProductTypeId());
-            if (pd == null) continue;
-            BigDecimal planned = b.getPlannedQuantity() != null
-                    ? b.getPlannedQuantity() : BigDecimal.ZERO;
-            BigDecimal actual = b.getActualQuantity() != null
-                    ? b.getActualQuantity() : BigDecimal.ZERO;
-            BigDecimal remaining = planned.subtract(actual).max(BigDecimal.ZERO);
-            pd.addInProgress(remaining);
-        }
     }
 
     private Map<String, Object> toRow(String factoryId, ProductDemand pd) {

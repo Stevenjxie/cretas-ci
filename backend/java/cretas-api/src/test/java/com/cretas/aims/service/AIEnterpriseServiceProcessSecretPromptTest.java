@@ -84,6 +84,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
                         .cacheToken("completed-scheduled-fixture").build());
 
         AIEnterpriseService service = new AIEnterpriseService();
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryCostRequest(service, http, FACTORY, 7L);
         OperatingReportGenerator operating = mock(OperatingReportGenerator.class);
         when(operating.isFactory(anyString())).thenReturn(false);
         when(operating.usesLegacyReportContract(anyString())).thenReturn(true);
@@ -236,6 +237,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         AIEnterpriseService service = service(protectedScope());
         when(processing.getTimeRangeBatchesCostAnalysis(eq(FACTORY), any(), any())).thenReturn(enhancedRows());
         http.setAttribute("role", "factory_super_admin");
+        http.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, owner());
 
         try (var ignored = as(owner())) {   // 请求线程上的调用者, 由服务带进流式工作线程
             service.analyzeTimeRangeCostStream(FACTORY, OWNER, START, END, "overall", null, false, 0, http);
@@ -320,6 +322,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
 
     private MobileDTO.AICostAnalysisResponse timeRangeAs(AIEnterpriseService service, String factory,
                                                          com.cretas.aims.security.AuthenticatedActor actor) {
+        http.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
         try (var ignored = as(actor)) {
             return service.analyzeTimeRangeCost(factory, 1L, START, END, "overall", null, http);
         }

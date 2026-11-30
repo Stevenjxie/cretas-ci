@@ -164,7 +164,20 @@ public class AIAnalysisService {
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId,
                 com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
             return analyzeCostAudited(factoryId, userId, batchId, costData, sessionId, customMessage,
-                    enableThinking, thinkingBudget, ai, null, false);
+                    enableThinking, thinkingBudget, ai, null, CostRead.FACTORY);
+        }
+    }
+
+    private enum CostRead { FACTORY, ROW_SCOPED, SCHEDULED }
+
+    /** Analyze only the rows supplied by the already-authorized cost entry. */
+    Map<String, Object> analyzeScopedCost(String factoryId, Long userId, String batchId,
+                                          Map<String, Object> costData, String customMessage,
+                                          Boolean enableThinking, Integer thinkingBudget) {
+        try (var ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(
+                aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
+            return analyzeCostAudited(factoryId, userId, batchId, costData, null, customMessage,
+                    enableThinking, thinkingBudget, ai, null, CostRead.ROW_SCOPED);
         }
     }
 
@@ -172,7 +185,7 @@ public class AIAnalysisService {
                                                            String prompt) {
         try (var ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(
                 aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
-            return analyzeCostAudited(factoryId, null, null, costData, null, prompt, true, 50, ai, null, true);
+            return analyzeCostAudited(factoryId, null, null, costData, null, prompt, true, 50, ai, null, CostRead.SCHEDULED);
         }
     }
 
@@ -195,7 +208,7 @@ public class AIAnalysisService {
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId,
                 com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
             Map<String, Object> result = analyzeCostAudited(factoryId, null, null, costData, null, customMessage,
-                    true, 50, ai, run, false);
+                    true, 50, ai, run, CostRead.FACTORY);
             result.put(CONTEXT_WITHHELD_PRODUCTS, run.contextWithheldProducts);
             return result;
         }
@@ -206,8 +219,10 @@ public class AIAnalysisService {
                                                    String customMessage, Boolean enableThinking,
                                                    Integer thinkingBudget,
                                                    com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai,
-                                                   PlatformEntryRun platformRun, boolean scheduledReport) {
+                                                   PlatformEntryRun platformRun, CostRead read) {
         String language = RequestLocaleContext.currentLanguage();
+        boolean scheduledReport = read == CostRead.SCHEDULED;
+        boolean rowScoped = read == CostRead.ROW_SCOPED;
         // 工艺保密 (中央兜底, 全部成本分析调用点都汇合在这里): 单批是当前账号无权查看的保密产品, 或数据里还夹着
         // 这类产品的行 (调用方该过滤没过滤) —— 整次不发给模型。负责人 / 有效授权照常发。判定本身出错也不发 (fail-closed)。
         if (involvesProcessSecret(factoryId, batchId, costData)) {
@@ -230,7 +245,7 @@ public class AIAnalysisService {
         // 「模型实际看到的那一份」当源 —— 两份就会漂, 闸就会拿错的源去比。
         String llmInput;
         try {
-            llmInput = buildCostLlmInput(factoryId, batchId, costData, customMessage, platformRun);
+            llmInput = buildCostLlmInput(factoryId, batchId, costData, customMessage, platformRun, rowScoped);
         } catch (Exception e) {
             log.error("AI成本分析提示词构建失败: factoryId={}, batchId={}", factoryId, batchId);
             Map<String, Object> errorResult = new HashMap<>();
@@ -251,8 +266,9 @@ public class AIAnalysisService {
         String sentInput = redacted.text(0);
 
         Map<String, Object> result = null;
-        // 路由：优先使用 DashScope 直接调用
-        if (shouldUseDashScopeDirect()) {
+        // 路由：优先使用 DashScope 直接调用。受限 (ROW_SCOPED) 请求不走直连: 直连通道不带主体身份与
+        // X-No-Training-Capture, 一律经 analyzeGeneralForScopedRead 受保护通道 (SEC-SURFACE R2)。
+        if (!rowScoped && shouldUseDashScopeDirect()) {
             log.info("[DashScope Direct] 使用 DashScope 直接调用进行成本分析: factoryId={}, batchId={}", factoryId, batchId);
             try {
                 var reportIdentity = scheduledReport ? PythonAnalysisIdentity.forJob(factoryId) : null;
@@ -266,7 +282,7 @@ public class AIAnalysisService {
 
         if (result == null) {
             result = analyzeCostViaPython(factoryId, userId, batchId, AiOutputLanguage.prompt(sentInput, language), sessionId,
-                    enableThinking, thinkingBudget, platformRun != null, scheduledReport);
+                    enableThinking, thinkingBudget, platformRun != null, read);
         }
         restoreAnalysisText(result, redacted);
         result = gateCostAnalysisNumbers(result, costData, llmInput, language);
@@ -361,10 +377,20 @@ public class AIAnalysisService {
     /** 成本分析喂给模型的正文: 自定义问题或格式化成本数据, 前面接预计算上下文。 */
     private String buildCostLlmInput(String factoryId, String batchId,
                                      Map<String, Object> costData, String customMessage,
-                                     PlatformEntryRun platformRun) {
-        String userMessage = customMessage != null && !customMessage.trim().isEmpty()
+                                     PlatformEntryRun platformRun, boolean rowScoped) {
+        boolean hasQuestion = customMessage != null && !customMessage.trim().isEmpty();
+        String userMessage = hasQuestion
                 ? customMessage
                 : formatCostDataForAI(factoryId, batchId, costData);
+        if (rowScoped) {
+            // 单批受限分析: 自定义问题不能顶替已获准的本批成本事实 (SEC-SURFACE R3)。区间/对比入口的
+            // 问题正文里已经渲染好受限行, 原样发送。受限分支一律不拼全厂预计算上下文。
+            boolean singleBatch = !costData.containsKey("timeRangeBatches") && !costData.containsKey("comparisonData");
+            if (hasQuestion && singleBatch) {
+                userMessage = formatCostDataForAI(factoryId, batchId, costData) + "\n\n【用户问题】\n" + customMessage;
+            }
+            return "以下成本分析仅使用当前账号可见的数据。\n" + userMessage;
+        }
 
         // 注入预计算的上下文以减少 Token 消耗
         String preComputedContext = buildPreComputedContext(factoryId, costData, platformRun);
@@ -708,7 +734,7 @@ public class AIAnalysisService {
                                                       Boolean enableThinking,
                                                       Integer thinkingBudget,
                                                       boolean withoutCapture,
-                                                      boolean scheduledReport) {
+                                                      CostRead read) {
         try {
             PythonGeneralAnalysisRequest request = PythonGeneralAnalysisRequest.builder()
                     // 工艺保密系统约束: Java → Python 通用分析的合同没有 system 字段 (Python 自己拼 system),
@@ -721,8 +747,10 @@ public class AIAnalysisService {
                     .build();
 
             PythonGeneralAnalysisResponse response;
-            if (scheduledReport) {
+            if (read == CostRead.SCHEDULED) {
                 response = pythonSmartBIClient.analyzeGeneralForJob(factoryId, request);
+            } else if (read == CostRead.ROW_SCOPED) {
+                response = pythonSmartBIClient.analyzeGeneralForScopedRead(factoryId, request);
             } else if (withoutCapture) {
                 response = pythonSmartBIClient.analyzeGeneralWithoutCapture(factoryId, request);
             } else {
@@ -730,7 +758,7 @@ public class AIAnalysisService {
             }
             // Python exposes a token only for a completed, stored result or a cache hit.
             // Text from the failure/partial-response paths must not become a scheduled report.
-            if (scheduledReport && (response.getCacheToken() == null || response.getCacheToken().isBlank())) {
+            if (read == CostRead.SCHEDULED && (response.getCacheToken() == null || response.getCacheToken().isBlank())) {
                 throw new IllegalStateException("Scheduled cost report has no completed Python result");
             }
             Map<String, Object> result = new HashMap<>();

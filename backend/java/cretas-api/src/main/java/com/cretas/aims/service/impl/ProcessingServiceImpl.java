@@ -3669,6 +3669,18 @@ public class ProcessingServiceImpl implements ProcessingService {
             String factoryId,
             java.time.LocalDateTime startDate,
             java.time.LocalDateTime endDate) {
+        return timeRangeBatchesWithCounts(factoryId, startDate, endDate, null);
+    }
+
+    @Override
+    public List<Map<String, Object>> getScopedTimeRangeBatchesCostAnalysis(
+            String factoryId, java.time.LocalDateTime startDate, java.time.LocalDateTime endDate,
+            List<Long> creatorIds) {
+        return timeRangeBatchesWithCounts(factoryId, startDate, endDate, Set.copyOf(creatorIds)).rows();
+    }
+
+    private TimeRangeBatches timeRangeBatchesWithCounts(String factoryId,
+            java.time.LocalDateTime startDate, java.time.LocalDateTime endDate, Set<Long> creators) {
 
         log.info("获取时间范围批次成本数据: factoryId={}, startDate={}, endDate={}",
                 factoryId, startDate, endDate);
@@ -3676,6 +3688,11 @@ public class ProcessingServiceImpl implements ProcessingService {
         // 1. 查询时间范围内的所有批次
         List<ProductionBatch> batches = productionBatchRepository
                 .findByFactoryIdAndCreatedAtBetween(factoryId, startDate, endDate);
+        if (creators != null) {
+            batches = batches.stream()
+                    .filter(batch -> batch.getCreatedBy() != null && creators.contains(batch.getCreatedBy()))
+                    .toList();
+        }
 
         log.info("查询到{}个批次", batches.size());
         final int found = batches.size();

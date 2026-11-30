@@ -90,8 +90,9 @@ public class ToolDispatchService {
             com.cretas.aims.service.consent.LlmEgressGuard.standalone();
 
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
-    private static final java.util.Set<String> VOUCHER_REPORT_TOOLS = java.util.Set.of(
-            "income_statement_query", "balance_sheet_query", "cashflow_statement_query");
+    private static final java.util.Set<String> ROW_SCOPED_READ_TOOLS = java.util.Set.of(
+            "income_statement_query", "balance_sheet_query", "cashflow_statement_query", "report_cost_trend_analysis",
+            "lineage_query", "production_demand_query");
     private static final java.time.ZoneId PURCHASE_FACTORY_ZONE = java.time.ZoneId.of("Asia/Shanghai");
     private java.time.Clock purchaseQueryClock = java.time.Clock.system(PURCHASE_FACTORY_ZONE);
 
@@ -959,12 +960,11 @@ public class ToolDispatchService {
                             decision -> executeWithTool(tool, factoryId, request, intent, userId, userRole, matchResult, decision));
             var accessFingerprint = access == null ? List.of() : access.fingerprint();
             var cacheParams = priceScopedCacheParams(params, accessFingerprint);
-            // The session/parameter key has no current voucher scope. Even for the same user,
-            // scope can change between turns, and old entries predate voucher filtering.
+            // Session/parameter keys do not carry the current row scope, which can change between turns.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
-                    && !VOUCHER_REPORT_TOOLS.contains(tool.getToolName());
+                    && !ROW_SCOPED_READ_TOOLS.contains(tool.getToolName());
             if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {
                 var cachedResult = redundancyService.getCachedResult(sessionId, tool.getToolName(), cacheParams)

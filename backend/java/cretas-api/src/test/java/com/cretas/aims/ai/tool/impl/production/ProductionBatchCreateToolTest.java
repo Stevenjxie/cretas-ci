@@ -60,6 +60,26 @@ class ProductionBatchCreateToolTest {
     @BeforeEach
     void setUp() throws Exception {
         injectObjectMapper(tool);
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.allowFactoryOrders(tool, FACTORY_ID);
+    }
+
+    @Test
+    void productPreviewRefusesAnOrderOutsideTheCallersSourceScopeBeforeComputingDemand() throws Exception {
+        var caller = com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryActor(FACTORY_ID, 1L);
+        var scope = (com.cretas.aims.security.BusinessRowScope)
+                org.springframework.test.util.ReflectionTestUtils.getField(tool, "businessRowScope");
+        when(scope.creatorIdsForSubject(FACTORY_ID, caller)).thenReturn(List.of(1L));
+        var sourceOrder = new SalesOrder();
+        sourceOrder.setCreatedBy(2L);
+        when(salesOrderRepository.findByIdAndFactoryId("preview-order-fixture", FACTORY_ID))
+                .thenReturn(java.util.Optional.of(sourceOrder));
+
+        String response = tool.preview(com.cretas.aims.ai.dto.ToolCall.of("source-scope", tool.getToolName(),
+                        "{\"productTypeId\":\"PT-A\",\"quantity\":5,\"salesOrderId\":\"preview-order-fixture\"}"),
+                Map.of("factoryId", FACTORY_ID, "userId", 1L));
+        assertFalse(objectMapper.readTree(response).path("success").asBoolean());
+        assertTrue(response.contains("不在当前账号的数据范围内"));
+        org.mockito.Mockito.verifyNoInteractions(salesOrderItemRepository, productionBatchRepository);
     }
 
     @Test
@@ -233,6 +253,11 @@ class ProductionBatchCreateToolTest {
         params.put("productName", "卤猪蹄 200g");
         params.put("testRun", true);
         params.put("salesOrderId", "SO-X");
+        SalesOrder linked = new SalesOrder();
+        linked.setId("SO-X");
+        linked.setFactoryId(FACTORY_ID);
+        linked.setOrderNumber("SO-X-NO");
+        when(salesOrderRepository.findByIdAndFactoryId("SO-X", FACTORY_ID)).thenReturn(java.util.Optional.of(linked));
 
         Map<String, Object> result = invokeDoExecute(params);
 

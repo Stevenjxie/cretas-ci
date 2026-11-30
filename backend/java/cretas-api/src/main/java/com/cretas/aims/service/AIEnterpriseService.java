@@ -1,5 +1,9 @@
 package com.cretas.aims.service;
 
+import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.BusinessRowScope;
+
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.client.PythonSmartBIClient;
@@ -62,6 +66,44 @@ import java.util.stream.Collectors;
  */
 @Service
 public class AIEnterpriseService {
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
+    private List<Long> costCreators(String factoryId, HttpServletRequest request) {
+        AuthenticatedActor subject = (request == null ? AuthenticatedActor.fromCurrentExecution()
+                : AuthenticatedActor.current(request))
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        return businessRowScope.creatorIdsForSubject(factoryId, subject);
+    }
+
+    private void checkCostBatch(String factoryId, String batchId, List<Long> creators) {
+        if (creators == null) return;
+        if (batchId != null) {
+            try {
+                Long owner = processingService.getBatchById(factoryId, batchId).getCreatedBy();
+                if (owner != null && creators.contains(owner)) return;
+            } catch (ResourceNotFoundException ignored) {
+                // A missing batch and a batch outside the current scope have the same response.
+            }
+        }
+        throw new BusinessException(403, "该批次不存在或不在当前账号的数据范围内");
+    }
+
+    private List<Map<String, Object>> timeRangeCostRows(String factoryId,
+            LocalDateTime start, LocalDateTime end, List<Long> creators) {
+        return creators == null
+                ? processingService.getTimeRangeBatchesCostAnalysis(factoryId, start, end)
+                : processingService.getScopedTimeRangeBatchesCostAnalysis(factoryId, start, end, creators);
+    }
+
+    private Map<String, Object> generateCostAnalysis(String factoryId, Long userId, String batchId,
+            Map<String, Object> data, String sessionId, String message,
+            boolean thinking, int budget, List<Long> creators) {
+        return creators == null
+                ? basicAIService.analyzeCost(factoryId, userId, batchId, data, sessionId, message, thinking, budget)
+                : basicAIService.analyzeScopedCost(factoryId, userId, batchId, data, message, thinking, budget);
+    }
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
     private static final Logger log = LoggerFactory.getLogger(AIEnterpriseService.class);
@@ -147,7 +189,7 @@ public class AIEnterpriseService {
         if (tier.isEmpty()) return legacy.get();
         if (cacheService == null) return Optional.empty();
         String language = RequestLocaleContext.currentLanguage();
-        Long reportId = cacheService.getSecrecyTierIndex(factoryId, localizedCacheKey(cacheKey, language), tier);
+        Long reportId = cacheService.getSecrecyTierIndex(factoryId, localizedCacheKey("scope:factory:" + cacheKey, language), tier);
         if (reportId == null) return Optional.empty();
         return analysisResultRepository.findById(reportId)
                 .filter(r -> factoryId.equals(r.getFactoryId()))
@@ -161,7 +203,7 @@ public class AIEnterpriseService {
         if (saved == null || saved.getId() == null || cacheService == null) return;
         String tier = view.tier();
         if (tier.isEmpty()) return;
-        cacheService.putSecrecyTierIndex(factoryId, localizedCacheKey(cacheKey, saved.getOutputLocale()),
+        cacheService.putSecrecyTierIndex(factoryId, localizedCacheKey("scope:factory:" + cacheKey, saved.getOutputLocale()),
                 tier, saved.getId(), ttlOf(saved));
     }
 
@@ -228,8 +270,9 @@ public class AIEnterpriseService {
     public MobileDTO.AICostAnalysisResponse analyzeCost(String factoryId, Long userId,
                                                          MobileDTO.AICostAnalysisRequest request,
                                                          HttpServletRequest httpRequest) {
+        List<Long> creators = costCreators(factoryId, httpRequest);
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.ENTERPRISE_ANALYSIS)) {
-            MobileDTO.AICostAnalysisResponse response = analyzeCostUnaudited(factoryId, userId, request, httpRequest);
+            MobileDTO.AICostAnalysisResponse response = analyzeCostUnaudited(factoryId, userId, request, httpRequest, creators);
             auditAnalyzeCostOutcome(ai, factoryId, request.getBatchId(), response);
             return response;
         }
@@ -281,9 +324,13 @@ public class AIEnterpriseService {
 
     private MobileDTO.AICostAnalysisResponse analyzeCostUnaudited(String factoryId, Long userId,
                                                                   MobileDTO.AICostAnalysisRequest request,
-                                                                  HttpServletRequest httpRequest) {
+                                                                  HttpServletRequest httpRequest, List<Long> creators) {
         long startTime = System.currentTimeMillis();
+        checkCostBatch(factoryId, request.getBatchId(), creators);
         String questionType = determineQuestionType(factoryId, userId, request, httpRequest);
+        if (creators != null && "historical".equals(questionType)) {
+            throw new BusinessException(403, "旧历史成本报告需要全工厂数据范围，请使用区间成本分析");
+        }
         boolean cacheHit = false;
         boolean success = false;
         String errorMessage = null;
@@ -306,7 +353,7 @@ public class AIEnterpriseService {
             }
 
             // 1. 检查缓存（default和followup类型）
-            if ("default".equals(questionType) || "followup".equals(questionType)) {
+            if (creators == null && ("default".equals(questionType) || "followup".equals(questionType))) {
                 String batchKey = request.getBatchId();
                 cachedResult = "default".equals(questionType)
                         ? cachedForCaller(factoryId, secretView, "batch:" + batchKey,
@@ -335,7 +382,8 @@ public class AIEnterpriseService {
 
             // 3. 调用AI服务生成分析
             String aiAnalysis;
-            String sessionId = request.getSession_id();
+            // Shared provider conversations may contain data from a previous, wider scope.
+            String sessionId = creators == null ? request.getSession_id() : null;
             Integer messageCount = 0;
 
             // 思考模式参数（默认开启）
@@ -349,10 +397,10 @@ public class AIEnterpriseService {
             } else {
                 // 获取成本数据并调用AI（传递思考模式参数）
                 Map<String, Object> costData = processingService.getBatchCostAnalysis(factoryId, request.getBatchId());
-                Map<String, Object> aiResult = basicAIService.analyzeCost(
+                Map<String, Object> aiResult = generateCostAnalysis(
                         factoryId, userId, request.getBatchId(), costData,
                         sessionId, request.getQuestion(),
-                        enableThinking, thinkingBudget);
+                        enableThinking, thinkingBudget, creators);
 
                 if (aiResult != null && Boolean.TRUE.equals(aiResult.get("success"))) {
                     aiAnalysis = (String) aiResult.get("aiAnalysis");
@@ -370,13 +418,15 @@ public class AIEnterpriseService {
                 consumeQuota(factoryId, quotaCost);
             }
 
-            // 5. 保存结果到缓存
-            AIAnalysisResult savedResult = saveAnalysisResult(
-                    factoryId, request.getBatchId(), questionType, aiAnalysis, sessionId, request);
-            if ("default".equals(questionType)) {
-                rememberForCaller(factoryId, secretView, "batch:" + request.getBatchId(), savedResult);
+            // The legacy report table describes whole-factory results only.
+            AIAnalysisResult savedResult = AIAnalysisResult.builder().analysisText(aiAnalysis).build();
+            if (creators == null) {
+                savedResult = saveAnalysisResult(factoryId, request.getBatchId(), questionType, aiAnalysis, sessionId, request);
+                if ("default".equals(questionType)) {
+                    rememberForCaller(factoryId, secretView, "batch:" + request.getBatchId(), savedResult);
+                }
+                stampRow(factoryId, secretView, savedResult);
             }
-            stampRow(factoryId, secretView, savedResult);
 
             // 6. 记录审计日志
             int quotaCost = ("followup".equals(questionType) || "historical".equals(questionType))
@@ -385,7 +435,7 @@ public class AIEnterpriseService {
                            System.currentTimeMillis() - startTime, false, httpRequest);
 
             // 7. 构建响应
-            return buildSuccessResponse(savedResult, factoryId, sessionId, messageCount,
+            return buildSuccessResponse(savedResult, factoryId, creators == null ? sessionId : null, messageCount,
                                         System.currentTimeMillis() - startTime);
 
         } catch (QuotaExceededException e) {
@@ -821,8 +871,10 @@ public class AIEnterpriseService {
 
         // 工艺保密: 读者视角判定一次; 读者看不了的 AI 分析条目给「已保密」占位, 不回落到原文
         com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.ReaderView reader = llmCostScope.readerView(factoryId);
+        boolean fullCostScope = BusinessRowScope.creators(businessRowScope, factoryId) == null;
         // 转换为摘要格式
         List<MobileDTO.AIReportSummary> summaries = reports.stream()
+                .filter(r -> fullCostScope || isScheduledReport(r) || operatingCodec.decode(r.getAnalysisText()).isPresent())
                 .filter(r -> legacyContract || request.getStartDate() == null || (r.getPeriodStart() != null && !r.getPeriodStart().isBefore(request.getStartDate())))
                 .filter(r -> legacyContract || request.getEndDate() == null || (r.getPeriodEnd() != null && !r.getPeriodEnd().isAfter(request.getEndDate())))
                 .map(r -> !readableBy(reader, r) ? withheldSummary(r)
@@ -878,6 +930,11 @@ public class AIEnterpriseService {
             throw new RuntimeException("无权访问此报告: factoryId=" + factoryId + ", reportFactoryId=" + report.getFactoryId());
         }
 
+        if (!isScheduledReport(report) && BusinessRowScope.creators(businessRowScope, factoryId) != null
+                && operatingCodec.decode(report.getAnalysisText()).isEmpty()) {
+            throw new BusinessException(403, "旧成本分析报告需要全工厂数据范围");
+        }
+
         // 3. 检查是否过期
         if (report.getExpiresAt().isBefore(LocalDateTime.now())) {
             log.warn("尝试访问已过期报告: reportId={}, expiresAt={}", reportId, report.getExpiresAt());
@@ -916,9 +973,26 @@ public class AIEnterpriseService {
             LocalDateTime startDate, LocalDateTime endDate,
             String dimension, String question,
             HttpServletRequest httpRequest) {
+        return analyzeTimeRangeCostWithScope(factoryId, userId, startDate, endDate, dimension, question,
+                httpRequest, costCreators(factoryId, httpRequest));
+    }
+
+    @Transactional
+    public MobileDTO.AICostAnalysisResponse analyzeTimeRangeCostForTool(
+            String factoryId, AuthenticatedActor subject, LocalDateTime startDate, LocalDateTime endDate,
+            String dimension, String question) {
+        List<Long> creators = businessRowScope.creatorIdsForSubject(factoryId, subject);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(subject)) {
+            return analyzeTimeRangeCostWithScope(factoryId, subject.id(), startDate, endDate, dimension, question, null, creators);
+        }
+    }
+
+    private MobileDTO.AICostAnalysisResponse analyzeTimeRangeCostWithScope(
+            String factoryId, Long userId, LocalDateTime startDate, LocalDateTime endDate,
+            String dimension, String question, HttpServletRequest httpRequest, List<Long> creators) {
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.ENTERPRISE_ANALYSIS)) {
             MobileDTO.AICostAnalysisResponse response = analyzeTimeRangeCostUnaudited(factoryId, userId, startDate, endDate,
-                    dimension, question, httpRequest);
+                    dimension, question, httpRequest, creators);
             auditWithheld(ai, response);
             auditCacheHit(ai, factoryId, response);
             return response;
@@ -929,7 +1003,7 @@ public class AIEnterpriseService {
             String factoryId, Long userId,
             LocalDateTime startDate, LocalDateTime endDate,
             String dimension, String question,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest, List<Long> creators) {
 
         long startTime = System.currentTimeMillis();
 
@@ -947,7 +1021,7 @@ public class AIEnterpriseService {
                     && r.getPeriodStart() != null && r.getPeriodEnd() != null
                     && r.getPeriodStart().equals(startDate) && r.getPeriodEnd().equals(endDate)
                     && actualDimension.equals(r.getDimension() != null ? r.getDimension() : "overall");
-            if (question == null || question.trim().isEmpty()) {
+            if (creators == null && (question == null || question.trim().isEmpty())) {
                 Optional<AIAnalysisResult> cachedResult = cachedForCaller(factoryId, secretView, timeRangeKey, sameRange,
                         () -> analysisResultRepository
                                 .findByFactoryIdAndExpiresAtAfterOrderByCreatedAtDesc(factoryId, LocalDateTime.now())
@@ -969,15 +1043,14 @@ public class AIEnterpriseService {
             checkQuotaOrThrow(factoryId, "time_range");
 
             // 3. 获取时间范围内的批次成本数据
-            List<Map<String, Object>> batchesData = processingService
-                    .getTimeRangeBatchesCostAnalysis(factoryId, startDate, endDate);
+            List<Map<String, Object>> batchesData = timeRangeCostRows(factoryId, startDate, endDate, creators);
 
             if (batchesData.isEmpty()) {
                 // 无数据时返回友好提示，而不是抛出异常
                 log.info("时间范围内无批次数据，返回友好提示: factoryId={}, startDate={}, endDate={}",
                         factoryId, startDate, endDate);
 
-                String noDataMessage = String.format(
+                String noDataMessage = creators != null ? "当前账号的数据范围内没有可分析的批次成本记录。" : String.format(
                     "在 %s 至 %s 期间，系统未检索到任何生产批次记录。\n\n" +
                     "**可能的原因：**\n" +
                     "- 该时间段内工厂没有进行生产活动\n" +
@@ -1018,8 +1091,8 @@ public class AIEnterpriseService {
             costData.put("endDate", endDate);
             costData.put("dimension", dimension);
 
-            Map<String, Object> aiResult = basicAIService.analyzeCost(
-                    factoryId, userId, null, costData, null, promptMessage, true, 50);
+            Map<String, Object> aiResult = generateCostAnalysis(
+                    factoryId, userId, null, costData, null, promptMessage, true, 50, creators);
 
             if (aiResult == null || !Boolean.TRUE.equals(aiResult.get("success"))) {
                 throw new RuntimeException("AI服务返回错误: " + (aiResult != null ? aiResult.get("error") : "unknown"));
@@ -1045,9 +1118,11 @@ public class AIEnterpriseService {
                     .expiresAt(LocalDateTime.now().plusDays(7))
                     .isAutoGenerated(false)
                     .build();
-            AIAnalysisResult savedTimeRange = analysisResultRepository.save(result);
-            rememberForCaller(factoryId, secretView, timeRangeKey, savedTimeRange);
-            stampRow(factoryId, secretView, savedTimeRange);
+            if (creators == null) {
+                AIAnalysisResult savedTimeRange = analysisResultRepository.save(result);
+                rememberForCaller(factoryId, secretView, timeRangeKey, savedTimeRange);
+                stampRow(factoryId, secretView, savedTimeRange);
+            }
 
             // 8. 记录审计日志
             logAuditRecord(factoryId, userId, null, "time_range", true, quotaCost,
@@ -1057,7 +1132,7 @@ public class AIEnterpriseService {
                     factoryId, result.getId(), batchesData.size());
 
             // 9. 构建响应
-            return buildSuccessResponse(result, factoryId, sessionId, null,
+            return buildSuccessResponse(result, factoryId, creators == null ? sessionId : null, null,
                     System.currentTimeMillis() - startTime);
 
         } catch (QuotaExceededException e) {
@@ -1207,6 +1282,7 @@ public class AIEnterpriseService {
             String dimension, String question,
             boolean enableThinking, int thinkingBudget,
             HttpServletRequest httpRequest) {
+        List<Long> creators = costCreators(factoryId, httpRequest);
 
         // 创建 SSE Emitter，5分钟超时
         SseEmitter emitter = new SseEmitter(300_000L);
@@ -1218,8 +1294,8 @@ public class AIEnterpriseService {
 
         // 异步处理，避免阻塞主线程
         // 工艺保密按调用者裁剪: 把请求线程上的调用者带进流式工作线程 (取不到 = 按无权处理)
-        com.cretas.aims.security.AuthenticatedActor streamCaller =
-                com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        AuthenticatedActor streamCaller = (httpRequest == null ? AuthenticatedActor.fromCurrentExecution()
+                : AuthenticatedActor.current(httpRequest)).orElseThrow();
         sseExecutor.execute(RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
                 levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId), () -> {
           try (com.cretas.aims.security.AuthenticatedActor.ActorScope callerScope =
@@ -1248,12 +1324,11 @@ public class AIEnterpriseService {
                         .name("progress")
                         .data("{\"type\":\"progress\",\"message\":\"正在获取生产数据...\"}"));
 
-                List<Map<String, Object>> fetchedBatches = processingService
-                        .getTimeRangeBatchesCostAnalysis(factoryId, startDate, endDate);
+                List<Map<String, Object>> fetchedBatches = timeRangeCostRows(factoryId, startDate, endDate, creators);
 
                 if (fetchedBatches.isEmpty()) {
                     // 无数据时返回友好提示，而不是错误
-                    String noDataMessage = String.format(
+                    String noDataMessage = creators != null ? "当前账号的数据范围内没有可分析的批次成本记录。" : String.format(
                         "在 %s 至 %s 期间，系统未检索到任何生产批次记录。\n\n" +
                         "**可能的原因：**\n" +
                         "- 该时间段内工厂没有进行生产活动\n" +
@@ -1339,13 +1414,14 @@ public class AIEnterpriseService {
                 // 正文分片先缓存、不转发: 数字出处闸要看完整正文才能判定, 而已经推给
                 // 客户端的分片收不回来。代价是正文不再逐字出现 (进度事件照常推送)。
                 StringBuilder bufferedAnswer = new StringBuilder();
-                pythonSmartBIClient.streamGeneralAnalysis(
-                        factoryId,
-                        userId != null ? userId.toString() : null,
-                        trustedUserRole,
-                        streamRequest,
-                        event -> forwardGeneralAnalysisEvent(
-                                event, emitter, bufferedAnswer, batchesData, promptMessage, redacted));
+                PythonSmartBIClient.GeneralAnalysisEventConsumer forward = event -> forwardGeneralAnalysisEvent(
+                        event, emitter, bufferedAnswer, batchesData, promptMessage, redacted);
+                if (creators == null) {
+                    pythonSmartBIClient.streamGeneralAnalysis(factoryId,
+                            userId != null ? userId.toString() : null, trustedUserRole, streamRequest, forward);
+                } else {
+                    pythonSmartBIClient.streamGeneralAnalysisForScopedRead(factoryId, streamRequest, forward);
+                }
 
                 // 6. 消耗配额
                 int quotaCost = getQuotaCostFromConfig(factoryId, "time_range");
@@ -1835,8 +1911,9 @@ public class AIEnterpriseService {
     public MobileDTO.AICostAnalysisResponse compareBatchCosts(
             String factoryId, Long userId, List<String> batchIds,
             String question, HttpServletRequest httpRequest) {
+        List<Long> creators = costCreators(factoryId, httpRequest);
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.ENTERPRISE_ANALYSIS)) {
-            MobileDTO.AICostAnalysisResponse response = compareBatchCostsUnaudited(factoryId, userId, batchIds, question, httpRequest);
+            MobileDTO.AICostAnalysisResponse response = compareBatchCostsUnaudited(factoryId, userId, batchIds, question, httpRequest, creators);
             auditWithheld(ai, response);
             auditCacheHit(ai, factoryId, response);
             return response;
@@ -1845,7 +1922,7 @@ public class AIEnterpriseService {
 
     private MobileDTO.AICostAnalysisResponse compareBatchCostsUnaudited(
             String factoryId, Long userId, List<String> batchIds,
-            String question, HttpServletRequest httpRequest) {
+            String question, HttpServletRequest httpRequest, List<Long> creators) {
 
         long startTime = System.currentTimeMillis();
 
@@ -1859,10 +1936,13 @@ public class AIEnterpriseService {
             if (batchIds.size() > 5) {
                 throw new IllegalArgumentException("最多支持5个批次进行对比分析");
             }
+            if (creators != null) {
+                batchIds.forEach(batchId -> checkCostBatch(factoryId, batchId, creators));
+            }
 
             // 2. 检查缓存（仅在无question时）
             com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.ReaderView secretView = llmCostScope.readerView(factoryId);
-            if (question == null || question.trim().isEmpty()) {
+            if (creators == null && (question == null || question.trim().isEmpty())) {
                 String cacheKey = String.join(",", batchIds);
                 String language = RequestLocaleContext.currentLanguage();
                 java.util.function.Predicate<AIAnalysisResult> sameBatches =
@@ -1906,9 +1986,9 @@ public class AIEnterpriseService {
 
             // 7. 调用AI分析
             Object firstBatchId = batchesData.get(0).get("batchId");
-            Map<String, Object> aiResult = basicAIService.analyzeCost(
+            Map<String, Object> aiResult = generateCostAnalysis(
                     factoryId, userId, firstBatchId != null ? firstBatchId.toString() : batchIds.get(0), virtualCostData,
-                    null, promptMessage, true, 50);
+                    null, promptMessage, true, 50, creators);
 
             String aiAnalysis = (String) aiResult.get("aiAnalysis");
             String sessionId = (String) aiResult.get("sessionId");
@@ -1929,9 +2009,11 @@ public class AIEnterpriseService {
                     .sessionId(sessionId)
                     .expiresAt(LocalDateTime.now().plusDays(7))
                     .build();
-            AIAnalysisResult savedComparison = analysisResultRepository.save(result);
-            rememberForCaller(factoryId, secretView, "comparison:" + cacheKey, savedComparison);
-            stampRow(factoryId, secretView, savedComparison);
+            if (creators == null) {
+                AIAnalysisResult savedComparison = analysisResultRepository.save(result);
+                rememberForCaller(factoryId, secretView, "comparison:" + cacheKey, savedComparison);
+                stampRow(factoryId, secretView, savedComparison);
+            }
 
             // 10. 记录审计日志
             MobileDTO.AICostAnalysisRequest dummyRequest = new MobileDTO.AICostAnalysisRequest();
@@ -1946,7 +2028,7 @@ public class AIEnterpriseService {
                     .success(true)
                     .reportId(result.getId())
                     .analysis(aiAnalysis)
-                    .sessionId(sessionId)
+                    .sessionId(creators == null ? sessionId : null)
                     .messageCount(messageCount)
                     .generatedAt(LocalDateTime.now())
                     .processingTimeMs(System.currentTimeMillis() - startTime)
@@ -1955,6 +2037,8 @@ public class AIEnterpriseService {
 
         } catch (QuotaExceededException e) {
             log.warn("配额不足: factoryId={}, error={}", factoryId, e.getMessage());
+            throw e;
+        } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
             log.error("批次对比分析失败: factoryId={}, batchIds={}, error={}",

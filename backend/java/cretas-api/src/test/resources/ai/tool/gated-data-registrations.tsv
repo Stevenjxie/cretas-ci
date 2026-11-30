@@ -13,11 +13,11 @@ wage_policy_query	SURFACE	WagePolicyController#listPolicies — 组织者裁定 
 lineage_query	SURFACE	TraceabilityController#getFullTrace — 组织者复审 2026-10-29: 批次血缘在 App 里经溯源全链/召回影响面接口给到所有工厂用户 (不经 canvas 指标血缘)
 haccp_status_query	SURFACE	CcpMonitoringController#stepCheckpoints,CcpMonitoringController#listForBatch — 组织者复审 2026-10-29: CCP 检查点与记录在 App 里按生产/质检读权限给到 (canvas 食安页仅管理员)
 haccp_checkpoint_review	SURFACE	CcpMonitoringController#stepCheckpoints,CcpMonitoringController#listForBatch — 组织者复审 2026-10-29: 同 haccp_status_query, 按生产/质检读权限
-indicator_alert	SURFACE	CanvasIndicatorsController#getIndicator — 组织者复审 2026-10-29: 指标、阈值与最新值经指标详情读接口给到 (三个角色)
-indicator_comparison	SURFACE	CanvasIndicatorsController#getIndicator — 组织者复审 2026-10-29: 同 indicator_alert
-indicator_query	SURFACE	CanvasIndicatorsController#getIndicator,CanvasIndicatorsController#listVersions — 组织者复审 2026-10-29: 指标详情与历史版本读接口 (三个角色)
+indicator_alert	RULED	ROLES:factory_super_admin,permission_admin SEC-SURFACE-1129 裁定收回 AI 指标查询的 operator 准入；Canvas 现存读面仍为三个角色。
+indicator_comparison	RULED	ROLES:factory_super_admin,permission_admin SEC-SURFACE-1129 裁定收回 AI 指标查询的 operator 准入；Canvas 现存读面仍为三个角色。
+indicator_query	RULED	ROLES:factory_super_admin,permission_admin SEC-SURFACE-1129 裁定收回 AI 指标查询的 operator 准入；Canvas 现存读面仍为三个角色。
 price_history_query	RULED	CODES:procurement:read 组织者复审 2026-10-29 (B2): 采购价历史是采购价汇总, 按 #1305 的采购价口径 (配置的采购读 procurement:read), 不随采购单列表放宽到销售/仓储
-production_demand_query	SURFACE	ProductionPlanController#getSelectableSalesOrders — 生产需求 (未完成销售订单的待产数量) 在 App 里经生产计划的来源订单选择与交期预警给到, 对工厂用户开放
+production_demand_query	SURFACE	SalesController#listOrders — SEC-SURFACE-1129 裁定生产需求聚合读取订单行数量，跟销售订单读取同口径。
 production_batch_create	SURFACE	ProductionPlanController#getSelectableSalesOrders — 建生产批次时按来源订单取待产明细, 与生产计划来源选择同一份数据 (写工具: 只要求不多于这些接口的放行范围)
 additive_compliance_check	RULED	CODES:quality:read,quality:read_write 组织者裁定 2026-11-03: 添加剂限量属质检工作, 质检读 (仅管理员的 canvas 食安页不作口径)
 additive_smart_match	RULED	CODES:quality:read,quality:read_write 组织者裁定 2026-11-03: 添加剂限量属质检工作, 质检读

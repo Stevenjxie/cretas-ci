@@ -756,6 +756,31 @@ public class GatedDataToolAiPathPermissionTest {
         assertThat(executed).isNotEmpty();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "indicator_alert", "indicator_comparison", "indicator_query", "production_demand_query",
+        "haccp_checkpoint_review", "haccp_status_query", "wage_policy_query", "shipment_pending_today"
+    })
+    void actualSkillAdmissionKeepsEachReviewedToolWithinItsGrantedReadSurface(String tool) throws Exception {
+        long operator = 9504L;
+        when(users.findById(operator)).thenReturn(Optional.of(user(operator, "operator")));
+        long deniedId = tool.startsWith("haccp_") || tool.startsWith("wage_") ? FINANCE_MANAGER : operator;
+        String deniedRole = deniedId == FINANCE_MANAGER ? "finance_manager" : "operator";
+        long allowedId = tool.startsWith("haccp_") ? PRODUCTION_MANAGER
+                : tool.equals("production_demand_query") || tool.equals("shipment_pending_today") ? FINANCE_MANAGER : SUPER_ADMIN;
+        String allowedRole = allowedId == PRODUCTION_MANAGER ? "production_manager"
+                : allowedId == FINANCE_MANAGER ? "finance_manager" : "factory_super_admin";
+        SkillDefinition skill = SkillDefinition.builder().name("surface-fixture-" + tool).displayName(tool)
+                .enabled(true).tools(List.of(tool)).build();
+        List<String> executed = new ArrayList<>();
+        SkillExecutorImpl executor = executorFor(skill, executed);
+
+        assertThat(executor.execute(skill, context(deniedId, deniedRole)).isPermissionDenied()).isTrue();
+        assertThat(executed).isEmpty();
+        assertThat(executor.execute(skill, context(allowedId, allowedRole)).isPermissionDenied()).isFalse();
+        assertThat(executed).containsExactly(tool);
+    }
+
     @Test
     @DisplayName("Skill 入口把无权限拒绝映射成 403")
     void theRegisteredSkillEntryAnswers403OnAPermissionRefusal() {

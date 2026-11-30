@@ -414,8 +414,8 @@ public class IndicatorQueryTool extends AbstractBusinessTool {
     }
 
     /**
-     * S6 gated-data rule (2026-10-29): indicators, thresholds and versions reach users through the CanvasIndicatorsController read endpoints, so the AI path admits the same roles;
-     * pinned by GatedDataToolAiPathPermissionTest.
+     * SEC-SURFACE-1129 restricts this AI read to the registered administrator roles.
+     * GatedDataToolAiPathPermissionTest checks the tool admission.
      */
     @Override
     public boolean requiresPermission() {
@@ -424,6 +424,11 @@ public class IndicatorQueryTool extends AbstractBusinessTool {
 
     @Override
     public boolean hasPermission(String userRole) {
-        return userRole != null && java.util.Set.of("factory_super_admin", "permission_admin", "operator").contains(userRole);
+        return userRole != null && getRequiredRoles().contains(userRole);
+    }
+
+    @Override
+    public java.util.Set<String> getRequiredRoles() {
+        return java.util.Set.of("factory_super_admin", "permission_admin");
     }
 }

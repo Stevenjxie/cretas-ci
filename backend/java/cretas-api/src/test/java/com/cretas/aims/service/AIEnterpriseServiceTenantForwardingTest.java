@@ -63,7 +63,8 @@ class AIEnterpriseServiceTenantForwardingTest {
                 "FACTORY-1",
                 77L,
                 MobileDTO.AICostAnalysisRequest.builder().batchId("batch-1").build(),
-                null);
+                com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryCostRequest(service,
+                        new org.springframework.mock.web.MockHttpServletRequest(), "FACTORY-1", 77L));
 
         assertTrue(response.getSuccess());
         verify(basicAIService).analyzeCost(

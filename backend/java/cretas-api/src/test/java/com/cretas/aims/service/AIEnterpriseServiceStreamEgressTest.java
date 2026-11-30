@@ -88,6 +88,7 @@ class AIEnterpriseServiceStreamEgressTest {
         when(quotaConfig.findByFactoryIdAndQuestionType(anyString(), eq("time_range")))
                 .thenReturn(List.of(AIQuotaConfig.builder().factoryId(FACTORY).questionType("time_range").quotaCost(1).build()));
         http = new MockHttpServletRequest();
+        com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryCostRequest(service, http, FACTORY, 77L);
         http.setAttribute("role", "finance_manager");
     }
 
