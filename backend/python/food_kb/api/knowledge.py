@@ -82,6 +82,7 @@ def _write_owner(request: Request, *, public: bool = False) -> Optional[str]:
         raise HTTPException(status_code=503, detail='知识库写入已暂停')
     if getattr(request.state, "platform_view_marker", False):
         raise HTTPException(status_code=403, detail="只读身份不能修改知识库")
+    _audit_operator(request)
     if getattr(request.state, "verified_platform_actor", False):
         role = getattr(request.state, "role", None)
         if not isinstance(role, str) or role.lower() not in {"super_admin", "platform_admin", "developer"}:
@@ -289,7 +290,7 @@ async def deprecate_document(request: DeprecateRequest, http_request: Request) -
 
 
 @router.get("/stats")
-async def knowledge_stats() -> dict:
+async def knowledge_stats(http_request: Request) -> dict:
     """
     知识库统计
 
@@ -299,7 +300,7 @@ async def knowledge_stats() -> dict:
     if not retriever.is_ready():
         return {"success": False, "error": "Knowledge retriever not initialized", "data": {}}
 
-    stats = await retriever.get_categories_stats()
+    stats = await retriever.get_categories_stats(_read_factory(http_request))
 
     return {
         "success": True,

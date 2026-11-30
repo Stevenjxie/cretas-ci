@@ -2798,7 +2798,7 @@ public class PythonSmartBIClient {
         return (Map<String, Object>) response.get("data");
     }
 
-    private static String requireFactoryId(String factoryId) throws IOException {
+    public static String requireFactoryId(String factoryId) throws IOException {
         if (factoryId == null || !INTERNAL_IDENTITY.matcher(factoryId).matches()) {
             throw new IOException("factoryId is required for Python SmartBI request");
         }

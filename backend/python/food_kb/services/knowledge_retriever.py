@@ -42,9 +42,13 @@ _MINI_PUBLIC_DOCUMENT_SHA256 = {
 _retrieval_factory: ContextVar[Optional[str]] = ContextVar('food_kb_retrieval_factory', default=None)
 
 
-def _owner_filter(params: list) -> str:
+_CONTEXT_FACTORY = object()
+
+
+def _owner_filter(params: list, factory_id=_CONTEXT_FACTORY) -> str:
     """Only approved public rows and the verified caller's own rows are visible."""
-    factory_id = _retrieval_factory.get()
+    if factory_id is _CONTEXT_FACTORY:
+        factory_id = _retrieval_factory.get()
     if factory_id is None:
         return " AND factory_id IS NULL AND public_approved IS TRUE"
     params.append(factory_id)
@@ -630,21 +634,23 @@ class KnowledgeRetriever:
             logger.error(f"Entity lookup failed: {e}")
             return {}
 
-    async def get_categories_stats(self) -> Dict[str, int]:
+    async def get_categories_stats(self, factory_id: Optional[str]) -> Dict[str, int]:
         """Get document count by category."""
         if not self.is_ready():
             return {}
 
         try:
+            params = []
             sql = """
                 SELECT category, COUNT(*) as count
                 FROM food_knowledge_documents
                 WHERE is_active = TRUE
+            """ + _owner_filter(params, factory_id) + """
                 GROUP BY category
                 ORDER BY count DESC
             """
             async with self._pool.acquire() as conn:
-                rows = await conn.fetch(sql)
+                rows = await conn.fetch(sql, *params)
 
             return {row["category"]: row["count"] for row in rows}
         except Exception as e:

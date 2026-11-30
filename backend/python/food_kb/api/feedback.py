@@ -18,6 +18,7 @@ from typing import Optional, List
 import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from .knowledge import _write_owner
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -189,7 +190,9 @@ async def submit_feedback(http_request: Request, request: FeedbackRequest) -> di
     用户对知识库回答的评分和详细反馈。
     支持 explicit(用户评价)、implicit(系统检测)、expert(专家审核) 三种类型。
     """
-    factory_id = _require_factory_id(http_request)
+    factory_id = _write_owner(http_request)
+    if factory_id is None:
+        raise HTTPException(status_code=403, detail='平台主体不能提交租户反馈')
     user_id = _jwt_user_id(http_request)
     if user_id is None:
         user_id = request.user_id
@@ -340,7 +343,9 @@ async def log_query(http_request: Request, request: LogQueryRequest) -> dict:
     同一 session 中 5 分钟内出现相似查询（前10字符相同 或 jieba token Jaccard > 0.6），
     自动标记为隐式负面反馈。
     """
-    factory_id = _require_factory_id(http_request)
+    factory_id = _write_owner(http_request)
+    if factory_id is None:
+        raise HTTPException(status_code=403, detail='平台主体不能记录租户查询')
     user_id = _jwt_user_id(http_request)
     if user_id is None:
         user_id = request.user_id

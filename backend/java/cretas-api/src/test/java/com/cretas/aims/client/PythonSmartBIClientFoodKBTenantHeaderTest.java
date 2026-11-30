@@ -1,6 +1,8 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.foodknowledge.FoodKnowledgeQueryTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -17,6 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * food-kb feedback 的三个 Java→Python 调用必须带 X-Factory-Id (P0, 2026-08-25).
@@ -57,6 +62,34 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         RecordedRequest request = server.takeRequest();
         assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
         assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+    }
+
+    @Test
+    void toolUsesTrustedContextAndRejectsInvalidFactoryBeforeNetwork() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = spy(newClient(server));
+        doReturn(true).when(client).isAvailable();
+        doReturn(Map.of()).when(client).extractFoodEntities(anyString());
+        FoodKnowledgeQueryTool tool = new FoodKnowledgeQueryTool();
+        ReflectionTestUtils.setField(tool, "pythonClient", client);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        ToolCall call = new ToolCall();
+        ToolCall.FunctionCall function = new ToolCall.FunctionCall();
+        function.setName("food_knowledge_query");
+        function.setArguments("{\"query\":\"q\",\"factoryId\":\"F_B\"}");
+        call.setFunction(function);
+        tool.execute(call, Map.of("factoryId", FACTORY, "userId", 1L));
+        RecordedRequest request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(request).isNotNull();
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+        clearInvocations(client);
+        tool.execute(call, Map.of("factoryId", "bad factory", "userId", 1L));
+        assertThatThrownBy(() -> tool.execute(call, Map.of("userId", 1L)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("factoryId");
+        verifyNoInteractions(client);
+        assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
     @Test

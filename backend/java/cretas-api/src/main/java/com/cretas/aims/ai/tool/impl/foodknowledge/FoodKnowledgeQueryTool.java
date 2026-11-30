@@ -72,6 +72,7 @@ public class FoodKnowledgeQueryTool extends AbstractBusinessTool {
     @Override
     @SuppressWarnings("unchecked")
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
+        PythonSmartBIClient.requireFactoryId(factoryId);
         log.info("执行食品知识库查询 - 工厂ID: {}, 参数: {}", factoryId, params);
 
         String query = getString(params, "query");

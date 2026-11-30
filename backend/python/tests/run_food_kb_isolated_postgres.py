@@ -38,6 +38,11 @@ async def prepare(dsn, guard, data):
     await conn.execute('''CREATE TABLE food_knowledge_audit_log (
         id bigserial PRIMARY KEY, document_id bigint, action text, new_version text,
         reason text, operator text)''')
+    await conn.execute('''CREATE TABLE food_kb_feedback (
+        id bigserial PRIMARY KEY, factory_id text, query text, answer text,
+        retrieved_doc_ids bigint[], retrieved_doc_titles text[], rating int,
+        feedback_type text, feedback_detail jsonb, session_id text, user_id bigint,
+        intent_code text, refined_from text, response_time_ms int)''')
     migration = (python_dir / 'food_kb/database/migrations/V20261130_01_food_kb_document_owner.sql').read_text(encoding='utf-8')
     await conn.execute("INSERT INTO food_knowledge_documents (id, title, content, category) VALUES (-1, 'legacy', 'migrationneedle legacy text', 'regulation')")
     await conn.execute(migration)
