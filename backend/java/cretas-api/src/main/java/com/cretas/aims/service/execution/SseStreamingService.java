@@ -572,7 +572,30 @@ public class SseStreamingService {
                     }
                 }
             }
-            if (!factoryPackConstrained && trustedFactoryActor && !negationVetoWrite
+            boolean authorizedClarificationChoice = false;
+            if (!factoryPackConstrained && trustedFactoryActor && !negationVetoWrite && conversationService != null
+                    && (request.getIntentCode() == null || request.getIntentCode().isBlank())
+                    && request.getSessionId() != null && request.getUserInput() != null) {
+                var choice = conversationService.peekClarificationChoice(factoryId, userId,
+                        request.getSessionId(), request.getUserInput());
+                if (choice != null && choice.isPresent()) {
+                    var denied = writeConversationAdmission.byIntent(factoryId, userId, choice.get());
+                    if (denied.isPresent()) {
+                        streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                                .message(denied.get()).formattedText(denied.get())
+                                .executedAt(LocalDateTime.now()).build(), startTime);
+                        return;
+                    }
+                    authorizedClarificationChoice = true;
+                } else {
+                    // An unrelated new question still cancels a live choice, as before. Do not
+                    // let the resolver write TIMEOUT for an expired choice before admission.
+                    var existing = conversationService.getSession(factoryId, userId, request.getSessionId());
+                    authorizedClarificationChoice = existing != null && existing.filter(s ->
+                            s.isClarificationChoice() && !s.isExpired()).isPresent();
+                }
+            }
+            if (authorizedClarificationChoice
                     && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId)) {
                 log.info("[SSE] 澄清选项文字回复已按选中处理: session={}, intent={}",
                         request.getSessionId(), request.getIntentCode());
@@ -1707,12 +1730,6 @@ public class SseStreamingService {
         com.cretas.aims.entity.conversation.ConversationSession session = open.get();
         String slotSessionId = session.getSessionId();
         var slotDenied = writeConversationAdmission.byIntent(factoryId, userId, session.getKnownIntentCode());
-        if (slotDenied.isPresent()) {
-            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
-                    .message(slotDenied.get()).formattedText(slotDenied.get())
-                    .executedAt(LocalDateTime.now()).build(), startTime);
-            return true;
-        }
         if (SupplierComparisonReadIntent.CODE.equals(session.getKnownIntentCode())
                 && streamSupplierSlotAdmissionDenied(emitter, factoryId, session.getKnownIntentCode(),
                 userId, userRole, startTime)) {
@@ -1727,6 +1744,13 @@ public class SseStreamingService {
                         intentNames(factoryId))
                 : TaskContinuationRule.forActive(request.getUserInput(), pending,
                         text -> knowledgeBase.matchPhrase(text).isPresent());
+        if (slotDenied.isPresent()) {
+            if (action == TaskContinuationRule.Action.INTERRUPT) return false;
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(slotDenied.get()).formattedText(slotDenied.get())
+                    .executedAt(LocalDateTime.now()).build(), startTime);
+            return true;
+        }
         if (action == TaskContinuationRule.Action.REPEAT) {
             // 「继续完成工序」时它正问着: 不挂起、不另起一份同意图的收集, 把这一问再问一遍 (会话 id 不变)
             String message = ConversationTaskStateService.repeatMessage(session, intentNames(factoryId), paramLabels(factoryId));

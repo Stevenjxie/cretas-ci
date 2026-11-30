@@ -39,6 +39,44 @@ class SseSemanticCacheAdmissionContractTest {
     private static final String CODE = "MATERIAL_STOCK_QUERY";
 
     @Test
+    void deniedClarificationChoiceDoesNotConsumeSession() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("choice");
+        h.request.setUserInput("1");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.peekClarificationChoice("F006", 201L, "choice", "1"))
+                .thenReturn(Optional.of("PURCHASE_ORDER_CREATE"));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of("没有权限"));
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        assertThat(h.execute().getStatus()).isEqualTo("NO_PERMISSION");
+        verify(conversations, never()).resolveClarificationChoice(anyString(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void deniedOldWriteSessionDoesNotBlockNewReadQuestion() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("old");
+        var session = com.cretas.aims.entity.conversation.ConversationSession.createForParameterCollection(
+                "F006", 201L, "PURCHASE_ORDER_CREATE", List.of(), "采购");
+        session.setSessionId("old");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.getSession("F006", 201L, "old")).thenReturn(Optional.of(session));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of("没有权限"));
+        ConversationTaskStateService tasks = mock(ConversationTaskStateService.class);
+        when(tasks.classify(eq(session), eq(INPUT), any(), any(), any())).thenReturn(TaskContinuationRule.Action.INTERRUPT);
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        ReflectionTestUtils.setField(h.service, "taskStateService", tasks);
+        h.dispatchReturns(h.freshResponse());
+        assertThat(h.execute().getStatus()).isEqualTo("SUCCESS");
+        verify(tasks, never()).interrupt(anyString(), anyLong(), any());
+        verify(conversations, never()).cancelConversation(anyString(), anyLong(), anyString());
+    }
+
+    @Test
     void purchaseWritePermissionIsCheckedBeforeSlotCollection() throws Exception {
         Harness h = new Harness("F006", 201L, "viewer", false);
         h.current.setIntentCode("PURCHASE_ORDER_CREATE");

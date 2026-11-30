@@ -127,9 +127,16 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
     private AIIntentService aiIntentService;
     private AIIntentConfig complete;
     private IntentKnowledgeBase knowledgeBase;
+    private WriteConversationAdmission admission;
 
     @BeforeEach
     void commonSetUp() {
+        admission = mock(WriteConversationAdmission.class);
+        org.mockito.stubbing.Answer<Optional<String>> admissionAnswer = call ->
+                AuthenticatedActor.fromCurrentExecution().filter(a -> "viewer".equals(a.role())).isPresent()
+                        ? Optional.of("没有权限 production:read_write") : Optional.empty();
+        when(admission.check(any(), any(), any(), any())).thenAnswer(admissionAnswer);
+        when(admission.byIntent(any(), any(), any())).thenAnswer(admissionAnswer);
         taskService = mock(WorkProcessTaskService.class);
         completeTool = new WorkProcessTaskCompleteTool(taskService);
         ReflectionTestUtils.setField(completeTool, "objectMapper", new ObjectMapper());
@@ -142,6 +149,7 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
+        ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
 
         // 真的派发层 (列选项的出口); 只把 LLM 抽参换成「抽到产量 100」
         dispatch = spy(new ToolDispatchService(
@@ -151,6 +159,7 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class)));
         ReflectionTestUtils.setField(dispatch, "conversationService", (ConversationService) conversations);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", admission);
         doAnswer(inv -> {
             String input = inv.getArgument(1);
             Map<String, Object> existing = inv.getArgument(3);
@@ -211,7 +220,9 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             ReflectionTestUtils.setField(service, "businessTypeGate", mock(BusinessTypeGate.class));
             ReflectionTestUtils.setField(service, "slotFillingService", slotFilling);
             ReflectionTestUtils.setField(service, "conversationService", conversations);
+            ReflectionTestUtils.setField(service, "writeConversationAdmission", admission);
             ConversationTaskStateService taskState = new ConversationTaskStateService(repo);
+            ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
             taskState.setEnabled(false);
             ReflectionTestUtils.setField(service, "taskStateService", taskState);
             doNothing().when(service).sendSseEvent(any(), anyString(), any());
@@ -329,12 +340,14 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
                     mock(ResultValidatorService.class), dispatch,
                     mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
             ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", admission);
             BusinessTypeGate businessTypeGate = mock(BusinessTypeGate.class);
             when(businessTypeGate.check(any(), any())).thenReturn(Optional.empty());
             ReflectionTestUtils.setField(orchestrator, "businessTypeGate", businessTypeGate);
             OrchestratorPriceViewTestSupport.callerSeesAllAmounts(orchestrator);
             FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
             ConversationTaskStateService taskState = new ConversationTaskStateService(repo);
+            ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
             taskState.setEnabled(false);
             taskState.setFactories("F006");
             OrdinaryEntryPipeline.bind(orchestrator, taskState);

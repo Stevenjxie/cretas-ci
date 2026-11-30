@@ -1702,6 +1702,9 @@ public class ToolDispatchService {
                 || request == null || intent == null || userId == null) {
             return null;
         }
+        var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+        if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
         Map<String, Object> context = request.getContext() == null
                 ? new HashMap<>() : new HashMap<>(request.getContext());
         if (!isBlankParam(context.get(resolver.choiceParameter()))) {
@@ -1809,6 +1812,7 @@ public class ToolDispatchService {
                 Map<String, Object> missing = new HashMap<>();
                 missing.put("missingParameters", List.of(param));
                 openPreviewQuestionSession(tool, factoryId, userId, intent, params, missing, asked);
+                if ("NO_PERMISSION".equals(asked.getStatus())) return asked;
                 boolean attached = false;
                 if (asked.getSessionId() != null && conversationService != null) {
                     List<ConversationService.CandidateInfo> options = new ArrayList<>();

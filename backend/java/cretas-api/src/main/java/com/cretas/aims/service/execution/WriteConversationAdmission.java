@@ -6,6 +6,7 @@ import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.AIIntentService;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -20,6 +21,10 @@ public class WriteConversationAdmission {
     private final ToolRegistry registry;
     private final AIIntentService intents;
 
+    @Autowired
+    @Lazy
+    private IntentExecutionOrchestrator orchestrator;
+
     public WriteConversationAdmission(ToolPermissionChain chain, ToolRegistry registry, @Lazy AIIntentService intents) {
         this.chain = chain;
         this.registry = registry;
@@ -28,7 +33,8 @@ public class WriteConversationAdmission {
 
     public Optional<String> byIntent(String factoryId, Long userId, String intentCode) {
         if (intentCode == null || intentCode.isBlank()) return Optional.of("没有权限继续：无法确认操作权限。");
-        AIIntentConfig intent = intents.getIntentByCode(factoryId, intentCode).orElse(null);
+        AIIntentConfig intent = (orchestrator == null ? intents.getIntentByCode(factoryId, intentCode)
+                : orchestrator.getIntentByCodeWithPlatformFallback(factoryId, intentCode)).orElse(null);
         if (intent == null || intent.getToolName() == null || intent.getToolName().isBlank())
             return Optional.of("没有权限继续：无法确认操作权限。");
         ToolExecutor tool = registry.getExecutor(intent.getToolName()).orElse(null);

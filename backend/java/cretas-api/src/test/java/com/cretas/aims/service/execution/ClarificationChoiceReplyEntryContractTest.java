@@ -125,6 +125,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("澄清后回「1」/ 选项名: 两个入口都能选中 (首轮回 sessionId; 选中 = 点了按钮, 写操作照走 W0 确认)")
 public class ClarificationChoiceReplyEntryContractTest {
 
+    @Test
+    void deniedSseChoiceLeavesStoredConversationUnchanged() throws Exception {
+        Harness h = new Harness(Entry.SSE);
+        var first = h.send(QUESTION, null);
+        var session = h.sessions.get(first.getSessionId());
+        String messages = session.getMessagesJson();
+        clearInvocations(h.repo);
+        when(h.admission.byIntent(FACTORY, USER, WRITE)).thenReturn(Optional.of("没有权限"));
+        assertThat(h.send("1", first.getSessionId()).getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+        assertThat(session.getMessagesJson()).isEqualTo(messages);
+        verify(h.repo, org.mockito.Mockito.never()).save(any());
+    }
+
     enum Entry { ORDINARY, SSE }
 
     private static final String FACTORY = "F006";
@@ -477,11 +491,13 @@ public class ClarificationChoiceReplyEntryContractTest {
         final AIIntentService recognizer = mock(AIIntentService.class);
         final IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
         final IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
+        final WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
         final SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         final IntentKnowledgeBase knowledgeBase = mock(IntentKnowledgeBase.class);
         final ToolDispatchService toolDispatch;
         final ToolRegistry toolRegistry = mock(ToolRegistry.class);
         final ConversationServiceImpl conversations;
+        final ConversationSessionRepository repo;
         final ClarificationCandidateService candidates;
         final List<Object[]> events = new ArrayList<>();
         String lastExecutedInput;
@@ -497,7 +513,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             String firstCategory = historyTool == null ? "PRODUCTION" : "QUERY";
             String firstToolName = historyTool == null ? "work_process_task_complete" : historyTool.getToolName();
             toolDispatch = historyTool == null ? mock(ToolDispatchService.class) : historyDispatch(question, reference);
-            ConversationSessionRepository repo = inMemory();
+            repo = inMemory();
             conversations = new ConversationServiceImpl(repo, mock(AIIntentConfigRepository.class), null,
                     mock(DashScopeClient.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
@@ -609,6 +625,7 @@ public class ClarificationChoiceReplyEntryContractTest {
                     mock(AgenticRAGRouterService.class), mock(ResultValidatorService.class), toolDispatch,
                     mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
             ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
+            ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(orchestrator, "configService", configService);
             ReflectionTestUtils.setField(orchestrator, "clarificationCandidateService", candidates);
@@ -641,6 +658,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(sse, "clarificationCandidateService", candidates);
             ReflectionTestUtils.setField(sse, "conversationService", conversations);
+            ReflectionTestUtils.setField(sse, "writeConversationAdmission", admission);
             doAnswer(invocation -> {
                 if (sendEvents) {
                     invocation.callRealMethod();

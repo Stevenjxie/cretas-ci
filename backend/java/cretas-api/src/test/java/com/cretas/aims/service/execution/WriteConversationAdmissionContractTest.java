@@ -70,6 +70,68 @@ class WriteConversationAdmissionContractTest {
         return service;
     }
 
+    private IntentExecutionOrchestrator orchestrator(AIIntentConfigRepository repository) {
+        var result = new IntentExecutionOrchestrator(intents, null, null, null, null, null,
+                new ObjectMapper(), null, null, null, null, registry, null, null, null, null, null, null, null, null);
+        ReflectionTestUtils.setField(result, "intentConfigRepository", repository);
+        ReflectionTestUtils.setField(result, "writeConversationAdmission", admission);
+        ReflectionTestUtils.setField(result, "writeGuardService", new WriteGuardService());
+        return result;
+    }
+
+    @Test void explicitWriteStopsAtToolPermissionBeforeConfirmation() {
+        var entry = orchestrator(mock(AIIntentConfigRepository.class));
+        try (var ignored = actor(10, "viewer")) {
+            var response = entry.explicitIntentStopBeforeExecution("F006",
+                    IntentExecuteRequest.builder().userInput("创建采购单").build(), intent, 10L, "viewer", null);
+            assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(response.getMessage()).contains("没有权限");
+        }
+    }
+
+    @Test void choiceLookupDeniesBeforeReadingChoiceParameter() {
+        ToolExecutor choiceTool = mock(ToolExecutor.class, withSettings().extraInterfaces(ParameterChoiceResolver.class));
+        WriteConversationAdmission denied = mock(WriteConversationAdmission.class);
+        when(denied.check(eq(choiceTool), eq("F006"), eq(10L), eq(intent)))
+                .thenReturn(Optional.of("没有权限"));
+        ToolDispatchService dispatch = new ToolDispatchService(registry, new ObjectMapper(), null, null,
+                null, null, null, null, null);
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", denied);
+        var result = dispatch.askWhichOneBeforeWriteGuard(choiceTool, "F006",
+                IntentExecuteRequest.builder().userInput("创建采购单").build(), intent, 10L, "viewer", true);
+        assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+        verify((ParameterChoiceResolver) choiceTool, never()).choiceParameter();
+    }
+
+    @Test void codeOwnedPurchaseAndReadIntentsWorkWithoutDatabaseRows() {
+        var repository = mock(AIIntentConfigRepository.class);
+        var entry = orchestrator(repository);
+        ReflectionTestUtils.setField(admission, "orchestrator", entry);
+        ToolExecutor read = mock(ToolExecutor.class);
+        when(read.getToolName()).thenReturn(SupplierComparisonReadIntent.TOOL);
+        when(read.getVersion()).thenReturn(SupplierComparisonReadIntent.VERSION);
+        when(read.isEnabled()).thenReturn(true);
+        when(read.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(read.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+        when(read.requiresPermission()).thenReturn(true);
+        when(read.getRequiredPermissions()).thenReturn(SupplierComparisonReadIntent.PERMISSIONS);
+        when(registry.getExecutor(SupplierComparisonReadIntent.TOOL)).thenReturn(Optional.of(read));
+        when(repository.findSupplierComparisonAuthority(SupplierComparisonReadIntent.CODE)).thenReturn(List.of());
+        try (var ignored = actor(11, "procurement_manager")) {
+            assertThat(conversations().startParameterCollection("F006", 11L, CODE, "采购", List.of(), List.of())
+                    .getMessage()).doesNotContain("没有权限");
+            assertThat(conversations().startParameterCollection("F006", 11L, SupplierComparisonReadIntent.CODE,
+                    "比价", List.of(), List.of()).getMessage()).doesNotContain("没有权限");
+            var readSession = ConversationSession.createForParameterCollection("F006", 11L,
+                    SupplierComparisonReadIntent.CODE, List.of(), "比价");
+            when(sessions.findBySessionIdAndFactoryIdAndUserId("read", "F006", 11L))
+                    .thenReturn(Optional.of(readSession));
+            assertThat(conversations().continueConversation("F006", 11L, "read", "继续")
+                    .getMessage()).doesNotContain("没有权限");
+            assertThat(admission.byIntent("F006", 11L, "UNKNOWN_INTENT")).isPresent();
+        }
+    }
+
     @Test void startDeniesBeforeCreatingSession() {
         try (var ignored = actor(10, "viewer")) {
             var result = conversations().startParameterCollection("F006", 10L, CODE, "采购", List.of(), List.of());

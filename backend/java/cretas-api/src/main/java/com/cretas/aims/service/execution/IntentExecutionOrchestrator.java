@@ -79,6 +79,9 @@ import java.util.stream.Collectors;
 public class IntentExecutionOrchestrator {
 
     @Autowired
+    private WriteConversationAdmission writeConversationAdmission;
+
+    @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
     @Autowired(required = false)
     private FactoryFollowUpService factoryFollowUpService;
@@ -997,6 +1000,13 @@ public class IntentExecutionOrchestrator {
     public IntentExecuteResponse explicitIntentStopBeforeExecution(
             String factoryId, IntentExecuteRequest request, AIIntentConfig intent,
             Long userId, String userRole, FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute) {
+        ToolExecutor admissionTool = intent.getToolName() == null ? null
+                : toolRegistry.getExecutor(intent.getToolName()).orElse(null);
+        if (admissionTool != null && admissionTool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+            var denied = writeConversationAdmission.check(admissionTool, factoryId, userId, intent);
+            if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+        }
         IntentExecuteResponse readModeBlocked = IntentTurnSharedSteps.readModeWriteBlocked(
                 request, intent, intentAccessModeFilter, writeGuardService);
         if (readModeBlocked != null) {
@@ -1213,7 +1223,7 @@ public class IntentExecutionOrchestrator {
         }
     }
 
-    private Optional<AIIntentConfig> getIntentByCodeWithPlatformFallback(String factoryId, String intentCode) {
+    Optional<AIIntentConfig> getIntentByCodeWithPlatformFallback(String factoryId, String intentCode) {
         if (com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(intentCode)) {
             return Optional.empty();
         }
