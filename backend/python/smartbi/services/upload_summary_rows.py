@@ -37,6 +37,9 @@ class SummaryRows:
     # (position, label, column) of first / last rows that equal the sum of the other rows under a total-like
     # label that is not a total label: kept in the arithmetic; an answer adding them to other rows must refuse.
     ambiguous: tuple[tuple[int, str, str], ...] = ()
+    # Per ambiguous row, the (column, value) a filter can name to select that row alone, or None when no
+    # dimension cell of the row is unique in its column (降本40 round 4, review3 F1: a hint must not loop).
+    hints: tuple = ()
 
     def details(self, frame):
         if not self.positions:
@@ -97,11 +100,11 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
         if not excluded and not identifier and (declared or not role.get("is_dimension")):
             numeric_columns.append((series, is_numeric, declared))
 
-    ambiguous = _ambiguous_edge_totals(dimension_columns, numeric_columns, candidate | average)
+    ambiguous, hints = _ambiguous_edge_totals(dimension_columns, numeric_columns, candidate | average)
 
     positions = np.flatnonzero(candidate)
     if not len(positions) or candidate.all():
-        return SummaryRows(uncertain=bool(len(positions)), ambiguous=ambiguous)
+        return SummaryRows(uncertain=bool(len(positions)), ambiguous=ambiguous, hints=hints)
 
     closes_block = local[positions] | ((positions > 0) & (positions < size - 1))
     blocks = positions[closes_block]
@@ -151,7 +154,7 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
     removed_mask[verified] = True
     removed_mask[edges[edge_ok]] = True
     removed = tuple(np.flatnonzero(removed_mask).tolist())
-    return SummaryRows(removed, len(removed) != len(positions), ambiguous)
+    return SummaryRows(removed, len(removed) != len(positions), ambiguous, hints)
 
 
 _EMPTY_CELLS = ["", "无", "-", "—", "/", "空"]
@@ -185,12 +188,12 @@ def _ambiguous_edge_totals(dimension_columns, numeric_columns, labelled):
     arithmetic and is returned to be refused by any answer that adds it to other rows (降本40: 判断不了就如实拒绝,
     不出数). A row under any other label (白 / 夜 / 张三 / 乙, Totale complessivo) is a detail row, whatever its
     sum and whichever cells are blank: nothing is removed by structure (降本40 rule 3, review2 B1).
-    Returns ((position, label, column), ...).
+    Returns ((position, label, column), ...) and, per row, the filter that selects it alone (_unique_cell).
     """
     labels = [(str(series.name), _cells(series)) for series in dimension_columns]
     size = len(labelled)
     if size < 4:
-        return ()
+        return (), ()
     edges = []
     for row in sorted({0, size - 1}):
         if labelled[row]:
@@ -200,14 +203,14 @@ def _ambiguous_edge_totals(dimension_columns, numeric_columns, labelled):
         if total_like:
             edges.append((row, *total_like[0]))
     if not edges:
-        return ()
+        return (), ()
     measures = []
     for series, is_numeric, declared in numeric_columns:
         values, unreadable = _readings(series, is_numeric)
         if np.isfinite(values).any():
             measures.append((values, unreadable))
     if not measures:
-        return ()
+        return (), ()
     ambiguous = []
     for row, label, column in edges:
         others = ~labelled
@@ -220,21 +223,49 @@ def _ambiguous_edge_totals(dimension_columns, numeric_columns, labelled):
                 break
         else:
             ambiguous.append((row, label, column))
-    return tuple(ambiguous)
+    hints = tuple(_unique_cell(labels, row, label, column) for row, label, column in ambiguous)
+    return tuple(ambiguous), hints
+
+
+def _unique_cell(labels, row, label, column):
+    """(column, value) of a dimension cell of `row` that no other row repeats, the row's own label first.
+
+    A filter on it matches this row alone; a value repeated in its column (全部 on D1 and D4) would match the
+    row together with others and be refused again (review3 F1). None when no such cell exists.
+    """
+    ordered = sorted(labels, key=lambda item: item[0] != column)
+    for name, cells in ordered:
+        value = cells[row]
+        if value is None:
+            continue
+        key = _label(value)
+        if key and sum(cell is not None and _label(cell) == key for cell in cells) == 1:
+            return name, value
+    return None
 
 
 def ambiguous_total_note(summary: "SummaryRows", locale: str = "zh-CN") -> str:
     """The refusal for an answer that would add an ambiguous total-like row to other rows: row, reason, and
     the filter on the row's own value that still answers (降本40 round 3)."""
-    row, label, column = summary.ambiguous[0]
-    return {
-        "en-US": (f"Row {row + 1} («{label}») equals the sum of the other rows, so it cannot be told whether it is"
-                  f" a total row or a detail row. To see that row itself, filter on «{column}={label}» and ask again."),
-        "it-IT": (f"La riga {row + 1} («{label}») è uguale alla somma delle altre righe: non si può stabilire se sia"
-                  f" una riga di totale o di dettaglio. Per vedere solo quella riga, filtrare «{column}={label}»"
-                  " e chiedere di nuovo."),
-    }.get(locale, f"第{row + 1}行「{label}」的数值恰好等于其余各行之和，无法判断它是合计行还是明细。"
-                  f"如果想看这一行本身，可以按「{column}={label}」筛选后再问。")
+    row, label, _ = summary.ambiguous[0]
+    hint = summary.hints[0] if summary.hints else None
+    lang = {"en-US": 1, "it-IT": 2}.get(locale, 0)
+    note = (
+        f"第{row + 1}行「{label}」的数值恰好等于其余各行之和，无法判断它是合计行还是明细。",
+        f"Row {row + 1} («{label}») equals the sum of the other rows, so it cannot be told whether it is"
+        " a total row or a detail row.",
+        f"La riga {row + 1} («{label}») è uguale alla somma delle altre righe: non si può stabilire se sia"
+        " una riga di totale o di dettaglio.",
+    )[lang]
+    if hint is None:
+        # no cell selects this row alone: a filter hint would match it with other rows and loop (review3 F1)
+        return note
+    column, value = hint
+    return note + (
+        f"如果想看这一行本身，可以按「{column}={value}」筛选后再问。",
+        f" To see that row itself, filter on «{column}={value}» and ask again.",
+        f" Per vedere solo quella riga, filtrare «{column}={value}» e chiedere di nuovo.",
+    )[lang]
 
 
 def _matches(actual, expected):

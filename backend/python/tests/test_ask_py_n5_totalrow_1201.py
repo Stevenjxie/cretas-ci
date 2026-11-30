@@ -9,6 +9,8 @@ Round 2 (coordinator ruling after the N5 review): three categories, decided by t
 3. any other label (白 / 夜 / 张三 / 乙, Totale complessivo): a detail row, computed as on base even when it
    equals the sum and whichever of its cells are blank (round 3, review2 B1: no structural removal).
 The refusal names the filter on the row's own value that still answers (「发货情况=全部」).
+Round 4 (review3 F1/F2/F4): a value repeated in its column hints another cell unique to the row (「订单=D4」) or no
+filter at all; the daily path refuses only when its computed rows hold the row together with other rows.
 「全部」 stays out of the shared _TOTALS (review4: 发货情况 部分/全部 is a real category).
 """
 import json
@@ -18,6 +20,7 @@ import pytest
 
 from smartbi.services.row_level_qa import answer_row_level
 from smartbi.services.upload_answer_binding import bind_upload_product_share
+from smartbi.services.upload_daily_ask import answer_upload_aggregate
 from smartbi.services.upload_overview import overview_upload_text
 from smartbi.services.upload_summary_rows import summary_rows
 
@@ -109,16 +112,81 @@ async def test_total_like_rows_equal_to_the_sum_are_refused_by_row(rows, row, la
     _refused_by_row(await _ask("数量合计是多少", SUM_QTY, frame), row, label, "发货情况")
 
 
+def _daily(metric, filters=()):
+    return {"intent": "compute", "daily": {"metric": metric, "stat": ["mean"], "bucket": "none",
+                                           "filters": list(filters)}}
+
+
+# 全部 (60 = 10+20+30) is dated 11-01, so it enters a daily answer over the whole table, not an October one
+WORKSHOP = pd.DataFrame({"日期": ["2026-10-01", "2026-10-02", "2026-10-03", "2026-11-01"],
+                         "车间": ["一车间", "二车间", "一车间", "全部"], "产量": [10.0, 20.0, 30.0, 60.0]})
+
+
 async def test_daily_and_grouped_answers_also_refuse():
-    frame = pd.DataFrame([{"日期": f"2026-10-0{i + 1}" if s != "全部" else "", "车间": s, "产量": q}
-                          for i, (s, q) in enumerate([("一车间", 10.0), ("二车间", 20.0), ("一车间", 30.0),
-                                                      ("全部", 60.0)])])
     grouped = {"intent": "compute", "group_by": ["车间"], "metrics": [{"name": "x", "func": "sum", "col": "产量"}],
                "include_total": True}
-    _refused_by_row(await _ask("各车间产量和合计", grouped, frame), 4, "全部")
-    daily = {"intent": "compute", "daily": {"metric": "产量", "stat": ["mean"], "bucket": "none", "filters": []}}
-    outcome = await _ask("日均产量", daily, frame, daily_locale="zh-CN")
+    _refused_by_row(await _ask("各车间产量和合计", grouped, WORKSHOP.copy()), 4, "全部", "车间")
+    # review3 F4: the daily refusal names the filter that still answers
+    outcome = await _ask("日均产量", _daily("产量"), WORKSHOP.copy(), daily_locale="zh-CN")
+    _refused_by_row(outcome, 4, "全部", "车间")
+    refused = answer_upload_aggregate("日均产量", WORKSHOP.copy(), _meta(WORKSHOP), "zh-CN")
+    assert refused.native_refusal and AMBIGUOUS in refused.text and "「车间=全部」筛选后再问" in refused.text
+
+
+# ---- round 4 (review3 F2): the daily path refuses only when its computed rows hold the row with others ----
+
+D_UNDATED = pd.DataFrame({"日期": ["2026-10-01", "2026-10-02", "2026-10-03", ""],
+                          "发货情况": ["部分", "部分", "部分", "全部"], "数量": [10.0, 5.0, 7.0, 22.0]})
+
+
+async def test_daily_mean_without_the_undated_all_row_answers_as_on_base():
+    # review3 F2: base answered 7.33 (the undated 全部 row is in no day); round 3 refused it
+    assert summary_rows(D_UNDATED, _meta(D_UNDATED)).ambiguous == ((3, "全部", "发货情况"),)
+    direct = answer_upload_aggregate("10月日均数量", D_UNDATED.copy(), _meta(D_UNDATED), "zh-CN")
+    assert direct.kind == "computed" and "日均数量：7.33" in direct.answer and "共 3 天" in direct.answer
+    planned = await _ask("10月日均数量", _daily("数量"), D_UNDATED.copy(), daily_locale="zh-CN")
+    assert planned.kind == "computed" and "日均数量：7.33" in planned.answer, planned.text
+
+
+async def test_daily_range_that_leaves_the_row_out_answers():
+    outcome = await _ask("10月日均产量", _daily("产量"), WORKSHOP.copy(), daily_locale="zh-CN")
+    assert outcome.kind == "computed" and "日均产量：20.00" in outcome.answer and "共 3 天" in outcome.answer
+    direct = answer_upload_aggregate("10月日均产量", WORKSHOP.copy(), _meta(WORKSHOP), "zh-CN")
+    assert direct.kind == "computed" and "日均产量：20.00" in direct.answer
+
+
+async def test_following_the_hint_on_the_daily_path_answers_the_row_itself():
+    hint = [{"col": "车间", "op": "==", "value": "全部"}]
+    outcome = await _ask("车间为全部的日均产量", _daily("产量", hint), WORKSHOP.copy(), daily_locale="zh-CN")
+    assert outcome.kind == "computed" and "日均产量：60.00" in outcome.answer and "共 1 天" in outcome.answer
+    assert AMBIGUOUS not in (outcome.text or "") + outcome.answer
+
+
+# ---- round 4 (review3 F1): 全部 twice in its column; the hint must select the row alone or be left out ----
+
+K1 = _shipping([("D1", "全部", 10.0), ("D2", "部分", 5.0), ("D3", "部分", 7.0), ("D4", "全部", 22.0)])
+
+
+async def test_repeated_all_value_hints_a_unique_cell_of_the_row():
+    found = summary_rows(K1, _meta(K1))
+    assert found.ambiguous == ((3, "全部", "发货情况"),) and found.hints == (("订单", "D4"),)
+    outcome = await _ask("数量合计是多少", SUM_QTY, K1)
     _refused_by_row(outcome, 4, "全部")
+    assert "可以按「订单=D4」筛选后再问" in outcome.text and "「发货情况=全部」" not in outcome.text
+    # following the hint answers the row itself, never 44 (10 + 22 counted with the other 全部)
+    plan = {**SUM_QTY, "filters": [{"col": "订单", "op": "==", "value": "D4"}]}
+    followed = await _ask("订单D4的数量是多少", plan, K1)
+    assert followed.kind == "computed" and _numbers(followed) == "[[[22.0]], {}]"
+    assert followed.result.matched_rows == 1
+
+
+async def test_repeated_all_value_without_a_unique_cell_gives_no_looping_hint():
+    frame = K1.drop(columns="订单")
+    found = summary_rows(frame, _meta(frame))
+    assert found.ambiguous == ((3, "全部", "发货情况"),) and found.hints == (None,)
+    outcome = await _ask("数量合计是多少", SUM_QTY, frame)
+    _refused_by_row(outcome, 4, "全部")
+    assert "筛选后再问" not in outcome.text
 
 
 async def test_filtering_on_the_ambiguous_row_itself_still_answers():

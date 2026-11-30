@@ -2960,14 +2960,14 @@ def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Se
     return None
 
 
-def _ambiguous_total_refusal(df, field_meta, plan=None) -> Optional["RowLevelOutcome"]:
+def _ambiguous_total_refusal(df, field_meta, plan=None, locale="zh-CN") -> Optional["RowLevelOutcome"]:
     """Refusal for a whole-table answer on a table with an ambiguous total-like first / last row, else None."""
     from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows
 
     summary = summary_rows(df, field_meta)
     if not summary.ambiguous:
         return None
-    return RowLevelOutcome("refuse", ambiguous_total_note(summary), plan=plan, native_refusal=True)
+    return RowLevelOutcome("refuse", ambiguous_total_note(summary, locale), plan=plan, native_refusal=True)
 
 
 def _dropped_value_refusal(value: str, plan: dict) -> "RowLevelOutcome":
@@ -3163,12 +3163,15 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             if daily_locale is not None:
                 from smartbi.services.upload_daily_ask import answer_daily_plan
 
-                if intent in ("compute", "query") and (
-                        ambiguous := _ambiguous_total_refusal(df, field_meta, plan)):
-                    return ambiguous  # daily aggregates over the table's rows: no row-level exemption
                 with execution_timer():
                     outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale,
                                                 bound_plan=bind_answer and plan.get("publish") == "exact")
+                if outcome is not None and outcome.native_refusal and (
+                        ambiguous := _ambiguous_total_refusal(df, field_meta, plan, daily_locale)) and (
+                        outcome.text == ambiguous.text):
+                    # the daily rows hold an ambiguous total-like row with other rows (answer_daily_plan decides
+                    # by its computed rows, review3 F2); never cached
+                    return ambiguous
                 if outcome is not None and (outcome.answer or outcome.blocks):
                     # Same post-check on the daily path, only for a plan that would otherwise be answered
                     # (a plan the daily validator already rejects keeps its own refusal).

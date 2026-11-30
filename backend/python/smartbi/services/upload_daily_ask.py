@@ -1092,17 +1092,20 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
                 filter_labels=[*([match[0] for match in calendars] if len(calendars) > 1 else []), *filters], form=remainder)
 
 
-def _ambiguous_total(frame, field_meta, locale):
-    """Refusal when a first / last total-like row equals the sum of the others (upload_summary_rows), else None."""
-    summary = summary_rows(frame, field_meta)
+def _ambiguous_rows(frame, summary, locale):
+    """(index labels, refusal) of the first / last total-like rows equal to the sum of the others, else None.
+
+    The daily calculator refuses only when its computed rows hold such a row together with other rows
+    (_answer_parsed_aggregate): a day range or filter that leaves it out, or that selects it alone, answers
+    (review3 F2: 「10月日均数量」 with an undated 全部 row is 7.33, as on base).
+    """
     if not summary.ambiguous:
         return None
-    return RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
+    labels = frozenset(frame.index[[row for row, *_ in summary.ambiguous]])
+    return labels, RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
 
 
 def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False, bound_plan=False):
-    if ambiguous := _ambiguous_total(frame, field_meta, locale):
-        return ambiguous
     if "operation" in plan:
         validated = validate_plan(plan, frame)
         if bound_plan:
@@ -1121,6 +1124,9 @@ def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=
             if not structured and _daily_stats(question) != expected:
                 raise PlanError("日历运算不能替代所问的日合计、逐日平均或极值")
         result = execute_plan(frame, validated, field_meta=field_meta)
+        if result.ambiguous_total:
+            # execute_plan saw the ambiguous row computed together with other rows
+            return _ambiguous_rows(frame, summary_rows(frame, field_meta), locale)[1]
         if result.mode == "unsupported_calendar":
             lang = {"en-US": 1, "it-IT": 2}.get(locale, 0)
             return RowLevelOutcome("uncomputed", answer=_FACT_UNAVAILABLE["adjusted_workdays"][lang],
@@ -1132,7 +1138,8 @@ def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=
     if parsed["signals"] == {"total"} and parsed["bucket"] is None:
         parsed["group"] = parsed["date_col"]
     return _answer_parsed_aggregate(locale=locale, kind="daily", daily_mean="mean" in parsed["signals"],
-                                    bare=question, quoted=set(), planned=True, summary_uncertain=summary.uncertain, **parsed)
+                                    bare=question, quoted=set(), planned=True, summary_uncertain=summary.uncertain,
+                                    ambiguous=_ambiguous_rows(frame, summary, locale), **parsed)
 
 
 def _answer_scoped_daily(question, frame, field_meta, locale):
@@ -1281,8 +1288,6 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
     refuse = partial(upload_rollup_refusal, question, locale)
     if frame.empty or not frame.columns.is_unique:
         return refuse
-    if ambiguous := _ambiguous_total(frame, field_meta, locale):
-        return lambda: ambiguous
     roles = {field.get("original_name"): field for field in field_meta or []}
     date_fields = [col for col in frame if _has_date_role(frame[col], roles.get(col))]
     named_dates = [col for col in date_fields if _mentions(question, col)]
@@ -1397,6 +1402,7 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
         field = fields[0]
         filters.append((field, condition[len(field):].strip(), prefix[0]))
     summary = summary_rows(frame, field_meta)
+    ambiguous = _ambiguous_rows(frame, summary, locale)
     if not any(total_label(value) for _, value, _ in filters):
         frame = summary.details(frame)
         if dates is not None:
@@ -1430,7 +1436,7 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
             frame, locale, roles=roles, metric=metric, group=group, date_col=date_col, signals=signals,
             kind="daily" if intent == "ties" else intent, bucket=None, calendar=None, year=None, month=None,
             day=None, daily_mean=False, bare=q, quoted=set(), form="", filter_labels=filter_labels,
-            planned=True, rollup=intent, monthly=monthly, summary_uncertain=summary.uncertain,
+            planned=True, rollup=intent, monthly=monthly, summary_uncertain=summary.uncertain, ambiguous=ambiguous,
         ) or refuse()
 
     return calculate
@@ -1523,20 +1529,18 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         return None
 
     summary = summary_rows(frame, field_meta)
-    if summary.ambiguous:
-        return RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
     return _answer_parsed_aggregate(
         summary.details(frame), locale, roles=roles, metric=metric, group=group, date_col=date_col,
         signals=signals, kind=kind, bucket=bucket, calendar=calendar[0] if calendar else None,
         year=year, month=month, day=day, daily_mean=daily_mean, bare=bare, quoted=quoted, form=form,
-        summary_uncertain=summary.uncertain,
+        summary_uncertain=summary.uncertain, ambiguous=_ambiguous_rows(frame, summary, locale),
     )
 
 
 def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, signals, kind, bucket,
                              calendar, year, month, day, daily_mean, bare, quoted, form,
                              filter_labels=(), months=(), bounds=None, planned=False, rollup=None, monthly=False,
-                             summary_uncertain=False):
+                             summary_uncertain=False, ambiguous=None):
     daily = kind == "daily"
     rate = is_rate_column(metric)
     total = "total" in signals
@@ -1600,6 +1604,9 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         if planned and daily_mean and selected_calendar:
             return _daily_scope_refusal(locale, selected_calendar, "no_records")
         return RowLevelOutcome("text_listing", message("no_values"))
+    if ambiguous is not None and len(source) > 1 and source.index.isin(ambiguous[0]).any():
+        # 降本40: an ambiguous total-like row computed together with other rows; alone or left out, it answers
+        return ambiguous[1]
     if daily and not daily_mean and not planned and not dates[detail].duplicated().any():
         return None  # The existing daily path already handles one observation per day.
 
