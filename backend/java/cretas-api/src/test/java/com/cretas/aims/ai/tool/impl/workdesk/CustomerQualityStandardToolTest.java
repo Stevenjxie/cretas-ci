@@ -40,12 +40,19 @@ class CustomerQualityStandardToolTest {
     @Mock
     private CustomerQualityStandardRepository customerQualityStandardRepository;
 
+    @Mock
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() throws Exception {
         injectField(tool, "objectMapper", objectMapper);
+        // Whole-factory caller: the original behaviour (scoped callers: CustomerQualityStandardScopeContractTest).
+        org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(
+                        anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "factory_super_admin", true));
     }
 
     @Test

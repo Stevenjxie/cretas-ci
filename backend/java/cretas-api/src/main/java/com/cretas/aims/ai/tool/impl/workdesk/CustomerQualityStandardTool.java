@@ -5,6 +5,7 @@ import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.CustomerQualityStandard;
 import com.cretas.aims.repository.CustomerQualityStandardRepository;
 import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -67,6 +68,9 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
     @Autowired
     private CustomerQualityStandardRepository customerQualityStandardRepository;
 
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
     @Override
     public String getToolName() {
         return "customer_quality_standard";
@@ -108,11 +112,18 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         String customerId = getString(params, "customerId");
         log.info("customer_quality_standard — factory={} customer={}", factoryId, customerId);
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("customerId", customerId);
-
+        // B563: identity comes only from the trusted execution context; null owners = ALL / bypass.
+        List<Long> owners = businessRowScope
+                .recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         Optional<Customer> customerOpt = customerRepository
                 .findByIdAndFactoryId(customerId, factoryId);
+        if (owners != null && !BusinessRowScope.isCustomerVisible(factoryId, customerOpt.orElse(null), owners)) {
+            // Missing and out-of-scope customers take the same path: standards only, no customer identity.
+            return standardsOnly(factoryId, customerId);
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("customerId", customerId);
 
         if (customerOpt.isEmpty()) {
             data.put("customerFound", false);
@@ -132,22 +143,9 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         data.put("industry", customer.getIndustry());
 
         // ===== Sprint 9 P1.1: 优先查独立 CustomerQualityStandard entity =====
-        List<CustomerQualityStandard> registered = customerQualityStandardRepository
-                .findByFactoryIdAndCustomerIdAndActiveTrue(factoryId, customerId);
+        List<Map<String, Object>> registeredStandards = registeredStandards(factoryId, customerId);
 
-        if (!registered.isEmpty()) {
-            List<Map<String, Object>> registeredStandards = new ArrayList<>(registered.size());
-            for (CustomerQualityStandard s : registered) {
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("standardCode", s.getStandardCode());
-                entry.put("name", s.getStandardName());
-                entry.put("category", s.getCategory());
-                entry.put("description", s.getDescription());
-                entry.put("limit", formatLimit(s.getLimitValue(), s.getUnit()));
-                entry.put("limitValue", s.getLimitValue());
-                entry.put("unit", s.getUnit());
-                registeredStandards.add(entry);
-            }
+        if (!registeredStandards.isEmpty()) {
             data.put("standards", registeredStandards);
             data.put("source", "CUSTOMER_REGISTERED");
             data.put("registeredCount", registeredStandards.size());
@@ -192,6 +190,45 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
                         "建议去客户详情页登记客户特殊要求",
                         customer.getName(), DEFAULT_STANDARDS.size()),
                 data);
+    }
+
+    /**
+     * B563: reply for a restricted caller whose customer is missing or outside its row scope. It never reads
+     * the customer row, so both cases produce the same reply; only the quality standards themselves are
+     * returned (registered ones if present, else the factory default), so the inspection chain keeps working.
+     */
+    private Map<String, Object> standardsOnly(String factoryId, String customerId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("customerId", customerId);
+        List<Map<String, Object>> registered = registeredStandards(factoryId, customerId);
+        if (!registered.isEmpty()) {
+            data.put("standards", registered);
+            data.put("source", "CUSTOMER_REGISTERED");
+            data.put("registeredCount", registered.size());
+            return buildSimpleResult(String.format("✅ 该客户编号登记标准 %d 项", registered.size()), data);
+        }
+        data.put("standards", DEFAULT_STANDARDS);
+        data.put("source", "FACTORY_DEFAULT");
+        return buildSimpleResult(String.format("ℹ️ 该客户编号无可用的登记标准, 使用工厂默认质量标准 %d 项",
+                DEFAULT_STANDARDS.size()), data);
+    }
+
+    private List<Map<String, Object>> registeredStandards(String factoryId, String customerId) {
+        List<CustomerQualityStandard> registered = customerQualityStandardRepository
+                .findByFactoryIdAndCustomerIdAndActiveTrue(factoryId, customerId);
+        List<Map<String, Object>> result = new ArrayList<>(registered.size());
+        for (CustomerQualityStandard s : registered) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("standardCode", s.getStandardCode());
+            entry.put("name", s.getStandardName());
+            entry.put("category", s.getCategory());
+            entry.put("description", s.getDescription());
+            entry.put("limit", formatLimit(s.getLimitValue(), s.getUnit()));
+            entry.put("limitValue", s.getLimitValue());
+            entry.put("unit", s.getUnit());
+            result.add(entry);
+        }
+        return result;
     }
 
     /** Format limit_value + unit 为人类可读字符串, e.g. "≤ 10.0000 CFU/g" or "—" if NULL. */

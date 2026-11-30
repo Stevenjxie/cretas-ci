@@ -116,11 +116,13 @@ public class ToolRbacEnforcer {
             //    而不是 CustomerService 的名单方法, 且必须**先有 customerId** 才能反查出一个名字
             //    (⛔ 不能枚举)。它的主载荷是跟进记录, 属另一个域, HTTP 侧也不在本票范围。登记而非豁免。
             //
-            // ⛔ customer_quality_standard —— 登记不挂门。必须先有 customerId (⛔ 不能枚举),
-            //    只回那一个客户的 name/type/industry + 质检标准。它的使用者是 quality_inspector
-            //    (L1 sales='-' finance='-'), 挂四码会**打断质检取标准这条业务链**, 而没有任何裁定
-            //    支持那个收紧。⚠️ 与已关的 HTTP /{id} 的差别: 那条回整份 CustomerDTO
-            //    (电话/税号/信用额度/余额), 这条只回名字 + 行业 + 质检标准。
+            // ⛔ customer_quality_standard —— 登记不挂门。必须先有 customerId (⛔ 不能枚举)。它的使用者是
+            //    quality_inspector (L1 sales='-' finance='-'), 挂四码会**打断质检取标准这条业务链**,
+            //    而没有任何裁定支持那个收紧。B563 (2026-12-01) 起不挂门但做投影: 非 ALL 调用者若该客户
+            //    不在 BusinessRowScope.isCustomerVisible 范围内 (含客户不存在), 只回质检标准本身
+            //    (登记标准, 否则工厂默认), 不回 name/type/industry/notes; 「不存在」与「范围外」走同一
+            //    分支、回复逐字相同 (不泄露存在性)。ALL 与范围内客户行为不变。结果不进会话缓存
+            //    (ToolCallRedundancyServiceImpl 强制新查名单)。钉子: CustomerQualityStandardScopeContractTest。
             //
             // ⛔ sku_assemble —— 登记不挂门, 但**泄漏本身已在工具里改掉**:
             //    它原来在「按名字没匹配上」的分支里回 availableCustomers = 全部活跃客户名字,
