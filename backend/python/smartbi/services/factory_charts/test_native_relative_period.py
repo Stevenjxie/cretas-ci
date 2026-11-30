@@ -134,6 +134,8 @@ async def test_last_week_counts_only_rows_inside_the_shanghai_week(harness):
     assert "60袋" in data["answer"], data["answer"]
     assert "1,160" not in data["answer"] and "1160" not in data["answer"]
     assert data["period"]["startDate"] == "2026-11-16" and data["period"]["endDate"] == "2026-11-22"
+    print(f"bounded last week: {data['period']}")
+    assert data["period"]["periodType"] != "all"
     assert harness["model_calls"] >= 1
     # Undated / snapshot datasets are excluded and said so, never mixed into the period.
     # Excluded datasets do not touch a production question, so no notice and no internal code.
@@ -173,6 +175,7 @@ async def test_other_relative_words_use_their_own_window(harness, question, expe
     assert data["status"] == "answered", data
     assert data["answer"].startswith(f"统计期间：{window}"), data["answer"]
     assert expected_total in data["answer"], data["answer"]
+    assert data["period"]["periodType"] != "all"
 
 
 @pytest.mark.asyncio
@@ -184,6 +187,38 @@ async def test_last_and_this_month_use_the_calendar_month(harness):
     last_month = await ask("上个月产量多少")
     assert last_month["answer"].startswith("统计期间：2026-10-01 至 2026-10-31")
     assert "4袋" in last_month["answer"], last_month["answer"]
+    assert last_month["period"]["periodType"] == "month_range"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True], ids=["source-zero", "source-read-failed"])
+async def test_weimei_month_empty_identifies_the_production_read(harness, monkeypatch, failed):
+    from unittest.mock import AsyncMock
+
+    production = Dataset(pd.DataFrame(), "production · 已完成生产批次")
+    error = {"source": "production", "message": "来源读取失败"}
+    other = Dataset(pd.DataFrame([{"日期": "2026-11-22", "产量": 79865, "单位": "袋"}]),
+                    "wip-flow · 其他来源哨兵")
+    dataset = ([other], [error], []) if failed else ([production], [], [])
+    loader = AsyncMock(return_value=dataset)
+    monkeypatch.setattr(sources, "load", loader)
+    async with AsyncClient(transport=ASGITransport(app=app_for(factory="FOOD_0000_001", role="department_admin")),
+                           base_url="http://test") as client:
+        response = await client.post("/factory-analysis", json={"question": "Produzione mese corrente"},
+                                     headers={"Accept-Language": "it-IT"})
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    print(f"production failed={failed}: {data.get('sourceReads')}, {data['answer']}")
+    assert data["status"] == "unavailable" and data["facts"] == [] and "79865" not in data["answer"]
+    assert loader.await_args.args[0] == "FOOD_0000_001"
+    [read] = data["sourceReads"]
+    assert (read["source"], read["startDate"], read["endDate"]) == ("production", "2026-11-01", "2026-11-23")
+    if failed:
+        assert read["status"] == "error" and "rowCount" not in read
+        assert error in data["sourceErrors"] and "Nessuna registrazione" not in data["answer"]
+    else:
+        assert read["status"] == "read" and read["rowCount"] == 0
+        assert data["sourceErrors"] == [] and "Nessuna registrazione" in data["answer"]
 
 
 @pytest.mark.asyncio
