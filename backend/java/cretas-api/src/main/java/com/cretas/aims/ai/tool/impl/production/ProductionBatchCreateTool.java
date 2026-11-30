@@ -11,6 +11,7 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -50,13 +51,6 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     private static final Set<String> VALID_LINES = Set.of(
             "DEDICATED_LINE_A", "DEDICATED_LINE_B", "SHARED_LINE", "OTHER");
     private static final int DEDUP_WINDOW_MINUTES = 5;
-    private static final Set<ProductionBatchStatus> IN_PROGRESS_BATCH_STATUSES = Set.of(
-            ProductionBatchStatus.PLANNED,
-            ProductionBatchStatus.PLANNING,
-            ProductionBatchStatus.IN_PROGRESS,
-            ProductionBatchStatus.PRODUCING,
-            ProductionBatchStatus.PAUSED
-    );
     private static final Set<SalesOrderStatus> ACTIVE_SO_STATUSES = Set.of(
             SalesOrderStatus.CONFIRMED,
             SalesOrderStatus.FINANCE_APPROVED,
@@ -66,6 +60,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
 
     @Autowired
     private ProductionBatchRepository productionBatchRepository;
+
+    @Autowired
+    private ProductionPlanRepository productionPlanRepository;
 
     @Autowired
     private SalesOrderRepository salesOrderRepository;
@@ -381,6 +378,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
 
     private void computeMaxAllowed(String factoryId, ValidationContext vc, List<Long> creators) {
         BigDecimal demand = BigDecimal.ZERO;
+        Map<String, BigDecimal> pendingByOrder = new HashMap<>();
         // 1. 累加同 productTypeId 的 active SO 行 pending
         var firstPage = org.springframework.data.domain.PageRequest.of(0, 500);
         List<SalesOrder> activeOrders;
@@ -403,26 +401,19 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                 BigDecimal pending = q.subtract(d);
                 if (pending.compareTo(BigDecimal.ZERO) > 0) {
                     demand = demand.add(pending);
+                    pendingByOrder.merge(so.getId(), pending, BigDecimal::add);
                 }
             }
         }
         vc.totalDemand = demand;
 
-        // 2. 累加同 productTypeId 的在产批次 remaining
-        BigDecimal inProg = BigDecimal.ZERO;
+        // 2. 在产批次 remaining: 只抵扣当前范围可见需求能归属的在产 (SEC-SURFACE R4)
         LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
         List<ProductionBatch> recent = productionBatchRepository
                 .findByFactoryIdAndCreatedAtAfter(factoryId, cutoff);
-        for (ProductionBatch b : recent) {
-            if (!vc.productTypeId.equals(b.getProductTypeId())) continue;
-            if (!IN_PROGRESS_BATCH_STATUSES.contains(b.getStatus())) continue;
-            BigDecimal planned = b.getPlannedQuantity() != null
-                    ? b.getPlannedQuantity() : BigDecimal.ZERO;
-            BigDecimal actual = b.getActualQuantity() != null
-                    ? b.getActualQuantity() : BigDecimal.ZERO;
-            BigDecimal remaining = planned.subtract(actual).max(BigDecimal.ZERO);
-            inProg = inProg.add(remaining);
-        }
+        BigDecimal inProg = ProductionOrderWorkInProgress.credit(factoryId, recent,
+                        Map.of(vc.productTypeId, pendingByOrder), creators, productionPlanRepository)
+                .getOrDefault(vc.productTypeId, BigDecimal.ZERO);
         vc.inProgress = inProg;
         vc.netShortage = demand.subtract(inProg).max(BigDecimal.ZERO);
         vc.maxAllowed = vc.netShortage;

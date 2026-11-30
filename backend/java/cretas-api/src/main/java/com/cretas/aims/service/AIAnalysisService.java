@@ -266,8 +266,9 @@ public class AIAnalysisService {
         String sentInput = redacted.text(0);
 
         Map<String, Object> result = null;
-        // 路由：优先使用 DashScope 直接调用
-        if (shouldUseDashScopeDirect()) {
+        // 路由：优先使用 DashScope 直接调用。受限 (ROW_SCOPED) 请求不走直连: 直连通道不带主体身份与
+        // X-No-Training-Capture, 一律经 analyzeGeneralForScopedRead 受保护通道 (SEC-SURFACE R2)。
+        if (!rowScoped && shouldUseDashScopeDirect()) {
             log.info("[DashScope Direct] 使用 DashScope 直接调用进行成本分析: factoryId={}, batchId={}", factoryId, batchId);
             try {
                 var reportIdentity = scheduledReport ? PythonAnalysisIdentity.forJob(factoryId) : null;
@@ -377,10 +378,19 @@ public class AIAnalysisService {
     private String buildCostLlmInput(String factoryId, String batchId,
                                      Map<String, Object> costData, String customMessage,
                                      PlatformEntryRun platformRun, boolean rowScoped) {
-        String userMessage = customMessage != null && !customMessage.trim().isEmpty()
+        boolean hasQuestion = customMessage != null && !customMessage.trim().isEmpty();
+        String userMessage = hasQuestion
                 ? customMessage
                 : formatCostDataForAI(factoryId, batchId, costData);
-        if (rowScoped) return "以下成本分析仅使用当前账号可见的数据。\n" + userMessage;
+        if (rowScoped) {
+            // 单批受限分析: 自定义问题不能顶替已获准的本批成本事实 (SEC-SURFACE R3)。区间/对比入口的
+            // 问题正文里已经渲染好受限行, 原样发送。受限分支一律不拼全厂预计算上下文。
+            boolean singleBatch = !costData.containsKey("timeRangeBatches") && !costData.containsKey("comparisonData");
+            if (hasQuestion && singleBatch) {
+                userMessage = formatCostDataForAI(factoryId, batchId, costData) + "\n\n【用户问题】\n" + customMessage;
+            }
+            return "以下成本分析仅使用当前账号可见的数据。\n" + userMessage;
+        }
 
         // 注入预计算的上下文以减少 Token 消耗
         String preComputedContext = buildPreComputedContext(factoryId, costData, platformRun);

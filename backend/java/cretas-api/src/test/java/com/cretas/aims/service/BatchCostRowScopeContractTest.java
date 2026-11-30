@@ -1,10 +1,12 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.ai.dto.ToolCall;
-import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.ai.tool.impl.report.ReportCostTrendAnalysisTool;
 import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.client.PythonServiceCircuitBreaker;
 import com.cretas.aims.config.DashScopeConfig;
+import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.controller.AIController;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
@@ -21,14 +23,20 @@ import com.cretas.aims.repository.AIQuotaUsageRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
-import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.RealToolRowScopeFixture;
 import com.cretas.aims.service.reports.OperatingReportCodec;
 import com.cretas.aims.service.reports.OperatingReportGenerator;
 import com.cretas.aims.service.reports.OperatingReportReadAccess;
 import com.cretas.aims.service.impl.ProcessingServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -44,6 +52,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
@@ -59,12 +68,14 @@ class BatchCostRowScopeContractTest {
             """;
     private static final LocalDateTime START = LocalDateTime.of(2026, 9, 1, 0, 0);
     private static final LocalDateTime END = LocalDateTime.of(2026, 9, 2, 23, 59, 59);
-    private static final AuthenticatedActor SELF = actor(41L);
-    private static final AuthenticatedActor ALL = actor(42L);
+    private static final AuthenticatedActor SELF = new AuthenticatedActor(
+            AuthenticatedActorType.FACTORY_USER, 41L, FACTORY, "finance_manager");
+    private static final AuthenticatedActor ALL = new AuthenticatedActor(
+            AuthenticatedActorType.FACTORY_USER, 42L, FACTORY, "factory_super_admin");
     private static final List<Long> OWNERS = List.of(41L);
 
     private final AIEnterpriseService service = new AIEnterpriseService();
-    private final BusinessRowScope scope = mock(BusinessRowScope.class);
+    private RealToolRowScopeFixture identities;
     private final ProcessingService processing = mock(ProcessingService.class);
     private final AIAnalysisResultRepository reports = mock(AIAnalysisResultRepository.class);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
@@ -72,10 +83,9 @@ class BatchCostRowScopeContractTest {
 
     @BeforeEach
     void wireRealEntryPoints() {
-        when(scope.creatorIdsForSubject(FACTORY, SELF)).thenReturn(OWNERS);
-        when(scope.creatorIdsForSubject(FACTORY, ALL)).thenReturn(null);
-        when(scope.creatorIds(FACTORY)).thenAnswer(invocation ->
-                AuthenticatedActor.fromCurrentRequest().filter(SELF::equals).map(actor -> OWNERS).orElse(null));
+        identities = new RealToolRowScopeFixture();
+        identities.factoryActor(FACTORY, SELF.id(), SELF.role(), "SELF");
+        identities.factoryActor(FACTORY, ALL.id(), ALL.role(), "ALL");
         AIQuotaUsageRepository quota = mock(AIQuotaUsageRepository.class);
         when(quota.findByFactoryIdAndWeekStart(eq(FACTORY), any())).thenReturn(Optional.of(
                 AIQuotaUsage.builder().factoryId(FACTORY).usedCount(0).quotaLimit(100).build()));
@@ -87,7 +97,7 @@ class BatchCostRowScopeContractTest {
                 .when(executor).execute(any(Runnable.class));
         OperatingReportGenerator operating = mock(OperatingReportGenerator.class);
         when(operating.usesLegacyReportContract(FACTORY)).thenReturn(true);
-        ReflectionTestUtils.setField(service, "businessRowScope", scope);
+        ReflectionTestUtils.setField(service, "businessRowScope", identities.scope);
         ReflectionTestUtils.setField(service, "processingService", processing);
         ReflectionTestUtils.setField(service, "analysisResultRepository", reports);
         ReflectionTestUtils.setField(service, "quotaUsageRepository", quota);
@@ -98,8 +108,10 @@ class BatchCostRowScopeContractTest {
         ReflectionTestUtils.setField(service, "operatingCodec", new OperatingReportCodec(mapper));
 
         MobileService mobile = mock(MobileService.class);
-        when(mobile.getUserFromToken("scope-self")).thenReturn(UserDTO.builder().id(SELF.id()).build());
-        when(mobile.getUserFromToken("scope-all")).thenReturn(UserDTO.builder().id(ALL.id()).build());
+        when(mobile.getUserFromToken("scope-41")).thenReturn(UserDTO.builder().id(SELF.id()).build());
+        when(mobile.getUserFromToken("scope-42")).thenReturn(UserDTO.builder().id(ALL.id()).build());
+        when(mobile.getUserFromToken("scope-43")).thenReturn(UserDTO.builder().id(43L).build());
+        when(mobile.getUserFromToken("scope-44")).thenReturn(UserDTO.builder().id(44L).build());
         AIController controller = new AIController();
         ReflectionTestUtils.setField(controller, "mobileService", mobile);
         ReflectionTestUtils.setField(controller, "aiEnterpriseService", service);
@@ -107,6 +119,11 @@ class BatchCostRowScopeContractTest {
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addFilters(new org.springframework.web.filter.CharacterEncodingFilter("UTF-8", true))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @AfterEach
+    void closeFixture() {
+        if (identities != null) identities.close();
     }
 
     @Test
@@ -123,6 +140,125 @@ class BatchCostRowScopeContractTest {
         mvc.perform(request(post(API + "/analysis/cost/batch"), ALL).content(input))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.cacheHit").value(true))
                 .andExpect(jsonPath("$.data.analysis").value("fixture report"));
+    }
+
+    @Test
+    void batchEntryRefusesForeignTenantAndDoesNotTurnPlatformIdIntoFactoryUser() throws Exception {
+        var foreign = identities.factoryActor("OTHER-FIXTURE", 43L, "factory_super_admin", "ALL");
+        var sameNumberPlatform = new AuthenticatedActor(
+                AuthenticatedActorType.PLATFORM_ADMIN, SELF.id(), null, "operation_admin");
+        String input = "{\"batchId\":\"101\"}";
+        clearInvocations(identities.users);
+
+        mvc.perform(request(post(API + "/analysis/cost/batch"), foreign).content(input))
+                .andExpect(status().isForbidden());
+        mvc.perform(request(post(API + "/analysis/cost/batch"), sameNumberPlatform).content(input))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(processing, reports, identities.users);
+    }
+
+    @Test
+    void actorClaimingAnotherFactoryCannotUseTheSameNumberedUserScopeInThisFactory() throws Exception {
+        // User 44 exists in FACTORY with SELF scope and owns batch 101, but the authenticated actor is bound
+        // to another factory. Only the actor/target factory check in BusinessRowScope stops this request.
+        identities.factoryActor(FACTORY, 44L, "finance_manager", "SELF");
+        var mismatched = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 44L, "OTHER-FIXTURE",
+                "finance_manager");
+        when(processing.getBatchById(FACTORY, "101")).thenReturn(batch(101L, 44L));
+        when(processing.getBatchCostAnalysis(FACTORY, "101")).thenReturn(Map.of("totalCost", new BigDecimal("31.25")));
+
+        mvc.perform(request(post(API + "/analysis/cost/batch"), mismatched).content("{\"batchId\":\"101\"}"))
+                .andExpect(status().isForbidden());
+        verify(processing, never()).getBatchCostAnalysis(anyString(), anyString());
+        verifyNoInteractions(reports);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void customQuestionUsesOnlyVisibleCostsOverAuthenticatedNoCaptureTransport(boolean directEnabled) throws Exception {
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(jsonResponse("{\"success\":true,\"answer\":\"分析完成\"}"));
+            AIContextService aggregate = wireHttpAnalysis(server, directEnabled);
+            when(processing.getBatchById(FACTORY, "101")).thenReturn(batch(101L, SELF.id()));
+            when(processing.getBatchCostAnalysis(FACTORY, "101")).thenReturn(Map.of(
+                    "batch", Map.of("batchNumber", "VISIBLE-BATCH"), "totalCost", new BigDecimal("31.25"),
+                    "materialCost", new BigDecimal("21.75"), "laborCost", new BigDecimal("9.50")));
+            when(processing.getBatchCostAnalysis(FACTORY, "102")).thenReturn(Map.of(
+                    "batch", Map.of("batchNumber", "SECOND-FIXTURE"), "materialCost", new BigDecimal("84.63")));
+
+            mvc.perform(request(post(API + "/analysis/cost/batch"), SELF).content("""
+                    {"batchId":"101","reportType":"followup","question":"这批原料成本为什么偏高",
+                     "session_id":"older-session-fixture","enableThinking":false}
+                    """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.success").value(true))
+                    .andExpect(jsonPath("$.data.analysis").value("分析完成"))
+                    .andExpect(jsonPath("$.data.session_id").doesNotExist());
+
+            var outgoing = server.takeRequest(5, TimeUnit.SECONDS);
+            assertThat(outgoing).isNotNull();
+            assertThat(outgoing.getPath()).isEqualTo("/api/chat/general-analysis");
+            assertThat(outgoing.getHeader("X-No-Training-Capture")).isEqualTo("1");
+            assertThat(outgoing.getHeader("X-Internal-Secret")).isEqualTo("loopback-fixture");
+            assertThat(outgoing.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+            assertThat(outgoing.getHeader("X-User-Id")).isEqualTo("41");
+            assertThat(outgoing.getHeader("X-User-Role")).isEqualTo(SELF.role());
+            var payload = mapper.readTree(outgoing.getBody().readUtf8());
+            assertThat(payload.path("query").asText())
+                    .contains("VISIBLE-BATCH", "31.25", "【用户问题】", "这批原料成本为什么偏高")
+                    .doesNotContain("SECOND-FIXTURE", "84.63");
+            assertThat(payload.path("session_id").isMissingNode()).isTrue();
+            assertThat(payload.path("allow_tenant_data_fallback").asBoolean(true)).isFalse();
+            assertThat(server.getRequestCount()).isOne();
+            verify(processing, never()).getBatchCostAnalysis(FACTORY, "102");
+            verifyNoInteractions(aggregate, reports);
+        }
+    }
+
+    @Test
+    void directRouteRemainsAvailableForWholeFactoryRequests() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(jsonResponse("""
+                    {"choices":[{"message":{"role":"assistant","content":"全厂分析完成"},"finish_reason":"stop"}]}
+                    """));
+            wireHttpAnalysis(server, true);
+            when(processing.getBatchCostAnalysis(FACTORY, "101")).thenReturn(Map.of(
+                    "batch", Map.of("batchNumber", "VISIBLE-BATCH"), "totalCost", new BigDecimal("31.25")));
+            when(reports.save(any())).thenAnswer(call -> call.getArgument(0));
+
+            mvc.perform(request(post(API + "/analysis/cost/batch"), ALL)
+                            .content("{\"batchId\":\"101\",\"enableThinking\":false}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.analysis").value("全厂分析完成"));
+            var outgoing = server.takeRequest(5, TimeUnit.SECONDS);
+            assertThat(outgoing).isNotNull();
+            assertThat(outgoing.getPath()).isEqualTo("/api/llm/chat");
+            assertThat(server.getRequestCount()).isOne();
+        }
+    }
+
+    private AIContextService wireHttpAnalysis(MockWebServer server, boolean directEnabled) {
+        String url = server.url("/").newBuilder().host("127.0.0.1").build().toString();
+        PythonSmartBIConfig config = new PythonSmartBIConfig();
+        config.setUrl(url);
+        config.setEnabled(true);
+        var http = new OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build();
+        var python = new PythonSmartBIClient(config, http, mapper, new PythonServiceCircuitBreaker(), "loopback-fixture");
+        var direct = new PythonLLMClient(url.replaceAll("/$", ""), http, mapper);
+        var dashScope = mock(DashScopeConfig.class, RETURNS_DEEP_STUBS);
+        when(dashScope.isAvailable()).thenReturn(directEnabled);
+        when(dashScope.getMigration().isCostAnalysis()).thenReturn(directEnabled);
+        var aggregate = mock(AIContextService.class);
+        var analysis = new AIAnalysisService();
+        ReflectionTestUtils.setField(analysis, "dashScopeConfig", dashScope);
+        ReflectionTestUtils.setField(analysis, "pythonSmartBIClient", python);
+        ReflectionTestUtils.setField(analysis, "pythonLLMClient", direct);
+        ReflectionTestUtils.setField(analysis, "aiContextService", aggregate);
+        ReflectionTestUtils.setField(service, "basicAIService", analysis);
+        return aggregate;
+    }
+
+    private static MockResponse jsonResponse(String body) {
+        return new MockResponse().setHeader("Content-Type", "application/json").setBody(body);
     }
 
     @Test
@@ -244,12 +380,10 @@ class BatchCostRowScopeContractTest {
     @Test
     void realTrendToolUsesTypedActorAndScopedBatchRead() throws Exception {
         ReportCostTrendAnalysisTool tool = new ReportCostTrendAnalysisTool();
-        ToolRbacGuard guard = mock(ToolRbacGuard.class);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "aiEnterpriseService", service);
-        ReflectionTestUtils.setField(tool, "rbac", guard);
+        ReflectionTestUtils.setField(tool, "rbac", identities.guard);
         Map<String, Object> context = Map.of("factoryId", FACTORY, "userId", SELF.id(), "userRole", SELF.role());
-        when(guard.subjectOf(context)).thenReturn(Optional.of(SELF));
         ToolCall call = new ToolCall();
         call.setId("cost-scope-fixture");
         call.setFunction(new ToolCall.FunctionCall(tool.getToolName(),
@@ -263,12 +397,8 @@ class BatchCostRowScopeContractTest {
 
     private static MockHttpServletRequestBuilder request(MockHttpServletRequestBuilder request, AuthenticatedActor actor) {
         return request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
-                .header("Authorization", "Bearer " + (SELF.equals(actor) ? "scope-self" : "scope-all"))
+                .header("Authorization", "Bearer scope-" + actor.id())
                 .contentType(MediaType.APPLICATION_JSON).accept(MediaType.ALL);
-    }
-
-    private static AuthenticatedActor actor(long id) {
-        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, FACTORY, "finance_manager");
     }
 
     private static ProductionBatch batch(long id, Long creator) {
