@@ -692,6 +692,7 @@ class GeneralAnalysisResponse(BaseModel):
     uploadId: Optional[int] = None
     sourceScope: Optional[str] = None
     chartContextHandled: bool = False
+    upload_computed: bool = Field(False, exclude=True)
 
 class MultiDimensionRequest(BaseModel):
     """Request for multi-dimensional insight analysis"""
@@ -1473,7 +1474,7 @@ async def _load_upload_field_meta(conn, upload_id, factory_id):
 
 
 async def _bound_upload_json(request, factory_id, upload_id, locale, *, restricted=False, query=None,
-                             previous_question=None):
+                             previous_question=None, authorized_frame=None):
     from smartbi.config import get_pg_pool
     from smartbi.services.row_level_qa import all_field_names, answer_row_level, load_upload_frame, parse_plan
     from smartbi.services.upload_answer_binding import (
@@ -1491,7 +1492,8 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
             pool = await get_pg_pool()
             if pool is not None:
                 async with pool.acquire() as conn:
-                    frame = await load_upload_frame(conn, upload_id, factory_id)
+                    frame = (await load_upload_frame(conn, upload_id, factory_id) if authorized_frame is None
+                             else authorized_frame)
                     field_meta = await _load_upload_field_meta(conn, upload_id, factory_id)
                 if restricted:
                     frame = _restricted_upload_frame(frame, field_meta)
@@ -1544,6 +1546,7 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
             logger.warning("Unable to bind JSON upload answer", exc_info=True)
     return GeneralAnalysisResponse(success=True, answer=bound.text, aiAnalysis=bound.text,
                                    uploadId=upload_id, sourceScope=request.upload_scope() if upload_id is not None else None,
+                                   upload_computed=bound.computed and not bound.reason,
                                    charts=publish_upload_charts(bound, upload_id, restricted=restricted),
                                    sessionId=request.session_id,
                                    processing_time_ms=int((time.monotonic() - started) * 1000))
