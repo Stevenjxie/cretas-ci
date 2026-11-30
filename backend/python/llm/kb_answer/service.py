@@ -232,7 +232,7 @@ async def local_27b_chat(system: str, user: str, shadow: bool = False) -> LlmRep
                 lease = acquire_host_lease()
             except MiniBusy as exc2:
                 raise RuntimeError("local model busy") from exc2
-        since_ns = shadow_gate.mark_active() if shadow else 0
+        since_ns = shadow_gate.mark_active() if shadow else 0  # 也是 clear_active 的所有权凭据
         try:
             if shadow:
                 return await _post_unless_preempted(system, user, since_ns)
@@ -240,4 +240,4 @@ async def local_27b_chat(system: str, user: str, shadow: bool = False) -> LlmRep
         finally:
             lease.close()
             if shadow:
-                shadow_gate.clear_active()
+                shadow_gate.clear_active(since_ns)

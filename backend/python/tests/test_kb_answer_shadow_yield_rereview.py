@@ -1,7 +1,7 @@
 """L4 re-review (独立审查补测): 影子让路的跨进程路径与竞态。
 
 A. 影子在「别的 worker 进程」持有主机租约 (本进程锁空闲): F006 老板问答走租约分支, 必须请影子让路后成功。
-B/C 是审查发现的竞态, 用 xfail(strict=True) 钉住现状; 修好后会 XPASS -> 变红, 提醒删掉 xfail。
+B/C 是审查发现的竞态 (N-a/N-b), 已修, 现为普通用例。
 D. 孤儿 active 标记 (影子进程崩溃) + 租约被真实请求占: 真实请求最多多等 preempt_shadow 的 wait_s (3s) 再报忙。
 """
 import asyncio
@@ -70,8 +70,6 @@ def test_A_boss_question_preempts_a_shadow_holding_the_lease_in_another_worker(m
     assert waited < 1.0, waited
 
 
-@pytest.mark.xfail(strict=True, reason="审查发现: 影子1 让路后、真实请求 0.05s 轮询醒来前, 新影子2 抢进锁; "
-                                       "影子2 的 since 晚于 preempt 标记不会让路, 真实请求等满 3s 后 MINI_BUSY")
 def test_B_new_shadow_slipping_into_the_gap_must_not_make_the_real_request_busy(monkeypatch):
     _mock_ollama(monkeypatch)
     slow = {"started": None}
@@ -84,8 +82,8 @@ def test_B_new_shadow_slipping_into_the_gap_must_not_make_the_real_request_busy(
     spawned = []
     original_clear = shadow_gate.clear_active
 
-    def clear_then_new_shadow_arrives():
-        original_clear()
+    def clear_then_new_shadow_arrives(*args):
+        original_clear(*args)
         if not spawned:  # 影子1 放锁的同一时刻, 下一条通用问答的影子请求到达
             spawned.append(asyncio.get_running_loop().create_task(
                 service.local_27b_chat("s", "slow2", shadow=True)))
@@ -105,17 +103,14 @@ def test_B_new_shadow_slipping_into_the_gap_must_not_make_the_real_request_busy(
     assert all(e.get("code") != "MINI_BUSY" for e in events), events
 
 
-@pytest.mark.xfail(strict=True, reason="审查发现: local_27b_chat 的 finally 先 lease.close() 再 clear_active(); "
-                                       "缝里别的进程的影子拿到租约并 mark_active, 随后被前一个影子的 clear_active 删掉标记, "
-                                       "真实请求看不到它 -> preempt_shadow 返回 False -> MINI_BUSY")
 def test_C_previous_shadow_must_not_erase_the_marker_of_the_shadow_that_now_holds_the_lease():
-    shadow_gate.mark_active()                 # 影子 A 在跑
+    stamp_a = shadow_gate.mark_active()       # 影子 A 在跑
     lease_b = None
     try:
         # A 的 finally: lease.close() 已执行 (此处省略), 进程 B 的影子拿到租约并标记
         lease_b = acquire_host_lease()
         shadow_gate.mark_active()             # 影子 B 标记
-        shadow_gate.clear_active()            # A 的 finally 第二步: 清标记 (不看是谁的)
+        shadow_gate.clear_active(stamp_a)     # A 的 finally 第二步: 只清自己的标记
         assert shadow_gate.shadow_active(), "B 仍持有租约, 标记却被 A 删了"
     finally:
         if lease_b is not None:
@@ -137,3 +132,25 @@ def test_D_orphan_marker_from_crashed_shadow_costs_the_real_request_at_most_wait
         shadow_gate.clear_active()
     assert events[-1].get("code") == "MINI_BUSY"
     assert 2.5 < waited < 4.0, waited          # 真忙时被孤儿标记多拖约 3s
+
+
+def test_E_local_27b_chat_does_not_erase_a_marker_written_by_another_shadow_in_its_finally_gap(monkeypatch):
+    """N-b 接线: 走真实 local_27b_chat; 在 lease.close() 之后、clear_active 之前, 另一个 worker 的影子写下自己的标记。"""
+    import llm.f006_mini_lease as lease_module
+    real_acquire = lease_module.acquire_host_lease
+
+    class Wrapped:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def close(self):
+            self.inner.close()
+            shadow_gate.mark_active()  # 别的进程的影子此刻拿到租约并标记
+
+    monkeypatch.setattr(lease_module, "acquire_host_lease", lambda: Wrapped(real_acquire()))
+
+    async def post(system, user):
+        return REPLY
+    monkeypatch.setattr(service, "_post_to_27b", post)
+    asyncio.run(service.local_27b_chat("s", "x", shadow=True))
+    assert shadow_gate.shadow_active(), "前一个影子的 finally 把别人刚写的标记删了"

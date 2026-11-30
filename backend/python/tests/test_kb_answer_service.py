@@ -141,3 +141,45 @@ def test_n2_bracket_number_is_a_citation_only_if_it_is_a_retrieved_entry_id():
     assert result.reason == "numbers_not_in_sources"
     # 阴性对照: 方括号里的数字若恰好出现在被引用条目里, 按普通数字校验也能过 (24 在 101 原文里)
     assert grounded("启动[101]，见[24]。", RECALL_DOC).grounded
+
+
+# ── race-fix: 数字校验补全 (大写/千/个/英文单位/万/半/成/[id]+单位/单位归并) ──
+from llm.kb_answer.numbers import first_unsupported  # noqa: E402
+
+_PASS = [  # (回答, 出处, 说明): 同值同单位, 必须放行
+    ("贰拾肆小时内", "24小时", "大写数字"),
+    ("三千元", "3000元", "千"),
+    ("三千元", "3千元", "千(源也是千)"),
+    ("二十四个小时", "24小时", "个隔开数字和单位"),
+    ("24h", "24小时", "h"), ("24H", "24小时", "H"), ("30min", "30分钟", "min"), ("30分", "30分钟", "分"),
+    ("一万二千元", "12000元", "一万二千"), ("2百万元", "2000000元", "2百万"), ("3万元", "30000元", "万"),
+    ("半小时", "0.5小时", "半"), ("一个半月", "1.5个月", "一个半月"), ("九成", "90%", "成"),
+    ("[24]个月", "保质期24个月", "引用id恰好等于数字且后跟单位"),
+    ("30日", "30天", "日=天"), ("-18度", "-18℃", "度=℃"), ("零下18度", "-18℃", "零下"), ("6个月", "6月", "月=个月"),
+    ("3千克", "3公斤", "千克不是千倍数"),
+]
+_BLOCK = [  # 出处撑不住, 必须拦下
+    ("贰拾伍小时内", "24小时", "大写数字错值"),
+    ("三千元", "300元", "千错值"),
+    ("二十四个月", "24小时", "个隔开, 单位不同"),
+    ("24h", "24天", "h 单位不同"), ("25min", "30分钟", "min 错值"), ("30分", "30小时", "分 单位不同"),
+    ("一万二千元", "1200元", "一万二千 错值"), ("2百万元", "200000元", "2百万 错值"),
+    ("半小时", "1小时", "半 错值"), ("一个半月", "1个月", "一个半月 错值"), ("九成", "80%", "成 错值"),
+    ("[24]个月", "保质期12个月", "[24]个月 按数字校验"),
+    ("30日", "30小时", "日=天 但单位不同"), ("18度", "-18℃", "丢了负号"), ("6个月", "6年", "月≠年"),
+]
+
+
+@pytest.mark.parametrize("answer,source,why", _PASS)
+def test_race_fix_number_forms_that_are_supported_pass(answer, source, why):
+    assert first_unsupported(answer, source, {24}) is None, why
+
+
+@pytest.mark.parametrize("answer,source,why", _BLOCK)
+def test_race_fix_number_forms_that_are_unsupported_are_blocked(answer, source, why):
+    assert first_unsupported(answer, source, {24}) is not None, why
+
+
+def test_race_fix_citation_bracket_before_punctuation_is_still_a_citation():
+    assert first_unsupported("见条目[24]。", "保质期12个月", {24}) is None
+    assert first_unsupported("见条目[24]，", "保质期12个月", {24}) is None

@@ -14,6 +14,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from typing import Optional
 
 STALE_S = 70  # 影子最长约 55s; 超过说明上一个影子进程崩了, 标记作废
 
@@ -38,16 +39,28 @@ def _preempt() -> Path:
     return _dir() / "shadow.preempt"
 
 
+_last_mark_ns = 0
+
+
 def mark_active() -> int:
-    """影子拿到锁和租约后调用; 返回基准时间 (ns), 之后的 preempt 标记才算数。"""
+    """影子拿到锁和租约后调用; 返回本次标记的时间戳 (ns), 既是 preempt 的基准, 也是 clear_active 的所有权凭据。"""
+    global _last_mark_ns
     _dir().mkdir(mode=0o700, exist_ok=True)
     path = _active()
     path.write_text(str(os.getpid()), encoding="utf-8")
-    return path.stat().st_mtime_ns
+    stamp = path.stat().st_mtime_ns
+    if stamp <= _last_mark_ns:  # 同进程连续两次标记, 保证时间戳不同
+        stamp = _last_mark_ns + 1
+        os.utime(path, ns=(stamp, stamp))
+    _last_mark_ns = stamp
+    return stamp
 
 
-def clear_active() -> None:
+def clear_active(owner_stamp: Optional[int] = None) -> None:
+    """只删自己写的标记 (N-b): 标记的时间戳不等于 owner_stamp 说明别的影子已经重写, 不动。"""
     try:
+        if owner_stamp is not None and _active().stat().st_mtime_ns != owner_stamp:
+            return
         _active().unlink()
     except FileNotFoundError:
         pass
@@ -72,8 +85,12 @@ async def preempt_shadow(wait_s: float = 3.0) -> bool:
     if not shadow_active():
         return False
     _dir().mkdir(mode=0o700, exist_ok=True)
-    _preempt().write_text(str(time.time_ns()), encoding="utf-8")
     deadline = time.monotonic() + wait_s
-    while shadow_active() and time.monotonic() < deadline:
+    while True:
+        # N-a: 每一轮都重写取消标记, 让轮询间隙里新抢进锁的影子 (标记晚于上一次取消) 也能看到
+        _preempt().write_text(str(time.time_ns()), encoding="utf-8")
         await asyncio.sleep(0.05)
-    return not shadow_active()
+        if not shadow_active():
+            return True
+        if time.monotonic() >= deadline:
+            return False
