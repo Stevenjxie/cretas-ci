@@ -130,6 +130,16 @@ public class SkuAssembleTool extends AbstractBusinessTool {
         return buildSimpleResult("SKU创建成功: " + sku.getCode(), result);
     }
 
+    /**
+     * 与 App 的 SKU 组装接口 ProductTypeController#assembleSku 同门 (production:read_write | rd:read_write):
+     * 「AI 能做的 = App 里本来就能做的」。原来不挂门, 收银/未激活账号也能经 AI 建 SKU 并按名字片段匹配客户。
+     * 仍不挂销售/财务码 (不改「谁能建 SKU」以外的事)。由 GatedDataToolAiPathPermissionTest 的 RULED 登记钉住。
+     */
+    @Override
+    public Set<String> getRequiredPermissions() {
+        return Set.of("production:read_write", "rd:read_write");
+    }
+
     /** spec §8.2 有副作用, 须走 W0 写确认闸 */
     @Override
     public AccessMode getAccessMode() {
