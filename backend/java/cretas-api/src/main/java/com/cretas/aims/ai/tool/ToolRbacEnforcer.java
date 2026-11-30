@@ -111,6 +111,12 @@ public class ToolRbacEnforcer {
             //    ⚠️ 残余风险登记在案: customer_stats(customerId=X) 与已关的
             //    /{id}/statistics 同源。它需要调用方**先拿到一个 customerId**, 而产出
             //    customerId 的那 6 条路现在都关了。
+            //    ✅ SEC-CUSTSTATS-1201 已收: 余额/账本字段 (currentBalance/creditLimit/creditAvailable/
+            //    pendingCollection/receivedAmount) 以前原样返回 —— 只有 sales:read、无财务读、无往来金额授权
+            //    的账号经 AI 能看到 web 端藏掉的金额。现在工具与 web 走同一判定 + 同一投影
+            //    (ArApAmountAccess.counterpartyOrDenied + canViewCounterpartyLedger +
+            //    CounterpartyStatisticsResponse.Customer.from), 钉在 CustomerStatsToolLedgerVisibilityContractTest。
+            //    仍在案: 工具本身的四码门槛 (getRequiredPermissions) 与 /{id}/statistics 一致; 默认分支见上。
             //
             // ⛔ 同样**故意没有**映射 customer_tracking_recent_query: 它走 CustomerRepository
             //    而不是 CustomerService 的名单方法, 且必须**先有 customerId** 才能反查出一个名字

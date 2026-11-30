@@ -490,7 +490,8 @@ class CustomerListToolAiPathPermissionTest {
             "shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。",
             "customer_stats",
             "默认分支是 getOverallCustomerStatistics + 两张分布表 —— 那三个 HTTP 端点按档 C 留开; "
-                    + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式",
+                    + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式; "
+                    + "传 customerId 的分支已按 /{id}/statistics 同一判定+投影隐藏余额/账本金额 (SEC-CUSTSTATS-1201)",
             "customer_tracking_recent_query",
             "必须先有 customerId 才能反查出一个名字 (⛔ 不能枚举); 主载荷是跟进记录, 属另一个域",
             "customer_quality_standard",

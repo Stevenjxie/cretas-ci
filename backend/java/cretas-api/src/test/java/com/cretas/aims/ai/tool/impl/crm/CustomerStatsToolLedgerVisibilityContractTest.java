@@ -1,0 +1,156 @@
+package com.cretas.aims.ai.tool.impl.crm;
+
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
+import com.cretas.aims.repository.RoleDefinitionRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.CustomerService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * SEC-CUSTSTATS-1201: {@code customer_stats(customerId=X)} must show the counterparty balance / ledger
+ * fields to exactly the accounts that {@code GET /customers/{id}/statistics} shows them to.
+ *
+ * <p>Real tool path ({@code execute}), real {@link ArApAmountAccess} / {@link PriceVisibility} /
+ * {@link PermissionServiceImpl} / {@link DataScopeResolver}; only data sources (repositories, JDBC,
+ * thresholds, the customer service, the row-scope snapshot) are mocked. Fixture mirrors
+ * {@code CounterpartyArApAmountAccessContractTest}, which pins the web side of the same rule.</p>
+ */
+class CustomerStatsToolLedgerVisibilityContractTest {
+    private static final String FACTORY = "B381-LOCAL";
+    private static final List<String> BALANCES = List.of("currentBalance", "creditLimit", "creditAvailable");
+    private static final List<String> LEDGER = List.of("pendingCollection", "receivedAmount");
+
+    private final UserRepository users = mock(UserRepository.class);
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
+    private final BusinessRowScope rowScope = mock(BusinessRowScope.class);
+    private final ObjectMapper json = new ObjectMapper();
+    private CustomerStatsTool tool;
+    private AuthenticatedActor sales;
+
+    @BeforeEach
+    void setUp() {
+        sales = actor(1L, "sales_manager");
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(FACTORY), anyString())).thenReturn("ALL");
+        var permissions = new PermissionServiceImpl();
+        var factoryConfig = new FactoryModuleConfig();
+        factoryConfig.setFactoryId(FACTORY);
+        factoryConfig.setRoleModuleOverride(Map.of("sales_manager", Map.of("sales", "rw", "finance", "-")));
+        var factoryPermissions = mock(FactoryModuleConfigRepository.class);
+        when(factoryPermissions.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of(factoryConfig));
+        ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryPermissions);
+        ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        var scopes = new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc);
+        var amounts = new ArApAmountAccess(new PriceVisibility(permissions), users, scopes);
+
+        var customers = mock(CustomerService.class);
+        when(customers.getCustomerStatistics(FACTORY, "C1")).thenReturn(Map.of(
+                "customerId", "C1", "totalOrders", 3L, "creditLimit", new BigDecimal("200"),
+                "currentBalance", new BigDecimal("42"), "creditAvailable", new BigDecimal("158"),
+                "pendingCollection", new BigDecimal("41"), "receivedAmount", new BigDecimal("91")));
+
+        tool = new CustomerStatsTool();
+        ReflectionTestUtils.setField(tool, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "customerService", customers);
+        ReflectionTestUtils.setField(tool, "arApAmountAccess", amounts);
+        ReflectionTestUtils.setField(tool, "counterpartyRowScope", rowScope);
+    }
+
+    @Test
+    void wholeFactoryLedgerAccountSeesBalancesAndLedger() throws Exception {
+        JsonNode stats = stats(sales);
+        assertThat(stats.path("totalOrders").asLong()).isEqualTo(3L);
+        assertThat(stats.path("currentBalance").decimalValue()).isEqualByComparingTo("42");
+        assertThat(stats.path("creditLimit").decimalValue()).isEqualByComparingTo("200");
+        assertThat(stats.path("creditAvailable").decimalValue()).isEqualByComparingTo("158");
+        assertThat(stats.path("pendingCollection").decimalValue()).isEqualByComparingTo("41");
+        assertThat(stats.path("receivedAmount").decimalValue()).isEqualByComparingTo("91");
+    }
+
+    @Test
+    void salesOnlyAccountWithoutFinanceOrLedgerGrantGetsNoAmounts() throws Exception {
+        // Same revocation the web contract uses: no finance read, no AR/AP supplemental grant.
+        when(thresholds.getString(FACTORY, ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null)).thenReturn("");
+        JsonNode stats = stats(sales);
+        assertThat(stats.path("totalOrders").asLong()).isEqualTo(3L);
+        for (String key : concat(BALANCES, LEDGER)) {
+            assertThat(stats.has(key)).as("%s must be absent: %s", key, stats).isFalse();
+        }
+        assertThat(stats.path("arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage());
+    }
+
+    @Test
+    void ownersScopeSeesOwnLedgerButNeverTheWholeFactoryBalance() throws Exception {
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(FACTORY), eq("sales_manager"))).thenReturn("SELF");
+        when(rowScope.recordCreatorIds(FACTORY)).thenReturn(List.of(sales.id()));
+        JsonNode own = stats(sales);
+        for (String key : BALANCES) assertThat(own.has(key)).as(key).isFalse();
+        assertThat(own.path("pendingCollection").decimalValue()).isEqualByComparingTo("41");
+
+        when(rowScope.recordCreatorIds(FACTORY)).thenReturn(List.of(sales.id(), 3L));
+        JsonNode wider = stats(sales);
+        for (String key : concat(BALANCES, LEDGER)) assertThat(wider.has(key)).as(key).isFalse();
+    }
+
+    private JsonNode stats(AuthenticatedActor actor) throws Exception {
+        var call = ToolCall.builder().id("custstats").function(ToolCall.FunctionCall.builder()
+                .name(tool.getToolName()).arguments("{\"customerId\":\"C1\"}").build()).build();
+        Map<String, Object> context = Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role());
+        String response;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            response = tool.execute(call, context);
+        }
+        JsonNode root = json.readTree(response);
+        assertThat(root.path("success").asBoolean()).as(response).isTrue();
+        JsonNode stats = root.path("data").path("customerStatistics");
+        assertThat(stats.isObject()).as(response).isTrue();
+        return stats;
+    }
+
+    private static List<String> concat(List<String> a, List<String> b) {
+        var all = new java.util.ArrayList<>(a);
+        all.addAll(b);
+        return all;
+    }
+
+    private AuthenticatedActor actor(long id, String role) {
+        var user = new User();
+        user.setId(id);
+        user.setRoleCode(role);
+        user.setFactoryId(FACTORY);
+        user.setIsActive(true);
+        when(users.findById(id)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(user));
+        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, FACTORY, role);
+    }
+}
