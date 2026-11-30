@@ -37,7 +37,8 @@ class OperatingReportGrossMarginDiscountPercentTest {
                 + " product_name VARCHAR(80), unit VARCHAR(10), quantity DECIMAL(15,4), unit_price DECIMAL(15,4),"
                 + " discount_rate DECIMAL(5,2), cost_unit_price DECIMAL(15,4), deleted_at TIMESTAMP)");
         jdbc.update("INSERT INTO sales_orders VALUES ('o1','F1',DATE '2026-09-15','CONFIRMED',NULL)");
-        query = new OperatingReportGrossMarginQuery(jdbc);
+        query = new OperatingReportGrossMarginQuery(jdbc, org.mockito.Mockito.mock(
+                com.cretas.aims.service.production.PendingProductionCost.class));
     }
 
     private void line(String product, String discount, String cost) {

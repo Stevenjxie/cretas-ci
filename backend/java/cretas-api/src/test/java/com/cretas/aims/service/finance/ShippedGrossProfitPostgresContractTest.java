@@ -91,6 +91,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standal
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
 @Import({ShipmentSkuMarginService.class, ShipmentNetRevenueService.class, SalesReturnCostService.class,
+        com.cretas.aims.service.production.PendingProductionCost.class,
         ReturnedGoodsCostResolver.class, UnitContractServiceImpl.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class ShippedGrossProfitPostgresContractTest {

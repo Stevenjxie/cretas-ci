@@ -33,6 +33,8 @@ import java.util.Map;
 @AllArgsConstructor
 @Schema(description = "生产计划信息")
 public class ProductionPlanDTO {
+    private boolean costPending;
+    private String costPendingMessage;
 
     @Schema(description = "本次已在同一事务同步结单产出成本；旧接口未返回时由客户端兼容重算")
     private Boolean settledCostsRecalculated;

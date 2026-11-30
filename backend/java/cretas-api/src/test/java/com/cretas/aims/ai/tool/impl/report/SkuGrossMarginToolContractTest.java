@@ -423,7 +423,8 @@ class SkuGrossMarginToolContractTest {
         jdbc.update("INSERT INTO sales_orders VALUES ('o1','F1',DATE '2026-09-20','CONFIRMED',NULL)");
         jdbc.update("INSERT INTO sales_order_items VALUES ('o1','MIX','混合产品','kg',2,100,0,60,NULL)");
         jdbc.update("INSERT INTO sales_order_items VALUES ('o1','MIX','混合产品','kg',5,NULL,0,60,NULL)");
-        SkuGrossMarginTool real = newTool(new OperatingReportGrossMarginQuery(jdbc));
+        SkuGrossMarginTool real = newTool(new OperatingReportGrossMarginQuery(jdbc, mock(
+                com.cretas.aims.service.production.PendingProductionCost.class)));
 
         JsonNode result = mapper.readTree(real.execute(
                 ToolCall.of("t3", "report_sku_gross_margin", "{}"), Map.of("factoryId", "F1", "userId", 1L)));
@@ -449,7 +450,8 @@ class SkuGrossMarginToolContractTest {
         jdbc.update("INSERT INTO sales_orders VALUES ('o1','F1',DATE '2026-09-20','CONFIRMED',NULL)");
         jdbc.update("INSERT INTO sales_order_items VALUES ('o1','DISC','打折产品','kg',2,100,5,60,NULL)");
         jdbc.update("INSERT INTO sales_order_items VALUES ('o1','FULL','不打折产品','kg',2,100,0,60,NULL)");
-        SkuGrossMarginTool real = newTool(new OperatingReportGrossMarginQuery(jdbc));
+        SkuGrossMarginTool real = newTool(new OperatingReportGrossMarginQuery(jdbc, mock(
+                com.cretas.aims.service.production.PendingProductionCost.class)));
 
         JsonNode result = mapper.readTree(real.execute(
                 ToolCall.of("t2", "report_sku_gross_margin", "{}"), Map.of("factoryId", "F1", "userId", 1L)));

@@ -24,6 +24,8 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class OrderCostBreakdownDTO {
+    private int pendingProductionCostCount;
+    private String pendingProductionCostMessage;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private com.cretas.aims.service.yield.costview.ByproductCostAllocation.Inputs analysisInputs;
 

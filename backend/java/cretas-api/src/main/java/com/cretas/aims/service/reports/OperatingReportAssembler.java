@@ -77,7 +77,9 @@ public class OperatingReportAssembler {
 
         Map<String,Object> marginSummary=map(input.marginHigh().get("summary"));
         BigDecimal costCoverage=number(marginSummary.get("costCoverage"));
-        sections.add(section("margin", "产品毛利与成本覆盖", true, "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。", List.of(
+        String pendingProductionCost = input.marginHigh().get("pendingProductionCostMessage") instanceof String message
+                ? message + "。" : "";
+        sections.add(section("margin", "产品毛利与成本覆盖", true, "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。" + pendingProductionCost, List.of(
                 metric("margin.revenue", "产品折后未税收入", number(marginSummary.get("revenue")), "元", "收入缺失", costCoverage, "gross-margin.summary.revenue"),
                 metric("margin.costedRevenue", "已回填成本的收入", number(marginSummary.get("costedRevenue")), "元", "成本覆盖收入缺失", costCoverage, "gross-margin.summary.costedRevenue"),
                 metric("margin.cost", "已回填成本", number(marginSummary.get("cost")), "元", "成本缺失", costCoverage, "gross-margin.summary.cost"),

@@ -81,6 +81,10 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
     @Query("SELECT p FROM ProductionPlan p WHERE p.id = :id")
     Optional<ProductionPlan> findByIdForUpdate(@Param("id") String id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM ProductionPlan p WHERE p.id = :id AND p.factoryId = :factoryId")
+    Optional<ProductionPlan> findByIdAndFactoryIdForUpdate(@Param("id") String id, @Param("factoryId") String factoryId);
+
     /**
      * 锁住这条计划并返回它已提交的最新状态 (原生 SQL, 不经持久化上下文)。
      * 排程落库前用: 与「取消生产计划」(同一行 FOR UPDATE) 串行, 取消之后不会再长出未开工的排程行。

@@ -440,5 +440,5 @@ public interface ProductionPlanService {
      * @throws com.cretas.aims.exception.ResourceNotFoundException 计划不存在
      * @throws com.cretas.aims.exception.BusinessException(400)    非 BY_STOCK 计划禁止调用
      */
-    void stopProduction(String factoryId, String planId);
+    boolean stopProduction(String factoryId, String planId);
 }

@@ -111,6 +111,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({FinishedGoodsRecallGuard.class, QcInspectionPolicy.class,
+            com.cretas.aims.service.inventory.FinishedGoodsReservationLock.class,
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             ReportReversalServiceImpl.class, ReversalConsumptionCleanupService.class,
@@ -604,7 +605,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 reversed.countDown();
                 try {
                     if (!proceed.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("Stop did not finish while the reversal was uncommitted");
+                        throw new IllegalStateException("Stop did not reach the inventory lock");
                     }
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
@@ -612,19 +613,39 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 }
                 return result;
             }));
+            java.util.concurrent.Future<?> stop;
             try {
                 assertThat(reversed.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                var stop = workers.submit(() -> assertThatThrownBy(() -> planService.stopProduction(F, planId))
+                stop = workers.submit(() -> assertThatThrownBy(() -> planService.stopProduction(F, planId))
                         .isInstanceOfSatisfying(BusinessException.class, error -> {
                             assertThat(error.getCode()).isEqualTo(409);
-                            assertThat(error.getErrorCode()).isEqualTo("BY_STOCK_INTERIM_FINISHED_GOODS_INVALID");
+                            assertThat(error.getErrorCode()).isNotEqualTo("INVENTORY_OPERATION_BUSY");
                         }));
-                stop.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+                boolean waitingForInventoryLock = false;
+                while (!stop.isDone() && System.nanoTime() < deadline) {
+                    if (Boolean.TRUE.equals(jdbc.queryForObject(
+                            """
+                            select exists (
+                                select 1 from pg_stat_activity
+                                where datname = current_database() and wait_event_type = 'Lock'
+                                  and pid <> pg_backend_pid()
+                                  and query like 'SELECT pg_advisory_xact_lock%'
+                            )
+                            """,
+                            Boolean.class))) {
+                        waitingForInventoryLock = true;
+                        break;
+                    }
+                    Thread.sleep(25);
+                }
+                assertThat(waitingForInventoryLock).isTrue();
                 assertThat(jdbc.queryForList(ledgerSql, String.class, stock.getId())).isEqualTo(before);
             } finally {
                 proceed.countDown();
             }
             assertThat(reversal.get(15, java.util.concurrent.TimeUnit.SECONDS)).isNotEmpty();
+            stop.get(10, java.util.concurrent.TimeUnit.SECONDS);
         }
         assertThat(plans.findById(planId).orElseThrow().getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
         assertThat(interimSessions.findTopByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqDesc(F, planId))

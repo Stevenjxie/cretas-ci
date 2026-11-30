@@ -31,7 +31,8 @@ class ShipmentSkuMarginServiceTest {
         EntityManager em=mock(EntityManager.class); Query lock=mock(Query.class,RETURNS_SELF);
         when(em.createNativeQuery(anyString())).thenReturn(lock);
         service=new ShipmentSkuMarginService(repo,jdbc,financial,em,salesReturnCosts,
-                mock(FactorySettingsRepository.class), mock(ShipmentNetRevenueService.class));
+                mock(FactorySettingsRepository.class), mock(ShipmentNetRevenueService.class),
+                mock(com.cretas.aims.service.production.PendingProductionCost.class));
         lenient().when(salesReturnCosts.returnedRevenue(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         lenient().when(salesReturnCosts.returnedCost(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         when(financial.generate(F,2026,10,2026,10)).thenReturn(statement("720","346.12",0));
