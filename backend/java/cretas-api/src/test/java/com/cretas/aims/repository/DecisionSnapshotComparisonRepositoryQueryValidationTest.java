@@ -269,6 +269,7 @@ class DecisionSnapshotComparisonRepositoryQueryValidationTest {
         var user = new com.cretas.aims.entity.User(); user.setId(1L); user.setFactoryId(inspection.getFactoryId());
         user.setRoleCode("factory_super_admin"); user.setFullName("test");
         when(users.findById(1L)).thenReturn(java.util.Optional.of(user));
+        when(users.findByIdAndFactoryId(1L, inspection.getFactoryId())).thenReturn(java.util.Optional.of(user));
         var guard = mock(QualityDispositionDecisionGuard.class);
         when(guard.lockInspection(inspection.getFactoryId(), inspection)).thenReturn(inspection);
         return new QualityDispositionRuleServiceImpl(approval, writer, users, guard);

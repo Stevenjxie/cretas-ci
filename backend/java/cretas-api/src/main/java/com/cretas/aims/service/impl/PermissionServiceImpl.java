@@ -559,11 +559,8 @@ public class PermissionServiceImpl implements PermissionService {
             return roleInConfiguredList(user.getFactoryId(), role, permissionCode);
         }
 
-        // procurement:price:view — 价格字段查看权限 (PR #415 Option B)
-        // 走独立角色白名单, 不复用 module:action 矩阵 (该矩阵只支持 read/write 二元).
-        if (PRICE_VIEW_PERMISSION.equals(permissionCode)) {
-            return PRICE_VIEW_ROLES.contains(role);
-        }
+        // procurement:price:view — 价格字段查看权限 (PR #415 Option B) 已并入上面的 CONFIGURABLE_PERMISSIONS (B382):
+        // 工厂配置 (factory_thresholds) 决定, PRICE_VIEW_ROLES 只当「没配置」时的默认名单。
 
         // bom:yield_standard:write — 改写标准出成率 (2026-09-05 owner 裁定「标准只能人改」).
         // 同样走独立白名单: production:read_write 有 9 个角色 (含 operator / yield_operator),
@@ -685,7 +682,12 @@ public class PermissionServiceImpl implements PermissionService {
                     com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_CANCEL_APPROVED_ORDER, ""),
             SOURCE_INDIVIDUAL_UNLINK_CONSUMED_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
-                    "warehouse_manager"));
+                    "warehouse_manager"),
+            // B382: 采购价可见性以工厂配置为准; 默认名单 = 改动前写死的 PRICE_VIEW_ROLES (同一份, 不另抄)
+            PRICE_VIEW_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,
+                    PRICE_VIEW_ROLES.stream().map(Enum::name).sorted()
+                            .collect(java.util.stream.Collectors.joining(","))));
 
     /** 用户路径与角色路径共用的唯一判定: 厂长恒有; 其余角色在配置名单 (或默认名单) 里才有。 */
     private boolean roleInConfiguredList(String factoryId, FactoryUserRole role, String permissionCode) {

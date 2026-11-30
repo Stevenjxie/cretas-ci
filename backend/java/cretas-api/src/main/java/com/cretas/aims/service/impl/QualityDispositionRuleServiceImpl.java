@@ -288,8 +288,9 @@ public class QualityDispositionRuleServiceImpl implements QualityDispositionRule
         }
         if (!approvalGranted) decisionGuard.assertCanStart(inspection);
 
-        // 获取执行人信息
-        User executor = userRepository.findById(executorId)
+        // 获取执行人信息 (B260: 按认证主体类型解析, 平台账号不按数值编号查工厂 users)
+        User executor = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                        userRepository, executorId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("User", executorId));
 
         // 构建上下文

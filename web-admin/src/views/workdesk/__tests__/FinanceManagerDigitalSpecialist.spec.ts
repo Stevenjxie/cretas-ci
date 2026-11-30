@@ -2,15 +2,20 @@ import { reactive, defineComponent } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { flushPromises, mount } from '@vue/test-utils';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessage } from 'element-plus';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { api } = vi.hoisted(() => ({
+const { api, message } = vi.hoisted(() => ({
   api: { post: vi.fn(), get: vi.fn() },
+  message: vi.fn(),
 }));
 const auth = reactive({ factoryId: 'F001', user: { id: 41 }, factoryName: '测试企业' });
 let FinanceManagerWorkdesk: typeof import('../FinanceManagerWorkdesk.vue')['default'];
 vi.mock('@/api/request', () => ({ default: api }));
+vi.mock('element-plus', async importOriginal => ({
+  ...await importOriginal<typeof import('element-plus')>(),
+  ElMessage: message,
+}));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ query: {} }) }));
 
@@ -53,6 +58,7 @@ describe('FinanceManager digital specialist', () => {
   beforeEach(() => {
     api.post.mockReset();
     api.get.mockReset();
+    message.mockClear();
     api.post.mockResolvedValue({ data: { status: 'SUCCESS', formattedText: '本月经营摘要', resultData: { message: '本月经营摘要' } } });
     api.get.mockResolvedValue({ data: { items: [], count: 0 } });
     auth.factoryId = 'F001';
@@ -106,7 +112,11 @@ describe('FinanceManager digital specialist', () => {
     expect(source).toContain('callIntentExecuteWithParams');
   });
 
-  it('native approval keeps the original WRITE intent payload', async () => {
+  it.each([
+    { status: 'PREVIEW_UNSUPPORTED', message: '该工具不支持安全预览，未执行任何操作。', resultData: undefined, text: '未执行任何操作', type: 'error' },
+    { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-OTHER', action: 'APPROVE' }, text: '未收到这张单据的审批结果', type: 'error' },
+    { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-1', action: 'APPROVE' }, text: '审批已提交', type: 'success' },
+  ])('native approval displays $type for $status ($text)', async ({ status, message, resultData, text, type }) => {
     api.post.mockImplementation((_path, body) => {
       if (body.intentCode === 'APPROVAL_PENDING_QUERY') {
         return Promise.resolve({ data: {
@@ -117,6 +127,9 @@ describe('FinanceManager digital specialist', () => {
           }] } },
         } });
       }
+      if (body.intentCode === 'APPROVAL_ACTION_EXECUTE') {
+        return Promise.resolve({ data: { status, message, resultData } });
+      }
       return Promise.resolve({ data: { status: 'SUCCESS', formattedText: '月度摘要', resultData: {} } });
     });
     const wrapper = mount(FinanceManagerWorkdesk, {
@@ -125,13 +138,22 @@ describe('FinanceManager digital specialist', () => {
     });
     await flushPromises();
     await wrapper.get('[data-testid="approval-approve-btn"]').trigger('click');
-    const vm = wrapper.vm as unknown as { approvalForm: { reasonOption: string; action: string }; approvalDialogTarget: Record<string, string> | null; submitApproval(): Promise<void> };
+    const vm = wrapper.vm as unknown as { approvalForm: { reasonOption: string } };
     vm.approvalForm.reasonOption = '审核无异常';
-    await vm.submitApproval();
+    await flushPromises();
+    await wrapper.get('[data-testid="approval-submit-btn"]').trigger('click');
+    await flushPromises();
     expect(api.post).toHaveBeenCalledWith('/F001/ai-intents/execute', expect.objectContaining({
       intentCode: 'APPROVAL_ACTION_EXECUTE',
       context: expect.objectContaining({ instanceId: 'WF-1', action: 'APPROVE' }),
     }));
+    expect(ElMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      type, message: expect.stringContaining(text), duration: type === 'error' ? 0 : 5000,
+    }));
+    expect(wrapper.find('[data-testid="approval-approve-btn"]').exists()).toBe(true);
+    const pendingRequestCount = api.post.mock.calls.filter(([, body]) => body.intentCode === 'APPROVAL_PENDING_QUERY').length;
+    expect(pendingRequestCount).toBe(type === 'success' ? 2 : 1);
+    wrapper.unmount();
   });
 
   it('blocks approval handler when navigation is pending even with no write grant', async () => {

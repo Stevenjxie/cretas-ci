@@ -217,8 +217,9 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         Long approverId = com.cretas.aims.security.ActorIdentityGuard.requireSelf(
                 claimedApproverId, actingUserId, "审批人");
 
-        // 2. 获取审批人信息
-        User approver = userRepository.findById(approverId)
+        // 2. 获取审批人信息 (B260: 按认证主体类型解析, 平台账号不按数值编号查工厂 users)
+        User approver = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                        userRepository, approverId, factoryId)
                 .orElseThrow(() -> new IllegalArgumentException("审批人不存在"));
 
         // Q11: 批准 = 执行这条质检处置, 与 /quality-disposition/{id}/approve 走同一条路 (同锁顺序、同复核检查、

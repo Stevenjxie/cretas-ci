@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.MaterialBatch;
@@ -172,6 +173,8 @@ public class ReferenceDataController {
     }
 
     /** GET-by-id for customer. Reviewer Issue #1 fix. */
+    @RequirePermission({CustomerController.ROSTER_SALES_RW, CustomerController.ROSTER_SALES_R,
+            CustomerController.ROSTER_FINANCE_RW, CustomerController.ROSTER_FINANCE_R})
     @GetMapping("/customers/{id}")
     @Operation(summary = "按 ID 查单个客户")
     public ApiResponse<Map<String, Object>> getCustomer(@PathVariable String factoryId,
@@ -254,6 +257,9 @@ public class ReferenceDataController {
     }
 
     /** 客户查找 (sales_order.customerId 字段用此). */
+    // B009: 与客户档案 GET /customers 同一组权限码 (同一份常量, 不另抄); 无权角色得到明确 403 而不是空 200
+    @RequirePermission({CustomerController.ROSTER_SALES_RW, CustomerController.ROSTER_SALES_R,
+            CustomerController.ROSTER_FINANCE_RW, CustomerController.ROSTER_FINANCE_R})
     @GetMapping("/customers")
     @Operation(summary = "客户查找")
     public ApiResponse<Map<String, Object>> findCustomers(

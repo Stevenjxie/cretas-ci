@@ -228,6 +228,14 @@ class QualityBatchDispositionContractTest {
             user.setFullName("质量");
             return Optional.of(user);
         });
+        when(users.findByIdAndFactoryId(any(), any())).thenAnswer(call -> {
+            User user = new User();
+            user.setId(call.getArgument(0));
+            user.setFactoryId(call.getArgument(1));
+            user.setRoleCode("quality_manager");
+            user.setFullName("质量");
+            return Optional.of(user);
+        });
 
         releaseRecords = mock(QcReleaseRecordRepository.class);
         productTypes = mock(ProductTypeRepository.class);

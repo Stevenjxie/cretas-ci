@@ -54,3 +54,4 @@ IncomeStatementPriceMaskingTest
 AIEnterpriseServiceProcessSecretPromptTest
 AIIntentServiceImplPythonIntegrationTest
 FoodKBFeedbackControllerC2Test
+EmailSenderTest

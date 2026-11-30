@@ -56,12 +56,9 @@ public class BatchRelationServiceImpl implements BatchRelationService {
             throw new RuntimeException("批次关联已存在");
         }
 
-        if (batchRelation.getId() == null || batchRelation.getId().isEmpty()) {
-            batchRelation.setId(UUID.randomUUID().toString());
-        } else if (batchRelationRepository.existsById(batchRelation.getId())) {
-            // 编号来自请求体: save 遇到已有编号会改写那一行 (可能是别的厂的), 新建只能落新行
-            throw new RuntimeException("批次关联已存在");
-        }
+        // 新建一律落新编号, 忽略请求体 id (B262 N4): 否则别厂已有编号答「已存在」、不存在编号答成功,
+        // 成了跨厂存在性探针; 也避免 save 按已有编号改写别人的行。与另外四个新建入口一致。
+        batchRelation.setId(UUID.randomUUID().toString());
         if (batchRelation.getRelationType() == null) {
             batchRelation.setRelationType("INPUT");
         }

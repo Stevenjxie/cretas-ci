@@ -178,6 +178,9 @@ public class EmailSender implements NotifySender {
             return "用户不存在或不属于本工厂: userId=" + userId;
         }
         User user = userOpt.get();
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            return "用户未启用: userId=" + userId;
+        }
         String email = user.getEmail();
         if (isBlank(email)) {
             return "用户未设置邮箱: userId=" + userId + ", username=" + user.getUsername();

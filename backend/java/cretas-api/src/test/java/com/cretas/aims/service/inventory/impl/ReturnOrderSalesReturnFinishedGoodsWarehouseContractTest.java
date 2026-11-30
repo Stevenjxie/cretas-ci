@@ -141,6 +141,26 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
                 .thenAnswer(invocation -> invocation.getArgument(1));
         when(returnOrderRepository.save(any(ReturnOrder.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        // ac51832473 起草稿行经 Session.doReturningWork + ReturnOrderDraftWriter 落库 (带撞号重试)。
+        // 这里不连库: 取出 lambda 捕获的草稿, 给它一个编号, find 原样返回。
+        java.util.concurrent.atomic.AtomicReference<ReturnOrder> drafted = new java.util.concurrent.atomic.AtomicReference<>();
+        org.hibernate.Session session = org.mockito.Mockito.mock(org.hibernate.Session.class);
+        org.mockito.Mockito.lenient().when(entityManager.unwrap(org.hibernate.Session.class)).thenReturn(session);
+        org.mockito.Mockito.lenient().when(session.doReturningWork(any())).thenAnswer(invocation -> {
+            Object work = invocation.getArgument(0);
+            for (java.lang.reflect.Field f : work.getClass().getDeclaredFields()) {
+                f.setAccessible(true);
+                if (f.get(work) instanceof ReturnOrder draft) {
+                    if (draft.getId() == null) draft.setId("RO-DRAFT-" + System.nanoTime());
+                    if (draft.getReturnNumber() == null) draft.setReturnNumber("RT-SAL-DRAFT-0001");
+                    drafted.set(draft);
+                    return draft.getId();
+                }
+            }
+            throw new AssertionError("draft writer lambda no longer captures the ReturnOrder");
+        });
+        org.mockito.Mockito.lenient().when(entityManager.find(org.mockito.ArgumentMatchers.eq(ReturnOrder.class), anyString()))
+                .thenAnswer(invocation -> drafted.get());
     }
 
     /** 真实形状: prod 的 SALES_RETURN 行带 productTypeId + 正数量 (materialTypeId 恒为空)。 */

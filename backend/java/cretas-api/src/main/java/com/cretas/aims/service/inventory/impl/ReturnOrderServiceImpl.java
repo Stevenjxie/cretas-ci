@@ -48,12 +48,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.hibernate.Session;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import jakarta.persistence.EntityManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -196,6 +196,21 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         this.applicationEventPublisher = applicationEventPublisher;
     }
 
+    /**
+     * 销售退货带了源单号就必须是本厂的销售订单 (B262 N3): 别厂订单与不存在的订单同一个 404,
+     * 不再静默 200 把别厂单号存进退货单和关联表。没带源单号的无货退款照旧。
+     */
+    private void requireOwnSourceSalesOrder(String factoryId, String sourceOrderId) {
+        if (sourceOrderId == null || sourceOrderId.isBlank()) {
+            return;
+        }
+        // 仓储是 JPA 仓储, 运行时恒在; 只有直接 new 服务的单测才为空 (与本类其它 salesOrderRepository 用法同一约定)
+        if (salesOrderRepository != null
+                && salesOrderRepository.findByIdAndFactoryId(sourceOrderId, factoryId).isEmpty()) {
+            throw new BusinessException(404, "源销售订单不存在").withCode("RETURN_SOURCE_ORDER_NOT_FOUND");
+        }
+    }
+
     @Override
     @Transactional
     public ReturnOrder createReturnOrder(String factoryId, CreateReturnOrderRequest request, Long userId) {
@@ -217,6 +232,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         if (physicalSalesReturn && (request.getSourceOrderId() == null || request.getSourceOrderId().isBlank())) {
             throw salesReturnEvidenceError("销售实物退货必须关联源销售订单",
                     "请提供真实销售订单号后再登记实物退货；无货退款不需要入库证据");
+        }
+        if (returnType == ReturnType.SALES_RETURN) {
+            requireOwnSourceSalesOrder(factoryId, request.getSourceOrderId());
         }
         Map<Integer, ShippedLinePrice> shippedPriceByLine = new HashMap<>();
         if (physicalSalesReturn) {
@@ -243,14 +261,11 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             catch (Exception e) { log.warn("Canvas validation non-blocking: {}", e.getMessage()); }
         }
 
-        String returnNumber = generateReturnNumber(factoryId, returnType);
-
         ReturnOrder order = new ReturnOrder();
         if (purchasePreparation != null && purchasePreparation.deterministicId() != null) {
             order.setId(purchasePreparation.deterministicId());
         }
         order.setFactoryId(factoryId);
-        order.setReturnNumber(returnNumber);
         order.setReturnType(returnType);
         order.setStatus(ReturnOrderStatus.DRAFT);
         order.setCounterpartyId(request.getCounterpartyId());
@@ -263,16 +278,21 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         order.setWithGoods(request.getWithGoods() != null ? request.getWithGoods() : Boolean.TRUE);
         order.setCreatedBy(userId);
 
-        if (purchasePreparation != null && purchasePreparation.deterministicId() != null) {
-            if (entityManager == null) {
+        if (entityManager != null) {
+            String prefix = returnNumberPrefix(returnType, order.getReturnDate());
+            ReturnOrder draft = order;
+            entityManager.flush();
+            String id = entityManager.unwrap(Session.class)
+                    .doReturningWork(connection -> ReturnOrderDraftWriter.insert(connection, draft, prefix));
+            order = entityManager.find(ReturnOrder.class, id);
+        } else {
+            if (order.getId() != null) {
                 throw new BusinessException(503, "采购退货幂等持久化组件未就绪")
                         .withCode("PURCHASE_RETURN_IDEMPOTENCY_PERSIST_UNAVAILABLE");
             }
-            // A retry key owns this primary key. persist() is deliberate: save() may
-            // choose merge() for a non-null id and overwrite a concurrent row.
-            entityManager.persist(order);
-            entityManager.flush();
-        } else {
+            long count = returnOrderRepository.countByFactoryIdAndDate(factoryId, order.getReturnDate());
+            order.setReturnNumber(returnNumberPrefix(returnType, order.getReturnDate())
+                    + String.format(Locale.ROOT, "%04d", count + 1));
             order = returnOrderRepository.save(order);
         }
 
@@ -357,7 +377,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         remindFinanceOfShipmentPriceDifferences(factoryId, order, request.getItems(), resolvedUnitPrices);
 
         log.info("创建退货单: factoryId={}, returnNumber={}, type={}, items={}",
-                factoryId, returnNumber, returnType, items.size());
+                factoryId, order.getReturnNumber(), returnType, items.size());
         return order;
     }
 
@@ -1835,11 +1855,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
 
     // ==================== 内部方法 ====================
 
-    private String generateReturnNumber(String factoryId, ReturnType returnType) {
+    private String returnNumberPrefix(ReturnType returnType, LocalDate returnDate) {
         String prefix = returnType == ReturnType.PURCHASE_RETURN ? "RT-PUR" : "RT-SAL";
-        String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        long count = returnOrderRepository.countByFactoryIdAndDate(factoryId, LocalDate.now());
-        return String.format("%s-%s-%04d", prefix, dateStr, count + 1);
+        return prefix + "-" + returnDate.format(DateTimeFormatter.BASIC_ISO_DATE) + "-";
     }
 
     private static boolean isBlank(String value) {
