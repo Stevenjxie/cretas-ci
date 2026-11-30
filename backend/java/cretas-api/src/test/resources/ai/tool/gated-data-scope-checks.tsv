@@ -7,4 +7,6 @@
 # tool<TAB>Owner#method<TAB>reason (> 20 chars)
 batch_trace_by_customer_date	CustomerRepository#findByIdAndFactoryId	按调用者给的客户编号取这一个客户, 随即 BusinessRowScope.isCustomerVisible 判定范围, 范围外按「请提供完整客户名或编号」返回; 只回该可见客户的编号和名称 (B233/B550)
 batch_trace_by_customer_date	CustomerRepository#findByFactoryId	非销售/财务或非全量范围: 先按 isCustomerVisible 过滤再只做唯一精确全名解析, 不回候选名单; 模糊候选名单分支只对持 sales/finance 码且全量范围的调用者开放 (工具内 rbacGuard 判定)
-batch_full_trace	CustomerRepository#findByIdAndFactoryId	B544 经 OrderListTool.customerVisible 按编号判定出货客户是否在调用者客户范围内, 范围外的客户编号与追溯节点客户名置空; 不读客户名单/档案字段
+batch_full_trace	CustomerRepository#findAllById	B544 按该批次出货/追溯节点上的客户编号批量取客户, 只用于 isCustomerVisible 判定, 范围外的客户编号与追溯节点客户名置空; 不读客户名单/档案字段, 不回客户表内容
+batch_full_trace	SalesDeliveryRecordRepository#findAllById	B544 按追溯节点上的发货单编号批量取发货单, 只取 customerId 做节点到客户的映射以判定范围; 发货单其余字段不进输出, 无法映射的节点客户名按隐藏处理
+shortage_analyze	CustomerRepository#findByIdAndFactoryId	9bf9f9d8ef 经 OrderListTool.projectCustomer 按订单行客户编号判定是否在调用者客户范围内, 范围外则把该行 customerId/customerName/remark 置空; 不读名单/档案字段
