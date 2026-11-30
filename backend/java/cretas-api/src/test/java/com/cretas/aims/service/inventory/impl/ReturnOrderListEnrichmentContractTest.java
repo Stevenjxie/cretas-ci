@@ -126,7 +126,7 @@ class ReturnOrderListEnrichmentContractTest {
                 .thenReturn(new PageImpl<>(rows));
         when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any()))
                 .thenReturn(List.of(customer(CUSTOMER_A, "六膳门优选"), customer(CUSTOMER_B, "叮咚好食光")));
-        when(salesOrderRepository.findAllById(any()))
+        when(salesOrderRepository.findByFactoryIdAndIdIn(eq(FACTORY), any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 
         PageResponse<ReturnOrder> page = service.getReturnOrders(FACTORY, null, null, 1, 20);
@@ -152,13 +152,13 @@ class ReturnOrderListEnrichmentContractTest {
                 .thenReturn(new PageImpl<>(rows));
         when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any()))
                 .thenReturn(List.of(customer(CUSTOMER_A, "六膳门优选"), customer(CUSTOMER_B, "叮咚好食光")));
-        when(salesOrderRepository.findAllById(any()))
+        when(salesOrderRepository.findByFactoryIdAndIdIn(eq(FACTORY), any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 
         service.getReturnOrders(FACTORY, null, null, 1, 20);
 
         verify(customerRepository, times(1)).findDocumentCustomerNames(eq(FACTORY), any());
-        verify(salesOrderRepository, times(1)).findAllById(any());
+        verify(salesOrderRepository, times(1)).findByFactoryIdAndIdIn(eq(FACTORY), any());
         // ⚠️ 阴性断言一律用 any() —— eq(...) 在实参为 null 时不匹配, 会让断言恒真。
         verify(customerRepository, never()).findById(any());
         verify(salesOrderRepository, never()).findById(any());
@@ -171,7 +171,7 @@ class ReturnOrderListEnrichmentContractTest {
         when(returnOrderRepository.findByFactoryIdOrderByCreatedAtDesc(anyString(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(rows));
         when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any())).thenThrow(new RuntimeException("db down"));
-        when(salesOrderRepository.findAllById(any()))
+        when(salesOrderRepository.findByFactoryIdAndIdIn(eq(FACTORY), any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 
         PageResponse<ReturnOrder> page = service.getReturnOrders(FACTORY, null, null, 1, 20);
@@ -206,7 +206,7 @@ class ReturnOrderListEnrichmentContractTest {
         PageResponse<ReturnOrder> page = service.getReturnOrders(FACTORY, null, null, 1, 20);
 
         assertThat(page.getContent().get(0).getSourceOrderNumber()).isEqualTo("PO-20261029-0003");
-        verify(salesOrderRepository, never()).findAllById(any());
+        verify(salesOrderRepository, never()).findByFactoryIdAndIdIn(eq(FACTORY), any());
     }
 
     @Test
@@ -214,7 +214,7 @@ class ReturnOrderListEnrichmentContractTest {
     void salesReturnStillResolvesSalesOrderNumber() {
         when(returnOrderRepository.findByFactoryIdOrderByCreatedAtDesc(anyString(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(salesReturn("r1", CUSTOMER_A, ORDER_A))));
-        when(salesOrderRepository.findAllById(any()))
+        when(salesOrderRepository.findByFactoryIdAndIdIn(eq(FACTORY), any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 
         PageResponse<ReturnOrder> page = service.getReturnOrders(FACTORY, null, null, 1, 20);

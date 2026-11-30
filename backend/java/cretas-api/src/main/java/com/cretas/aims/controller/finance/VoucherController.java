@@ -124,9 +124,10 @@ public class VoucherController {
             @PathVariable String businessId) {
         List<Long> creators = BusinessRowScope.creators(businessRowScope, factoryId);
         requireSourceAccess(factoryId, businessType, businessId, creators);
-        Optional<Voucher> v = voucherService.findBySourceBusiness(businessType, businessId);
-        // 跨租户校验 (Rule 8 sweep): findBySourceBusiness 按 businessType+businessId 全局查询不带 factory,
-        // 返回的凭证可能属于别厂。仅当凭证归属当前工厂时才返回, 否则视作"未生成"(不泄漏别厂凭证存在性)。
+        Optional<Voucher> v = "RETURN_ORDER".equals(businessType) || "RETURN_REFUND".equals(businessType)
+                ? voucherService.findBySourceBusiness(factoryId, businessType, businessId)
+                : voucherService.findBySourceBusiness(businessType, businessId);
+        // 保留未生成凭证的响应契约。其他业务类型仍由此校验工厂归属。
         if (v.isEmpty() || !factoryId.equals(v.get().getFactoryId())) {
             // Map.of(...) throws NPE on a null value ("data", null) — this "not yet
             // generated" branch is a normal, frequent response (idempotent check from

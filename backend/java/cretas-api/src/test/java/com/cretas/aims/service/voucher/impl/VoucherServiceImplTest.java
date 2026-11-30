@@ -609,9 +609,9 @@ class VoucherServiceImplTest {
 
     @Test
     void createCashMovementVoucher_rejectsRefundWithoutBoundLedgerBeforeSave() {
-        when(voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                "RETURN_REFUND", "refund-1")).thenReturn(Optional.empty());
-        when(paymentRequestRepo.findById("refund-1")).thenReturn(Optional.empty());
+        when(voucherRepo.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                "F001", "RETURN_REFUND", "refund-1")).thenReturn(Optional.empty());
+        when(paymentRequestRepo.findByIdAndFactoryIdAndDeletedAtIsNull("refund-1", "F001")).thenReturn(Optional.empty());
 
         List<VoucherEntry> entries = List.of(
                 VoucherEntry.builder().subjectCode("1122").debit(new BigDecimal("50.00"))
@@ -803,10 +803,10 @@ class VoucherServiceImplTest {
     @Test
     void existingBusinessAndCashVouchersCannotBeReadAcrossFactories() {
         Voucher other = Voucher.builder().id("other").factoryId("F002").build();
-        when(voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "return"))
+        when(voucherRepo.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("F001", "RETURN_ORDER", "return"))
                 .thenReturn(Optional.of(other));
         assertThrows(BusinessException.class, () -> service.createFromBusiness("F001", "RETURN_ORDER", "return"));
-        when(voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_REFUND", "refund"))
+        when(voucherRepo.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("F001", "RETURN_REFUND", "refund"))
                 .thenReturn(Optional.of(other));
         assertThrows(BusinessException.class, () -> service.createCashMovementVoucher("F001", VoucherType.CASH_PAYMENT,
                 LocalDate.now(), List.of(new VoucherEntry()), "RETURN_REFUND", "refund", "客户退款", 42L));
@@ -992,11 +992,11 @@ class VoucherServiceImplTest {
     }
 
     private void stubRefundReversal(RefundReversalFixture fixture, List<ArApTransaction> reversalRows) {
-        when(paymentRequestRepo.findById("req-1")).thenReturn(Optional.of(fixture.request));
-        when(returnOrderRepo.findById("return-1")).thenReturn(Optional.of(fixture.order));
-        when(voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_REFUND", "req-1"))
+        when(paymentRequestRepo.findByIdAndFactoryIdAndDeletedAtIsNull("req-1", "F001")).thenReturn(Optional.of(fixture.request));
+        when(returnOrderRepo.findByIdAndFactoryId("return-1", "F001")).thenReturn(Optional.of(fixture.order));
+        when(voucherRepo.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("F001", "RETURN_REFUND", "req-1"))
                 .thenReturn(Optional.of(fixture.voucher));
-        when(arApTransactionRepo.findById("refund-ledger")).thenReturn(Optional.of(fixture.refundLedger));
+        when(arApTransactionRepo.findByIdAndFactoryId("refund-ledger", "F001")).thenReturn(Optional.of(fixture.refundLedger));
         when(arApTransactionRepo.findByFactoryIdAndSourceTypeAndSourceIdInAndTransactionTypeAndDeletedAtIsNull(
                 "F001", "RETURN_REFUND_REVERSAL", List.of("req-1"), ArApTransactionType.AR_ADJUSTMENT))
                 .thenReturn(reversalRows);

@@ -6,7 +6,7 @@ import com.cretas.aims.entity.enums.ReturnType;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.ReturnOrderItem;
-import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.ReturnOrderRepository;
 import com.cretas.aims.service.unit.UnitContractService;
@@ -50,10 +50,10 @@ class ReturnOrderLineageServiceContractTest {
         ReturnOrderItem first = item(11L, "SRC-A", "SRC-A-ID", "SKU-SAME", "kg", "2");
         ReturnOrderItem second = item(12L, "SRC-B", "SRC-B-ID", "SKU-SAME", "盒", "3");
         ReturnOrder order = order("RO-1", List.of(second, first));
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
-        when(finishedGoodsBatchRepository.findById("SRC-B-ID"))
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", FACTORY)).thenReturn(Optional.of(order));
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId("SRC-B-ID", FACTORY))
                 .thenReturn(Optional.of(source("SRC-B-ID", "SRC-B", "SKU-SAME", "盒")));
-        when(finishedGoodsBatchRepository.findById("SRC-A-ID"))
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId("SRC-A-ID", FACTORY))
                 .thenReturn(Optional.of(source("SRC-A-ID", "SRC-A", "SKU-SAME", "kg")));
         when(finishedGoodsBatchRepository.findByFactoryIdAndReturnOrderItemId(FACTORY, 12L))
                 .thenReturn(List.of(returned("RTN-B", "SKU-SAME", "盒", "3", 12L)));
@@ -77,7 +77,7 @@ class ReturnOrderLineageServiceContractTest {
         ReturnOrderItem first = item(null, "SRC-A", null, "SKU-SAME", "kg", "2");
         ReturnOrderItem second = item(null, "SRC-B", null, "SKU-SAME", "kg", "3");
         ReturnOrder order = order("RO-LEGACY", List.of(first, second));
-        when(returnOrderRepository.findById("RO-LEGACY")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-LEGACY", FACTORY)).thenReturn(Optional.of(order));
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "SRC-A"))
                 .thenReturn(Optional.of(source("SRC-A-ID", "SRC-A", "SKU-SAME", "kg")));
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "SRC-B"))
@@ -94,13 +94,10 @@ class ReturnOrderLineageServiceContractTest {
 
     @Test
     void foreignOrderIsRejectedBeforeReadingLineage() {
-        ReturnOrder order = order("RO-FOREIGN", List.of(item(1L, "SRC", "SRC-ID", "SKU", "kg", "1")));
-        order.setFactoryId("F007");
-        when(returnOrderRepository.findById("RO-FOREIGN")).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> service().get(FACTORY, "RO-FOREIGN"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("无权访问");
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("退货单不存在");
     }
 
     private ReturnOrder order(String id, List<ReturnOrderItem> items) {

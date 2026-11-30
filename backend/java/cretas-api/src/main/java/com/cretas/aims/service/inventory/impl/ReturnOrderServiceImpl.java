@@ -196,18 +196,30 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         this.applicationEventPublisher = applicationEventPublisher;
     }
 
-    /**
-     * 销售退货带了源单号就必须是本厂的销售订单 (B262 N3): 别厂订单与不存在的订单同一个 404,
-     * 不再静默 200 把别厂单号存进退货单和关联表。没带源单号的无货退款照旧。
-     */
-    private void requireOwnSourceSalesOrder(String factoryId, String sourceOrderId) {
-        if (sourceOrderId == null || sourceOrderId.isBlank()) {
-            return;
+    private void validateSalesReturnSource(String factoryId, CreateReturnOrderRequest request) {
+        String sourceOrderId = request.getSourceOrderId();
+        String counterpartyId = request.getCounterpartyId();
+        com.cretas.aims.entity.inventory.SalesOrder source = null;
+        if (!isBlank(sourceOrderId) && salesOrderRepository != null) {
+            source = salesOrderRepository.findByIdAndFactoryId(sourceOrderId, factoryId)
+                    .orElseThrow(() -> new BusinessException(404, "源销售订单不存在")
+                            .withCode("RETURN_SOURCE_ORDER_NOT_FOUND"));
         }
-        // 仓储是 JPA 仓储, 运行时恒在; 只有直接 new 服务的单测才为空 (与本类其它 salesOrderRepository 用法同一约定)
-        if (salesOrderRepository != null
-                && salesOrderRepository.findByIdAndFactoryId(sourceOrderId, factoryId).isEmpty()) {
-            throw new BusinessException(404, "源销售订单不存在").withCode("RETURN_SOURCE_ORDER_NOT_FOUND");
+        requireOwnCounterparty(factoryId, counterpartyId, false);
+        if (source != null && !Objects.equals(source.getCustomerId(), counterpartyId)) {
+            throw new BusinessException(422, "退货客户必须与源销售订单一致")
+                    .withCode("RETURN_SOURCE_CUSTOMER_MISMATCH");
+        }
+    }
+
+    private void requireOwnCounterparty(String factoryId, String counterpartyId, boolean supplier) {
+        if (supplier && supplierRepository != null
+                && supplierRepository.findByIdAndFactoryId(counterpartyId, factoryId).isEmpty()) {
+            throw new ResourceNotFoundException("退货供应商不存在");
+        }
+        if (!supplier && customerRepository != null
+                && customerRepository.findDocumentCustomerNames(factoryId, List.of(counterpartyId)).isEmpty()) {
+            throw new ResourceNotFoundException("退货客户不存在");
         }
     }
 
@@ -224,6 +236,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             if (purchasePreparation.isReplay()) {
                 return purchasePreparation.existingOrder();
             }
+            requireOwnCounterparty(factoryId, request.getCounterpartyId(), true);
         }
         Map<Integer, String> sourceBatchIdsByLine = Map.of();
         boolean physicalSalesReturn = returnType == ReturnType.SALES_RETURN
@@ -234,7 +247,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                     "请提供真实销售订单号后再登记实物退货；无货退款不需要入库证据");
         }
         if (returnType == ReturnType.SALES_RETURN) {
-            requireOwnSourceSalesOrder(factoryId, request.getSourceOrderId());
+            validateSalesReturnSource(factoryId, request);
         }
         Map<Integer, ShippedLinePrice> shippedPriceByLine = new HashMap<>();
         if (physicalSalesReturn) {
@@ -284,7 +297,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             entityManager.flush();
             String id = entityManager.unwrap(Session.class)
                     .doReturningWork(connection -> ReturnOrderDraftWriter.insert(connection, draft, prefix));
-            order = entityManager.find(ReturnOrder.class, id);
+            order = returnOrderRepository.findByIdAndFactoryId(id, factoryId)
+                    .orElseThrow(() -> new ResourceNotFoundException("退货单不存在"));
         } else {
             if (order.getId() != null) {
                 throw new BusinessException(503, "采购退货幂等持久化组件未就绪")
@@ -628,7 +642,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     private List<SalesDeliveryItem> shippedItemsForOrderLine(
             String factoryId, String sourceOrderId, SalesOrderItem orderLine,
             Map<String, String> deliveryNumberById) {
-        List<SalesDeliveryRecord> deliveries = salesDeliveryRecordRepository.findBySalesOrderId(sourceOrderId);
+        List<SalesDeliveryRecord> deliveries = salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(factoryId, sourceOrderId);
         if (deliveries == null) return List.of();
         List<SalesDeliveryItem> result = new ArrayList<>();
         for (SalesDeliveryRecord delivery : deliveries) {
@@ -726,12 +740,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
 
     @Override
     public ReturnOrder getReturnOrderById(String factoryId, String returnOrderId) {
-        ReturnOrder order = returnOrderRepository.findById(returnOrderId)
+        ReturnOrder order = returnOrderRepository.findByIdAndFactoryId(returnOrderId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("退货单不存在"));
-        if (!order.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该退货单")
-                    .withHint("当前退货单不属于该工厂, 无法访问");
-        }
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, order.getCreatedBy(), "return_orders");
         return order;
     }
@@ -776,7 +786,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         }
         try {
             if (order.getApprovedBy() != null && userRepository != null) {
-                userRepository.findById(order.getApprovedBy())
+                userRepository.findByIdAndFactoryId(order.getApprovedBy(), factoryId)
                         .ifPresent(u -> order.setApprovedByName(
                                 u.getFullName() != null && !u.getFullName().isBlank()
                                         ? u.getFullName() : u.getUsername()));
@@ -887,7 +897,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         .forEach(c -> customerNameById.put(c.getId(), c.getName()));
             }
             if (!supplierIds.isEmpty() && supplierRepository != null) {
-                supplierRepository.findAllById(supplierIds)
+                supplierRepository.findByIdInAndFactoryId(List.copyOf(supplierIds), factoryId)
                         .forEach(s -> supplierNameById.put(s.getFactoryId() + "|" + s.getId(), s.getName()));
             }
             for (ReturnOrder o : orders) {
@@ -910,7 +920,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             }
             if (!sourceOrderIds.isEmpty() && salesOrderRepository != null) {
                 java.util.Map<String, String> numberById = new java.util.HashMap<>();
-                salesOrderRepository.findAllById(sourceOrderIds)
+                salesOrderRepository.findByFactoryIdAndIdIn(factoryId, sourceOrderIds)
                         .forEach(so -> numberById.put(so.getFactoryId() + "|" + so.getId(), so.getOrderNumber()));
                 for (ReturnOrder o : orders) {
                     if (o.getSourceOrderId() != null && o.getReturnType() != ReturnType.PURCHASE_RETURN) {
@@ -949,7 +959,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             }
             if (!approverIds.isEmpty() && userRepository != null) {
                 java.util.Map<Long, String> approverById = new java.util.HashMap<>();
-                userRepository.findAllById(approverIds).forEach(u -> approverById.put(
+                userRepository.findByFactoryIdAndIdIn(factoryId, approverIds).forEach(u -> approverById.put(
                         u.getId(),
                         u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername()));
                 for (ReturnOrder o : orders) {
@@ -1507,7 +1517,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         if (voucherService == null) {
             throw new IllegalStateException("退货驳回缺少凭证服务，拒绝提交财务状态");
         }
-        Optional<Voucher> voucher = voucherService.findBySourceBusiness(ADJUSTMENT_SOURCE_TYPE, order.getId());
+        Optional<Voucher> voucher = voucherService.findBySourceBusiness(factoryId, ADJUSTMENT_SOURCE_TYPE, order.getId());
         if (voucher.isEmpty()) {
             return;
         }

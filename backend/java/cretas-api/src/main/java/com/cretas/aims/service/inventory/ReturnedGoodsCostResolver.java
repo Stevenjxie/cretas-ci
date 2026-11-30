@@ -79,7 +79,8 @@ public class ReturnedGoodsCostResolver {
         boolean stableLineLink = returnedBatch.getReturnOrderItemId() != null;
         if (stableLineLink) {
             if (returnOrderItemRepository == null) return Optional.empty();
-            item = returnOrderItemRepository.findById(returnedBatch.getReturnOrderItemId()).orElse(null);
+            item = returnOrderItemRepository.findByIdAndReturnOrderIdAndReturnOrderFactoryId(
+                    returnedBatch.getReturnOrderItemId(), order.getId(), factoryId).orElse(null);
             if (item == null || !Objects.equals(order.getId(), item.getReturnOrderId())) return Optional.empty();
         } else {
             // Historical rows do not persist a stable item identity beyond the
@@ -104,7 +105,7 @@ public class ReturnedGoodsCostResolver {
 
         FinishedGoodsBatch source;
         if (!isBlank(item.getSourceFinishedGoodsBatchId())) {
-            source = finishedGoodsBatchRepository.findById(item.getSourceFinishedGoodsBatchId()).orElse(null);
+            source = finishedGoodsBatchRepository.findByIdAndFactoryId(item.getSourceFinishedGoodsBatchId(), factoryId).orElse(null);
         } else {
             source = finishedGoodsBatchRepository
                     .findByFactoryIdAndBatchNumber(factoryId, item.getBatchNumber().trim())

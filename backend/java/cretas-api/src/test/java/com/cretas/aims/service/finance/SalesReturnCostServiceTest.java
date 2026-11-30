@@ -81,7 +81,7 @@ class SalesReturnCostServiceTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndStatusAndReturnDateBetween(
                 eq(FACTORY), eq(ReturnType.SALES_RETURN), eq(ReturnOrderStatus.COMPLETED), any(), any()))
                 .thenReturn(List.of(order));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-2"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-2"))
                 .thenReturn(Optional.of(postedVoucher("RO-2", order.getReturnDate())));
         when(finishedGoodsBatchRepository.findByFactoryIdAndReturnOrderItemId(FACTORY, 12L))
                 .thenReturn(List.of());
@@ -100,7 +100,7 @@ class SalesReturnCostServiceTest {
                 .thenReturn(List.of(order));
         Voucher voucher = postedVoucher("RO-3", order.getReturnDate());
         voucher.setStatus(VoucherStatus.DRAFT);
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-3"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-3"))
                 .thenReturn(Optional.of(voucher));
 
         assertThatThrownBy(() -> service.returnedCost(FACTORY, order.getReturnDate(), order.getReturnDate()))
@@ -133,7 +133,7 @@ class SalesReturnCostServiceTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndStatusAndReturnDateBetween(
                 eq(FACTORY), eq(ReturnType.SALES_RETURN), eq(ReturnOrderStatus.COMPLETED), any(), any()))
                 .thenReturn(List.of(order));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-5"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-5"))
                 .thenReturn(Optional.of(postedVoucher("RO-5", order.getReturnDate())));
 
         assertThatThrownBy(() -> service.returnedCost(FACTORY, order.getReturnDate(), order.getReturnDate()))
@@ -241,9 +241,9 @@ class SalesReturnCostServiceTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndStatusAndReturnDateBetween(
                 eq(FACTORY), eq(ReturnType.SALES_RETURN), eq(ReturnOrderStatus.COMPLETED), any(), any()))
                 .thenReturn(List.of(physical, refundOnly));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-R1"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-R1"))
                 .thenReturn(Optional.of(postedVoucher("RO-R1", physical.getReturnDate())));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-R2"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-R2"))
                 .thenReturn(Optional.of(postedVoucher("RO-R2", refundOnly.getReturnDate())));
 
         assertThat(service.returnedRevenue(FACTORY, physical.getReturnDate(), physical.getReturnDate()))
@@ -259,7 +259,7 @@ class SalesReturnCostServiceTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndStatusAndReturnDateBetween(
                 eq(FACTORY), eq(ReturnType.SALES_RETURN), eq(ReturnOrderStatus.COMPLETED), any(), any()))
                 .thenReturn(List.of(order));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "RO-R3"))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", "RO-R3"))
                 .thenReturn(Optional.of(foreign));
         assertThatThrownBy(() -> service.returnedRevenue(FACTORY, order.getReturnDate(), order.getReturnDate()))
                 .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
@@ -281,11 +281,11 @@ class SalesReturnCostServiceTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndStatusAndReturnDateBetween(
                 eq(FACTORY), eq(ReturnType.SALES_RETURN), eq(ReturnOrderStatus.COMPLETED), any(), any()))
                 .thenReturn(List.of(order));
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", order.getId()))
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(FACTORY, "RETURN_ORDER", order.getId()))
                 .thenReturn(Optional.of(postedVoucher(order.getId(), order.getReturnDate())));
         when(finishedGoodsBatchRepository.findByFactoryIdAndReturnOrderItemId(FACTORY, item.getId()))
                 .thenReturn(List.of(returned));
-        when(finishedGoodsBatchRepository.findById("SRC-1")).thenReturn(Optional.of(source));
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId("SRC-1", FACTORY)).thenReturn(Optional.of(source));
     }
 
     private static ReturnOrder order(String id, String number, ReturnOrderItem item) {

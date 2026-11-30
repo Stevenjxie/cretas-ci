@@ -35,7 +35,7 @@ class ReturnedCostSynchronizationServiceTest {
         var line=new ReturnOrderItem();line.setId(1L);line.setReturnOrderId("RO");line.setBatchNumber("B1");line.setProductTypeId("SKU");line.setQuantity(BigDecimal.ONE);
         var order=new ReturnOrder();order.setId("RO");order.setFactoryId("F");order.setReturnNumber("RO");order.setReturnDate(LocalDate.of(2026,10,1));order.setItems(List.of(line));
         when(items.findCompletedPhysicalReturnsForSource("F","SOURCE","B1")).thenReturn(List.of(line));
-        when(orders.findById("RO")).thenReturn(Optional.of(order));when(periods.getStatus("F",2026,10)).thenReturn(AccountingPeriod.Status.OPEN);
+        when(orders.findByIdAndFactoryId("RO", "F")).thenReturn(Optional.of(order));when(periods.getStatus("F",2026,10)).thenReturn(AccountingPeriod.Status.OPEN);
         when(batches.findByFactoryIdAndReturnOrderItemId("F",1L)).thenReturn(List.of(child));
         when(batches.findByIdAndFactoryIdForUpdate("CHILD","F")).thenReturn(Optional.of(child));
     }

@@ -295,6 +295,8 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, String> 
 
     Optional<SalesOrder> findByIdAndFactoryId(String id, String factoryId);
 
+    List<SalesOrder> findByFactoryIdAndIdIn(String factoryId, java.util.Collection<String> ids);
+
     /** Only explicitly marked completions are candidates; historical nulls are never scanned. */
     @Query("SELECT so FROM SalesOrder so WHERE so.status = " +
             "com.cretas.aims.entity.enums.SalesOrderStatus.COMPLETED " +

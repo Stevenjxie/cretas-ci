@@ -23,7 +23,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -72,7 +71,8 @@ public class ReturnOrderVoucherListener {
             return;
         }
         try {
-            Optional<Voucher> voucherOpt = voucherService.findBySourceBusiness("RETURN_ORDER", event.getReturnOrderId());
+            Optional<Voucher> voucherOpt = voucherService.findBySourceBusiness(
+                    event.getFactoryId(), "RETURN_ORDER", event.getReturnOrderId());
             if (voucherOpt.isEmpty()) {
                 log.debug("RO {} 驳回, 无 RETURN 凭证需作废", event.getReturnOrderId());
                 return;
@@ -118,7 +118,7 @@ public class ReturnOrderVoucherListener {
                 Optional<Voucher> existingVoucher = r == null
                         ? Optional.empty()
                         : Optional.ofNullable(voucherService.findBySourceBusiness(
-                                "RETURN_ORDER", returnOrderId)).orElse(Optional.empty());
+                                factoryId, "RETURN_ORDER", returnOrderId)).orElse(Optional.empty());
                 if (isFailureWriteBlocked(r, returnOrderId) || existingVoucher.isPresent()) {
                     if (r != null && existingVoucher.isPresent()
                             && r.getStatus() != ReturnOrderStatus.REJECTED) {
@@ -148,12 +148,7 @@ public class ReturnOrderVoucherListener {
     }
 
     private ReturnOrder loadAndLock(String factoryId, String returnOrderId) {
-        ReturnOrder r = returnOrderRepo.findById(returnOrderId).orElse(null);
-        if (r != null && !Objects.equals(factoryId, r.getFactoryId())) {
-            log.warn("拒绝跨工厂退货凭证事件: eventFactory={}, orderFactory={}, orderId={}",
-                    factoryId, r.getFactoryId(), returnOrderId);
-            return null;
-        }
+        ReturnOrder r = returnOrderRepo.findByIdAndFactoryId(returnOrderId, factoryId).orElse(null);
         if (r != null && !ReturnOrderRowLock.lockAndRefresh(entityManager, r, factoryId)) {
             log.warn("ReturnOrder row lock unavailable after created event: {}", returnOrderId);
             return null;
