@@ -1,0 +1,20 @@
+{
+  "_comment": "AI-NAME-EXIT-GATE-1130: names of models / providers that must never reach a user in an AI answer (Steve 11-24: AI is sold by capability level, model names are not shown). This file is the ONLY list on the Java side; backend/python/common/model_name_exit_gate.json must be byte-identical (pinned by backend/python/tests/test_model_name_exit_gate.py). Latin terms match case-insensitively on ASCII-letter boundaries (a version tail such as -k3.1-pro / 3.8-flash / -4o is swallowed with the name); CJK terms match as whole strings; context_only terms (food words such as 豆包) are rewritten only next to a context word.",
+  "neutral": {
+    "model": "白垩纪 AI",
+    "provider": "白垩纪"
+  },
+  "latin": {
+    "model": ["kimi", "qwen", "deepseek", "gpt", "chatgpt", "luna", "claude", "decision-model", "glm", "chatglm", "doubao"],
+    "provider": ["moonshot", "openai", "anthropic", "zhipu", "dashscope"]
+  },
+  "cjk": {
+    "model": ["通义千问", "千问", "通义", "文心一言", "文心", "智谱清言"],
+    "provider": ["月之暗面", "深度求索", "智谱"]
+  },
+  "context_only": {
+    "model": ["豆包"],
+    "before": ["字节跳动的", "字节跳动", "火山引擎的", "火山引擎", "我是", "我叫", "叫做", "由", "基于", "采用", "使用的是", "用的是"],
+    "after": ["大模型", "模型", "助手"]
+  }
+}

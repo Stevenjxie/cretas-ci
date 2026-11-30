@@ -2548,8 +2548,38 @@ public class SseStreamingService {
         }
     }
 
+    /** 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130): 每条流一个, 扣住可能被切开的名字开头。 */
+    private final Map<SseEmitter, ModelNameExitGate.Stream> modelNameStreams =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    static final String MODEL_NAME_EXIT = "ai-stream";
+
+    /**
+     * 流式 AI 回答发给用户的唯一出口: token 逐片过闸 (名字被切在两片之间也认), 其它事件先放出扣住的 token 结尾,
+     * 再改写回答文字字段 (result 的 message/formattedText…, complete/error 的 fullContent/message)。
+     * 普通入口 /execute 经 {@link StreamTurnCollector} 也走这里 (result 对象原地改写)。
+     */
     private void writeSseEvent(SseEmitter emitter, String eventName, Object data,
                                F006BossQuestionClient.Cancellation cancellation) throws IOException {
+        if ("token".equals(eventName) && data instanceof String token) {
+            String safe = modelNameStreams.computeIfAbsent(emitter, e -> ModelNameExitGate.stream(MODEL_NAME_EXIT))
+                    .feed(token);
+            if (safe.isEmpty()) return;
+            writeWireEvent(emitter, eventName, safe, cancellation);
+            return;
+        }
+        ModelNameExitGate.Stream tokens = modelNameStreams.get(emitter);
+        if (tokens != null) {
+            String tail = tokens.flush();
+            if (!tail.isEmpty()) writeWireEvent(emitter, "token", tail, cancellation);
+        }
+        if ("complete".equals(eventName) || "error".equals(eventName)) {
+            modelNameStreams.remove(emitter);
+        }
+        writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), cancellation);
+    }
+
+    private void writeWireEvent(SseEmitter emitter, String eventName, Object data,
+                                F006BossQuestionClient.Cancellation cancellation) throws IOException {
         String json;
         try {
             json = objectMapper.writeValueAsString(priceMaskedWire(eventName, data));

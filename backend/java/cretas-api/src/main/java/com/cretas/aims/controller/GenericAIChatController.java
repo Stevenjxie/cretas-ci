@@ -10,6 +10,7 @@ import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.dto.ai.GenericChatRequest;
 import com.cretas.aims.dto.ai.GenericChatResponse;
+import com.cretas.aims.service.execution.ModelNameExitGate;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
@@ -73,6 +74,8 @@ public class GenericAIChatController {
     private LlmEgressGuard llmEgressGuard = LlmEgressGuard.standalone();
 
     static final String EGRESS_SITE = "generic-ai-chat";
+    static final String MODEL_NAME_EXIT = "generic-chat";
+    static final String MODEL_NAME_EXIT_STREAM = "generic-chat-stream";
     static final String EGRESS_REFUSED_MESSAGE = "对话里有无法脱敏的内容, 未发给 AI";
 
     private final ExecutorService sseExecutor = java.util.concurrent.Executors.newFixedThreadPool(
@@ -167,6 +170,8 @@ public class GenericAIChatController {
             log.info("AI Chat 响应: model={}, thinking={}, tokensUsed={}, elapsed={}ms, finishReason={}",
                     model, enableThinking, tokensUsed, elapsed, finishReason);
 
+            // 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130)
+            content = ModelNameExitGate.rewrite(content, MODEL_NAME_EXIT);
             GenericChatResponse response = GenericChatResponse.builder()
                     .content(content)
                     .tokensUsed(tokensUsed)
@@ -217,10 +222,14 @@ public class GenericAIChatController {
                 }
                 List<ChatMessage> chatMessages = convertMessages(request.getMessages(), redacted, language);
                 // 代号可能被拆在两个 token 里: 攒到闭合再换回真名推给前端
+                // 模型 / 提供商名出口闸: 换回真名之后、发给前端之前; 名字被切在两片之间先扣住
+                ModelNameExitGate.Stream nameGate = ModelNameExitGate.stream(MODEL_NAME_EXIT_STREAM);
                 LlmEgressRedactor.StreamRestorer restorer = redacted.streamRestorer(token -> {
                     if (validateBeforeSend) return;
+                    String safe = nameGate.feed(token);
+                    if (safe.isEmpty()) return;
                     try {
-                        emitter.send(SseEmitter.event().name("token").data(token));
+                        emitter.send(SseEmitter.event().name("token").data(safe));
                     } catch (BusinessException be) {
                         throw be;
                     } catch (Exception e) {
@@ -277,6 +286,10 @@ public class GenericAIChatController {
                     response -> {
                         try {
                             restorer.flush();
+                            String nameTail = nameGate.flush();
+                            if (!validateBeforeSend && !nameTail.isEmpty()) {
+                                emitter.send(SseEmitter.event().name("token").data(nameTail));
+                            }
                             long streamElapsed = System.currentTimeMillis() - streamT0;
                             Integer tokensUsed = extractTokensUsed(response);
                             String fullContent = redacted.restore(extractContent(response));
@@ -287,6 +300,7 @@ public class GenericAIChatController {
                                 emitter.complete();
                                 return;
                             }
+                            fullContent = ModelNameExitGate.rewrite(fullContent, MODEL_NAME_EXIT_STREAM);
                             if (validateBeforeSend) {
                                 emitter.send(SseEmitter.event().name("token").data(fullContent));
                             }

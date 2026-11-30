@@ -886,6 +886,9 @@ from smartbi.services.ai_levels import AILevelMiddleware  # noqa: E402
 
 # Observe business outcomes before compression, after authenticated identity is set.
 app.add_middleware(AILevelMiddleware)
+# AI-NAME-EXIT-GATE-1130: AI 文字发给前端前改写模型 / 提供商名 (在 GZip 里层, 看到的是未压缩正文)
+from common.model_name_exit_gate import ModelNameExitGateMiddleware  # noqa: E402
+app.add_middleware(ModelNameExitGateMiddleware)
 # T4.2: Gzip compression — reduces chart JSON payloads by 60-75%
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
