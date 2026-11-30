@@ -42,6 +42,7 @@ ALLOWED = {
     ("common/llm_router.py", "_provider_config"),
     ("common/llm_router.py", "ALIYUN_B_DECISION_PAIR"),
     ("common/llm_router.py", "_REGISTRY_AUDIT_PROBE"),
+    ("common/llm_router.py", "_B_ACCOUNT_NAMES"),  # 计费闸据此把 B 限在白名单
 }
 
 

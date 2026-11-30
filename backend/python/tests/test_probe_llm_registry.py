@@ -408,14 +408,16 @@ def test_probe_skips_refused_and_keyless_entries_without_calling_them_dead(monke
     from datetime import date
 
     far = date(2099, 1, 1)
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130): B 恢复, B qwen4-max 在决策白名单 ⇒ 合法探针项(共探 2 个);
+    # B 名单外型号(glm-4.7)仍按 not_allowlisted 跳过, 不发请求。
     pairs = {("aliyun_a_vl", "qwen4-max"): far, ("aliyun_a_vl", "qwen3.8-flash"): far,
-             ("aliyun_b_vl", "qwen4-max"): far}
+             ("aliyun_b_vl", "qwen4-max"): far, ("aliyun_b_vl", "glm-4.7"): far}
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25))
     out = capsys.readouterr().out
     assert rc == 0 and set(sent) == {"qwen4-max"}
-    assert "共探 1 个" in out
+    assert "共探 2 个" in out
     assert "aliyun_a_vl/qwen3.8-flash  (skipped paid_denylist)" in out
-    assert "aliyun_b_vl/qwen4-max  (skipped provider_disabled)" in out
+    assert "aliyun_b_vl/glm-4.7  (skipped not_allowlisted)" in out
     assert "实测不可用 (0)" in out
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key="")
     assert rc == 2 and sent == []

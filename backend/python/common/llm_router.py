@@ -389,7 +389,7 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 ]
 
 # ══ 2026-11-30 (AI-DECISION-HOTFIX-1130) 决策槽阿里云白名单 —— **唯一一份**, 链构建与测试都读它 ══
-# Steve 11-30: OpenAI(Luna)暂停, 意图决策回落阿里云 B/C 工作空间决策模型 + 下面这些免费型号; B 恢复。
+# Steve 11-30: OpenAI 的 Luna 暂停, 意图决策回落阿里云 B/C 工作空间决策模型 + 下面这些免费型号; B 恢复。
 # 决策槽(SLOT.DECISION 链 + 工作空间决策模型 `ALIYUN_DECISION_PAIRS`)里任何阿里云条目必须在这里;
 # ⛔ qwen3.8-flash 不得出现; ⛔ A 的 qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 不得出现(会计费)。
 DECISION_ALIYUN_ALLOWLIST: Dict[str, frozenset] = {
@@ -411,6 +411,10 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
     ("aliyun_a_vl", "kimi-k3.1-pro"),
     ("aliyun_c_vl", "qwen3.8-max-0902"),
 ]
+
+
+#: B 账号的逻辑名(含旧名 aliyun_b); 计费闸对它们只认 `DECISION_ALIYUN_ALLOWLIST["aliyun_b_vl"]`。
+_B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
 
 
 def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
@@ -1030,6 +1034,10 @@ def _refuse_reason(account: str, model: str,
         if (account, model) != _AURORA_CHART_PAIR:
             return "not_allowlisted"
         return "provider_disabled" if account in _DISABLED_ACCOUNTS else None
+    if account in _B_ACCOUNT_NAMES and not _in_decision_allowlist((account, model)):
+        # AI-DECISION-HOTFIX-1130: B 恢复只放行白名单里的型号(只认 aliyun_b_vl, 旧逻辑名 aliyun_b 一律拒);
+        # 就算有人把名单外的 B 型号登记进注册表或等级链, 照样拒。
+        return "not_allowlisted"
     if (account, model) in ALIYUN_DECISION_PAIRS:
         # B481: C 账号 decision-model-preview 纯免费、控制台无到期日(Steve 11-26 确认), 所以不进带到期日的
         # `_SAFE_MODELS` 注册表(那张表要逐条探针读数 + 到期日, 编不出真实的); 与 Aurora 对一样单独钉死这一对:
