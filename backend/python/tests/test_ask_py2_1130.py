@@ -1,0 +1,105 @@
+"""ASK-PY2-1130: upload-table share questions that were refused or computed over the whole table.
+
+Two roots are pinned here.
+
+1. The fixed rollup refused a share question only because of how the answer should be drawn
+   ("..., 用饼图显示") or because the total was spelled out ("占总产量的百分比"). Presentation is part of
+   the share grammar; an unresolved condition after it is still refused by name.
+2. A planner that cannot bind a restriction ("只统计夜班") used to have no way to say so, and the
+   server then computed over every row. The plan now carries unresolved_condition and the server
+   refuses by name before it executes anything.
+"""
+import json
+
+import pandas as pd
+import pytest
+
+from smartbi.services import upload_daily_ask
+from smartbi.services.row_level_qa import build_plan_prompt, answer_row_level
+from smartbi.services.upload_daily_ask import _prepare_upload_rollup, upload_rollup_intent
+
+FRAME = pd.DataFrame([
+    {"日期": "2026-10-01", "产品": "A", "产量": 10.5},
+    {"日期": "2026-10-02", "产品": "B", "产量": 20.25},
+    {"日期": "2026-10-02", "产品": "A", "产量": 5.0},
+])
+META = [
+    {"original_name": "日期", "is_dimension": True},
+    {"original_name": "产品", "is_dimension": True},
+    {"original_name": "产量", "is_measure": True},
+]
+SHARE_A = {
+    "kind": "share",
+    "numerator": {"col": "产量", "filters": [{"col": "产品", "op": "==", "value": "A"}]},
+    "denominator": {"col": "产量"},
+}
+COMPOUND = "各产品订单条数占产量的占比"
+NIGHT = "，只统计夜班。"
+
+
+@pytest.mark.parametrize("locale,question", [
+    ("zh-CN", "各产品产量占比，用饼图显示"),
+    ("zh-CN", "各产品产量占比，以饼图展示。"),
+    ("zh-CN", "各产品的产量占总产量的百分比"),
+    ("en-US", "Show the percentage share of production by product, and show it as a pie chart"),
+])
+def test_share_with_presentation_or_spelled_out_total_is_computed(locale, question):
+    assert upload_rollup_intent(question) == "share"
+    prepared = _prepare_upload_rollup(question, FRAME, META, locale)
+    assert prepared is not None and getattr(prepared, "func", None) is not upload_daily_ask.upload_rollup_refusal
+    outcome = prepared()
+    assert outcome.kind == "computed", outcome
+    assert "43.36%" in outcome.answer and "56.64%" in outcome.answer
+
+
+def test_pie_tail_does_not_hide_an_unresolved_condition():
+    question = "各产品产量占比，用饼图显示，只统计夜班。"
+    prepared = _prepare_upload_rollup(question, FRAME, META, "zh-CN")
+    assert getattr(prepared, "func", None) is upload_daily_ask.upload_rollup_refusal
+    assert "夜班" in prepared().text
+
+
+def _planner(plan, calls):
+    async def call(prompt, system):
+        calls.append(prompt)
+        return json.dumps(plan, ensure_ascii=False)
+    return call
+
+
+async def _ask(question, plan):
+    calls = []
+    outcome = await answer_row_level(question, FRAME, list(FRAME.columns), _planner(plan, calls), META,
+                                     bind_answer=True)
+    return outcome, calls
+
+
+async def test_compound_share_reaches_the_planner_and_unparseable_condition_is_refused_by_name():
+    question = COMPOUND + NIGHT
+    assert upload_rollup_intent(question) == "share"
+    assert _prepare_upload_rollup(question, FRAME, META, "zh-CN") is None  # not the rollup's to answer
+    plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": "夜班"}
+    outcome, calls = await _ask(question, plan)
+    assert len(calls) == 1, "a retry could let the planner drop the condition"
+    assert outcome.kind == "refuse" and "夜班" in outcome.text
+    assert outcome.result is None and not outcome.facts and not outcome.answer
+
+
+async def test_same_compound_share_without_the_condition_is_computed():
+    assert _prepare_upload_rollup(COMPOUND, FRAME, META, "zh-CN") is None
+    plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A}
+    outcome, _ = await _ask(COMPOUND, plan)
+    assert outcome.kind == "computed" and outcome.facts
+    assert "43.36" in outcome.text
+
+
+@pytest.mark.parametrize("blank", ["", "  ", None])
+async def test_an_empty_unresolved_condition_does_not_block_a_computable_plan(blank):
+    plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": blank}
+    outcome, _ = await _ask(COMPOUND, plan)
+    assert outcome.kind == "computed"
+
+
+def test_the_planner_prompt_offers_the_unresolved_condition_way_out():
+    prompt = build_plan_prompt(COMPOUND + NIGHT, FRAME)
+    daily = build_plan_prompt(COMPOUND + NIGHT, FRAME, daily=True)
+    assert "unresolved_condition" in prompt and "unresolved_condition" in daily

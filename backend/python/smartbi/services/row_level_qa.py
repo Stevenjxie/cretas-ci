@@ -238,6 +238,8 @@ _OPERATION_PROMPT = """
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
 - 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
 - unsupported_calendar: 请求需要调休工作日历才可计算。
+问题里的限定条件（班次、客户、时段等）若找不到可绑定的字段或取值，不得忽略它去算全表，
+也不要猜一个近似字段：在计划里写 "unresolved_condition":"原话里的条件"，服务端会据此如实拒答。
 filters 元素为 {col, op, value}，is_null/present 无 value。window 为 {col, start?, end?, weekdays?}，
 col 是日期字段，start/end 是 YYYY-MM-DD（含端点）；weekdays 用 ISO 1–7，周末填 [6,7]。
 calendar 必带 window，纯分桶只需日期列。不要省略作用域或推断数据里没有依据的字段、年份、单位。
@@ -2584,6 +2586,7 @@ def _plan_item_week_answer(res: ExecResult, descending: bool, month: Optional[st
     return "\n".join(lines), [chart]
 
 
+UNRESOLVED_CONDITION_NOTE = "无法识别条件「{condition}」：表里没有可对应的字段或取值，因此没有计算。请改用表里已有的字段或取值提问。"
 UNCOMPUTED_NOTE = (
     "## 行级计算未完成\n"
     "本次未能对全表执行逐行计算 ({reason})。回答规则: 只可引用上面的全量聚合数字; "
@@ -2751,6 +2754,12 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
         except PlanError as error:
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(error)), plan=plan,
                                    refusal=_refusal_of(error))
+        condition = plan.pop("unresolved_condition", None)  # a blank marker is not a plan field
+        if isinstance(condition, str) and condition.strip():
+            # The planner named a restriction it could not bind to a field or value. Computing over the
+            # whole table would answer a different question, so refuse by name (no retry: a retry could drop it).
+            return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition.strip()),
+                                   plan=plan, missing=condition.strip())
         if intent == "overview":
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)
