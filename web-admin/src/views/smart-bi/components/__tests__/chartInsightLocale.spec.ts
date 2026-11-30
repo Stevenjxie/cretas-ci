@@ -68,6 +68,14 @@ describe('localized rule insight formatting', () => {
     }
   });
 
+  it.each([['en-US', '12,346 CNY'], ['it-IT', '12.346 CNY']])('rounds converted CNY in %s', (locale, expected) => {
+    const trend: ChartWithMeta = {
+      chartType: 'line', meta: { ...meta, xDim: 'time', yMetric: 'revenue', aggregation: 'avg', unit: '万元' },
+      config: { series: [{ data: [1.23456, 1.23456, 1.23456] }] },
+    };
+    expect(buildChartInsight(trend, perms, locale)!.finding).toContain(expected);
+  });
+
   it('keeps the Chinese flow display and scaled currency precision byte-for-byte', () => {
     const value = 13543.2;
     expect(buildChartInsight({

@@ -392,6 +392,7 @@
   "common.ask.answer.table": "Tabella",
   "common.ask.answer.switchView": "Vista dei risultati",
   "common.ask.answer.copy": "Copia",
+  "common.ask.answer.dailyAverageWithUnit": "Media giornaliera ({unit})",
   "common.ask.answer.export": "Esporta Excel",
   "common.ask.answer.copied": "Copiato",
   "common.ask.answer.copyFailed": "Copia non riuscita. Riprova.",

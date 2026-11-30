@@ -570,6 +570,56 @@ it.each(Object.entries(uploadTimeSeries).flatMap(([locale, cases]) =>
   },
 );
 
+it.each([
+  ['zh-CN', '日均（kg）'],
+  ['en-US', 'Daily avg (kg)'],
+  ['it-IT', 'Media giornaliera (kg)'],
+] as const)('renders the monthly daily averages from an older %s cache', async (locale, heading) => {
+  await setExplicitLocale(locale);
+  const wire = structuredClone(uploadTimeSeries[locale].monthly);
+  const table = wire.blocks.items[0]!;
+  if (!('timeSeries' in table)) throw new Error('Expected a time-series fixture');
+  delete (table as { timeSeries?: boolean }).timeSeries;
+  replyCharts = wire.charts;
+  replyBlocks = wire.blocks;
+  replyAnswer = wire.answer;
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    const answer = wrapper.get('[data-testid="ai-answer-blocks"]');
+    expect(answer.get('.chart-container').exists()).toBe(true);
+    expect(answer.findAll('th').map(cell => cell.text())[1]).toBe(heading);
+    expect(answer.findAll('tbody tr')).toHaveLength(4);
+    expect(answer.find('.view-switch').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps the primary average annotation and other reference lines from a cached chart', async () => {
+  const average = { name: 'Average', type: 'average' };
+  const target = { name: 'Target', yAxis: 60 };
+  replyCharts = [{ type: 'bar', title: 'Output', option: {
+    title: { text: 'Output' },
+    xAxis: { type: 'category', data: ['Alpha', 'Beta', 'Gamma'] },
+    yAxis: { type: 'value' },
+    series: [
+      { type: 'bar', name: 'Output', data: [30, 42, 48], markLine: { data: [average] } },
+      { type: 'line', name: 'Good units', data: [31, 42, 47], markLine: { data: [average, target] } },
+    ],
+  } }];
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    const [option] = h.setOption.mock.lastCall!;
+    expect(option.series[0].markLine.data).toEqual([
+      { ...average, label: expect.objectContaining({ position: 'insideEndTop' }) },
+    ]);
+    expect(option.series[1].markLine.data).toEqual([target]);
+    expect(option.series.map((item: { data: number[] }) => item.data)).toEqual([[30, 42, 48], [31, 42, 47]]);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it.each(['cache-only', 'logged', 'missing-fields', 'failed', 'incomplete', 'deadline'] as const)('limits feedback to valid completed targets (%s)', async status => {
   replyCharts = [];
   replyCacheToken = 'cache-only';

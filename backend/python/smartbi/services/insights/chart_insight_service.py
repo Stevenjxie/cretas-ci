@@ -902,6 +902,7 @@ def _chart_data(ctx: ChartInsightContext) -> dict:
         "series_labels": ctx.series_labels,
         "data_version": ctx.data_version,
         "series_unit": ctx.series_unit,
+        **({"yuan_display_version": 1} if ctx.series_unit == "万元" and ctx.locale in {"en-US", "it-IT"} else {}),
         "series_metric": ctx.series_metric,
         "source_class": ctx.source_class,
         "rules_only": ctx.rules_only,

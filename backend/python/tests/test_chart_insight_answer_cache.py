@@ -59,6 +59,7 @@ async def entry(monkeypatch, analysis_cache):
         return {
             71: ChartMeasure("quantity", "", "operating", "sum", False),
             72: ChartMeasure("cost", "元", "monetary", "sum", False),
+            73: ChartMeasure("cost", "万元", "monetary", "sum", False),
         }.get(upload)
 
     monkeypatch.setattr(chart_insight, "resolve_upload_chart", registered)
@@ -82,6 +83,23 @@ def answer(response):
     result = response.json()
     assert result["success"] and result["data"]
     return result["data"]
+
+
+@pytest.mark.parametrize(("locale", "expected"), [
+    ("zh-CN", "123.45 万元"),
+    ("en-US", "1,234,500 CNY"),
+    ("it-IT", "1.234.500 CNY"),
+])
+async def test_scaled_chart_currency_keeps_precision_until_conversion(entry, locale, expected):
+    client, _, _, _ = entry
+    body = payload(dataset_id=73, y_metric="cost", unit="万元",
+                   series_values=[123.45, 76.55], series_labels=["Alpha", "Beta"])
+    finding = answer(await client.post(PATH, json=body, headers={
+        **headers(), "Accept-Language": locale,
+    }))["finding"]
+    assert expected in finding, finding
+    if locale != "zh-CN":
+        assert not any(f"{expected.split()[0]}{suffix}" in finding for suffix in (".00", ",00"))
 
 
 @pytest.mark.parametrize(("finding", "labels"), [

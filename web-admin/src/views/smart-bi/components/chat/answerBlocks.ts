@@ -5,7 +5,7 @@ export interface FollowUp { label: string; question: string }
 type Cell = string | { value: number; display: string } | null;
 export interface AnswerTable {
   type: 'table';
-  columns: Array<{ label: string; kind: 'text' | 'number' | 'percent'; unit?: string }>;
+  columns: Array<{ label: string; kind: 'text' | 'number' | 'percent'; unit?: string; displayHeading?: string }>;
   rows: Cell[][];
   rowCount: number;
   chartRowIndices?: number[];
@@ -41,6 +41,10 @@ export function isTimeSeries(chart: ChartConfig, table?: AnswerTable): boolean {
   const column = table?.columns[0];
   if (record(axis) && axis.type === 'time') return true;
   const heading = column?.label ?? (record(axis) ? axis.name : undefined);
+  // Older monthly results were sent as bars without the timeSeries flag.
+  if (table && typeof heading === 'string' && /^(?:月|月份|month|mese)$/iu.test(heading.trim())
+    && record(axis) && axis.type === 'category' && Array.isArray(axis.data) && axis.data.length > 0
+    && axis.data.every(value => typeof value === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])$/u.test(value))) return true;
   return chart.type === 'line' && typeof heading === 'string'
     && /^(?:日期|月份?|时间|周次|周|date|day|month|week|time|data|giorno|mese|settimana)$/iu.test(heading.trim());
 }
@@ -74,6 +78,7 @@ function isTable(block: Record<string, unknown>): boolean {
     && (initialView === 'chart' || initialView === 'table') && typeof tableCollapsed === 'boolean'
     && (timeSeries === undefined || typeof timeSeries === 'boolean')
     && columns.every(column => record(column) && text(column.label) && optionalText(column.unit)
+      && optionalText(column.displayHeading)
       && (column.kind === 'text' || column.kind === 'number' || column.kind === 'percent'))
     && rows.every(row => Array.isArray(row) && row.length === columns.length && row.every(isCell));
 }
@@ -106,7 +111,7 @@ export function parseAnswerBlocks(value: unknown): AnswerBlocks | undefined {
   if (!record(value) || value.schema !== 1 || !record(value.conclusion)
     || !text(value.conclusion.text) || !value.conclusion.text.trim() || !texts(value.conclusion.emphasis)
     || !Array.isArray(value.items) || !value.items.length || !value.items.every(isBlock)) return undefined;
-  return { schema: 1, conclusion: { text: value.conclusion.text, emphasis: value.conclusion.emphasis }, items: value.items };
+  return { schema: 1, conclusion: { text: value.conclusion.text, emphasis: value.conclusion.emphasis }, items: [...value.items] };
 }
 
 export function chartForAnswerTable(chart: ChartConfig | undefined, table: AnswerTable): ChartConfig | undefined {
@@ -142,7 +147,7 @@ export function emphasisParts(conclusion: AnswerBlocks['conclusion']) {
 }
 
 export function columnHeading(column: AnswerTable['columns'][number]): string {
-  return column.unit ? `${column.label} (${column.unit})` : column.label;
+  return column.displayHeading ?? (column.unit ? `${column.label} (${column.unit})` : column.label);
 }
 
 const displayFormats = new Map<string, {

@@ -95,7 +95,7 @@ import { buildJavaIntentChartOption } from './components/chat/javaIntentChartAda
 import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { getUploadEntryEnabled, streamUploadEntry, uploadEntryBlockedForViewer, type UploadEntryCallbacks } from '@/api/smartbi/uploadEntry';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
-import { fitCompactCategoryLabels, localizeAskChartTitle } from './components/chat/askChartLabels';
+import { attachClosingParenthesis, fitCompactCategoryLabels, isGroupedDailyAverageTitle, localizeAskChartTitle } from './components/chat/askChartLabels';
 import { askPromptLabel } from './components/chat/askPromptLabel';
 import FactoryAnalysisChat from './FactoryAnalysisChat.vue';
 import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
@@ -2149,9 +2149,15 @@ function startAnalysisStream(
         msg.content = result.incompleteReason === 'language_mismatch' ? '' : customerSafeAnswer(finalContent);
         if (structuredTable) {
           let chartIndex = 0;
-          msg.blockCharts = msg.blocks?.items.map(block => {
+          msg.blockCharts = msg.blocks?.items.map((block, index) => {
             if (block.type !== 'table') return undefined;
             const chart = result.charts?.[chartIndex++];
+            const averageColumn = block.columns[1];
+            if (chart?.title && isGroupedDailyAverageTitle(chart.title) && averageColumn?.unit && msg.blocks) {
+              const columns = [...block.columns];
+              columns[1] = { ...averageColumn, displayHeading: t('common.ask.answer.dailyAverageWithUnit', { unit: averageColumn.unit }) };
+              msg.blocks.items[index] = { ...block, columns };
+            }
             return block.rowCount > 1 ? chartForAnswerTable(chart && firstUsableAnalysisChart([chart]), block) : undefined;
           });
           chartInstances.get(msg.id)?.dispose();
@@ -2481,10 +2487,32 @@ function normalizeChartLayout(opt: Record<string, unknown>, width: number, timeS
       titleObj.text = localizeAskChartTitle(title);
     }
     if (compact) {
+      // Cached responsive options can still carry fixed title widths from the server.
+      // Keep other media settings and fit the caption to this chart's actual width.
+      if (Array.isArray(opt.media)) {
+        for (const media of opt.media) {
+          const style = media?.option?.title?.textStyle;
+          if (style) {
+            delete style.width;
+            delete style.overflow;
+          }
+        }
+      }
       const fit = { width: plotWidth, overflow: 'break' };
       Object.assign(titleObj, { left: 'center', top: 4,
         textStyle: { ...titleObj.textStyle, ...fit, fontSize: 14, lineHeight: 18 },
         subtextStyle: { ...titleObj.subtextStyle, ...fit, fontSize: 12, lineHeight: 16 } });
+      const wrapped = new echarts.graphic.Text({ style: {
+        text: titleObj.text, font: 'bold 14px sans-serif', lineHeight: 18, width: plotWidth, overflow: 'break',
+      } });
+      wrapped.getBoundingRect();
+      const lines = wrapped.childrenRef().flatMap(line =>
+        'text' in line.style && typeof line.style.text === 'string' ? [line.style.text] : []);
+      const attached = attachClosingParenthesis(lines);
+      if (attached !== lines) {
+        titleObj.text = attached.join('\n');
+        if (titleObj.textStyle) titleObj.textStyle.overflow = 'none';
+      }
     }
   }
   const hasTitle = Boolean(title && titleObj?.show !== false);
@@ -2519,9 +2547,23 @@ function normalizeChartLayout(opt: Record<string, unknown>, width: number, timeS
     }
   }
   if (Array.isArray(opt.series)) {
+    let primaryAverage = false;
     for (const s of opt.series as Array<Record<string, unknown>>) {
       if (s && (s.type === 'bar' || s.type === 'line')) {
         s.labelLayout = { ...(s.labelLayout as Record<string, unknown> | undefined), hideOverlap: true };
+        const markLine = s.markLine as { data?: unknown[] } | undefined;
+        if (!Array.isArray(markLine?.data)) continue;
+        // Current responses already carry the server-selected mean. Old responses
+        // use type: average for each series and put both labels at the same edge.
+        markLine.data = markLine.data.flatMap(marker => {
+          if (!marker || typeof marker !== 'object' || !('type' in marker) || marker.type !== 'average') {
+            return [marker];
+          }
+          if (primaryAverage) return [];
+          primaryAverage = true;
+          const label = 'label' in marker && marker.label && typeof marker.label === 'object' ? marker.label : {};
+          return [{ ...marker, label: { ...label, position: 'insideEndTop', distance: 4, fontSize: 12 } }];
+        });
       }
     }
   }

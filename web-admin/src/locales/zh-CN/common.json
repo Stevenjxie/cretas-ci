@@ -392,6 +392,7 @@
   "common.ask.answer.table": "表",
   "common.ask.answer.switchView": "结果视图",
   "common.ask.answer.copy": "复制",
+  "common.ask.answer.dailyAverageWithUnit": "日均（{unit}）",
   "common.ask.answer.export": "导出 Excel",
   "common.ask.answer.copied": "已复制",
   "common.ask.answer.copyFailed": "复制失败，请重试",
