@@ -13,8 +13,8 @@ from common import llm_client, llm_router
 from common.llm_metrics import _llm_factory
 from llm.api import endpoints
 
-VISION_A = ("aliyun_a_vl", "qwen4-max")
-VISION_C = ("aliyun_c_vl", "qwen4-max")
+VISION_A = ("aliyun_a_vl", "kimi-k3.1-pro")
+VISION_C = ("aliyun_c_vl", "kimi-k3.1-pro")
 PAID = ("openai", "gpt-4.1-mini")
 BANNED = ("aliyun_a_vl", "qwen3.8-flash")
 
@@ -45,9 +45,12 @@ def scan_request():
 async def test_sop_scan_uses_only_registered_ac_vision(
     eligible, fail_a, scan_request, monkeypatch, egress_as_factory_request,
 ):
-    candidates = [PAID, BANNED, ("aliyun_c_vl", "unregistered-vision")]
+    candidates = [PAID, ("openai", "gpt-5.4-nano")]
     if eligible:
         candidates.extend([VISION_A, VISION_C])
+    monkeypatch.setattr(llm_router, "_VL_CHAIN", [*candidates, BANNED])
+    with pytest.raises(ValueError, match="outside the free-quota allowlist"):
+        llm_router._vl_pool()
     monkeypatch.setattr(llm_router, "_VL_CHAIN", candidates)
     monkeypatch.setattr(llm_router, "_paid_generative_enabled", lambda _: True)
     pool = llm_router._vl_pool()

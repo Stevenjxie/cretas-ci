@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -65,7 +66,7 @@ class SlotFillingLineageAndSourceIndividualTest {
                 .thenReturn(null);
         service = new SlotFillingServiceImpl(slotConfiguration, toolRegistry, conversationService, learningService);
         llm = mock(PythonLLMClient.class);
-        when(llm.chatLowTemp(anyString(), anyString())).thenReturn("{}");
+        when(llm.chatForExtraction(anyString(), anyString(), eq(0.1))).thenReturn("{}");
         service.setPythonLLMClient(llm);
     }
 
@@ -81,7 +82,7 @@ class SlotFillingLineageAndSourceIndividualTest {
 
         assertThat(resp).as("批号已在原文里, 不该进追问").isNull();
         assertThat(req.getContext()).containsEntry("batch_number", "SL-DEMO-BATCH-V1");
-        verify(llm, never()).chatLowTemp(anyString(), anyString());
+        verify(llm, never()).chatForExtraction(anyString(), anyString(), eq(0.1));
     }
 
     @Test
@@ -93,7 +94,7 @@ class SlotFillingLineageAndSourceIndividualTest {
         List<RequiredSlot> missing = service.findMissingSlots(slots, extracted);
         assertThat(missing).extracting(RequiredSlot::getName).containsExactly("batch_number");
         // 必填缺失时 LLM 兜底必须被叫到（它抽不到才追问）
-        verify(llm, times(1)).chatLowTemp(anyString(), anyString());
+        verify(llm, times(1)).chatForExtraction(anyString(), anyString(), eq(0.1));
     }
 
     // ── SOURCE_INDIVIDUAL_QUERY ──────────────────────────────────────────
@@ -110,7 +111,7 @@ class SlotFillingLineageAndSourceIndividualTest {
         assertThat(req.getContext()).containsEntry("individual_code", "SL-BULL-001");
         assertThat(SourceIndividualQueryTool.normalizeAsk((String) req.getContext().get("ask")))
                 .isEqualTo("offspring");
-        verify(llm, never()).chatLowTemp(anyString(), anyString());
+        verify(llm, never()).chatForExtraction(anyString(), anyString(), eq(0.1));
     }
 
     @Test
@@ -147,7 +148,7 @@ class SlotFillingLineageAndSourceIndividualTest {
     @Test
     @DisplayName("源头个体: 自由措辞一个槽位都没抽到 → 才叫 LLM 兜底, 且仍不追问")
     void sourceIndividualFallsBackToLlmOnlyWhenNothingExtracted() {
-        when(llm.chatLowTemp(anyString(), anyString()))
+        when(llm.chatForExtraction(anyString(), anyString(), eq(0.1)))
                 .thenReturn("{\"individual_code\": null, \"tag_number\": null, \"dna_status\": \"MISMATCH\", \"ask\": null}");
         IntentExecuteRequest req = request("那几头 DNA 对不上的牛是谁");
 
@@ -155,7 +156,7 @@ class SlotFillingLineageAndSourceIndividualTest {
                 "CATTLE_3701_001", 1L, intent("SOURCE_INDIVIDUAL_QUERY", "source_individual_query"), req, null);
 
         assertThat(resp).as("全可选槽位, 抽不到也不追问, 交给 Tool 判三选一").isNull();
-        verify(llm, times(1)).chatLowTemp(anyString(), anyString());
+        verify(llm, times(1)).chatForExtraction(anyString(), anyString(), eq(0.1));
         assertThat(req.getContext()).containsEntry("dna_status", "MISMATCH");
         assertThat(req.getContext()).doesNotContainKey("individual_code");
     }

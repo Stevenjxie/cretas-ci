@@ -115,8 +115,8 @@ def test_aistore_thinking_switch_is_keyed_by_the_exact_model_string():
 
 # ── 2xx + error 体的回退: 与账号无关的机制, 用在册的两个阿里云账号来测 ──────────
 _TWO_HOPS = [
-    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
-    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "kimi-k3.1-pro"),
 ]
 
 

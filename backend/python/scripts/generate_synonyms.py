@@ -31,7 +31,7 @@ except ImportError:
 
 from common.llm_router import require_direct_call_allowed  # noqa: E402
 
-MODEL = "deepseek-v4.1-flash-1017"  # 2026-11-25 Steve 定: 阿里云只用 A、C 账号免费额度模型
+MODEL = "kimi-k3.1-pro"
 
 
 # ============ 种子短语定义 ============

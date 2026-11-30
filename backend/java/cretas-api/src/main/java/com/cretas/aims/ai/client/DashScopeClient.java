@@ -46,6 +46,10 @@ public class DashScopeClient {
         return delegate.chat(systemPrompt, userInput);
     }
 
+    public String chatForExtraction(String systemPrompt, String userInput) {
+        return delegate.chatForExtraction(systemPrompt, userInput, null);
+    }
+
     public String chatFast(String systemPrompt, String userInput) {
         return delegate.chatFast(systemPrompt, userInput);
     }

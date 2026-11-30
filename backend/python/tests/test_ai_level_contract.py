@@ -642,19 +642,21 @@ _REAL_REFUSE = llm_router._refuse_reason
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("banned", [("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_c_vl", "Qwen3.8-Flash"),
-                                    # 2026-11-30 (AI-DECISION-HOTFIX-1130) B 恢复, 但只放行白名单型号:
-                                    # B + 停用型号 / B + 名单外型号 / 旧逻辑名 aliyun_b 都必须 0 次请求
-                                    ("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_b_vl", "glm-4.7"),
-                                    ("aliyun_b", "qwen4-max")])
-async def test_level_chain_cannot_bring_back_banned_models_or_off_allowlist_b_models(monkeypatch, upstream, banned):
-    """2026-11-25 Steve 定 (B467) 停用型号; 2026-11-30 B 恢复后只放行白名单: 数据库里的等级链配了它们, 两条传输都 0 次请求。"""
+@pytest.mark.parametrize("banned", [
+    ("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_c_vl", "Qwen3.8-Flash"),
+    ("aliyun_b_vl", "qwen3.8-max-0902"), ("aliyun_b", "qwen4-max"),
+    ("aliyun_b_vl", "qwen4-max"),
+])
+async def test_level_chain_cannot_send_aliyun_models_outside_the_slot(monkeypatch, upstream, banned):
+    """数据库里的等级链包含未准入型号时，两条传输都拒绝该候选。"""
     import datetime as dt
     from common.ai_level_context import LevelRoute
 
     monkeypatch.setattr(llm_router, "_refuse_reason", _REAL_REFUSE)
     monkeypatch.setattr(llm_router, "_today", lambda: dt.date(2026, 11, 25))
     monkeypatch.setitem(llm_router._SAFE_MODELS, banned, None)  # 就算有人同时登记了
+    admitted = ("aliyun_a_vl", "kimi-k3.1-pro")
+    monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.CHAT, [admitted])
     with enrolled() as turn:
         turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned,))
         with pytest.raises(llm_router.LLMChainExhausted):
@@ -663,23 +665,7 @@ async def test_level_chain_cannot_bring_back_banned_models_or_off_allowlist_b_mo
             await stream_text()
         assert upstream == []
         # 对照: 同一条链里的合格型号照常发, 而且只发它
-        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned, ("aliyun_a_vl", "qwen4-max")))
+        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned, admitted))
         await llm_router.call_chain(llm_router.SLOT.CHAT, REQUEST)
         assert await stream_text() == "ready"
-    assert [json.loads(p)["model"] for p in upstream] == ["qwen4-max"] * 2
-
-
-@pytest.mark.asyncio
-async def test_level_chain_sends_an_allowlisted_b_model(monkeypatch, upstream):
-    """阳性对照 (AI-DECISION-HOTFIX-1130): B 白名单内的 qwen4-max 经等级链照常发, 证明上面的拒绝来自白名单而不是 B 整体被停。"""
-    import datetime as dt
-    from common.ai_level_context import LevelRoute
-
-    monkeypatch.setattr(llm_router, "_refuse_reason", _REAL_REFUSE)
-    monkeypatch.setattr(llm_router, "_today", lambda: dt.date(2026, 11, 30))
-    pair = ("aliyun_b_vl", "qwen4-max")
-    assert llm_router._refuse_reason(*pair) is None
-    with enrolled() as turn:
-        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (pair,))
-        await llm_router.call_chain(llm_router.SLOT.CHAT, REQUEST)
-    assert [json.loads(p)["model"] for p in upstream] == ["qwen4-max"]
+    assert [json.loads(p)["model"] for p in upstream] == ["kimi-k3.1-pro"] * 2
