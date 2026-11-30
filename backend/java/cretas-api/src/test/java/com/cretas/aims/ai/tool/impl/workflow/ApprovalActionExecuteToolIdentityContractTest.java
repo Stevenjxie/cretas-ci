@@ -266,6 +266,31 @@ class ApprovalActionExecuteToolIdentityContractTest {
         assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.FINANCE_REJECTED);
     }
 
+    @Test
+    @DisplayName("B273: 别厂的审批实例 → 403, 本厂处理人也批不了, 什么都没写")
+    void foreignFactoryInstanceIsForbidden() throws Exception {
+        instance = running("PURCHASE_ORDER");
+        instance.setFactoryId("F001");
+        assertRefused(run(BUYER_MANAGER, "procurement_manager", approve(",\"notes\":\"同意\"")),
+                "工作流实例不属于当前工厂");
+        verify(orders, never()).findByIdAndFactoryIdForUpdate(any(), any());
+    }
+
+    @Test
+    @DisplayName("B273: 已结束的审批实例 → 409 已结束, 不再推进流程也不动采购单")
+    void endedInstanceIsConflict() throws Exception {
+        instance = running("PURCHASE_ORDER");
+        instance.setStatus(InstanceStatus.APPROVED);
+        JsonNode result = run(BUYER_MANAGER, "procurement_manager", approve(",\"notes\":\"同意\""));
+        assertThat(result.path("success").asBoolean()).as(result.toString()).isFalse();
+        assertThat(result.toString()).contains("工作流实例已结束");
+        assertThat(instance.getStatus()).isEqualTo(InstanceStatus.APPROVED);
+        assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.WORKFLOW_RUNNING);
+        verify(instances, never()).save(any());
+        verify(history, never()).save(any());
+        verify(orders, never()).save(any());
+    }
+
     private List<ApprovalHistory> approvalHistory() {
         ArgumentCaptor<ApprovalHistory> captor = ArgumentCaptor.forClass(ApprovalHistory.class);
         verify(history, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
