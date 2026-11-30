@@ -652,24 +652,31 @@ public class WorkflowInstanceController {
         String businessEntityId;
         String businessStatus;
         Map<String, Object> extra = null;
+        // SEC-APPROVAL-NODE-1201 R1: 上面 executeAction 里的节点核对在业务单锁外, 只是快速失败。
+        // 两人并发批同一节点 a1 时, 后到的人拿到锁时实例已推进到 a2; 若他对 a2 也有权限, 旧路径会把 a2
+        // 一起批掉。采购/销售改走与 AI 审批工具同一个方法 applyWorkflowActionAtNode: 锁住业务单后由引擎
+        // transitionNode(…, expectedNodeId) 再核对, 节点已变 409 OA_TASK_NODE_CHANGED, 已结束 409
+        // OA_TASK_ALREADY_ENDED (规则只在业务服务 + 引擎里一份, 这里不另写)。
         if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
-            PurchaseOrder order = purchaseService.applyWorkflowAction(
+            PurchaseOrder order = purchaseService.applyWorkflowActionAtNode(
                     factoryId,
                     instance.getBusinessEntityId(),
                     instanceId,
                     user.getId(),
                     user.getRoleCode(),
+                    expectedNodeId,
                     action,
                     notes);
             businessEntityId = order.getId();
             businessStatus = order.getStatus().name();
         } else if ("SALES_ORDER".equals(instance.getModuleCode())) {
-            SalesOrder order = salesService.applyWorkflowAction(
+            SalesOrder order = salesService.applyWorkflowActionAtNode(
                     factoryId,
                     instance.getBusinessEntityId(),
                     instanceId,
                     user.getId(),
                     user.getRoleCode(),
+                    expectedNodeId,
                     action,
                     notes);
             businessEntityId = order.getId();

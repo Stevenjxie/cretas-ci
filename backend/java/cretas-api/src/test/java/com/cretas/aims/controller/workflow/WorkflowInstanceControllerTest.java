@@ -410,9 +410,9 @@ class WorkflowInstanceControllerTest {
         SalesOrder order = new SalesOrder();
         order.setId("so-1");
         order.setStatus(SalesOrderStatus.FINANCE_APPROVED);
-        when(salesService.applyWorkflowAction(
+        when(salesService.applyWorkflowActionAtNode(
                 eq(FACTORY_ID), eq("so-1"), eq("inst-sales"), eq(108L),
-                eq("finance_manager"), eq(HistoryAction.APPROVE), eq("approved")))
+                eq("finance_manager"), eq("approval_finance"), eq(HistoryAction.APPROVE), eq("approved")))
                 .thenReturn(order);
         ApprovalWorkflowInstance approved = buildInstance(
                 "inst-sales", "wf-sales", "SALES_ORDER", "so-1", List.of(), 200L);
@@ -430,9 +430,12 @@ class WorkflowInstanceControllerTest {
         assertTrue(response.getSuccess());
         assertEquals("APPROVED", response.getData().get("workflowStatus"));
         assertEquals("FINANCE_APPROVED", response.getData().get("businessStatus"));
-        verify(salesService).applyWorkflowAction(
+        // SEC-APPROVAL-NODE-1201 R1: 审批中心把看到的节点带进锁内核对 (同 AI 审批工具)
+        verify(salesService).applyWorkflowActionAtNode(
                 FACTORY_ID, "so-1", "inst-sales", 108L, "finance_manager",
-                HistoryAction.APPROVE, "approved");
+                "approval_finance", HistoryAction.APPROVE, "approved");
+        verify(salesService, org.mockito.Mockito.never()).applyWorkflowAction(
+                any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
