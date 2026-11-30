@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 
-_TOTALS = {"合计", "总计", "小计", "全部", "total", "subtotal"}
+_TOTALS = {"合计", "总计", "小计", "total", "subtotal"}
 _SUBTOTALS = {"小计", "subtotal"}
 _AVERAGES = {"平均", "平均值", "均值", "日均", "小结", "average", "avg", "mean", "media"}
 _NOT_DIMENSIONS = re.compile(

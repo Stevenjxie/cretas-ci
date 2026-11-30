@@ -522,11 +522,7 @@ SUM_IT = {"intent": "compute", "metrics": [{"name": "Somma", "func": "sum", "col
     (pd.DataFrame([{"Prodotto": "Pasta", "Quantita": 10.0}, {"Prodotto": "Pizza", "Quantita": 20.0},
                    {"Prodotto": "Totale", "Quantita": 30.0}]),
      "Totale quantita", SUM_IT, "Pizza"),
-    # SN13: single category column, trailing 全部 that does not equal the sum
-    (pd.DataFrame([{"产品": "A产品", "产量": 10.0}, {"产品": "B产品", "产量": 20.0}, {"产品": "C产品", "产量": 30.0},
-                   {"产品": "D产品", "产量": 40.0}, {"产品": "全部", "产量": 99.0}]),
-     "全部产品产量", TOTAL_PRODUCTION, "B产品"),
-], ids=["SN8-Subtotale", "SN9-group-subtotal-zh", "SN10-Totale-Linea-1", "SN12-3-row-Totale", "SN13-all-row"])
+], ids=["SN8-Subtotale", "SN9-group-subtotal-zh", "SN10-Totale-Linea-1", "SN12-3-row-Totale"])
 async def test_subtotal_rows_are_not_named_values(frame, question, plan, real_value):
     meta = _dim_meta(frame)
     outcome, _ = await _ask(question, plan, frame, meta)
@@ -545,3 +541,32 @@ def test_a_detail_row_whose_sum_matches_only_one_other_row_is_not_a_subtotal():
         {"车间": "一车间", "班次": "夜班", "产品": "C产品", "产量": 5.0},
     ])
     assert "中班" in _named_categorical_values("中班的产量", frame, _dim_meta(frame))
+
+
+# ---- review4 blocker: 「全部」 is not a shared summary label (it is a real category in many tables) ----
+
+async def test_ambiguous_all_row_refuses_by_name_instead_of_computing():
+    # SN13: a trailing 「全部」 that does not equal the sum is ambiguous; refusing gives no wrong number
+    frame = pd.DataFrame([{"产品": "A产品", "产量": 10.0}, {"产品": "B产品", "产量": 20.0}, {"产品": "C产品", "产量": 30.0},
+                          {"产品": "D产品", "产量": 40.0}, {"产品": "全部", "产量": 99.0}])
+    outcome, _ = await _ask("全部产品产量", TOTAL_PRODUCTION, frame, _dim_meta(frame))
+    assert outcome.kind == "refuse" and "全部" in outcome.text and outcome.result is None
+
+
+async def test_real_all_category_rows_are_kept_in_the_sum():
+    # review4 U1: 发货情况 部分/全部 is a real category; dropping 全部 rows as totals answered 22 instead of 37
+    frame = pd.DataFrame([{"发货情况": v, "数量": q} for v, q in
+                          [("部分", 10.0), ("全部", 10.0), ("部分", 5.0), ("全部", 5.0), ("部分", 7.0)]])
+    plan = {"intent": "compute", "metrics": [{"name": "数量合计", "func": "sum", "col": "数量"}]}
+    outcome, _ = await _ask("数量合计", plan, frame, _dim_meta(frame))
+    assert outcome.kind == "computed" and outcome.result is not None, outcome.text
+    assert "37" in json.dumps(outcome.result, ensure_ascii=False, default=str)
+    assert "22" not in json.dumps(outcome.result, ensure_ascii=False, default=str)
+
+
+async def test_dropped_all_category_condition_is_refused():
+    # review4 T3: 「适用范围为全部」 with no 全部 filter must refuse by name, not compute over all rows
+    frame = pd.DataFrame([{"日期": "2026-10-0%d" % (i + 1), "适用范围": s, "产量": q} for i, (s, q) in
+                          enumerate([("全部", 40.0), ("部分", 25.0), ("全部", 20.0), ("部分", 15.0)])])
+    outcome, _ = await _ask("适用范围为全部的产量合计", TOTAL_PRODUCTION, frame, _dim_meta(frame))
+    assert outcome.kind == "refuse" and "全部" in outcome.text and outcome.result is None
