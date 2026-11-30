@@ -54,6 +54,11 @@ def test_real_request_preempts_a_running_shadow_and_succeeds(post_stub):
 
 
 def _mock_ollama(monkeypatch):
+    # The owner-question path looks up the food KB before calling the model (integ 1130-2300);
+    # these tests are about shadow give-way, so the KB lookup returns nothing here.
+    async def _no_knowledge(question):
+        return []
+    monkeypatch.setattr(mini, "_knowledge_for_question", _no_knowledge)
     frame = {"model": mini.MODEL, "message": {"content": "好"}, "done": True, "done_reason": "stop",
              "prompt_eval_count": 3, "eval_count": 2}
     handler = lambda request: httpx.Response(200, content=(json.dumps(frame) + "\n").encode())
@@ -69,7 +74,7 @@ def test_f006_boss_question_is_not_busy_while_a_shadow_holds_the_lock(post_stub,
         post_stub["started"] = asyncio.Event()
         shadow = asyncio.create_task(service.local_27b_chat("s", "slow", shadow=True))
         await asyncio.wait_for(post_stub["started"].wait(), 2)
-        events = [e async for e in mini.stream_question("老板问题", False)]
+        events = [e async for e in mini.stream_question("老板问题", False, factory_id="F006")]
         with pytest.raises(shadow_gate.ShadowPreempted):
             await asyncio.wait_for(shadow, 2)
         return events

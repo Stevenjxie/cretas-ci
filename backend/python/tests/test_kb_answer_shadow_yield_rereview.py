@@ -27,6 +27,11 @@ def private_lease_dir(tmp_path, monkeypatch):
 
 
 def _mock_ollama(monkeypatch):
+    # The owner-question path looks up the food KB before calling the model (integ 1130-2300);
+    # these tests are about shadow give-way, so the KB lookup returns nothing here.
+    async def _no_knowledge(question):
+        return []
+    monkeypatch.setattr(mini, "_knowledge_for_question", _no_knowledge)
     frame = {"model": mini.MODEL, "message": {"content": "好"}, "done": True, "done_reason": "stop",
              "prompt_eval_count": 3, "eval_count": 2}
     handler = lambda request: httpx.Response(200, content=(json.dumps(frame) + "\n").encode())
@@ -60,7 +65,7 @@ def test_A_boss_question_preempts_a_shadow_holding_the_lease_in_another_worker(m
 
     async def run():
         t0 = time.monotonic()
-        events = [e async for e in mini.stream_question("老板问题", False)]
+        events = [e async for e in mini.stream_question("老板问题", False, factory_id="F006")]
         return events, time.monotonic() - t0
     events, waited = asyncio.run(run())
     t.join(3)
@@ -93,7 +98,7 @@ def test_B_new_shadow_slipping_into_the_gap_must_not_make_the_real_request_busy(
         slow["started"] = asyncio.Event()
         shadow1 = asyncio.create_task(service.local_27b_chat("s", "slow1", shadow=True))
         await asyncio.wait_for(slow["started"].wait(), 2)
-        events = [e async for e in mini.stream_question("老板问题", False)]
+        events = [e async for e in mini.stream_question("老板问题", False, factory_id="F006")]
         for task in [shadow1, *spawned]:
             task.cancel()
         await asyncio.gather(shadow1, *spawned, return_exceptions=True)
@@ -124,7 +129,7 @@ def test_D_orphan_marker_from_crashed_shadow_costs_the_real_request_at_most_wait
     try:
         async def run():
             t0 = time.monotonic()
-            events = [e async for e in mini.stream_question("老板问题", False)]
+            events = [e async for e in mini.stream_question("老板问题", False, factory_id="F006")]
             return events, time.monotonic() - t0
         events, waited = asyncio.run(run())
     finally:
