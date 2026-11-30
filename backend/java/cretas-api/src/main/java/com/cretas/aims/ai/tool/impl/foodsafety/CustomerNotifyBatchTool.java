@@ -83,7 +83,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "批量通知客户召回事件 — 给指定召回事件涉及的全部客户群发召回通知 (SMS/微信). "
+        return "召回站内广播 — 通知本厂员工召回事件，不直接向客户发送短信或微信. "
                 + "WRITE + Preview. LLM 触发: '通知所有买过 B-X 的客户' / '召回通知客户' / "
                 + "'群发召回短信'. 召回 SOP 客户通知 step.";
     }
@@ -172,7 +172,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
             result.put("canDo", false);
             result.put("status", "ALREADY_NOTIFIED");
             result.put("message", String.format(
-                    "ℹ️ RecallEvent #%d 已群发过客户通知, 无需重复发送", recallEventId));
+                    "ℹ️ RecallEvent #%d 已有召回通知处理记录，请查看记录确认渠道和送达情况", recallEventId));
             return result;
         }
 
@@ -217,7 +217,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         result.put("canDo", true);
         result.put("message", String.format(
                 "📱 准备群发召回通知 → 批次 %s 涉及 %d 家客户. 样例: %s. " +
-                "确认后 NotificationService 推送短信/钉钉",
+                "确认后发送一条全厂站内通知，不直接通知客户",
                 batchNumber, affectedCustomerIds.size(),
                 String.join(", ", sampleNames)));
         return result;
@@ -255,7 +255,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("status", "ALREADY_NOTIFIED");
             result.put("recallEventId", recallEventId);
-            result.put("message", String.format("ℹ️ RecallEvent #%d 已群发过客户通知", recallEventId));
+            result.put("message", String.format("ℹ️ RecallEvent #%d 已有召回通知处理记录，请查看记录确认渠道和送达情况", recallEventId));
             return result;
         }
 
@@ -271,8 +271,8 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         // 实际推送 + RecallAction audit
         int sentCount = 0;
         int failedCount = 0;
-        for (String cid : affectedCustomerIds) {
-            // Factory broadcasts reach every employee; neither customer data nor free text belongs here.
+        {
+            // One factory-wide notice per recall; customers are not recipients of this channel.
             String body = String.format("批次 %s，涉及 %d 家客户，详情见召回单", batchNumber,
                     affectedCustomerIds.size());
             try {
@@ -282,8 +282,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
                         "食品召回通知 - " + batchNumber, body);
                 sentCount++;
             } catch (Exception ex) {
-                log.warn("notify failed customer={} batch={}: {}",
-                        cid, batchNumber, ex.getMessage());
+                log.warn("factory recall notification failed batch={}: {}", batchNumber, ex.getMessage());
                 failedCount++;
             }
         }
@@ -294,11 +293,11 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
                 .actionType("NOTIFY_CUSTOMER")
                 .targetEntityType("CUSTOMER")
                 .targetEntityId(0L)  // 多客户群发, 用 0 表示批量
-                .status("COMPLETED")
+                .status(failedCount == 0 ? "COMPLETED" : "FAILED")
                 .executedAt(LocalDateTime.now())
                 .executionNotes(String.format(
-                        "群发召回通知: 批次=%s, 成功=%d, 失败=%d, by user=%d",
-                        batchNumber, sentCount, failedCount, userId))
+                        "召回站内广播: 批次=%s, 涉及客户数=%d, 站内通知成功条数=%d, 失败条数=%d, 未向客户发送, by user=%d",
+                        batchNumber, affectedCustomerIds.size(), sentCount, failedCount, userId))
                 .build();
         recallActionRepository.save(action);
 
@@ -312,13 +311,14 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         data.put("recallEventId", recallEventId);
         data.put("batchNumber", batchNumber);
         data.put("customerCount", affectedCustomerIds.size());
-        data.put("sentCount", sentCount);
-        data.put("failedCount", failedCount);
+        data.put("sentCount", 0); // Customers reached: the internal broadcast does not contact them.
+        data.put("broadcastCount", sentCount);
+        data.put("broadcastFailedCount", failedCount);
         data.put("recallActionId", action.getId());
         data.put("actionHint", "/quality/recall/" + recallEventId);
 
         String message = String.format(
-                "✅ 已群发召回通知 → 批次 %s, %d 客户, 成功 %d / 失败 %d. RecallEvent #%d 状态 → NOTIFYING",
+                "召回站内广播 → 批次 %s, 涉及 %d 家客户, 站内通知成功 %d 条 / 失败 %d 条；未向客户发送。RecallEvent #%d 状态 → NOTIFYING",
                 batchNumber, affectedCustomerIds.size(), sentCount, failedCount, recallEventId);
         return buildSimpleResult(message, data);
     }

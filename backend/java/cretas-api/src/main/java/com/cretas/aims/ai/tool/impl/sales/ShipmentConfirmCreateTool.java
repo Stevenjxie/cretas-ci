@@ -238,10 +238,10 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
                                                 LocalDate deliveryDate, String remark,
                                                 Long userId, Boolean testRun, List<Long> owners) {
         // 加载 SO + 校验
-        SalesOrder so = salesOrderRepository.findById(salesOrderId)
-                .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在: " + salesOrderId));
-        if (!factoryId.equals(so.getFactoryId())) {
-            throw new BusinessException(403, "无权访问该订单");
+        SalesOrder so = salesOrderRepository.findById(salesOrderId).orElse(null);
+        if (so == null || !factoryId.equals(so.getFactoryId())
+                || (owners != null && (so.getCreatedBy() == null || !owners.contains(so.getCreatedBy())))) {
+            throw new ResourceNotFoundException("销售订单不存在或无权访问");
         }
         if (so.getStatus() == null
                 || !OrderUsageWhitelists.SO_DELIVERABLE.contains(so.getStatus())) {
