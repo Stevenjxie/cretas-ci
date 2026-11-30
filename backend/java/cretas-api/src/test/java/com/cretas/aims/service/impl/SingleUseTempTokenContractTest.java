@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SingleUseTempTokenContractTest {
 
     private final InMemoryTempTokenServiceImpl tokens = new InMemoryTempTokenServiceImpl();
-    private final Grant reset = Grant.passwordReset("13800138101", "F001", 7L);
+    private final Grant reset = Grant.passwordReset("13800138101", "F001", 7L, "fixture-fingerprint");
 
     @Test
     void otherPurposeSeesNothingAndDoesNotConsume() {
@@ -44,9 +44,11 @@ class SingleUseTempTokenContractTest {
 
     @Test
     void resetMustNameAnAccountAndRegistrationMustNot() {
-        assertThatThrownBy(() -> Grant.passwordReset("13800138101", "F001", null))
+        assertThatThrownBy(() -> Grant.passwordReset("13800138101", "F001", null, "fixture-fingerprint"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Grant(Purpose.REGISTRATION, "13800138101", "F001", 7L))
+        assertThatThrownBy(() -> Grant.passwordReset("13800138101", "F001", 7L, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Grant(Purpose.REGISTRATION, "13800138101", "F001", 7L, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

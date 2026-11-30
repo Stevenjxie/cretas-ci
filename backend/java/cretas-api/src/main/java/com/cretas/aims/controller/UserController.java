@@ -76,7 +76,7 @@ public class UserController {
             @Parameter(description = "工厂ID", required = true, example = "F001")
             @PathVariable @NotBlank String factoryId,
             @Valid @RequestBody CreateUserRequest request) {
-        log.info("创建用户: factoryId={}, username={}", factoryId, request.getUsername());
+        log.info("创建用户: factoryId={}", factoryId);
         UserDTO user = userService.createUser(factoryId, request);
         return ApiResponse.success("用户创建成功", user);
     }

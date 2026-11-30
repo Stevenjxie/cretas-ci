@@ -45,7 +45,7 @@ class RateLimitAspectTest {
 
     @BeforeEach
     void setUp() throws Throwable {
-        aspect = new RateLimitAspect();
+        aspect = new RateLimitAspect("");
 
         // Set up a mock HTTP request context
         request = new MockHttpServletRequest();
@@ -187,17 +187,15 @@ class RateLimitAspectTest {
     // ── X-Forwarded-For header handling ─────────────────────────
 
     @Test
-    @DisplayName("IP extraction uses X-Forwarded-For first hop when present")
-    void ipExtraction_usesXForwardedFor() throws Throwable {
+    @DisplayName("Without configured proxies, the socket peer defines the rate-limit bucket")
+    void ipExtraction_usesSocketPeerByDefault() throws Throwable {
         RateLimit rateLimit = createRateLimit(1, 60, LimitType.IP);
 
-        // Set proxy header with multiple IPs
         request.addHeader("X-Forwarded-For", "203.0.113.50, 198.51.100.1");
         aspect.around(joinPoint, rateLimit);
 
-        // Same X-Forwarded-For first hop should be rate-limited
-        assertThatThrownBy(() -> aspect.around(joinPoint, rateLimit))
-                .isInstanceOf(RateLimitExceededException.class);
+        request.setRemoteAddr("192.168.1.101");
+        assertThat(aspect.around(joinPoint, rateLimit)).isEqualTo("OK");
     }
 
     // ── Helper: dummy controller for method signature ───────────
@@ -235,6 +233,11 @@ class RateLimitAspectTest {
             @Override
             public LimitType limitType() {
                 return limitType;
+            }
+
+            @Override
+            public int accountCount() {
+                return 0;
             }
 
             @Override

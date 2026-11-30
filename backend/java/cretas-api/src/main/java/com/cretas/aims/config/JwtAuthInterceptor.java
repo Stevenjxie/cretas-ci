@@ -190,7 +190,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                     String username = jwtUtil.getUsernameFromToken(token);
                     if (username != null) {
                         request.setAttribute("username", username);
-                        log.debug("从JWT提取username: {}", username);
                     }
 
                     // 提取factoryId (可选)

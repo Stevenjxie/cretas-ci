@@ -126,6 +126,10 @@ abstract class AccountSecurityTomcatSupport {
             ProcessSecretGuardInterceptor.class,
             PlatformDataAccessLogInterceptor.class,
             GlobalExceptionHandler.class,
+            com.cretas.aims.filter.CorrelationIdFilter.class,
+            com.cretas.aims.audit.RequestAuditResponseAdvice.class,
+            com.cretas.aims.audit.RequestAuditInterceptor.class,
+            com.cretas.aims.audit.RequestAuditWebMvcConfiguration.class,
             JwtUtil.class,
             CookieAuthHelper.class,
             UserMapper.class,
@@ -135,10 +139,10 @@ abstract class AccountSecurityTomcatSupport {
             MobilePasswordServiceImpl.class,
             MobileServiceImpl.class,
             MobileController.class,
-            UserServiceImpl.class,
-            UserController.class,
             com.cretas.aims.controller.WhitelistController.class,
-            com.cretas.aims.service.impl.WhitelistServiceImpl.class
+            com.cretas.aims.service.impl.WhitelistServiceImpl.class,
+            UserServiceImpl.class,
+            UserController.class
     })
     static class Harness {
         @Bean PasswordEncoder passwordEncoder() {
@@ -147,6 +151,7 @@ abstract class AccountSecurityTomcatSupport {
     }
 
     @MockBean WebLoginSessionService webLoginSessionService;
+    @MockBean com.cretas.aims.service.datacenter.OperationLogService operationLogService;
     @MockBean FactoryRepository factoryRepository;
     @MockBean UserRepository userRepository;
     @MockBean PlatformAdminRepository platformAdminRepository;
@@ -232,6 +237,18 @@ abstract class AccountSecurityTomcatSupport {
             if (saved.getId() == null) saved.setId(ids.incrementAndGet());
             users.put(saved.getId(), saved);
             return saved;
+        });
+        when(userRepository.updatePasswordAfterRecovery(anyLong(), anyString(), anyString(), anyString(),
+                anyString(), any(LocalDateTime.class))).thenAnswer(call -> {
+            User account = users.get(call.<Long>getArgument(0));
+            if (account == null || !account.getFactoryId().equals(call.getArgument(1))
+                    || !Objects.equals(account.getPhone(), call.getArgument(2))
+                    || !Objects.equals(account.getPasswordHash(), call.getArgument(3))
+                    || !Boolean.TRUE.equals(account.getIsActive())) {
+                return 0;
+            }
+            account.setPasswordHash(call.getArgument(4));
+            return 1;
         });
         when(permissionService.hasAnyPermission(any(), any(String[].class))).thenReturn(true);
         when(permissionService.hasAllPermissions(any(), any(String[].class))).thenReturn(true);
@@ -319,12 +336,21 @@ abstract class AccountSecurityTomcatSupport {
     }
 
     Reply send(String verb, String path, String token, Map<String, ?> body) {
+        return sendWithContentType(verb, path, token, "application/json", body);
+    }
+
+    Reply importInvitations(String token, String csv) {
+        return sendWithContentType("POST", "/F001/whitelist/import", token, "text/plain", csv);
+    }
+
+    private Reply sendWithContentType(String verb, String path, String token, String contentType, Object body) {
         try {
             var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mobile" + path))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", contentType)
                     .header("X-Client-Type", "mobile")
                     .method(verb, body == null ? HttpRequest.BodyPublishers.noBody()
-                            : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+                            : HttpRequest.BodyPublishers.ofString(body instanceof String csv ? csv
+                                    : JSON.writeValueAsString(body)));
             if (token != null) request.header("Authorization", "Bearer " + token);
             HttpResponse<String> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
             assertThat(response.body()).as("INSTRUMENT DEAD: empty reply for %s", path).isNotEmpty();

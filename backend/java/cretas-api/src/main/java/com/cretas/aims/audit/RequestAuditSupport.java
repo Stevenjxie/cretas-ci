@@ -20,6 +20,8 @@ public final class RequestAuditSupport {
 
     private static final Pattern SAFE_CORRELATION = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}");
     private static final Pattern SAFE_FACTORY = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final Pattern ACCOUNT_ROUTE = Pattern.compile("/api/mobile/(?:auth|[^/]+/users)(?:/.*)?");
+    private static final Pattern PHONE_USERNAME = Pattern.compile("(?:\\+?86)?(1[3-9]\\d)\\d{4}(\\d{4})");
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cntrl}\\r\\n\\t]+");
     private static final Pattern SECRET = Pattern.compile(
             "(?i)(authorization|token|access[_-]?token|refresh[_-]?token|password|passwd|secret|api[_-]?key)[\"']?\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|(?:Bearer\\s+)?[^\\s,;}]+)");
@@ -31,6 +33,10 @@ public final class RequestAuditSupport {
         if (request == null) return false;
         String route = route(request);
         return "/api/mobile".equals(route) || route.startsWith("/api/mobile/");
+    }
+
+    public static boolean isAccountRequest(HttpServletRequest request) {
+        return request != null && ACCOUNT_ROUTE.matcher(route(request)).matches();
     }
 
     public static String sanitizeCorrelationId(String candidate) {
@@ -88,6 +94,12 @@ public final class RequestAuditSupport {
         if (request == null) return null;
         Object raw = request.getAttribute("username");
         return raw == null ? null : String.valueOf(raw);
+    }
+
+    public static String maskPhoneUsername(String username) {
+        if (username == null) return null;
+        var number = PHONE_USERNAME.matcher(username.strip());
+        return number.matches() ? number.group(1) + "****" + number.group(2) : username;
     }
 
     public static boolean authenticated(HttpServletRequest request) {

@@ -83,12 +83,12 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         String username = request.getUsername();
         String password = request.getPassword();
 
-        log.info("移动端统一登录: username={}", username);
+        log.debug("移动端统一登录请求");
 
         // 优先级1: 检查是否为平台管理员
         Optional<PlatformAdmin> platformAdminOpt = platformAdminRepository.findByUsername(username);
         if (platformAdminOpt.isPresent()) {
-            log.info("检测到平台管理员登录: username={}", username);
+            log.debug("检测到平台管理员登录");
             return loginAsPlatformAdmin(platformAdminOpt.get(), password, request.getDeviceInfo());
         }
 
@@ -97,7 +97,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
 
         // 智能推断 factoryId（如果未提供）
         if (factoryId == null || factoryId.trim().isEmpty()) {
-            log.info("factoryId未提供，开始智能推断: username={}", username);
+            log.debug("factoryId未提供，开始智能推断");
             List<User> users = userRepository.findAllByUsername(username);
 
             if (users.isEmpty()) {
@@ -105,7 +105,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
                         .withHint("请检查用户名和密码后重试").withHintTarget("password");
             } else if (users.size() == 1) {
                 factoryId = users.get(0).getFactoryId();
-                log.info("智能推断成功: username={}, factoryId={}", username, factoryId);
+                log.debug("智能推断成功: factoryId={}", factoryId);
             } else {
                 // 存在多个同名用户，必须提供 factoryId
                 throw new BusinessException(409, "存在多个同名用户，请提供工厂ID进行登录")
@@ -113,7 +113,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
             }
         }
 
-        log.info("工厂用户登录: factoryId={}, username={}", factoryId, username);
+        log.debug("工厂用户登录: factoryId={}", factoryId);
 
         // 根据工厂ID和用户名查找用户
         User user = userRepository.findByFactoryIdAndUsername(factoryId, username)
@@ -124,12 +124,12 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         if (!passwordEncoder.matches(password, user.getPassword())) {
             // 密码错误是客户端输入问题, 不是服务端 bug. 但保持 WARN 级别
             // 有助于审计暴力破解 (同用户连续失败次数可被 SIEM 规则聚合).
-            log.warn("密码验证失败 - 用户: {}", username);
+            log.warn("密码验证失败: userId={}", user.getId());
             throw new BusinessException(401, "用户名或密码错误")
                     .withHint("请检查用户名和密码后重试").withHintTarget("password");
         }
 
-        log.info("密码验证成功 - 用户: {}", username);
+        log.info("密码验证成功: userId={}", user.getId());
 
         // 检查用户状态
         if (!user.getIsActive()) {
@@ -170,7 +170,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         } else {
             throw new BusinessException(400, "无效的演示类型 (应为 factory / logistics)");
         }
-        log.info("演示登录: tenant={}, factoryId={}, username={}", tenant, factoryId, username);
+        log.info("演示登录: tenant={}, factoryId={}", tenant, factoryId);
         User user = userRepository.findByFactoryIdAndUsername(factoryId, username)
                 .orElseThrow(() -> new BusinessException(404, "演示账号不存在"));
         if (!user.getIsActive()) {
@@ -189,7 +189,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
     private void rejectIfFactoryClosed(User user) {
         Factory factory = user.getFactory();
         if (factory != null && Boolean.FALSE.equals(factory.getIsActive())) {
-            log.warn("工厂已关停, 拒绝签发令牌: factoryId={}, username={}", user.getFactoryId(), user.getUsername());
+            log.warn("工厂已关停, 拒绝签发令牌: factoryId={}, userId={}", user.getFactoryId(), user.getId());
             String messageKey = "auth.factoryClosed";
             String hintKey = "auth.factoryClosedHint";
             String language = ErrorMessages.rejectionLanguage(RequestLocaleContext.currentLanguage(), messageKey, hintKey);
@@ -616,7 +616,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
                 .position(user.getPosition())
                 .build();
 
-        log.info("移动端注册成功: userId={}, username={}", user.getId(), user.getUsername());
+        log.info("移动端注册成功: userId={}", user.getId());
 
         return MobileDTO.RegisterPhaseTwoResponse.builder()
                 .success(true)

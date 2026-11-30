@@ -51,16 +51,24 @@ public class RequestAuditInterceptor implements HandlerInterceptor {
             request.setAttribute(RequestAuditSupport.RESPONSE_SUCCESS_ATTRIBUTE, Boolean.FALSE);
         }
         String route = RequestAuditSupport.route(request);
-        String failure = exception == null ? null : RequestAuditSupport.sanitizeText(exception.getMessage(), 1000);
-        if (failure == null && !success) failure = RequestAuditSupport.responseError(request);
-        if (failure == null && !success) failure = "controller response success=false";
+        String failure = null;
+        if (!success) {
+            if (RequestAuditSupport.isAccountRequest(request)) {
+                failure = "account request failed";
+            } else {
+                failure = exception == null ? null : RequestAuditSupport.sanitizeText(exception.getMessage(), 1000);
+                if (failure == null) failure = RequestAuditSupport.responseError(request);
+                if (failure == null) failure = "controller response success=false";
+            }
+        }
         Object started = request.getAttribute(RequestAuditSupport.STARTED_NANOS_ATTRIBUTE);
         long elapsedMs = started instanceof Long nanos
                 ? Math.max(0L, (System.nanoTime() - nanos) / 1_000_000L) : 0L;
         OperationLog operationLog = OperationLog.builder()
                 .factoryId(RequestAuditSupport.trustedFactoryId(request))
                 .userId(RequestAuditSupport.userId(request))
-                .username(RequestAuditSupport.sanitizeText(RequestAuditSupport.username(request), 100))
+                .username(RequestAuditSupport.sanitizeText(
+                        RequestAuditSupport.maskPhoneUsername(RequestAuditSupport.username(request)), 100))
                 .module("FACTORY_API")
                 .action(RequestAuditSupport.action(request.getMethod()))
                 .entityType(RequestAuditSupport.entityType(route))

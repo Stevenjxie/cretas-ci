@@ -447,6 +447,7 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Override
     @Transactional
     public WhitelistDTO.BatchResult importWhitelist(String factoryId, String csvData) {
+        requireInvitationsEnabled();
         log.info("导入白名单: factoryId={}", factoryId);
         WhitelistDTO.BatchResult result = WhitelistDTO.BatchResult.builder()
                 .successCount(0)

@@ -1,5 +1,7 @@
 package com.cretas.aims.dto;
 
+import com.cretas.aims.annotation.RateLimit.AccountIdentifier;
+
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
@@ -27,7 +29,7 @@ public class MobileDTO {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class LoginRequest {
+    public static class LoginRequest implements AccountIdentifier {
         @NotBlank(message = "用户名不能为空")
         private String username;
         @NotBlank(message = "密码不能为空")

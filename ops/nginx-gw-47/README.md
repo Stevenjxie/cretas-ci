@@ -7,6 +7,7 @@
 |---|---|---|
 | `gw-00-upstream.conf` | `/etc/nginx/conf.d/` | `cretas_python`；`cretas_backend` 由 include 的 `/www/server/panel/vhost/nginx/_upstream_cretas.conf` 定义（`deploy-backend.sh` 每次蓝绿切换改写，内容形如 `server 127.0.0.1:10020;`） |
 | `gw-01/02-*-map.conf` | 同上 | 原 139 的路径歧义 / 匿名词闸 map（来自 `ops/nginx-vhosts-139/`） |
+| `gw-03-access-log.conf` | 同上 | Java API 网关访问日志格式。保留路径与状态，省略查询串和 Referer |
 | `gw-10-admin.conf` | 同上 | admin.cretaceousfuture.com，管理后台 `/www/wwwroot/web-admin` + API 转发 |
 | `gw-11-www.conf` | 同上 | www 与根域名：官网 `/www/wwwroot/showcase/cretaceousfuture` + 与 admin 相同的 API 转发（App 的 API 入口是 www） |
 | `gw-12-api.conf` / `gw-13-ota.conf` | 同上 | api 全量转 Java；ota 只转 `/api/ota/` 到 Python 8083 |

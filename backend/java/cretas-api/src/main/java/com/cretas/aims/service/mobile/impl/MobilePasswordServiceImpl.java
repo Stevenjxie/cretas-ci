@@ -10,6 +10,7 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.FactoryRoleAssignment;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.mobile.MobilePasswordService;
+import com.cretas.aims.utils.JwtUtil;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,6 +47,7 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     private final SessionRepository sessionRepository;
     private final PasswordEncoder passwordEncoder;
     private final TempTokenService tempTokenService;
+    private final JwtUtil jwtUtil;
 
     private static final String PASSWORD_RESET = "password_reset";
     private static final Set<String> VERIFICATION_TYPES = Set.of(PASSWORD_RESET, "phone_verify", "login_verify");
@@ -68,16 +70,18 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         final String code;
         final LocalDateTime createdAt;
         final LocalDateTime expiresAt;
-        final User target;
+        final ResetTarget target;
         int retryCount;
 
-        VerificationCodeData(String code, LocalDateTime createdAt, LocalDateTime expiresAt, User target) {
+        VerificationCodeData(String code, LocalDateTime createdAt, LocalDateTime expiresAt, ResetTarget target) {
             this.code = code;
             this.createdAt = createdAt;
             this.expiresAt = expiresAt;
             this.target = target;
         }
     }
+
+    private record ResetTarget(String factoryId, Long userId, String credentialFingerprint) {}
 
     private static String codeKey(String verificationType, String phoneNumber) {
         return verificationType + "|" + phoneNumber;
@@ -166,8 +170,11 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         // 生成6位数字验证码
         String code = String.format("%06d", random.nextInt(1_000_000));
         LocalDateTime now = LocalDateTime.now();
-        verificationCodes.put(cacheKey, new VerificationCodeData(code, now, now.plusMinutes(5),
-                resolveTarget(phoneNumber, request.getFactoryId()).orElse(null)));
+        ResetTarget target = resolveTarget(phoneNumber, request.getFactoryId())
+                .map(user -> new ResetTarget(user.getFactoryId(), user.getId(),
+                        jwtUtil.credentialFingerprint(user.getPasswordHash())))
+                .orElse(null);
+        verificationCodes.put(cacheKey, new VerificationCodeData(code, now, now.plusMinutes(5), target));
 
         // TODO: 接入短信后在这里发送。⛔ 验证码不写日志: 能看日志的人不等于手机号的主人。
 
@@ -226,8 +233,9 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         }
 
         // 验证成功，生成重置令牌（30分钟有效），绑定到发送验证码时定位到的那一个账号
+        ResetTarget target = codeData.target;
         String resetToken = tempTokenService.issue(TempTokenService.Grant.passwordReset(
-                phoneNumber, codeData.target.getFactoryId(), codeData.target.getId()), 30);
+                phoneNumber, target.factoryId(), target.userId(), target.credentialFingerprint()), 30);
         LocalDateTime now = LocalDateTime.now();
 
         log.info("验证码验证成功");
@@ -256,17 +264,23 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
                 .flatMap(candidate -> tempTokenService.consume(resetToken, TempTokenService.Purpose.PASSWORD_RESET))
                 .orElseThrow(MobilePasswordServiceImpl::invalidResetToken);
 
-        // 只改令牌绑定的那一个账号; 期间账号被停用 / 换厂 / 换手机号则作废
+        // 只改令牌绑定的账号，并在写入时重新验证密码、手机号和账号状态。
         User user = userRepository.findByIdAndFactoryId(grant.userId(), grant.factoryId())
                 .filter(candidate -> Boolean.TRUE.equals(candidate.getIsActive())
                         && phoneNumber.equals(candidate.getPhone()))
                 .orElseThrow(MobilePasswordServiceImpl::invalidResetToken);
 
-        user.setPasswordHash(passwordEncoder.encode(newPassword));
-        userRepository.save(user);
-        sessionRepository.revokeAllUserSessions(user.getId());
-
+        String expectedHash = user.getPasswordHash();
+        if (!jwtUtil.matchesCredentialFingerprint(grant.credentialFingerprint(), expectedHash)) {
+            throw invalidResetToken();
+        }
+        String newHash = passwordEncoder.encode(newPassword);
         LocalDateTime now = LocalDateTime.now();
+        if (userRepository.updatePasswordAfterRecovery(grant.userId(), grant.factoryId(), phoneNumber,
+                expectedHash, newHash, now) != 1) {
+            throw invalidResetToken();
+        }
+        sessionRepository.revokeAllUserSessions(user.getId());
         log.info("密码已重置: userId={}", user.getId());
 
         return MobileDTO.ForgotPasswordResponse.builder()

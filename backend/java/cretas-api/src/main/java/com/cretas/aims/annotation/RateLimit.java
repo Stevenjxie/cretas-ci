@@ -51,6 +51,13 @@ public @interface RateLimit {
      */
     String message() default "请求过于频繁，请稍后再试";
 
+    /** Optional second limit for an unauthenticated account, with the same window. */
+    int accountCount() default 0;
+
+    interface AccountIdentifier {
+        String getUsername();
+    }
+
     /**
      * 限流维度枚举
      */

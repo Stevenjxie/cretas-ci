@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.audit.RequestAuditSupport;
+
 import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.annotation.Loggable;
@@ -109,7 +111,7 @@ public class UserServiceImpl implements UserService {
         // 保存用户
         user = userRepository.save(user);
 
-        log.info("创建用户成功: factoryId={}, username={}", factoryId, user.getUsername());
+        log.info("创建用户成功: factoryId={}, userId={}", factoryId, user.getId());
         return userMapper.toDTO(user);
     }
 
@@ -237,7 +239,8 @@ public class UserServiceImpl implements UserService {
         // ⛔ 不要只打 "更新用户成功" —— 那看不出谁被改成了什么。
         if (usernameChanged) {
             log.warn("用户名变更: factoryId={}, userId={}, {} -> {}",
-                    factoryId, userId, oldUsername, newUsername);
+                    factoryId, userId, RequestAuditSupport.maskPhoneUsername(oldUsername),
+                    RequestAuditSupport.maskPhoneUsername(newUsername));
         }
         log.info("更新用户成功: userId={}", userId);
         return userMapper.toDTO(user);
@@ -335,7 +338,7 @@ public class UserServiceImpl implements UserService {
         long rowStillThere = userRepository.countByUsernameIncludingDeleted(user.getUsername());
         if (rowStillThere > 0) {
             log.warn("删除用户(软删): factoryId={}, userId={}, username={} —— 物理行仍在, 他建过的单据保留",
-                    factoryId, userId, user.getUsername());
+                    factoryId, userId, RequestAuditSupport.maskPhoneUsername(user.getUsername()));
         } else {
             log.error("🔴 删除用户: factoryId={}, userId={}, username={} —— 物理行已消失! "
                             + "这不是软删, 他建过的业务数据可能被级联删除, 立即核查",

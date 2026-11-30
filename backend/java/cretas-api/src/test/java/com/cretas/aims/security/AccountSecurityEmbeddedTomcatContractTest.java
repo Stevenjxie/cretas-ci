@@ -1,7 +1,16 @@
 package com.cretas.aims.security;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.annotation.RateLimit;
 import com.cretas.aims.controller.MobileController;
+import com.cretas.aims.controller.UserController;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.filter.CorrelationIdFilter;
+import com.cretas.aims.service.impl.UserServiceImpl;
 import com.cretas.aims.entity.PlatformAdmin;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.Whitelist;
@@ -14,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
@@ -26,6 +36,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +47,8 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -577,6 +591,57 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
     }
 
     @Test
+    void openRegistrationAllowsAuthorizedInvitationImport() {
+        account(1L, "F001", "invite-admin", null, "factory_super_admin");
+        Reply session = login("F001", "invite-admin", PASSWORD);
+        assertThat(session.status()).isEqualTo(200);
+
+        Reply imported = importInvitations(access(session), "手机号,姓名,部门,职位\n13800138121,样例员工,质检,质检员");
+
+        assertThat(imported.status()).as(imported.raw()).isEqualTo(200);
+        assertThat(imported.data().path("successCount").asInt()).isEqualTo(1);
+        org.mockito.Mockito.verify(whitelistRepository).save(org.mockito.ArgumentMatchers.argThat(
+                row -> row.getFactoryId().equals("F001") && row.getPhoneNumber().equals("13800138121")
+                        && row.getAddedBy().equals(1L)));
+    }
+
+    @Test
+    void ordinaryLoginUpdatesLastLoginWithoutSavingTheUser() {
+        account(7L, "F001", "login-time-user", null, "operator");
+        Reply loggedIn = login("F001", "login-time-user", PASSWORD);
+
+        assertThat(loggedIn.status()).isEqualTo(200);
+        assertThat(loggedIn.data().path("lastLoginTime").asText()).isNotBlank();
+        org.mockito.Mockito.verify(userRepository).updateLastLogin(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any(java.time.LocalDateTime.class));
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never())
+                .save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void authenticatedRequestsLogUserIdWithoutThePhoneBasedUsername() {
+        account(7L, "F001", INVITED, INVITED, "operator");
+        Reply session = login("F001", INVITED, PASSWORD);
+        assertThat(session.status()).isEqualTo(200);
+        Logger log = (Logger) LoggerFactory.getLogger(JwtAuthInterceptor.class);
+        Level previous = log.getLevel();
+        var captured = new ListAppender<ILoggingEvent>();
+        captured.start();
+        log.addAppender(captured);
+        log.setLevel(Level.DEBUG);
+        try {
+            assertThat(me(access(session))).isEqualTo(200);
+            assertThat(captured.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .anyMatch(message -> message.contains("userId: 7"))
+                    .noneMatch(message -> message.contains(INVITED));
+        } finally {
+            log.setLevel(previous);
+            log.detachAppender(captured);
+            captured.stop();
+        }
+    }
+
+    @Test
     void hrCannotManageAnAccountProtectedByItsHistoricalPosition() {
         account(1L, "F001", "legacy-admin", null, "operator").setPosition("factory_admin");
         account(2L, "F001", "hr", null, "hr_admin");
@@ -603,6 +668,188 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(readBack.status()).as(readBack.raw()).isEqualTo(200);
         assertThat(readBack.data().path("roleCode").asText()).isEqualTo("operator");
         assertThat(readBack.data().path("position").asText()).isEqualTo("operator");
+    }
+
+    @Test
+    void refreshUsesJsonAndNeverLogsTheSyntheticCredential() throws Exception {
+        account(7L, "F001", INVITED, INVITED, "operator");
+        Reply session = login("F001", INVITED, PASSWORD);
+        assertThat(session.status()).isEqualTo(200);
+        String fixtureToken = refreshOf(session);
+        assertThat(fixtureToken).isNotBlank();
+
+        try (var audit = new LogProbe(CorrelationIdFilter.class);
+             var errors = new LogProbe(GlobalExceptionHandler.class)) {
+            Reply rejected = post("/auth/refresh?refreshToken=" + query(fixtureToken), null, null);
+            assertThat(rejected.status()).isEqualTo(401);
+            assertSafeLog(audit.next("route=/api/mobile/auth/refresh"), "status=401", INVITED, fixtureToken);
+            assertSafeLog(errors.next("业务异常"), "code=401", INVITED, fixtureToken);
+
+            Reply renewed = refresh(fixtureToken);
+            assertThat(renewed.status()).isEqualTo(200);
+            assertThat(renewed.data().path("token").asText()).isNotBlank();
+            assertSafeLog(audit.next("route=/api/mobile/auth/refresh"), "status=200", INVITED, fixtureToken);
+        }
+    }
+
+    @Test
+    void actualUserCreationAndFailureLogOnlyNonSensitiveDetails() throws Exception {
+        account(7L, "F001", INVITED, INVITED, "factory_super_admin");
+        Reply admin = login("F001", INVITED, PASSWORD);
+        assertThat(admin.status()).isEqualTo(200);
+        String newLogin = "13800138168";
+        String fixturePassword = "Sample-Account-Pass1";
+        Map<String, ?> create = Map.of("username", newLogin, "phone", newLogin, "fullName", "员工样例",
+                "password", fixturePassword, "roleCode", "operator");
+        try (var audit = new LogProbe(CorrelationIdFilter.class);
+             var controller = new LogProbe(UserController.class);
+             var service = new LogProbe(UserServiceImpl.class);
+             var errors = new LogProbe(GlobalExceptionHandler.class)) {
+            Reply created = post("/F001/users", access(admin), create);
+            assertThat(created.status()).isEqualTo(200);
+            String[] secrets = { INVITED, newLogin, "13800138169", "13800138170", fixturePassword, access(admin) };
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "userId=7", secrets);
+            assertSafeLog(controller.next("创建用户"), "factoryId=F001", secrets);
+            assertSafeLog(service.next("创建用户成功"), "userId=", secrets);
+
+            doThrow(new RuntimeException("fixture " + newLogin + " " + fixturePassword))
+                    .when(userRepository).save(any(User.class));
+            Reply refused = post("/F001/users", access(admin), Map.of("username", "13800138169",
+                    "fullName", "另一样例", "password", fixturePassword, "roleCode", "operator"));
+            assertThat(refused.status()).isEqualTo(500);
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "status=500", secrets);
+            ILoggingEvent failure = errors.next("运行时异常");
+            assertSafeLog(failure, "RuntimeException", secrets);
+            assertThat(failure.getThrowableProxy()).isNull();
+
+            doThrow(new org.springframework.transaction.TransactionSystemException("fixture " + fixturePassword))
+                    .when(userRepository).save(any(User.class));
+            Reply rollback = post("/F001/users", access(admin), Map.of("username", "13800138170",
+                    "fullName", "事务样例", "password", fixturePassword, "roleCode", "operator"));
+            assertThat(rollback.status()).isEqualTo(409);
+            assertSafeLog(audit.next("route=/api/mobile/F001/users"), "status=409", secrets);
+            ILoggingEvent transaction = errors.next("事务回滚");
+            assertSafeLog(transaction, "[REDACTED]", secrets);
+            assertThat(transaction.getThrowableProxy()).isNull();
+
+            var persisted = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.entity.datacenter.OperationLog.class);
+            org.mockito.Mockito.verify(operationLogService, times(3)).record(persisted.capture());
+            assertThat(persisted.getAllValues()).allSatisfy(event -> {
+                assertThat(event.getUserId()).isEqualTo(7L);
+                assertThat(event.getUsername()).contains("****").doesNotContain(secrets);
+                assertThat(String.valueOf(event.getErrorMessage())).doesNotContain(secrets);
+            });
+        }
+    }
+
+    private static void assertSafeLog(ILoggingEvent event, String required, String... secrets) {
+        assertThat(event.getFormattedMessage()).contains(required).doesNotContain(secrets);
+    }
+
+    private static final class LogProbe extends ch.qos.logback.core.AppenderBase<ILoggingEvent> implements AutoCloseable {
+        private final LinkedBlockingQueue<ILoggingEvent> events = new LinkedBlockingQueue<>();
+        private final Logger logger;
+
+        LogProbe(Class<?> type) {
+            logger = (Logger) LoggerFactory.getLogger(type);
+            start();
+            logger.addAppender(this);
+        }
+
+        @Override
+        protected void append(ILoggingEvent event) {
+            event.prepareForDeferredProcessing();
+            events.add(event);
+        }
+
+        ILoggingEvent next(String marker) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                ILoggingEvent event = events.poll(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                if (event != null && event.getFormattedMessage().contains(marker)) return event;
+            }
+            throw new AssertionError("Missing log event for " + marker);
+        }
+
+        @Override
+        public void close() {
+            logger.detachAppender(this);
+            stop();
+        }
+    }
+
+    @Test
+    void recoveryGrantExpiresAfterAnAuthenticatedPasswordChange() {
+        account(7L, "F001", "worker", INVITED, "operator");
+        Reply session = login("F001", "worker", PASSWORD);
+        assertThat(session.status()).isEqualTo(200);
+        String grant = resetToken(INVITED, "F001");
+        String newPassword = "Updated-Pass-456";
+        Reply changed = post("/auth/change-password?oldPassword=" + query(PASSWORD)
+                + "&newPassword=" + query(newPassword), access(session), null);
+        assertThat(changed.status()).as(changed.raw()).isEqualTo(200);
+
+        Reply expired = forgot(INVITED, grant, "Another-Pass-789");
+
+        assertThat(expired.status()).as(expired.raw()).isEqualTo(401);
+        // The stale grant is refused before any recovery write, independent of the SQL predicate.
+        Mockito.verify(userRepository, never()).updatePasswordAfterRecovery(any(), any(), any(), any(), any(), any());
+        assertThat(login("F001", "worker", newPassword).status()).isEqualTo(200);
+    }
+
+    @Test
+    void recoveryGrantExpiresAfterAnAuthorizedPhoneChange() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(7L, "F001", "worker", INVITED, "operator");
+        String grant = resetToken(INVITED, "F001");
+        Reply boss = login("F001", "boss", PASSWORD);
+        assertThat(boss.status()).isEqualTo(200);
+        Reply profile = send("PUT", "/F001/users/7", access(boss), Map.of("phone", "13800138145"));
+        assertThat(profile.status()).as(profile.raw()).isEqualTo(200);
+        assertThat(users.get(7L).getPhone()).isEqualTo("13800138145");
+
+        Reply expired = forgot(INVITED, grant, "Updated-Pass-456");
+
+        assertThat(expired.status()).as(expired.raw()).isEqualTo(401);
+        // The grant bound to the old phone is refused before any recovery write, independent of the SQL predicate.
+        Mockito.verify(userRepository, never()).updatePasswordAfterRecovery(any(), any(), any(), any(), any(), any());
+        assertThat(login("F001", "worker", PASSWORD).status()).isEqualTo(200);
+    }
+
+    @Test
+    void platformPasswordRotationInvalidatesTheExistingRefreshToken() {
+        var admin = platformAdmin(29L, "platform-rotation");
+        Reply beforeRotation = login(null, "platform-rotation", PASSWORD);
+        assertThat(beforeRotation.status()).isEqualTo(200);
+        assertThat(refresh(refreshOf(beforeRotation)).status()).isEqualTo(200);
+
+        admin.setPasswordHash(passwordEncoder.encode("Updated-Pass-456"));
+
+        assertThat(refresh(refreshOf(beforeRotation)).status()).isEqualTo(401);
+        Reply afterRotation = login(null, "platform-rotation", "Updated-Pass-456");
+        assertThat(afterRotation.status()).isEqualTo(200);
+        assertThat(refresh(refreshOf(afterRotation)).status()).isEqualTo(200);
+    }
+
+    @Test
+    void platformResetInvalidatesTheFactoryEmployeeRefreshToken() {
+        platformAdmin(29L, "platform-operator");
+        account(7L, "F001", "worker", null, "operator");
+        Reply operator = login(null, "platform-operator", PASSWORD);
+        Reply employee = login("F001", "worker", PASSWORD);
+        assertThat(operator.status()).isEqualTo(200);
+        assertThat(employee.status()).isEqualTo(200);
+        assertThat(refresh(refreshOf(employee)).status()).isEqualTo(200);
+
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=worker"
+                + "&newPassword=" + query("Updated-Pass-456"), access(operator), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(200);
+
+        assertThat(refresh(refreshOf(employee)).status()).isEqualTo(401);
+        assertThat(refresh(refreshOf(operator)).status()).isEqualTo(200);
+        Reply changed = login("F001", "worker", "Updated-Pass-456");
+        assertThat(changed.status()).isEqualTo(200);
+        assertThat(refresh(refreshOf(changed)).status()).isEqualTo(200);
     }
 
     // ---------- helpers ----------
