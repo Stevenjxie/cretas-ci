@@ -76,6 +76,15 @@ class CustomerScopeCacheContractTest {
                 .intentCategory("QUERY").toolName(name).build();
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             assertThat(execute(dispatch, tool, intent).getResultData().toString()).contains("old-customer");
+            if ("production_demand_query".equals(name)) {
+                // Row-scoped read tool (ToolDispatchService.ROW_SCOPED_READ_TOOLS): never consults the
+                // session cache at all, so a narrowed scope must re-execute and hide the old customer.
+                verify(redundancy, org.mockito.Mockito.never()).isRedundant(anyString(), anyString(), anyMap());
+                verify(redundancy, org.mockito.Mockito.never()).getCachedResult(anyString(), anyString(), anyMap());
+                scope.set(DataScope.SELF);
+                assertThat(String.valueOf(execute(dispatch, tool, intent).getResultData())).doesNotContain("old-customer");
+                return;
+            }
             // An entry written by the previous version may still exist during its TTL.
             var captured = org.mockito.ArgumentCaptor.forClass(Map.class);
             verify(redundancy).isRedundant(eq("same-session"), eq(name), captured.capture());
