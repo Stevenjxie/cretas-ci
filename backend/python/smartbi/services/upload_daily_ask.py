@@ -21,7 +21,7 @@ from smartbi.services.question_chart import _QUERY_DIM_WORDS, dimension_column, 
 from smartbi.services.row_level_qa import (
     MAX_TIE_ROWS, PlanError, RowLevelOutcome, _apply_filter, _date_column, _has_date_role, _metric_base,
     all_field_names, execute_plan, hash_escaped_column, identifier_columns, render_upload_facts, strip_code_hash,
-    validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal,
+    validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal, _validate_plan_comparisons,
 )
 from smartbi.services.upload_summary_rows import summary_rows, summary_warning, total_label
 
@@ -1092,15 +1092,23 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
                 filter_labels=[*([match[0] for match in calendars] if len(calendars) > 1 else []), *filters], form=remainder)
 
 
-def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False):
+def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False, bound_plan=False):
     if "operation" in plan:
         validated = validate_plan(plan, frame)
+        if bound_plan:
+            _validate_plan_comparisons(validated, question, bound=True)
         operation = validated["operation"]
         if operation.kind not in {"calendar", "unsupported_calendar"}:
             raise PlanError("日级统计需要日历或日级计划")
         if operation.kind == "calendar":
             stats = {"sum": "total", "mean_day_total": "mean", "max_day_total": "high", "min_day_total": "low"}
-            if _daily_stats(question) != {stats.get(operation.aggregate)}:
+            expected = {"high", "low"} if operation.aggregate == "extremes_day_total" else {stats.get(operation.aggregate)}
+            # A structured day-total plan already carries the aggregation. The
+            # legacy recognizer need not recognize a paraphrase of that operation.
+            structured = bound_plan and operation.aggregate in {
+                "mean_day_total", "max_day_total", "min_day_total", "extremes_day_total",
+            }
+            if not structured and _daily_stats(question) != expected:
                 raise PlanError("日历运算不能替代所问的日合计、逐日平均或极值")
         result = execute_plan(frame, validated, field_meta=field_meta)
         if result.mode == "unsupported_calendar":
@@ -1325,6 +1333,10 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
                 periods = match.groupdict()
                 matches.append((metric, group, periods.get("period") or periods.get("period_by") or periods.get("repeated")))
     if len(matches) != 1:
+        # The fixed rollup handles one additive metric. Let the planner bind
+        # compound shares, including a count divided by a different measure.
+        if intent == "share":
+            return None
         named_metric = any(_mentions(q, name) for name in frame if roles.get(name, {}).get("is_measure"))
         if intent == "group" and not (
             named_metric or _QUOTED.search(q) or any(_mentions(q, name) for name in _PRODUCTION_WORDS)

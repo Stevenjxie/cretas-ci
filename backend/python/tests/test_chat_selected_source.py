@@ -54,7 +54,7 @@ async def route(monkeypatch, analysis_cache):
             return await super().fetch(sql, *args)
 
     async def pool():
-        return _Pool(Connection({UPLOAD: (state.rows, fields(ROWS)), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
+        return _Pool(Connection({UPLOAD: (state.rows, fields(state.rows or ROWS)), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
 
     async def stream(_self, prompt, *args, completion, **kwargs):
         state.prompts.append(prompt)
@@ -169,6 +169,52 @@ async def test_auto_upload_sse_obeys_source_decision(route, monkeypatch, decisio
         expected = "provider_incomplete" if decision == "unavailable" else "no_source"
         assert events["done"]["success"] is False and events["done"]["incompleteReason"] == expected
         assert "data_source" not in events and not state.reads
+
+
+@pytest.mark.parametrize("locale,question,value", [
+    ("zh-CN", "酱牛肉贡献总销售额百分之几？", "17.22%"),
+    ("en-US", "What percentage of total sales revenue came from item A?", "17.22%"),
+    ("it-IT", "Quale percentuale del fatturato totale proviene dal prodotto A?", "17,22%"),
+])
+async def test_auto_upload_revenue_share_requires_revenue_column(route, monkeypatch, locale, question, value):
+    from common import llm_router
+
+    client, state, *_ = route
+    product, amount, target = ("产品", "销售收入", "酱牛肉") if locale == "zh-CN" else ("Product", "Revenue", "A")
+    state.rows = [{product: target, amount: 1722}, {product: "B", amount: 8278}]
+    monkeypatch.setattr(upload_auto_select, "load_candidates", AsyncMock(return_value=[
+        SimpleNamespace(upload_id=5555, label="Product sales", row_count=10_000,
+                        field_names=[product, "Sales quantity"], measure_names=("Sales quantity",)),
+        SimpleNamespace(upload_id=UPLOAD, label="Product summary", row_count=2,
+                        field_names=[product, amount], measure_names=(amount,)),
+    ]))
+
+    async def choose(messages, choices, *, name):
+        context = json.loads(messages[-1]["content"])
+        assert context["question"] == question
+        keys = [key for key, _ in choices]
+        selected = "revenue" if name == "upload_measure_requirement" else "table_1"
+        if name == "upload_table" and len(context["tables"]) == 1:
+            assert next(iter(context["tables"].values()))["columns"] == [product, amount]
+        return {key: 0.98 if key == selected else 0.01 for key in keys}
+
+    async def plan(*args, **kwargs):
+        return json.dumps({"intent": "compute", "publish": "exact", "operation": {
+            "kind": "share", "numerator": {"col": amount, "filters": [{"col": product, "op": "==", "value": target}]},
+            "denominator": {"col": amount},
+        }})
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", plan)
+    response = await client.post("/api/chat/general-analysis-stream", json={"query": question, "auto_select_upload": True},
+                                 headers={**headers("F006", stream=True), "Accept-Language": locale})
+    assert response.status_code == 200
+    events = dict(_parse_sse(response.text))
+    assert events["data_source"]["uploadId"] == UPLOAD
+    assert events["done"]["success"] and value in events["done"]["answer"]
+    assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
+    if locale != "zh-CN":
+        assert not any("\u4e00" <= char <= "\u9fff" for char in events["done"]["answer"])
 
 
 @pytest.mark.parametrize("source", ["selected", "selected-with-inline-rows", "system", "page-default", "missing-marker"])

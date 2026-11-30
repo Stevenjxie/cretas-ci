@@ -592,7 +592,7 @@ HONEST_LABEL_CLAUSE = (
 )
 
 # Older entries can contain model-generated calendar dates that were never checked.
-SYNTHESIS_CONTRACT_VERSION = "factory-dimensions-v3"
+SYNTHESIS_CONTRACT_VERSION = "factory-dimensions-v4"
 
 
 
@@ -1588,7 +1588,13 @@ class ComprehensiveSynthesisEngine:
                         thin_answer = restore_in_scope(thin[0])
                         thin_tokens = thin[1]
                 if thin_answer is not None:
-                    thin_answer, fc_meta = self._reconciler.reconcile(thin_answer, factbook)
+                    thin_answer, fc_meta = self._reconcile_narrative(thin_answer, factbook)
+                    if thin_answer is None:
+                        post_budget = await self._budget.consume(factory_id, thin_tokens)
+                        return self._deterministic_fallback_response(
+                            factbook, plan, insight_summary, post_budget, t0,
+                            reason="数据核对暂时不可用", tokens=thin_tokens, fact_check=fc_meta,
+                        )
                     grounding_violations = _narrative_grounding_violations(
                         thin_answer, factbook, question,
                     )
@@ -1702,7 +1708,13 @@ class ComprehensiveSynthesisEngine:
                 )
 
             # 7. Grounding hard-check (backfill真值 + flag fabricated names).
-            answer, fc_meta = self._reconciler.reconcile(answer, factbook)
+            answer, fc_meta = self._reconcile_narrative(answer, factbook)
+            if answer is None:
+                post_budget = await self._budget.consume(factory_id, tokens)
+                return self._deterministic_fallback_response(
+                    factbook, plan, insight_summary, post_budget, t0,
+                    reason="数据核对暂时不可用", tokens=tokens, fact_check=fc_meta,
+                )
             if foreign and not valid_output(
                 answer, self.locale, names=(name for group in factbook.collect_sensitive_names().values() for name in group),
             ):
@@ -1801,6 +1813,13 @@ class ComprehensiveSynthesisEngine:
     # =====================================================================
     # Step 1: dimension planning (rules-first, no LLM per feedback_rules_first)
     # =====================================================================
+    def _reconcile_narrative(self, answer, factbook):
+        try:
+            return self._reconciler.reconcile(answer, factbook, locale=self.locale)
+        except Exception:
+            logger.exception("Synthesis narrative verification failed")
+            return None, {"reconciled": False, "violations": ["verification_unavailable"]}
+
     async def _synthesize_production(self, factory_id, question, window, cache_scope, started, source):
         from smartbi.agent.synthesis_production import (
             grounded_quantities, is_factory_output_summary, localized, production_answer, read_production,

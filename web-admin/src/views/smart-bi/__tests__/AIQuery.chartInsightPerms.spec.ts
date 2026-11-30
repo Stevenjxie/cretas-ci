@@ -858,6 +858,37 @@ it('re-renders the mounted Ask Data insight when the interface language changes'
 });
 
 it.each([
+  ['zh-CN', '产量', '良品数'],
+  ['en-US', 'Production', 'Good units'],
+  ['it-IT', 'Produzione', 'Unità conformi'],
+] as const)('sends only the primary series when a stack name crosses axes in %s', async (locale, primary, secondary) => {
+  setExplicitLocale(locale);
+  replyCharts = [{
+    type: 'bar', title: primary,
+    option: {
+      xAxis: { type: 'category', data: ['A01', 'B01', 'C01'] },
+      yAxis: [{ type: 'value', name: 'kg' }, { type: 'value', name: 'pcs' }],
+      series: [
+        { type: 'bar', name: primary, stack: 'totals', yAxisIndex: 0, data: [130, 110, 164.16] },
+        { type: 'bar', name: secondary, stack: 'totals', yAxisIndex: 1, data: [90, 30, 151.84] },
+      ],
+    },
+  }];
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    const request = fetchChartFacts.mock.calls.find(([url]) => String(url).endsWith('/chart-insight'));
+    expect(request).toBeDefined();
+    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+      series_labels: ['A01', 'B01', 'C01'], series_values: [130, 110, 164.16],
+    });
+    expect(insightText(wrapper)).not.toContain('316');
+    if (locale !== 'zh-CN') expect(insightText(wrapper)).not.toMatch(/\p{Script=Han}/u);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each([
   ['zh-CN', '数据源：产品毛利'],
   ['en-US', 'Data source: 产品毛利'],
   ['it-IT', 'Fonte dati: 产品毛利'],

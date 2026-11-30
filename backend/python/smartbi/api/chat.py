@@ -85,6 +85,7 @@ logger = logging.getLogger(__name__)
 _INCOMPLETE_ANALYSIS_NOTICE = "AI 分析未完整生成，请重试。"
 _CHINESE_ANSWER_UNAVAILABLE = "暂时无法提供可核实的中文答复，请重试。"
 _UPLOAD_LLM_SOFT_TIMEOUT_S = 25.0
+_UPLOAD_BOUND_RESULT_PROMPT_VERSION = "upload-bound-result-v7"
 _CHAT_WRITEBACK_TIMEOUT_S = 2.5
 router = APIRouter(tags=["Chat"])
 
@@ -2658,7 +2659,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if pool is not None:
                         results = await load_materialization_results(pool, upload_id, trusted_factory_id)
                         template = next((row for row in results if row["code"] == matched_code), None)
-                        if template is not None:
+                        rule_text = template.get("rule_insight") if template is not None else None
+                        if isinstance(rule_text, str) and rule_text.strip():
                             payload = format_selected_template(template)
                             yield _sse_event("status", "正在整理已有经营分析...")
                             # Chunk the answer in small pieces for streaming feel
@@ -3623,7 +3625,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         key = result_key(
                             cache_scope, "chat-upload-bound-result",
                             (row_upload_id, row_data_version, _rl_fm, question_context, locale),
-                            question=request.effective_query, prompt_version="upload-bound-result-v6",
+                            question=request.effective_query, prompt_version=_UPLOAD_BOUND_RESULT_PROMPT_VERSION,
                             model_version="insights-routing-v1",
                         )
                         bound_cache = await leases.enter_async_context(analysis_result(key))

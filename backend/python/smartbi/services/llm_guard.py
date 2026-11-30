@@ -373,6 +373,21 @@ def _normalize_claimed(num_str: str, trailing: str) -> Optional[float]:
     return base
 
 
+_LOCAL_REVENUE_CLAIMS = {
+    "en-US": re.compile(
+        r"(?im)(?:^|(?<=[.!?]) +)[ \t]*(?:the )?total revenue"
+        r"[ \t]*(?:was|is|:|=)[ \t]*(?P<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+        r"(?=[ \t]*(?:CNY|RMB|yuan)?[ \t]*(?:\.(?!\d)|[!?;]|$))"
+    ),
+    "it-IT": re.compile(
+        r"(?im)(?:^|(?<=[.!?]) +)[ \t]*(?:il )?fatturato totale"
+        r"[ \t]*(?:è stato di|è pari a|è di|:|=)[ \t]*"
+        r"(?P<value>[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)"
+        r"(?=[ \t]*(?:CNY|RMB|yuan)?[ \t]*(?:\.(?!\d)|[!?;]|$))"
+    ),
+}
+
+
 class FactReconciler:
     """Reconcile LLM free-text output against a FactBook (grounding hard-check).
 
@@ -393,15 +408,12 @@ class FactReconciler:
         *,
         tol: float = 0.05,
         agg_lines: Optional[Iterable[str]] = None,
+        locale: str = "zh-CN",
     ) -> Tuple[str, Dict[str, Any]]:
         """Reconcile ``answer`` against ``factbook``. Returns (annotated_answer, meta)."""
-        facts = {}
+        facts = factbook.to_facts_index() or {}
         known_stores: List[str] = []
         known_tags: List[str] = []
-        try:
-            facts = factbook.to_facts_index() or {}
-        except Exception:
-            facts = {}
         try:
             known_stores = factbook.known_store_names() or []
         except Exception:
@@ -417,6 +429,7 @@ class FactReconciler:
             known_tags=known_tags,
             tol=tol,
             agg_lines=agg_lines,
+            locale=locale,
         )
         return res.annotated_answer, res.to_dict()
 
@@ -429,6 +442,7 @@ class FactReconciler:
         known_tags: Optional[List[str]] = None,
         tol: float = 0.05,
         agg_lines: Optional[Iterable[str]] = None,
+        locale: str = "zh-CN",
     ) -> ReconcileResult:
         """Lower-level reconcile against an explicit facts dict + name universe."""
         if not answer:
@@ -437,6 +451,34 @@ class FactReconciler:
         out = answer
         violations: List[str] = []
         confidence_adj = 0.0
+
+        # Localized whole-period revenue claims use the same registered source
+        # fact. Leave store-level, rate and period-qualified prose to their
+        # respective checks; do not replace them with a global amount.
+        revenue = facts.get("总营业额")
+        claim = _LOCAL_REVENUE_CLAIMS.get(locale)
+        if claim is not None and revenue is None and claim.search(out):
+            raise ValueError("Total revenue claim has no source fact")
+        if claim is not None and revenue is not None:
+            from decimal import Decimal
+            from smartbi.services.insights.chart_facts import format_fact_number
+
+            expected = Decimal(str(revenue))
+            decimal, grouping = (",", ".") if locale == "it-IT" else (".", ",")
+
+            def correct(match):
+                nonlocal confidence_adj
+                literal = match["value"]
+                claimed = Decimal(literal.replace(grouping, "").replace(decimal, "."))
+                if abs(claimed - expected) <= abs(expected) * Decimal(str(tol)):
+                    return match[0]
+                precision = max(len(literal.partition(decimal)[2]), max(0, -expected.normalize().as_tuple().exponent))
+                replacement = format_fact_number(expected, precision, locale)
+                violations.append("total_revenue differs from the recorded total")
+                confidence_adj -= 0.1
+                return match[0][:match.start("value") - match.start()] + replacement
+
+            out = claim.sub(correct, out)
 
         # 1. Per-fact exact-name + 紧跟数字 reconciliation (宁漏不错).
         #    Longest fact name first so "VIP平均星级" matches before "平均星级".

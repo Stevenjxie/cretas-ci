@@ -254,10 +254,10 @@ def format_cached_as_sse(template_result: Dict, query: str, intent_signals: Opti
 
 
 def format_selected_template(template_result: Dict) -> Dict:
-    """Describe the fields actually used by a shortcut's materialized result."""
+    """Describe a shortcut using the template's source-derived text."""
     from smartbi.services.question_chart import normalize_cached_charts
 
-    payload = format_cached_as_sse(template_result, "")
+    payload = format_cached_as_sse({**template_result, "insight_text": template_result["rule_insight"]}, "")
     charts = normalize_cached_charts(payload["charts"])
     data = payload["data"]
     code = payload["template_code"]

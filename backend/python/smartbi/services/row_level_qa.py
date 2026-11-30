@@ -222,6 +222,8 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 9. 同时询问排名和覆盖范围的整体合计时，设置 include_total=true。只问每组的合计时不要设置。
 10. 超限筛选只能用问题中给的界限或绑定源表阈值列：范围外用 outside 且 value={{"lower": 下限, "upper": 上限}}；逐行阈值比较用 >、< 等且 value={{"column":"源表阈值列名"}}。要列超限行和计数时用明细计划，服务端给出命中数。无依据的判定只给所测量的主数据。
 11. 明确要求各组的合计或计数占整个筛选范围的比例时，设置 include_group_share=true。
+12. 日趋势按实际日期分组，周趋势先按周聚合；不要用重复周标签表示日值。按各组及整体给出比率时，保留 ratio 和 include_total=true，程序分别按各自口径合计分子与分母。
+13. 已有事件计数列时用该列计算。例如停机时长不能由开机时长替代，越界或漏填次数不能用总趟次替代。漏填率的分母是同范围的总趟次，不是各组漏填次数的合计。
 {_OPERATION_PROMPT}
 {answer_contract}"""
 
@@ -232,7 +234,8 @@ _OPERATION_PROMPT = """
 - rate: 同 share 的两侧结构，另填 coverage ("independent" 分别合计有效值，"paired" 只合计双方都有值的同一行)，source_unit、output_unit（分子单位/分母单位）。
 - missing_count: col 为目标字段，predicate 为 is_null 或 present，filters 可带前提字段的 present；空串和空白为空，0 有值。
 - 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
-- calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。日合计的平均、最高或最低分别用 mean_day_total、max_day_total、min_day_total，bucket 为 none，自动保留并列日期。
+- calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。
+- 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
 - 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
 - unsupported_calendar: 请求需要调休工作日历才可计算。
 filters 元素为 {col, op, value}，is_null/present 无 value。window 为 {col, start?, end?, weekdays?}，
@@ -1351,7 +1354,7 @@ def _validate_operation(raw, frame):
         agg, bucket = raw.get("aggregate"), raw.get("bucket", "none")
         permitted = {"sum", "count", "nunique", "min", "max"}
         if bucket == "none":
-            permitted.update(("mean_day_total", "max_day_total", "min_day_total"))
+            permitted.update(("mean_day_total", "max_day_total", "min_day_total", "extremes_day_total"))
         if not scope.window or not isinstance(agg, str) or agg not in permitted or bucket not in ("none", "iso_week", "month"):
             raise PlanError("日历运算需要有效的日期窗口、运算与分桶")
         return UploadOperation(kind, scope, aggregate=agg, bucket=bucket)
@@ -1624,25 +1627,28 @@ def _execute_operation(frame, operation, roles, hash_cols):
         factor = _rate_factor(operation.source_unit, operation.output_unit) if operation.kind == "rate" else 1
         facts = [_scoped_ratio_fact(source, operation.kind, num, den, unit, factor, issue, 2,
                                     coverage=operation.coverage, source_dates=_date_range(days))]
-    elif operation.aggregate in ("mean_day_total", "max_day_total", "min_day_total"):
+    elif operation.aggregate in ("mean_day_total", "max_day_total", "min_day_total", "extremes_day_total"):
         measure = _measure_values(frame.loc[mask], scope.col, roles)
         values = measure.values.dropna()
         dates = days.loc[values.index].dt.strftime("%Y-%m-%d")
         totals = values.groupby(dates).sum()
         reducer = operation.aggregate
+        reducers = ("max_day_total", "min_day_total") if reducer == "extremes_day_total" else (reducer,)
         if measure.issue or totals.empty:
-            outputs = [(None, None)]
+            outputs = [(reducer, None, None)]
         elif reducer == "mean_day_total":
-            outputs = [(None, sum(totals) / len(totals))]
+            outputs = [(reducer, None, sum(totals) / len(totals))]
         else:
-            extreme = (max if reducer == "max_day_total" else min)(totals)
-            outputs = [(day, value) for day, value in totals.items() if value == extreme]
+            outputs = []
+            for stat in reducers:
+                extreme = (max if stat == "max_day_total" else min)(totals)
+                outputs.extend((stat, day, value) for day, value in totals.items() if value == extreme)
         facts = []
-        for day, value in outputs:
+        for stat, day, value in outputs:
             rows = days.dt.strftime("%Y-%m-%d").eq(day) & mask if day else mask
             valid = int(dates.eq(day).sum()) if day else len(values)
             num = operand(scope, rows, days, value, valid, measure.unit)
-            facts.append(_upload_fact(source, reducer, num, None, value, measure.unit, 2,
+            facts.append(_upload_fact(source, stat, num, None, value, measure.unit, 2,
                                       group=((scope.window.col, day),) if day else (),
                                       source_dates=_date_range(days),
                                       unavailable=measure.issue or ("no_coverage" if value is None else "")))
@@ -2002,15 +2008,23 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
         res.facts = _legacy_aggregate_facts(
             df, groups, metrics, plan["filters"], roles)
         if plan.get("include_total") or plan.get("include_group_share"):
-            additive = [metric for metric in metrics if metric["func"] in ("sum", "count")]
-            values = [_metric_value(work, metric, roles) for metric in additive]
-            total_facts = _legacy_aggregate_facts(df, [((), work, values)], additive, plan["filters"], roles)
+            whole_metrics = [metric for metric in metrics if metric["func"] in (
+                {"sum", "count", "ratio"} if plan.get("include_total") else {"sum", "count"}
+            )]
+            values = [_metric_value(work, metric, roles) for metric in whole_metrics]
+            total_facts = _legacy_aggregate_facts(df, [((), work, values)], whole_metrics, plan["filters"], roles)
             if plan.get("include_group_share"):
+                additive_columns = {
+                    i: whole for metric, whole in zip(whole_metrics, total_facts)
+                    if metric["func"] in ("sum", "count")
+                    for i in (metrics.index(metric),)
+                }
                 for index, row in enumerate(res.rows):
                     filters = _group_filters(plan["filters"], gb, row[:len(gb)])
                     conditions = tuple((f["col"], f["op"], f["value"]) for f in filters)
                     group_facts = res.facts[index * len(metrics):(index + 1) * len(metrics)]
-                    for part, whole in zip(group_facts, total_facts):
+                    for column, whole in additive_columns.items():
+                        part = group_facts[column]
                         operand = replace(part.numerator, scope=replace(part.numerator.scope, filters=conditions))
                         issue = part.unavailable or whole.unavailable
                         if part.unit != whole.unit:
@@ -2664,6 +2678,32 @@ async def _answer_row_plan(question, df, field_names, llm_call, field_meta, uplo
                               bind_answer=bind_answer, previous_question=previous_question)
 
 
+def _validate_plan_comparisons(plan, question, *, bound):
+    filters = [(item["op"], item["value"]) for item in plan.get("filters", ())]
+    if bound and (operation := plan.get("operation")):
+        for scope in (operation.numerator, operation.denominator):
+            if scope is not None:
+                filters.extend((op, value) for _, op, value in scope.filters)
+    required = set()
+    for op, value in filters:
+        if op == "outside":
+            required.update(value.values())
+        elif bound and op in (">", ">=", "<", "<=") and not isinstance(value, dict):
+            literal = _numeric_literal(value)
+            # A positive-count predicate checks for existing events in a
+            # precomputed count column. Other numeric limits need a source.
+            if literal is not None and not (op == ">" and literal == 0):
+                required.add(literal)
+    if not required:
+        return
+    tokens = re.findall(r"(?:(?<!\d)[+-])?\d+(?:[.,]\d+)*", question)
+    stated = {_numeric_literal(token) for token in tokens}
+    stated.update(_numeric_literal(token.replace(".", "").replace(",", "."))
+                  for token in tokens if "," in token)
+    if not required <= stated:
+        raise PlanError("比较阈值须来自所问条件或源表字段")
+
+
 async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale=None,
                        *, bind_answer=False, previous_question=None):
     from common.ai_level_context import cache_identity, decision_phase, note_cache_hit
@@ -2724,21 +2764,15 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 from smartbi.services.upload_daily_ask import answer_daily_plan
 
                 with execution_timer():
-                    outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale)
+                    outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale,
+                                                bound_plan=bind_answer and plan.get("publish") == "exact")
                 if outcome is not None and (outcome.answer or outcome.blocks):
                     if cache_key is not None:
                         _plan_cache_put(cache_key, raw)
                     return outcome
                 return RowLevelOutcome("uncomputed", plan=plan)
             vplan = validate_plan(plan, df)
-            ranges = [item["value"] for item in vplan.get("filters", ()) if item["op"] == "outside"]
-            if ranges:
-                tokens = re.findall(r"(?:(?<!\d)[+-])?\d+(?:[.,]\d+)*", question)
-                stated = {_numeric_literal(token) for token in tokens}
-                stated.update(_numeric_literal(token.replace(".", "").replace(",", "."))
-                              for token in tokens if "," in token)
-                if any(not set(bounds.values()) <= stated for bounds in ranges):
-                    raise PlanError("范围上下限必须出现在所问条件中")
+            _validate_plan_comparisons(vplan, question, bound=bind_answer)
             # 严格模式: 筛选值在列里不存在就报错, 交回规划器重写; 重写后 (第二次) 仍然没有 -> 如实按 0 行回答。
             # 缓存里取出的计划一律走严格模式。
             with execution_timer():

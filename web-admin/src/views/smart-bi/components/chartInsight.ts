@@ -310,10 +310,19 @@ function numericAt(d: unknown): number | null {
 }
 
 /** 保留主系列的空位，让数值与原来的类目标签对齐。 */
-export function sharedSeriesStack(series?: ReadonlyArray<{ stack?: unknown }>): string | undefined {
+type StackSeries = { stack?: unknown; xAxisIndex?: unknown; yAxisIndex?: unknown; unit?: unknown };
+
+function sameStackAxesAndUnit(series: ReadonlyArray<StackSeries>): boolean {
+  const primary = series[0];
+  return series.every(item => (item.xAxisIndex ?? 0) === (primary.xAxisIndex ?? 0)
+    && (item.yAxisIndex ?? 0) === (primary.yAxisIndex ?? 0)
+    && item.unit === primary.unit);
+}
+
+export function sharedSeriesStack(series?: ReadonlyArray<StackSeries>): string | undefined {
   const stack = series?.[0]?.stack;
   return series && series.length > 1 && typeof stack === 'string' && stack.trim()
-    && series.every(item => item.stack === stack) ? stack : undefined;
+    && series.every(item => item.stack === stack) && sameStackAxesAndUnit(series) ? stack : undefined;
 }
 
 function isAskChart(meta: ChartMeta): boolean {
@@ -322,7 +331,7 @@ function isAskChart(meta: ChartMeta): boolean {
 
 function insightSeries(config: ChartWithMeta['config'], meta: ChartMeta) {
   const all = config?.series ?? [];
-  const sumSeries = meta.askStack || sharedSeriesStack(all);
+  const sumSeries = meta.askStack ? sameStackAxesAndUnit(all) : sharedSeriesStack(all);
   return sumSeries ? all : all.slice(0, 1);
 }
 

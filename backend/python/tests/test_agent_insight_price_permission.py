@@ -179,6 +179,33 @@ async def test_executive_price_cache_tracks_grant_and_revocation_for_the_same_ro
     assert hidden["cacheToken"] != granted["cacheToken"] and len(state.prompts) == 2
 
 
+@pytest.mark.parametrize("locale,first,changed", [
+    ("zh-CN", "建议按门店复核订单。", "建议按日期复核订单。"),
+    ("en-US", "Check order activity by store.", "Check order activity by date."),
+    ("it-IT", "Controlla gli ordini per negozio.", "Controlla gli ordini per data."),
+])
+async def test_f006_custom_cache_reuses_the_same_data_and_refreshes_on_change(
+    dashboard, analysis_cache, locale, first, changed,
+):
+    from common import smartbi_analysis_cache as storage
+    from tests.analysis_cache_fixtures import MemoryCache
+
+    client, state = dashboard
+    headers = {**HEADERS, "X-Factory-Id": "F006", "Accept-Language": locale}
+    state.results[:] = [first, changed]
+    _, answer, _, cold = await ask(client, False, False, headers=headers)
+    _, warm_answer, _, warm = await ask(client, True, False, headers=headers)
+    assert answer == warm_answer == first
+    assert not cold["cacheHit"] and warm["cacheHit"]
+    assert cold["cacheToken"] == warm["cacheToken"] and len(state.prompts) == 1
+    if not isinstance(analysis_cache, MemoryCache):
+        assert await analysis_cache.ttl(storage._VALUES) == -1
+    state.finance["bill_count"] += 1
+    _, updated, _, fresh = await ask(client, False, False, headers=headers)
+    assert updated == changed and not fresh["cacheHit"]
+    assert fresh["cacheToken"] != warm["cacheToken"] and len(state.prompts) == 2
+
+
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
 @pytest.mark.parametrize(("locale", "amount", "rule", "safe"), [
     ("en-US", "Revenue rose to 12,345", "Orders: 37", "Check the order activity at each store."),

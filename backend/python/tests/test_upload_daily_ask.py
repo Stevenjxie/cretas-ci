@@ -61,6 +61,38 @@ def number(value, locale):
     return text.translate(str.maketrans(",.", ".,")) if locale == "it-IT" else text
 
 
+@pytest.mark.parametrize("locale,mean,extremes", [
+    ("zh-CN", "把整个期间的产量摊到每个有记录的日子，每天典型是多少？",
+     "把同一天的产量加在一起后，表现最好和最差的是哪两个日子？"),
+    ("en-US", "Spread the full period's production over the days with records. How much per day?",
+     "After adding the production records within each date, which dates sit at the two ends?"),
+    ("it-IT", "Distribuisci la produzione totale sui giorni registrati. Quanto spetta a ciascun giorno?",
+     "Sommando la produzione nella stessa data, quali date occupano i due estremi?"),
+])
+@pytest.mark.parametrize("operation,expected", [
+    ("mean_day_total", ("396.00",)),
+    ("extremes_day_total", ("416.10", "376.32")),
+])
+async def test_planned_statistics_of_daily_totals(monkeypatch, source_rows, locale, mean, extremes,
+                                                   operation, expected):
+    rows = [{"Date": r["日期"], "Product": r["产品ID"], "Production (kg)": r["产量"]}
+            for r in source_rows]
+    plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "calendar", "aggregate": operation, "col": "Production (kg)", "window": {"col": "Date"},
+    }}
+    events, done, narrative, planner = await post(
+        monkeypatch, mean if operation == "mean_day_total" else extremes, rows, locale=locale,
+        plans=[plan], answer="999999", field_overrides={"Date": ("Date", False, True, True)},
+    )
+    assert_complete(events, done)
+    assert len(planner) == 1 and not narrative
+    assert operation in planner[0]
+    assert all(f"{number(value, locale)} kg" in done["answer"] for value in expected)
+    assert "999999" not in done["answer"]
+    if locale != "zh-CN":
+        assert not any("\u4e00" <= char <= "\u9fff" for char in done["answer"])
+
+
 @pytest.mark.parametrize("case", FIXTURE["questions"], ids=lambda case: f"{case['locale']}-{case['id']}")
 async def test_f006_upload_post_sse(monkeypatch, source_rows, case):
     locale, qid = case["locale"], case["id"]
