@@ -886,7 +886,7 @@ async function submitApproval() {
     }
 
     ElMessage({
-      message: response.message || '审批操作已提交。',
+      message: response.message || (action === 'APPROVE' ? '已批准' : '已拒绝'),
       type: 'success',
       duration: 5000,
       showClose: true,
