@@ -195,7 +195,10 @@ def restrict_cached_result(result: Dict[str, Any], request) -> Dict[str, Any]:
         result["code"], result["data"], result["chart_config"], result["kpis"],
         [text] if text else [], request_ai_locale(request),
     )
+    # rule_insight is the template's own narrative over the money columns (loaded for the chat
+    # template path); the hidden tier must never carry it, whatever the projection kept.
+    projected = {key: value for key, value in result.items() if key != "rule_insight"}
     return {
-        **result, "title": view.title, "data": view.data, "chart_config": view.chart,
+        **projected, "title": view.title, "data": view.data, "chart_config": view.chart,
         "kpis": view.kpis, "insight_text": view.texts[0] if view.texts else None,
     }
