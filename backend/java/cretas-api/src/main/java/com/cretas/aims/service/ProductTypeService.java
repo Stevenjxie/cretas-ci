@@ -109,8 +109,18 @@ public interface ProductTypeService {
      * @param relatedCustomer  客户名 (customerId 为空时的后备), 可空
      * @return 预览编号 (如 CPDD0012); 无客户时用 factoryId 作后备首字母段
      */
+    default String previewGeneratedCode(String factoryId, String productCategory,
+                                        String customerId, String relatedCustomer) {
+        return previewGeneratedCode(factoryId, productCategory, customerId, relatedCustomer, null);
+    }
+
+    /**
+     * 同上, customerId 只在调用者数据范围内解析 (SEC-SKU-WEB-1201): 范围外与查不到一样, 退回 relatedCustomer。
+     *
+     * @param customerOwners 调用者可见的客户创建人 (BusinessRowScope.recordCreators); null = 全厂范围
+     */
     String previewGeneratedCode(String factoryId, String productCategory,
-                                String customerId, String relatedCustomer);
+                                String customerId, String relatedCustomer, List<Long> customerOwners);
 
     /**
      * T149: SKU 智能防呆填充 — 按产品名称从历史 SKU 记忆推断填充建议

@@ -18,6 +18,7 @@ import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
 import com.cretas.aims.repository.bom.BomSeasoningItemRepository;
 import com.cretas.aims.repository.bom.BomProcessInjectionConfigRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -72,6 +73,21 @@ public class SkuAssemblyService {
     public ProductType assemblesku(String factoryId, String templateId, String customerId,
                                     String recipeVersion, Map<String, Map<String, Object>> recipeModifications,
                                     Long userId) {
+        // AI 工具 sku_assemble 在调用前已按执行身份 (recordAccessForExecution) 判过客户可见性,
+        // 这里不再重复判定 (null = 不按创建人收窄, 仍要求同厂)。web 入口走下面带范围的重载。
+        return assemblesku(factoryId, templateId, customerId, recipeVersion, recipeModifications, userId, null);
+    }
+
+    /**
+     * 同上, 但客户必须在调用者的数据范围内 (SEC-SKU-WEB-1201)。
+     *
+     * @param customerOwners 调用者可见的客户创建人 (BusinessRowScope.recordCreators 的结果);
+     *                       null = 全厂范围。范围外的客户与不存在同一个 404, 不建 SKU、不回客户名。
+     */
+    @Transactional
+    public ProductType assemblesku(String factoryId, String templateId, String customerId,
+                                    String recipeVersion, Map<String, Map<String, Object>> recipeModifications,
+                                    Long userId, List<Long> customerOwners) {
 
         // 1. 加载并验证模板
         ProductType template = productTypeRepository.findById(templateId)
@@ -88,7 +104,11 @@ public class SkuAssemblyService {
         // 2. 加载客户 (可选)
         Customer customer = null;
         if (customerId != null && !customerId.isBlank()) {
+            // 🔴 SEC-SKU-WEB-1201: 客户名会写进 SKU 编码/名称/relatedCustomer 并回给调用者; 范围外的客户
+            //    与不存在同一个 404 (同一判定 BusinessRowScope.isCustomerVisible, 不另写规则)。
             customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
+                    .filter(c -> customerOwners == null
+                            || BusinessRowScope.isCustomerVisible(factoryId, c, customerOwners))
                     .orElseThrow(() -> new ResourceNotFoundException("客户不存在: " + customerId));
         }
 

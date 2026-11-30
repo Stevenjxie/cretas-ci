@@ -63,6 +63,9 @@ public class ProductTypeController {
     private final ProductPackagingSpecService productPackagingSpecService;
     private final SkuImportService skuImportService;
     private final com.cretas.aims.service.scheduling.daily.ProductDailyCapacityService productDailyCapacityService;
+    /** SEC-SKU-WEB-1201: 绑定/预览客户时的数据范围 (缺失时 recordCreators 在请求内 503, 不放行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     @RequirePermission({"production:read_write", "rd:read_write"})
     @GetMapping("/import/template")
@@ -119,9 +122,14 @@ public class ProductTypeController {
         Map<String, Map<String, Object>> modifications =
                 (Map<String, Map<String, Object>>) body.get("recipeModifications");
 
+        // 🔴 SEC-SKU-WEB-1201: customerId 来自请求体, 原来只查同厂; 客户名会写进 SKU 编码/名称并返回。
+        //    与 AI 工具 sku_assemble 同一判定 (recordCreators = recordAccessForExecution 的请求线程版,
+        //    + BusinessRowScope.isCustomerVisible), 范围外与不存在同一个 404。不带客户时不取范围, 行为不变。
+        List<Long> customerOwners = customerId == null || customerId.isBlank() ? null
+                : com.cretas.aims.security.BusinessRowScope.recordCreators(businessRowScope, factoryId);
         log.info("组装SKU: factory={}, template={}, customer={}", factoryId, templateId, customerId);
         ProductType sku = skuAssemblyService.assemblesku(
-                factoryId, templateId, customerId, recipeVersion, modifications, userId);
+                factoryId, templateId, customerId, recipeVersion, modifications, userId, customerOwners);
         return ApiResponse.success("SKU创建成功: " + sku.getCode(), sku);
     }
 
@@ -435,7 +443,11 @@ public class ProductTypeController {
             @RequestParam(required = false) @Parameter(description = "客户ID (优先)") String customerId,
             @RequestParam(required = false) @Parameter(description = "客户名 (customerId 为空时后备)") String relatedCustomer) {
         log.info("预览产品编号: factoryId={}, productCategory={}, customerId={}", factoryId, productCategory, customerId);
-        String code = productTypeService.previewGeneratedCode(factoryId, productCategory, customerId, relatedCustomer);
+        // SEC-SKU-WEB-1201: 编号含客户名拼音首字母; 范围外的 customerId 按「查不到」处理 (退回调用者自己给的 relatedCustomer)。
+        List<Long> customerOwners = customerId == null || customerId.trim().isEmpty() ? null
+                : com.cretas.aims.security.BusinessRowScope.recordCreators(businessRowScope, factoryId);
+        String code = productTypeService.previewGeneratedCode(factoryId, productCategory, customerId, relatedCustomer,
+                customerOwners);
         Map<String, String> data = new HashMap<>();
         data.put("code", code);
         return ApiResponse.success(data);
