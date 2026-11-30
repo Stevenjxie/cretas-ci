@@ -42,6 +42,15 @@ class CancelledPlanScheduleCascadeAspectContractTest {
     @Configuration
     @EnableAspectJAutoProxy
     static class Config {
+        /**
+         * The cascade's @PersistenceContext field (aps-disc-tail) is processed on the mock subclass too;
+         * the shared EntityManager proxy needs a factory to exist, never to be used here.
+         */
+        @Bean
+        jakarta.persistence.EntityManagerFactory entityManagerFactory() {
+            return mock(jakarta.persistence.EntityManagerFactory.class);
+        }
+
         @Bean
         CancelledPlanScheduleCascade cascade() {
             return mock(CancelledPlanScheduleCascade.class);
