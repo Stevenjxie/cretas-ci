@@ -23,6 +23,25 @@ public final class ActorIdentityGuard {
     private ActorIdentityGuard() {
     }
 
+    /**
+     * B260: 落「谁做的」时按已认证主体的类型解析操作人。平台账号与工厂账号是两张表, 数值编号可以相同;
+     * 平台主体按编号查工厂 users 会记成另一个人。平台主体 (且编号就是本人) 返回不落库的平台身份,
+     * 不查 users; 其余只取本厂账号, 别厂同号账号查不到。
+     */
+    public static java.util.Optional<com.cretas.aims.entity.User> resolveActingUser(
+            com.cretas.aims.repository.UserRepository users, Long actorId, String factoryId) {
+        java.util.Optional<AuthenticatedActor> actor = AuthenticatedActor.fromCurrentExecution();
+        if (actor.isPresent() && actor.get().isPlatformAdmin() && actorId != null
+                && actorId.equals(actor.get().id())) {
+            com.cretas.aims.entity.User platform = new com.cretas.aims.entity.User();
+            platform.setId(actorId);
+            platform.setFullName("平台管理员#" + actorId);
+            platform.setRoleCode(actor.get().role() != null ? actor.get().role() : "platform_admin");
+            return java.util.Optional.of(platform);
+        }
+        return users.findByIdAndFactoryId(actorId, factoryId);
+    }
+
     /** HTTP 入口: 认证主体取 {@code JwtAuthInterceptor} 写入的 userId。 */
     public static Long requireCurrentUser(Long claimedId, String actorLabel) {
         return requireSelf(claimedId, SecurityUtils.currentUserId(), actorLabel);

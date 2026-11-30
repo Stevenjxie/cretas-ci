@@ -72,6 +72,8 @@ class QualityDispositionRuleServiceInventoryHookTest {
         lenient().when(executor.getFullName()).thenReturn("张质检");
         lenient().when(executor.getRole()).thenReturn("quality_manager");
         lenient().when(userRepository.findById(9L)).thenReturn(Optional.of(executor));
+        lenient().when(userRepository.findByIdAndFactoryId(org.mockito.ArgumentMatchers.eq(9L),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of(executor));
     }
 
     @Test
@@ -87,6 +89,51 @@ class QualityDispositionRuleServiceInventoryHookTest {
         service.executeDisposition(FACTORY_ID, inspection, DispositionAction.RELEASE, 9L, "质检合格放行");
 
         verify(dispositionInventoryService, times(1)).applyDisposition(inspection, DispositionAction.RELEASE, false);
+    }
+
+    @Test
+    @DisplayName("B260: 平台账号编号 9 与本厂质检员 9 撞号 → 按平台身份记执行人, 不查工厂 users、不记成张质检")
+    void platformPrincipalWithCollidingIdIsNotResolvedAsFactoryUser() {
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 9L, null, "platform_admin"));
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        when(approvalChainService.requiresApproval(eq(FACTORY_ID), eq(DecisionType.QUALITY_EXCEPTION), anyMap()))
+                .thenReturn(false);
+        when(decisionAuditService.logRuleExecution(anyString(), anyString(), anyString(), anyMap(), anyMap(),
+                anyList(), anyString(), anyLong(), anyString(), anyString()))
+                .thenReturn(DecisionAuditLog.builder().id("al-b260").build());
+        try {
+            service.executeDisposition(FACTORY_ID, inspection, DispositionAction.RELEASE, 9L, "放行");
+            verify(userRepository, never()).findById(any());
+            verify(userRepository, never()).findByIdAndFactoryId(any(), any());
+            org.mockito.ArgumentCaptor<String> name = org.mockito.ArgumentCaptor.forClass(String.class);
+            org.mockito.ArgumentCaptor<String> role = org.mockito.ArgumentCaptor.forClass(String.class);
+            verify(decisionAuditService).logRuleExecution(anyString(), anyString(), anyString(), anyMap(), anyMap(),
+                    anyList(), anyString(), eq(9L), name.capture(), role.capture());
+            org.assertj.core.api.Assertions.assertThat(name.getValue()).isEqualTo("平台管理员#9").isNotEqualTo("张质检");
+            org.assertj.core.api.Assertions.assertThat(role.getValue()).isEqualTo("platform_admin");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+
+        // 阴性对照: 同一个编号的工厂账号主体照常执行
+        org.springframework.mock.web.MockHttpServletRequest factoryRequest = new org.springframework.mock.web.MockHttpServletRequest();
+        factoryRequest.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 9L, FACTORY_ID, "quality_manager"));
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(factoryRequest));
+        try {
+            service.executeDisposition(FACTORY_ID, inspection, DispositionAction.RELEASE, 9L, "放行");
+            verify(userRepository).findByIdAndFactoryId(9L, FACTORY_ID);
+            verify(decisionAuditService).logRuleExecution(anyString(), anyString(), anyString(), anyMap(), anyMap(),
+                    anyList(), anyString(), eq(9L), eq("张质检"), anyString());
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     @Test

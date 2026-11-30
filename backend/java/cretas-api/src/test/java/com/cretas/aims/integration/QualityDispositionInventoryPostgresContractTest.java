@@ -434,6 +434,15 @@ class QualityDispositionInventoryPostgresContractTest {
             user.setRoleCode("quality_manager");
             return java.util.Optional.of(user);
         });
+        org.mockito.Mockito.when(users.findByIdAndFactoryId(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            User user = new User();
+            user.setId(call.getArgument(0));
+            user.setFactoryId(call.getArgument(1));
+            user.setFullName("质量经理");
+            user.setRoleCode("quality_manager");
+            return java.util.Optional.of(user);
+        });
     }
 
     private String submitSpecial(Fixture f, String action) {
