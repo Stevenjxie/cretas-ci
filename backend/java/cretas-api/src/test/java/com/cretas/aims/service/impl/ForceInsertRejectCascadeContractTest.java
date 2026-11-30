@@ -73,7 +73,7 @@ class ForceInsertRejectCascadeContractTest {
         User approver = new User();
         approver.setId(9L);
         approver.setFullName("QA生产经理");
-        when(users.findById(9L)).thenReturn(Optional.of(approver));
+        when(users.findByIdAndFactoryId(9L, F)).thenReturn(Optional.of(approver));
         when(slots.findByFactoryIdAndStatus(F, "selected")).thenReturn(List.of());
 
         planned = batch(5501L, "QA-PB-5501", ProductionBatchStatus.PLANNED);

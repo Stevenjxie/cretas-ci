@@ -129,8 +129,8 @@ class UrgentInsertForceInsertCanvasContractTest {
                 .thenReturn(new WorkerShiftAvailabilityCheck.Result(true, 0, 0, Set.of(), "ok"));
         scheduler = UrgentInsertTestSupport.okScheduler();
         UserRepository users = mock(UserRepository.class);
-        when(users.findById(SUBMITTER)).thenReturn(Optional.of(user(SUBMITTER, "提交人")));
-        when(users.findById(APPROVER)).thenReturn(Optional.of(user(APPROVER, "生产经理")));
+        when(users.findByIdAndFactoryId(eq(SUBMITTER), anyString())).thenReturn(Optional.of(user(SUBMITTER, "提交人")));
+        when(users.findByIdAndFactoryId(eq(APPROVER), anyString())).thenReturn(Optional.of(user(APPROVER, "生产经理")));
         approvalChain = mock(ApprovalChainService.class);
         engine = mock(WorkflowEngineService.class);
         settings = mock(FactorySettingsRepository.class);

@@ -156,7 +156,7 @@ class UrgentInsertMaterialPlanContractTest {
         com.cretas.aims.entity.User operator = new com.cretas.aims.entity.User();
         operator.setFullName("测试人");
         operator.setRoleCode("scheduler");
-        when(users.findById(anyLong())).thenReturn(Optional.of(operator));
+        when(users.findByIdAndFactoryId(anyLong(), anyString())).thenReturn(Optional.of(operator));
         service = UrgentInsertTestSupport.construct(UrgentInsertServiceImpl.class, Map.ofEntries(
                 Map.entry(UrgentInsertScheduleService.class, scheduler),
                 Map.entry(com.cretas.aims.repository.UserRepository.class, users),
