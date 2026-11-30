@@ -2655,24 +2655,34 @@ _VALUE_MAX_LEN = 24
 
 
 def _is_summary_label(value: str) -> bool:
-    """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name."""
-    from smartbi.services import upload_summary_rows as summary
+    """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name.
 
-    return summary.total_label(value) or summary._label(value) in summary._AVERAGES
+    Only the existing shared recognisers: upload_summary_rows (合计/总计/小计/Total/全部, 平均 ...) and the chart
+    label recogniser (Totale / Subtotale / 本页小计 / Grand Total ...). No list of its own.
+    """
+    from smartbi.services import upload_summary_rows as summary
+    from smartbi.services.insights.chart_facts import is_summary_label
+
+    return (summary.total_label(value) or summary._label(value) in summary._AVERAGES
+            or is_summary_label(value))
 
 
 def _category_columns(df: pd.DataFrame, field_meta: Optional[Sequence[dict]]) -> list:
-    """Text columns that field_meta does not declare as time or as a measure (a declared measure is not a category)."""
+    """Text columns of this table that are not declared as time.
+
+    A column declared as a measure is skipped only through its dtype: the header classifier calls 产量状态 / 成本中心
+    measures by keyword, but a text column holds categories whatever its header says, so it is still checked.
+    """
     roles = {f.get("original_name"): f for f in (field_meta or [])}
     out = []
     for col in df.columns:
         role = roles.get(col) or roles.get(str(col)) or {}
         series = df[col]
-        if role.get("is_time") or (role.get("is_measure") and not role.get("is_dimension")):
+        if role.get("is_time"):
             continue
         if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
                 or isinstance(series.dtype, pd.CategoricalDtype)):
-            continue
+            continue  # numeric / bool / datetime dtype: a real measure (or time), never a named category
         out.append(col)
     return out
 
@@ -2688,7 +2698,10 @@ def _summary_row_mask(df: pd.DataFrame, field_meta: Optional[Sequence[dict]], te
     2. a row whose label is the only filled category cell while the other category columns are filled elsewhere
        (Totale / Grand Total / 汇总 rows leave 车间 / 班次 blank);
     3. with a single category column (so 2 cannot apply): the first or last row, in a table of at least 4 rows,
-       whose every readable measure equals the sum of all other rows (a trailing / leading grand total).
+       whose every readable measure equals the sum of all other rows (a trailing / leading grand total);
+    4. a group subtotal (一车间小计 / Totale Linea 1 / Subtotale with 车间 / Reparto filled): a row that leaves a real
+       category column blank, and for one of its filled cells (the label), every readable measure equals the sum
+       of at least two other rows that agree with it on all its other filled cells and fill the blank column.
     """
     import numpy as np
 
@@ -2699,24 +2712,45 @@ def _summary_row_mask(df: pd.DataFrame, field_meta: Optional[Sequence[dict]], te
     found = summary.summary_rows(df, field_meta)
     if found.positions:
         mask[list(found.positions)] = True
+    roles = {f.get("original_name"): f for f in (field_meta or [])}
+    numeric = [c for c in df.columns
+               if pd.api.types.is_numeric_dtype(df[c].dtype) and not pd.api.types.is_bool_dtype(df[c].dtype)
+               and not (roles.get(c) or roles.get(str(c)) or {}).get("is_time")]
+    values = df[numeric].to_numpy(dtype=float, na_value=np.nan) if numeric else None
     if len(text_cols) >= 2:
         blank = {col: _blank(df[col]).to_numpy() for col in text_cols}
         filled = np.stack([~blank[c] for c in text_cols], axis=1)
+        cells = {col: df[col].astype(str).str.strip().to_numpy() for col in text_cols}
         lone = filled.sum(axis=1) == 1
-        for i in np.flatnonzero(lone):
+        for i in range(size):
             others = [j for j, c in enumerate(text_cols) if not filled[i, j]]
             rest = np.ones(size, dtype=bool)
             rest[i] = False
             # the blank columns must be real categories: filled in most of the other rows
-            if others and all(filled[rest, j].mean() >= 0.5 for j in others):
+            if not (others and all(filled[rest, j].mean() >= 0.5 for j in others)):
+                continue
+            if lone[i]:
                 mask[i] = True
+                continue
+            if values is None or mask[i]:
+                continue
+            own = np.isfinite(values[i])
+            if not own.any():
+                continue
+            filled_cols = [j for j in range(len(text_cols)) if filled[i, j]]
+            for label in filled_cols:
+                group = rest & ~mask & filled[:, others].all(axis=1)
+                for j in filled_cols:
+                    if j != label:
+                        group &= cells[text_cols[j]] == cells[text_cols[j]][i]
+                if group.sum() < 2:
+                    continue
+                expected = np.where(np.isfinite(values[group]), values[group], 0.0).sum(axis=0)[own]
+                if np.any(expected != 0) and bool(np.all(summary._matches(values[i, own], expected))):
+                    mask[i] = True
+                    break
     if len(text_cols) == 1 and size >= 4:
-        roles = {f.get("original_name"): f for f in (field_meta or [])}
-        numeric = [c for c in df.columns
-                   if pd.api.types.is_numeric_dtype(df[c].dtype) and not pd.api.types.is_bool_dtype(df[c].dtype)
-                   and not (roles.get(c) or roles.get(str(c)) or {}).get("is_time")]
-        if numeric:
-            values = df[numeric].to_numpy(dtype=float, na_value=np.nan)
+        if values is not None:
             finite = np.isfinite(values)
             totals = np.where(finite, values, 0.0).sum(axis=0)
             for i in (0, size - 1):
@@ -2849,9 +2883,31 @@ def _contains_covers(key: str, col: Optional[str], text: str, df: pd.DataFrame, 
     return key in kept and all(key in v for v in kept)
 
 
+# Plan keys that rank, cut or total the rows: a plan carrying any of them is not a plain listing.
+_NOT_PLAIN_LISTING_KEYS = ("metrics", "operation", "daily", "group_by", "sort_by", "limit", "include_total",
+                           "include_group_share", "include_ties", "breakdown_by", "breakdown_groups")
+
+
+def _plain_listing(plan, result) -> bool:
+    """A listing that shows every matched row as it is: nothing ranked, cut, totalled or aggregated.
+
+    Only then does the listed column show each of its values on the rows the answer prints. Judged from the plan's
+    structure and the executed result, never from the sentence.
+    """
+    if not isinstance(plan, dict) or result is None:
+        return False
+    if any(plan.get(k) for k in _NOT_PLAIN_LISTING_KEYS):
+        return False
+    return (getattr(result, "mode", None) == "rows" and not getattr(result, "totals", None)
+            and len(getattr(result, "rows", None) or ()) == getattr(result, "matched_rows", -1))
+
+
 def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Sequence[dict]],
-                        plan: dict) -> Optional[str]:
-    """A value of this table that the question names but the plan neither filters on nor groups by, else None."""
+                        plan: dict, result=None) -> Optional[str]:
+    """A value of this table that the question names but the plan neither filters on nor groups by, else None.
+
+    ``result`` is the executed result of the plan; without it (daily path) no listing counts as using a value.
+    """
     named = _named_categorical_values(question, df, field_meta)
     if not named:
         return None
@@ -2862,8 +2918,9 @@ def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Se
     # Column references count by the column execution resolves them to (产品名称 / product -> 产品 / Product).
     dimensions = {c for c in (_plan_column(d, columns) for d in used["dimensions"]) if c}
     source_columns = [c.casefold() for c in (_plan_column(s, columns) for s in used["columns"]) if c]
-    # A row listing (no aggregate) shows the listed column on every row, so each of its values is in the answer.
-    listing = isinstance(plan, dict) and not any(plan.get(k) for k in ("metrics", "operation", "daily"))
+    # A plain listing shows the listed column on every matched row, so each of its values is in the answer.
+    # A sorted / cut / totalled one computes over rows it does not show (夜班最高的一条, 列出夜班产量总共多少).
+    listing = _plain_listing(plan, result)
     listed = {c for c in (_plan_column(s, columns) for s in used["listed"]) if c} if listing else set()
     for value, holders in named.items():
         key = value.casefold()
@@ -3114,7 +3171,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 continue
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=plan,
                                     refusal=_refusal_of(e))
-        if intent in ("compute", "query") and (dropped := dropped_named_value(question, df, field_meta, plan)):
+        if intent in ("compute", "query") and (
+                dropped := dropped_named_value(question, df, field_meta, plan, result=res)):
             # Post-check on a plan that is about to be answered (a plan the existing strict check sends back
             # for a wrong value keeps that retry): the question names a value of this very table that the plan
             # drops, so computing would answer a different question. Refuse by name; never cached.

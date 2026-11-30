@@ -261,15 +261,16 @@ def _status_meta(role):
             {"original_name": "产线", "is_dimension": True}, {"original_name": "产量", "is_measure": True}]
 
 
-async def test_text_column_declared_a_measure_is_not_a_category():
-    # R1 (test_weimei_retest_r4b p1_5): the upload's field_meta declares 结论 a measure, so its text is not a
-    # category value the post-check holds the plan to; the same column declared a dimension is held to it.
+@pytest.mark.parametrize("role", ["measure", "dimension"])
+async def test_text_column_declared_a_measure_is_still_a_category(role):
+    # Round 4 (review3 B2) replaces round 3's exemption: field_meta calling the text column 结论 a measure does not
+    # make 计划外生产 stop being a value of this table. The plan swapped it for Outside: refuse by name either way.
     plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "Outside"}]}
     question = "10月计划vs实产里哪些是计划外生产？"
-    outcome, _ = await _ask(question, plan, PLAN_STATUS, _status_meta("measure"))
-    assert outcome.kind == "computed" and outcome.result is not None
-    outcome, _ = await _ask(question, plan, PLAN_STATUS, _status_meta("dimension"))
+    outcome, calls = await _ask(question, plan, PLAN_STATUS, _status_meta(role))
+    assert len(calls) == 1
     assert outcome.kind == "refuse" and "计划外生产" in outcome.text
+    assert outcome.result is None and not outcome.facts
 
 
 STATUS_ROWS = pd.DataFrame([
@@ -376,3 +377,171 @@ async def test_total_label_alone_marks_a_summary_row_the_sums_cannot_verify():
     ])], ignore_index=True)
     outcome, _ = await _ask("产量合计是多少", SUM_PRODUCTION, frame, META)
     assert outcome.kind == "computed" and outcome.result is not None, outcome.text
+
+
+# ============ Round 4 (review3): B1 listing exemption, B2 measure exemption, p1_5 swap shape, S1 subtotals ============
+
+NIGHT_TABLE = pd.DataFrame(
+    [{"日期": f"2026-10-{i + 1:02d}", "班次": "白班", "产品": "A产品" if i % 2 else "B产品", "产量": 100.0 + i}
+     for i in range(10)]
+    + [{"日期": "2026-10-11", "班次": "夜班", "产品": "A产品", "产量": 5.0},
+       {"日期": "2026-10-12", "班次": "夜班", "产品": "B产品", "产量": 7.0}])
+NIGHT_META = [{"original_name": "日期", "is_time": True}, {"original_name": "班次", "is_dimension": True},
+              {"original_name": "产品", "is_dimension": True}, {"original_name": "产量", "is_measure": True}]
+
+
+@pytest.mark.parametrize("question, plan", [
+    # L1: the default listing cuts at 10 rows, so the 夜班 rows are not even shown
+    ("夜班有几条记录？列出来", {"intent": "compute", "columns": ["日期", "班次", "产品", "产量"]}),
+    # L2: ranked over every row, the top row is a 白班 row
+    ("夜班产量最高的是哪一条", {"intent": "compute", "columns": ["日期", "班次", "产量"], "sort_by": "产量", "limit": 1}),
+    # L3: sorted listing + 总共 totals every row (1057)
+    ("列出夜班的产量，总共多少", {"intent": "compute", "columns": ["班次", "产量"], "sort_by": "产量"}),
+    # L4: lowest 3 over every row mixes in a 白班 row
+    ("夜班产量最低的3条", {"intent": "compute", "columns": ["日期", "班次", "产量"], "sort_by": "产量",
+                         "descending": False, "limit": 3}),
+], ids=["L1", "L2", "L3", "L4"])
+async def test_listing_that_ranks_cuts_or_totals_does_not_use_the_shown_value(question, plan):
+    outcome, calls = await _ask(question, plan, NIGHT_TABLE, NIGHT_META)
+    assert len(calls) == 1
+    assert outcome.kind == "refuse" and "夜班" in outcome.text, outcome.text
+    assert outcome.result is None and not outcome.facts
+
+
+async def test_listing_filtered_by_the_value_still_computes():
+    plan = {"intent": "compute", "columns": ["日期", "班次", "产量"],
+            "filters": [{"col": "班次", "op": "==", "value": "夜班"}]}
+    outcome, _ = await _ask("夜班有几条记录？列出来", plan, NIGHT_TABLE, NIGHT_META)
+    assert outcome.kind == "computed" and outcome.result.matched_rows == 2
+
+
+def test_listing_exemption_needs_the_executed_result():
+    # without the executed result (daily path) a listing never counts as using the value
+    assert dropped_named_value("是否有『正常』状态？", STATUS_ROWS, STATUS_META, {"columns": ["状态"]}) == "正常"
+
+
+def _classifier_meta(frame):
+    from smartbi.services.field_classifier import classify_column
+
+    out = []
+    for col in frame.columns:
+        dtype = "NUMERIC" if pd.api.types.is_numeric_dtype(frame[col]) else ("DATE" if col == "日期" else "TEXT")
+        r = classify_column(col, dtype, None)
+        out.append({"original_name": col, "is_measure": r["is_measure"], "is_dimension": r["is_dimension"],
+                    "is_time": r["is_time"]})
+    return out
+
+
+STATE_TABLE = pd.DataFrame([
+    {"日期": "2026-10-01", "产量状态": "达标", "成本中心": "冷加工", "产量": 10.0},
+    {"日期": "2026-10-02", "产量状态": "未达标", "成本中心": "热加工", "产量": 20.0},
+    {"日期": "2026-10-03", "产量状态": "达标", "成本中心": "热加工", "产量": 30.0},
+    {"日期": "2026-10-04", "产量状态": "未达标", "成本中心": "冷加工", "产量": 40.0},
+])
+
+
+@pytest.mark.parametrize("question, value, column, expected", [
+    ("未达标的产量合计是多少", "未达标", "产量状态", 60.0), ("冷加工的产量合计是多少", "冷加工", "成本中心", 50.0),
+])
+async def test_text_column_the_classifier_calls_a_measure_is_still_checked(question, value, column, expected):
+    meta = _classifier_meta(STATE_TABLE)
+    role = next(f for f in meta if f["original_name"] == column)
+    assert role["is_measure"] and not role["is_dimension"], "precondition: the header classifier says measure"
+    outcome, calls = await _ask(question, TOTAL_PRODUCTION, STATE_TABLE, meta)
+    assert len(calls) == 1
+    assert outcome.kind == "refuse" and value in outcome.text and outcome.result is None
+    plan = {**TOTAL_PRODUCTION, "filters": [{"col": column, "op": "==", "value": value}]}
+    outcome, _ = await _ask(question, plan, STATE_TABLE, meta)
+    assert outcome.kind == "computed" and outcome.result.rows == [[expected]]
+
+
+def test_numeric_measure_column_is_never_a_category():
+    frame = pd.DataFrame([{"班次": "白班", "产量": 1.0}, {"班次": "夜班", "产量": 2.0}])
+    meta = [{"original_name": "班次", "is_dimension": True}, {"original_name": "产量", "is_measure": True}]
+    assert _named_categorical_values("产量 2.0 是多少", frame, meta) == {}
+
+
+async def test_p1_5_swap_shape_refuses_by_name():
+    # test_weimei_retest_r4b p1_5, third call as originally written: the question names 计划外生产, row 0 of the new
+    # upload holds it, and the plan filters Outside. That is a silent value swap, so it is refused by name.
+    from tests.test_weimei_retest_r3b import PLAN_FIELDS, plan_rows
+
+    rows = [dict(r, 结论="计划外生产" if i == 0 else "Outside") for i, r in enumerate(plan_rows())]
+    frame = pd.DataFrame(rows)
+    meta = [{"original_name": n, "is_measure": m, "is_dimension": d, "is_time": t} for n, m, d, t in PLAN_FIELDS]
+    plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "Outside"}]}
+    outcome, calls = await _ask("10月计划vs实产里哪些是计划外生产？", plan, frame, meta)
+    assert len(calls) == 1
+    assert outcome.kind == "refuse" and "计划外生产" in outcome.text
+    assert outcome.result is None and not outcome.facts
+
+
+def _zh_workshops(extra):
+    return pd.DataFrame([
+        {"日期": "2026-10-01", "车间": "一车间", "班次": "白班", "产品": "A产品", "产量": 10.0},
+        {"日期": "2026-10-01", "车间": "二车间", "班次": "夜班", "产品": "B产品", "产量": 20.0},
+        {"日期": "2026-10-02", "车间": "二车间", "班次": "夜班", "产品": "A产品", "产量": 30.0},
+        {"日期": "2026-10-02", "车间": "一车间", "班次": "白班", "产品": "B产品", "产量": 40.0},
+    ] + extra)
+
+
+def _it_lines(extra):
+    return pd.DataFrame([
+        {"Data": "2026-10-01", "Reparto": "Linea 1", "Turno": "Giorno", "Prodotto": "Pasta", "Quantita": 10.0},
+        {"Data": "2026-10-01", "Reparto": "Linea 2", "Turno": "Notte", "Prodotto": "Pizza", "Quantita": 20.0},
+        {"Data": "2026-10-02", "Reparto": "Linea 2", "Turno": "Notte", "Prodotto": "Pasta", "Quantita": 30.0},
+        {"Data": "2026-10-02", "Reparto": "Linea 1", "Turno": "Giorno", "Prodotto": "Pizza", "Quantita": 40.0},
+    ] + extra)
+
+
+def _dim_meta(frame, time=("日期", "Data")):
+    return [{"original_name": c, "is_time": True} if c in time
+            else {"original_name": c, "is_measure": True} if pd.api.types.is_numeric_dtype(frame[c])
+            else {"original_name": c, "is_dimension": True} for c in frame.columns]
+
+
+SUM_IT = {"intent": "compute", "metrics": [{"name": "Somma", "func": "sum", "col": "Quantita"}]}
+
+
+@pytest.mark.parametrize("frame, question, plan, real_value", [
+    # SN8: Subtotale per Reparto (Reparto filled) + Totale
+    (_it_lines([{"Data": "2026-10-02", "Reparto": "Linea 1", "Turno": "Subtotale", "Prodotto": "", "Quantita": 50.0},
+                {"Data": "2026-10-02", "Reparto": "Linea 2", "Turno": "Subtotale", "Prodotto": "", "Quantita": 50.0},
+                {"Data": "2026-10-02", "Reparto": "", "Turno": "", "Prodotto": "Totale", "Quantita": 100.0}]),
+     "Subtotale e totale per reparto",
+     {"intent": "compute", "group_by": ["Reparto"], "metrics": [{"name": "q", "func": "sum", "col": "Quantita"}]},
+     "Pizza"),
+    # SN9: 一车间小计 with 车间 filled, found by its sums
+    (_zh_workshops([{"日期": "2026-10-02", "车间": "一车间", "班次": "一车间小计", "产品": "", "产量": 50.0}]),
+     "一车间小计产量是多少", TOTAL_PRODUCTION, "B产品"),
+    # SN10: Totale Linea 1 with Reparto filled, no grand total
+    (_it_lines([{"Data": "2026-10-02", "Reparto": "Linea 1", "Turno": "Totale Linea 1", "Prodotto": "",
+                 "Quantita": 50.0}]),
+     "Quanto vale Totale Linea 1?", SUM_IT, "Pizza"),
+    # SN12: single category column, only 3 rows, trailing Totale
+    (pd.DataFrame([{"Prodotto": "Pasta", "Quantita": 10.0}, {"Prodotto": "Pizza", "Quantita": 20.0},
+                   {"Prodotto": "Totale", "Quantita": 30.0}]),
+     "Totale quantita", SUM_IT, "Pizza"),
+    # SN13: single category column, trailing 全部 that does not equal the sum
+    (pd.DataFrame([{"产品": "A产品", "产量": 10.0}, {"产品": "B产品", "产量": 20.0}, {"产品": "C产品", "产量": 30.0},
+                   {"产品": "D产品", "产量": 40.0}, {"产品": "全部", "产量": 99.0}]),
+     "全部产品产量", TOTAL_PRODUCTION, "B产品"),
+], ids=["SN8-Subtotale", "SN9-group-subtotal-zh", "SN10-Totale-Linea-1", "SN12-3-row-Totale", "SN13-all-row"])
+async def test_subtotal_rows_are_not_named_values(frame, question, plan, real_value):
+    meta = _dim_meta(frame)
+    outcome, _ = await _ask(question, plan, frame, meta)
+    assert outcome.kind == "computed" and outcome.result is not None, outcome.text
+    # the same table still refuses a real value the plan drops
+    outcome, _ = await _ask(f"{question} {real_value}", plan, frame, meta)
+    assert outcome.kind == "refuse" and real_value in outcome.text
+
+
+def test_a_detail_row_whose_sum_matches_only_one_other_row_is_not_a_subtotal():
+    # the group-subtotal rule needs at least two detail rows: one matching row is a coincidence, not a subtotal
+    frame = pd.DataFrame([
+        {"车间": "一车间", "班次": "白班", "产品": "A产品", "产量": 10.0},
+        {"车间": "二车间", "班次": "夜班", "产品": "B产品", "产量": 20.0},
+        {"车间": "二车间", "班次": "中班", "产品": "", "产量": 20.0},
+        {"车间": "一车间", "班次": "夜班", "产品": "C产品", "产量": 5.0},
+    ])
+    assert "中班" in _named_categorical_values("中班的产量", frame, _dim_meta(frame))
