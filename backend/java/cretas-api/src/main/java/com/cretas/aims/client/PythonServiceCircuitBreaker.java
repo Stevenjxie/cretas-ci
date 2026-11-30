@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 实现 CLOSED → OPEN → HALF_OPEN → CLOSED 状态机，
  * 当 Python 服务连续失败达到阈值后自动熔断，避免级联超时。
  *
- * 线程安全：使用 AtomicReference + AtomicInteger 实现无锁状态管理。
+ * 线程安全：状态转换和探测资格由同步方法保护。
  *
  * @author Cretas Team
  * @version 1.0.0
@@ -60,17 +60,34 @@ public class PythonServiceCircuitBreaker {
     @Value("${python-smartbi.circuit-breaker.success-threshold-in-half-open:2}")
     private int successThresholdInHalfOpen;
 
+    private long halfOpenGeneration;
+
+    public static final class CallPermit {
+        private final boolean halfOpen;
+        private final long generation;
+        private boolean released;
+
+        private CallPermit(boolean halfOpen, long generation) {
+            this.halfOpen = halfOpen;
+            this.generation = generation;
+        }
+    }
+
     /**
      * 判断当前是否允许发起调用
      *
      * @return true 如果允许调用（CLOSED 或 HALF_OPEN 且未超过探测上限）
      */
-    public boolean isCallPermitted() {
+    public synchronized boolean isCallPermitted() {
+        return acquireCallPermit() != null;
+    }
+
+    public synchronized CallPermit acquireCallPermit() {
         CircuitState currentState = state.get();
 
         switch (currentState) {
             case CLOSED:
-                return true;
+                return new CallPermit(false, halfOpenGeneration);
 
             case OPEN:
                 // 检查是否已超过熔断等待时间，可以转为 HALF_OPEN
@@ -78,21 +95,39 @@ public class PythonServiceCircuitBreaker {
                 if (elapsed >= openDurationMs) {
                     if (state.compareAndSet(CircuitState.OPEN, CircuitState.HALF_OPEN)) {
                         halfOpenCallCount.set(0);
+                        halfOpenGeneration++;
                         consecutiveSuccessesInHalfOpen.set(0);
                         lastStateChangeTime.set(System.currentTimeMillis());
                         log.warn("熔断器状态转换: OPEN → HALF_OPEN (等待 {}ms 后允许探测)", elapsed);
                     }
                     // 转换成功后允许调用（作为第一个探测）
-                    return halfOpenCallCount.incrementAndGet() <= halfOpenMaxCalls;
+                    return acquireHalfOpenPermit();
                 }
-                return false;
+                return null;
 
             case HALF_OPEN:
                 // 限制半开状态下的并发探测数
-                return halfOpenCallCount.incrementAndGet() <= halfOpenMaxCalls;
+                return acquireHalfOpenPermit();
 
             default:
-                return false;
+                return null;
+        }
+    }
+
+    private CallPermit acquireHalfOpenPermit() {
+        if (halfOpenCallCount.get() >= halfOpenMaxCalls) return null;
+        halfOpenCallCount.incrementAndGet();
+        return new CallPermit(true, halfOpenGeneration);
+    }
+
+    /** Release only the slot acquired by this call in the current half-open generation. */
+    public synchronized void releaseNeutral(CallPermit permit) {
+        if (permit != null && !permit.released) {
+            permit.released = true;
+            if (permit.halfOpen && state.get() == CircuitState.HALF_OPEN
+                    && permit.generation == halfOpenGeneration) {
+                halfOpenCallCount.decrementAndGet();
+            }
         }
     }
 
@@ -102,7 +137,7 @@ public class PythonServiceCircuitBreaker {
      * CLOSED 状态：重置连续失败计数
      * HALF_OPEN 状态：累加连续成功计数，达到阈值则转为 CLOSED
      */
-    public void recordSuccess() {
+    public synchronized void recordSuccess() {
         totalRequests.incrementAndGet();
         CircuitState currentState = state.get();
 
@@ -128,7 +163,7 @@ public class PythonServiceCircuitBreaker {
      * CLOSED 状态：累加连续失败计数，达到阈值则转为 OPEN
      * HALF_OPEN 状态：任何失败立即转为 OPEN
      */
-    public void recordFailure() {
+    public synchronized void recordFailure() {
         totalRequests.incrementAndGet();
         totalFailures.incrementAndGet();
         CircuitState currentState = state.get();

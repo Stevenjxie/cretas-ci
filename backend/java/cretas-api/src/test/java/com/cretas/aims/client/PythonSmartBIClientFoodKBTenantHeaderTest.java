@@ -206,6 +206,103 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         assertThat(breaker.getMetrics()).containsEntry("totalFailures", 2L);
     }
 
+    @Test
+    void policyRejectionsKeepRealFailureCount() throws Exception {
+        MockWebServer server = startServer();
+        PythonSmartBIClient client = newClient(server);
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        setBreakerField(breaker, "failureThreshold", 3);
+        for (int i = 0; i < 2; i++) {
+            server.enqueue(json("{} ").setResponseCode(503));
+            client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        }
+        server.enqueue(policy(403));
+        assertThat(client.submitFoodKBFeedback(FACTORY, Map.of("query", "q")))
+                .containsEntry("reason", "FOOD_KB_IDENTITY_DENIED");
+        assertThat(breaker.getMetrics()).containsEntry("consecutiveFailures", 2).containsEntry("totalFailures", 2L);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+    }
+
+    @Test
+    void halfOpenPolicyIsNeutralAndReleasesSlotUntilRealSuccessOrFailure() throws Exception {
+        MockWebServer server = startServer();
+        PythonSmartBIClient client = newClient(server);
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        setBreakerField(breaker, "failureThreshold", 1);
+        setBreakerField(breaker, "openDurationMs", 60000L);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+        expireOpen(breaker);
+        for (int i = 0; i < 6; i++) {
+            int status = i % 2 == 0 ? 503 : 403;
+            server.enqueue(policy(status));
+            Map<String, Object> result = i % 2 == 0 ? client.logFoodKBQuery(FACTORY, Map.of("query", "q"))
+                    : client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+            assertThat(result).containsEntry("reason", status == 503 ? "FOOD_KB_WRITES_PAUSED" : "FOOD_KB_IDENTITY_DENIED");
+            assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+            assertThat(breaker.getMetrics()).containsEntry("consecutiveFailures", 1).containsEntry("totalFailures", 1L);
+        }
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        assertThat(client.queryFoodKnowledge(FACTORY, "q", null, 5)).containsEntry("success", true);
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+        server.enqueue(policy(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        assertThat(client.queryFoodKnowledge(FACTORY, "q", null, 5)).containsEntry("success", true);
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.CLOSED);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        expireOpen(breaker);
+        server.enqueue(policy(403));
+        client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+        assertThat(breaker.getMetrics()).containsEntry("totalFailures", 3L);
+        assertThat(server.getRequestCount()).isEqualTo(13);
+    }
+
+    @Test
+    void staleOrRepeatedNeutralReleaseCannotFreeAnotherProbe() throws Exception {
+        PythonServiceCircuitBreaker breaker = breaker();
+        setBreakerField(breaker, "failureThreshold", 1);
+        setBreakerField(breaker, "openDurationMs", 60000L);
+        PythonServiceCircuitBreaker.CallPermit closedPermit = breaker.acquireCallPermit();
+        breaker.recordFailure();
+        expireOpen(breaker);
+        PythonServiceCircuitBreaker.CallPermit oldPermit = breaker.acquireCallPermit();
+        breaker.recordFailure();
+        expireOpen(breaker);
+        PythonServiceCircuitBreaker.CallPermit current1 = breaker.acquireCallPermit();
+        PythonServiceCircuitBreaker.CallPermit current2 = breaker.acquireCallPermit();
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(closedPermit);
+        breaker.releaseNeutral(oldPermit);
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(current1);
+        PythonServiceCircuitBreaker.CallPermit replacement = breaker.acquireCallPermit();
+        assertThat(replacement).isNotNull();
+        breaker.releaseNeutral(current1);
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(current2);
+        breaker.releaseNeutral(replacement);
+    }
+
+    private static MockResponse policy(int status) {
+        String reason = status == 503 ? "FOOD_KB_WRITES_PAUSED" : "FOOD_KB_IDENTITY_DENIED";
+        return json("{\"detail\":{\"reason\":\"" + reason + "\"}}").setResponseCode(status);
+    }
+
+    private static void expireOpen(PythonServiceCircuitBreaker breaker) {
+        java.util.concurrent.atomic.AtomicLong time = (java.util.concurrent.atomic.AtomicLong)
+                ReflectionTestUtils.getField(breaker, "lastStateChangeTime");
+        time.set(System.currentTimeMillis() - 120000L);
+    }
+
     // ---------------------------------------------------------------
 
     private MockWebServer startServer() throws IOException {
@@ -242,6 +339,8 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         PythonServiceCircuitBreaker breaker = new PythonServiceCircuitBreaker();
         setBreakerField(breaker, "failureThreshold", 100);
         setBreakerField(breaker, "openDurationMs", 100L);
+        setBreakerField(breaker, "halfOpenMaxCalls", 2);
+        setBreakerField(breaker, "successThresholdInHalfOpen", 2);
         return breaker;
     }
 

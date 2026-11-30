@@ -954,7 +954,8 @@ public class PythonSmartBIClient {
      */
     private <T> T executeWithRetry(Request request, Class<T> responseType) throws IOException {
         // 熔断器检查：如果熔断中，立即快速失败
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(),
                     circuitBreaker.getRemainingOpenTimeMs());
@@ -971,7 +972,7 @@ public class PythonSmartBIClient {
                 return result;
             } catch (IOException e) {
                 if (e instanceof FoodKBPolicyException) {
-                    circuitBreaker.recordSuccess();
+                    circuitBreaker.releaseNeutral(permit);
                     throw e;
                 }
                 lastException = e;
