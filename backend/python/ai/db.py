@@ -221,15 +221,29 @@ def _perm_codes(r: Dict[str, Any]) -> List[str]:
 
 
 def _is_write_row(r: Dict[str, Any]) -> bool:
-    """写意图判定 (镜像 Java WriteGuardService.isWriteIntent 的意图侧口径):
-    sensitivity HIGH/CRITICAL, 或任一 required_permission 码的 action 段为
-    write/read_write。判定仅用于目录过滤 (UX 层); 执行期强制在 Java。"""
+    """Python 识别层的写意图判定 (⛔ 不是 Java 的镜像, 口径差异见下)。
+
+    判写: sensitivity HIGH/CRITICAL; 或 required_permission 里**所有**带 action 段
+    (``模块:动作``) 的码都是写级 (write/read_write)。required_permission 逗号分隔是
+    「任一即可」的接受列表 (P1-M), 只要有一个读级替代码 (如 REPORT_INVENTORY 的
+    ``finance:read,finance:read_write,procurement:price:view``), 持读级码的人就能办,
+    这个意图就不是写 (AI-DECISION-FIX4-1130: 旧口径「任一码写级即写」把它判成写,
+    组合退路把「查库存」转成三选一按钮)。
+
+    与 Java ``WriteGuardService.isWriteIntent`` 的差异 (逐条登记在
+    tests/test_ai_decision_fix4_write_parity.py 的 PARITY_EXCEPTIONS, 由同一份目录 +
+    迁移逐行比对钉住):
+    - 敏感级别条两边相同 (HIGH/CRITICAL ⇒ 写)。
+    - Java 第二条看意图码写动词后缀 (_CREATE/_COMPLETE/...), Python 看权限码级别。
+      没登记权限码的后缀写意图 (CLOCK_IN 等) Python 判读; 权限码全写级但码名无写后缀的
+      (FREE_GIFT_INBOUND 等) Python 判写。
+    这里的结论只影响识别层 (目录 READ/OPERATE 过滤、退路 decide_v3 用读/写阈值);
+    执行期写闸 / 写确认 / 权限闸以 Java 为准 (isWriteIntentDeclarationAware + 工具声明)。
+    """
     if str(r.get("sensitivity_level") or "").upper() in _WRITE_SENSITIVITY:
         return True
-    for perm in _perm_codes(r):
-        if ":" in perm and perm.split(":", 1)[1] in _WRITE_PERMISSION_ACTIONS:
-            return True
-    return False
+    actions = [p.split(":", 1)[1] for p in _perm_codes(r) if ":" in p]
+    return bool(actions) and all(a in _WRITE_PERMISSION_ACTIONS for a in actions)
 
 
 def filter_rows_by_rw_mode(
