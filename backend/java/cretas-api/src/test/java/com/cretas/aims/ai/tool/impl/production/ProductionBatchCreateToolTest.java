@@ -54,6 +54,10 @@ class ProductionBatchCreateToolTest {
     @Mock
     private SalesOrderItemRepository salesOrderItemRepository;
 
+    /** B285-N1 工厂开关: 无设置行 = 关 = 只抵本单。 */
+    @Mock
+    private com.cretas.aims.repository.FactorySettingsRepository factorySettingsRepository;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 

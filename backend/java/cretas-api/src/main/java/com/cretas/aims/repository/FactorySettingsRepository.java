@@ -69,6 +69,12 @@ public interface FactorySettingsRepository extends JpaRepository<FactorySettings
     Boolean findBlockStartOnOpenShortageByFactoryId(@Param("factoryId") String factoryId);
 
     /**
+     * B285-N1 超出来源订单的在产是否抵其他订单 (V20261201_40)。无 settings 行时返回 null —— 调用方按 false 处理 (只抵本单)。
+     */
+    @Query("SELECT f.wipOverflowOffsetsOtherOrders FROM FactorySettings f WHERE f.factoryId = :factoryId")
+    Boolean findWipOverflowOffsetsOtherOrdersByFactoryId(@Param("factoryId") String factoryId);
+
+    /**
      * 工厂级「允许本人审批」开关 (V20261110_47)。无 settings 行时返回 null —— 调用方按 false 处理 (四眼照旧)。
      */
     @Query("SELECT f.allowSelfApproval FROM FactorySettings f WHERE f.factoryId = :factoryId")

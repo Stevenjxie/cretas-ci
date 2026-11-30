@@ -163,6 +163,10 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                                 "type", "array",
                                 "items", Map.of("type", "string"),
                                 "description", "只看这些产品 (取自上一轮回答里列出的产品名, 如「这三个产品」); 不传则看全部缺产产品"
+                        ),
+                        ProductionWipOverflowPolicy.PARAM, Map.of(
+                                "type", "boolean",
+                                "description", ProductionWipOverflowPolicy.PARAM_DESCRIPTION
                         )
                 ),
                 "required", List.of()
@@ -245,9 +249,16 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         //    只抵扣当前范围可见需求能归属的在产 (SEC-SURFACE R4)
         List<ProductionBatch> recentBatches = productionBatchRepository
                 .findByFactoryIdAndCreatedAtAfter(factoryId, LocalDateTime.now().minusDays(30));
-        ProductionOrderWorkInProgress.credit(factoryId, recentBatches, pendingByProduct, creators,
-                        productionPlanRepository)
-                .forEach((product, quantity) -> demandByProduct.get(product).addInProgress(quantity));
+        //    B285-N1: 超出来源订单的部分只有全厂范围且 (工厂开关开 / 用户本次明确选挪用) 才抵其他订单
+        var wipPolicy = ProductionWipOverflowPolicy.resolve(creators == null,
+                Boolean.TRUE.equals(factorySettingsRepository.findWipOverflowOffsetsOtherOrdersByFactoryId(factoryId)),
+                getBoolean(params, ProductionWipOverflowPolicy.PARAM));
+        var wip = ProductionOrderWorkInProgress.credit(factoryId, recentBatches, pendingByProduct, creators,
+                productionPlanRepository, wipPolicy.overflow());
+        wip.credited().forEach((product, quantity) -> demandByProduct.get(product).addInProgress(quantity));
+        var wipQuestions = ProductionWipOverflowPolicy.questions(wipPolicy, wip.hasExcess(),
+                ProductionWipOverflowPolicy.canEditConfig(subject, factoryId));
+        BigDecimal wipExcess = wip.excess().values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
 
         // 4. 待交订单按交期判断逾期；在产量只影响是否需要新排产。
         LocalDate today = factoryToday(factoryId);
@@ -288,7 +299,10 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 appendOverdueOrders(text, overdueOrders, today);
                 text.append(say("checkActiveBatches"));
             }
-            return buildSimpleResult(text.toString(), buildEmptyEnvelope());
+            Map<String, Object> covered = buildEmptyEnvelope();
+            ProductionWipOverflowPolicy.annotate(covered, wipPolicy, wipExcess, wipQuestions);
+            ProductionWipOverflowPolicy.appendText(text, wipPolicy, wipQuestions);
+            return buildSimpleResult(text.toString(), covered);
         }
 
         // 5. 仅有净缺口的产品进入排产表，人数和班次按产线配置折算。
@@ -321,6 +335,8 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         Map<String, Object> data = new HashMap<>();
         data.put("totalCount", rows.size());
         data.put("products", rows);
+        ProductionWipOverflowPolicy.annotate(data, wipPolicy, wipExcess, wipQuestions);
+        ProductionWipOverflowPolicy.appendText(text, wipPolicy, wipQuestions);
         return buildSimpleResult(text.toString(), data);
     }
 

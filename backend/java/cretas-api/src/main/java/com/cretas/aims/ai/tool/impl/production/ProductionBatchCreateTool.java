@@ -10,6 +10,7 @@ import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
@@ -76,6 +77,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
     @Autowired
     private BusinessRowScope businessRowScope;
 
+    @Autowired
+    private FactorySettingsRepository factorySettingsRepository;
+
     @Override
     public String getToolName() {
         return "production_batch_create";
@@ -112,6 +116,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         properties.put("salesOrderId", Map.of(
                 "type", "string",
                 "description", "关联的销售订单ID (可选, 优先用于幂等 + R2 context)"));
+        properties.put(ProductionWipOverflowPolicy.PARAM, Map.of(
+                "type", "boolean",
+                "description", ProductionWipOverflowPolicy.PARAM_DESCRIPTION));
         properties.put("testRun", Map.of(
                 "type", "boolean",
                 "description", "标记测试运行 (Playwright E2E 用), 默认 false"));
@@ -199,6 +206,7 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         result.put("unit", vc.unit);
         result.put("salesOrderId", vc.salesOrderId);
         result.put("salesOrderNumber", vc.salesOrderNumber);
+        ProductionWipOverflowPolicy.annotate(result, vc.wipPolicy, vc.wipExcess, vc.wipQuestions);
 
         String msg = String.format(
                 "预览创建批次 — %s (产品 %s), 计划起产 %s %s, 排程 %s, 生产线 %s. " +
@@ -211,7 +219,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                 ProductionLineLabels.display(vc.productionLine),
                 vc.netShortage.stripTrailingZeros().toPlainString(),
                 vc.inProgress.stripTrailingZeros().toPlainString());
-        result.put("message", msg);
+        StringBuilder text = new StringBuilder(msg);
+        ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipQuestions);
+        result.put("message", text.toString());
         return result;
     }
 
@@ -294,12 +304,13 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         result.put("scheduledDate", vc.scheduledDate.toString());
         result.put("productionLine", vc.productionLine);
         result.put("actionHint", "/production/batches/" + saved.getId());
+        result.put("wipPolicy", vc.wipPolicy.describe());
         result.put("message", String.format(
                 "已创批次 %s 计划起产 %s %s — 前往生产计划: /production/batches/%s",
                 saved.getBatchNumber(),
                 vc.quantity.stripTrailingZeros().toPlainString(),
                 vc.unit,
-                saved.getId()));
+                saved.getId()) + (vc.wipPolicy.allScope() ? "\n" + vc.wipPolicy.label() : ""));
         return result;
     }
 
@@ -361,16 +372,26 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
             vc.salesOrderNumber = order.getOrderNumber();
         }
 
+        // B285-N1: 在产口径只由规则决定 (数据范围 / 工厂开关 / 用户本次明确回答)
+        vc.wipPolicy = ProductionWipOverflowPolicy.resolve(creators == null,
+                Boolean.TRUE.equals(factorySettingsRepository.findWipOverflowOffsetsOtherOrdersByFactoryId(factoryId)),
+                getBoolean(params, ProductionWipOverflowPolicy.PARAM));
         // 计算 maxAllowed (净缺量)
         computeMaxAllowed(factoryId, vc, creators);
+        vc.wipQuestions = ProductionWipOverflowPolicy.questions(vc.wipPolicy, vc.wipExcess.signum() > 0,
+                ProductionWipOverflowPolicy.canEditConfig(subject, factoryId));
         if (vc.quantity.compareTo(vc.maxAllowed) > 0) {
-            vc.errorResult = buildErr(String.format(
+            StringBuilder text = new StringBuilder(String.format(
                     "起产量 %s 超过当前净缺量上限 %s — 已扣已发货 %s 和在产 %s. 请减少数量或先取消在产批次.",
                     vc.quantity.stripTrailingZeros().toPlainString(),
                     vc.maxAllowed.stripTrailingZeros().toPlainString(),
                     vc.totalDemand.stripTrailingZeros().toPlainString(),
-                    vc.inProgress.stripTrailingZeros().toPlainString()),
-                    "QUANTITY_EXCEEDS_MAX");
+                    vc.inProgress.stripTrailingZeros().toPlainString()));
+            ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipQuestions);
+            vc.errorResult = buildErr(text.toString(), "QUANTITY_EXCEEDS_MAX");
+            vc.errorResult.put("maxAllowed", vc.maxAllowed);
+            vc.errorResult.put("inProgressQuantity", vc.inProgress);
+            ProductionWipOverflowPolicy.annotate(vc.errorResult, vc.wipPolicy, vc.wipExcess, vc.wipQuestions);
             return vc;
         }
         return vc;
@@ -411,9 +432,10 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
         List<ProductionBatch> recent = productionBatchRepository
                 .findByFactoryIdAndCreatedAtAfter(factoryId, cutoff);
-        BigDecimal inProg = ProductionOrderWorkInProgress.credit(factoryId, recent,
-                        Map.of(vc.productTypeId, pendingByOrder), creators, productionPlanRepository)
-                .getOrDefault(vc.productTypeId, BigDecimal.ZERO);
+        var wip = ProductionOrderWorkInProgress.credit(factoryId, recent,
+                Map.of(vc.productTypeId, pendingByOrder), creators, productionPlanRepository, vc.wipPolicy.overflow());
+        BigDecimal inProg = wip.credited().getOrDefault(vc.productTypeId, BigDecimal.ZERO);
+        vc.wipExcess = wip.excess().getOrDefault(vc.productTypeId, BigDecimal.ZERO);
         vc.inProgress = inProg;
         vc.netShortage = demand.subtract(inProg).max(BigDecimal.ZERO);
         vc.maxAllowed = vc.netShortage;
@@ -508,6 +530,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
         BigDecimal inProgress = BigDecimal.ZERO;
         BigDecimal netShortage = BigDecimal.ZERO;
         BigDecimal maxAllowed = BigDecimal.ZERO;
+        BigDecimal wipExcess = BigDecimal.ZERO;
+        ProductionWipOverflowPolicy.Decision wipPolicy;
+        List<Map<String, Object>> wipQuestions = List.of();
         Map<String, Object> errorResult;
     }
 

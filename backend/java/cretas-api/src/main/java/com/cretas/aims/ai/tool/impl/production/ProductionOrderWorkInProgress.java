@@ -20,6 +20,11 @@ import java.util.TreeSet;
  * quantity, capped per order; an unattributed batch counts when it was created inside the subject's
  * creator scope (full scope, creators == null, counts all of them as before). Work in progress that
  * supplies orders outside the visible demand is never subtracted from this subject's demand.</p>
+ *
+ * <p>B285-N1: the part of an attributed batch that exceeds its source orders' remaining visible demand is
+ * the excess. By default (policy A) it is dropped. Only for full scope (creators == null) and only when the
+ * resolved {@link ProductionWipOverflowPolicy} says so, the excess is counted like unattributed work in
+ * progress and offsets other orders. A narrowed subject never gets it, whatever the switch says.</p>
  */
 final class ProductionOrderWorkInProgress {
     static final Set<ProductionBatchStatus> ACTIVE = Set.of(
@@ -36,10 +41,11 @@ final class ProductionOrderWorkInProgress {
      * @param creators null means full scope
      * @return productTypeId -> credited in-progress quantity within the subject's scope
      */
-    static Map<String, BigDecimal> credit(String factoryId, List<ProductionBatch> recent,
-                                          Map<String, Map<String, BigDecimal>> pendingByProduct,
-                                          List<Long> creators, ProductionPlanRepository plans) {
+    static Credit credit(String factoryId, List<ProductionBatch> recent,
+                         Map<String, Map<String, BigDecimal>> pendingByProduct,
+                         List<Long> creators, ProductionPlanRepository plans, boolean overflowOffsetsOthers) {
         Map<String, BigDecimal> credited = new HashMap<>();
+        Map<String, BigDecimal> excess = new HashMap<>();
         List<ProductionBatch> active = recent.stream()
                 .filter(b -> b.getProductTypeId() != null && pendingByProduct.containsKey(b.getProductTypeId()))
                 .filter(b -> b.getStatus() != null && ACTIVE.contains(b.getStatus()))
@@ -70,8 +76,26 @@ final class ProductionOrderWorkInProgress {
                 left = left.subtract(take);
                 credited.merge(product, take, BigDecimal::add);
             }
+            if (left.signum() > 0) {
+                excess.merge(product, left, BigDecimal::add);
+                // Overflow branch: full scope only, and only when the resolved policy allows it.
+                if (creators == null && overflowOffsetsOthers) {
+                    credited.merge(product, left, BigDecimal::add);
+                }
+            }
         }
-        return credited;
+        return new Credit(credited, excess);
+    }
+
+    /**
+     * @param credited productTypeId -> in-progress quantity subtracted from the subject's demand
+     * @param excess   productTypeId -> attributed in-progress quantity beyond its source orders' visible
+     *                 remaining demand (reported for every policy; only meaningful to full scope callers)
+     */
+    record Credit(Map<String, BigDecimal> credited, Map<String, BigDecimal> excess) {
+        boolean hasExcess() {
+            return excess.values().stream().anyMatch(v -> v.signum() > 0);
+        }
     }
 
     private static Map<String, Set<String>> planSources(String factoryId, List<ProductionBatch> batches,
