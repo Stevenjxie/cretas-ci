@@ -93,6 +93,25 @@ class SseStreamingServiceFollowUpTest {
     }
 
     @Test
+    void followUpDoesNotOfferWriteConfirmationWhenToolAdmissionDenies() throws Exception {
+        Harness h = new Harness();
+        h.recognizes("好了", "WORK_PROCESS_TASK_COMPLETE");
+        ToolExecutor tool = h.toolRegistry.getExecutor("work_process_task_complete").orElseThrow();
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.WRITE);
+        ToolPermissionChain chain = mock(ToolPermissionChain.class);
+        when(chain.denyReason(eq(tool), eq("F001"), eq("factory_super_admin"), any(), any()))
+                .thenReturn(Optional.of("没有权限"));
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission",
+                new WriteConversationAdmission(chain, h.toolRegistry, h.aiIntentService));
+        IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder().userInput("好了")
+                .context(Map.of("lastAction", lastAction("WORK_PROCESS_TASK_START", Map.of("taskId", 12)))).build());
+        assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(result.getSuggestedActions()).isNullOrEmpty();
+        verify(chain).denyReason(eq(tool), eq("F001"), eq("factory_super_admin"), any(), any());
+        verify(h.toolDispatchService, never()).executeWithTool(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void withoutLastActionTheSameUtteranceIsRecognizedNormally() throws Exception {
         // 对照: 证明上一条的「没识别」来自 lastAction, 不是这句话被无条件拦下
         Harness h = new Harness();
@@ -195,6 +214,7 @@ class SseStreamingServiceFollowUpTest {
         private final SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
         private final ToolDispatchService toolDispatchService = mock(ToolDispatchService.class);
+        private final WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
         private final FactoryRepository factoryRepository = mock(FactoryRepository.class);
         private final PythonAiMatcherClient pythonAiMatcherClient = mock(PythonAiMatcherClient.class);
         private final SseStreamingService service;
@@ -217,6 +237,7 @@ class SseStreamingServiceFollowUpTest {
                     mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", policy);
             ReflectionTestUtils.setField(service, "writeGuardService", mock(WriteGuardService.class));
+            ReflectionTestUtils.setField(service, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(service, "businessTypeGate", mock(BusinessTypeGate.class));
             ReflectionTestUtils.setField(service, "pythonAiMatcherClient", pythonAiMatcherClient);
             doNothing().when(service).sendSseEvent(any(), anyString(), any());

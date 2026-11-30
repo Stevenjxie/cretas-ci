@@ -143,6 +143,7 @@ class GatewayPreExecutionStateCheckContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         WriteGuardService guard = mock(WriteGuardService.class);
         when(guard.isWriteTool(tool)).thenReturn(true);
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokens);

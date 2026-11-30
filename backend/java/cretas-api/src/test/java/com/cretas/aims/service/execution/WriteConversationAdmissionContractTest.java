@@ -189,6 +189,28 @@ class WriteConversationAdmissionContractTest {
         }
     }
 
+    @Test void otherFactoryIntentCannotAuthorizeResume() {
+        var entry = orchestrator(mock(AIIntentConfigRepository.class));
+        ReflectionTestUtils.setField(admission, "orchestrator", entry);
+        var other = AIIntentConfig.builder().factoryId("F002").intentCode("PERIOD_REOPEN")
+                .toolName("purchase_order_create").build();
+        when(intents.getIntentByCode("F006", "PERIOD_REOPEN")).thenReturn(Optional.empty());
+        when(intents.getIntentByCode("PERIOD_REOPEN")).thenReturn(Optional.of(other));
+        var session = ConversationSession.createForParameterCollection("F006", 11L, "PERIOD_REOPEN", List.of(), "问题");
+        session.setSessionId("foreign"); session.suspend(LocalDateTime.now().minusHours(1));
+        when(sessions.findSuspendedByFactoryAndUser("F006", 11L)).thenReturn(List.of(session));
+        var service = new ConversationTaskStateService(sessions); service.setEnabled(true);
+        ReflectionTestUtils.setField(service, "writeConversationAdmission", admission);
+        try (var ignored = actor(11, "procurement_manager")) {
+            var result = service.tryResume("F006", 11L, "继续", s -> Optional.empty(), s -> List.of());
+            assertThat(result).isPresent(); assertThat(result.get().denied()).isTrue();
+            assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+            verify(sessions, never()).save(any());
+            verify(sessions, never()).cancelActiveSessionsForUser(anyString(), anyLong(), any());
+            verify(intents, never()).getIntentByCode("PERIOD_REOPEN");
+        }
+    }
+
     @Test void selectedResumeDeniesWithoutChangingSuspendedSession() {
         var session = ConversationSession.createForParameterCollection("F006", 10L, CODE, List.of(), "问题");
         session.setSessionId("s"); session.suspend(LocalDateTime.now().minusHours(1));

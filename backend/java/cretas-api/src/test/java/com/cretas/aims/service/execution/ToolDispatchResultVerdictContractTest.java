@@ -191,6 +191,7 @@ class ToolDispatchResultVerdictContractTest {
                 registry, new ObjectMapper(), null, redundancy,
                 mock(SelfCorrectionService.class), correctionAgent, externalVerifier, validator,
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
         var advice = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
         org.mockito.Mockito.when(advice.toolPriceDecision(org.mockito.ArgumentMatchers.isNull()))

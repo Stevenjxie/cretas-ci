@@ -311,6 +311,7 @@ class WriteGuardWiringTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuard);
         // W9: inject a permissive ToolRbacEnforcer (these tests exercise the W0 write-guard, not RBAC).
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", permissiveRbacEnforcer());
@@ -349,6 +350,7 @@ class WriteGuardWiringTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuard);
         // W9: inject a permissive ToolRbacEnforcer (these tests exercise the W0 write-guard, not RBAC).
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", permissiveRbacEnforcer());

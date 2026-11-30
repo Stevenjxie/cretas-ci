@@ -335,6 +335,7 @@ class ArApAmountScopePostgresContractTest {
         dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class), redundancy,
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), null);
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", toolRbac);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
     }
@@ -524,6 +525,7 @@ class ArApAmountScopePostgresContractTest {
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, finance);
         var attrs = new org.springframework.web.context.request.ServletRequestAttributes(request);
         var sse = new SseStreamingService(null, null, null, null, mapper, registry, dispatch, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(sse, "arApAmountAccess", amountAccess);
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
         java.util.concurrent.CompletableFuture<List<Map<String, Object>>> future;
@@ -1086,6 +1088,7 @@ class ArApAmountScopePostgresContractTest {
         AIIntentService recognition = toolRecognition(tool, intent, actor);
         var sse = new SseStreamingService(recognition, null, null, null, mapper, registry, dispatch,
                 null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(sse, "businessTypeGate", factoryBusinessType(intent));
         ReflectionTestUtils.setField(sse, "priceView", advice);
         ReflectionTestUtils.setField(sse, "resultFormatterService", formatter);

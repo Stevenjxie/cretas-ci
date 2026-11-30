@@ -32,14 +32,23 @@ public class WriteConversationAdmission {
     }
 
     public Optional<String> byIntent(String factoryId, Long userId, String intentCode) {
-        if (intentCode == null || intentCode.isBlank()) return Optional.of("没有权限继续：无法确认操作权限。");
+        if (factoryId == null || factoryId.isBlank() || intentCode == null || intentCode.isBlank())
+            return Optional.of("没有权限继续：无法确认操作权限。");
         AIIntentConfig intent = (orchestrator == null ? intents.getIntentByCode(factoryId, intentCode)
-                : orchestrator.getIntentByCodeWithPlatformFallback(factoryId, intentCode)).orElse(null);
+                : orchestrator.getIntentForConversationAdmission(factoryId, intentCode))
+                .filter(config -> config.getFactoryId() == null || factoryId.equals(config.getFactoryId())).orElse(null);
         if (intent == null || intent.getToolName() == null || intent.getToolName().isBlank())
             return Optional.of("没有权限继续：无法确认操作权限。");
         ToolExecutor tool = registry.getExecutor(intent.getToolName()).orElse(null);
         if (tool == null) return Optional.of("没有权限继续：无法确认操作权限。");
         return check(tool, factoryId, userId, intent);
+    }
+
+    Optional<AIIntentConfig> resolveForChoice(String factoryId, String intentCode) {
+        if (factoryId == null || factoryId.isBlank() || intentCode == null || intentCode.isBlank()) return Optional.empty();
+        return (orchestrator == null ? intents.getIntentByCode(factoryId, intentCode)
+                : orchestrator.getIntentForConversationAdmission(factoryId, intentCode))
+                .filter(config -> config.getFactoryId() == null || factoryId.equals(config.getFactoryId()));
     }
 
     public Optional<String> check(ToolExecutor tool, String factoryId, Long userId, AIIntentConfig intent) {

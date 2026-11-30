@@ -271,6 +271,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         when(registry.isToolEnabledForFactory(anyString(), eq(FactoryConfigAgentTool.NAME))).thenReturn(true);
         var dispatch = new ToolDispatchService(registry, mapper, model,
                 mock(com.cretas.aims.service.calibration.ToolCallRedundancyService.class), null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokens);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
         var rbac = mock(ToolRbacEnforcer.class);

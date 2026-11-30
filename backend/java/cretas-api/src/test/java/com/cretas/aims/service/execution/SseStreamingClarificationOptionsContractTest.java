@@ -152,6 +152,7 @@ class SseStreamingClarificationOptionsContractTest {
         SseStreamingService service = spy(new SseStreamingService(
                 aiIntentService, semanticCache, knowledgeBase, analysisRouter, new ObjectMapper(), toolRegistry,
                 toolDispatch, dynamic, replyClient, mock(DashScopeConfig.class)));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ClarificationCandidateService candidateService = new ClarificationCandidateService(
                 configService, permissionGate, accessModeFilter, new WriteGuardService());
         ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", packPolicy);
@@ -265,6 +266,7 @@ class SseStreamingClarificationOptionsContractTest {
                 aiIntentService, semanticCache, knowledgeBase, mock(AnalysisRouterService.class),
                 new ObjectMapper(), toolRegistry, toolDispatch, dynamic,
                 replyClient, mock(DashScopeConfig.class)));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", packPolicy);
         FactoryAnalysisTestMetadata.bindNamedFactories(service);
         ReflectionTestUtils.setField(service, "writeGuardService", new WriteGuardService());

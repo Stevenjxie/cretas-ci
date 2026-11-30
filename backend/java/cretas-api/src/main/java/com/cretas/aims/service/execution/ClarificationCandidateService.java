@@ -477,6 +477,16 @@ public class ClarificationCandidateService {
         return callerDenial(config, factoryId, userId, userRole).isEmpty();
     }
 
+    java.util.Optional<String> skillChoiceRefusal(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        if (skillRegistry == null) return java.util.Optional.of("没有权限继续：无法确认 Skill 权限。");
+        String name = DynamicToolSelectionService.intentCodeToSkillName(config.getIntentCode());
+        if (name == null || name.isBlank()) return java.util.Optional.of("没有权限继续：无法确认 Skill 权限。");
+        var skill = skillRegistry.getSkillForFactory(factoryId, name);
+        if (skill == null || !skill.isEnabled()) return java.util.Optional.of("没有权限继续：无法确认 Skill 权限。");
+        var denial = callerDenial(config, factoryId, userId, userRole);
+        return denial.map(d -> d.message() == null ? "没有权限继续：无法确认 Skill 权限。" : d.message());
+    }
+
     /** 不出这个选项的原因。{@code permission}=true: 当前账号没有权限 (消息即执行期那句拒答); false: 其它原因。 */
     record Denial(boolean permission, String message) {
         static java.util.Optional<Denial> permission(String message) {

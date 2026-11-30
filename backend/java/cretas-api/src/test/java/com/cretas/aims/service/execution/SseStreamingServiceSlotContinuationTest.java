@@ -754,6 +754,7 @@ class SseStreamingServiceSlotContinuationTest {
                     .token("tok-1").commandDigest("digest-1").expiresAt(LocalDateTime.now().plusMinutes(5)).build());
             ReflectionTestUtils.setField(dispatch, "previewTokenService", tokens);
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", h.admission);
             // 与流式侧共用同一个会话服务 / 同一张会话表: 预览开的会话, 流式那边读得到
             ReflectionTestUtils.setField(dispatch, "conversationService", h.conversations);
             useIntent = AIIntentConfig.builder().intentCode("MATERIAL_BATCH_USE").intentName("领用原料")
@@ -822,6 +823,7 @@ class SseStreamingServiceSlotContinuationTest {
                     .expiresAt(LocalDateTime.now().plusMinutes(5)).build());
             ReflectionTestUtils.setField(dispatch, "previewTokenService", tokens);
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", h.admission);
             ReflectionTestUtils.setField(dispatch, "conversationService", h.conversations);
             intent = AIIntentConfig.builder().intentCode("QUALITY_DEFECT_RECORD").intentName("登记质检不良")
                     .intentCategory("QUALITY").businessType("FACTORY").sensitivityLevel("LOW")
@@ -1082,6 +1084,7 @@ class SseStreamingServiceSlotContinuationTest {
         ConversationSessionRepository repo;
         /** 知识库 (桩): 默认什么短语都不认; 要模拟「这是一条已知命令」就 stub matchPhrase (prod 的短语表里有「上班打卡」)。 */
         final IntentKnowledgeBase knowledgeBase = mock(IntentKnowledgeBase.class);
+        final WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
         /** 本厂的一线开放记录 (内存), 由真 FrontlineAiWriteGrantService 读。 */
         final List<com.cretas.aims.entity.config.AiFrontlineIntentGrant> grants = new java.util.ArrayList<>();
 
@@ -1098,6 +1101,7 @@ class SseStreamingServiceSlotContinuationTest {
             repo = inMemorySessions();
             conversations = new ConversationServiceImpl(
                     repo, mock(AIIntentConfigRepository.class), null, conversationLlm);
+            ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -1116,6 +1120,7 @@ class SseStreamingServiceSlotContinuationTest {
                     new FactoryCapabilityPackRoutingPolicy(factoryRepository,
                             new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
             ReflectionTestUtils.setField(service, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(service, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(service, "businessTypeGate", mock(BusinessTypeGate.class));
             ReflectionTestUtils.setField(service, "slotFillingService", slotFilling);
             ReflectionTestUtils.setField(service, "conversationService", conversations);
@@ -1177,6 +1182,7 @@ class SseStreamingServiceSlotContinuationTest {
         /** 打开任务状态 (挂起 / 恢复 / 摘要), 用与会话服务同一张会话表。 */
         ConversationTaskStateService enableTaskState(boolean enabled) {
             ConversationTaskStateService taskState = new ConversationTaskStateService(repo);
+            ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
             taskState.setEnabled(enabled);
             ReflectionTestUtils.setField(service, "taskStateService", taskState);
             return taskState;

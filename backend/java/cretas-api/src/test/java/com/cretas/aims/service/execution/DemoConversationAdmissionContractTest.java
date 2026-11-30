@@ -354,6 +354,7 @@ class DemoConversationAdmissionContractTest {
                 redundancy, mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
         ToolRbacEnforcer enforcer = mock(ToolRbacEnforcer.class);
         when(enforcer.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
@@ -368,6 +369,7 @@ class DemoConversationAdmissionContractTest {
                 mock(AnalysisRouterService.class), mock(ComplexityRouter.class), mock(AgentOrchestrator.class),
                 mock(AgenticRAGRouterService.class), mock(ResultValidatorService.class), dispatch,
                 mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         IntentPermissionGate gate = mock(IntentPermissionGate.class);
         when(gate.check(any(), any(), anyString())).thenReturn(IntentPermissionGate.PermissionCheck.allowed());
         ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", gate);

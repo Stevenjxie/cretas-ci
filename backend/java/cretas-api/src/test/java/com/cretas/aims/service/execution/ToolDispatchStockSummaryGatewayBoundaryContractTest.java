@@ -127,6 +127,7 @@ class ToolDispatchStockSummaryGatewayBoundaryContractTest {
             ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
             dispatch = new ToolDispatchService(stock.tools, stock.mapper, null, redundancy,
                     correction, correctionAgent, verifier, validator, learning);
+            org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", enforcer);
             ReflectionTestUtils.setField(dispatch, "toolExecutionGateway", stock.gateway);

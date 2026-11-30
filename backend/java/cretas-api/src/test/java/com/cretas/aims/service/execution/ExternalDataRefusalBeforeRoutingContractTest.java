@@ -104,6 +104,7 @@ class ExternalDataRefusalBeforeRoutingContractTest {
                 recognizer, mock(SemanticCacheService.class), mock(IntentKnowledgeBase.class),
                 mock(AnalysisRouterService.class), new ObjectMapper(), mock(ToolRegistry.class), toolDispatch, dynamic,
                 mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                 factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
         FactoryAnalysisTestMetadata.bindNamedFactories(sse);

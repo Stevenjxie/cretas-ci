@@ -123,6 +123,7 @@ class PhraseShortcutEntryParityContractTest {
             knowledgeBase.initDefaults();
             conversations = new ConversationServiceImpl(mock(ConversationSessionRepository.class),
                     mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -221,6 +222,7 @@ class PhraseShortcutEntryParityContractTest {
                     recognizer, semanticCache, knowledgeBase, mock(AnalysisRouterService.class), new ObjectMapper(),
                     toolRegistry, toolDispatch, mock(DynamicToolSelectionService.class),
                     mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                     factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
             FactoryAnalysisTestMetadata.bindNamedFactories(sse);

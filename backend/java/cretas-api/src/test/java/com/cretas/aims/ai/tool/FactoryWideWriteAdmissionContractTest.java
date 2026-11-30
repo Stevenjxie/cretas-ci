@@ -99,6 +99,7 @@ class FactoryWideWriteAdmissionContractTest {
         when(tool.isFactoryWideWrite()).thenReturn(true);
         ToolDispatchService dispatch = new ToolDispatchService(
                 null, null, null, null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", enforcer);
         AIIntentConfig intent = new AIIntentConfig();
         intent.setIntentCode("PERIOD_REQUEST_CLOSE");

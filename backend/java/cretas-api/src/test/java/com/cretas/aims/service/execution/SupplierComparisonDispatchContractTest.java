@@ -1330,6 +1330,7 @@ class SupplierComparisonDispatchContractTest {
                 registry, objectMapper, null, redundancy,
                 mock(SelfCorrectionService.class), correctionAgent, externalVerifier, validator,
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuard);
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
@@ -1374,6 +1375,7 @@ class SupplierComparisonDispatchContractTest {
                         .filter(session -> invocation.getArgument(2, Long.class).equals(session.getUserId())));
         ConversationServiceImpl conversations = new ConversationServiceImpl(
                 sessions, mock(AIIntentConfigRepository.class), null, mock(com.cretas.aims.ai.client.DashScopeClient.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         IntentSlotConfiguration slotConfiguration = new IntentSlotConfiguration();

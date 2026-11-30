@@ -249,6 +249,7 @@ class ChatReplyPriceTextContractTest {
     /** SSE: 不经过 HTTP 响应层, 推送的 result 由 sendSseEvent 自己按看的人遮蔽。 */
     private JsonNode sseResult(IntentExecuteResponse response, long userId) throws Exception {
         SseStreamingService sse = new SseStreamingService(null, null, null, null, json, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(sse, "priceView", advice);
         List<Object> sent = new ArrayList<>();
         SseEmitter emitter = new SseEmitter() {

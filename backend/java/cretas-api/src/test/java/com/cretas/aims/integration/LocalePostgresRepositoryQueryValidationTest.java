@@ -169,7 +169,9 @@ class LocalePostgresRepositoryQueryValidationTest {
         @Bean
         SseStreamingService sseStreamingService(AIIntentService intents, ObjectMapper mapper) {
             // The multi-intent endpoint uses this service's real worker pool, without its streaming pipeline.
-            return new SseStreamingService(intents, null, null, null, mapper, null, null, null, null, null);
+            SseStreamingService service = new SseStreamingService(intents, null, null, null, mapper, null, null, null, null, null);
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
+            return service;
         }
 
         @Bean

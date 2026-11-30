@@ -156,6 +156,7 @@ class PhraseShortcutEligibilitySseContractTest {
                     .thenReturn(IntentExecuteResponse.builder().intentCode(TRACE).status("COMPLETED").build());
             service = spy(new SseStreamingService(intents, cache, knowledge, null, new ObjectMapper(),
                     registry, dispatch, mock(DynamicToolSelectionService.class), null, null));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             BusinessTypeGate gate = mock(BusinessTypeGate.class);
             when(gate.resolveDomain(FACTORY)).thenReturn("FACTORY");
             ReflectionTestUtils.setField(service, "businessTypeGate", gate);

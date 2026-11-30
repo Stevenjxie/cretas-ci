@@ -579,7 +579,12 @@ public class SseStreamingService {
                 var choice = conversationService.peekClarificationChoice(factoryId, userId,
                         request.getSessionId(), request.getUserInput());
                 if (choice != null && choice.isPresent()) {
-                    var denied = writeConversationAdmission.byIntent(factoryId, userId, choice.get());
+                    var chosenIntent = writeConversationAdmission.resolveForChoice(factoryId, choice.get());
+                    var denied = chosenIntent.isEmpty() ? Optional.of("没有权限继续：无法确认操作权限。")
+                            : chosenIntent.get().getToolName() == null || chosenIntent.get().getToolName().isBlank()
+                            ? clarificationCandidateService == null ? Optional.of("没有权限继续：无法确认 Skill 权限。")
+                                : clarificationCandidateService.skillChoiceRefusal(chosenIntent.get(), factoryId, userId, userRole)
+                            : writeConversationAdmission.byIntent(factoryId, userId, choice.get());
                     if (denied.isPresent()) {
                         streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
                                 .message(denied.get()).formattedText(denied.get())
@@ -1662,6 +1667,13 @@ public class SseStreamingService {
             log.info("[SSE][FollowUp] 规则 {} 命中但当前角色无权执行 {}, 交回正常流程",
                     followUp.ruleId(), followUp.intentCode());
             return false;
+        }
+
+        var denied = writeConversationAdmission.byIntent(factoryId, userId, intent.getIntentCode());
+        if (denied.isPresent()) {
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build(), startTime);
+            return true;
         }
 
         String intentName = intent.getIntentName() != null ? intent.getIntentName() : intent.getIntentCode();

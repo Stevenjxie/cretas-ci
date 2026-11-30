@@ -41,6 +41,7 @@ class ToolDispatchServicePreviewSafetyTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
 
         ToolExecutor writeTool = mock(ToolExecutor.class);
         when(writeTool.getToolName()).thenReturn("material_batch_delete");

@@ -88,6 +88,7 @@ class WorkProcessReportChoiceContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         previewTokenService = mock(PreviewTokenService.class);
         when(previewTokenService.createBoundToken(any())).thenReturn(IntentPreviewToken.builder()
                 .token("tok-1").commandDigest("digest-1").expiresAt(LocalDateTime.now().plusMinutes(5)).build());
@@ -112,6 +113,7 @@ class WorkProcessReportChoiceContractTest {
                 .thenAnswer(inv -> Optional.ofNullable(store.get((String) inv.getArgument(0))));
         conversations = new ConversationServiceImpl(repo, mock(AIIntentConfigRepository.class), null,
                 mock(DashScopeClient.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -209,6 +211,7 @@ class WorkProcessReportChoiceContractTest {
 
         ConversationTaskStateService taskState = new ConversationTaskStateService(
                 mock(ConversationSessionRepository.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(taskState, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         assertThat(taskState.classify(session, reply, text -> false, text -> Optional.empty(), code -> List.of()))
                 .as("入口的续轮规则: 不像在选 = 打断").isEqualTo(TaskContinuationRule.Action.INTERRUPT);
 

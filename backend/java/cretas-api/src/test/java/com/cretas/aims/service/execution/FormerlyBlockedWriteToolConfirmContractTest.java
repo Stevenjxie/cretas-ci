@@ -40,6 +40,7 @@ class FormerlyBlockedWriteToolConfirmContractTest {
             mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
             mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
             mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+    { org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", mock(WriteConversationAdmission.class)); }
     private final AIIntentConfig intent = AIIntentConfig.builder().intentCode("OPPORTUNITY_TRANSITION").build();
 
     @Test

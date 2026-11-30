@@ -1241,6 +1241,17 @@ public class IntentExecutionOrchestrator {
         return aiIntentService.getIntentByCode(intentCode);
     }
 
+    Optional<AIIntentConfig> getIntentForConversationAdmission(String factoryId, String intentCode) {
+        if (factoryId == null || factoryId.isBlank() || intentCode == null || intentCode.isBlank()
+                || com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(intentCode)) return Optional.empty();
+        intentCode = com.cretas.aims.ai.catalog.FactoryIntentCatalog.canonicalCode(intentCode);
+        if (SupplierComparisonReadIntent.CODE.equals(intentCode))
+            return SupplierComparisonReadIntent.resolve(factoryId, toolRegistry, intentConfigRepository);
+        if ("PURCHASE_ORDER_CREATE".equals(intentCode)) return controlledPurchaseIntent(factoryId);
+        return aiIntentService.getIntentByCode(factoryId, intentCode)
+                .filter(config -> config.getFactoryId() == null || factoryId.equals(config.getFactoryId()));
+    }
+
     private IntentExecuteResponse retiredCapabilityResponse() {
         return IntentExecuteResponse.builder().intentRecognized(false).status("UNSUPPORTED_CAPABILITY")
                 .message("餐饮专属能力已退役，请使用工厂业务功能。")

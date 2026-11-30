@@ -537,6 +537,7 @@ class UploadAnalysisEntryStreamContractTest {
 
             repo = inMemorySessions();
             conversations = new ConversationServiceImpl(repo, mock(AIIntentConfigRepository.class), null, conversationLlm);
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -552,6 +553,9 @@ class UploadAnalysisEntryStreamContractTest {
                     mock(AnalysisRouterService.class), new ObjectMapper(), toolRegistry, toolDispatchService,
                     mock(DynamicToolSelectionService.class), mock(DashScopeClient.class),
                     mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
+            WriteConversationAdmission choiceAdmission = (WriteConversationAdmission) ReflectionTestUtils.getField(service, "writeConversationAdmission");
+            when(choiceAdmission.resolveForChoice(F, "PROCESS_TASK_QUERY")).thenReturn(Optional.of(query));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy",
                     new FactoryCapabilityPackRoutingPolicy(factoryRepository,
                             new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
@@ -721,6 +725,7 @@ class UploadAnalysisEntryStreamContractTest {
             // 与 prod 配置一致: 「报工」是这个意图配置的关键词 (V20261101_48), 「继续报工」靠它点名恢复
             complete.setKeywords("[\"报工\",\"报产量\",\"完成工序\"]");
             taskState = new ConversationTaskStateService(repo);
+            org.springframework.test.util.ReflectionTestUtils.setField(taskState, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             taskState.setEnabled(true);
             ReflectionTestUtils.setField(service, "taskStateService", taskState);
         }

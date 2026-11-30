@@ -46,6 +46,7 @@ class ToolDispatchServiceBuildNoToolResponseTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
     }
 
     // ============ Bug 2 P1 — surface diagnostic instead of generic message ============

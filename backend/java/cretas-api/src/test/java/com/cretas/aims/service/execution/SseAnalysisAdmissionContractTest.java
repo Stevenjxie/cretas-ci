@@ -63,6 +63,7 @@ class SseAnalysisAdmissionContractTest {
                 new ObjectMapper(), dependency(ToolRegistry.class), dependency(ToolDispatchService.class),
                 dependency(DynamicToolSelectionService.class), dependency(DashScopeClient.class), mock(DashScopeConfig.class)));
         Harness() throws Exception {
+            ReflectionTestUtils.setField(service, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(service, "businessTypeGate", domains);
             doNothing().when(service).sendSseEvent(any(), anyString(), any());
         }

@@ -246,11 +246,13 @@ class SseFactoryFollowUpContractTest {
             var redundancy = new ToolCallRedundancyServiceImpl(calls, mock(ToolCallCacheRepository.class), mapper);
             ToolDispatchService dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class),
                     redundancy, null, null, null, null, null);
+            org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
             ReflectionTestUtils.setField(dispatch, "frontlineWriteGrants", grants);
             ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", enforcer);
             sse = spy(new SseStreamingService(intents, null, new IntentKnowledgeBase(), null,
                     mapper, registry, dispatch, null, mock(DashScopeClient.class), new DashScopeConfig()));
+            org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(sse, "businessTypeGate", domain);
             ReflectionTestUtils.setField(sse, "intentPermissionGate", intentPermissions);
             ReflectionTestUtils.setField(sse, "writeGuardService", guard);
