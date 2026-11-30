@@ -152,11 +152,10 @@ public class ScaleDeviceController {
         // 验证协议
         ScaleProtocolConfig protocol = null;
         if (request.getScaleProtocolId() != null) {
-            protocol = protocolRepository.findById(request.getScaleProtocolId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "协议配置不存在"));
+            protocol = requireUsableProtocol(factoryId, request.getScaleProtocolId());
         } else if (brandModel != null && brandModel.getDefaultProtocolId() != null) {
             // 使用品牌型号的默认协议
-            protocol = protocolRepository.findById(brandModel.getDefaultProtocolId()).orElse(null);
+            protocol = findUsableProtocol(factoryId, brandModel.getDefaultProtocolId()).orElse(null);
         }
 
         // 创建设备
@@ -238,7 +237,7 @@ public class ScaleDeviceController {
             equipment.setScaleBrandModelId(request.getScaleBrandModelId());
         }
         if (request.getScaleProtocolId() != null) {
-            equipment.setScaleProtocolId(request.getScaleProtocolId());
+            equipment.setScaleProtocolId(requireUsableProtocol(factoryId, request.getScaleProtocolId()).getId());
         }
         if (request.getIotDeviceCode() != null) {
             equipment.setIotDeviceCode(request.getIotDeviceCode());
@@ -311,8 +310,7 @@ public class ScaleDeviceController {
         FactoryEquipment equipment = equipmentRepository.findByIdAndFactoryId(equipmentId, factoryId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在"));
 
-        ScaleProtocolConfig protocol = protocolRepository.findById(request.getProtocolId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "协议不存在"));
+        ScaleProtocolConfig protocol = requireUsableProtocol(factoryId, request.getProtocolId());
 
         equipment.setScaleProtocolId(protocol.getId());
         if (request.getConnectionParams() != null) {
@@ -337,11 +335,10 @@ public class ScaleDeviceController {
 
         log.info("测试数据解析: factoryId={}, protocolId={}", factoryId, request.getProtocolId());
 
+        // 验证协议存在且本厂可用 (放在 try 外: 别厂协议与不存在一样答 404, 不被下面的兜底改成 200)
+        requireUsableProtocol(factoryId, request.getProtocolId());
+
         try {
-            // 验证协议存在
-            if (!protocolRepository.existsById(request.getProtocolId())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "协议不存在");
-            }
 
             // 调用协议适配器的 dryRunParse 方法进行测试解析
             ScaleDataParseResult result = protocolAdapterService.dryRunParse(
@@ -367,6 +364,23 @@ public class ScaleDeviceController {
     // ==================== 辅助方法 ====================
 
     /**
+     * 本厂可用的协议: 内置公共协议 (factoryId 为空) 或本厂私有协议。别厂私有协议当作不存在 (B261 ②)。
+     */
+    private Optional<ScaleProtocolConfig> findUsableProtocol(String factoryId, String protocolId) {
+        if (protocolId == null || protocolId.isBlank()) {
+            return Optional.empty();
+        }
+        return protocolRepository.findById(protocolId)
+                .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId));
+    }
+
+    /** 别厂私有协议与不存在的协议同一个 404 响应, 不区分存在性。 */
+    private ScaleProtocolConfig requireUsableProtocol(String factoryId, String protocolId) {
+        return findUsableProtocol(factoryId, protocolId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在"));
+    }
+
+    /**
      * 丰富设备 DTO，添加关联的协议和品牌型号信息
      */
     private ScaleDeviceDTO enrichDeviceDTO(FactoryEquipment equipment) {
@@ -374,7 +388,7 @@ public class ScaleDeviceController {
 
         // 加载协议信息
         if (equipment.getScaleProtocolId() != null) {
-            protocolRepository.findById(equipment.getScaleProtocolId())
+            findUsableProtocol(equipment.getFactoryId(), equipment.getScaleProtocolId())
                     .ifPresent(p -> dto.setProtocol(ScaleProtocolDTO.fromEntity(p)));
         }
 
