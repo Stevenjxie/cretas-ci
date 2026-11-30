@@ -44,6 +44,9 @@ class ClosedRegistrationInvitationContractTest {
         user.setRoleCode("hr_admin");
         user.setIsActive(true);
         when(users.findByIdAndFactoryId(77L, "F001")).thenReturn(Optional.of(user));
+        // The role ceiling reads the persisted role through the scalar authorization projection.
+        when(users.findAuthorizationState(77L, "F001"))
+                .thenReturn(Optional.of(new com.cretas.aims.repository.UserAuthorizationState("hr_admin", true)));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 77L, "F001", "hr_admin");
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             assertThat(service(true).batchAdd("F001", 77L, request()).getSuccessCount()).isEqualTo(1);

@@ -142,9 +142,7 @@ abstract class AccountSecurityTomcatSupport {
             com.cretas.aims.controller.WhitelistController.class,
             com.cretas.aims.service.impl.WhitelistServiceImpl.class,
             UserServiceImpl.class,
-            UserController.class,
-            com.cretas.aims.controller.WhitelistController.class,
-            com.cretas.aims.service.impl.WhitelistServiceImpl.class
+            UserController.class
     })
     static class Harness {
         @Bean PasswordEncoder passwordEncoder() {

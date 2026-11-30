@@ -792,6 +792,8 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         Reply expired = forgot(INVITED, grant, "Another-Pass-789");
 
         assertThat(expired.status()).as(expired.raw()).isEqualTo(401);
+        // The stale grant is refused before any recovery write, independent of the SQL predicate.
+        Mockito.verify(userRepository, never()).updatePasswordAfterRecovery(any(), any(), any(), any(), any(), any());
         assertThat(login("F001", "worker", newPassword).status()).isEqualTo(200);
     }
 
@@ -809,6 +811,8 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         Reply expired = forgot(INVITED, grant, "Updated-Pass-456");
 
         assertThat(expired.status()).as(expired.raw()).isEqualTo(401);
+        // The grant bound to the old phone is refused before any recovery write, independent of the SQL predicate.
+        Mockito.verify(userRepository, never()).updatePasswordAfterRecovery(any(), any(), any(), any(), any(), any());
         assertThat(login("F001", "worker", PASSWORD).status()).isEqualTo(200);
     }
 

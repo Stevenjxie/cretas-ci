@@ -45,6 +45,21 @@ class PhoneRegistrationSwitchEmbeddedTomcatContractTest extends AccountSecurityT
     }
 
     @Test
+    void closedRegistrationRejectsAuthorizedBatchInvitation() {
+        account(1L, "F001", "invite-admin", null, "factory_super_admin");
+        Reply login = login("F001", "invite-admin", PASSWORD);
+        assertThat(login.status()).isEqualTo(200);
+
+        Reply added = send("POST", "/F001/whitelist/batch", login.data().path("token").asText(),
+                Map.of("entries", java.util.List.of(Map.of("phoneNumber", "13800138122", "name", "样例员工"))));
+
+        assertThat(added.status()).as(added.raw()).isEqualTo(409);
+        assertThat(added.raw()).contains("PHONE_REGISTRATION_CLOSED");
+        verify(whitelistRepository, never()).save(any());
+        verify(whitelistRepository, never()).saveAll(any());
+    }
+
+    @Test
     void bothPhasesAreClosedAndAnswerEveryPhoneAlike() {
         invitation("F001", "13800138101", FactoryUserRole.factory_super_admin);
         Reply invited = post("/auth/register-phase-one", null, Map.of("phoneNumber", "13800138101"));
