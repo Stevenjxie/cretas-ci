@@ -465,6 +465,7 @@ export interface AnalysisResult {
   // template cache ('materialized_cache') or LLM fallback (undefined).
   // Used by the FE to decide whether to show a "深入分析" follow-up CTA.
   source?: string;
+  uploadId?: number;
   template_code?: string;
   // Phase 1 (Apr 23 2026): id of the row written to smart_bi_llm_fallback_log.
   // Present only when source !== 'materialized_cache' (i.e. LLM fallback

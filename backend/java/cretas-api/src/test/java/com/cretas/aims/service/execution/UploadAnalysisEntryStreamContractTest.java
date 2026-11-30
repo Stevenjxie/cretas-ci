@@ -4,9 +4,11 @@ import com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
@@ -15,6 +17,7 @@ import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.cache.SemanticCacheHit;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationSession;
@@ -27,6 +30,7 @@ import com.cretas.aims.repository.conversation.ConversationSessionRepository;
 import com.cretas.aims.repository.smartbi.postgres.SmartBiPgExcelUploadRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.AnalysisRouterService;
 import com.cretas.aims.service.ConversationService;
@@ -38,6 +42,7 @@ import com.cretas.aims.service.impl.ConversationServiceImpl;
 import com.cretas.aims.service.impl.SlotFillingServiceImpl;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.reports.OperatingReportGrossMarginQuery;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -49,6 +54,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -81,7 +88,7 @@ import static org.mockito.Mockito.when;
  * Python 上传流 (PythonSmartBIClient)、会话表 (内存 map)。构造法抄自 {@link ReportWorkChoiceReplyStreamEntryContractTest}。
  *
  * <p>守的行为: ① 挂起报工的回复 (「1」/「继续报工」/「下一页」) 不进上传入口, 上传验证 / 上传流 / 识别都是 0 次;
- * ② 选系统能力 = 识别恰好 1 次、原流程用这一次结果; 选上传 = chunk/charts 先于终态、终态恰好 1 个;
+ * ② 识别试图换成系统能力时保留上传来源约束；选上传 = chunk/charts 先于终态、终态恰好 1 个;
  * ③ 归属失败 = 识别与上传流零调用; ④ 伪造 intentCode / 开关关 / 旧客户端不进新入口;
  * ⑤ 先问时有「分析已选的表」按钮, 点选 (按钮 / 「1」) 按选项会话里存的 uploadId 重验后进上传流, 不信客户端 id。
  */
@@ -129,8 +136,8 @@ class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
-    @DisplayName("识别选了系统能力: 识别恰好 1 次, 上传流 0 次, 原流程用这一次的结果出终态")
-    void systemPickKeepsTheOriginalFlowWithTheSameSingleRecognition() throws Exception {
+    @DisplayName("识别选了系统能力: 识别恰好 1 次，当前表约束要求澄清")
+    void systemPickCannotReplaceTheBoundUpload() throws Exception {
         Harness h = new Harness();
         h.upstreamOk();
         h.recognizes(h.pickSystem());
@@ -140,8 +147,99 @@ class UploadAnalysisEntryStreamContractTest {
         h.verifyRecognitionCalls(1);
         verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
         assertThat(h.scopeSeenByRecognition.get()).isEqualTo(UPLOAD_ID);   // 候选里有上传表, 但决策没选它
-        assertThat(result.getIntentCode()).isEqualTo("PROCESS_TASK_QUERY");
+        System.out.println("bound source, system pick: " + result.getStatus() + " " + result.getMetadata());
+        assertThat(result.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(result.getMetadata()).containsEntry("reasonCode", "UPLOAD_SCOPE_CONFLICT");
         assertThat(h.count("result")).isEqualTo(1);
+    }
+
+    @Test
+    void q38UsesChartContextInTheSystemReadEntry() throws Exception {
+        for (boolean visible : List.of(false, true)) {
+            Harness h = new Harness();
+            ReflectionTestUtils.setField(h.service, "askChartClient", h.smartBi);
+            String sessionId = UUID.randomUUID().toString();
+            String question = "上张图里渠道指的是什么？";
+            Map<String, Object> context = new LinkedHashMap<>();
+            context.put("session_id", sessionId);
+            if (visible) {
+                context.put("chart", Map.of("dimension", "渠道", "categories", List.of("门店", "网店")));
+            }
+            when(h.smartBi.analyzeGeneral(eq(F), eq(String.valueOf(USER)), eq(ROLE),
+                    any(PythonSmartBIClient.GeneralAnalysisCall.class))).thenAnswer(call -> {
+                PythonSmartBIClient.GeneralAnalysisCall request = call.getArgument(3);
+                assertThat(request.query()).isEqualTo(question);
+                assertThat(request.sessionId()).isEqualTo(sessionId);
+                assertThat(request.context()).containsEntry("ask_chart_probe", context);
+                return PythonGeneralAnalysisResponse.builder().chartContextHandled(true).success(visible)
+                        .answer(visible ? "渠道是门店、网店。" : "上一轮没有生成可见图表。").build();
+            });
+            IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder()
+                    .userInput(question).mode("READ").sessionId(sessionId)
+                    .context(Map.of("askChartContext", context)).build());
+            System.out.println("Q38 visible=" + visible + " " + result.getStatus() + " " + result.getMessage());
+            assertThat(result.getStatus()).isEqualTo(visible ? "COMPLETED" : "NEED_CLARIFICATION");
+            assertThat(result.getMessage()).contains(visible ? "门店、网店" : "没有生成可见图表");
+            h.verifyRecognitionCalls(0);
+        }
+    }
+
+    @Test
+    void q28AndQ31ReachTheSalesLineContractThroughTheSwitchOffEntry() throws Exception {
+        for (boolean channel : List.of(true, false)) {
+            Harness h = new Harness();
+            when(h.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString())).thenReturn("false");
+            String question = channel ? "只查业务系统：十月门店的销售成本合计多少元？"
+                    : "取业务系统的销售额和成本，算出九月全厂毛利金额。";
+            LocalDate start = LocalDate.of(2026, channel ? 10 : 9, 1);
+            LocalDate end = start.plusMonths(1).minusDays(1);
+            Map<String, Object> arguments = new LinkedHashMap<>();
+            arguments.put("startDate", start.toString());
+            arguments.put("endDate", end.toString());
+            if (channel) {
+                arguments.put("channel", "门店");
+            }
+
+            OperatingReportGrossMarginQuery dataSource = mock(OperatingReportGrossMarginQuery.class);
+            when(dataSource.fetch(F, start, end)).thenReturn(OperatingReportGrossMarginQuery.payload(List.of(
+                    Map.of("product_type_id", "sales-sentinel", "product_name", "系统哨兵",
+                            "revenue", new BigDecimal(channel ? "2400" : "2410"),
+                            "costed_revenue", new BigDecimal(channel ? "2400" : "2410"),
+                            "costed_line_count", 3, "cost", new BigDecimal(channel ? "1340" : "1425"))), false));
+            ReportSalesMarginSummaryTool tool = new ReportSalesMarginSummaryTool();
+            PriceFieldResponseAdvice prices = mock(PriceFieldResponseAdvice.class);
+            when(prices.showsKey(any(), any())).thenReturn(true);
+            when(prices.showsSpec(any(), any())).thenReturn(true);
+            ReflectionTestUtils.setField(tool, "marginQuery", dataSource);
+            ReflectionTestUtils.setField(tool, "objectMapper", JSON);
+            ReflectionTestUtils.setField(tool, "priceView", prices);
+            AIIntentConfig selected = Harness.intent("REPORT_SALES_MARGIN_SUMMARY", "销售明细汇总", tool);
+            when(h.aiIntentService.getIntentByCode(F, selected.getIntentCode())).thenReturn(Optional.of(selected));
+            when(h.aiIntentService.hasPermission(selected.getIntentCode(), ROLE)).thenReturn(true);
+            h.recognizes(question, h.pickSystem().toBuilder().userInput(question).bestMatch(selected).build());
+            when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+            when(h.toolDispatchService.executeWithTool(eq(tool), eq(F), any(), eq(selected), eq(USER), eq(ROLE), any()))
+                    .thenAnswer(call -> {
+                        JsonNode raw = JSON.readTree(tool.execute(ToolCall.of("sales-test", tool.getToolName(),
+                                JSON.writeValueAsString(arguments)), Map.of("factoryId", F, "userId", USER)));
+                        return IntentExecuteResponse.builder().intentRecognized(true).intentCode(selected.getIntentCode())
+                                .status("COMPLETED").message(raw.path("data").path("message").asText())
+                                .resultData(raw.path("data").path("data")).build();
+                    });
+            IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder().mode("READ").userInput(question).build());
+            System.out.println(question + " -> " + result.getMessage());
+            JsonNode data = JSON.valueToTree(result.getResultData());
+            assertThat(data.path("source").asText()).isEqualTo("sales_order_items");
+            assertThat(data.path("grain").asText()).isEqualTo("sales_order_line");
+            if (channel) {
+                assertThat(result.getMessage()).contains("无法按指定渠道汇总");
+                assertThat(data.has("cost")).isFalse();
+                org.mockito.Mockito.verifyNoInteractions(dataSource);
+            } else {
+                assertThat(data.path("grossProfit").decimalValue()).isEqualByComparingTo("985");
+                verify(dataSource).fetch(F, start, end);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- ③ 归属失败

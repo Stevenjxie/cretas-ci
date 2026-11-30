@@ -30,6 +30,7 @@ public class PythonGeneralAnalysisResponse {
     private String cacheToken;
     private List<Map<String, Object>> insights;
     private List<Map<String, Object>> charts;
+    private boolean chartContextHandled;
 
     @JsonProperty("processing_time_ms")
     private Integer processingTimeMs;

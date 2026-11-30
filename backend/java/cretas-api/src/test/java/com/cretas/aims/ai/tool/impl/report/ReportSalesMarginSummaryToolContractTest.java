@@ -124,6 +124,42 @@ class ReportSalesMarginSummaryToolContractTest {
         assertTrue(result.path("error").asText().contains(error), result::toString);
     }
 
+    private JsonNode run(Map<String, Object> params) throws Exception {
+        return mapper.readTree(tool.execute(
+                ToolCall.of("t1", "report_sales_margin_summary", mapper.writeValueAsString(params)),
+                Map.of("factoryId", "F1", "userId", 1L)));
+    }
+
+    @Test
+    void q28_refusesChannelWhenOnlyWholeFactorySalesLinesAreSupported() throws Exception {
+        when(query.fetch(eq("F1"), eq(LocalDate.of(2026, 10, 1)), eq(LocalDate.of(2026, 10, 31))))
+                .thenReturn(OperatingReportGrossMarginQuery.payload(
+                        List.of(row("system-sentinel", "系统哨兵", "2400", "2400", "1340")), false));
+        JsonNode result = run(Map.of("startDate", "2026-10-01", "endDate", "2026-10-31", "channel", "门店"))
+                .path("data");
+        System.out.println("Q28 " + result);
+        assertTrue(result.path("message").asText().contains("无法按指定渠道汇总"));
+        assertEquals("sales_order_line", result.path("data").path("grain").asText());
+        assertFalse(result.path("data").has("cost"));
+        org.mockito.Mockito.verifyNoInteractions(query);
+    }
+
+    @Test
+    void q31_usesSeptemberSalesLinesAndSubtractsCost() throws Exception {
+        LocalDate start = LocalDate.of(2026, 9, 1);
+        LocalDate end = LocalDate.of(2026, 9, 30);
+        when(query.fetch("F1", start, end)).thenReturn(OperatingReportGrossMarginQuery.payload(List.of(
+                row("A", "松子脆", "1440", "1440", "840"),
+                row("B", "柚香片", "720", "720", "420"),
+                row("C", "紫米丸", "250", "250", "165")), false));
+        JsonNode result = run(Map.of("startDate", start.toString(), "endDate", end.toString())).path("data").path("data");
+        System.out.println("Q31 source=" + result.path("source") + ", grossProfit=" + result.path("grossProfit"));
+        assertEquals("sales_order_items", result.path("source").asText());
+        assertEquals("sales_order_line", result.path("grain").asText());
+        assertEquals(985.0, result.path("grossProfit").asDouble(), 0.001);
+        org.mockito.Mockito.verify(query).fetch("F1", start, end);
+    }
+
     @Test
     void revenueProfitAndMargin_matchHandComputed_withCoverage() throws Exception {
         // A: 收入1000 成本600 → 毛利400; B: 收入500 成本300 → 200; C: 收入200 无成本 (不进毛利)
