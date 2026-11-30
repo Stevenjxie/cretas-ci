@@ -322,7 +322,7 @@ def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
 
 @pytest.mark.parametrize("which,hint,wanted,confirmation", [
     ("read", "ORDER_STATUS", "ORDER_LIST", False),
-    ("write", "ORDER_LIST", "RETURN_ORDER_CREATE", True),
+    ("write", "ORDER_LIST", "RETURN_ORDER_CREATE", False),
     ("none", "ORDER_LIST", None, False),
     ("unavailable", "ORDER_LIST", None, True),
 ])
@@ -341,7 +341,9 @@ def test_phrase_hints_do_not_skip_model_fallback_or_grant_a_write(
     assert (result.bestMatch.intentCode if result.bestMatch else None) == wanted
     assert result.requiresConfirmation is confirmation
     if which == "write":
-        assert result.timingMs["fallbackWriteHeld"] == 1
+        # AI-DECISION-FIX4-1130: 写目标只交一个选中意图给 Java (权限闸 + 写确认在 Java), 不带短语提示的读候选
+        assert [c.intentCode for c in result.topCandidates] == ["RETURN_ORDER_CREATE"]
+        assert result.timingMs["fallbackWriteToJava"] == 1
     elif which == "none":
         assert not result.topCandidates and result.timingMs["decisionNone"] == 1
     elif which == "unavailable":
@@ -409,18 +411,25 @@ def test_refusal_fallback_explicit_clarification_ranks_real_buttons(
         em._decision_trace.set(None)
 
 
-# ── 写意图: 任何一跳都不因退路被直接执行 ───────────────────────────────────────────────────────────────
+# ── 写意图: 退路只把一个选中的写意图交给 Java (权限闸 + 写确认卡在 Java); act 要先问的仍出按钮 ─────────────
 @pytest.mark.parametrize("aliyun_ok", [True, False], ids=["combo", "qwen_only"])
-def test_write_intent_is_never_auto_executed_on_the_fallback(monkeypatch, _isolate, aliyun_ok):
+@pytest.mark.parametrize("clarify_p", [0.05, 0.5], ids=["act_new", "act_clarify"])
+def test_write_intent_goes_to_java_unless_act_asks(monkeypatch, _isolate, aliyun_ok, clarify_p):
     write = {"RETURN_ORDER_CREATE": 0.95, "ORDER_LIST": 0.03, NONE_KEY: 0.01, CLARIFY_KEY: 0.01}
     if aliyun_ok:
         _aliyun(monkeypatch, _isolate, dist=write)
     else:
         _aliyun(monkeypatch, _isolate, raises=_boom("timeout"))
-    res = _run(ScriptedMatcher(act=NEW, qwen_intent=write), query="把这单给客户退了")
-    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"
-    assert res.requiresConfirmation is True and res.timingMs["fallbackWriteHeld"] == 1
+    act = {"NEW_TASK": 1 - clarify_p, "NEED_CLARIFY": clarify_p}
+    res = _run(ScriptedMatcher(act=act, qwen_intent=write), query="把这单给客户退了")
     assert res.timingMs["fallbackHop"] == (1 if aliyun_ok else 2)
+    assert "fallbackWriteHeld" not in res.timingMs
+    if clarify_p < 0.2:
+        assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE" and res.requiresConfirmation is False
+        assert [c.intentCode for c in res.topCandidates] == ["RETURN_ORDER_CREATE"]
+        assert res.timingMs["fallbackWriteToJava"] == 1
+    else:
+        assert res.requiresConfirmation is True and "fallbackWriteToJava" not in res.timingMs
 
 
 def test_legacy_mode_keeps_the_old_chain(monkeypatch, _isolate):

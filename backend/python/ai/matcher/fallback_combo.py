@@ -9,7 +9,8 @@
   buttons     意图一边也拿不到 ⇒ 候选原样做成按钮让用户点 (置信度记 0, ⛔ 不编概率)。
 
 ⛔ 不回到旧向量 / 关键词出口: 每一跳的结论都来自决策模型的概率, 或者交给用户点。
-写意图在退路上一律不自动执行 (见 orchestrator ``_result_from_fallback``)。
+写目标 EXECUTE (write_to_confirm) 只交一个意图给 Java, 由 Java 执行期权限闸 + 显式写确认负责, 未确认不写
+(见 orchestrator ``_result_from_fallback``); act 判要先问的写请求仍出按钮。
 
 阈值 (与 Luna 的 ``decision_auto_threshold`` 分开存, 环境变量可覆盖, 见 ``FallbackThresholds.from_env``):
   2026-11-25 起 (B467): 阿里云 B 账号停用 ⇒ 第一跳跳过, 固定走 qwen_only 那一跳, 用的是 A、C 免费额度模型, clarify 改 0.2。

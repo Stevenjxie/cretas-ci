@@ -731,10 +731,12 @@ class Orchestrator:
     def _result_from_fallback(self, fb: FallbackDecision, query: str, by_code: Dict[str, Any],
                               visible_intents: List[Dict[str, Any]], timing: Dict[str, int],
                               t0: float) -> IntentMatchResultDto:
-        """退路结论 -> 结果。只有「只读目标 + EXECUTE」交给 Java 直接办; 其余一律按钮 (requiresConfirmation)。
+        """退路结论 -> 结果。EXECUTE 交给 Java 一个选中意图; CLARIFY / 没信号出按钮 (requiresConfirmation)。
 
-        写目标在退路上**一律不自动执行**: decide_v3 的 write_to_confirm 在这里也转成按钮 (首个按钮就是那个写意图,
-        点了之后 Java 照常走写确认)。比 Luna 路径多一次点击, 换来退路上不存在「写意图直通 Java」这条路。
+        写目标 (decide_v3 的 write_to_confirm) 与读目标一样只交一个意图给 Java, 不在这里转按钮
+        (AI-DECISION-FIX4-1130: 转按钮让「我要报工」拿不到 Java 的工序追问 / 写确认卡, viewer 也拿不到 NO_PERMISSION)。
+        「交给 Java」不等于写入: Java 执行期先过意图权限闸 (无权 ⇒ NO_PERMISSION), 写意图再出显式写确认卡,
+        未确认不调写工具; 缺字段由 Java 写流程追问。act 判「要先问」(clarify_signal) 的写请求仍是 CLARIFY, 不在此放行。
         """
         timing.update(fb.timing)
         timing["fallbackHop"] = HOPS.index(fb.hop) + 1  # 1 combo / 2 qwen_only / 3 intent_ask / 4 buttons
@@ -746,8 +748,10 @@ class Orchestrator:
             timing["fallbackAct"] = DIALOGUE_ACTS.index(fb.act)
         if fb.outcome == "NONE":
             return self._none_result(query, timing, t0, CANCEL_REPLY if fb.reason == "act_cancel" else NONE_REPLY)
-        if fb.outcome == "EXECUTE" and fb.intent in by_code and not _is_write_row(by_code[fb.intent]):
+        if fb.outcome == "EXECUTE" and fb.intent in by_code:
             row = by_code[fb.intent]
+            if _is_write_row(row):
+                timing["fallbackWriteToJava"] = 1
             cand = CandidateIntentDto(
                 intentCode=fb.intent, intentName=row.get("intent_name") or fb.intent,
                 intentCategory=row.get("intent_category"),
@@ -757,8 +761,6 @@ class Orchestrator:
             timing["totalMs"] = int((time.time() - t0) * 1000)
             return self._build_result(query=query, top_candidates=[cand], method=MatchMethod.LLM,
                                       visible_intents=visible_intents, min_confidence=0.0, timing=timing)
-        if fb.outcome == "EXECUTE":
-            timing["fallbackWriteHeld"] = 1
         if fb.hop == "buttons":
             timing["fallbackNoSignal"] = 1
         codes: List[str] = []
