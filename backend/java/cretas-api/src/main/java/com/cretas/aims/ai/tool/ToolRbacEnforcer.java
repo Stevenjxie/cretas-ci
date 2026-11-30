@@ -128,10 +128,13 @@ public class ToolRbacEnforcer {
             //    支持那个收紧。⚠️ 与已关的 HTTP /{id} 的差别: 那条回整份 CustomerDTO
             //    (电话/税号/信用额度/余额), 这条只回名字 + 行业 + 质检标准。
             //
-            // ⛔ sku_assemble —— 登记不挂门, 但**泄漏本身已在工具里改掉**:
-            //    它原来在「按名字没匹配上」的分支里回 availableCustomers = 全部活跃客户名字,
-            //    等于一份名录。给整个工具挂销售/财务码会改变「谁能建 SKU」(裁定不管这件事),
-            //    所以改成只回 activeCustomerCount + 指向已带门的 customer_list。
+            // ⛔ sku_assemble —— 不挂销售/财务名单门, 但**不是不挂门**: 工具自身门与 App
+            //    ProductTypeController#assembleSku 同码 (production:read_write | rd:read_write),
+            //    由 GatedDataToolAiPathPermissionTest 的 RULED 登记钉住。名录泄漏已在工具里改掉:
+            //    原来「按名字没匹配上」回 availableCustomers = 全部活跃客户名字, 后改为 activeCustomerCount;
+            //    SEC-CUSTSTATS-SKU-1201 起计数也去掉, 客户只在调用者可见范围内 (BusinessRowScope.isCustomerVisible)
+            //    按 id / 唯一精确全名解析, 钉在 SkuAssembleToolCustomerScopeContractTest。
+            //    给整个工具挂销售/财务码会改变「谁能建 SKU」(裁定不管这件事)。
             //
             // ⚠️ 上面这 4 条「登记不挂门」由 CustomerListToolAiPathPermissionTest 的
             //    REGISTERED_NOT_GATED 表钉住 —— 那张表和本注释是同一件事的两处表述, 但

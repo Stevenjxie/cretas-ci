@@ -514,7 +514,8 @@ class CustomerListToolAiPathPermissionTest {
             "召回通知: 客户集合来自**该批次的出货记录**而不是客户表枚举, 只回 customerCount + sampleNames; "
                     + "⛔ 挂销售/财务码会打断食安召回这条安全关键链",
             "sku_assemble",
-            "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字 -> 现 activeCustomerCount); "
+            "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字; SEC-CUSTSTATS-SKU-1201 起 "
+                    + "activeCustomerCount 也去掉, 客户只在调用者可见范围内按 id / 唯一精确全名解析); "
                     + "工具按 App SKU 组装接口同门 (production:read_write | rd:read_write, GatedData RULED 钉住), "
                     + "不挂销售/财务码: 那会改变「谁能建 SKU」, 裁定不管那件事");
 
