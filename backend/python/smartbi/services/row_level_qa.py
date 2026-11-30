@@ -2601,16 +2601,39 @@ def _unresolved_condition_name(condition) -> str | None:
         return None
     if isinstance(condition, str):
         return condition.strip() or None
-    if isinstance(condition, (list, tuple, set)):
-        names = [str(item).strip() for item in condition if item is not None and str(item).strip()]
-        return "、".join(names) if names else None
-    if isinstance(condition, dict):
-        if not condition:
+    if isinstance(condition, (list, tuple, set, dict)):
+        if not _has_marker(condition):
             return None
-        names = [str(value).strip() for value in condition.values()
-                 if isinstance(value, (str, int, float)) and not isinstance(value, bool) and str(value).strip()]
-        return "、".join(names) if names else UNRESOLVED_CONDITION_GENERIC
+        names = _scalar_names(condition)
+        # Never show a Python repr to the customer: only plain scalar values become names.
+        return "、".join(dict.fromkeys(names)) if names else UNRESOLVED_CONDITION_GENERIC
     return UNRESOLVED_CONDITION_GENERIC
+
+
+def _has_marker(value) -> bool:
+    """True when a container holds anything other than blanks / empty containers / None / False."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return bool(value)  # any key at all is the planner naming a restriction: refuse (safer than a wrong number)
+    if isinstance(value, (list, tuple, set)):
+        return any(_has_marker(item) for item in value)
+    return True
+
+
+def _scalar_names(value) -> list[str]:
+    """Plain text values only (numbers / bools / None carry no readable name)."""
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, dict):
+        return [name for item in value.values() for name in _scalar_names(item)]
+    if isinstance(value, (list, tuple, set)):
+        return [name for item in value for name in _scalar_names(item)]
+    return []
 UNCOMPUTED_NOTE = (
     "## 行级计算未完成\n"
     "本次未能对全表执行逐行计算 ({reason})。回答规则: 只可引用上面的全量聚合数字; "

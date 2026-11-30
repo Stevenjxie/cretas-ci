@@ -106,6 +106,9 @@ async def test_an_empty_unresolved_condition_does_not_block_a_computable_plan(bl
     ({"shift": {"nested": 1}}, "问题里的限定条件"),
     (True, "问题里的限定条件"),
     (1, "问题里的限定条件"),
+    ([{"col": "班次", "value": "夜班"}], "班次、夜班"),
+    ([True, {"x": None}], "问题里的限定条件"),
+    ([["夜班"], "夜班"], "夜班"),
 ])
 async def test_any_non_empty_unresolved_condition_marker_refuses_whatever_its_json_type(marker, shown):
     # Review F2 (11-30): only str markers used to refuse; list / dict / true computed over every row.
@@ -113,10 +116,13 @@ async def test_any_non_empty_unresolved_condition_marker_refuses_whatever_its_js
     outcome, calls = await _ask(COMPOUND + NIGHT, plan)
     assert len(calls) == 1
     assert outcome.kind == "refuse" and shown in outcome.text
+    # Review F2-delta (11-30): never show a Python repr to the customer.
+    for leak in ("{", "}", "[", "]", "'", "True", "None"):
+        assert leak not in outcome.text, f"raw repr fragment {leak!r} leaked: {outcome.text}"
     assert outcome.result is None and not outcome.facts and not outcome.answer
 
 
-@pytest.mark.parametrize("blank", [[], {}, False, ["", "  "], ()])
+@pytest.mark.parametrize("blank", [[], {}, False, ["", "  "], (), [None, False, [], ""]])
 async def test_empty_non_string_markers_still_compute(blank):
     plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": blank}
     outcome, _ = await _ask(COMPOUND, plan)
