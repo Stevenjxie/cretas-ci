@@ -47,7 +47,7 @@ class ShipmentScopePersistenceContractTest {
             item.setUnit("kg"); order.setItems(List.of(item));
             var orders = mock(SalesOrderRepository.class); var items = mock(SalesOrderItemRepository.class);
             var customers = mock(CustomerRepository.class); var customer = new Customer();
-            customer.setFactoryId("SCOPE-TEST"); customer.setCreatedBy(42L);
+            customer.setFactoryId("SCOPE-TEST"); customer.setCreatedBy(42L); customer.setShippingAddress("test address");
             when(orders.findById("SCOPE-ORDER")).thenReturn(Optional.of(order));
             when(orders.findByIdAndFactoryIdForUpdate("SCOPE-ORDER", "SCOPE-TEST")).thenReturn(Optional.of(order));
             when(items.findBySalesOrderId("SCOPE-ORDER")).thenReturn(List.of(item));
@@ -120,11 +120,36 @@ class ShipmentScopePersistenceContractTest {
                         .thenReturn(new BusinessRowScope.RecordAccess(null, "sales", true));
                 assertThat(aiTool.execute(aiCall, context)).contains("发货单创建成功");
                 assertThat(count()).isEqualTo(before + 2);
+
+                var other = new Customer(); other.setFactoryId("SCOPE-TEST"); other.setCreatedBy(99L);
+                other.setShippingAddress("test address");
+                when(customers.findByIdAndFactoryId("OTHER", "SCOPE-TEST")).thenReturn(Optional.of(other));
+                var noOrder = ToolCall.builder().id("no-order").function(ToolCall.FunctionCall.builder()
+                        .name(aiTool.getToolName()).arguments("{\"customerId\":\"OTHER\",\"productTypeId\":\"SCOPE-PRODUCT\",\"productName\":\"test product\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+                var ownNoOrder = ToolCall.builder().id("own-no-order").function(ToolCall.FunctionCall.builder()
+                        .name(aiTool.getToolName()).arguments("{\"customerId\":\"SCOPE-CUSTOMER\",\"productTypeId\":\"SCOPE-PRODUCT\",\"productName\":\"test product\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+                var mismatch = ToolCall.builder().id("mismatch").function(ToolCall.FunctionCall.builder()
+                        .name(aiTool.getToolName()).arguments("{\"salesOrderId\":\"SCOPE-ORDER\",\"customerId\":\"OTHER\",\"productTypeId\":\"SCOPE-PRODUCT\",\"productName\":\"test product\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+                when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
+                        .thenReturn(new BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
+                long c3Before = count();
+                assertThat(aiTool.execute(noOrder, context)).contains("客户不存在或不属于当前组织");
+                assertThat(count()).isEqualTo(c3Before);
+                assertThat(aiTool.execute(ownNoOrder, context)).contains("发货单创建成功");
+                assertThat(count()).isEqualTo(c3Before + 1);
+                order.setCreatedBy(42L);
+                assertThat(aiTool.execute(mismatch, context)).contains("发货客户与订单客户不一致");
+                assertThat(count()).isEqualTo(c3Before + 1);
+                when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
+                        .thenReturn(new BusinessRowScope.RecordAccess(null, "sales", true));
+                assertThat(aiTool.execute(noOrder, context)).contains("发货单创建成功");
+                assertThat(count()).isEqualTo(c3Before + 2);
             } finally {
                 org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
             }
             // Exercise the controller, JSON binding and exception handler with the route's resource attribute.
             var resolver = mock(DataScopeResolver.class);
+            order.setCreatedBy(99L);
             ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
             doThrow(new com.cretas.aims.exception.BusinessException(403, "outside scope"))
                     .when(resolver).assertCanAccess("SCOPE-TEST", 99L);

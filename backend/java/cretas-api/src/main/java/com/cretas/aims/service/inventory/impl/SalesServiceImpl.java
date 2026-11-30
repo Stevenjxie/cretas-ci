@@ -3202,8 +3202,23 @@ public class SalesServiceImpl implements SalesService {
         // 验证客户
         Customer deliveryCustomer = customerRepository.findByIdAndFactoryId(request.getCustomerId(), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("客户不存在或不属于当前组织"));
-        if (request.getSalesOrderId() == null || request.getSalesOrderId().isBlank())
+        if (lockedOrder != null && !Objects.equals(lockedOrder.getCustomerId(), request.getCustomerId()))
+            throw new BusinessException(400, "发货客户与订单客户不一致");
+        if (request.getSalesOrderId() == null || request.getSalesOrderId().isBlank()) {
+            var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            boolean mappedOrderRoute = attributes instanceof org.springframework.web.context.request.ServletRequestAttributes servlet
+                    && "sales_orders".equals(servlet.getRequest().getAttribute(com.cretas.aims.security.DataScopeRouteInterceptor.RESOURCE_ATTRIBUTE));
+            var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+            if (!mappedOrderRoute && actor != null) {
+                if (businessRowScope == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
+                var creators = businessRowScope.recordAccessForExecution(factoryId, actor.id(), actor.role()).creatorIds();
+                if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, deliveryCustomer, creators))
+                    throw new ResourceNotFoundException("客户不存在或不属于当前组织");
+                if (request.getDeliveryAddress() == null || request.getDeliveryAddress().isBlank())
+                    request.setDeliveryAddress(deliveryCustomer.getShippingAddress());
+            }
             DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, deliveryCustomer.getCreatedBy(), "sales_orders");
+        }
 
         // R23 audit C3: was inline {FINANCE_APPROVED, CONFIRMED, PROCESSING, PARTIAL_DELIVERED}
         // — distinct from SO_SHIPPABLE because delivery here allows CONFIRMED (e.g.,

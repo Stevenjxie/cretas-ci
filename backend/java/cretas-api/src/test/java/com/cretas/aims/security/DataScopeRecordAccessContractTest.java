@@ -88,7 +88,7 @@ class DataScopeRecordAccessContractTest {
         var svc=mock(SalesServiceImpl.class,CALLS_REAL_METHODS);
         var orders=mock(SalesOrderRepository.class); var customers=mock(CustomerRepository.class);
         var deliveries=mock(SalesDeliveryRecordRepository.class); var scope=mock(BusinessRowScope.class);
-        var order=new SalesOrder(); order.setCreatedBy(100L); order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
+        var order=new SalesOrder(); order.setCustomerId("C1"); order.setCreatedBy(100L); order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
         when(orders.findByIdAndFactoryIdForUpdate("PARENT","F1")).thenReturn(Optional.of(order));
         when(customers.findByIdAndFactoryId("C1","F1")).thenReturn(Optional.of(new Customer()));
         when(scope.recordAccessForExecution("F1",56L,"sales")).thenReturn(new BusinessRowScope.RecordAccess(java.util.List.of(56L),"sales",true));
@@ -107,7 +107,7 @@ class DataScopeRecordAccessContractTest {
     private void createChild(String type,DataScopeResolver resolver) {
         if(type.equals("sales")) {
             var svc=mock(SalesServiceImpl.class,CALLS_REAL_METHODS);var orders=mock(SalesOrderRepository.class);var customers=mock(CustomerRepository.class);var deliveries=mock(SalesDeliveryRecordRepository.class);
-            var order=new SalesOrder();order.setCreatedBy(100L);order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
+            var order=new SalesOrder();order.setCustomerId("C1");order.setCreatedBy(100L);order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
             when(orders.findByIdAndFactoryIdForUpdate("PARENT","F1")).thenReturn(Optional.of(order));
             when(customers.findByIdAndFactoryId("C1","F1")).thenReturn(Optional.of(new Customer()));
             ReflectionTestUtils.setField(svc,"salesOrderRepository",orders);ReflectionTestUtils.setField(svc,"customerRepository",customers);ReflectionTestUtils.setField(svc,"deliveryRecordRepository",deliveries);ReflectionTestUtils.setField(svc,"dataScopeResolver",resolver);
