@@ -1090,8 +1090,10 @@ def require_direct_call_allowed(api_key: str, model: str, base_url: str) -> None
 
 
 def _configured_candidate_refusal(slot: "SLOT", account: str, model: str) -> Optional[str]:
-    if slot is SLOT.DECISION:
-        return None
+    # The paid-generative gate applies to EVERY slot, decision included (c4 review P1:
+    # an early return for SLOT.DECISION let a DB-configured decision chain send to
+    # openai/anthropic without LLM_PAID_GENERATIVE). Only the aliyun *_unverified
+    # pool check below is slot-specific.
     # The default builder applies the paid-generative gate when it constructs
     # SLOT_MODELS. A database-supplied list must pass the same gate.
     if account in _PAID_ACCOUNTS and not _paid_generative_enabled(account):

@@ -291,13 +291,20 @@ async def test_configured_both_transports_route_and_meter_real_attempts(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_paid_provider_gate_in_configured_chain(monkeypatch, upstream):
+@pytest.mark.parametrize("slot", ["CHAT", "DECISION"])
+@pytest.mark.parametrize("paid", [("openai", "gpt-4.1-mini"), ("anthropic", "claude-haiku-5-5")])
+async def test_paid_provider_gate_in_configured_chain(monkeypatch, upstream, slot, paid):
+    """c4 review P1: the DB-configured level chain must not reach a paid provider on ANY slot
+    (the decision slot once skipped this gate) unless LLM_PAID_GENERATIVE is set."""
     monkeypatch.delenv("LLM_PAID_GENERATIVE", raising=False)
+    assert llm_router._configured_candidate_refusal(getattr(llm_router.SLOT, slot), *paid) == "paid_generative_disabled"
     with enrolled() as turn:
         from common.ai_level_context import LevelRoute
-        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (("openai", "refused"),))
+        # LevelRoute(version, location, decision_chain, generation_chain): put the paid pair on the chain the slot reads.
+        chains = ((paid,), (("test", "generation"),)) if slot == "DECISION" else ((("test", "decision"),), (paid,))
+        turn.route = LevelRoute("fixture", "fixture", *chains)
         with pytest.raises(llm_router.LLMChainExhausted, match="paid_generative_disabled"):
-            await llm_router.call_chain(llm_router.SLOT.CHAT, REQUEST)
+            await llm_router.call_chain(getattr(llm_router.SLOT, slot), REQUEST)
     assert upstream == []
 
 
