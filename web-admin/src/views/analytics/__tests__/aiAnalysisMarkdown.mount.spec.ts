@@ -16,7 +16,9 @@ vi.mock('@/api/smartbi/financial-dashboard', async original => ({
   analyzeChart: h.analyzeChart,
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', factoryType: 'FACTORY' }) }));
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
+vi.mock('@/store/modules/permission', () => ({
+  usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false, canAccess: () => false }),
+}));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { upload_id: '7' } }), useRouter: () => ({}) }));
 vi.mock('@/utils/echarts', () => ({
   default: { init: () => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn(), on: vi.fn() }), getInstanceByDom: () => undefined },

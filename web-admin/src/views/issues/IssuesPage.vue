@@ -7,6 +7,7 @@ import { useT } from '@/i18n-pilot/useT';
 import { useIssues } from './useIssues';
 import CloseIssueDialog from './CloseIssueDialog.vue';
 import ImportReconPanel from './ImportReconPanel.vue';
+import ImportReconNotice from './ImportReconNotice.vue';
 import {
   CATEGORY_DEFS, RENDERED_CATEGORIES, SRC_IDS, categoryBadge, issueStatus,
   type Issue, type IssueCategory,
@@ -26,6 +27,8 @@ const canReadRecon = computed(() => !!auth.factoryId && (
   permissions.canAccess('production') || permissions.canAccess('quality') || permissions.canAccess('finance')
 ));
 const reconRefresh = ref(0);
+const reconWarnings = ref(false);
+watch([() => auth.factoryId, canReadRecon], () => { reconWarnings.value = false; });
 function refresh() {
   void reload();
   reconRefresh.value++;
@@ -120,11 +123,13 @@ const conclusionText = (i: Issue) => {
 
     <div class="tabs" role="tablist">
       <button role="tab" :aria-selected="tab === 'all'" :class="{ on: tab === 'all' }" data-testid="issues-tab-all" @click="setTab('all')">
-        全部<b v-if="allBadge !== null" class="badge" data-testid="issues-tab-all-badge">{{ allBadge }}</b>
+        全部<b v-if="allBadge !== null && !(allBadge === 0 && (reconWarnings || tab === 'importRecon'))"
+          class="badge" data-testid="issues-tab-all-badge">{{ allBadge }}</b>
       </button>
       <button v-for="c in RENDERED_CATEGORIES" :key="c.id" role="tab" :title="c.hint" :aria-selected="tab === c.id"
         :class="{ on: tab === c.id }" :data-testid="`issues-tab-${c.id}`" @click="setTab(c.id)">
-        {{ c.label }}<b v-if="badge(c.id) !== null" class="badge" :data-testid="`issues-tab-${c.id}-badge`">{{ badge(c.id) }}</b>
+        {{ c.label }}<b v-if="badge(c.id) !== null && !(c.id === 'suspect' && badge(c.id) === 0 && reconWarnings)"
+          class="badge" :data-testid="`issues-tab-${c.id}-badge`">{{ badge(c.id) }}</b>
       </button>
       <button v-if="canReadRecon" role="tab" :aria-selected="tab === 'importRecon'"
         :class="{ on: tab === 'importRecon' }" data-testid="issues-tab-import-recon" @click="setTab('importRecon')">
@@ -134,6 +139,8 @@ const conclusionText = (i: Issue) => {
 
     <ImportReconPanel v-if="tab === 'importRecon'" :factory-id="String(auth.factoryId)" :refresh-key="reconRefresh" />
     <UCard v-else class="card">
+      <ImportReconNotice v-if="canReadRecon && (tab === 'all' || tab === 'suspect')"
+        :factory-id="String(auth.factoryId)" :refresh-key="reconRefresh" @change="reconWarnings = $event" />
       <p v-if="cat" class="hint">{{ cat.hint }}</p>
       <p v-if="cat?.reason" class="reason" :data-testid="`issues-reason-${cat.id}`">{{ cat.reason }}</p>
       <p v-if="S.dispositionState === 'error'" class="bad" data-testid="issues-disposition-error">{{ S.dispositionNote }}</p>
@@ -167,7 +174,8 @@ const conclusionText = (i: Issue) => {
           </template>
         </div>
       </article>
-      <p v-if="!S.busy && !list.length && !cat?.reason" class="muted" data-testid="issues-empty">
+      <p v-if="!S.busy && !list.length && !cat?.reason && !(reconWarnings && (tab === 'all' || tab === 'suspect'))"
+        class="muted" data-testid="issues-empty">
         {{ srcNotes.length ? '读到的来源里现在没有问题；上面列出的来源没读到，不代表没有。' : '现在没有。' }}
       </p>
     </UCard>

@@ -16,10 +16,18 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue'
 import { loadErrorText } from '@/utils/listEmptyState'
 import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat'
 import { buildAlertDashboardAiContexts } from './alertDashboardAiContexts'
+import ImportReconNotice from '@/views/issues/ImportReconNotice.vue'
+import { useT } from '@/i18n-pilot/useT'
 
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
 const factoryId = computed(() => authStore.factoryId)
+const canReadRecon = computed(() => !!factoryId.value && (
+  permissionStore.canAccess('production') || permissionStore.canAccess('quality') || permissionStore.canAccess('finance')
+))
+const reconRefresh = ref(0)
+const reconWarnings = ref(false)
+const { t } = useT()
 // 🔴 2026-08-22: 「手动检测」POST /alerts/detect 要 equipment:read_write ⇒
 //   finance_manager / operations_coordinator / production_clerk 在数据分析菜单里
 //   看得见这个按钮, 点下去必 403。触发设备告警检测是运维动作。
@@ -325,9 +333,12 @@ onMounted(() => {
         <el-button v-if="canTriggerDetection" type="primary" @click="triggerDetection" :loading="detecting">
           手动检测
         </el-button>
-        <el-button @click="loadData" :icon="Refresh">刷新</el-button>
+        <el-button @click="reconRefresh++; loadData()" :icon="Refresh">刷新</el-button>
       </div>
     </div>
+
+    <ImportReconNotice v-if="canReadRecon" :factory-id="String(factoryId)" :refresh-key="reconRefresh"
+      @change="reconWarnings = $event" />
 
     <!-- Summary Cards -->
     <div class="summary-row" v-loading="loading" empty-text="暂无数据">
@@ -371,7 +382,7 @@ onMounted(() => {
           illustration="all-clear"
           :load-error="alertsError"
           :filtered="!!filterStatus || !!filterLevel"
-          empty-title="当前没有生产异常预警"
+          :empty-title="t(canReadRecon && reconWarnings ? 'importRecon.alerts.indicatorEmpty' : 'importRecon.alerts.empty')"
           empty-hint="系统按产能、良品率、OEE 等指标对比基线自动检测，指标偏离才会产生预警；没有预警说明各项指标正常，有权限的账号可点右上角「手动检测」立即检测一次。"
           @retry="loadAlerts"
           @clear-filter="clearAlertFilters"
