@@ -176,20 +176,24 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
         // 模型有时把名称塞进 customerId: 编号查不到就当名称
         String nameKeyword = customerNameParam != null ? customerNameParam
                 : (customer == null ? customerIdParam : null);
+        var customerOwners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         if (customer == null && nameKeyword != null) {
             boolean canListCustomers = rbacGuard.hasAnyPermission(context,
                     "sales:read", "sales:read_write", "finance:read", "finance:read_write")
-                    && businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context))
-                    .creatorIds() == null;
+                    && customerOwners == null;
             if (!canListCustomers) {
-                FactoryEntityResolver.Resolution resolution = entityResolver.resolve(factoryId, EntityKind.CUSTOMER, nameKeyword);
+                List<Customer> scoped = customerRepository.findByFactoryId(factoryId).stream()
+                        .filter(c -> customerOwners == null || (c.getCreatedBy() != null && customerOwners.contains(c.getCreatedBy())))
+                        .toList();
+                var catalog = entityResolver.customerReadCatalog(scoped.stream().map(c ->
+                        com.cretas.aims.dto.customer.CustomerDTO.builder().id(c.getId()).name(c.getName())
+                                .customerCode(c.getCustomerCode()).isActive(c.getIsActive()).build()).toList());
+                var resolution = catalog.resolveExact(nameKeyword);
                 if (resolution.status() != FactoryEntityResolver.Status.UNIQUE) {
                     return buildSimpleResult("请提供完整客户名或编号", Map.of());
                 }
-                customer = findById(factoryId, resolution.matches().get(0).id());
-                if (customer == null) {
-                    return buildSimpleResult("请提供完整客户名或编号", Map.of());
-                }
+                String resolvedId = resolution.unique().orElseThrow().id();
+                customer = scoped.stream().filter(c -> resolvedId.equals(c.getId())).findFirst().orElse(null);
             } else {
                 List<Customer> candidates = matchCustomers(factoryId, nameKeyword);
                 if (candidates.size() > 1) {
@@ -199,6 +203,11 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
                     customer = candidates.get(0);
                 }
             }
+        }
+
+        if (customer != null && customerOwners != null
+                && (customer.getCreatedBy() == null || !customerOwners.contains(customer.getCreatedBy()))) {
+            return buildSimpleResult("请提供完整客户名或编号", Map.of());
         }
 
         Map<String, Object> data = new LinkedHashMap<>();

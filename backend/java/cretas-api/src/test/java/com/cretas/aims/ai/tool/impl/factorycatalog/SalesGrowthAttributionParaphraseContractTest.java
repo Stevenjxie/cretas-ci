@@ -94,6 +94,7 @@ class SalesGrowthAttributionParaphraseContractTest {
         when(sales.getSalesOrdersFiltered(eq("F1"), isNull(), eq(sepS), eq(sepE), eq(1), anyInt()))
                 .thenReturn(PageResponse.of(List.of(order("甲", "100"), order("乙", "250")), 1, 100, 2L));
         ProductSalesRankingTool tool = new ProductSalesRankingTool(ranking);
+        ReflectionTestUtils.setField(tool, "businessRowScope", mock(com.cretas.aims.security.BusinessRowScope.class));
         ReflectionTestUtils.setField(tool, "salesService", sales);
         PriceFieldResponseAdvice view = mock(PriceFieldResponseAdvice.class);
         when(view.showsKey(any(), anyString())).thenReturn(true);

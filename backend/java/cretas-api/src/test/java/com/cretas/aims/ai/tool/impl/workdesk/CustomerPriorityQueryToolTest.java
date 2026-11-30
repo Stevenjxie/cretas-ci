@@ -41,6 +41,8 @@ class CustomerPriorityQueryToolTest {
     @InjectMocks
     private CustomerPriorityQueryTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private CustomerRepository customerRepository;
 

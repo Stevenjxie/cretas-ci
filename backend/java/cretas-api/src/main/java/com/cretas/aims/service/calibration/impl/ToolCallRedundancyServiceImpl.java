@@ -74,13 +74,15 @@ public class ToolCallRedundancyServiceImpl implements ToolCallRedundancyService 
         String input = rawInput instanceof String text ? text : null;
         return switch (toolName) {
             // Recheck current row scope and price visibility even within the same session.
-            case "customer_search", "customer_active", "batch_trace_by_customer_date", "purchase_order_list", "purchase_order_period_summary" -> true;
+            case "customer_search", "customer_list", "customer_active", "customer_priority_query", "customer_by_type",
+                    "customer_crm_status_query", "customer_price_memory_query", "customer_purchase_history",
+                    "batch_trace_by_customer_date", "batch_full_trace", "call_record_followup_pending",
+                    "wechat_record_recent_query", "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today", "purchase_order_list", "purchase_order_period_summary" -> true;
             // The session/parameter cache has no current ledger scope or amount permissions.
             case "report_finance", "finance_stats", "report_payment_status", "payment_status", "accounts_receivable_aging",
                     "finance_roe", "finance_roa", "finance_dupont", "finance_liquidity",
                     "finance_solvency", "report_finance_ratio" -> true;
             case "material_batch_query" -> input != null && !input.isBlank(); // Spoken names use the current catalog.
-            case "order_list" -> TimeRangeFilter.mentionsOrderTime(input);
             default -> false;
         };
     }

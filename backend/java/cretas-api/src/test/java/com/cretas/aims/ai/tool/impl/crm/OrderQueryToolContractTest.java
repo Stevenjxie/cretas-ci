@@ -19,6 +19,12 @@ import static org.mockito.Mockito.when;
 
 class OrderQueryToolContractTest {
 
+    private static OrderQueryTool tool(SalesService sales, SalesOrderRepository repository) {
+        var tool = new OrderQueryTool(sales, repository, mock(SalesDeliveryRecordRepository.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
+        return tool;
+    }
+
     @Test
     void queriesCanonicalSalesOrderById() {
         SalesService salesService = mock(SalesService.class);
@@ -28,7 +34,7 @@ class OrderQueryToolContractTest {
         order.setOrderNumber("SO-001");
         when(salesService.getSalesOrderById("F001", "SO-ID-1")).thenReturn(order);
 
-        Map<String, Object> result = new OrderQueryTool(salesService, repository, mock(SalesDeliveryRecordRepository.class))
+        Map<String, Object> result = tool(salesService, repository)
                 .doExecute("F001", Map.of("orderId", "SO-ID-1"), Map.of());
 
         assertThat(result.get("source")).isEqualTo("sales_orders");
@@ -51,7 +57,7 @@ class OrderQueryToolContractTest {
         when(repository.findByFactoryIdAndOrderNumber("F006", order.getOrderNumber())).thenReturn(Optional.of(order));
         when(salesService.getSalesOrderById("F006", order.getId())).thenReturn(order);
 
-        Map<String, Object> result = new OrderQueryTool(salesService, repository, mock(SalesDeliveryRecordRepository.class))
+        Map<String, Object> result = tool(salesService, repository)
                 .doExecute("F006", Map.of("originalUserInput", "DEMO-20261105-SO-001 这单到哪了？",
                         "orderId", "model-selected-order"), Map.of());
 

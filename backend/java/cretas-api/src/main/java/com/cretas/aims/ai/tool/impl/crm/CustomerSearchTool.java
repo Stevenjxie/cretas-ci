@@ -28,6 +28,9 @@ import java.util.*;
 public class CustomerSearchTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private CustomerService customerService;
 
     @Autowired
@@ -96,11 +99,15 @@ public class CustomerSearchTool extends AbstractBusinessTool {
             var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
                     entityResolver.customerReadCatalog(customers));
             if (query.targets().size() > 1) {
+                businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
             }
             if (!query.targets().isEmpty()) {
                 var named = query.targets().get(0);
                 if (query.archive() || named.status() != FactoryEntityResolver.Status.UNIQUE) {
+                    if (named.status() == FactoryEntityResolver.Status.MULTIPLE || !named.suggestions().isEmpty()) {
+                        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
+                    }
                     var matches = named.matches().stream().map(candidate -> SameNameMatches.matchOf(candidate, null)).toList();
                     return SameNameMatches.archiveResult("客户", named, matches);
                 }

@@ -208,6 +208,7 @@ class IntentRetest1124EntryContractTest {
         var h = harness();
         var material = new MaterialBatchQueryTool();
         var customer = new CustomerSearchTool();
+        ReflectionTestUtils.setField(customer, "businessRowScope", mock(com.cretas.aims.security.BusinessRowScope.class));
         var directory = mock(FactoryEntityDirectoryRepository.class);
         when(directory.findMaterialRows(FACTORY)).thenReturn(List.<Object[]>of(
                 new Object[]{"M1", "板栗", "NUT-12", "蔬菜", "kg", true}));
@@ -265,6 +266,7 @@ class IntentRetest1124EntryContractTest {
                 .thenReturn(List.of(CustomerDTO.builder().id("C-1").name("海桐").customerCode("ARCHIVE-01")
                         .isActive(true).build()));
         var tool = new CustomerSearchTool();
+        ReflectionTestUtils.setField(tool, "businessRowScope", mock(com.cretas.aims.security.BusinessRowScope.class));
         ReflectionTestUtils.setField(tool, "customerService", customers);
         ReflectionTestUtils.setField(tool, "entityResolver",
                 new FactoryEntityResolver(mock(FactoryEntityDirectoryRepository.class), mock(FlywheelMasterDataRepository.class)));

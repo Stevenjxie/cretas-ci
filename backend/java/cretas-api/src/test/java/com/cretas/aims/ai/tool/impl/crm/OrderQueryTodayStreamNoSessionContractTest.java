@@ -43,6 +43,7 @@ class OrderQueryTodayStreamNoSessionContractTest {
 
     private static JsonNode run(com.cretas.aims.ai.tool.AbstractTool tool, String name, String args) throws Exception {
         ReflectionTestUtils.setField(tool, "objectMapper", MAPPER);
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ToolCall call = new ToolCall();
         ToolCall.FunctionCall function = new ToolCall.FunctionCall();
         function.setName(name);

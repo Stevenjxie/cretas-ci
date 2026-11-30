@@ -324,6 +324,7 @@ class DateFilterChatEntryContractTest {
                         .shippingAddress("测试地址").phone("18800009999").isActive(true).build())
                 .toList());
         CustomerSearchTool tool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ReflectionTestUtils.setField(tool, "customerService", customers);
         ReflectionTestUtils.setField(tool, "entityResolver", resolver);
 
@@ -344,6 +345,7 @@ class DateFilterChatEntryContractTest {
         var customers = mock(com.cretas.aims.service.CustomerService.class);
         var batches = mock(MaterialBatchService.class);
         var customerTool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(customerTool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         var materialTool = withMapper(new MaterialBatchQueryTool());
         ReflectionTestUtils.setField(customerTool, "customerService", customers);
         ReflectionTestUtils.setField(materialTool, "materialBatchService", batches);
@@ -407,6 +409,7 @@ class DateFilterChatEntryContractTest {
         ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
         var tool = withMapper(new CustomerSearchTool());
         ReflectionTestUtils.setField(tool, "customerService", service);
+        ReflectionTestUtils.setField(tool, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(resolver, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
                 directory, mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
         var actor = "UNAUTHENTICATED".equals(scope) ? null
@@ -414,13 +417,19 @@ class DateFilterChatEntryContractTest {
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             for (String input : List.of("查询客户蓝桉公司的档案", "查询客户“蓝桉”的档案",
                     "搜索客户名为蓝桉公司", "列出本厂所有客户")) {
-                var response = run(tool, "CUSTOMER_SEARCH", "CRM", input, true, ROLE);
+                AIIntentConfig intent = AIIntentConfig.builder().intentCode("CUSTOMER_SEARCH").intentCategory("CRM")
+                        .intentName("CUSTOMER_SEARCH").toolName(tool.getToolName()).build();
+                var match = IntentMatchResult.builder().preprocessedQuery(preprocessor.preprocessRulesOnly(input)).build();
+                var response = dispatch.executeWithTool(tool, F, IntentExecuteRequest.builder().userInput(input).build(),
+                        intent, actorId, ROLE, match);
                 String data = mapper.writeValueAsString(response.getResultData());
                 String text = response.getMessage() + " " + response.getFormattedText();
                 assertThat(text + data).doesNotContain("FOREIGN");
                 if ("DENIED".equals(expected)) {
                     assertThat(response.getStatus()).as(input)
                             .isEqualTo("UNAUTHENTICATED".equals(scope) ? "FAILED" : "PERMISSION_DENIED");
+                    assertThat(text + data).doesNotContain("OWN", "COLLEAGUE");
+                } else if ("SELF".equals(scope) && input.contains("“蓝桉”")) {
                     assertThat(text + data).doesNotContain("OWN", "COLLEAGUE");
                 } else {
                     assertThat(data).as(input).contains("BOTH".equals(expected) ? "OWN" : expected);
@@ -460,6 +469,7 @@ class DateFilterChatEntryContractTest {
         var customers = mock(com.cretas.aims.service.CustomerService.class);
         var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
         var tool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ReflectionTestUtils.setField(tool, "customerService", customers);
         ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
                 directory, mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
@@ -575,7 +585,7 @@ class DateFilterChatEntryContractTest {
         BatchTraceByCustomerDateTool tool = withMapper(new BatchTraceByCustomerDateTool());
         var guard = mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
         when(guard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
-        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        var rowScope = com.cretas.aims.security.CustomerScopeTestFixture.unrestricted();
         when(rowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
                 .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
         ReflectionTestUtils.setField(tool, "rbacGuard", guard);
@@ -899,7 +909,7 @@ class DateFilterChatEntryContractTest {
                 isNull(), eq(false), anyInt(), anyInt())).thenReturn(PageResponse.of(List.of(), 1, 20, 103L));
         PurchaseOrderListTool tool = withMapper(new PurchaseOrderListTool());
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
-        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        var rowScope = com.cretas.aims.security.CustomerScopeTestFixture.unrestricted();
         org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
                 .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
         ReflectionTestUtils.setField(tool, "rowScope", rowScope);
@@ -1323,6 +1333,8 @@ class DateFilterChatEntryContractTest {
 
     private <T extends ToolExecutor> T withMapper(T tool) {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        if (tool instanceof OrderListTool || tool instanceof OrderQueryTool)
+            ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         return tool;
     }
 

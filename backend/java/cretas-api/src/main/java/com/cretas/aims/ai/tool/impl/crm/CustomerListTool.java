@@ -87,16 +87,9 @@ public class CustomerListTool extends AbstractBusinessTool {
 
         Integer page = getInteger(params, "page", 1);
         Integer size = getInteger(params, "size", 10);
-        String status = getString(params, "status");
-
-        PageRequest pageRequest = new PageRequest();
-        pageRequest.setPage(page);
-        pageRequest.setSize(size);
-        if (status != null && !status.trim().isEmpty()) {
-            pageRequest.setStatus(status);
-        }
-
-        PageResponse<CustomerDTO> pageResponse = customerService.getCustomerList(factoryId, pageRequest);
+        int safePage = Math.max(1, page);
+        int safeSize = Math.max(1, size);
+        PageResponse<CustomerDTO> pageResponse = customerService.getCustomerListInActorScope(factoryId, PageRequest.of(safePage, safeSize));
 
         Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 

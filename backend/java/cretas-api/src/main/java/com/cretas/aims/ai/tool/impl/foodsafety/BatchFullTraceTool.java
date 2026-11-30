@@ -45,6 +45,9 @@ import java.util.stream.Collectors;
 public class BatchFullTraceTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private TraceabilityService traceabilityService;
 
     @Autowired
@@ -99,6 +102,7 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         String batchNumber = getString(params, "batchNumber");
         // 「成品批次 / 这个批次」是泛称不是批次号: 不查, 追问并列最近批次
         if (BatchReferenceClarifier.isGenericReference(batchNumber)) {

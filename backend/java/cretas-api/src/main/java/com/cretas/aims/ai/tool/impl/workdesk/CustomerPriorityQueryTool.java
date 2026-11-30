@@ -39,6 +39,9 @@ import java.util.Optional;
 @Component
 public class CustomerPriorityQueryTool extends AbstractBusinessTool {
 
+    @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     /** 默认返回客户上限 — 保 5min Workdesk 渲染流畅. */
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 200;
@@ -106,6 +109,7 @@ public class CustomerPriorityQueryTool extends AbstractBusinessTool {
                 factoryId, limit, includeStages);
 
         // 1. 拉客户基础清单 (paged) — 取活跃客户优先
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         var customerPage = customerRepository.findByFactoryIdAndIsActiveTrue(
                 factoryId, PageRequest.of(0, limit));
         List<Customer> customers = customerPage != null

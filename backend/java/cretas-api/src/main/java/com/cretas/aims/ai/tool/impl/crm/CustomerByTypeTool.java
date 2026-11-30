@@ -23,6 +23,9 @@ import java.util.*;
 public class CustomerByTypeTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private CustomerService customerService;
 
     @Override
@@ -97,6 +100,7 @@ public class CustomerByTypeTool extends AbstractBusinessTool {
 
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         log.info("执行按类型查询客户 - 工厂ID: {}, 参数: {}", factoryId, params);
 
         String type = getString(params, "type");

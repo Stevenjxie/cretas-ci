@@ -26,6 +26,9 @@ import java.util.*;
 public class CustomerPriceMemoryQueryTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private CustomerPriceMemoryService priceMemoryService;
 
     @Autowired
@@ -93,15 +96,24 @@ public class CustomerPriceMemoryQueryTool extends AbstractBusinessTool {
                 factoryId, customerId, customerName, productTypeId);
 
         // 解析客户 (优先 ID, 否则走实体解析公共能力: 本厂客户全名精确匹配; 同名全部列出, 零命中给候选, 都不自动选)
+        List<CustomerDTO> visible = customerService.searchCustomersInActorScope(factoryId, null);
         CustomerDTO customer = null;
         if (customerId != null && !customerId.isBlank()) {
-            customer = customerService.getCustomerById(factoryId, customerId);
+            customer = visible.stream().filter(c -> customerId.equals(c.getId())).findFirst().orElse(null);
         } else if (customerName != null && !customerName.isBlank()) {
-            com.cretas.aims.service.entity.FactoryEntityResolver.Resolution resolution = entityResolver.resolve(
-                    factoryId, com.cretas.aims.service.entity.EntityKind.CUSTOMER, customerName);
+            com.cretas.aims.service.entity.FactoryEntityResolver.Resolution resolution =
+                    entityResolver.customerReadCatalog(visible).resolveExact(customerName);
+            if (resolution.status() != com.cretas.aims.service.entity.FactoryEntityResolver.Status.UNIQUE) {
+                if (businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds() != null) {
+                    return buildSimpleResult("未找到唯一可访问的客户，请确认完整名称或编号", null);
+                }
+                resolution = entityResolver.resolve(factoryId, com.cretas.aims.service.entity.EntityKind.CUSTOMER, customerName);
+            }
             if (resolution.status() == com.cretas.aims.service.entity.FactoryEntityResolver.Status.UNIQUE) {
-                customer = customerService.getCustomerById(factoryId, resolution.matches().get(0).id());
+                String matchedId = resolution.matches().get(0).id();
+                customer = visible.stream().filter(c -> matchedId.equals(c.getId())).findFirst().orElse(null);
             } else {
+                businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 Map<String, Object> result = new java.util.HashMap<>();
                 boolean marked;
                 if (resolution.status() == com.cretas.aims.service.entity.FactoryEntityResolver.Status.MULTIPLE) {

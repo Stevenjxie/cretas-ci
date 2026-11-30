@@ -28,6 +28,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class OrderQueryTool extends AbstractBusinessTool {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.repository.CustomerRepository customerRepository;
+
     private final SalesService salesService;
     private final SalesOrderRepository salesOrderRepository;
     private final SalesDeliveryRecordRepository deliveryRecords;
@@ -88,11 +93,25 @@ public class OrderQueryTool extends AbstractBusinessTool {
         result.put("source", "sales_orders");
 
         if (orderId != null && !orderId.isBlank()) {
-            SalesOrder order = resolveOrder(factoryId, orderId);
-            result.put("order", OrderListTool.toSummary(order));
+            var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            SalesOrder order;
+            try {
+                order = resolveOrder(factoryId, orderId);
+            } catch (com.cretas.aims.exception.BusinessException e) {
+                if (owners != null && (Integer.valueOf(403).equals(e.getCode()) || Integer.valueOf(404).equals(e.getCode())))
+                    throw new ResourceNotFoundException("销售订单不存在或无权访问");
+                throw e;
+            }
+            if (owners != null && (order.getCreatedBy() == null || !owners.contains(order.getCreatedBy())))
+                throw new ResourceNotFoundException("销售订单不存在或无权访问");
+            var row = OrderListTool.toSummary(order);
+            OrderListTool.projectCustomer(factoryId, row, owners, customerRepository);
+            result.put("order", row);
             result.put("message", orderProgress(factoryId, order));
             return result;
         }
+
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
 
         if ("ORDER_TODAY".equalsIgnoreCase(queryType)) {
             LocalDate today = LocalDate.now();

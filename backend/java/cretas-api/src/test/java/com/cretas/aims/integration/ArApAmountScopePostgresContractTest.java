@@ -260,6 +260,7 @@ class ArApAmountScopePostgresContractTest {
     @Autowired private ArApTransactionRepository ledgerRows;
     @Autowired private ArApReportProjection projection;
     @Autowired private ArApAmountAccess amountAccess;
+    @Autowired private BusinessRowScope businessRowScope;
     @Autowired private PriceFieldResponseAdvice advice;
     @Autowired private ToolRbacEnforcer toolRbac;
     @Autowired private ToolCallRedundancyServiceImpl redundancy;
@@ -503,7 +504,12 @@ class ArApAmountScopePostgresContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "arApService", ledger);
         ReflectionTestUtils.setField(tool, "amountAccess", amountAccess);
-        ReflectionTestUtils.setField(tool, "customerRepository", creditCustomers());
+        ReflectionTestUtils.setField(tool, "businessRowScope", businessRowScope);
+        var visibleCustomers = creditCustomers();
+        var ownCustomer = new com.cretas.aims.entity.Customer();
+        ownCustomer.setId("ar"); ownCustomer.setCreatedBy(finance.id());
+        when(visibleCustomers.findByIdAndFactoryId("ar", FACTORY)).thenReturn(Optional.of(ownCustomer));
+        ReflectionTestUtils.setField(tool, "customerRepository", visibleCustomers);
         var intent = AIIntentConfig.builder().intentCode("ACCOUNTS_RECEIVABLE_AGING").intentName("Aging")
                 .intentCategory("REPORT").toolName(tool.getToolName()).build();
         for (String view : List.of("aging", "overdue")) {

@@ -35,6 +35,8 @@ class BatchFullTraceToolTest {
     @InjectMocks
     private BatchFullTraceTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private TraceabilityService traceabilityService;
 

@@ -205,6 +205,17 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public PageResponse<CustomerDTO> getCustomerListInActorScope(String factoryId, PageRequest request) {
+        DataScopeContext scope = trustedCustomerScope(factoryId);
+        Pageable pageable = org.springframework.data.domain.PageRequest.of(request.getPage() - 1, request.getSize(),
+                Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<Customer> rows = dispatchByScope(scope, factoryId, null, null, null, null, pageable);
+        return PageResponse.of(rows.getContent().stream().map(customerMapper::toDTO).toList(),
+                request.getPage(), request.getSize(), rows.getTotalElements());
+    }
+
+    @Override
     public PageResponse<CustomerDTO> getCustomerList(String factoryId, PageRequest pageRequest, String keyword) {
         return getCustomerList(factoryId, pageRequest, keyword, null, null, null);
     }

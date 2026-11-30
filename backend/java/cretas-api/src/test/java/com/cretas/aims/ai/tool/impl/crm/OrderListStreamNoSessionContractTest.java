@@ -49,6 +49,8 @@ class OrderListStreamNoSessionContractTest {
                 .thenReturn(PageResponse.of(List.of(order), 1, 20, 1L));
 
         OrderListTool tool = new OrderListTool(salesService);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
+                com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);

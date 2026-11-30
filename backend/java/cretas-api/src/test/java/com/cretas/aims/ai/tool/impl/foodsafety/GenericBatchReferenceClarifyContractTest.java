@@ -47,6 +47,8 @@ class GenericBatchReferenceClarifyContractTest {
     @InjectMocks
     private BatchFullTraceTool fullTrace;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private TraceabilityService traceabilityService;
     @Mock

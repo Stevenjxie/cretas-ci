@@ -884,6 +884,7 @@ class ReadTurnParameterEntryContractTest {
             memory.getOrCreateContext(FACTORY, USER, SESSION);
 
             OrderListTool orderTool = new OrderListTool(sales);
+            ReflectionTestUtils.setField(orderTool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
             ReflectionTestUtils.setField(orderTool, "objectMapper", mapper);
             ReportInventoryTool inventory = new ReportInventoryTool();
             ReflectionTestUtils.setField(inventory, "objectMapper", mapper);

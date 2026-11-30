@@ -36,6 +36,7 @@ public interface CustomerService {
      * 获取客户列表（分页）
       */
     PageResponse<CustomerDTO> getCustomerList(String factoryId, PageRequest pageRequest);
+    PageResponse<CustomerDTO> getCustomerListInActorScope(String factoryId, PageRequest pageRequest);
      /**
      * 获取客户列表（分页, 支持 keyword 过滤）
       */

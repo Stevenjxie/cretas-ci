@@ -111,7 +111,9 @@ class IntentNamedReadR4EntryContractTest {
             return PageResponse.of(actual, 1, 20, (long) actual.size());
         });
         when(sales.getSalesOrders(eq(factory), anyInt(), anyInt())).thenReturn(PageResponse.of(orders, 1, 20, 3L));
-        var orderList = register(h, "ORDER_LIST", new OrderListTool(sales));
+        var scopedOrderTool = new OrderListTool(sales);
+        ReflectionTestUtils.setField(scopedOrderTool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
+        var orderList = register(h, "ORDER_LIST", scopedOrderTool);
 
         var customers = mock(CustomerRepository.class);
         var customer = new Customer();
@@ -132,6 +134,7 @@ class IntentNamedReadR4EntryContractTest {
                 .roleCode(actor.role()).scope(DataScope.SELF).build());
         ReflectionTestUtils.setField(customerService, "dataScopeResolver", scopes);
         var customerTool = new CustomerSearchTool();
+        ReflectionTestUtils.setField(customerTool, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(scopes, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         if (ReflectionUtils.findField(CustomerSearchTool.class, "entityResolver") != null) {
             ReflectionTestUtils.setField(customerTool, "entityResolver", resolver);
         }

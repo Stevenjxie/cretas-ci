@@ -35,6 +35,7 @@ import java.util.Optional;
 @Slf4j
 @Component
 public class WechatRecordRecentQueryTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     /** 内容摘要截断长度. */
     private static final int CONTENT_SUMMARY_LEN = 80;
@@ -107,6 +108,16 @@ public class WechatRecordRecentQueryTool extends AbstractBusinessTool {
                 1, MAX_DAYS_SINCE);
         int limit = clamp(getInteger(params, "limit", DEFAULT_LIMIT), 1, MAX_LIMIT);
         String customerId = getString(params, "customerId", null);
+        if (customerId == null || customerId.isBlank()) {
+            businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
+        } else {
+            var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            if (owners != null) {
+                var customer = customerRepository.findByIdAndFactoryId(customerId, factoryId);
+                if (customer.isEmpty() || customer.get().getCreatedBy() == null || !owners.contains(customer.get().getCreatedBy()))
+                    return buildSimpleResult("未找到可访问的客户", Map.of());
+            }
+        }
         LocalDateTime since = LocalDateTime.now().minusDays(daysSince);
 
         log.info("wechat_record_recent_query — factory={} daysSince={} customerId={} limit={}",

@@ -52,6 +52,7 @@ class ReplyRenderingLeakContractTest {
     @BeforeEach
     void setUp() {
         arTool = new AccountsReceivableAgingTool();
+        ReflectionTestUtils.setField(arTool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         customers = mock(CustomerRepository.class);
         arAp = mock(ArApService.class);
         FinanceRowScopeQuery scope = mock(FinanceRowScopeQuery.class);
