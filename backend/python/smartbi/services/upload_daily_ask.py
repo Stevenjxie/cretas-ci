@@ -1335,8 +1335,15 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
     if len(matches) != 1:
         # The fixed rollup handles one additive metric. Let the planner bind
         # compound shares, including a count divided by a different measure.
+        # With exactly one named measure the fixed rollup still owns the question: an
+        # unresolved condition on it must be refused by name, not handed on.
         if intent == "share":
-            return None
+            named_measures = {name for name in frame
+                              if roles.get(name, {}).get("is_measure") and _mentions(q, name)}
+            if explicit_production and any(_mentions(q, name) for name in _PRODUCTION_WORDS):
+                named_measures.update(explicit_production)
+            if len(named_measures) != 1:
+                return None
         named_metric = any(_mentions(q, name) for name in frame if roles.get(name, {}).get("is_measure"))
         if intent == "group" and not (
             named_metric or _QUOTED.search(q) or any(_mentions(q, name) for name in _PRODUCTION_WORDS)
