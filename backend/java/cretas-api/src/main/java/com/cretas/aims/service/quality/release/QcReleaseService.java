@@ -447,6 +447,14 @@ public class QcReleaseService {
 
     /** 已耗尽的原料或在制批次退样时，沿用 CCP 与血缘扣留口径。 */
     public void assertMaterialSampleReturnHoldsClear(String factoryId, MaterialBatch batch) {
+        assertMaterialBatchHoldsClear(factoryId, batch);
+    }
+
+    /**
+     * 原料 / 在制批次离开本仓 (调拨调出) 前的扣留检查: 本批次未处理的 CCP 偏离、冻结待检、不良品待处置,
+     * 以及本厂血缘上游的扣留。与退样同一口径; factoryId 必须是批次所在 (调出) 工厂。
+     */
+    public void assertMaterialBatchHoldsClear(String factoryId, MaterialBatch batch) {
         assertMaterialStockHoldsClear(factoryId, batch);
         assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()));
     }
