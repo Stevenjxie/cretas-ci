@@ -53,3 +53,4 @@ PurchaseOrderPdfServiceImplTest
 IncomeStatementPriceMaskingTest
 AIEnterpriseServiceProcessSecretPromptTest
 AIIntentServiceImplPythonIntegrationTest
+FoodKBFeedbackControllerC2Test

@@ -826,7 +826,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/UserAccountMa
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/VoucherTemplateServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WhitelistServiceImplInvitationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkProcessServiceImplTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkReportingServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkflowUnitReviewWritePathTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkflowVariableServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/indicator/impl/IndicatorQueryServiceImplTest.java
