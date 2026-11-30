@@ -3153,6 +3153,28 @@ public class SalesServiceImpl implements SalesService {
     public SalesDeliveryRecord createDeliveryRecord(String factoryId, CreateDeliveryRequest request, Long userId) {
         Map<Long, SalesOrderItem> sourceOrderItemsById = new HashMap<>();
         Map<String, List<SalesOrderItem>> sourceOrderItemsByProduct = new HashMap<>();
+        SalesOrder lockedOrder = null;
+        if (request.getSalesOrderId() != null && !request.getSalesOrderId().isEmpty()) {
+            lockedOrder = salesOrderRepository.findByIdAndFactoryIdForUpdate(request.getSalesOrderId(), factoryId)
+                    .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在或无权访问"));
+            var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            boolean mappedOrderRoute = attributes instanceof org.springframework.web.context.request.ServletRequestAttributes servlet
+                    && "sales_orders".equals(servlet.getRequest().getAttribute(com.cretas.aims.security.DataScopeRouteInterceptor.RESOURCE_ATTRIBUTE));
+            var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+            if (!mappedOrderRoute && actor != null) {
+                if (businessRowScope == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
+                var creators = businessRowScope.recordAccessForExecution(factoryId, actor.id(), actor.role()).creatorIds();
+                if (creators != null && (lockedOrder.getCreatedBy() == null || !creators.contains(lockedOrder.getCreatedBy())))
+                    throw new ResourceNotFoundException("销售订单不存在或无权访问");
+            }
+            try {
+                DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, lockedOrder.getCreatedBy(), "sales_orders");
+            } catch (BusinessException ex) {
+                if (Integer.valueOf(403).equals(ex.getCode()))
+                    throw new ResourceNotFoundException("销售订单不存在或无权访问");
+                throw ex;
+            }
+        }
         // Round 9 Fix (R8-α Gap #1 template): Canvas validation rules now fire for
         // delivery creation. Customer-configured rules like "冷链商品必填运输温度" /
         // "发货金额 > 5万自动预警" / "物流公司必填" take effect here. Context
@@ -3190,26 +3212,7 @@ public class SalesServiceImpl implements SalesService {
             // Pessimistic order lock serializes capacity checks across rapid double-clicks
             // and concurrent sessions. No two transactions can both consume the same
             // remaining order-line quantity.
-            SalesOrder order = salesOrderRepository.findByIdAndFactoryIdForUpdate(
-                            request.getSalesOrderId(), factoryId)
-                    .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在或无权访问"));
-            // Async tool calls have no servlet request; recheck against the locked order as well.
-            if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() == null) {
-                var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
-                if (actor != null) {
-                    if (businessRowScope == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
-                    var creators = businessRowScope.recordAccessForExecution(factoryId, actor.id(), actor.role()).creatorIds();
-                    if (creators != null && (order.getCreatedBy() == null || !creators.contains(order.getCreatedBy())))
-                        throw new ResourceNotFoundException("销售订单不存在或无权访问");
-                }
-            }
-            try {
-                DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, order.getCreatedBy(), "sales_orders");
-            } catch (BusinessException ex) {
-                if (Integer.valueOf(403).equals(ex.getCode()))
-                    throw new ResourceNotFoundException("销售订单不存在或无权访问");
-                throw ex;
-            }
+            SalesOrder order = lockedOrder;
             if (order.getStatus() == null
                     || !com.cretas.aims.domain.OrderUsageWhitelists.SO_DELIVERABLE.contains(order.getStatus())) {
                 throw new BusinessException(409, "只有财务已批准/已确认/处理中/部分发货状态的订单可以创建发货单")

@@ -2,6 +2,7 @@ package com.cretas.aims.security;
 
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.impl.sales.ShipmentConfirmCreateTool;
+import com.cretas.aims.ai.tool.impl.sales.SalesCreateDeliveryTool;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -83,6 +84,44 @@ class ShipmentScopePersistenceContractTest {
                         .thenReturn(new BusinessRowScope.RecordAccess(null, "sales", true));
                 assertThat(tool.execute(call, context)).contains("CREATED");
                 assertThat(count()).isEqualTo(before + 2);
+            }
+            // Synchronous AI runs inside the servlet thread, without the sales_orders route attribute.
+            var aiTool = new SalesCreateDeliveryTool();
+            var validation = mock(com.cretas.aims.engine.ValidationRuleEvaluator.class);
+            ReflectionTestUtils.setField(service, "validationRuleEvaluator", validation);
+            ReflectionTestUtils.setField(aiTool, "objectMapper", new ObjectMapper().findAndRegisterModules());
+            ReflectionTestUtils.setField(aiTool, "salesService", service);
+            var aiCall = ToolCall.builder().id("sync-scope").function(ToolCall.FunctionCall.builder()
+                    .name(aiTool.getToolName()).arguments("{\"salesOrderId\":\"SCOPE-ORDER\",\"customerId\":\"SCOPE-CUSTOMER\",\"productTypeId\":\"SCOPE-PRODUCT\",\"productName\":\"test product\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+            var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+            servlet.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(servlet));
+            try {
+                when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
+                        .thenReturn(new BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
+                long before = count();
+                assertThat(aiTool.execute(aiCall, context)).contains("销售订单不存在或无权访问");
+                assertThat(count()).isEqualTo(before);
+                verify(validation, never()).validate(anyString(), anyString(), anyString(), anyMap());
+                var invalidCustomerCall = ToolCall.builder().id("sync-invalid-customer").function(ToolCall.FunctionCall.builder()
+                        .name(aiTool.getToolName()).arguments("{\"salesOrderId\":\"SCOPE-ORDER\",\"customerId\":\"MISSING\",\"productTypeId\":\"SCOPE-PRODUCT\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+                clearInvocations(customers);
+                assertThat(aiTool.execute(invalidCustomerCall, context)).contains("销售订单不存在或无权访问");
+                verify(customers, never()).findByIdAndFactoryId(anyString(), anyString());
+                var missingOrderCall = ToolCall.builder().id("sync-missing-order").function(ToolCall.FunctionCall.builder()
+                        .name(aiTool.getToolName()).arguments("{\"salesOrderId\":\"MISSING\",\"customerId\":\"MISSING\",\"productTypeId\":\"SCOPE-PRODUCT\",\"quantity\":1,\"unit\":\"kg\"}").build()).build();
+                assertThat(aiTool.execute(missingOrderCall, context)).contains("销售订单不存在或无权访问");
+                assertThat(count()).isEqualTo(before);
+                order.setCreatedBy(42L);
+                assertThat(aiTool.execute(aiCall, context)).contains("发货单创建成功");
+                assertThat(count()).isEqualTo(before + 1);
+                order.setCreatedBy(99L);
+                when(scope.recordAccessForExecution("SCOPE-TEST", 42L, "sales"))
+                        .thenReturn(new BusinessRowScope.RecordAccess(null, "sales", true));
+                assertThat(aiTool.execute(aiCall, context)).contains("发货单创建成功");
+                assertThat(count()).isEqualTo(before + 2);
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
             }
             // Exercise the controller, JSON binding and exception handler with the route's resource attribute.
             var resolver = mock(DataScopeResolver.class);
