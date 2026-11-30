@@ -1961,7 +1961,7 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
     included = _AMBIGUOUS_INCLUDED.get()
     if included is not None and matched > 1:
         # an ambiguous total-like row computed together with other rows (filtering on its own value alone is fine)
-        included.extend(row for row, _ in summary.ambiguous if matched_mask.iloc[row])
+        included.extend(row for row, *_ in summary.ambiguous if matched_mask.iloc[row])
     gb, metrics = plan["group_by"], plan["metrics"]
     pct_cols: set = set()
 

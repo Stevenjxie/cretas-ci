@@ -6,7 +6,9 @@ Round 2 (coordinator ruling after the N5 review): three categories, decided by t
 2. a total-like label that is not on that list (全部 / 汇总 / all ...), whole label only: when that first or last
    row equals the sum of the others, it cannot be told from a detail row, so an answer that adds it to other rows
    refuses by row and reason, with no number, result or chart. Filtering on its own value still answers;
-3. any other label (白 / 夜 / 张三 / 乙): a detail row, computed as on base even when it equals the sum.
+3. any other label (白 / 夜 / 张三 / 乙, Totale complessivo): a detail row, computed as on base even when it
+   equals the sum and whichever of its cells are blank (round 3, review2 B1: no structural removal).
+The refusal names the filter on the row's own value that still answers (「发货情况=全部」).
 「全部」 stays out of the shared _TOTALS (review4: 发货情况 部分/全部 is a real category).
 """
 import json
@@ -53,9 +55,11 @@ def _warned(outcome):
     return "合计行" in (outcome.text or "") + str(outcome.answer or "")
 
 
-def _refused_by_row(outcome, row, label):
+def _refused_by_row(outcome, row, label, column=None):
     assert outcome.kind == "refuse", (outcome.kind, outcome.text)
     assert f"第{row}行「{label}」" in outcome.text and AMBIGUOUS in outcome.text
+    if column:
+        assert f"如果想看这一行本身，可以按「{column}={label}」筛选后再问" in outcome.text, outcome.text
     assert outcome.result is None and not outcome.facts and not outcome.answer and not outcome.charts
 
 
@@ -90,8 +94,8 @@ async def test_total_label_row_that_does_not_match_stays_in_with_the_base_warnin
 async def test_trailing_all_row_equal_to_the_sum_is_refused_by_row():
     # U2: base answered 44 (counted twice) with no warning
     found = summary_rows(U2, _meta(U2))
-    assert found.positions == () and found.ambiguous == ((3, "全部"),)
-    _refused_by_row(await _ask("数量合计是多少", SUM_QTY, U2), 4, "全部")
+    assert found.positions == () and found.ambiguous == ((3, "全部", "发货情况"),)
+    _refused_by_row(await _ask("数量合计是多少", SUM_QTY, U2), 4, "全部", "发货情况")
 
 
 @pytest.mark.parametrize("rows, row, label", [
@@ -102,7 +106,7 @@ async def test_trailing_all_row_equal_to_the_sum_is_refused_by_row():
 ], ids=["leading", "with-heji", "huizong", "All"])
 async def test_total_like_rows_equal_to_the_sum_are_refused_by_row(rows, row, label):
     frame = _shipping(rows)
-    _refused_by_row(await _ask("数量合计是多少", SUM_QTY, frame), row, label)
+    _refused_by_row(await _ask("数量合计是多少", SUM_QTY, frame), row, label, "发货情况")
 
 
 async def test_daily_and_grouped_answers_also_refuse():
@@ -126,7 +130,7 @@ async def test_filtering_on_the_ambiguous_row_itself_still_answers():
 
 def test_overview_and_pie_give_no_number_that_holds_the_ambiguous_row():
     text = overview_upload_text(U2.copy(), _meta(U2), "zh-CN")
-    assert "第4行「全部」" in text and AMBIGUOUS in text and "44" not in text
+    assert "第4行「全部」" in text and AMBIGUOUS in text and "「发货情况=全部」" in text and "44" not in text
     shares = pd.DataFrame({"产品": ["甲", "甲", "甲", "全部"], "销售额": [10.0, 20.0, 30.0, 60.0]})
     assert bind_upload_product_share("各产品销售额占比", shares, "zh-CN", "s1", _meta(shares)) is None
 
@@ -215,6 +219,7 @@ async def test_ordinary_row_equal_to_the_sum_is_computed_as_a_detail_row(frame, 
     assert found == type(found)()
     outcome = await _ask(question, plan, frame)
     assert outcome.kind == "computed" and _numbers(outcome) == expected and not _warned(outcome), outcome.text
+    assert AMBIGUOUS not in (outcome.text or "") and "筛选后再问" not in (outcome.text or "")
 
 
 def test_pie_keeps_an_ordinary_slice_equal_to_the_others():
@@ -223,15 +228,40 @@ def test_pie_keeps_an_ordinary_slice_equal_to_the_others():
     assert bound is not None and "乙占 50.0%" in bound.text and "甲占 50.0%" in bound.text
 
 
-async def test_blank_dimension_total_row_is_still_excluded():
-    # rv3 SN6: the only filled category cell is the label, the other category columns and the date are blank on
-    # it but filled elsewhere (the shape the upload checker already treats as a summary row): 100, not 200
+GAP = pd.DataFrame({"产品": ["甲", "甲", "甲", "乙"], "车间": ["一车间", "二车间", "一车间", ""],
+                    "产量": [10.0, 20.0, 30.0, 60.0]})
+
+
+async def test_ordinary_row_with_blank_cells_equal_to_the_sum_stays_a_detail_row():
+    # review2 B1: 乙 has no 车间 and 60 = 10+20+30; round 2 removed it by structure (60). Base and now: 120
+    found = summary_rows(GAP, _meta(GAP))
+    assert found == type(found)()
+    outcome = await _ask("产量合计是多少", SUM_OUT, GAP)
+    assert outcome.kind == "computed" and _numbers(outcome) == "[[[120.0]], {}]" and not _warned(outcome)
+    assert AMBIGUOUS not in outcome.text and "筛选后再问" not in outcome.text
+    plan = {**SUM_OUT, "filters": [{"col": "产品", "op": "==", "value": "乙"}]}
+    outcome = await _ask("乙的产量", plan, GAP)
+    assert outcome.kind == "computed" and _numbers(outcome) == "[[[60.0]], {}]" and outcome.result.matched_rows == 1
+
+
+def test_ordinary_row_with_blank_cells_stays_in_overview_and_pie():
+    text = overview_upload_text(GAP.copy(), _meta(GAP), "zh-CN")
+    assert "合计 120" in text and "合计 60" not in text and AMBIGUOUS not in text, text
+    sales = GAP.rename(columns={"产量": "销售额"})
+    bound = bind_upload_product_share("各产品销售额占比", sales, "zh-CN", "s1", _meta(sales))
+    assert bound is not None and "乙占 50.0%" in bound.text and "甲占 50.0%" in bound.text, bound
+
+
+async def test_unlisted_grand_total_label_is_computed_as_on_base():
+    # rv3 SN6: 「Totale complessivo」 is in neither _TOTALS nor the total-like list, so it is a detail row as on
+    # base (200, counted twice): a known next-period gap, not caught by widening to substring / prefix matching
     rows = [{"Data": f"2026-10-0{1 + i // 2}", "Reparto": r, "Turno": t, "Prodotto": p, "Quantita": q}
             for i, (r, t, p, q) in enumerate([("Linea 1", "Giorno", "Pasta", 10.0), ("Linea 2", "Notte", "Pizza", 20.0),
                                               ("Linea 2", "Notte", "Pasta", 30.0), ("Linea 1", "Giorno", "Pizza", 40.0)])]
     frame = pd.DataFrame(rows + [{"Data": None, "Reparto": "", "Turno": "", "Prodotto": "Totale complessivo",
                                   "Quantita": 100.0}])
-    assert summary_rows(frame, _meta(frame)).positions == (4,)
+    found = summary_rows(frame, _meta(frame))
+    assert found == type(found)()
     plan = {"intent": "compute", "metrics": [{"name": "Somma", "func": "sum", "col": "Quantita"}]}
     outcome = await _ask("Totale complessivo della quantita", plan, frame)
-    assert outcome.kind == "computed" and _numbers(outcome) == "[[[100.0]], {}]"
+    assert outcome.kind == "computed" and _numbers(outcome) == "[[[200.0]], {}]"
