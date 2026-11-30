@@ -212,7 +212,7 @@ final class ImportReconEngine {
                     foundToday++;
                     if (differences.size() + dayDifferences.size() < MAX_DIFFERENCES) {
                         dayDifferences.add(new Difference(date, code, unit,
-                                side(day, a, left), side(lot, b, right), delta));
+                                side(day.workbook.name(), a, left), side(lot.workbook.name(), b, right), delta));
                     }
                 }
             }
@@ -245,10 +245,9 @@ final class ImportReconEngine {
             if (row.batch() != null) addSaved(batch, row, row.batch());
         }
         uploaded.forEach(row -> addSaved(importedDay, row, null));
-        // A daily upload and ERP may both describe the same output. Select one baseline for the whole day.
-        day.putAll(importedDay);
         Set<LocalDate> dates = sourceDates(sources);
         dates.addAll(day.keySet());
+        dates.addAll(importedDay.keySet());
         dates.removeIf(date -> date.isBefore(scope.from()) || date.isAfter(scope.to()));
         var comparison = new RecordedComparison(conversions, policy);
         if (dates.isEmpty()) {
@@ -260,7 +259,7 @@ final class ImportReconEngine {
         }
         for (LocalDate date : dates) {
             comparison.compareDay(date, scope, sources.get(Role.OUTPUT_BY_DAY), day.getOrDefault(date, Map.of()),
-                    importedDay.containsKey(date) ? "RECORDED_UPLOAD" : "RECORDED_PRODUCTION");
+                    importedDay.getOrDefault(date, Map.of()));
             comparison.compareBatches(date, scope, sources.get(Role.OUTPUT_BY_LOT), batch.getOrDefault(date, Map.of()));
         }
         return new RecordedResult(comparison.days, comparison.batches, comparison.found,
@@ -304,17 +303,22 @@ final class ImportReconEngine {
             return source;
         }
 
-        void compareDay(LocalDate date, RecordedScope scope, List<SourceFile> files, Map<Key, Total> saved,
-                        String baseline) {
+        void compareDay(LocalDate date, RecordedScope scope, List<SourceFile> files, Map<Key, Total> production,
+                        Map<Key, Total> uploaded) {
             SourceFile workbook = source(date, scope, Role.OUTPUT_BY_DAY, files);
             if (workbook == null) return;
             Map<String, Total> originals = workbook.days.get(date);
             Set<Key> keys = new TreeSet<>(BUSINESS_KEY);
-            keys.addAll(saved.keySet());
+            keys.addAll(production.keySet());
+            keys.addAll(uploaded.keySet());
             originals.keySet().forEach(code -> keys.add(new Key(date, code)));
             boolean compared = false;
             for (Key key : keys) {
-                compared |= compare(key, saved.get(key), originals.get(key.code()), baseline, workbook,
+                // Select one baseline per product so uploads neither double-count nor hide formal output.
+                Total upload = uploaded.get(key);
+                Total saved = upload == null ? production.get(key) : upload;
+                String baseline = upload == null ? "RECORDED_PRODUCTION" : "RECORDED_UPLOAD";
+                compared |= compare(key, saved, originals.get(key.code()), baseline, workbook,
                         Role.OUTPUT_BY_DAY, scope.daySource());
             }
             if (compared) days++;
@@ -346,28 +350,31 @@ final class ImportReconEngine {
 
         boolean compare(Key key, Total saved, Total original, String baseline, SourceFile workbook, Role role,
                         String sourceName) {
-            if (original == null) {
+            if (role == Role.OUTPUT_BY_LOT && original == null) {
                 warning(new Unchecked(key.date(), role, Reason.MISSING_SOURCE, sourceName, key.code(), key.batch()));
                 return false;
             }
-            if (saved == null || key.code().isEmpty()) {
+            if (key.code().isEmpty() || (role == Role.OUTPUT_BY_LOT && saved == null)) {
                 warning(new Unchecked(key.date(), null, Reason.MISSING_RECORDED_OUTPUT, null, key.code(), key.batch()));
                 return false;
             }
-            Unit unit = saved.unit == original.unit ? saved.unit : Unit.KG;
+            Unit savedUnit = saved == null ? original.unit : saved.unit;
+            Unit originalUnit = original == null ? savedUnit : original.unit;
+            Unit unit = savedUnit == originalUnit ? savedUnit : Unit.KG;
             BigDecimal coefficient = conversions.get(key.code());
             BigDecimal left = quantity(saved, unit, coefficient);
             BigDecimal right = quantity(original, unit, coefficient);
-            if (left == null || right == null) {
+            if ((saved != null && left == null) || (original != null && right == null)) {
                 warning(new Unchecked(key.date(), role, Reason.UNIT_UNAVAILABLE, sourceName, key.code(), key.batch()));
                 return false;
             }
-            BigDecimal delta = left.subtract(right);
+            BigDecimal delta = (left == null ? BigDecimal.ZERO : left)
+                    .subtract(right == null ? BigDecimal.ZERO : right);
             if (delta.abs().compareTo(unit == Unit.BOX ? BigDecimal.ZERO : policy.limit(maxMagnitude(left, right))) > 0) {
                 found++;
                 if (differences.size() < MAX_DIFFERENCES) {
-                    differences.add(new Difference(key.date(), key.code(), unit, saved.side(baseline, left),
-                            original.side(workbook.workbook.name(), right), delta, key.batch(), true));
+                    differences.add(new Difference(key.date(), key.code(), unit, side(baseline, saved, left),
+                            side(workbook.workbook.name(), original, right), delta, key.batch(), true));
                 }
             }
             return true;
@@ -444,9 +451,8 @@ final class ImportReconEngine {
         return (a == null ? BigDecimal.ZERO : a.abs()).max(b == null ? BigDecimal.ZERO : b.abs());
     }
 
-    private static Side side(SourceFile file, Total total, BigDecimal quantity) {
-        return total == null ? new Side(file.workbook.name(), List.of(), List.of(), null)
-                : total.side(file.workbook.name(), quantity);
+    private static Side side(String file, Total total, BigDecimal quantity) {
+        return total == null ? new Side(file, List.of(), List.of(), null) : total.side(file, quantity);
     }
 
     private static String text(String value) {

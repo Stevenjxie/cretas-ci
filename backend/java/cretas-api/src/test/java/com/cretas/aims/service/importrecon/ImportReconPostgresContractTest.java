@@ -74,7 +74,7 @@ class ImportReconPostgresContractTest {
         primary = new JdbcTemplate(coreSource);
         smart = new JdbcTemplate(smartSource);
         new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql"),
-                new ClassPathResource("db/flyway/V20261130_1130__import_recon_recorded_sources.sql"))
+                new ClassPathResource("db/flyway/V20261130_10__import_recon_recorded_sources.sql"))
                 .execute(coreSource);
         primary.execute("""
                 CREATE TABLE product_types (factory_id text, code text, unit text,
@@ -564,6 +564,70 @@ class ImportReconPostgresContractTest {
     }
 
     @Test
+    void productOnlyInCompleteDayWorkbookRaisesDifferenceAgainstZero() {
+        recordedScope();
+        recordedBaseline();
+        primary.update("""
+                INSERT INTO product_types(factory_id,code,unit,id) VALUES (?, '24011', 'kg', 'pt-source-only')
+                """, FACTORY);
+        profiles();
+        originalDay(Map.of("24010", 5, "24011", 10));
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.openCount()).as("source-only product alert count").isEqualTo(1);
+        assertThat(result.status()).isEqualTo("MEASURED");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().differences()).isEqualTo(1);
+        assertThat(result.run().unchecked()).isEmpty();
+        assertThat(result.differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24011");
+            assertThat(diff.batch()).isNull();
+            assertThat(diff.unit()).isEqualTo(Unit.KG);
+            assertThat(diff.day().quantity()).isNull();
+            assertThat(diff.lot().quantity()).isEqualByComparingTo("10");
+            assertThat(diff.difference()).isEqualByComparingTo("-10");
+        });
+    }
+
+    @Test
+    void productOnlyInFormalOutputRaisesDifferenceEvenWithStockUploadForDay() {
+        recordedScope();
+        recordedBaseline();
+        primary.update("""
+                INSERT INTO product_types(factory_id,code,unit,id) VALUES (?, '24012', 'kg', 'pt-erp-only')
+                """, FACTORY);
+        primary.update("""
+                INSERT INTO production_batches
+                VALUES (4, ?, 'pt-erp-only', NULL, '261014', TIMESTAMP '2026-10-13 10:00',
+                        8, 'kg', 'COMPLETED', false, 'REGULAR', NULL, NULL)
+                """, FACTORY);
+        profiles();
+        originalDay(5);
+        originalBatch("261013", 8);
+        capture.poll();
+
+        var result = recordedSummary();
+        assertThat(result.openCount()).as("formal-output-only product alert count").isEqualTo(1);
+        assertThat(result.status()).isEqualTo("PARTIAL");
+        assertThat(result.run().checkedDays()).isEqualTo(1);
+        assertThat(result.run().differences()).isEqualTo(1);
+        assertThat(result.run().unchecked()).containsExactly(new Unchecked(LocalDate.parse(DATE),
+                Role.OUTPUT_BY_LOT, Reason.MISSING_SOURCE, "Weekly production", "24012", "261014"));
+        assertThat(result.differences()).singleElement().satisfies(diff -> {
+            assertThat(diff.code()).isEqualTo("24012");
+            assertThat(diff.batch()).isNull();
+            assertThat(diff.unit()).isEqualTo(Unit.KG);
+            assertThat(diff.day().file()).isEqualTo("RECORDED_PRODUCTION");
+            assertThat(diff.day().quantity()).isEqualByComparingTo("8");
+            assertThat(diff.lot().file()).isEqualTo("capacity.xlsx");
+            assertThat(diff.lot().quantity()).isNull();
+            assertThat(diff.difference()).isEqualByComparingTo("8");
+        });
+    }
+
+    @Test
     void namedMissingSourcesHaveNoCheckedTotalsOrDifferences() {
         recordedScope();
         recordedBaseline();
@@ -667,9 +731,13 @@ class ImportReconPostgresContractTest {
     }
 
     private void originalDay(int kilograms) {
+        originalDay(Map.of("24010", kilograms));
+    }
+
+    private void originalDay(Map<String, Integer> quantities) {
         primary.update("UPDATE import_recon_source_profiles SET unit = 'KG' WHERE role = 'OUTPUT_BY_DAY'");
-        rows(1, DATE, false, Map.of("24010", kilograms));
-        upload("capacity.xlsx", "capacity original", sheet(DATE, "day", 1, 1L));
+        rows(1, DATE, false, quantities);
+        upload("capacity.xlsx", "capacity original", sheet(DATE, "day", quantities.size(), 1L));
     }
 
     private void originalBatch(String batch, int kilograms) {
