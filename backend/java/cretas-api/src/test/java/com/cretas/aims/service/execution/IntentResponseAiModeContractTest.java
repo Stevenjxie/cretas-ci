@@ -58,6 +58,7 @@ class IntentResponseAiModeContractTest {
         tools = com.cretas.aims.testsupport.ToolRegistryStubs.allToolsEnabled();
         ReflectionTestUtils.setField(orchestrator, "toolRegistry", tools);
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
+        ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         var metadata = mock(IntentConfigManagementService.class);
         when(metadata.resolveBusinessDomain("F006")).thenReturn("FACTORY");
         ReflectionTestUtils.setField(orchestrator, "configService", metadata);

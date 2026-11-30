@@ -51,6 +51,7 @@ class ConversationTaskStateIsolationTest {
         factory = "F-TS-A-" + suffix;
         otherFactory = "F-TS-B-" + suffix;
         service = new ConversationTaskStateService(repository);
+        ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(service, "enabled", true);
         Supplier<LocalDateTime> clock = () -> now;
         ReflectionTestUtils.setField(service, "clock", clock);

@@ -148,6 +148,7 @@ class TaskResumeRealIntentDataPostgresContractTest {
 
             ConversationSessionRepository sessions = mock(ConversationSessionRepository.class);
             ConversationTaskStateService service = new ConversationTaskStateService(sessions);
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             org.springframework.test.util.ReflectionTestUtils.setField(service, "enabled", true);
             assertThat(reportTask.suspend(LocalDateTime.now().minusMinutes(1))).isTrue();
             assertThat(spawnTask.suspend(LocalDateTime.now())).isTrue();

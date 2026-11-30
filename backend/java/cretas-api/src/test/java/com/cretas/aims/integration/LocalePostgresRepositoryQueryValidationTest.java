@@ -190,6 +190,8 @@ class LocalePostgresRepositoryQueryValidationTest {
         }
     }
 
+    // SseStreamingService autowires this field even when built by the @Bean method above.
+    @MockBean com.cretas.aims.service.execution.WriteConversationAdmission writeConversationAdmission;
     @MockBean TokenBlacklistService blacklist;
     @MockBean WebLoginSessionService loginSessions;
     @MockBean ModuleEnabledInterceptor modules;
