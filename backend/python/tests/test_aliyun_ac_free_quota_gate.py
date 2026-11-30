@@ -29,9 +29,19 @@ B_NAMES = {"aliyun_b", "aliyun_b_vl", "LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_B_BASE
 ALLOWED = {
     ("common/llm_router.py", "_PAID_MODEL_DENYLIST"),
     ("common/llm_router.py", "_PAID_MODEL_PREFIX_DENYLIST"),
-    ("common/llm_router.py", "_DISABLED_ACCOUNTS"),
     ("common/llm_router.py", "direct_call_refusal"),  # 识别停用账号并拒绝
     ("common/llm_metrics.py", "_guess_provider"),
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复, 但只许出现在决策槽白名单及其登记处(计费表 / 最小集 / 能力登记 /
+    # 决策顺序 / 工作空间决策对 / 账号映射)。别处再写 B 仍然红。
+    ("common/llm_router.py", "_LOGPROB_VERIFIED"),
+    ("common/llm_router.py", "DECISION_ALIYUN_ALLOWLIST"),
+    ("common/llm_router.py", "_DECISION_ALIYUN_ORDER"),
+    ("common/llm_router.py", "_SAFE_MODELS"),
+    ("common/llm_router.py", "_MINIMAL_SAFE_SET"),
+    ("common/llm_router.py", "_FREE_QUOTA_ACCOUNTS"),
+    ("common/llm_router.py", "_provider_config"),
+    ("common/llm_router.py", "ALIYUN_B_DECISION_PAIR"),
+    ("common/llm_router.py", "_REGISTRY_AUDIT_PROBE"),
 }
 
 
@@ -150,15 +160,22 @@ def _all_runtime_pairs(module):
 
 
 def _offenders(pairs):
-    return sorted(p for p in pairs if p[0].startswith("aliyun_b") or p[1].lower().startswith(BANNED_MODELS))
+    """停用型号一律算; B 账号只有在决策槽白名单里的型号不算 (AI-DECISION-HOTFIX-1130)。"""
+    return sorted(p for p in pairs if (p[0].startswith("aliyun_b") and not llm_router._in_decision_allowlist(p))
+                  or p[1].lower().startswith(BANNED_MODELS))
 
 
 def test_runtime_chains_only_use_free_quota_models_on_a_and_c():
     pairs = _all_runtime_pairs(llm_router)
     assert _offenders(pairs) == []
     aliyun = {p for chain in llm_router.SLOT_MODELS.values() for p in chain if p[0].startswith("aliyun")}
-    assert aliyun and {a for a, _m in aliyun} == {"aliyun_a_vl", "aliyun_c_vl"}
-    assert {m for _a, m in aliyun} == {"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-max", "kimi-k3.1-pro"}
+    assert aliyun and {a for a, _m in aliyun} == {"aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl"}
+    assert {m for _a, m in aliyun} == {"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-max", "kimi-k3.1-pro",
+                                       "qwen3.8-max-0902"}
+    # B 与 qwen3.8-max-0902 只在决策槽
+    for slot, chain in llm_router.SLOT_MODELS.items():
+        if slot is not llm_router.SLOT.DECISION:
+            assert not [p for p in chain if p[0] == "aliyun_b_vl" or p[1] == "qwen3.8-max-0902"], slot
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     # 阳性对照
     assert _offenders([("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_b_vl", "x"), ("aliyun_a_vl", "qwen4-max")]) == [
@@ -169,7 +186,6 @@ def test_runtime_chains_only_use_free_quota_models_on_a_and_c():
     ("aliyun_a_vl", "qwen3.8-flash"),
     ("aliyun_c_vl", "qwen3.8-flash-2026-10-01"),
     ("aliyun_a_vl", "qwen3.7-flash"),
-    ("aliyun_b_vl", "qwen4-max"),
 ])
 def test_vl_env_override_cannot_bring_them_back(monkeypatch, pair):
     """就算有人同时改了 LLM_VL_CHAIN 和识图登记表, 停用型号 / B 账号也进不了链; 同一条里的合格条目照常进。"""
@@ -183,10 +199,11 @@ def test_vl_env_override_cannot_bring_them_back(monkeypatch, pair):
     (("aliyun_a_vl", "qwen3.8-flash"), "paid_denylist"),
     (("aliyun_c_vl", "qwen3.8-flash-latest"), "paid_denylist"),
     (("aliyun_a_vl", "qwen3.7-flash"), "paid_denylist"),
-    (("aliyun_b_vl", "qwen4-max"), "provider_disabled"),
-    (("aliyun_b", "qwen4-max"), "provider_disabled"),
+    # 停用机制用假账号名钉住 (B 已于 2026-11-30 恢复)
+    (("aliyun_fake_disabled", "qwen4-max"), "provider_disabled"),
 ])
 def test_the_gate_refuses_them_even_if_someone_registers_them(monkeypatch, pair, reason):
+    monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({"aliyun_fake_disabled"}))
     monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     assert llm_router._refuse_reason(*pair) == reason

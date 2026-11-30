@@ -259,6 +259,12 @@ _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
     ("aliyun_c_vl", "qwen4-max"): "ok 200: 读概率 180/180 有字母, p50 1.17s / p95 1.58s",
     ("aliyun_a_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 1.6–5.9s; 带图 200 逐字读对",
     ("aliyun_c_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 正确",
+    # ── 2026-11-30 (AI-DECISION-HOTFIX-1130) 降本40 在 47 上 max_tokens=1 直调, 各约 1M 免费额度 ──
+    ("aliyun_b_vl", "qwen4-max"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
+    ("aliyun_b_vl", "deepseek-v4.1-flash"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
+    ("aliyun_b_vl", "kimi-k3.1-pro"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
+    ("aliyun_c_vl", "qwen3.8-max-0902"): "ok 200 (11-30, C key max_tokens=1; 免费到 12-01)",
     ("local_canada", "qwen3:8b"): "ok 200 ×5/项: chat 0.52s / mapper 0.81s / chart 0.92s 全对 / 工具 9/9 / 流式首字 0.16s; insights 8/10(1 次说错事实) / 粗选 4/8 目的 6/8 / 无 logprobs",
 }
 # 2026-08-09 三账号控制台截图 ∩ 生产探针(经 _apply_slot_params, 判据为非空
@@ -358,6 +364,11 @@ _LOGPROB_VERIFIED: Dict[Tuple[str, str], str] = {
         "2026-11-25 47 直调 top_logprobs 可返回; 与 C 同一型号, 题量读数在 C 上做。",
     ("aliyun_c_vl", "qwen4-max"):
         "2026-11-25 47 直调 180/180 有选项字母, p50 1.17s / p95 1.58s; temperature 0 下概率正常。",
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130): B 恢复, 与 A/C 同一型号; 降本40 47 上 max_tokens=1 实测 200。
+    ("aliyun_b_vl", "qwen4-max"):
+        "2026-11-30 47 B key max_tokens=1 HTTP 200; 读概率读数沿用 C 同型号。",
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"):
+        "2026-11-30 47 B key max_tokens=1 HTTP 200; 读概率读数沿用 A 同型号(temperature=1)。",
 }
 # 链序(人写): 快且稳的在前。只有同时在 `_LOGPROB_VERIFIED` 里的才进池。
 _LOGPROB_ORDER: List[Tuple[str, str]] = [
@@ -377,6 +388,40 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
     ("anthropic", "claude-haiku-5-5"),
 ]
 
+# ══ 2026-11-30 (AI-DECISION-HOTFIX-1130) 决策槽阿里云白名单 —— **唯一一份**, 链构建与测试都读它 ══
+# Steve 11-30: OpenAI(Luna)暂停, 意图决策回落阿里云 B/C 工作空间决策模型 + 下面这些免费型号; B 恢复。
+# 决策槽(SLOT.DECISION 链 + 工作空间决策模型 `ALIYUN_DECISION_PAIRS`)里任何阿里云条目必须在这里;
+# ⛔ qwen3.8-flash 不得出现; ⛔ A 的 qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 不得出现(会计费)。
+DECISION_ALIYUN_ALLOWLIST: Dict[str, frozenset] = {
+    "aliyun_b_vl": frozenset({"qwen4-max", "kimi-k3.1-pro", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash",
+                              "decision-model-preview"}),
+    "aliyun_a_vl": frozenset({"kimi-k3.1-pro"}),
+    "aliyun_c_vl": frozenset({"kimi-k3.1-pro", "qwen3.8-max-0902", "decision-model-preview"}),
+}
+
+# 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
+#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
+# 形状: ③④ 在 `_LOGPROB_VERIFIED` 里, 读首 token logprobs 的调用(qwen_act / choose_qwen)只用它们;
+#       ⑤⑥ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
+_DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
+    ("aliyun_b_vl", "qwen4-max"),
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_b_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "kimi-k3.1-pro"),
+    ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "qwen3.8-max-0902"),
+]
+
+
+def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
+    return pair[1] in DECISION_ALIYUN_ALLOWLIST.get(pair[0], frozenset())
+
+
+def _decision_pool() -> List[Tuple[str, str]]:
+    """DECISION 槽池 = 付费读概率候选(仅可选启用时进链) + 白名单内阿里云顺序 + 另一家生成型兜底。"""
+    paid = [p for p in _LOGPROB_ORDER if p[0] in _PAID_ACCOUNTS and p in _LOGPROB_VERIFIED]
+    return paid + [p for p in _DECISION_ALIYUN_ORDER if _in_decision_allowlist(p)] + _DECISION_GENERATIVE_TAIL
+
 # ── 账号停用 (2026-11-12, Steve 裁定「暂时全部停用阿里云的模型」) ──────────────────────
 # 条目、能力登记、provider 映射**全部保留**(删条目不删机制, 见 08-15 的教训), 只在两处生效:
 #   ① `_build_chain` 把这些账号从每个槽的链里滤掉;
@@ -385,7 +430,9 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 # 🔴 2026-11-12 同日改口(Steve:「长期是阿里云模型配合本地模型」): 阿里云**恢复**, 本集合清空。
 #    机制保留 —— 以后要停某个账号, 往这里加名字即可(由 test_disabled_account_mechanism_still_works 钉住)。
 # 2026-11-25 Steve 定(B467): 阿里云只用 A、C ⇒ B 账号停用(两个逻辑名都停)。
-_DISABLED_ACCOUNTS: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
+# 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: 阿里云 B 恢复可用 ⇒ 本集合清空; 机制照旧(测试用假账号名钉住)。
+#   B 只放进 `DECISION_ALIYUN_ALLOWLIST` 里登记的型号, 不因恢复账号而放宽到别的型号。
+_DISABLED_ACCOUNTS: frozenset = frozenset()
 
 # ── 付费两家 (OpenAI / Anthropic) 是**可选启用**的, 默认不进任何链 (Steve 2026-11-12) ─────────────
 # 它们在产品里不是常规生成模型(是训练用的老师); 唯一计划内的用途是意图细选的 GPT-6 Luna。
@@ -413,6 +460,11 @@ def _paid_generative_enabled(account: str) -> bool:
 def decision_choice_enabled() -> bool:
     """意图细选能不能先问 Luna(有出口 + 有 key)。没有 -> 直接走阿里云 qwen 读概率链。"""
     return _paid_provider_enabled(DECISION_CHOICE_PAIR[0])
+
+
+def decision_choice_available() -> bool:
+    """Luna 此刻能不能用: 已启用且没有处在额度耗尽跳过期。不能用 -> 决策调用先回落工作空间决策模型 ①②。"""
+    return decision_choice_enabled() and not _quota_should_skip("/".join(DECISION_CHOICE_PAIR))
 
 
 # ── 本地优先 (Steve 2026-11-12:「本地模型够用的地方优先用本地」) ───────────────────────────────
@@ -533,6 +585,13 @@ _SAFE_MODELS: Dict[Tuple[str, str], Optional[datetime.date]] = {
     ("aliyun_c_vl", "qwen4-max"): _d(2027, 2, 14),
     ("aliyun_a_vl", "kimi-k3.1-pro"): _d(2027, 2, 2),
     ("aliyun_c_vl", "kimi-k3.1-pro"): _d(2027, 2, 2),
+    # ══ 2026-11-30 (AI-DECISION-HOTFIX-1130) B 恢复 + C 限期型号 ══ 降本40 在 47 上 max_tokens=1 实测 200、约 1M 免费额度。
+    # B 的到期日沿用同型号 A/C 的控制台日期(B 控制台日期待核, 核到后改这里); qwen3.8-max-0902 免费到 12-01, 当天起硬拒。
+    ("aliyun_b_vl", "qwen4-max"): _d(2027, 2, 14),
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): _d(2027, 1, 17),
+    ("aliyun_b_vl", "deepseek-v4.1-flash"): _d(2026, 12, 13),
+    ("aliyun_b_vl", "kimi-k3.1-pro"): _d(2027, 2, 2),
+    ("aliyun_c_vl", "qwen3.8-max-0902"): _d(2026, 12, 1),
     # 2026-11-03 本地模型兜底(Steve:「换模型 用aurora或者加拿大macmini的模型」→ 加拿大 Mac mini):
     # 自有机器上的 ollama qwen3:8b, 经 47 loopback:11437 反向隧道 + bearer 代理。
     # 没有计费面(None = 无到期概念, 不是「额度未知」): 机器离线时请求在连接层失败 → 下一跳 /
@@ -715,6 +774,12 @@ _MINIMAL_SAFE_SET: frozenset = frozenset({
     ("aliyun_c_vl", "qwen4-max"),
     ("aliyun_a_vl", "kimi-k3.1-pro"),
     ("aliyun_c_vl", "kimi-k3.1-pro"),
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130): B 恢复 + C 限期型号, 与上面同理进最小集(到期日照旧硬拒)。
+    ("aliyun_b_vl", "qwen4-max"),
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_b_vl", "deepseek-v4.1-flash"),
+    ("aliyun_b_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "qwen3.8-max-0902"),
     # 2026-10-07: aistore ×3 / deepseek 官方 ×2 / zhipu ×1 随注册表一并删除
     # (复审段见 `_REGISTRY_AUDIT_DATE`)。保留下来的教训(原 deepseek 段, 2026-08-15 实测):
     # 🔴 新候选只加进 `_SAFE_MODELS` 是**不够的** —— registry 一超龄, 不在本集合里的
@@ -965,7 +1030,7 @@ def _refuse_reason(account: str, model: str,
         if (account, model) != _AURORA_CHART_PAIR:
             return "not_allowlisted"
         return "provider_disabled" if account in _DISABLED_ACCOUNTS else None
-    if (account, model) == ALIYUN_DECISION_PAIR:
+    if (account, model) in ALIYUN_DECISION_PAIRS:
         # B481: C 账号 decision-model-preview 纯免费、控制台无到期日(Steve 11-26 确认), 所以不进带到期日的
         # `_SAFE_MODELS` 注册表(那张表要逐条探针读数 + 到期日, 编不出真实的); 与 Aurora 对一样单独钉死这一对:
         # 只放行这一个组合, 停用账号与禁用型号照旧先拒。
@@ -1752,7 +1817,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # DECISION — 读概率决策 + 意图粗选。只收 `_LOGPROB_VERIFIED` 里登记过的组合,
     # 顺序即书写顺序(免费额度条目不重排, 见 `_FREE_QUOTA_ACCOUNTS`)。
     # 2026-11-12: 读概率候选之后追加另一家的生成型候选(只服务粗选 / 交际目的两次短 JSON)。
-    SLOT.DECISION: [p for p in _LOGPROB_ORDER if p in _LOGPROB_VERIFIED] + _DECISION_GENERATIVE_TAIL,
+    SLOT.DECISION: _decision_pool(),
 }
 
 # 绝对置底 —— `_build_chain` 排序键的第 2 位, 优先于能力档/延迟档/到期日。
@@ -1780,8 +1845,8 @@ _ABSOLUTE_LAST: frozenset = frozenset({
 _NO_TEXT_TAIL_SLOTS: frozenset = frozenset({SLOT.VL, SLOT.WAREHOUSE_VL, SLOT.DECISION})
 
 
-#: 用免费额度的两个账号: 它们的条目按书写顺序排, 不按到期日重排(见 `_build_chain`)。
-_FREE_QUOTA_ACCOUNTS: frozenset = frozenset({"aliyun_a_vl", "aliyun_c_vl"})
+#: 用免费额度的账号: 它们的条目按书写顺序排, 不按到期日重排(见 `_build_chain`)。2026-11-30 B 恢复。
+_FREE_QUOTA_ACCOUNTS: frozenset = frozenset({"aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl"})
 
 
 def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
@@ -2319,6 +2384,13 @@ def _provider_config(account: str) -> Tuple[str, str]:
             os.getenv("LLM_ALIYUN_C_BASE_URL",
                       "https://dashscope.aliyuncs.com/compatible-mode/v1"),
             os.getenv("LLM_ALIYUN_C_API_KEY", ""),
+        ),
+        # 2026-11-30 (AI-DECISION-HOTFIX-1130): B 恢复。只服务决策槽白名单里的型号(`DECISION_ALIYUN_ALLOWLIST`)
+        # 与 B 工作空间决策模型; key 没配 ⇒ empty_api_key, 跳过不报错。
+        "aliyun_b_vl": (
+            os.getenv("LLM_ALIYUN_B_BASE_URL",
+                      "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+            os.getenv("LLM_ALIYUN_B_API_KEY", ""),
         ),
         # ark (Volcengine 火山方舟, 2026-07-30): OpenAI-compatible, ~36 ACTIVE text
         # models each holding an untouched 500k free inference grant — a provider
@@ -3457,18 +3529,32 @@ ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_c_vl", "decision-model-preview"
 #: 端点只认工作区专属地址(…/compatible-mode/v1/systemone), 没有通用默认 ⇒ 空 = 这一跳不发请求、计数跳过。
 #: ⛔ 变量名是新的: 旧 LLM_ALIYUN_DECISION_URL 存的是 B 工作区地址, 不再读取(避免 C 的 key 打到 B 的工作区)。
 ALIYUN_DECISION_URL_ENV = "LLM_ALIYUN_C_DECISION_URL"
+#: 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复。B 工作空间(LLM_ALIYUN_DECISION_URL, ws-0ru7…)只认 B key,
+#: A/C key 打过去是 access_denied ⇒ 每一对用**自己账号**的 key(`_provider_config(account)`)配自己的端点变量。
+#: 回落顺序 ① B 工作空间决策模型 → ② C 工作空间 decision-model-preview; 都在 `DECISION_ALIYUN_ALLOWLIST` 里。
+ALIYUN_B_DECISION_PAIR: Tuple[str, str] = ("aliyun_b_vl", "decision-model-preview")
+ALIYUN_B_DECISION_URL_ENV = "LLM_ALIYUN_DECISION_URL"
+ALIYUN_DECISION_PAIRS: Tuple[Tuple[str, str], ...] = (ALIYUN_B_DECISION_PAIR, ALIYUN_DECISION_PAIR)
+_ALIYUN_DECISION_URL_ENVS: Dict[Tuple[str, str], str] = {
+    ALIYUN_B_DECISION_PAIR: ALIYUN_B_DECISION_URL_ENV,
+    ALIYUN_DECISION_PAIR: ALIYUN_DECISION_URL_ENV,
+}
 #: 实测 8 并发即 429「Allocated quota exceeded」, 2 并发 + 间隔全成功 ⇒ 每个 worker 同时最多 2 个请求。
 ALIYUN_DECISION_MAX_INFLIGHT_ENV = "LLM_ALIYUN_DECISION_MAX_INFLIGHT"
 _ALIYUN_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 
 
+def _aliyun_decision_pair_enabled(pair: Tuple[str, str]) -> bool:
+    if pair[0] in _DISABLED_ACCOUNTS or not _in_decision_allowlist(pair):
+        return False
+    if not (os.getenv(_ALIYUN_DECISION_URL_ENVS[pair]) or "").strip():
+        return False
+    return bool(_provider_config(pair[0])[1])
+
+
 def aliyun_decision_enabled() -> bool:
-    """账号没停用、配了端点且 key 非空。读 env(不缓存)。"""
-    if ALIYUN_DECISION_PAIR[0] in _DISABLED_ACCOUNTS:
-        return False
-    if not (os.getenv(ALIYUN_DECISION_URL_ENV) or "").strip():
-        return False
-    return bool(_provider_config(ALIYUN_DECISION_PAIR[0])[1])
+    """① B 或 ② C 任一对: 账号没停用、在白名单、配了端点且 key 非空。读 env(不缓存)。"""
+    return any(_aliyun_decision_pair_enabled(p) for p in ALIYUN_DECISION_PAIRS)
 
 
 def _aliyun_decision_semaphore() -> asyncio.Semaphore:
@@ -3508,6 +3594,39 @@ async def call_aliyun_decision_choice(
     name: str = "intent",
     timeout: float = 2.0,
 ) -> Dict[str, float]:
+    """按 ① B 工作空间 → ② C 工作空间依次问工作空间决策模型(SystemOne 形状: 选项 → 概率)。
+
+    每一跳是 :func:`_call_aliyun_decision_pair`(同一套脱敏出口与护栏); 全部失败抛 :class:`LLMChainExhausted`,
+    原因逐跳列出。``timeout`` 是整段预算(两跳共用), 不是每跳各给一份。
+    """
+    from common.ai_level_context import configured_chain
+    if configured_chain("decision") is not None:
+        raise LLMChainExhausted("aliyun_decision", ["native: configured_chain"])
+    values = [v for v, _d in choices]
+    if not values or len(set(values)) != len(values):
+        raise ValueError("decision choices must be non-empty and unique")
+    errors: List[str] = []
+    deadline = time.monotonic() + timeout
+    for pair in ALIYUN_DECISION_PAIRS:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            errors.append(f"{pair[0]}/{pair[1]}: timeout")
+            break
+        try:
+            return await _call_aliyun_decision_pair(pair, state, choices, name=name, timeout=left)
+        except LLMChainExhausted as ex:
+            errors.extend(ex.errors if getattr(ex, "errors", None) else [str(ex)])
+    raise LLMChainExhausted("aliyun_decision", errors)
+
+
+async def _call_aliyun_decision_pair(
+    pair: Tuple[str, str],
+    state: str,
+    choices: List[Tuple[str, str]],
+    *,
+    name: str = "intent",
+    timeout: float = 2.0,
+) -> Dict[str, float]:
     """单选题交给阿里云 decision-model-preview, 返回每个选项的概率。
 
     ``state`` 是要外发的正文(身份行 + 上文 + 用户原话 + 候选清单), 先经共享客户端**同一个脱敏出口**
@@ -3523,9 +3642,11 @@ async def call_aliyun_decision_choice(
     from common.ai_level_context import configured_chain
     if configured_chain("decision") is not None:
         raise LLMChainExhausted(slot_label, ["native: configured_chain"])
-    account, model = ALIYUN_DECISION_PAIR
+    account, model = pair
     cb_key = f"{account}/{model}"
-    url = (os.getenv(ALIYUN_DECISION_URL_ENV) or "").strip()
+    if not _in_decision_allowlist(pair):
+        raise LLMChainExhausted(slot_label, [f"{cb_key}: not_allowlisted"])
+    url = (os.getenv(_ALIYUN_DECISION_URL_ENVS[pair]) or "").strip()
     if not url:
         raise LLMChainExhausted(slot_label, [f"{cb_key}: not_configured"])
     refuse = _refuse_reason(account, model)

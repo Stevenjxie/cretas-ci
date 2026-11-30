@@ -293,7 +293,8 @@ def test_free_quota_entries_keep_the_written_order_at_the_front():
         chain = [p for p in llm_router.SLOT_MODELS[slot] if p[0] in llm_router._FREE_QUOTA_ACCOUNTS]
         assert chain == llm_router._dedup_chain(free), slot.value
         for account, model in chain:
-            if account == "aliyun_a_vl":
+            # AI-DECISION-HOTFIX-1130: 决策槽按卡定顺序 (kimi B → C → A), 不是同型号先 A 后 C
+            if account == "aliyun_a_vl" and slot is not SLOT.DECISION:
                 i = chain.index((account, model))
                 assert chain[i + 1] == ("aliyun_c_vl", model), f"{slot.value}: {chain}"
                 checked += 1

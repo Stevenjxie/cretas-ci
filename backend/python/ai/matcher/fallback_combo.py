@@ -183,6 +183,19 @@ async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str
     opts = '\n'.join(f'{L}. {a}：{ACT_TEXT[a]}' for L, a in zip(LETTERS, ACTS))
     user = (f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n\n"
             f"问题：这句话在对话中是什么动作？{CLARIFY_RULES}\n选项：\n{opts}\n\n只输出一个选项字母。")
+    # AI-DECISION-HOTFIX-1130: 先问工作空间决策模型 ①B → ②C (选择题形状: 动作 → 概率, 与下面读 logprobs 同出参);
+    # 都拿不到再走 DECISION 链读首 token logprobs (③ B qwen4-max → ④ B deepseek-v4.1-flash-1017)。
+    from common.llm_router import aliyun_decision_enabled, call_aliyun_decision_choice  # type: ignore
+    if aliyun_decision_enabled():
+        from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_redactor import utterance_egress  # type: ignore
+        state = f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n\n问题：这句话在对话中是什么动作？{CLARIFY_RULES}"
+        try:
+            with llm_caller_context("ai_decision"), utterance_egress():
+                return await call_aliyun_decision_choice(state, [(a, ACT_TEXT[a]) for a in ACTS], name='act',
+                                                         timeout=1.5)
+        except Exception as ex:  # noqa: BLE001
+            logger.warning('decision fallback: workspace act unavailable, trying logprobs chain: %s', str(ex)[:200])
     payload = {'messages': [{'role': 'system', 'content': STRICT_SYSTEM}, {'role': 'user', 'content': user},
                             {'role': 'assistant', 'content': '答案：', 'partial': True}],
                'max_tokens': 1, 'logprobs': True, 'top_logprobs': 5}

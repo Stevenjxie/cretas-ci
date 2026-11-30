@@ -127,6 +127,10 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
     monkeypatch.setattr(llm_router, "aliyun_decision_enabled", lambda: enabled)
 
     async def call(st, choices, *, name="intent", timeout=2.0):
+        if name != "intent":
+            # AI-DECISION-HOTFIX-1130: 动作 / 目的也先问工作空间决策模型; 这些旧用例只脚本化「选意图」那一半,
+            # 其余按工作空间不可用处理, 照旧落到脚本化的 qwen 动作。新链见 test_ai_decision_workspace_hotfix.py。
+            raise llm_router.LLMChainExhausted("aliyun_decision", ["aliyun_b_vl/decision-model-preview: not_configured"])
         state["aliyun_calls"] += 1
         state["aliyun_state"] = st
         if raises is not None:
@@ -474,8 +478,10 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
     slot = llm_router.SLOT.DECISION
     paid = ("openai", "gpt-4.1-mini")
     anthropic = ("anthropic", "claude-haiku-5-5")
-    allowed_a = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
-    allowed_c = ("aliyun_c_vl", "deepseek-v4.1-flash-1017")
+    # AI-DECISION-HOTFIX-1130: 读概率回落只剩白名单里的 ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017
+    # (变量名沿用: allowed_a = 链头那一对, allowed_c = 下一对)。
+    allowed_a = ("aliyun_b_vl", "qwen4-max")
+    allowed_c = ("aliyun_b_vl", "deepseek-v4.1-flash-1017")
     unverified = ("aliyun_c_vl", "kimi-k3.1-pro")
     pool = llm_router._build_chain(slot)
     assert {paid, anthropic, allowed_a, allowed_c} <= set(pool)
@@ -528,7 +534,8 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
         # DECISION call can still send to the paid candidate, so zero combo sends
         # cannot be explained by an unconfigured provider or a broken fixture.
         asyncio.run(DecisionMatcher().choose_qwen("查询订单", "operator", ROWS))
-        assert sent == [(*paid, "intent")]
+        # 缺省池里 C kimi(白名单内、未做读概率实测)排在付费之前 (AI-DECISION-HOTFIX-1130)
+        assert sent == [((*paid, "intent") if configured else (*unverified, "intent"))]
 
 
 URL = "https://ws-test.example/compatible-mode/v1/systemone"
@@ -614,34 +621,37 @@ def test_aliyun_concurrency_is_capped_at_two_per_worker(monkeypatch, aliyun_env)
     assert client.max_inflight == 2
 
 
-def test_aliyun_decision_old_url_variable_alone_sends_nothing(monkeypatch, aliyun_env):
-    """阴性对照: 只剩旧变量(B 工作区地址)时 C 的 key 不许打出去, 原因 not_configured。"""
+def test_aliyun_decision_b_workspace_uses_only_the_b_key(monkeypatch, aliyun_env):
+    """AI-DECISION-HOTFIX-1130: LLM_ALIYUN_DECISION_URL 是 B 工作区, 只用 B key 打; C key 永不打到 B 工作区。"""
+    b_url = "https://ws-b.example/compatible-mode/v1/systemone"
     monkeypatch.delenv(C_URL_ENV)
-    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", "https://ws-b.example/compatible-mode/v1/systemone")
-    client = _Client([_Resp(200, {})])
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", b_url)
+    ok = _Resp(200, {"answers": {"intent": {"probabilities": {"ORDER_LIST": 0.9, NONE_KEY: 0.1}}}})
+    client = _Client([ok])
     _use(monkeypatch, client)
-    assert llm_router.aliyun_decision_enabled() is False
-    with pytest.raises(llm_router.LLMChainExhausted) as ei:
-        asyncio.run(llm_router.call_aliyun_decision_choice("x", CHOICES))
-    assert em.classify_exception(ei.value) == "not_configured" and client.sent == []
+    assert llm_router.aliyun_decision_enabled() is True
+    assert asyncio.run(llm_router.call_aliyun_decision_choice("x", CHOICES)) == {"ORDER_LIST": 0.9, NONE_KEY: 0.1}
+    assert [(u, h["Authorization"]) for u, h, _b in client.sent] == [(b_url, f"Bearer {B_KEY}")]
 
 
 def test_aliyun_decision_pair_is_c_account_and_passes_the_gate(aliyun_env):
     assert llm_router.ALIYUN_DECISION_PAIR == ("aliyun_c_vl", "decision-model-preview")
     assert llm_router.ALIYUN_DECISION_URL_ENV == C_URL_ENV
+    assert llm_router.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model-preview"), llm_router.ALIYUN_DECISION_PAIR)
     assert llm_router._refuse_reason("aliyun_c_vl", "decision-model-preview") is None
+    assert llm_router._refuse_reason("aliyun_b_vl", "decision-model-preview") is None
     assert llm_router.aliyun_decision_enabled() is True
-    # 单独放行只限这一对, 别的 C 型号 / 不同账号的同名型号不被带出来
+    # 单独放行只限这两对, 别的型号 / A 账号的同名型号不被带出来
     assert llm_router._refuse_reason("aliyun_a_vl", "decision-model-preview") == "not_allowlisted"
     assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
 
 
-def test_aliyun_b_account_stays_disabled_and_qwen38_flash_stays_refused(aliyun_env):
-    assert "aliyun_b_vl" in llm_router._DISABLED_ACCOUNTS
-    # B 的同名型号不在注册表 ⇒ 被拒(not_allowlisted 或 provider_disabled 都算拒; B 的 key 即使配着也不发请求)
-    assert llm_router._refuse_reason("aliyun_b_vl", "decision-model-preview") in ("not_allowlisted", "provider_disabled")
+def test_aliyun_b_is_back_but_only_for_allowlisted_models_and_qwen38_flash_stays_refused(aliyun_env):
+    assert "aliyun_b_vl" not in llm_router._DISABLED_ACCOUNTS
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen-plus") == "not_allowlisted"
     assert llm_router.is_paid_denied("qwen3.8-flash")
     assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen3.8-flash") is not None
 
 
 def test_aliyun_decision_pair_is_on_no_chain():
