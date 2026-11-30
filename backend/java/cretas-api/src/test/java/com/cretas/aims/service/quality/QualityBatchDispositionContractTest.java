@@ -1361,6 +1361,31 @@ class QualityBatchDispositionContractTest {
     }
 
     @Test
+    @DisplayName("SEC-APPROVAL-NODE-1201 R5: 别厂同号工厂账号 901 在本厂申请放行 → 查无此人, 不放行、不记审计")
+    void sameIdUserOfAnotherFactoryCannotRecheckPlanRelease() {
+        User otherFactory = new User();
+        otherFactory.setId(901L);
+        otherFactory.setFactoryId("F002");
+        otherFactory.setRoleCode("quality_manager");
+        otherFactory.setFullName("别厂质量经理");
+        when(users.findById(901L)).thenReturn(Optional.of(otherFactory));
+        when(users.findByIdAndFactoryId(901L, "F002")).thenReturn(Optional.of(otherFactory));
+        when(users.findByIdAndFactoryId(901L, FACTORY)).thenReturn(Optional.empty());
+        batch.setQualityStatus(QualityStatus.PASSED);
+        goods.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+        edge(batch.getId(), goods.getId());
+
+        assertThatThrownBy(() -> ruleService.recheckPlanRelease(FACTORY, batch.getId(), 901L))
+                .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
+        assertThat(goods.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+        DecisionAuditService audit = (DecisionAuditService) ReflectionTestUtils.getField(ruleService,
+                "decisionAuditService");
+        org.mockito.Mockito.verify(audit, org.mockito.Mockito.never()).logRuleExecution(anyString(),
+                anyString(), anyString(), anyMap(), anyMap(), anyList(), anyString(), eq(901L),
+                anyString(), anyString());
+    }
+
+    @Test
     @DisplayName("F3 recheckPlanRelease: 平台管理员 900 申请放行隔离成品 → 审计记平台身份, 不记成撞号的工厂员工")
     void platformRecheckIsNotAuditedAsCollidingFactoryUser() {
         collidingFactoryUser();
