@@ -109,21 +109,35 @@ class CustomerListScopeContractTest {
         order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.CONFIRMED);
         order.setCustomerId("outside"); order.setCustomerName("private-customer");
         var item = new com.cretas.aims.entity.inventory.SalesOrderItem();
+        item.setId(1L);
         item.setQuantity(java.math.BigDecimal.TEN); item.setDeliveredQuantity(java.math.BigDecimal.ZERO);
         order.setItems(List.of(item));
         when(sales.getSalesOrdersInExecutionScope(eq("F006"), isNull(), isNull(), isNull(), eq(1), eq(200), eq(42L), eq("sales")))
                 .thenReturn(com.cretas.aims.dto.common.PageResponse.of(List.of(order), 1, 200, 1L));
+        var orderRepo = mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);
+        var deliveryRepo = mock(com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository.class);
+        ReflectionTestUtils.setField(shipment, "salesOrderRepository", orderRepo);
+        ReflectionTestUtils.setField(shipment, "deliveryRecordRepository", deliveryRepo);
+        when(orderRepo.findById("order")).thenReturn(Optional.of(order));
+        var delivery = new com.cretas.aims.entity.inventory.SalesDeliveryRecord();
+        delivery.setId("delivery"); delivery.setDeliveryNumber("DLV-TEST");
+        when(sales.createDeliveryRecord(eq("F006"), any(), eq(42L))).thenReturn(delivery);
+        when(deliveryRepo.save(any())).thenReturn(delivery);
+        String confirm = "{\"salesOrderId\":\"order\",\"items\":[{\"salesOrderItemId\":1,\"actualQty\":1}]}";
         scope(DataScope.SELF);
         assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("invoices").doesNotContain("private-customer", "outside");
         assertThat(call(shipment, "{}")).contains("SO-TEST").doesNotContain("private-customer", "outside");
         assertThat(call(pending, "{}")).contains("SO-TEST").doesNotContain("private-customer", "outside");
+        assertThat(call(shipment, confirm)).contains("DLV-TEST").doesNotContain("private-customer", "outside");
         customer.setCreatedBy(42L);
         assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("private-customer");
         assertThat(call(shipment, "{}")).contains("private-customer");
         assertThat(call(pending, "{}")).contains("private-customer");
+        assertThat(call(shipment, confirm)).contains("private-customer");
         scope(DataScope.ALL);
         assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("private-customer");
         assertThat(call(shipment, "{}")).contains("private-customer");
+        assertThat(call(shipment, confirm)).contains("private-customer");
     }
     @Test
     void typeAndPriorityDenySelfAndDepartmentButAllReturnsCustomer() throws Exception {
