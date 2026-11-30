@@ -10,6 +10,11 @@ import com.cretas.aims.entity.ProductionInterimSettlement;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
+import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.entity.inventory.SalesOrderItem;
+import com.cretas.aims.entity.lineage.BatchLineageEdge;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.dto.production.ProductionPlanDTO;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -33,9 +38,17 @@ import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.SchedulingService;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
+import com.cretas.aims.service.impl.ProcessingServiceImpl;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.production.SecondaryPlanFeedService;
+import com.cretas.aims.service.production.PendingProductionCost;
 import com.cretas.aims.service.production.SettlementSemiStockingService;
+import com.cretas.aims.service.finance.ShipmentSkuMarginService;
+import com.cretas.aims.service.inventory.FinishedGoodsReservationLock;
+import com.cretas.aims.service.reports.OperatingReportGrossMarginQuery;
+import com.cretas.aims.service.yield.InterimSettleReversalService;
+import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.wip.ProductFamilyResolver;
 import com.cretas.aims.service.wip.WipInventoryService;
@@ -64,6 +77,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import jakarta.persistence.EntityManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -79,6 +93,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -115,6 +132,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
+            PendingProductionCost.class, ShipmentSkuMarginService.class, OperatingReportGrossMarginQuery.class,
+            OrderCostBreakdownService.class, FinishedGoodsReservationLock.class, InterimSettleReversalServiceImpl.class,
             SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
             com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl.class,
             com.cretas.aims.service.scheduling.SchedulingResourceWriteLock.class,
@@ -148,6 +167,11 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @MockBean com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope processSecretLlmCostScope;
     @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
     @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
+    @MockBean com.cretas.aims.service.finance.IncomeStatementService incomeStatementService;
+    @MockBean com.cretas.aims.service.finance.SalesReturnCostService salesReturnCostService;
+    @MockBean com.cretas.aims.service.finance.ShipmentNetRevenueService shipmentNetRevenueService;
+    @MockBean com.cretas.aims.service.yield.YieldReportService yieldReportService;
+    @MockBean com.cretas.aims.service.inventory.FinishedGoodsFeedService finishedGoodsFeedService;
     // 排程落库 (SchedulingPlanCrudServiceImpl) 的通知 / 懒加载依赖, 与 CancelledDayPlanReopenPostgresContractTest 同
     @MockBean com.cretas.aims.service.NotificationService notificationService;
     @MockBean com.cretas.aims.service.PushNotificationService pushNotificationService;
@@ -155,6 +179,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @MockBean com.cretas.aims.service.scheduling.core.SchedulingAIService schedulingAIService;
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entityManager;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired ProductionPlanService planService;
     @Autowired ProductionPlanRepository plans;
@@ -166,6 +191,11 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @Autowired ProductionInterimSettlementRepository interimSettlements;
     @Autowired SemiFinishedInventoryRepository semiFinished;
     @Autowired SemiFinishedInventoryTransactionRepository semiLedger;
+    @Autowired OrderCostBreakdownService orderCostBreakdown;
+    @Autowired ShipmentSkuMarginService shipmentMargin;
+    @Autowired OperatingReportGrossMarginQuery operatingMargin;
+    @Autowired PendingProductionCost pendingProductionCost;
+    @Autowired InterimSettleReversalService reverseInterim;
     @SpyBean FinishedGoodsBatchRepository finishedGoods;
 
     private TransactionTemplate tx;
@@ -285,13 +315,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                 "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成品数量缺失");
     }
 
-    @ParameterizedTest
-    @CsvSource({
-            "zh-CN, 单位成本",
-            "en-US, no unit cost",
-            "it-IT, manca il costo unitario"
-    })
-    void missingReceiptUnitCostIdentifiesTheOperationAndSemiFinishedProduct(String language, String wording) {
+    @Test
+    void unknownCostOnUnrelatedReceiptDoesNotPermitStopping() {
         Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F);
         String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1");
         tx.executeWithoutResult(ignored -> {
@@ -299,20 +324,182 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                     .productTypeId("SFI-1").intermediateBatchNo(anchor).unit("kg")
                     .status(SemiFinishedInventory.Status.AVAILABLE)
                     .producedQuantity(BigDecimal.ONE).availableQuantity(BigDecimal.ONE).build());
-            semiLedger.save(WipLedgerEntries.clerkProductionRow(F, stock, BigDecimal.ONE, null, 7L));
+            var receipt = WipLedgerEntries.clerkProductionRow(F, stock, BigDecimal.ONE, null, 7L);
+            receipt.setSourceRef("unrelated:" + anchor);
+            semiLedger.save(receipt);
         });
-        try (var ignored = RequestLocaleContext.bind(language)) {
-            assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", wording);
-            assertThat(planService.getProductionPlanById(F, f.planId()).getStopBlockedReason())
-                    .contains("Seasoning", "SFI-1", anchor);
+        assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
+        assertThat(jdbc.queryForObject(
+                "select count(*) from semi_finished_inventory_transactions where factory_id = ? and source_ref = ?",
+                Long.class, F, "unrelated:" + anchor)).isEqualTo(1L);
+    }
+
+    @Test
+    void postedSemiFinishedOutputWithUnknownCostCanStopWithoutReplayingInventory() {
+        Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F);
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1");
+        Long stockId = tx.execute(ignored -> {
+            var stock = semiFinished.save(SemiFinishedInventory.builder().factoryId(F)
+                    .productTypeId("SFI-1").intermediateBatchNo(anchor).unit("kg")
+                    .status(SemiFinishedInventory.Status.AVAILABLE)
+                    .producedQuantity(BigDecimal.ONE).availableQuantity(BigDecimal.ONE).build());
+            semiLedger.save(WipLedgerEntries.clerkProductionRow(F, stock, BigDecimal.ONE, null, 7L));
+            return stock.getId();
+        });
+
+        var plan = listedPlan(f);
+        assertThat(plan.getCanStop()).withFailMessage("停产入口仍拦截: %s", plan.getStopBlockedReason()).isTrue();
+        assertThat(plan.isCostPending()).isFalse();
+        LocalDate day = LocalDate.now();
+        int pendingBefore = shipmentMargin.generate(F, day.minusDays(1), day).getPendingProductionCostCount();
+        assertThat(planService.stopProduction(F, f.planId())).isTrue();
+
+        assertThat(status(f)).isEqualTo("COMPLETED");
+        assertThat(listedPlan(f).isCostPending()).isTrue();
+        assertThat(listedPlan(f).getCostPendingMessage()).isEqualTo("成本待补");
+        assertThat(planService.stopProduction(F, f.planId())).isTrue();
+        assertThatThrownBy(() -> reverseInterim.reverseInterimSettle(F, f.planId(), 1, 7L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo("INTERIM_REVERSE_STOP_COST_PENDING"));
+        var batch = batches.findByFactoryIdAndBatchNumber(F, "PB-" + f.planId()).orElseThrow();
+        var processing = mock(ProcessingServiceImpl.class, CALLS_REAL_METHODS);
+        org.springframework.test.util.ReflectionTestUtils.setField(processing, "pendingProductionCost", pendingProductionCost);
+        String batchId = batch.getId().toString();
+        doReturn(batch).when(processing).getBatchById(F, batchId);
+        for (var batchCost : List.of(processing.getBatchCostAnalysis(F, batchId),
+                processing.getEnhancedBatchCostAnalysis(F, batchId))) {
+            assertThat(batchCost).containsEntry("costPending", true).containsEntry("totalCost", null);
         }
-        assertThat(jdbc.queryForObject("select count(*) from semi_finished_inventory_transactions where source_ref = ?",
-                Long.class, WipLedgerEntries.CLERK_IN_REF_PREFIX + anchor)).isEqualTo(1L);
+        var m67 = orderCostBreakdown.computeByBatch(F, batch.getBatchNumber(), false);
+        assertThat(m67.getCalculationStatus()).isEqualTo("COST_PENDING");
+        assertThat(m67.getPendingProductionCostCount()).isEqualTo(1);
+        assertThat(m67.getTotalCost()).isNull();
+        var shipped = shipmentMargin.generate(F, day.minusDays(1), day);
+        assertThat(shipped.getPendingProductionCostCount()).isEqualTo(pendingBefore + 1);
+        assertThat(shipped.getPendingProductionCostMessage()).contains("成本待补");
+        assertThat(shipped.getTotalCost()).as("待补不能计为零出货成本").isNull();
+        assertThat(shipped.getGrossProfit()).isNull();
+        assertThat(shipmentMargin.generate("OTHER", day.minusDays(1), day).getPendingProductionCostCount()).isZero();
+        var operating = operatingMargin.fetch(F, day.minusDays(1), day);
+        assertThat(operating.get("pendingProductionCostCount")).isEqualTo(pendingBefore + 1);
+        assertThat(operating.get("pendingProductionCostMessage")).asString().contains("成本待补");
+        assertThat(((Map<?, ?>) operating.get("summary")).get("cost")).isNull();
+        assertThat(planService.updateActualCosts(F, f.planId(), null, null, new BigDecimal("15"), null)
+                .isCostPending()).isTrue();
+        assertThatThrownBy(() -> planService.recalculateSettledPlanCosts(F, f.planId()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo("PLAN_COST_INCOMPLETE"));
+        System.out.printf("B345 pending plan=%s, batch=costPending/null, M67=%s/%s, shipment=%s/%s, operating=%s/%s%n",
+                listedPlan(f).isCostPending(), m67.getCalculationStatus(), m67.getTotalCost(),
+                shipped.getPendingProductionCostCount(), shipped.getTotalCost(), operating.get("pendingProductionCostCount"),
+                ((Map<?, ?>) operating.get("summary")).get("cost"));
+        assertThat(finishedGoods.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, f.planId())).isEmpty();
+        assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor))
+                .hasValueSatisfying(stock -> {
+                    assertThat(stock.getAvailableQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+                    assertThat(stock.getUnitCost()).isNull();
+                });
+        assertThat(semiLedger.findByFactoryIdAndSemiFinishedIdOrderByCreatedAtAsc(F, stockId)).singleElement()
+                .satisfies(receipt -> assertThat(receipt.getUnitCostAtTxn()).isNull());
+        assertPendingShipmentMargins(anchor, day, pendingBefore + 1);
+    }
+
+    private void assertPendingShipmentMargins(String anchor, LocalDate day, int stoppedPending) {
+        String pendingBatchNumber = "B345-UNKNOWN-" + UUID.randomUUID();
+        Fixture downstream = postedStockPlan(true,
+                Map.of("finishedQuantity", 1, "finishedGoodsBatchNumbers", List.of(pendingBatchNumber)), F);
+        tx.executeWithoutResult(ignored -> {
+            var row = processRows.findByFactoryIdAndPlanId(F, downstream.planId()).getFirst();
+            row.setRowPayload("""
+                    {"productTypeId":"FG-1","finished":true,"outputQuantity":1,
+                     "upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"%s"}]}
+                    """.formatted(anchor));
+            processRows.save(row);
+            saveMarginShipment(day, "B345-KNOWN-" + UUID.randomUUID(), downstream.planId(), "20", new BigDecimal("6"));
+            saveMarginShipment(day, pendingBatchNumber, downstream.planId(), "99", null);
+        });
+        var shipped = shipmentMargin.generate(F, day, day);
+        assertThat(shipped.getPendingProductionCostCount()).isEqualTo(stoppedPending + 1);
+        assertThat(shipped.getTotalCost()).isEqualByComparingTo("6");
+        assertThat(shipped.getGrossProfit()).isEqualByComparingTo("14");
+        var operating = operatingMargin.fetch(F, day, day);
+        assertThat(operating.get("pendingProductionCostCount")).isEqualTo(stoppedPending + 1);
+        var totals = (Map<?, ?>) operating.get("summary");
+        assertThat((BigDecimal) totals.get("revenue")).isEqualByComparingTo("119");
+        assertThat((BigDecimal) totals.get("costedRevenue")).isEqualByComparingTo("20");
+        assertThat((BigDecimal) totals.get("cost")).isEqualByComparingTo("6");
+        assertThat((BigDecimal) totals.get("grossProfit")).isEqualByComparingTo("14");
+        System.out.printf("B345 mixed known+pending shipment cost=%s profit=%s; operating revenue=%s covered=%s cost=%s profit=%s%n",
+                shipped.getTotalCost(), shipped.getGrossProfit(), totals.get("revenue"), totals.get("costedRevenue"),
+                totals.get("cost"), totals.get("grossProfit"));
+    }
+
+    private void saveMarginShipment(LocalDate day, String number, String planId, String price, BigDecimal unitCost) {
+        var stock = new FinishedGoodsBatch();
+        stock.setFactoryId(F);
+        stock.setBatchNumber(number);
+        stock.setProductionPlanId(planId);
+        stock.setProductTypeId("FG-1");
+        stock.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        stock.setProducedQuantity(BigDecimal.ONE);
+        stock.setUnit("盒");
+        stock.setUnitCost(unitCost);
+        stock.setWarehouseId("WH");
+        stock = finishedGoods.save(stock);
+
+        var order = new SalesOrder();
+        order.setFactoryId(F);
+        order.setOrderNumber(number);
+        order.setCustomerId("B345-CUSTOMER");
+        order.setCreatedBy(7L);
+        order.setOrderDate(day);
+        order.setTotalAmount(new BigDecimal(price));
+        order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.PARTIAL_DELIVERED);
+        entityManager.persist(order);
+        var orderItem = new SalesOrderItem();
+        orderItem.setSalesOrderId(order.getId());
+        orderItem.setProductTypeId("FG-1");
+        orderItem.setQuantity(BigDecimal.ONE);
+        orderItem.setUnit("盒");
+        orderItem.setUnitPrice(new BigDecimal(price));
+        orderItem.setCostUnitPrice(unitCost == null ? new BigDecimal("3") : unitCost);
+        entityManager.persist(orderItem);
+        var delivery = new SalesDeliveryRecord();
+        delivery.setFactoryId(F);
+        delivery.setSalesOrderId(order.getId());
+        delivery.setCustomerId("B345-CUSTOMER");
+        delivery.setDeliveryNumber(number);
+        delivery.setDeliveryDate(day);
+        delivery.setShippedBy(7L);
+        delivery.setStatus(com.cretas.aims.entity.enums.SalesDeliveryStatus.SHIPPED);
+        entityManager.persist(delivery);
+        var line = new SalesDeliveryItem();
+        line.setDeliveryRecordId(delivery.getId());
+        line.setProductTypeId("FG-1");
+        line.setSalesOrderItemId(unitCost == null ? null : orderItem.getId());
+        line.setUnit("盒");
+        line.setDeliveredQuantity(BigDecimal.ONE);
+        line.setUnitPrice(new BigDecimal(price));
+        entityManager.persist(line);
+        var edge = new BatchLineageEdge();
+        edge.setFactoryId(F);
+        edge.setSourceType("FINISHED_BATCH");
+        edge.setSourceId(stock.getId());
+        edge.setTargetType("SHIPMENT_RECORD");
+        edge.setTargetId(delivery.getId());
+        edge.setEdgeType("FINISHED_TO_SHIPMENT");
+        edge.setUnit("盒");
+        edge.setEventTime(day.atStartOfDay());
+        edge.setQuantityUsed(BigDecimal.ONE);
+        edge.setMeta(Map.of("shipmentCarrier", "SALES_DELIVERY_RECORD", "deliveryItemId", line.getId(),
+                "origin", "SALES_DELIVERY_SHIPMENT"));
+        entityManager.persist(edge);
     }
 
     @Test
     void existingFinishedGoodsCanStopAndWriteTheWarehouseBridge() {
         String batch = "FG-" + UUID.randomUUID().toString().substring(0, 8);
+        BigDecimal knownUnitCost = new BigDecimal("12.50");
         Fixture f = postedStockPlan(true, Map.of("finishedQuantity", 1, "finishedGoodsBatchNumbers", List.of(batch)), F);
         tx.executeWithoutResult(ignored -> {
             var output = new FinishedGoodsBatch();
@@ -323,19 +510,23 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             output.setProducedQuantity(BigDecimal.ONE);
             output.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
             output.setUnit("盒");
+            output.setUnitCost(knownUnitCost);
             output.setWarehouseId("WH");
             finishedGoods.save(output);
         });
         var view = planService.getProductionPlanById(F, f.planId());
         assertThat(view.getCanStop()).isTrue();
         assertThat(view.getNextActionCode()).isEqualTo("STOP_PLAN");
-        planService.stopProduction(F, f.planId());
-        planService.stopProduction(F, f.planId());
+        assertThat(planService.stopProduction(F, f.planId())).isFalse();
+        assertThat(planService.stopProduction(F, f.planId())).isFalse();
         assertThat(status(f)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForList("select posting_status from production_settlements where production_plan_id = ?",
                 String.class, f.planId())).containsExactly("POSTED");
-        assertThat(finishedGoods.findByFactoryIdAndBatchNumber(F, batch).orElseThrow().getProducedQuantity())
-                .isEqualByComparingTo("1");
+        assertThat(finishedGoods.findByFactoryIdAndBatchNumber(F, batch)).hasValueSatisfying(output -> {
+            assertThat(output.getProducedQuantity()).isEqualByComparingTo("1");
+            assertThat(output.getUnitCost()).isEqualByComparingTo(knownUnitCost);
+        });
+        System.out.println("B345 control plan=COMPLETED, settlement=POSTED, FG quantity=1, unitCost=" + knownUnitCost);
     }
 
     @Test

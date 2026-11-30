@@ -6,6 +6,7 @@ import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
+import com.cretas.aims.service.production.PendingProductionCost;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +27,7 @@ public class ShipmentSkuMarginService {
     private final SalesReturnCostService salesReturnCosts;
     private final FactorySettingsRepository factorySettings;
     private final ShipmentNetRevenueService netRevenue;
+    private final PendingProductionCost pendingProductionCost;
 
     static final String CONFIRMED_LINE_FILTER = """
         COALESCE(r.record_role,'LEGACY')<>'MASTER' AND r.status IN ('SHIPPED','DELIVERED')
@@ -47,8 +49,31 @@ public class ShipmentSkuMarginService {
         validatePeriod(factoryId, start, end);
         // Serialize against shipment, cost correction and closing, as the existing cost/indicator queries do.
         ProductionCostConsistency.lockFactory(entityManager, factoryId);
-        Core core = margin(factoryId, start, end, shippedLines(factoryId, start, end));
+        Set<Long> pendingLines = new HashSet<>();
+        for (var pending : pendingProductionCost.findPendingShipmentLines(factoryId, start, end)) {
+            pendingLines.add(pending.shipmentLineId());
+        }
+        List<Line> lines = shippedLines(factoryId, start, end).stream()
+                .filter(line -> !pendingLines.contains(line.id)).toList();
+        Core core = margin(factoryId, start, end, lines, pendingLines);
         ShipmentSkuMarginDTO result = core.result();
+        int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingLines.size();
+        result.setPendingProductionCostCount(pendingCount);
+        if (pendingCount > 0) {
+            result.setPendingProductionCostMessage(PendingProductionCost.message(pendingCount));
+            if (result.getRows().isEmpty()) {
+                result.setTotalCost(null);
+                result.setGrossProfit(null);
+                result.setRoundingAdjustment(null);
+            }
+            if (!pendingLines.isEmpty()) {
+                result.setReconciliationStatus("COST_PENDING");
+                result.setReconciliationMessage(PendingProductionCost.message(pendingLines.size()));
+            }
+            if (result.getRows().isEmpty() || !pendingLines.isEmpty()) {
+                return result;
+            }
+        }
         if (start.getDayOfMonth() == 1 && end.getDayOfMonth() == end.lengthOfMonth()) {
             reconcile(result, factoryId, start, end, core.revenue(), core.rawCost());
         }
@@ -94,7 +119,7 @@ public class ShipmentSkuMarginService {
         out.revenue(revenue);
         BigDecimal cost;
         try {
-            cost = margin(factoryId, start, end, lines).rawCost();
+            cost = margin(factoryId, start, end, lines, Set.of()).rawCost();
         } catch (BusinessException e) {
             return out.status(ShippedGrossProfitDTO.COST_INCOMPLETE)
                     .unavailableReason("发货收入已算出，但出库批次成本不完整，毛利无法计算：" + e.getMessage())
@@ -139,7 +164,7 @@ public class ShipmentSkuMarginService {
 
     private record Core(ShipmentSkuMarginDTO result, BigDecimal revenue, BigDecimal rawCost) {}
 
-    private Core margin(String factoryId, LocalDate start, LocalDate end, List<Line> lines) {
+    private Core margin(String factoryId, LocalDate start, LocalDate end, List<Line> lines, Set<Long> pendingLines) {
         List<Object[]> movements = shipments.findShippedMovementsForLedger(factoryId, start, end);
         Map<Long, BigDecimal> costByLine = new HashMap<>();
         Map<Long, Set<String>> batchesByLine = new HashMap<>();
@@ -147,8 +172,9 @@ public class ShipmentSkuMarginService {
         Map<Long, List<ShipmentSkuMarginDTO.BatchSource>> sourcesByLine = new LinkedHashMap<>();
         Map<Long, String> numberByLine = new HashMap<>(), dateByLine = new HashMap<>();
         for (Object[] m : movements) {
-            if (m[2] == null) throw incomplete("实际出货批次缺少成本，请补齐批次成本后重试");
             Long lineId = ((Number) m[8]).longValue();
+            if (pendingLines.contains(lineId)) continue;
+            if (m[2] == null) throw incomplete("实际出货批次缺少成本，请补齐批次成本后重试");
             BigDecimal batchCost = decimal(m[1]).multiply(decimal(m[2]));
             costByLine.merge(lineId, batchCost, BigDecimal::add);
             sourcesByLine.computeIfAbsent(lineId, k -> new ArrayList<>()).add(ShipmentSkuMarginDTO.BatchSource.builder()

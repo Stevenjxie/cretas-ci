@@ -89,6 +89,13 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
         }
         ProductionPlan plan = planRepository.findByIdAndFactoryId(planId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "生产计划不存在: " + planId));
+        if (plan.getStatus() == com.cretas.aims.entity.enums.ProductionPlanStatus.COMPLETED
+                && settlementRepository
+                        .findTopByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqDesc(factoryId, planId)
+                        .filter(com.cretas.aims.service.production.PendingProductionCost::isPending).isPresent()) {
+            throw new BusinessException(409, "该计划已停产且成本待补，不能撤销小结")
+                    .withCode("INTERIM_REVERSE_STOP_COST_PENDING");
+        }
 
         // ── 定位目标小结 (指定 seq / 默认最近一次); 已撤销 (硬删) → empty → 双撤幂等拒绝 ──
         ProductionInterimSettlement resolved = (sessionSeq != null

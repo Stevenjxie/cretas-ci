@@ -34,6 +34,7 @@ import com.cretas.aims.util.QuantityFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.cretas.aims.service.production.PendingProductionCost;
 import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -2117,6 +2118,24 @@ public class ProcessingServiceImpl implements ProcessingService {
         equipmentRepository.save(equipment);
     }
     // ========== 成本分析 ==========
+    @Autowired(required = false)
+    private PendingProductionCost pendingProductionCost;
+
+    private boolean hasPendingBatchCost(ProductionBatch batch) {
+        return pendingProductionCost != null && batch.getProductionPlanId() != null
+                && !pendingProductionCost.findPendingPlans(batch.getFactoryId(), List.of(batch.getProductionPlanId())).isEmpty();
+    }
+
+    private Map<String, Object> pendingBatchCost() {
+        Map<String, Object> result = new HashMap<>();
+        result.put("costPending", true);
+        result.put("pendingProductionCostCount", 1);
+        result.put("pendingProductionCostMessage", PendingProductionCost.message(1));
+        result.put("totalCost", null);
+        result.put("unitCost", null);
+        return result;
+    }
+
     public Map<String, Object> getBatchCostAnalysis(String factoryId, String batchId) {
         ProductionBatch batch = getBatchById(factoryId, batchId);
         Map<String, Object> analysis = new HashMap<>();
@@ -2132,6 +2151,10 @@ public class ProcessingServiceImpl implements ProcessingService {
         batchInfo.put("startTime", batch.getStartTime());
         batchInfo.put("endTime", batch.getEndTime());
         analysis.put("batch", batchInfo);
+        if (hasPendingBatchCost(batch)) {
+            analysis.putAll(pendingBatchCost());
+            return analysis;
+        }
 
         analysis.put("materialCost", batch.getMaterialCost());
         analysis.put("laborCost", batch.getLaborCost());
@@ -2189,6 +2212,13 @@ public class ProcessingServiceImpl implements ProcessingService {
             batchInfo.put("productionHours", hours);
         }
         analysis.put("batchInfo", batchInfo);
+        if (hasPendingBatchCost(batch)) {
+            Map<String, Object> pending = pendingBatchCost();
+            analysis.putAll(pending);
+            analysis.put("costSummary", pending);
+            analysis.put("costBreakdown", pending);
+            return analysis;
+        }
 
         // ========== 2. 生产计划对比 ==========
         if (batch.getProductionPlanId() != null) {
@@ -2660,6 +2690,10 @@ public class ProcessingServiceImpl implements ProcessingService {
     }
     public ProductionBatch recalculateBatchCost(String factoryId, String batchId) {
         ProductionBatch batch = findBatchEntity(factoryId, batchId);
+        if (hasPendingBatchCost(batch)) {
+            throw new BusinessException(409, "成本待补：半成品入库成本缺失，需先取得可核验的实际成本")
+                    .withCode("PLAN_COST_INCOMPLETE");
+        }
         Long batchIdLong = batch.getId();
 
         // 重新计算原材料成本

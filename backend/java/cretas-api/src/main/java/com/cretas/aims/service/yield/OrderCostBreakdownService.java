@@ -117,6 +117,9 @@ public class OrderCostBreakdownService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.repository.bom.BomSeasoningItemRepository bomSeasoningItemRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.production.PendingProductionCost pendingProductionCost;
+
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final BigDecimal THOUSAND = new BigDecimal("1000");
     private static final int MAX_DEPTH = 10;
@@ -166,6 +169,9 @@ public class OrderCostBreakdownService {
     public OrderCostBreakdownDTO computeByPlan(String factoryId, String planId, boolean maskPrice) {
         List<ProductionBatch> batches = batchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId);
         if (batches == null || batches.isEmpty()) {
+            if (pendingProductionCost != null && !pendingProductionCost.findPendingPlans(factoryId, List.of(planId)).isEmpty()) {
+                return pendingBreakdown(planId, maskPrice, 1);
+            }
             return empty(planId, maskPrice);
         }
         return computeForBatches(factoryId, planId, batches, maskPrice);
@@ -221,6 +227,33 @@ public class OrderCostBreakdownService {
 
     private OrderCostBreakdownDTO computeForBatches(String factoryId, String label,
                                                     List<ProductionBatch> batches, boolean maskPrice, boolean analysis) {
+        Set<String> pending = pendingProductionCost == null ? Set.of() : pendingProductionCost.findPendingPlans(
+                factoryId, batches.stream().map(ProductionBatch::getProductionPlanId)
+                        .filter(Objects::nonNull).distinct().toList());
+        if (pending.isEmpty()) {
+            return calculateForBatches(factoryId, label, batches, maskPrice, analysis);
+        }
+        List<ProductionBatch> costedBatches = batches.stream()
+                .filter(batch -> batch.getProductionPlanId() == null || !pending.contains(batch.getProductionPlanId()))
+                .toList();
+        if (costedBatches.isEmpty()) return pendingBreakdown(label, maskPrice, pending.size());
+        var result = calculateForBatches(factoryId, label, costedBatches, maskPrice, analysis);
+        result.setPendingProductionCostCount(pending.size());
+        result.setPendingProductionCostMessage(com.cretas.aims.service.production.PendingProductionCost.message(pending.size()));
+        return result;
+    }
+
+    private OrderCostBreakdownDTO pendingBreakdown(String label, boolean maskPrice, int count) {
+        var result = empty(label, maskPrice);
+        result.setCalculationStatus("COST_PENDING");
+        result.setCostComplete(false);
+        result.setPendingProductionCostCount(count);
+        result.setPendingProductionCostMessage(com.cretas.aims.service.production.PendingProductionCost.message(count));
+        return result;
+    }
+
+    private OrderCostBreakdownDTO calculateForBatches(String factoryId, String label,
+                                                       List<ProductionBatch> batches, boolean maskPrice, boolean analysis) {
         Weight analysisMain = new Weight(BigDecimal.ZERO, null);
         List<MeasuredByproduct> measuredByproducts = new ArrayList<>();
         Set<String> analysisProductIds = new LinkedHashSet<>();

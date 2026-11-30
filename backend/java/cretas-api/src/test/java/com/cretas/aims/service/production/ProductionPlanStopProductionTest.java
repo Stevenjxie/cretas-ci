@@ -103,7 +103,7 @@ class ProductionPlanStopProductionTest {
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoodsBatchRepository);
         lenient().when(conversionRepository.findAll()).thenReturn(Collections.emptyList());
-        lenient().when(productionPlanRepository.findByIdForUpdate(anyString()))
+        lenient().when(productionPlanRepository.findByIdAndFactoryIdForUpdate(anyString(), eq(FACTORY_ID)))
                 .thenAnswer(inv -> productionPlanRepository.findByIdAndFactoryId(inv.getArgument(0), FACTORY_ID));
     }
 
@@ -296,7 +296,7 @@ class ProductionPlanStopProductionTest {
                                    List<ProductionInterimSettlement> sessions,
                                    FinishedGoodsBatch... batches) {
         when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
-        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         stubSettledSubmittedActivity();
         when(productionInterimSettlementRepository
@@ -310,7 +310,7 @@ class ProductionPlanStopProductionTest {
     }
 
     private void stubStockStopWithoutInterimSession(ProductionPlan plan) {
-        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(productionInterimSettlementRepository
                 .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(FACTORY_ID, PLAN_ID))
                 .thenReturn(List.of());
@@ -505,7 +505,7 @@ class ProductionPlanStopProductionTest {
         fg.setUnit("box");
 
         when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
-        when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
         when(processSheetRowRepository.findByFactoryIdAndPlanId(FACTORY_ID, PLAN_ID)).thenReturn(List.of(row));
         when(materialConsumptionRepository
                 .findByFactoryIdAndProductionBatchIdInAndInterimSettledAtIsNull(eq(FACTORY_ID), anyList()))

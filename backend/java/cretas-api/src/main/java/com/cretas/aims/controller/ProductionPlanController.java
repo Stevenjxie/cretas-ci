@@ -778,7 +778,9 @@ public class ProductionPlanController {
             @PathVariable @NotNull String planId) {
 
         log.info("停产: factoryId={}, planId={}", factoryId, planId);
-        productionPlanService.stopProduction(factoryId, planId);
+        if (productionPlanService.stopProduction(factoryId, planId)) {
+            return ApiResponse.success("已停产，成本待补", null);
+        }
         return ApiResponse.success("已停产", null);
     }
 

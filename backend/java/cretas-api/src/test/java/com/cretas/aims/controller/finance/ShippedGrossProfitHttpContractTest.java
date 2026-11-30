@@ -89,7 +89,8 @@ class ShippedGrossProfitHttpContractTest {
         when(em.createNativeQuery(anyString())).thenReturn(lock);
         service = new ShipmentSkuMarginService(repo, jdbc, mock(IncomeStatementService.class), em,
                 mock(SalesReturnCostService.class), mock(FactorySettingsRepository.class),
-                mock(com.cretas.aims.service.finance.ShipmentNetRevenueService.class));
+                mock(com.cretas.aims.service.finance.ShipmentNetRevenueService.class),
+                mock(com.cretas.aims.service.production.PendingProductionCost.class));
     }
 
     @AfterEach

@@ -11,6 +11,8 @@ public class ShipmentSkuMarginDTO {
     private LocalDate periodStart;
     private LocalDate periodEnd;
     private List<Row> rows;
+    private int pendingProductionCostCount;
+    private String pendingProductionCostMessage;
     @PriceSensitive private BigDecimal totalRevenue;
     @PriceSensitive private BigDecimal totalCost;
     @PriceSensitive private BigDecimal grossProfit;

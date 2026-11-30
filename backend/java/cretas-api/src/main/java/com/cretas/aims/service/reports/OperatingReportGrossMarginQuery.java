@@ -1,6 +1,8 @@
 package com.cretas.aims.service.reports;
 
+import com.cretas.aims.service.production.PendingProductionCost;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -11,7 +13,7 @@ import static com.cretas.aims.service.reports.OperatingReportAssembler.*;
 /** Report-only adapter: original sales_preset aggregate SQL, without its display limit. */
 @Component
 public class OperatingReportGrossMarginQuery {
-    public static final String SQL = """
+    private static final String SQL_TEMPLATE = """
 
             SELECT soi.product_type_id,
                    MAX(soi.product_name) AS product_name,
@@ -21,32 +23,51 @@ public class OperatingReportGrossMarginQuery {
                    COUNT(*) AS line_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NULL) AS missing_price_line_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NOT NULL
-                                      AND soi.cost_unit_price IS NOT NULL) AS costed_line_count,
+                                      AND soi.cost_unit_price IS NOT NULL%1$s) AS costed_line_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NOT NULL
-                                      AND soi.cost_unit_price = 0) AS zero_cost_line_count,
+                                      AND soi.cost_unit_price = 0%1$s) AS zero_cost_line_count,
                    SUM(COALESCE(soi.quantity, 0) * soi.unit_price
                        * (1 - COALESCE(soi.discount_rate, 0) / 100))
                      FILTER (WHERE soi.unit_price IS NOT NULL) AS revenue,
                    SUM(COALESCE(soi.quantity, 0) * soi.unit_price
                        * (1 - COALESCE(soi.discount_rate, 0) / 100))
                      FILTER (WHERE soi.unit_price IS NOT NULL
-                               AND soi.cost_unit_price IS NOT NULL) AS costed_revenue,
+                               AND soi.cost_unit_price IS NOT NULL%1$s) AS costed_revenue,
                    SUM(COALESCE(soi.quantity, 0) * soi.cost_unit_price)
                      FILTER (WHERE soi.unit_price IS NOT NULL
-                               AND soi.cost_unit_price IS NOT NULL) AS cost
+                               AND soi.cost_unit_price IS NOT NULL%1$s) AS cost
             FROM sales_order_items soi
             JOIN sales_orders so ON so.id = soi.sales_order_id
-            WHERE so.factory_id = ? AND so.order_date BETWEEN ? AND ?
+            WHERE so.factory_id = %2$s AND so.order_date BETWEEN %3$s AND %4$s
               AND so.status NOT IN ('DRAFT', 'CANCELLED')
               AND so.deleted_at IS NULL
               AND soi.deleted_at IS NULL
             GROUP BY soi.product_type_id
             
             """;
+    public static final String SQL = SQL_TEMPLATE.formatted("", "?", "?", "?");
+    private static final String SQL_WITH_PENDING = SQL_TEMPLATE.formatted(
+            " AND soi.id NOT IN (:pendingOrderItems)", ":factoryId", ":startDate", ":endDate");
     private final JdbcTemplate jdbc;
-    public OperatingReportGrossMarginQuery(JdbcTemplate jdbc){this.jdbc=jdbc;}
+    private final PendingProductionCost pendingProductionCost;
+    public OperatingReportGrossMarginQuery(JdbcTemplate jdbc, PendingProductionCost pendingProductionCost) {
+        this.jdbc = jdbc;
+        this.pendingProductionCost = pendingProductionCost;
+    }
     public Map<String,Object> fetch(String factoryId,LocalDate start,LocalDate end){
-        return payload(jdbc.queryForList(SQL,factoryId,Date.valueOf(start),Date.valueOf(end)),false);
+        List<Long> pendingOrderItems = pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, start, end)
+                .stream().map(PendingProductionCost.PendingShipmentLine::salesOrderItemId)
+                .filter(Objects::nonNull).distinct().toList();
+        List<Map<String,Object>> rows = pendingOrderItems.isEmpty()
+                ? jdbc.queryForList(SQL, factoryId, Date.valueOf(start), Date.valueOf(end))
+                : new NamedParameterJdbcTemplate(jdbc).queryForList(SQL_WITH_PENDING,
+                        Map.of("factoryId", factoryId, "startDate", start, "endDate", end,
+                                "pendingOrderItems", pendingOrderItems));
+        var result = new LinkedHashMap<>(payload(rows, false));
+        int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingOrderItems.size();
+        result.put("pendingProductionCostCount", pendingCount);
+        if (pendingCount > 0) result.put("pendingProductionCostMessage", PendingProductionCost.message(pendingCount));
+        return result;
     }
     public static Map<String,Object> payload(List<Map<String,Object>> rows,boolean ascending){
         List<Map<String,Object>> products=new ArrayList<>();
@@ -105,6 +126,14 @@ public class OperatingReportGrossMarginQuery {
             kept.add(row);
         }
         Map<String,Object> result=new LinkedHashMap<>(summarize(kept,ascending));
+        if (excluded.isEmpty()) {
+            if (payload.containsKey("pendingProductionCostCount")) {
+                result.put("pendingProductionCostCount", payload.get("pendingProductionCostCount"));
+            }
+            if (payload.containsKey("pendingProductionCostMessage")) {
+                result.put("pendingProductionCostMessage", payload.get("pendingProductionCostMessage"));
+            }
+        }
         result.put("excludedRowCount",dropped.size());
         dropped.retainAll(protectedIds);
         result.put("excludedProtectedProductCount",dropped.size());

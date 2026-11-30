@@ -1,6 +1,7 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.service.production.DefectCountResolver;
+import com.cretas.aims.service.production.PendingProductionCost;
 import com.cretas.aims.entity.enums.DefectCountOutcome;
 import com.cretas.aims.dto.common.ImportResult;
 import com.cretas.aims.dto.common.PageRequest;
@@ -8375,12 +8376,13 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHintTarget("仓库实收");
         }
 
-        return saveByStockReceiptBridge(plan, raced, inspectByStockReceipt(plan, findActiveInterimSessions(plan)));
+        return saveByStockReceiptBridge(plan, raced, inspectByStockReceipt(plan, findActiveInterimSessions(plan), false));
     }
 
     private record ByStockReceiptFacts(ProductionInterimSettlement latestSession,
                                        List<FinishedGoodsBatch> finishedGoodsBatches,
-                                       BigDecimal producedQuantity, String quantityUnit, boolean mixedUnits) {}
+                                       BigDecimal producedQuantity, String quantityUnit, boolean mixedUnits,
+                                       List<String> pendingCostAnchors) {}
 
     private List<ProductionInterimSettlement> findActiveInterimSessions(ProductionPlan plan) {
         return productionInterimSettlementRepository
@@ -8389,7 +8391,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     /** Shared read-only validation for the list, stop and warehouse bridge. */
-    private ByStockReceiptFacts inspectByStockReceipt(ProductionPlan plan, List<ProductionInterimSettlement> sessions) {
+    private ByStockReceiptFacts inspectByStockReceipt(ProductionPlan plan, List<ProductionInterimSettlement> sessions,
+                                                     boolean allowPendingCost) {
         String factoryId = plan.getFactoryId();
         String planId = plan.getId();
         List<ProcessSheetRow> rows = processSheetRowRepository.findByFactoryIdAndPlanId(factoryId, planId);
@@ -8455,7 +8458,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             summarizedFinishedQuantity = summarizedFinishedQuantity.add(sessionFinished);
         }
         if (batchNumbers.isEmpty() && summarizedFinishedQuantity.signum() == 0) {
-            throw zeroFinishedGoodsStopBlock(factoryId, planId, rows, sessions);
+            List<String> pendingAnchors = inspectZeroFinishedGoodsStop(factoryId, planId, rows, sessions, allowPendingCost);
+            return new ByStockReceiptFacts(sessions.getLast(), List.of(), BigDecimal.ZERO, null, false, pendingAnchors);
         }
         if (batchNumbers.isEmpty() || summarizedFinishedQuantity.signum() <= 0) {
             throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopMissingBatches"));
@@ -8504,7 +8508,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchTotal",
                     "summary", summarizedFinishedQuantity.toPlainString(), "batches", producedQuantity.toPlainString()));
         }
-        return new ByStockReceiptFacts(sessions.getLast(), finishedGoodsBatches, producedQuantity, quantityUnit, mixedUnits);
+        return new ByStockReceiptFacts(sessions.getLast(), finishedGoodsBatches, producedQuantity, quantityUnit, mixedUnits, List.of());
     }
 
     private ProductionSettlement saveByStockReceiptBridge(ProductionPlan plan, Optional<ProductionSettlement> raced,
@@ -8941,35 +8945,37 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 .withHintTarget("仓库实收");
     }
 
-    private BusinessException zeroFinishedGoodsStopBlock(String factoryId, String planId, List<ProcessSheetRow> rows,
-                                                          List<ProductionInterimSettlement> sessions) {
+    private List<String> inspectZeroFinishedGoodsStop(String factoryId, String planId, List<ProcessSheetRow> rows,
+                                                       List<ProductionInterimSettlement> sessions, boolean allowPendingCost) {
         List<ParsedProcessSheetRow> outputs = rows.stream()
                 .map(row -> new ParsedProcessSheetRow(row, parseProcessSheetRowPayload(row, new ArrayList<>())))
                 .toList();
         if (outputs.stream().anyMatch(output -> output.request() == null)) {
-            return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputUnknown"));
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputUnknown"));
         }
         if (outputs.stream().map(ParsedProcessSheetRow::request).anyMatch(request -> request.isFinished()
                 || (!isEmpty(request.getOutputs()) && request.getOutputs().stream()
                         .filter(Objects::nonNull).anyMatch(ProcessSheetRowRequest.OutputLine::isFinished)))) {
-            return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopFinishedOutputWithoutBatch"));
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopFinishedOutputWithoutBatch"));
+        }
+        if (!finishedGoodsBatchRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
+                factoryId, planId).isEmpty()) {
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopMissingBatches"));
         }
 
-        // The reversal summary aggregates known segments and does not pin each input's cost.
-        // An IN ledger entry can explain a missing price but cannot prove that all costs reached the output.
+        // Use the plan-owned stock anchor and the actual IN ledger; a zero FG summary alone is insufficient.
         Map<String, List<ParsedProcessSheetRow>> outputsByProduct = outputs.stream()
                 .filter(output -> !isBlank(output.request().getProductTypeId()))
                 .collect(Collectors.groupingBy(output -> output.request().getProductTypeId(), LinkedHashMap::new,
                         Collectors.toList()));
+        List<String> pendingAnchors = new ArrayList<>();
+        BusinessException missingCost = null;
         for (var entry : outputsByProduct.entrySet()) {
-            if (entry.getValue().size() != 1) {
-                continue; // Multiple report rows can write to the same pool without row IDs on the ledger.
-            }
             ParsedProcessSheetRow output = entry.getValue().getFirst();
             String productId = entry.getKey();
             String anchor = WipInventoryService.clerkSemiAnchor(planId, productId);
             if (semiFinishedInventoryRepository == null || semiFinishedInventoryTransactionRepository == null
-                    || !hasStopOutputAnchor(output.row(), sessions, anchor)) {
+                    || entry.getValue().stream().noneMatch(row -> hasStopOutputAnchor(row.row(), sessions, anchor))) {
                 continue;
             }
             var stock = semiFinishedInventoryRepository
@@ -8979,25 +8985,56 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 continue;
             }
             List<SemiFinishedInventoryTransaction> outputMovements = semiFinishedInventoryTransactionRepository
-                    .findBySemiFinishedIdOrderByCreatedAtAsc(stock.get().getId()).stream()
-                    .filter(txn -> factoryId.equals(txn.getFactoryId()))
+                    .findByFactoryIdAndSemiFinishedIdOrderByCreatedAtAsc(factoryId, stock.get().getId()).stream()
                     .filter(txn -> SemiFinishedInventoryTransaction.TxnType.IN.equals(txn.getTxnType())
-                            || SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType()))
+                            || (SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType())
+                                && txn.getQuantity().signum() < 0))
                     .toList();
+            String receiptRef = WipLedgerEntries.CLERK_IN_REF_PREFIX + anchor;
+            if (allowPendingCost && stock.get().getUnitCost() == null
+                    && provesPendingSemiPool(stock.get(), outputMovements, receiptRef, anchor)) {
+                pendingAnchors.add(anchor);
+                continue;
+            }
             if (outputMovements.size() == 1
-                    && (WipLedgerEntries.CLERK_IN_REF_PREFIX + anchor).equals(outputMovements.getFirst().getSourceRef())
+                    && receiptRef.equals(outputMovements.getFirst().getSourceRef())
                     && outputMovements.getFirst().getUnitCostAtTxn() == null) {
                 String process = isBlank(output.request().getProcessName())
                         ? output.row().getProcessCode() : output.request().getProcessName();
                 String product = productTypeRepository == null ? productId
-                        : productTypeRepository.findById(productId)
-                                .filter(type -> factoryId.equals(type.getFactoryId()))
+                        : productTypeRepository.findByIdAndFactoryId(productId, factoryId)
                                 .map(ProductType::getName).orElse(productId);
-                return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputCostMissing",
+                missingCost = invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputCostMissing",
                         "process", process, "product", product, "batch", anchor));
             }
         }
-        return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopZeroCostUnverified"));
+        if (!pendingAnchors.isEmpty()) return pendingAnchors;
+        if (missingCost != null) throw missingCost;
+        throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopZeroCostUnverified"));
+    }
+
+    private boolean provesPendingSemiPool(SemiFinishedInventory stock, List<SemiFinishedInventoryTransaction> movements,
+                                          String receiptRef, String anchor) {
+        BigDecimal produced = BigDecimal.ZERO;
+        boolean hasUnpricedReceipt = false;
+        String reverseRef = "interim-settle-reverse-in:" + anchor;
+        for (var movement : movements) {
+            BigDecimal quantity = movement.getQuantity();
+            if (SemiFinishedInventoryTransaction.TxnType.IN.equals(movement.getTxnType())) {
+                if (!SemiFinishedInventoryTransaction.SourceType.PRODUCTION_OUTPUT.equals(movement.getSourceType())
+                        || !receiptRef.equals(movement.getSourceRef()) || quantity.signum() <= 0) {
+                    return false;
+                }
+                hasUnpricedReceipt |= movement.getUnitCostAtTxn() == null;
+            } else if (!SemiFinishedInventoryTransaction.SourceType.REVERSAL.equals(movement.getSourceType())
+                    || !reverseRef.equals(movement.getSourceRef())) {
+                return false;
+            }
+            produced = produced.add(quantity);
+            if (produced.signum() < 0) return false;
+            if (produced.signum() == 0) hasUnpricedReceipt = false;
+        }
+        return hasUnpricedReceipt && produced.signum() > 0 && produced.compareTo(stock.getProducedQuantity()) == 0;
     }
 
     private boolean hasStopOutputAnchor(ProcessSheetRow row, List<ProductionInterimSettlement> sessions, String anchor) {
@@ -9326,6 +9363,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionPlan plan = productionPlanRepository.findByIdAndFactoryId(planId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
+        if (hasPendingStopCost(plan)) {
+            throw new BusinessException(409, "成本待补：半成品入库成本缺失，需先取得可核验的实际成本")
+                    .withCode("PLAN_COST_INCOMPLETE");
+        }
         lockForFinishedGoodsWrite(factoryId);
         if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
         if (productionSettlementRepository == null || productionSettlementOutputLineRepository == null
@@ -10550,11 +10591,25 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      */
     private ProductionPlanDTO toDTOWithConversionInfo(ProductionPlan plan) {
         ProductionPlanDTO dto = productionPlanMapper.toDTO(plan);
+        if (hasPendingStopCost(plan)) {
+            dto.setCostPending(true);
+            dto.setCostPendingMessage("成本待补");
+        }
         enrichWithConversionRateInfo(dto, plan.getFactoryId(), plan.getProductTypeId());
         enrichWithAssignmentNames(dto, plan);
         enrichWithTargetProductNames(dto, plan);
         enrichWithTerminalActionCapabilities(dto, plan);
         return dto;
+    }
+
+    private boolean hasPendingStopCost(ProductionPlan plan) {
+        return plan.getStatus() == ProductionPlanStatus.COMPLETED
+                && plan.getSourceType() == PlanSourceType.SAFETY_STOCK
+                && productionInterimSettlementRepository != null
+                && productionInterimSettlementRepository
+                        .findTopByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqDesc(
+                                plan.getFactoryId(), plan.getId())
+                        .filter(PendingProductionCost::isPending).isPresent();
     }
 
     /**
@@ -11147,9 +11202,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      */
     @Override
     @Transactional
-    public void stopProduction(String factoryId, String planId) {
-        ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
-                .filter(candidate -> factoryId.equals(candidate.getFactoryId()))
+    public boolean stopProduction(String factoryId, String planId) {
+        lockForFinishedGoodsWrite(factoryId);
+        ProductionPlan plan = productionPlanRepository.findByIdAndFactoryIdForUpdate(planId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
         if (plan.getSourceType() != PlanSourceType.SAFETY_STOCK) {
@@ -11163,7 +11218,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         //   可能全程停留 PENDING (从未 startProduction) 就直接小结+停产关闭。
         if (plan.getStatus() == ProductionPlanStatus.COMPLETED) {
             log.info("停产幂等命中: factoryId={}, planId={}, endTime={}", factoryId, planId, plan.getEndTime());
-            return;
+            return hasPendingStopCost(plan);
         }
         if (!isStoppableStatus(plan.getStatus())) {
             String reason = ErrorMessages.text("productionPlan.stopStatus");
@@ -11191,12 +11246,21 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         plan.setEndTime(LocalDateTime.now());
         productionPlanRepository.save(plan);
         // 小结已经完成库存动作；同一个计划锁内只补建仓库确认所需的元数据，不重放小结。
-        if (facts != null) {
+        boolean pendingCost = facts != null && !facts.pendingCostAnchors().isEmpty();
+        if (pendingCost) {
+            var session = facts.latestSession();
+            var summary = new LinkedHashMap<>(session.getSummary());
+            summary.put(PendingProductionCost.SUMMARY_KEY, true);
+            summary.put(PendingProductionCost.ANCHORS_KEY, facts.pendingCostAnchors());
+            session.setSummary(summary);
+            productionInterimSettlementRepository.save(session);
+        } else if (facts != null) {
             saveByStockReceiptBridge(plan, productionSettlementRepository
                     .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId), facts);
         }
         log.info("停产 (存货生产纯状态关闭, 无扣料无事件): factoryId={}, planId={}", factoryId, planId);
         // NO completeProduction, NO settleProduction, NO BatchCompletedEvent, NO consumption posting.
+        return pendingCost;
     }
 
     private static boolean isStoppableStatus(ProductionPlanStatus status) {
@@ -11231,7 +11295,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 || productionSettlementRepository == null) {
             throw stockStopBridgeUnavailable();
         }
-        return inspectByStockReceipt(plan, activeSessions);
+        return inspectByStockReceipt(plan, activeSessions, true);
     }
 
     private BusinessException stockStopBridgeUnavailable() {

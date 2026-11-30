@@ -24,6 +24,9 @@ public interface SemiFinishedInventoryTransactionRepository
      */
     List<SemiFinishedInventoryTransaction> findBySemiFinishedIdOrderByCreatedAtAsc(Long semiFinishedId);
 
+    List<SemiFinishedInventoryTransaction> findByFactoryIdAndSemiFinishedIdOrderByCreatedAtAsc(
+            String factoryId, Long semiFinishedId);
+
     /**
      * 按半成品库存 ID 查询全部流水 (时序倒序 — 前端展示用)。
      */

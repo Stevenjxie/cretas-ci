@@ -50,7 +50,8 @@ public class OperatingReportCollector {
         receipt(receipts,"sales-preset.gross-margin original SQL (all product groups)",start+".."+end);
         @SuppressWarnings("unchecked") List<Map<String,Object>> rank=new ArrayList<>((List<Map<String,Object>>)high.get("rank"));
         rank.sort(Comparator.comparing((Map<String,Object> row)->OperatingReportAssembler.number(row.get("marginRate")),Comparator.nullsLast(Comparator.<BigDecimal>naturalOrder())));
-        Map<String,Object> low=Map.of("rank",rank,"summary",high.get("summary"));
+        Map<String,Object> low = new LinkedHashMap<>(high);
+        low.put("rank", rank);
         var access = arApAmounts == null ? null : arApAmounts.current(context.factoryId());
         List<Map<String, Object>> agingRows = List.of();
         if (access != null && access.wholeFactory()) {
