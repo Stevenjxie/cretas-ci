@@ -372,10 +372,18 @@ public class MCPServerAdapter {
                 .orElse(null);
     }
 
-    private static String executeRead(ToolExecutor executor, ToolCall call, Map<String, Object> context,
-                                      ToolReadAccess access) {
+    private String executeRead(ToolExecutor executor, ToolCall call, Map<String, Object> context,
+                               ToolReadAccess access) {
         try (var ignored = access.bind()) {
-            return executor.execute(call, context);
+            // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 只读口径; 角色链已在解析配置执行人时 (currentAccess) 判过。
+            return com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.MCP_READ,
+                                    executor, call, context)
+                            .readOnly(writeGuardService)
+                            .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate
+                                    .checkedWhileResolvingActor(
+                                            com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.MCP_READ)));
         } catch (Exception failure) {
             throw new IllegalStateException("MCP tool read failed", failure);
         }

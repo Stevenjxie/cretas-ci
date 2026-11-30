@@ -438,10 +438,23 @@ public class AIAnalysisService {
             }
         } else if (useThinking && dashScopeConfig.isThinkingEnabled()) {
             log.info("[DashScope Direct] 使用思考模式分析: budget={}", budget);
+            long llmStart = System.currentTimeMillis();
             response = pythonLLMClient.chatWithThinking(systemPrompt, userMessage, budget);
+            // AI audit (AI-LLM-TOOLS-P01-1130 L2): model + usage as the provider returned them; absent = null
+            if (response != null) {
+                ChatCompletionResponse.Usage usage = response.getUsage();
+                com.cretas.aims.ai.audit.AiTurnLlmUsage.recordCall(null, response.getModel(),
+                        usage != null ? usage.getPromptTokens() : null,
+                        usage != null ? usage.getCompletionTokens() : null,
+                        System.currentTimeMillis() - llmStart);
+            }
         } else {
             log.info("[DashScope Direct] 使用普通模式分析");
+            long llmStart = System.currentTimeMillis();
             String content = pythonLLMClient.chat(systemPrompt, userMessage);
+            // plain chat returns text only: one model call happened, model / tokens unknown -> null
+            com.cretas.aims.ai.audit.AiTurnLlmUsage.recordCall(null, null, null, null,
+                    System.currentTimeMillis() - llmStart);
             response = new ChatCompletionResponse();
             ChatCompletionResponse.Message message = new ChatCompletionResponse.Message();
             message.setRole("assistant");
@@ -760,6 +773,14 @@ public class AIAnalysisService {
             // Text from the failure/partial-response paths must not become a scheduled report.
             if (read == CostRead.SCHEDULED && (response.getCacheToken() == null || response.getCacheToken().isBlank())) {
                 throw new IllegalStateException("Scheduled cost report has no completed Python result");
+            }
+            // AI audit (AI-LLM-TOOLS-P01-1130 L2): Python's own model-call aggregate; missing = null, never 0
+            com.cretas.aims.ai.audit.AiTurnLlmUsage.recordStage("pythonMs",
+                    response.getProcessingTimeMs() == null ? null : response.getProcessingTimeMs().longValue());
+            PythonGeneralAnalysisResponse.LlmMeta meta = response.getLlmMeta();
+            if (meta != null) {
+                com.cretas.aims.ai.audit.AiTurnLlmUsage.recordPythonMeta(meta.getProvider(), meta.getModel(),
+                        meta.getInputTokens(), meta.getOutputTokens(), meta.getLatencyMs(), meta.getCalls());
             }
             Map<String, Object> result = new HashMap<>();
             result.put("success", true);

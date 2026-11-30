@@ -405,8 +405,8 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
         try (SecurityUtils.Scope trustedUser = trustedUserScope(current);
                 AuthenticatedActor.ActorScope trustedActor = trustedActorScope(current);
                 PriceSensitiveContext.Scope ignored = PriceSensitiveContext.scopedSpecs(hiddenPriceSpecs(current))) {
-            String rawResponse = executor.execute(
-                    toolCall, trustedExecutionContext(command, current, resolved));
+            String rawResponse = ToolInvocationEntry.invokeGoverned(
+                    executor, toolCall, trustedExecutionContext(command, current, resolved));
             return objectMapper.readTree(rawResponse);
         }
     }

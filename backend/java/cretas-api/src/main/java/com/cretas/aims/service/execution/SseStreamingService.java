@@ -98,7 +98,9 @@ public class SseStreamingService {
 
         @Override
         public void execute(Runnable work) {
-            super.execute(arApAmountAccess == null ? work : arApAmountAccess.capture(work));
+            // AI-LLM-TOOLS-P01-1130 INT: tools / model calls on this worker go into the submitter's turn
+            Runnable traced = com.cretas.aims.ai.audit.AiTurnContext.propagate(work);
+            super.execute(arApAmountAccess == null ? traced : arApAmountAccess.capture(traced));
         }
     }
 
