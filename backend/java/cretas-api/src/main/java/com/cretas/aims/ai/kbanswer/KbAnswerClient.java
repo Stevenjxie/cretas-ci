@@ -45,18 +45,44 @@ public class KbAnswerClient {
         this.mapper = mapper;
     }
 
-    /** 失败 (含超时 / 非 2xx / 内容不合格式) 一律抛 IOException, 调用方回旧路径。 */
+    /** 影子请求没跑成 (Python 侧抢不到本地模型 = skipped_busy, 或被真实请求取消 = preempted)。 */
+    public static final class ShadowNotRun extends IOException {
+        private final String outcome;
+
+        public ShadowNotRun(String outcome) {
+            super("shadow " + outcome);
+            this.outcome = outcome;
+        }
+
+        public String outcome() {
+            return outcome;
+        }
+    }
+
+    /** on 模式主路径。失败 (含超时 / 非 2xx / 内容不合格式) 一律抛 IOException, 调用方回旧路径。 */
     public Result ask(String factoryId, Long userId, String role, String question) throws IOException {
+        return call(factoryId, userId, role, question, false);
+    }
+
+    /** shadow 模式: 抢不到本地模型就跳过, 随时给真实请求让路 (抛 {@link ShadowNotRun})。 */
+    public Result askShadow(String factoryId, Long userId, String role, String question) throws IOException {
+        return call(factoryId, userId, role, question, true);
+    }
+
+    private Result call(String factoryId, Long userId, String role, String question, boolean shadow)
+            throws IOException {
         if (secret == null || secret.isBlank()) throw new IOException("kb answer auth not configured");
         Request request = new Request.Builder().url(baseUrl + ROUTE)
                 .header("X-Internal-Secret", secret)
                 .header("X-Factory-Id", factoryId)
                 .header("X-User-Id", String.valueOf(userId))
                 .header("X-User-Role", role == null ? "" : role)
-                .post(RequestBody.create(mapper.writeValueAsString(Map.of("question", question)),
+                .post(RequestBody.create(mapper.writeValueAsString(Map.of("question", question, "shadow", shadow)),
                         MediaType.get("application/json; charset=utf-8")))
                 .build();
         try (Response response = http.newCall(request).execute()) {
+            String outcome = response.header("X-Kb-Outcome");
+            if (shadow && response.code() == 409 && outcome != null) throw new ShadowNotRun(outcome);
             if (!response.isSuccessful() || response.body() == null) {
                 throw new IOException("kb answer unavailable: " + response.code());
             }

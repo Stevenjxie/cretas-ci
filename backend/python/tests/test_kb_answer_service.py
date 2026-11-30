@@ -93,3 +93,51 @@ def test_route_is_internal_only_and_registered():
     app = FastAPI()
     app.include_router(router, prefix="/api/llm")
     assert TestClient(app).post("/api/llm/kb-answer", json={"question": "x"}).status_code == 401
+
+
+# ── N1 / N2: 数字校验 (中文数字、负号、数字+单位、方括号) ──
+
+COLD_DOC = KbDoc(id=103, title="冷链运输温度要求", content="冷冻食品运输温度应不高于-18℃，冷藏食品为0-4℃；保质期三十天。")
+
+
+def grounded(text, *docs):
+    return run(answer_question("q", retrieve_returning(*docs), chat_returning(text)))
+
+
+def test_n1_chinese_numerals_are_accepted_when_the_source_has_the_same_number_and_unit():
+    ok = grounded("应在二十四小时内启动、十日内完成[101]。", RECALL_DOC)
+    assert ok.grounded and ok.reason == "ok"
+    assert grounded("保质期三十天[103]。", COLD_DOC).grounded            # 源里是中文数字, 答里是阿拉伯数字也行
+    assert grounded("保质期30天[103]。", COLD_DOC).grounded
+
+
+def test_n1_chinese_numerals_are_rejected_when_not_in_the_source():
+    for text in ("应在四十八小时内启动[101]。", "应在二十四小时内启动，三十日内完成[101]。"):
+        result = grounded(text, RECALL_DOC)
+        assert result.reason == "numbers_not_in_sources", text
+
+
+def test_n1_minus_sign_is_kept_and_a_range_dash_is_not_a_minus():
+    assert grounded("冷冻运输温度应不高于-18℃[103]。", COLD_DOC).grounded
+    assert grounded("冷藏为0-4℃[103]。", COLD_DOC).grounded            # 0-4 里的横线是范围, 4 不是 -4
+    assert grounded("冷冻运输温度应不高于18℃[103]。", COLD_DOC).reason == "numbers_not_in_sources"  # 丢了负号
+    assert grounded("冷藏为-4℃[103]。", COLD_DOC).reason == "numbers_not_in_sources"                 # 凭空多负号
+
+
+def test_n1_number_and_unit_are_compared_together():
+    assert grounded("应在24小时内启动[101]。", RECALL_DOC).grounded
+    result = grounded("应在24日内启动[101]。", RECALL_DOC)             # 出处里 24 是小时, 不是日
+    assert result.reason == "numbers_not_in_sources"
+    assert grounded("应在10小时内完成[101]。", RECALL_DOC).reason == "numbers_not_in_sources"  # 10 是日
+
+
+def test_n1_chinese_numeral_without_unit_is_not_a_number():
+    assert grounded("一般应在24小时内启动[101]。", RECALL_DOC).grounded
+
+
+def test_n2_bracket_number_is_a_citation_only_if_it_is_a_retrieved_entry_id():
+    assert grounded("24小时内启动[101]，另见[102]。", RECALL_DOC, OTHER_DOC).grounded is True
+    result = grounded("24小时内启动[101]，另见[7]。", RECALL_DOC, OTHER_DOC)   # 7 不是检索到的 id -> 按普通数字, 出处里没有
+    assert result.reason == "numbers_not_in_sources"
+    # 阴性对照: 方括号里的数字若恰好出现在被引用条目里, 按普通数字校验也能过 (24 在 101 原文里)
+    assert grounded("启动[101]，见[24]。", RECALL_DOC).grounded

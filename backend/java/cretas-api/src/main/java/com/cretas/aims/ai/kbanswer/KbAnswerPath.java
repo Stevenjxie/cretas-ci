@@ -47,6 +47,13 @@ public class KbAnswerPath {
         this.mapper = mapper;
     }
 
+    /** 影子日志里的旧答案只留前 500 字, 不落整段原文。 */
+    static final int LEGACY_LOG_CHARS = 500;
+
+    static String truncate(String text) {
+        return text == null || text.length() <= LEGACY_LOG_CHARS ? text : text.substring(0, LEGACY_LOG_CHARS);
+    }
+
     public KbAnswerMode mode(String factoryId, String entry) {
         return kbSwitch.mode(factoryId, entry);
     }
@@ -69,10 +76,10 @@ public class KbAnswerPath {
             line.put("factoryId", factoryId);
             line.put("entry", entry);
             line.put("question", question);
-            line.put("legacyAnswer", legacyAnswer);
+            line.put("legacyAnswer", truncate(legacyAnswer));
             long t0 = System.currentTimeMillis();
             try {
-                KbAnswerClient.Result r = client.ask(factoryId, userId, role, question);
+                KbAnswerClient.Result r = client.askShadow(factoryId, userId, role, question);
                 line.put("outcome", "ok");
                 line.put("newAnswer", r.answer());
                 line.put("citations", r.citations() == null ? List.of() : r.citations());
@@ -83,6 +90,8 @@ public class KbAnswerPath {
                 line.put("model", r.model());
                 line.put("inputTokens", r.inputTokens());
                 line.put("outputTokens", r.outputTokens());
+            } catch (KbAnswerClient.ShadowNotRun e) {
+                line.put("outcome", e.outcome());
             } catch (Exception e) {
                 line.put("outcome", "error");
                 line.put("error", e.getClass().getSimpleName());

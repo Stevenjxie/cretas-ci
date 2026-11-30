@@ -95,6 +95,7 @@ class KbAnswerPathEntryContractTest {
         assertThat(h.chatCalls()).as("阳性对照: 旧路径真的跑了").isEqualTo(1);
         assertThat(shown.getFormattedText()).isEqualTo(LEGACY);
         verify(client, after(300).never()).ask(anyString(), anyLong(), anyString(), anyString());
+        verify(client, never()).askShadow(anyString(), anyLong(), anyString(), anyString());
     }
 
     @ParameterizedTest(name = "{0}")
@@ -103,14 +104,14 @@ class KbAnswerPathEntryContractTest {
     void shadowShowsLegacyAndLogsTheDifference(Entry entry) throws Exception {
         ListAppender<ILoggingEvent> log = captureLog();
         KbAnswerClient client = mock(KbAnswerClient.class);
-        when(client.ask(anyString(), anyLong(), anyString(), anyString())).thenReturn(newResult());
+        when(client.askShadow(anyString(), anyLong(), anyString(), anyString())).thenReturn(newResult());
         Harness h = harness(entry, path(client, "shadow", ""));
 
         IntentExecuteResponse shown = h.send(INPUT);
 
         assertThat(shown.getFormattedText()).as("用户看到的是旧答案").isEqualTo(LEGACY);
         assertThat(h.chatCalls()).isEqualTo(1);
-        verify(client, timeout(3000).times(1)).ask(anyString(), anyLong(), anyString(), anyString());
+        verify(client, timeout(3000).times(1)).askShadow(anyString(), anyLong(), anyString(), anyString());
         List<String> lines = awaitShadowLine(log);
         assertThat(lines).hasSize(1);
         // 旧答案取自 lastStreamedResult (生产 writeSseEvent 写入); 流式 harness 把 sendSseEvent 桩掉了, 该入口读不到旧答案
@@ -118,6 +119,45 @@ class KbAnswerPathEntryContractTest {
         assertThat(lines.get(0)).contains("\"outcome\":\"ok\"", "\"legacyAnswer\"",
                 "24小时内启动", "\"hit\":true", "\"grounded\":true", "\"id\":101", "食品召回管理办法 - 三级召回制度",
                 "\"model\":\"qwen3.8:27b\"", "\"inputTokens\":321", "\"outputTokens\":45", "\"elapsedMs\"");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    @DisplayName("shadow 没抢到本地模型 / 被真实请求取消: 用户照常看旧答案, 日志记 skipped_busy / preempted")
+    void shadowThatYieldsIsLoggedAndNeverAffectsTheUser(Entry entry) throws Exception {
+        for (String outcome : new String[] {"skipped_busy", "preempted"}) {
+            ListAppender<ILoggingEvent> log = captureLog();
+            KbAnswerClient client = mock(KbAnswerClient.class);
+            when(client.askShadow(anyString(), anyLong(), anyString(), anyString()))
+                    .thenThrow(new KbAnswerClient.ShadowNotRun(outcome));
+            Harness h = harness(entry, path(client, "shadow", ""));
+
+            IntentExecuteResponse shown = h.send(INPUT);
+
+            assertThat(shown.getFormattedText()).isEqualTo(LEGACY);
+            List<String> lines = awaitShadowLine(log);
+            assertThat(lines).hasSize(1);
+            assertThat(lines.get(0)).contains("\"outcome\":\"" + outcome + "\"");
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    @DisplayName("影子日志里的旧答案截断到 500 字")
+    void shadowLogTruncatesTheLegacyAnswerTo500Chars() throws Exception {
+        ListAppender<ILoggingEvent> log = captureLog();
+        KbAnswerClient client = mock(KbAnswerClient.class);
+        when(client.askShadow(anyString(), anyLong(), anyString(), anyString())).thenReturn(newResult());
+        Harness h = harness(Entry.ORDINARY, path(client, "shadow", ""));
+        String longLegacy = "旧".repeat(900);
+        h.chatReplies(longLegacy);
+
+        h.send(INPUT);
+
+        List<String> lines = awaitShadowLine(log);
+        assertThat(lines).hasSize(1);
+        String line = lines.get(0);
+        assertThat(line).as("阳性对照: 旧答案进了日志").contains("\"legacyAnswer\":\"" + "旧".repeat(500) + "\"");
+        assertThat(line).doesNotContain("旧".repeat(501));
     }
 
     @ParameterizedTest(name = "{0}")

@@ -20,6 +20,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
+from llm.kb_answer import shadow_gate
+from llm.kb_answer.numbers import first_unsupported
+
 logger = logging.getLogger(__name__)
 
 NO_BASIS_TEXT = "知识库里没有依据，无法回答这个问题。"
@@ -38,7 +41,6 @@ SYSTEM_PROMPT = (
 )
 
 _CITE = re.compile(r"\[(\d+)\]")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 @dataclass
@@ -99,14 +101,6 @@ def assert_model_allowed(provider: str, model: str) -> None:
         raise ValueError(f"model not in allowlist: {provider}/{model}")
 
 
-def _norm_number(raw: str) -> str:
-    return raw.replace(",", "")
-
-
-def _numbers(text: str) -> List[str]:
-    return [_norm_number(m) for m in _NUMBER.findall(_CITE.sub("", text))]
-
-
 def _build_user_prompt(question: str, docs: Sequence[KbDoc]) -> str:
     blocks = [f"【知识库条目 id={d.id} 标题={d.title}】\n{d.content[:MAX_DOC_CHARS]}" for d in docs]
     return "\n\n".join(blocks) + f"\n\n【问题】{question}"
@@ -149,11 +143,9 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
     if not cited_ids:
         return _no_basis("no_valid_citation", **common)
 
-    source_text = _norm_number("\n".join(by_id[c].title + "\n" + by_id[c].content for c in cited_ids))
-    source_numbers = set(_NUMBER.findall(source_text))
-    for number in _numbers(text):
-        if number not in source_numbers:
-            return _no_basis("numbers_not_in_sources", **common)
+    source_text = "\n".join(by_id[c].title + "\n" + by_id[c].content for c in cited_ids)
+    if first_unsupported(text, source_text, set(by_id)) is not None:
+        return _no_basis("numbers_not_in_sources", **common)
 
     citations = [{"id": c, "title": by_id[c].title, "source": by_id[c].source} for c in cited_ids]
     footer = "\n依据：" + "；".join(f"[{c['id']}]《{c['title']}》" for c in citations)
@@ -176,34 +168,76 @@ async def food_kb_retrieve(question: str) -> List[KbDoc]:
             for r in rows if r.id is not None]
 
 
-async def local_27b_chat(system: str, user: str) -> LlmReply:
-    """本地 27B 非流式一次调用。忙 / 连不上 / 超时都抛异常, 由 Java 回旧路径。"""
+
+async def _post_to_27b(system: str, user: str) -> LlmReply:
+    """只管网络: 一次非流式请求。锁和租约在调用方。"""
     import httpx
+    from llm import f006_mini_provider as mini
+    payload = {"model": mini.MODEL, "stream": False, "think": False,
+               "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+               "options": {"temperature": 0.1, "num_predict": 512}}
+    async with asyncio.timeout(mini.TOTAL_TIMEOUT_S):
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                                     timeout=httpx.Timeout(mini.READ_TIMEOUT_S, connect=3)) as client:
+            response = await client.post(mini.OLLAMA_URL, json=payload)
+            response.raise_for_status()
+            frame = json.loads(response.text)
+    if frame.get("done_reason") != "stop":
+        raise RuntimeError("incomplete answer")
+    content = (frame.get("message") or {}).get("content", "")
+    pin, pout = frame.get("prompt_eval_count"), frame.get("eval_count")
+    return LlmReply(content, mini.PROVIDER, mini.MODEL,
+                    pin if type(pin) is int else None, pout if type(pout) is int else None)
+
+
+async def _post_unless_preempted(system: str, user: str, since_ns: int) -> LlmReply:
+    task = asyncio.ensure_future(_post_to_27b(system, user))
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.1)
+            if done:
+                return task.result()
+            if shadow_gate.preempt_requested(since_ns):
+                raise shadow_gate.ShadowPreempted()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def local_27b_chat(system: str, user: str, shadow: bool = False) -> LlmReply:
+    """本地 27B 一次调用 (与 F006 老板问答同一把锁、同一个主机租约)。
+
+    shadow=True: 抢不到锁/租约就跳过 (ShadowSkipped), 不排队; 持有期间被真实请求要求让路 (ShadowPreempted)。
+    shadow=False (on 模式主路径): 遇忙先请影子让路; 仍忙才报忙, Java 回旧路径。
+    """
     from llm import f006_mini_provider as mini
     from llm.f006_mini_lease import MiniBusy, acquire_host_lease
     assert_model_allowed(mini.PROVIDER, mini.MODEL)
     if mini._inflight.locked():
-        raise RuntimeError("local model busy")
+        if shadow:
+            raise shadow_gate.ShadowSkipped()
+        await shadow_gate.preempt_shadow()
+        if mini._inflight.locked():
+            raise RuntimeError("local model busy")
     async with mini._inflight:
         try:
             lease = acquire_host_lease()
         except MiniBusy as exc:
-            raise RuntimeError("local model busy") from exc
+            if shadow:
+                raise shadow_gate.ShadowSkipped() from exc
+            if not await shadow_gate.preempt_shadow():
+                raise RuntimeError("local model busy") from exc
+            try:
+                lease = acquire_host_lease()
+            except MiniBusy as exc2:
+                raise RuntimeError("local model busy") from exc2
+        since_ns = shadow_gate.mark_active() if shadow else 0
         try:
-            payload = {"model": mini.MODEL, "stream": False, "think": False,
-                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                       "options": {"temperature": 0.1, "num_predict": 512}}
-            async with asyncio.timeout(mini.TOTAL_TIMEOUT_S):
-                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                                             timeout=httpx.Timeout(mini.READ_TIMEOUT_S, connect=3)) as client:
-                    response = await client.post(mini.OLLAMA_URL, json=payload)
-                    response.raise_for_status()
-                    frame = json.loads(response.text)
-            if frame.get("done_reason") != "stop":
-                raise RuntimeError("incomplete answer")
-            content = (frame.get("message") or {}).get("content", "")
-            pin, pout = frame.get("prompt_eval_count"), frame.get("eval_count")
-            return LlmReply(content, mini.PROVIDER, mini.MODEL,
-                            pin if type(pin) is int else None, pout if type(pout) is int else None)
+            if shadow:
+                return await _post_unless_preempted(system, user, since_ns)
+            return await _post_to_27b(system, user)
         finally:
             lease.close()
+            if shadow:
+                shadow_gate.clear_active()
