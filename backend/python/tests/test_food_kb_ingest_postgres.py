@@ -89,8 +89,9 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
         assert client.post('/api/food-kb/ingest', json=doc(), headers=auth()).status_code == 503
         assert client.post('/api/food-kb/ingest-batch', json={'documents': [doc()]}, headers=auth()).status_code == 503
         assert client.post('/api/food-kb/deprecate', json={'document_id': 1}, headers=auth()).status_code == 503
-        assert client.post('/api/food-kb/feedback', json={'query': 'paused', 'rating': 5}, headers=auth()).status_code == 503
-        assert client.post('/api/food-kb/feedback/log-query', json={'query': 'paused'}, headers=auth()).status_code == 503
+        for path, body in (('/feedback', {'query': 'paused', 'rating': 5}), ('/feedback/log-query', {'query': 'paused'})):
+            response = client.post('/api/food-kb' + path, json=body, headers=auth())
+            assert response.status_code == 503 and response.json()['detail']['reason'] == 'FOOD_KB_WRITES_PAUSED'
         monkeypatch.delenv('FOOD_KB_WRITES_ENABLED')
         for headers, payload in ((auth(), doc(operator='forged')), (auth('F_B'), doc()), (auth('PLATFORM', True), doc(public=True))):
             assert client.post('/api/food-kb/ingest', json=payload, headers=headers).json()['success']
@@ -100,8 +101,9 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
         for headers, expected in ((auth(), {'private_a': 1, 'public': 1}), (auth('F_B'), {'private_b': 1, 'public': 1}), (auth('PLATFORM', True), {'public': 1})):
             result = client.get('/api/food-kb/stats', headers=headers)
             assert result.status_code == 200 and result.json()['data'] == expected and result.json()['total'] == sum(expected.values())
-        assert client.post('/api/food-kb/feedback', json={'query': 'platform', 'rating': 5}, headers=auth('PLATFORM', True)).status_code == 403
-        assert client.post('/api/food-kb/feedback/log-query', json={'query': 'platform'}, headers=auth('PLATFORM', True)).status_code == 403
+        for path, body in (('/feedback', {'query': 'platform', 'rating': 5}), ('/feedback/log-query', {'query': 'platform'})):
+            response = client.post('/api/food-kb' + path, json=body, headers=auth('PLATFORM', True))
+            assert response.status_code == 403 and response.json()['detail']['reason'] == 'FOOD_KB_IDENTITY_DENIED'
         assert client.post('/api/food-kb/feedback', json={'query': 'no user', 'rating': 5, 'user_id': 999}, headers=auth(userId=None)).status_code == 401
         result = client.post('/api/food-kb/feedback', json={'query': 'factory', 'rating': 5}, headers=auth('F_B'))
         assert result.json()['success']
@@ -111,6 +113,13 @@ def test_real_postgres_route_ownership_and_atomic_audit(monkeypatch):
             result = client.post('/api/food-kb/query', json={'query': 'sufficiently'}, headers=headers).json()
             assert result['success'] and {r['id'] for r in result['data']} == expected
         internal = {'X-Internal-Secret': 'isolated-internal-secret', 'X-Factory-Id': 'F_A'}
+        for path, body, reason in (('/feedback', {'query': 'internal', 'rating': 5}, 'internal'),
+                                   ('/feedback/log-query', {'query': 'logged'}, 'logged')):
+            response = client.post('/api/food-kb' + path, json=body, headers=internal)
+            assert response.status_code == 200 and response.json()['success'], (reason, response.json())
+        assert [(r['factory_id'], r['query']) for r in asyncio.run(read("SELECT factory_id, query FROM food_kb_feedback WHERE query='internal'"))] == [('F_A', 'internal')]
+        assert [(r['factory_id'], r['query']) for r in asyncio.run(read("SELECT factory_id, query FROM food_kb_query_log"))] == [('F_A', 'logged')]
+        assert client.post('/api/food-kb/feedback', json={'query': 'unscoped', 'rating': 5}, headers={'X-Internal-Secret': 'isolated-internal-secret'}).status_code == 401
         result = client.post('/api/food-kb/query', json={'query': 'sufficiently'}, headers=internal)
         assert result.status_code == 200 and {r['id'] for r in result.json()['data']} == {1, 3}
         for headers in ({'X-Internal-Secret': 'isolated-internal-secret'}, {'X-Factory-Id': 'F_A'},
