@@ -205,8 +205,8 @@ def conn(monkeypatch: pytest.MonkeyPatch) -> FakeConn:
     return c
 
 
-def make_request(factory_id: Optional[str], user_id: Optional[int] = None) -> Request:
-    state: dict[str, Any] = {}
+def make_request(factory_id: Optional[str], user_id: Optional[int] = 11) -> Request:
+    state: dict[str, Any] = {"auth_method": "jwt"}
     if factory_id is not None:
         state["factory_id"] = factory_id
     if user_id is not None:
@@ -215,6 +215,14 @@ def make_request(factory_id: Optional[str], user_id: Optional[int] = None) -> Re
         "type": "http", "method": "GET", "path": "/api/food-kb/feedback",
         "headers": [], "query_string": b"", "state": state,
     })
+
+
+@pytest.mark.asyncio
+async def test_feedback_rejects_jwt_without_user_identity(conn: FakeConn) -> None:
+    with pytest.raises(HTTPException) as exc:
+        await fb.submit_feedback(make_request(FACTORY_A, user_id=None),
+                                 fb.FeedbackRequest(query="q", rating=5, user_id=999))
+    assert exc.value.status_code == 401
 
 
 # ==================================================================

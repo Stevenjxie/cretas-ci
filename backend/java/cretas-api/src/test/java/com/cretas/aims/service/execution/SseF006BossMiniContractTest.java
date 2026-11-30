@@ -185,6 +185,30 @@ class SseF006BossMiniContractTest {
     }
 
     @Test
+    void miniKnowledgeErrorIsVisibleInSseWithoutAnAnswerOrSource() throws Exception {
+        try (MockWebServer python = new MockWebServer()) {
+            python.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"type\":\"error\",\"code\":\"MINI_KB_UNAVAILABLE\","
+                            + "\"message\":\"private upstream detail\"}\n\n"));
+            ReflectionTestUtils.setField(service, "f006BossQuestionClient", new F006BossQuestionClient(
+                    python.url("/").toString(), "test-secret", true, new OkHttpClient(), new ObjectMapper()));
+
+            execute("F006", 77L, "factory_super_admin", false);
+
+            var request = python.takeRequest(1, TimeUnit.SECONDS);
+            assertThat(request).isNotNull();
+            assertThat(request.getHeader("X-Factory-Id")).isEqualTo("F006");
+            assertThat(sentPayloads("error")).containsExactly(Map.of("status", "FAILED",
+                    "message", "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。"));
+            assertThat(sentPayloads("token")).isEmpty();
+            assertThat(sentPayloads("result")).isEmpty();
+            assertThat(sentPayloads("complete")).isEmpty();
+            verify(emitter).complete();
+            verifyNoInteractions(cloud);
+        }
+    }
+
+    @Test
     void disconnectedTokenStopsUpstreamCallbackAndNeverCompletesAnswer() throws Exception {
         doThrow(new IOException("disconnected")).when(service).sendSseEvent(eq(emitter), eq("token"), any());
         execute("F006", 77L, "factory_super_admin", false);

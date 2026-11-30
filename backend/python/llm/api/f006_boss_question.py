@@ -41,7 +41,7 @@ async def boss_question(body: BossQuestion, request: Request):
         raise HTTPException(status_code=503, detail="F006 local AI pilot is disabled")
 
     async def events():
-        async for event in stream_question(body.question, body.enable_thinking):
+        async for event in stream_question(body.question, body.enable_thinking, factory_id=state.factory_id):
             yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream",

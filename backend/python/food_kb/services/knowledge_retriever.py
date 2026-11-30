@@ -10,6 +10,7 @@ Phase 2: BM25+Vector hybrid search with RRF (Reciprocal Rank Fusion).
 import logging
 import re
 import time
+from contextvars import ContextVar
 from typing import Optional, List, Dict, Any
 
 import asyncpg
@@ -28,8 +29,57 @@ RRF_K = 60
 
 # BM25 hybrid search toggle
 BM25_ENABLED = True
+TOOL_SIMILARITY_THRESHOLD = 0.55
+# Mini only covers the B037 documents on this release allowlist. Future public
+# regulations and standards require a trusted publication workflow or review
+# of their exact document IDs and UTF-8 body versions.
+_MINI_PUBLIC_DOCUMENT_SHA256 = {
+    42106: "d55ac79ff266b9ce70ca0ed186cf28fa3a489224924f7aa20c44b8e6683bc737",
+    42108: "de596565ff5e440f1d46ebeb075562357852d8619fdf67890d074d19b44583a8",
+}
+
+
+_retrieval_factory: ContextVar[Optional[str]] = ContextVar('food_kb_retrieval_factory', default=None)
+
+
+_CONTEXT_FACTORY = object()
+
+
+def _owner_filter(params: list, factory_id=_CONTEXT_FACTORY) -> str:
+    """Only approved public rows and the verified caller's own rows are visible."""
+    if factory_id is _CONTEXT_FACTORY:
+        factory_id = _retrieval_factory.get()
+    if factory_id is None:
+        return " AND factory_id IS NULL AND public_approved IS TRUE"
+    params.append(factory_id)
+    return f" AND ((factory_id IS NULL AND public_approved IS TRUE) OR factory_id = ${len(params)})"
+
+
+async def retrieve_for_factory(retriever, factory_id: Optional[str], **kwargs):
+    token = _retrieval_factory.set(factory_id)
+    try:
+        return await retriever.retrieve(**kwargs)
+    finally:
+        _retrieval_factory.reset(token)
 
 CHUNK_SUFFIX_RE = re.compile(r"\s*\(#\d+\)\s*$")
+
+
+class FoodKnowledgeUnavailable(RuntimeError):
+    """The public regulation search could not determine whether it has matches."""
+
+
+def _public_regulation_predicate(params: list) -> str:
+    params.extend([list(_MINI_PUBLIC_DOCUMENT_SHA256), list(_MINI_PUBLIC_DOCUMENT_SHA256.values())])
+    id_param, sha_param = len(params) - 1, len(params)
+    return f"""
+        AND metadata->>'factory_id' IS NULL
+        AND subcategory IS NULL
+        AND category = 'regulation'
+        AND id = ANY(${id_param}::bigint[])
+        AND encode(sha256(convert_to(content, 'UTF8')), 'hex') =
+            (${sha_param}::text[])[array_position(${id_param}::bigint[], id::bigint)]
+    """
 
 
 class KnowledgeDocument:
@@ -42,6 +92,8 @@ class KnowledgeDocument:
         self.category = row.get("category", "")
         self.source = row.get("source", "")
         self.version = row.get("version", "")
+        effective_date = row.get("effective_date")
+        self.effective_date = str(effective_date) if effective_date else None
         self.similarity = row.get("similarity", 0.0)
         self.metadata = row.get("metadata", {})
 
@@ -53,6 +105,7 @@ class KnowledgeDocument:
             "category": self.category,
             "source": self.source,
             "version": self.version,
+            "effective_date": self.effective_date,
             "similarity": round(self.similarity, 4),
             "metadata": self.metadata,
         }
@@ -98,6 +151,8 @@ class KnowledgeRetriever:
         similarity_threshold: float = 0.60,
         include_expired: bool = False,
         source_names: Optional[List[str]] = None,
+        *,
+        public_regulations_only: bool = False,
     ) -> List[KnowledgeDocument]:
         """
         Retrieve relevant knowledge documents via hybrid search.
@@ -118,19 +173,23 @@ class KnowledgeRetriever:
             include_expired: Whether to include expired documents
             source_names: Optional canonical source allow-list. Use this when a
                 reviewed manual must be authoritative for a scoped product flow.
+            public_regulations_only: Require allowlisted public document IDs and
+                body versions in SQL. Keep candidate text out of external reranking.
 
         Returns:
             List of KnowledgeDocument sorted by relevance
         """
         if not self.is_ready():
+            if public_regulations_only:
+                raise FoodKnowledgeUnavailable("Food knowledge retriever is not ready")
             logger.warning("KnowledgeRetriever not initialized")
             return []
 
         start_time = time.time()
-        reranker = get_reranker()
-        rewriter = get_query_rewriter()
-
         try:
+            reranker = None if public_regulations_only else get_reranker()
+            rerank_enabled = reranker is not None and reranker.is_enabled
+            rewriter = get_query_rewriter()
             # Step 0: Query rewriting (Phase 3)
             # Returns list of (raw_query, expanded_query) tuples
             # raw_query → vector search (preserves embedding focus)
@@ -141,13 +200,15 @@ class KnowledgeRetriever:
             # Step 1: Encode ORIGINAL query to vector (not expanded)
             query_embedding = await self._encode_query(raw_primary)
             if query_embedding is None:
+                if public_regulations_only:
+                    raise FoodKnowledgeUnavailable("Food knowledge embedding is unavailable")
                 logger.warning("Failed to encode query, falling back to text search")
                 return await self._text_search(
                     query, categories, subcategories, top_k, source_names
                 )
 
             # Step 2: Coarse retrieval size
-            coarse_k = COARSE_TOP_K if (reranker.is_enabled or BM25_ENABLED) else top_k
+            coarse_k = COARSE_TOP_K if (rerank_enabled or BM25_ENABLED) else top_k
             sql, params = self._build_vector_query(
                 query_embedding,
                 categories,
@@ -156,6 +217,7 @@ class KnowledgeRetriever:
                 similarity_threshold,
                 include_expired,
                 source_names,
+                public_regulations_only=public_regulations_only,
             )
 
             # Step 3: Execute vector search with original query embedding
@@ -171,7 +233,8 @@ class KnowledgeRetriever:
                     if sq_embedding:
                         sq_sql, sq_params = self._build_vector_query(
                             sq_embedding, categories, subcategories, coarse_k // 2,
-                            similarity_threshold, include_expired, source_names
+                            similarity_threshold, include_expired, source_names,
+                            public_regulations_only=public_regulations_only,
                         )
                         async with self._pool.acquire() as conn:
                             sq_rows = await conn.fetch(sq_sql, *sq_params)
@@ -181,6 +244,9 @@ class KnowledgeRetriever:
                             if doc.id not in seen_ids:
                                 vector_results.append(doc)
                                 seen_ids.add(doc.id)
+
+            if public_regulations_only and not vector_results:
+                return []
 
             # Step 4: BM25 search — use EXPANDED queries for keyword matching
             bm25_results = []
@@ -192,6 +258,7 @@ class KnowledgeRetriever:
                     coarse_k,
                     include_expired,
                     source_names,
+                    public_regulations_only=public_regulations_only,
                 )
                 # Also BM25 search expanded sub-queries
                 if len(query_pairs) > 1:
@@ -204,11 +271,18 @@ class KnowledgeRetriever:
                             coarse_k // 2,
                             include_expired,
                             source_names,
+                            public_regulations_only=public_regulations_only,
                         )
                         for doc in sq_bm25:
                             if doc.id not in seen_ids:
                                 bm25_results.append(doc)
                                 seen_ids.add(doc.id)
+
+            if public_regulations_only:
+                # Lexical relevance can rank eligible documents but cannot
+                # substitute for the shared vector threshold.
+                eligible = {doc.id for doc in vector_results}
+                bm25_results = [doc for doc in bm25_results if doc.id in eligible]
 
             # Step 5: RRF fusion if we have both result sets
             if bm25_results and vector_results:
@@ -235,7 +309,7 @@ class KnowledgeRetriever:
 
             # Step 6: Reranker (if enabled) — cross-encoder re-scoring
             # Use expanded query so cross-encoder sees domain terms (e.g. "食品接触材料 GB 4806")
-            if reranker.is_enabled and len(results) > 1:
+            if rerank_enabled and len(results) > 1:
                 doc_dicts = [r.to_dict() for r in results]
                 reranked = await reranker.rerank(expanded_primary, doc_dicts, top_n=top_k)
 
@@ -279,7 +353,11 @@ class KnowledgeRetriever:
 
             return results
 
+        except FoodKnowledgeUnavailable:
+            raise
         except Exception as e:
+            if public_regulations_only:
+                raise FoodKnowledgeUnavailable("Food knowledge search failed") from e
             logger.error(f"Knowledge retrieval failed: {e}")
             return []
 
@@ -291,6 +369,8 @@ class KnowledgeRetriever:
         top_k: int,
         include_expired: bool = False,
         source_names: Optional[List[str]] = None,
+        *,
+        public_regulations_only: bool = False,
     ) -> List[KnowledgeDocument]:
         """
         BM25 keyword search using jieba-tokenized search_tokens column.
@@ -320,7 +400,7 @@ class KnowledgeRetriever:
             param_idx = 1
 
             sql = f"""
-                SELECT id, title, content, category, source, version, metadata,
+                SELECT id, title, content, category, source, version, effective_date, metadata,
                        ts_rank_cd(
                            to_tsvector('simple', COALESCE(search_tokens, '')),
                            to_tsquery('simple', ${param_idx})
@@ -333,6 +413,9 @@ class KnowledgeRetriever:
             """
             params.append(query_tokens)
             param_idx += 1
+
+            sql += _owner_filter(params)
+            param_idx = len(params) + 1
 
             if categories:
                 sql += f" AND category = ANY(${param_idx}::text[])"
@@ -354,6 +437,10 @@ class KnowledgeRetriever:
             if not include_expired:
                 sql += " AND (expiry_date IS NULL OR expiry_date > CURRENT_DATE)"
 
+            if public_regulations_only:
+                sql += _public_regulation_predicate(params)
+                param_idx = len(params) + 1
+
             sql += f" ORDER BY similarity DESC LIMIT ${param_idx}"
             params.append(top_k)
 
@@ -363,6 +450,8 @@ class KnowledgeRetriever:
             return [KnowledgeDocument(dict(row)) for row in rows]
 
         except Exception as e:
+            if public_regulations_only:
+                raise FoodKnowledgeUnavailable("Food knowledge lexical search failed") from e
             logger.warning(f"BM25 search failed: {e}")
             return []
 
@@ -545,21 +634,23 @@ class KnowledgeRetriever:
             logger.error(f"Entity lookup failed: {e}")
             return {}
 
-    async def get_categories_stats(self) -> Dict[str, int]:
+    async def get_categories_stats(self, factory_id: Optional[str]) -> Dict[str, int]:
         """Get document count by category."""
         if not self.is_ready():
             return {}
 
         try:
+            params = []
             sql = """
                 SELECT category, COUNT(*) as count
                 FROM food_knowledge_documents
                 WHERE is_active = TRUE
+            """ + _owner_filter(params, factory_id) + """
                 GROUP BY category
                 ORDER BY count DESC
             """
             async with self._pool.acquire() as conn:
-                rows = await conn.fetch(sql)
+                rows = await conn.fetch(sql, *params)
 
             return {row["category"]: row["count"] for row in rows}
         except Exception as e:
@@ -590,6 +681,8 @@ class KnowledgeRetriever:
         similarity_threshold: float,
         include_expired: bool,
         source_names: Optional[List[str]] = None,
+        *,
+        public_regulations_only: bool = False,
     ) -> tuple:
         """Build pgvector similarity search SQL."""
         params = []
@@ -597,7 +690,7 @@ class KnowledgeRetriever:
 
         # Base query with cosine similarity
         sql = """
-            SELECT id, title, content, category, source, version, metadata,
+            SELECT id, title, content, category, source, version, effective_date, metadata,
                    1 - (embedding <=> $1::vector) as similarity
             FROM food_knowledge_documents
             WHERE is_active = TRUE
@@ -605,6 +698,9 @@ class KnowledgeRetriever:
         """
         params.append(str(query_embedding))
         param_idx += 1
+
+        sql += _owner_filter(params)
+        param_idx = len(params) + 1
 
         # Category filter
         if categories:
@@ -628,6 +724,10 @@ class KnowledgeRetriever:
         # Expired filter
         if not include_expired:
             sql += " AND (expiry_date IS NULL OR expiry_date > CURRENT_DATE)"
+
+        if public_regulations_only:
+            sql += _public_regulation_predicate(params)
+            param_idx = len(params) + 1
 
         # Similarity threshold
         sql += f" AND 1 - (embedding <=> $1::vector) >= ${param_idx}"
@@ -654,7 +754,7 @@ class KnowledgeRetriever:
             param_idx = 1
 
             sql = f"""
-                SELECT id, title, content, category, source, version, metadata,
+                SELECT id, title, content, category, source, version, effective_date, metadata,
                        ts_rank(to_tsvector('simple', title || ' ' || content),
                                plainto_tsquery('simple', ${param_idx})) as similarity
                 FROM food_knowledge_documents
@@ -665,6 +765,9 @@ class KnowledgeRetriever:
             """
             params.append(query)
             param_idx += 1
+
+            sql += _owner_filter(params)
+            param_idx = len(params) + 1
 
             if categories:
                 sql += f" AND category = ANY(${param_idx}::text[])"

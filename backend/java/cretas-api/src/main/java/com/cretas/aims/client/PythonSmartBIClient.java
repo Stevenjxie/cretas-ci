@@ -954,7 +954,8 @@ public class PythonSmartBIClient {
      */
     private <T> T executeWithRetry(Request request, Class<T> responseType) throws IOException {
         // 熔断器检查：如果熔断中，立即快速失败
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(),
                     circuitBreaker.getRemainingOpenTimeMs());
@@ -970,6 +971,10 @@ public class PythonSmartBIClient {
                 circuitBreaker.recordSuccess();
                 return result;
             } catch (IOException e) {
+                if (e instanceof FoodKBPolicyException) {
+                    circuitBreaker.releaseNeutral(permit);
+                    throw e;
+                }
                 lastException = e;
                 retries++;
                 if (retries <= maxRetries) {
@@ -1038,6 +1043,9 @@ public class PythonSmartBIClient {
         try (Response response = httpClient.newCall(request).execute()) {
             AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             if (!response.isSuccessful()) {
+                if (isFoodKBPolicyRejection(request, response)) {
+                    throw new FoodKBPolicyException(response.code(), objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText());
+                }
                 inspectErrorBodyBounded(response.body());
                 throw sanitizedUpstreamFailure(response.code());
             }
@@ -1056,6 +1064,40 @@ public class PythonSmartBIClient {
                 in.closeDelegate();
             }
         }
+    }
+
+    private static final class FoodKBPolicyException extends IOException {
+        final int status;
+        final String reason;
+        FoodKBPolicyException(int status, String reason) {
+            super(reason);
+            this.status = status;
+            this.reason = reason;
+        }
+    }
+
+    private boolean isFoodKBPolicyRejection(Request request, Response response) {
+        if (!"POST".equals(request.method()) ||
+                !(request.url().toString().equals(config.getFoodKbFeedbackSubmitUrl()) ||
+                  request.url().toString().equals(config.getFoodKbFeedbackLogQueryUrl()))) return false;
+        try {
+            String reason = objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText();
+            return (response.code() == 403 && "FOOD_KB_IDENTITY_DENIED".equals(reason)) ||
+                   (response.code() == 503 && "FOOD_KB_WRITES_PAUSED".equals(reason));
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private Map<String, Object> foodKBFailure(Exception e) {
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("success", false);
+        result.put("message", e.getMessage());
+        if (e instanceof FoodKBPolicyException policy) {
+            result.put("reason", policy.reason);
+            result.put("status", policy.status);
+        }
+        return result;
     }
 
     /**
@@ -2349,7 +2391,7 @@ public class PythonSmartBIClient {
      * 食品知识库 RAG 查询
      */
     @SuppressWarnings("unchecked")
-    public Map<String, Object> queryFoodKnowledge(String query, List<String> categories, int topK) {
+    public Map<String, Object> queryFoodKnowledge(String factoryId, String query, List<String> categories, int topK) {
         log.info("食品知识库查询: query={}, categories={}, topK={}", query, categories, topK);
         try {
             Map<String, Object> body = new java.util.HashMap<>();
@@ -2362,6 +2404,7 @@ public class PythonSmartBIClient {
             Request request = new Request.Builder()
                     .url(config.getFoodKbQueryUrl())
                     .post(RequestBody.create(JSON, objectMapper.writeValueAsString(body)))
+                    .header("X-Factory-Id", requireFactoryId(factoryId))
                     .build();
             return executeWithRetry(request, Map.class);
         } catch (IOException | PythonServiceUnavailableException e) {
@@ -2419,10 +2462,7 @@ public class PythonSmartBIClient {
             return executeWithRetry(request, Map.class);
         } catch (IOException | PythonServiceUnavailableException e) {
             log.error("提交食品知识库反馈失败: {}", e.getMessage());
-            Map<String, Object> errorResult = new java.util.HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", e.getMessage());
-            return errorResult;
+            return foodKBFailure(e);
         }
     }
 
@@ -2443,9 +2483,7 @@ public class PythonSmartBIClient {
             return executeWithRetry(request, Map.class);
         } catch (IOException | PythonServiceUnavailableException e) {
             log.warn("记录食品知识库查询日志失败（非致命）: {}", e.getMessage());
-            Map<String, Object> errorResult = new java.util.HashMap<>();
-            errorResult.put("success", false);
-            return errorResult;
+            return foodKBFailure(e);
         }
     }
 
@@ -2797,7 +2835,7 @@ public class PythonSmartBIClient {
         return (Map<String, Object>) response.get("data");
     }
 
-    private static String requireFactoryId(String factoryId) throws IOException {
+    public static String requireFactoryId(String factoryId) throws IOException {
         if (factoryId == null || !INTERNAL_IDENTITY.matcher(factoryId).matches()) {
             throw new IOException("factoryId is required for Python SmartBI request");
         }

@@ -18,9 +18,23 @@ from typing import Optional, List
 import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from .knowledge import _write_owner
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _feedback_owner(request: Request) -> str:
+    try:
+        owner = _write_owner(request)
+    except HTTPException as exc:
+        if exc.status_code in (403, 503):
+            reason = 'FOOD_KB_WRITES_PAUSED' if exc.status_code == 503 else 'FOOD_KB_IDENTITY_DENIED'
+            raise HTTPException(status_code=exc.status_code, detail={'reason': reason}) from exc
+        raise
+    if owner is None:
+        raise HTTPException(status_code=403, detail={'reason': 'FOOD_KB_IDENTITY_DENIED'})
+    return owner
 
 
 # ============================================================
@@ -189,7 +203,7 @@ async def submit_feedback(http_request: Request, request: FeedbackRequest) -> di
     用户对知识库回答的评分和详细反馈。
     支持 explicit(用户评价)、implicit(系统检测)、expert(专家审核) 三种类型。
     """
-    factory_id = _require_factory_id(http_request)
+    factory_id = _feedback_owner(http_request)
     user_id = _jwt_user_id(http_request)
     if user_id is None:
         user_id = request.user_id
@@ -340,7 +354,7 @@ async def log_query(http_request: Request, request: LogQueryRequest) -> dict:
     同一 session 中 5 分钟内出现相似查询（前10字符相同 或 jieba token Jaccard > 0.6），
     自动标记为隐式负面反馈。
     """
-    factory_id = _require_factory_id(http_request)
+    factory_id = _feedback_owner(http_request)
     user_id = _jwt_user_id(http_request)
     if user_id is None:
         user_id = request.user_id

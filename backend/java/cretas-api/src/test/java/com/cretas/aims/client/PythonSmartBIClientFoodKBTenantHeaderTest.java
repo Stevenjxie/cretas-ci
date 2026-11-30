@@ -1,6 +1,8 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.foodknowledge.FoodKnowledgeQueryTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -17,6 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * food-kb feedback 的三个 Java→Python 调用必须带 X-Factory-Id (P0, 2026-08-25).
@@ -46,6 +51,45 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         for (MockWebServer server : servers) {
             server.shutdown();
         }
+    }
+
+    @Test
+    void queryForwardsTenantAndInternalSecret() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = newClient(server);
+        assertThat(client.queryFoodKnowledge(FACTORY, "query", null, 5)).containsEntry("success", true);
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+    }
+
+    @Test
+    void toolUsesTrustedContextAndRejectsInvalidFactoryBeforeNetwork() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = spy(newClient(server));
+        doReturn(true).when(client).isAvailable();
+        doReturn(Map.of()).when(client).extractFoodEntities(anyString());
+        FoodKnowledgeQueryTool tool = new FoodKnowledgeQueryTool();
+        ReflectionTestUtils.setField(tool, "pythonClient", client);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        ToolCall call = new ToolCall();
+        ToolCall.FunctionCall function = new ToolCall.FunctionCall();
+        function.setName("food_knowledge_query");
+        function.setArguments("{\"query\":\"q\",\"factoryId\":\"F_B\"}");
+        call.setFunction(function);
+        tool.execute(call, Map.of("factoryId", FACTORY, "userId", 1L));
+        RecordedRequest request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(request).isNotNull();
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
+        clearInvocations(client);
+        tool.execute(call, Map.of("factoryId", "bad factory", "userId", 1L));
+        assertThatThrownBy(() -> tool.execute(call, Map.of("userId", 1L)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("factoryId");
+        verifyNoInteractions(client);
+        assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
     @Test
@@ -107,6 +151,158 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         assertThat(server.getRequestCount()).isZero();
     }
 
+    @Test
+    void policyRejectionsPreserveHealthAndAllowToolQuery() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"status\":\"healthy\"}"));
+        for (int i = 0; i < 6; i++) {
+            int status = i % 2 == 0 ? 503 : 403;
+            String reason = status == 503 ? "FOOD_KB_WRITES_PAUSED" : "FOOD_KB_IDENTITY_DENIED";
+            server.enqueue(json("{\"detail\":{\"reason\":\"" + reason + "\"}}").setResponseCode(status));
+        }
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        PythonSmartBIClient client = spy(newClient(server));
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        setBreakerField(breaker, "failureThreshold", 5);
+        assertThat(client.isAvailable()).isTrue();
+        for (int i = 0; i < 6; i++) {
+            Map<String, Object> result = i % 2 == 0 ? client.logFoodKBQuery(FACTORY, Map.of("query", "q"))
+                    : client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+            assertThat(result).containsEntry("success", false).containsKey("reason");
+        }
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.CLOSED);
+        assertThat(breaker.getMetrics()).containsEntry("totalFailures", 0L);
+        assertThat(client.isAvailable()).isTrue();
+        doReturn(Map.of()).when(client).extractFoodEntities(anyString());
+        FoodKnowledgeQueryTool tool = new FoodKnowledgeQueryTool();
+        ReflectionTestUtils.setField(tool, "pythonClient", client);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        ToolCall call = new ToolCall();
+        ToolCall.FunctionCall function = new ToolCall.FunctionCall();
+        function.setName("food_knowledge_query");
+        function.setArguments("{\"query\":\"q\"}");
+        call.setFunction(function);
+        assertThat(tool.execute(call, Map.of("factoryId", FACTORY, "userId", 1L)))
+                .contains("documentCount").doesNotContain("fallback");
+        assertThat(server.getRequestCount()).isEqualTo(8);
+        for (int i = 0; i < 7; i++) server.takeRequest();
+        assertThat(server.takeRequest().getPath()).contains("/query");
+    }
+
+    @Test
+    void unmarked503AndUnreachableServerCountAsFailures() throws Exception {
+        MockWebServer server = startServer();
+        server.enqueue(json("{\"status\":\"healthy\"}"));
+        server.enqueue(json("{\"detail\":\"server down\"}").setResponseCode(503));
+        PythonSmartBIClient client = newClient(server);
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        assertThat(client.isAvailable()).isTrue();
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getMetrics()).containsEntry("totalFailures", 1L);
+        assertThat(client.isAvailable()).isFalse();
+        server.shutdown();
+        servers.remove(server);
+        client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getMetrics()).containsEntry("totalFailures", 2L);
+    }
+
+    @Test
+    void policyRejectionsKeepRealFailureCount() throws Exception {
+        MockWebServer server = startServer();
+        PythonSmartBIClient client = newClient(server);
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        setBreakerField(breaker, "failureThreshold", 3);
+        for (int i = 0; i < 2; i++) {
+            server.enqueue(json("{} ").setResponseCode(503));
+            client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        }
+        server.enqueue(policy(403));
+        assertThat(client.submitFoodKBFeedback(FACTORY, Map.of("query", "q")))
+                .containsEntry("reason", "FOOD_KB_IDENTITY_DENIED");
+        assertThat(breaker.getMetrics()).containsEntry("consecutiveFailures", 2).containsEntry("totalFailures", 2L);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+    }
+
+    @Test
+    void halfOpenPolicyIsNeutralAndReleasesSlotUntilRealSuccessOrFailure() throws Exception {
+        MockWebServer server = startServer();
+        PythonSmartBIClient client = newClient(server);
+        PythonServiceCircuitBreaker breaker = (PythonServiceCircuitBreaker) ReflectionTestUtils.getField(client, "circuitBreaker");
+        setBreakerField(breaker, "failureThreshold", 1);
+        setBreakerField(breaker, "openDurationMs", 60000L);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+        expireOpen(breaker);
+        for (int i = 0; i < 6; i++) {
+            int status = i % 2 == 0 ? 503 : 403;
+            server.enqueue(policy(status));
+            Map<String, Object> result = i % 2 == 0 ? client.logFoodKBQuery(FACTORY, Map.of("query", "q"))
+                    : client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+            assertThat(result).containsEntry("reason", status == 503 ? "FOOD_KB_WRITES_PAUSED" : "FOOD_KB_IDENTITY_DENIED");
+            assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+            assertThat(breaker.getMetrics()).containsEntry("consecutiveFailures", 1).containsEntry("totalFailures", 1L);
+        }
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        assertThat(client.queryFoodKnowledge(FACTORY, "q", null, 5)).containsEntry("success", true);
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+        server.enqueue(policy(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.HALF_OPEN);
+        server.enqueue(json("{\"success\":true,\"data\":[]}"));
+        assertThat(client.queryFoodKnowledge(FACTORY, "q", null, 5)).containsEntry("success", true);
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.CLOSED);
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        expireOpen(breaker);
+        server.enqueue(policy(403));
+        client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"));
+        server.enqueue(json("{}").setResponseCode(503));
+        client.logFoodKBQuery(FACTORY, Map.of("query", "q"));
+        assertThat(breaker.getState()).isEqualTo(PythonServiceCircuitBreaker.CircuitState.OPEN);
+        assertThat(breaker.getMetrics()).containsEntry("totalFailures", 3L);
+        assertThat(server.getRequestCount()).isEqualTo(13);
+    }
+
+    @Test
+    void staleOrRepeatedNeutralReleaseCannotFreeAnotherProbe() throws Exception {
+        PythonServiceCircuitBreaker breaker = breaker();
+        setBreakerField(breaker, "failureThreshold", 1);
+        setBreakerField(breaker, "openDurationMs", 60000L);
+        PythonServiceCircuitBreaker.CallPermit closedPermit = breaker.acquireCallPermit();
+        breaker.recordFailure();
+        expireOpen(breaker);
+        PythonServiceCircuitBreaker.CallPermit oldPermit = breaker.acquireCallPermit();
+        breaker.recordFailure();
+        expireOpen(breaker);
+        PythonServiceCircuitBreaker.CallPermit current1 = breaker.acquireCallPermit();
+        PythonServiceCircuitBreaker.CallPermit current2 = breaker.acquireCallPermit();
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(closedPermit);
+        breaker.releaseNeutral(oldPermit);
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(current1);
+        PythonServiceCircuitBreaker.CallPermit replacement = breaker.acquireCallPermit();
+        assertThat(replacement).isNotNull();
+        breaker.releaseNeutral(current1);
+        assertThat(breaker.acquireCallPermit()).isNull();
+        breaker.releaseNeutral(current2);
+        breaker.releaseNeutral(replacement);
+    }
+
+    private static MockResponse policy(int status) {
+        String reason = status == 503 ? "FOOD_KB_WRITES_PAUSED" : "FOOD_KB_IDENTITY_DENIED";
+        return json("{\"detail\":{\"reason\":\"" + reason + "\"}}").setResponseCode(status);
+    }
+
+    private static void expireOpen(PythonServiceCircuitBreaker breaker) {
+        java.util.concurrent.atomic.AtomicLong time = (java.util.concurrent.atomic.AtomicLong)
+                ReflectionTestUtils.getField(breaker, "lastStateChangeTime");
+        time.set(System.currentTimeMillis() - 120000L);
+    }
+
     // ---------------------------------------------------------------
 
     private MockWebServer startServer() throws IOException {
@@ -130,6 +326,7 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         config.setConnectTimeout(1000);
         config.setTimeout(3000);
         config.setMaxRetries(0);
+        config.setHealthCheckInterval(30000);
         return new PythonSmartBIClient(
                 config,
                 new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(5)).build(),
@@ -142,6 +339,8 @@ class PythonSmartBIClientFoodKBTenantHeaderTest {
         PythonServiceCircuitBreaker breaker = new PythonServiceCircuitBreaker();
         setBreakerField(breaker, "failureThreshold", 100);
         setBreakerField(breaker, "openDurationMs", 100L);
+        setBreakerField(breaker, "halfOpenMaxCalls", 2);
+        setBreakerField(breaker, "successThresholdInHalfOpen", 2);
         return breaker;
     }
 

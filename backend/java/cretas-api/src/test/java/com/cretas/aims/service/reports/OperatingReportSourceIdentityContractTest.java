@@ -27,7 +27,7 @@ import static org.mockito.Mockito.*;
 class OperatingReportSourceIdentityContractTest {
     private PythonSmartBIClient client(MockWebServer server,String secret){
         PythonSmartBIConfig config=new PythonSmartBIConfig();config.setUrl(server.url("/").toString());config.setMaxRetries(0);
-        PythonServiceCircuitBreaker breaker=mock(PythonServiceCircuitBreaker.class);when(breaker.isCallPermitted()).thenReturn(true);
+        PythonServiceCircuitBreaker breaker=new PythonServiceCircuitBreaker();
         return new PythonSmartBIClient(config,new OkHttpClient(),new ObjectMapper(),breaker,secret);
     }
     @Test void grantBoundFactoryUsesOnlyFixedReadEndpointAndServiceHeaders()throws Exception{

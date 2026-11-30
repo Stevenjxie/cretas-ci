@@ -221,6 +221,20 @@ def parse_markdown_to_sections(md_content: str) -> List[Dict[str, str]]:
     return sections
 
 
+async def _swap_public_source(ingester, canonical_source: str, temp_source: str):
+    async with ingester.pool.acquire() as conn:
+        async with conn.transaction():
+            deleted = await conn.execute(
+                "DELETE FROM food_knowledge_documents WHERE source = $1 AND factory_id IS NULL AND public_approved IS TRUE",
+                canonical_source,
+            )
+            await conn.execute(
+                "UPDATE food_knowledge_documents SET source = $1 WHERE source = $2 AND factory_id IS NULL AND public_approved IS TRUE",
+                canonical_source, temp_source,
+            )
+    return deleted
+
+
 async def ingest_all(source_names: Optional[Set[str]] = None):
     """Ingest operation-manual sources into the knowledge base.
 
@@ -228,6 +242,9 @@ async def ingest_all(source_names: Optional[Set[str]] = None):
     Keeping the filter at this layer allows a production refresh to update one
     reviewed manual atomically without re-embedding unrelated knowledge.
     """
+    import os
+    if os.getenv('FOOD_KB_WRITES_ENABLED', 'true').lower() != 'true':
+        raise RuntimeError('Food KB writes and manual rebuild are disabled')
     from smartbi.config import get_settings
     from food_kb.services.document_ingester import get_document_ingester, CHUNK_CONFIG
     from food_kb.services.embedding import configure as configure_embedding, get_embedding
@@ -318,6 +335,7 @@ async def ingest_all(source_names: Optional[Set[str]] = None):
                 source=temp_source,  # Ingest under temp name
                 version="1.0",
                 operator="manual_ingester",
+                public_approved=True,
                 subcategory=source_info.get("subcategory"),
             )
             if result.get("success"):
@@ -341,25 +359,11 @@ async def ingest_all(source_names: Optional[Set[str]] = None):
 
         # All sections ingested OK. Atomic swap inside single transaction.
         # Uses public `pool` property (batch-3 audit A1: replaced raw _pool access)
-        async with ingester.pool.acquire() as conn:
-            async with conn.transaction():
-                old_deleted = await conn.execute(
-                    "DELETE FROM food_knowledge_documents WHERE source = $1",
-                    canonical_source,
-                )
-                await conn.execute(
-                    "UPDATE food_knowledge_documents SET source = $1 WHERE source = $2",
-                    canonical_source,
-                    temp_source,
-                )
-            try:
-                old_count = (
-                    int(old_deleted.split()[1])
-                    if old_deleted and old_deleted.startswith("DELETE")
-                    else 0
-                )
-            except (IndexError, ValueError, AttributeError, TypeError):
-                old_count = 0
+        old_deleted = await _swap_public_source(ingester, canonical_source, temp_source)
+        try:
+            old_count = int(old_deleted.split()[1]) if old_deleted and old_deleted.startswith("DELETE") else 0
+        except (IndexError, ValueError, AttributeError, TypeError):
+            old_count = 0
 
         logger.info(
             f"  Atomically swapped to {source_docs} sections / {source_chunks} chunks "

@@ -82,6 +82,9 @@ public class FoodKBFeedbackController {
             }
 
             Map<String, Object> result = pythonClient.submitFoodKBFeedback(factoryId, pythonRequest);
+            if (result == null || !Boolean.TRUE.equals(result.get("success"))) {
+                return failedResult("反馈未保存", result);
+            }
             return ResponseEntity.ok(ApiResponse.success("反馈已提交", result));
 
         } catch (BusinessException be) {
@@ -119,14 +122,26 @@ public class FoodKBFeedbackController {
             }
 
             Map<String, Object> result = pythonClient.logFoodKBQuery(factoryId, pythonRequest);
+            if (result == null || !Boolean.TRUE.equals(result.get("success"))) {
+                log.warn("食品知识库查询日志未保存: factoryId={}, reason={}", factoryId,
+                        result == null ? "empty result" : result.get("reason"));
+                return failedResult("查询日志未保存", result);
+            }
             return ResponseEntity.ok(ApiResponse.success("查询日志已记录", result));
 
         } catch (BusinessException be) {
             throw be;
         } catch (Exception e) {
             log.error("记录食品知识库查询日志失败: factoryId={}, error={}", factoryId, e.getMessage(), e);
-            return ResponseEntity.ok(ApiResponse.success("查询日志记录失败（非致命）", null));
+            return failedResult("查询日志未保存", null);
         }
+    }
+
+    private ResponseEntity<ApiResponse<Map<String, Object>>> failedResult(String message, Map<String, Object> result) {
+        int code = result != null && result.get("status") instanceof Integer status ? status : 500;
+        ApiResponse<Map<String, Object>> response = ApiResponse.of(code, message, result);
+        if (result != null && result.get("reason") instanceof String reason) response.setErrorCode(reason);
+        return ResponseEntity.ok(response);
     }
 
     @GetMapping("/stats")
