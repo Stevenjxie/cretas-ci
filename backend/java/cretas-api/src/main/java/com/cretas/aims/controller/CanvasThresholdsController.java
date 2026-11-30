@@ -415,7 +415,8 @@ public class CanvasThresholdsController {
     // ==================== Helpers ====================
 
     private static String requiredThresholdValue(Map<String, Object> body, String thresholdKey) {
-        if (ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
+        if ((ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
+                || ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW.equals(thresholdKey))
                 && body.get("thresholdValue") instanceof String roles) {
             return roles.trim();
         }
