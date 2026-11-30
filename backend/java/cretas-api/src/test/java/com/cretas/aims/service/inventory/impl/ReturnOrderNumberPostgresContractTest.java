@@ -109,7 +109,7 @@ class ReturnOrderNumberPostgresContractTest {
                         tax_amount numeric, vflag varchar(20), version bigint, created_at timestamp,
                         updated_at timestamp, deleted_at timestamp)
                     """);
-            String migration = new ClassPathResource("db/flyway/V20261129_01__return_order_number_unique.sql")
+            String migration = new ClassPathResource("db/flyway/V20261130_20__return_order_number_unique.sql")
                     .getContentAsString(StandardCharsets.UTF_8);
             statement.execute(migration);
         }
