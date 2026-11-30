@@ -4,7 +4,7 @@ import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.BatchReferenceClarifier;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
-import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.repository.CustomerRepository;
@@ -139,20 +139,59 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
         List<ShipmentRecord> shipments = shipmentRecordRepository
                 .findByFactoryIdAndBatchNumber(factoryId, batchNumber);
 
-        Map<String, Boolean> visibleById = new HashMap<>();
-        java.util.function.Predicate<String> visible = id -> visibleById.computeIfAbsent(id == null ? "" : id,
-                k -> OrderListTool.customerVisible(factoryId, k, owners, customerRepository));
+        Set<String> deliveryIds = new LinkedHashSet<>();
+        List<TraceabilityDTO.LineageNode> nodes = new ArrayList<>();
+        if (traceResp != null && traceResp.getLineage() != null) {
+            for (List<TraceabilityDTO.LineageDepthGroup> groups : java.util.Arrays.asList(
+                    traceResp.getLineage().getAncestors(), traceResp.getLineage().getDescendants())) {
+                if (groups == null) continue;
+                for (var group : groups) {
+                    if (group == null || group.getNodes() == null) continue;
+                    for (var node : group.getNodes()) {
+                        if (node != null && "SHIPMENT_RECORD".equals(node.getNodeType())) {
+                            nodes.add(node);
+                            if (node.getNodeId() != null) deliveryIds.add(node.getNodeId());
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, String> deliveryCustomers = new HashMap<>();
+        Set<String> customerIds = new LinkedHashSet<>();
+        for (ShipmentRecord shipment : shipments) if (shipment.getCustomerId() != null) customerIds.add(shipment.getCustomerId());
+        if (owners != null && traceResp != null && traceResp.getShipments() != null) {
+            for (var shipment : traceResp.getShipments()) {
+                if (shipment != null && shipment.getSourceCustomerId() != null) customerIds.add(shipment.getSourceCustomerId());
+            }
+        }
+        if (owners != null && !deliveryIds.isEmpty()) {
+            try {
+                for (SalesDeliveryRecord delivery : salesDeliveryRecordRepository.findAllById(deliveryIds)) {
+                    if (factoryId.equals(delivery.getFactoryId()) && delivery.getCustomerId() != null) {
+                        deliveryCustomers.put(delivery.getId(), delivery.getCustomerId());
+                        customerIds.add(delivery.getCustomerId());
+                    }
+                }
+            } catch (RuntimeException ex) { log.warn("Cannot resolve trace delivery ownership", ex); }
+        }
+        Set<String> visibleIds = new LinkedHashSet<>();
+        if (owners != null && !customerIds.isEmpty()) {
+            try {
+                for (var customer : customerRepository.findAllById(customerIds)) {
+                    if (BusinessRowScope.isCustomerVisible(factoryId, customer, owners)) visibleIds.add(customer.getId());
+                }
+            } catch (RuntimeException ex) { log.warn("Cannot resolve trace customer ownership", ex); }
+        }
+        java.util.function.Predicate<String> visible = id -> owners == null || (id != null && visibleIds.contains(id));
 
         Set<String> affectedCustomerIds = new LinkedHashSet<>();
         Set<String> hiddenCustomerIds = new LinkedHashSet<>();
-        Set<String> visibleShipmentNumbers = new LinkedHashSet<>();
         List<Map<String, Object>> affectedShipments = new ArrayList<>();
         for (ShipmentRecord s : shipments) {
             boolean shown = visible.test(s.getCustomerId());
             if (s.getCustomerId() != null) {
                 (shown ? affectedCustomerIds : hiddenCustomerIds).add(s.getCustomerId());
             }
-            if (shown && s.getShipmentNumber() != null) visibleShipmentNumbers.add(s.getShipmentNumber());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("shipmentNumber", s.getShipmentNumber());
             row.put("customerId", shown ? s.getCustomerId() : null);
@@ -164,7 +203,7 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
         }
 
         boolean hidTraceCustomer = owners != null
-                && projectTraceCustomers(factoryId, traceResp, visibleShipmentNumbers, visible);
+                && projectTraceCustomers(traceResp, nodes, deliveryCustomers, visible);
 
         int customerCount = affectedCustomerIds.size() + hiddenCustomerIds.size();
         Map<String, Object> data = new LinkedHashMap<>();
@@ -189,58 +228,33 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
 
     /**
      * Non-ALL caller: drop customer names from the trace DTO unless the shipment's customer is provably visible.
-     * Legacy shipment rows map by shipment number to the ShipmentRecords read above; sales-delivery rows and
-     * lineage SHIPMENT_RECORD nodes map to their SalesDeliveryRecord. Anything that cannot be mapped is hidden.
+     * Shipment rows carry their source customer internally; lineage nodes map to their delivery records.
+     * Anything that cannot be mapped is hidden.
      *
      * @return whether any customer name was removed
      */
-    private boolean projectTraceCustomers(String factoryId, TraceabilityDTO.FullTraceResponse trace,
-                                          Set<String> visibleShipmentNumbers,
+    private boolean projectTraceCustomers(TraceabilityDTO.FullTraceResponse trace,
+                                          List<TraceabilityDTO.LineageNode> nodes, Map<String, String> deliveryCustomers,
                                           java.util.function.Predicate<String> visible) {
         if (trace == null) return false;
         boolean hid = false;
         if (trace.getShipments() != null) {
             for (TraceabilityDTO.ShipmentInfo s : trace.getShipments()) {
                 if (s == null || s.getCustomerName() == null) continue;
-                boolean shown = s.getShipmentNumber() != null
-                        && (visibleShipmentNumbers.contains(s.getShipmentNumber())
-                        || visible.test(deliveryCustomer(() -> salesDeliveryRecordRepository
-                                .findByFactoryIdAndDeliveryNumber(factoryId, s.getShipmentNumber()))));
+                boolean shown = visible.test(s.getSourceCustomerId());
                 if (!shown) {
                     s.setCustomerName(null);
                     hid = true;
                 }
             }
         }
-        TraceabilityDTO.LineageSection lineage = trace.getLineage();
-        if (lineage != null) {
-            for (List<TraceabilityDTO.LineageDepthGroup> groups
-                    : java.util.Arrays.asList(lineage.getAncestors(), lineage.getDescendants())) {
-                if (groups == null) continue;
-                for (TraceabilityDTO.LineageDepthGroup g : groups) {
-                    if (g == null || g.getNodes() == null) continue;
-                    for (TraceabilityDTO.LineageNode n : g.getNodes()) {
-                        if (n == null || n.getName() == null || !"SHIPMENT_RECORD".equals(n.getNodeType())) continue;
-                        boolean shown = n.getNodeId() != null && visible.test(deliveryCustomer(() ->
-                                salesDeliveryRecordRepository.findByIdAndFactoryId(n.getNodeId(), factoryId)));
-                        if (!shown) {
-                            n.setName(null);
-                            hid = true;
-                        }
-                    }
-                }
+        for (TraceabilityDTO.LineageNode n : nodes) {
+            if (n.getName() != null && !visible.test(deliveryCustomers.get(n.getNodeId()))) {
+                n.setName(null);
+                hid = true;
             }
         }
         return hid;
-    }
-
-    private String deliveryCustomer(java.util.function.Supplier<java.util.Optional<SalesDeliveryRecord>> lookup) {
-        if (salesDeliveryRecordRepository == null) return null;
-        try {
-            return lookup.get().map(SalesDeliveryRecord::getCustomerId).orElse(null);
-        } catch (RuntimeException e) {
-            return null;
-        }
     }
 
     /** 回复正文: 先答「用了哪些原料批次、哪些供应商」, 再说出货影响; ⛔ 不指向内部字段名。 */

@@ -33,6 +33,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 
 /**
  * SEC-CUSTLIST-1130: batch_full_trace must keep the full chain for SELF / DEPT roles (quality inspectors,
@@ -74,13 +77,15 @@ class BatchFullTraceCustomerScopeContractTest {
         ReflectionTestUtils.setField(tool, "customerRepository", customers);
         ReflectionTestUtils.setField(tool, "salesDeliveryRecordRepository", deliveries);
 
-        Customer own = new Customer(); own.setId(OWN_ID); own.setName(OWN_NAME); own.setCreatedBy(42L);
-        Customer other = new Customer(); other.setId(PRIVATE_ID); other.setName(PRIVATE_NAME); other.setCreatedBy(99L);
+        Customer own = new Customer(); own.setId(OWN_ID); own.setFactoryId(FACTORY); own.setName(OWN_NAME); own.setCreatedBy(42L);
+        Customer other = new Customer(); other.setId(PRIVATE_ID); other.setFactoryId(FACTORY); other.setName(PRIVATE_NAME); other.setCreatedBy(99L);
+        when(customers.findAllById(any())).thenReturn(List.of(own, other));
         when(customers.findByIdAndFactoryId(OWN_ID, FACTORY)).thenReturn(Optional.of(own));
         when(customers.findByIdAndFactoryId(PRIVATE_ID, FACTORY)).thenReturn(Optional.of(other));
         SalesDeliveryRecord delivery = new SalesDeliveryRecord();
         delivery.setId("sd-out"); delivery.setFactoryId(FACTORY); delivery.setDeliveryNumber("SD-OUT-9");
         delivery.setCustomerId(PRIVATE_ID);
+        when(deliveries.findAllById(any())).thenReturn(List.of(delivery));
         when(deliveries.findByFactoryIdAndDeliveryNumber(FACTORY, "SD-OUT-9")).thenReturn(Optional.of(delivery));
         when(deliveries.findByIdAndFactoryId("sd-out", FACTORY)).thenReturn(Optional.of(delivery));
         when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(42L));
@@ -104,9 +109,9 @@ class BatchFullTraceCustomerScopeContractTest {
         TraceabilityDTO.ProductionInfo production = new TraceabilityDTO.ProductionInfo();
         production.setBatchNumber(batch); production.setProductName("卤牛肉");
         List<TraceabilityDTO.ShipmentInfo> ships = new java.util.ArrayList<>();
-        ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SH-OUT-1").customerName(PRIVATE_NAME).build());
-        ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SD-OUT-9").customerName(PRIVATE_NAME).build());
-        if (withOwn) ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SH-OWN-1").customerName(OWN_NAME).build());
+        ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SH-OUT-1").sourceCustomerId(PRIVATE_ID).customerName(PRIVATE_NAME).build());
+        ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SD-OUT-9").sourceCustomerId(PRIVATE_ID).customerName(PRIVATE_NAME).build());
+        if (withOwn) ships.add(TraceabilityDTO.ShipmentInfo.builder().shipmentNumber("SH-OWN-1").sourceCustomerId(OWN_ID).customerName(OWN_NAME).build());
         TraceabilityDTO.LineageNode node = TraceabilityDTO.LineageNode.builder()
                 .nodeType("SHIPMENT_RECORD").nodeId("sd-out").batchNumber("SD-OUT-9").name(PRIVATE_NAME).resolved(true).build();
         TraceabilityDTO.LineageSection lineage = TraceabilityDTO.LineageSection.builder()
@@ -181,9 +186,25 @@ class BatchFullTraceCustomerScopeContractTest {
     @Test
     void unreadableCustomerOwnershipFailsClosedButKeepsTrace() throws Exception {
         scope(DataScope.SELF);
-        when(customers.findByIdAndFactoryId(anyString(), anyString())).thenThrow(new IllegalStateException("db down"));
+        when(customers.findAllById(any())).thenThrow(new IllegalStateException("db down"));
         String out = call(MIXED_BATCH);
         assertChainPresent(out, MIXED_BATCH);
         assertThat(out).doesNotContain(PRIVATE_NAME, PRIVATE_ID, OWN_NAME, OWN_ID);
+    }
+
+    @Test
+    void collidingNumbersUseActualCustomerAndBatchOwnershipLookups() throws Exception {
+        scope(DataScope.SELF);
+        when(traceability.getFullTrace(FACTORY, MIXED_BATCH)).thenAnswer(inv -> {
+            var result = trace(MIXED_BATCH, true);
+            result.getShipments().get(1).setShipmentNumber("SH-OWN-1");
+            return result;
+        });
+        String out = call(MIXED_BATCH);
+        assertThat(out).contains(OWN_NAME, OWN_ID).doesNotContain(PRIVATE_NAME, PRIVATE_ID);
+        verify(customers, times(1)).findAllById(any());
+        verify(deliveries, times(1)).findAllById(any());
+        verify(customers, never()).findByIdAndFactoryId(anyString(), anyString());
+        verify(deliveries, never()).findByFactoryIdAndDeliveryNumber(anyString(), anyString());
     }
 }

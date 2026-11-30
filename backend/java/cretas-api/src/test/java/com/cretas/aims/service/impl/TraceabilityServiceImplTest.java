@@ -489,7 +489,7 @@ class TraceabilityServiceImplTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"actual", "foreign", "wrong-source", "wrong-carrier", "missing-time", "no-edge"})
     @DisplayName("full trace projects shipped sales allocations per finished batch and native unit")
-    void getFullTrace_projectsShippedSalesAllocationsWithoutMixingSkus(String timeCase) {
+    void getFullTrace_projectsShippedSalesAllocationsWithoutMixingSkus(String timeCase) throws Exception {
         ProductionBatch batch = new ProductionBatch();
         batch.setId(9442L);
         batch.setFactoryId(FACTORY);
@@ -504,6 +504,7 @@ class TraceabilityServiceImplTest {
         when(processingStageRecordRepository.findByProductionBatchIdOrderByStageOrderAsc(9442L)).thenReturn(List.of());
         when(qualityInspectionRepository.findByProductionBatchId(9442L)).thenReturn(List.of());
         ShipmentRecord legacy = new ShipmentRecord();
+        legacy.setCustomerId("legacy-customer");
         legacy.setShipmentNumber("LEGACY-1");
         legacy.setShipmentDate(java.time.LocalDate.of(2026, 10, 15));
         legacy.setQuantity(new BigDecimal("4"));
@@ -546,6 +547,8 @@ class TraceabilityServiceImplTest {
                 .thenReturn(List.of(allocationDraft));
         SalesDeliveryRecord deliveryA = delivery("delivery-a", "SO-A", SalesDeliveryStatus.SHIPPED);
         SalesDeliveryRecord deliveryB = delivery("delivery-b", "SO-B", SalesDeliveryStatus.DELIVERED);
+        deliveryA.setCustomerId("sales-customer-a");
+        deliveryB.setCustomerId("sales-customer-b");
         LocalDateTime actual = LocalDateTime.of(2026, 10, 17, 0, 0, 21);
         deliveryA.setDeliveryDate(java.time.LocalDate.of(2026, 10, 16));
         // A later edit/signature must never become the shipment business timestamp.
@@ -578,6 +581,10 @@ class TraceabilityServiceImplTest {
                 .isEqualTo("actual".equals(timeCase) ? "LINEAGE_EVENT" : "UNRECORDED");
 
         assertThat(response.getShipments()).hasSize(3);
+        assertThat(response.getShipments()).extracting(TraceabilityDTO.ShipmentInfo::getSourceCustomerId)
+                .containsExactly("legacy-customer", "sales-customer-a", "sales-customer-b");
+        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(response.getShipments()))
+                .doesNotContain("sourceCustomerId", "legacy-customer", "sales-customer-a");
         assertThat(response.getShipments())
                 .extracting(TraceabilityDTO.ShipmentInfo::getShipmentNumber)
                 .containsExactly("LEGACY-1", "SO-A", "SO-B");
