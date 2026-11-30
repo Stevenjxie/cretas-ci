@@ -1,7 +1,9 @@
 package com.cretas.aims.ai.tool.impl.crm;
 
 import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.entity.config.FactoryModuleConfig;
 import com.cretas.aims.repository.RoleDefinitionRepository;
 import com.cretas.aims.repository.UserRepository;
@@ -32,7 +34,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -54,6 +59,8 @@ class CustomerStatsToolLedgerVisibilityContractTest {
     private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
     private final BusinessRowScope rowScope = mock(BusinessRowScope.class);
     private final ObjectMapper json = new ObjectMapper();
+    private final CustomerRepository customerRows = mock(CustomerRepository.class);
+    private CustomerService customers;
     private CustomerStatsTool tool;
     private AuthenticatedActor sales;
 
@@ -73,7 +80,7 @@ class CustomerStatsToolLedgerVisibilityContractTest {
         var scopes = new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc);
         var amounts = new ArApAmountAccess(new PriceVisibility(permissions), users, scopes);
 
-        var customers = mock(CustomerService.class);
+        customers = mock(CustomerService.class);
         when(customers.getCustomerStatistics(FACTORY, "C1")).thenReturn(Map.of(
                 "customerId", "C1", "totalOrders", 3L, "creditLimit", new BigDecimal("200"),
                 "currentBalance", new BigDecimal("42"), "creditAvailable", new BigDecimal("158"),
@@ -84,6 +91,12 @@ class CustomerStatsToolLedgerVisibilityContractTest {
         ReflectionTestUtils.setField(tool, "customerService", customers);
         ReflectionTestUtils.setField(tool, "arApAmountAccess", amounts);
         ReflectionTestUtils.setField(tool, "counterpartyRowScope", rowScope);
+        // Row-scope gate before the statistics call: the real BusinessRowScope decision over the same
+        // DataScopeResolver; only the customer row is a data-source mock. C1 was created by the sales user.
+        ReflectionTestUtils.setField(tool, "businessRowScope", new BusinessRowScope(scopes, jdbc));
+        ReflectionTestUtils.setField(tool, "customerRepository", customerRows);
+        when(customerRows.findByIdAndFactoryId("C1", FACTORY)).thenReturn(Optional.of(customer("C1", 1L)));
+        when(customerRows.findByIdAndFactoryId("C9", FACTORY)).thenReturn(Optional.of(customer("C9", 99L)));
     }
 
     @Test
@@ -122,14 +135,42 @@ class CustomerStatsToolLedgerVisibilityContractTest {
         for (String key : concat(BALANCES, LEDGER)) assertThat(wider.has(key)).as(key).isFalse();
     }
 
-    private JsonNode stats(AuthenticatedActor actor) throws Exception {
+    @Test
+    void customerOutsideCallersRowScopeIsNotFoundAndCarriesNoAmounts() throws Exception {
+        // SELF account; C9 was created by user 99. Same ledger grants as the positive case, so only the
+        // row-scope gate can hide it.
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(FACTORY), eq("sales_manager"))).thenReturn("SELF");
+        when(rowScope.recordCreatorIds(FACTORY)).thenReturn(List.of(sales.id()));
+        String response = execute(sales, "C9");
+        JsonNode root = json.readTree(response);
+        assertThat(root.path("data").path("message").asText()).as(response).isEqualTo("未找到可访问的客户");
+        assertThat(root.path("data").has("customerStatistics")).as(response).isFalse();
+        for (String key : concat(BALANCES, LEDGER)) assertThat(response).as(key).doesNotContain(key);
+        verify(customers, never()).getCustomerStatistics(any(), any());
+
+        // Positive control on the same SELF account: its own customer still resolves.
+        assertThat(stats(sales).path("totalOrders").asLong()).isEqualTo(3L);
+    }
+
+    private String execute(AuthenticatedActor actor, String customerId) throws Exception {
         var call = ToolCall.builder().id("custstats").function(ToolCall.FunctionCall.builder()
-                .name(tool.getToolName()).arguments("{\"customerId\":\"C1\"}").build()).build();
+                .name(tool.getToolName()).arguments("{\"customerId\":\"" + customerId + "\"}").build()).build();
         Map<String, Object> context = Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role());
-        String response;
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
-            response = tool.execute(call, context);
+            return tool.execute(call, context);
         }
+    }
+
+    private static Customer customer(String id, Long createdBy) {
+        var customer = new Customer();
+        customer.setId(id);
+        customer.setFactoryId(FACTORY);
+        customer.setCreatedBy(createdBy);
+        return customer;
+    }
+
+    private JsonNode stats(AuthenticatedActor actor) throws Exception {
+        String response = execute(actor, "C1");
         JsonNode root = json.readTree(response);
         assertThat(root.path("success").asBoolean()).as(response).isTrue();
         JsonNode stats = root.path("data").path("customerStatistics");
