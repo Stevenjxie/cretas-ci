@@ -2643,26 +2643,35 @@ def _scalar_names(value) -> list[str]:
 
 DROPPED_VALUE_NOTE = ("问题里提到「{value}」，但本次计算没有按它筛选或分组，因此没有计算。"
                       "请把条件写成表里已有的字段和取值再问一次。")
-_PLAN_FREE_TEXT_KEYS = frozenset({"note", "missing", "judgement", "intent", "publish", "unresolved_condition"})
+# Only these plan positions count as "the plan uses a value": the value side of a filter / compared items,
+# the dimension a result is grouped by, and the table column a measure is read from. Names the model invents
+# (metrics[].name, sort_by, alias, note) never count.
+_PLAN_VALUE_KEYS = frozenset({"value", "values", "items", "in", "compare", "groups", "breakdown_groups"})
 _PLAN_DIMENSION_KEYS = frozenset({"group_by", "group_col", "breakdown_by", "by", "dimension"})
+_PLAN_SOURCE_COLUMN_KEYS = frozenset({"col", "num", "den", "metric", "column"})
 _NUMBER_OR_DATE = re.compile(r"[\d\s.,:/\-+%年月日号时分秒]+")
 _VALUE_COLUMN_MAX_UNIQUE = 500
 _VALUE_MAX_LEN = 24
+
+
+def _is_summary_label(value: str) -> bool:
+    """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name."""
+    from smartbi.services import upload_summary_rows as summary
+
+    return summary.total_label(value) or summary._label(value) in summary._AVERAGES
 
 
 def _named_categorical_values(question: str, df: pd.DataFrame,
                               field_meta: Optional[Sequence[dict]]) -> Dict[str, set]:
     """Values of text columns of THIS table that the question spells out, mapped to the columns holding them.
 
-    Longest match wins; header text typed in the question is masked first (夜班 inside the header 夜班产量 is
-    not a hit), as is a value inside a longer matched value;
-    numbers and dates are not matched here; short values (one CJK char / under 3 ASCII chars) are ignored.
+    Longest value first; an occurrence is dropped only when it lies inside a header of this table typed in the
+    question (夜班 inside 夜班产量), so a value that merely contains a header (二车间 / 车间) still counts.
+    Numbers, dates, summary labels and short values (one CJK char / under 3 ASCII chars) are never matched.
     """
     if df is None or df.empty or not question:
         return {}
     roles = {f.get("original_name"): f for f in (field_meta or [])}
-    columns = [str(c) for c in df.columns]
-    lowered_columns = [c.casefold() for c in columns]
     candidates: Dict[str, set] = {}
     for col in df.columns:
         role = roles.get(col) or roles.get(str(col)) or {}
@@ -2674,7 +2683,7 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
         if len(uniques) > _VALUE_COLUMN_MAX_UNIQUE:
             continue  # free text / identifiers, not a category
         for value in uniques:
-            if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value):
+            if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value) or _is_summary_label(value):
                 continue
             cjk = re.search(r"[㐀-鿿]", value) is not None
             if len(value) < (2 if cjk else 3):
@@ -2683,9 +2692,12 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
     if not candidates:
         return {}
     text = question.casefold()
-    for name in sorted(lowered_columns, key=len, reverse=True):
-        if len(name) >= 2:
-            text = text.replace(name, " " * len(name))  # header text is not a value
+    header_spans = []
+    for name in {str(c).casefold() for c in df.columns if len(str(c)) >= 2}:
+        start = text.find(name)
+        while start != -1:
+            header_spans.append((start, start + len(name)))
+            start = text.find(name, start + 1)
     named: Dict[str, set] = {}
     for value in sorted(candidates, key=len, reverse=True):  # longest first, so a shorter value inside it is masked
         key = value.casefold()
@@ -2694,9 +2706,12 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
         while start != -1:
             end = start + len(key)
             ascii_word = key.isascii()
-            if not (ascii_word and ((start and text[start - 1].isalnum() and text[start - 1].isascii())
-                                    or (end < len(text) and text[end].isalnum() and text[end].isascii()))):
+            inside_word = ascii_word and ((start and text[start - 1].isalnum() and text[start - 1].isascii())
+                                          or (end < len(text) and text[end].isalnum() and text[end].isascii()))
+            in_header = any(h0 <= start and end <= h1 for h0, h1 in header_spans)
+            if not inside_word and not in_header:
                 hit = True
+            if not inside_word:
                 text = text[:start] + " " * len(key) + text[end:]
             start = text.find(key, end)
         if hit:
@@ -2704,21 +2719,27 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
     return named
 
 
-def _plan_text_and_dimensions(node, texts: list, dimensions: set, key=None) -> None:
+def _plan_used(node, used: dict, key=None, op=None) -> None:
+    """Sort the plan's strings into exact values / contains-values / dimensions / source columns."""
     if isinstance(node, dict):
+        node_op = node.get("op") if isinstance(node.get("op"), str) else None
         for k, item in node.items():
-            if k in _PLAN_FREE_TEXT_KEYS:
+            if not isinstance(k, str):
                 continue
-            _plan_text_and_dimensions(item, texts, dimensions, k)
+            _plan_used(item, used, k, node_op)
     elif isinstance(node, (list, tuple, set)):
         for item in node:
-            _plan_text_and_dimensions(item, texts, dimensions, key)
+            _plan_used(item, used, key, op)
     elif isinstance(node, str):
-        texts.append(node)
-        if key in _PLAN_DIMENSION_KEYS:
-            dimensions.add(node)
-    elif isinstance(node, (int, float)) and not isinstance(node, bool):
-        texts.append(str(node))
+        text = node.strip()
+        if key in _PLAN_VALUE_KEYS:
+            used["contains" if op == "contains" else "values"].append(text)
+        elif key in _PLAN_DIMENSION_KEYS:
+            used["dimensions"].add(node)
+        elif key in _PLAN_SOURCE_COLUMN_KEYS:
+            used["columns"].append(text)
+    elif isinstance(node, (int, float)) and not isinstance(node, bool) and key in _PLAN_VALUE_KEYS:
+        used["values"].append(str(node))
 
 
 def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Sequence[dict]],
@@ -2727,19 +2748,22 @@ def dropped_named_value(question: str, df: pd.DataFrame, field_meta: Optional[Se
     named = _named_categorical_values(question, df, field_meta)
     if not named:
         return None
-    texts: list = []
-    dimensions: set = set()
-    _plan_text_and_dimensions(plan, texts, dimensions)
-    column_names = {str(c).casefold() for c in df.columns}
-    lowered = [t.casefold() for t in texts]
+    used = {"values": [], "contains": [], "dimensions": set(), "columns": []}
+    _plan_used(plan, used)
+    exact = {t.casefold() for t in used["values"]}
+    contains = [t.casefold() for t in used["contains"] if len(t) >= 2]
+    table_columns = {str(c).casefold() for c in df.columns}
+    source_columns = [t.casefold() for t in used["columns"] if t.casefold() in table_columns]
     for value, holders in named.items():
         key = value.casefold()
-        if any(key in t for t in lowered):
-            continue  # filtered / compared / listed by that very value (or a column whose name carries it)
-        if any(len(t) >= 2 and t not in column_names and t in key for t in lowered):
-            continue  # a contains-filter on part of the value
-        if holders & dimensions:
+        if key in exact:
+            continue  # filtered / compared by that very value (whole-value comparison)
+        if any(key in t or t in key for t in contains):
+            continue  # a contains-filter on (part of) the value
+        if holders & used["dimensions"]:
             continue  # grouped by the column that holds it: every value of it is in the answer
+        if any(key in c for c in source_columns):
+            continue  # measured from a real column whose header carries it (e.g. 夜班产量)
         return value
     return None
 
@@ -2925,11 +2949,6 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             # Any non-empty marker refuses, whatever its JSON type (str / list / dict / true).
             return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition_name),
                                    plan=plan, missing=condition_name)
-        if daily_locale is None and intent in ("compute", "query") and (
-                dropped := dropped_named_value(question, df, field_meta, plan)):
-            # Post-check, after the model planned: the question names a value of this very table that the plan
-            # drops. Computing over every row would be a wrong number, so refuse by name (no second planner call).
-            return _dropped_value_refusal(dropped, plan)
         if intent == "overview":
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)
@@ -2984,6 +3003,11 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 continue
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=plan,
                                     refusal=_refusal_of(e))
+        if intent in ("compute", "query") and (dropped := dropped_named_value(question, df, field_meta, plan)):
+            # Post-check on a plan that is about to be answered (a plan the existing strict check sends back
+            # for a wrong value keeps that retry): the question names a value of this very table that the plan
+            # drops, so computing would answer a different question. Refuse by name; never cached.
+            return _dropped_value_refusal(dropped, plan)
         if attempt == 1 and cache_key is not None:
             # 只缓存「严格校验也通过」的计划: 取值确实存在于这份数据。第二次 (非严格) 才跑通的不缓存,
             # 否则同一个零结果问题第二次会因命中缓存而与第一次不同。
