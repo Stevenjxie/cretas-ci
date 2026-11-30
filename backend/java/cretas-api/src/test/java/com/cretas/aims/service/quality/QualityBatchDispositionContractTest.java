@@ -1321,6 +1321,109 @@ class QualityBatchDispositionContractTest {
         assertThat(goods.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
     }
 
+    // ==================== SEC-XT-FOLLOW F3: 平台编号与工厂账号撞号 ====================
+
+    private static final Long COLLIDING_ID = 900L;
+
+    /** users 表里恰好有一个编号 900 的工厂员工; 平台管理员 900 不是他。 */
+    private void collidingFactoryUser() {
+        when(users.findById(COLLIDING_ID)).thenAnswer(call -> {
+            User user = new User();
+            user.setId(COLLIDING_ID);
+            user.setFactoryId("F001");
+            user.setRoleCode("operator");
+            user.setFullName("撞号的别厂员工");
+            return Optional.of(user);
+        });
+    }
+
+    private static com.cretas.aims.security.AuthenticatedActor.ActorScope platformAdmin900() {
+        return com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, COLLIDING_ID, null,
+                        "platform_admin"));
+    }
+
+    /** 决策审计里记下的执行人 (姓名, 角色), 按调用顺序。 */
+    private List<String[]> ruleExecutionActors() {
+        DecisionAuditService audit = (DecisionAuditService) ReflectionTestUtils.getField(ruleService,
+                "decisionAuditService");
+        org.mockito.ArgumentCaptor<String> name = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<String> role = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(audit, org.mockito.Mockito.atLeastOnce()).logRuleExecution(anyString(),
+                eq("ProductionBatch"), anyString(), anyMap(), anyMap(), anyList(), anyString(), eq(COLLIDING_ID),
+                name.capture(), role.capture());
+        List<String[]> actors = new java.util.ArrayList<>();
+        for (int i = 0; i < name.getAllValues().size(); i++) {
+            actors.add(new String[]{name.getAllValues().get(i), role.getAllValues().get(i)});
+        }
+        return actors;
+    }
+
+    @Test
+    @DisplayName("F3 recheckPlanRelease: 平台管理员 900 申请放行隔离成品 → 审计记平台身份, 不记成撞号的工厂员工")
+    void platformRecheckIsNotAuditedAsCollidingFactoryUser() {
+        collidingFactoryUser();
+        batch.setQualityStatus(QualityStatus.PASSED);
+        goods.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+        edge(batch.getId(), goods.getId());
+
+        try (var scope = platformAdmin900()) {
+            assertThat(controller.releaseHeldGoods(FACTORY, 100L, COLLIDING_ID).getData().getStatus())
+                    .isEqualTo("EXECUTED");
+        }
+
+        assertThat(goods.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+        assertThat(ruleExecutionActors()).singleElement().satisfies(actor -> {
+            assertThat(actor[0]).isEqualTo("平台管理员#900").isNotEqualTo("撞号的别厂员工");
+            assertThat(actor[1]).isEqualTo("platform_admin");
+        });
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findById(COLLIDING_ID);
+    }
+
+    @Test
+    @DisplayName("F3 recordRefusedPlanRelease: 平台管理员 900 申请被拒 → 拒绝审计记平台身份, 不记成撞号的工厂员工")
+    void platformRefusedRecheckIsNotAuditedAsCollidingFactoryUser() {
+        collidingFactoryUser();
+        inspect("qi-fail", "FAIL", "0");
+
+        try (var scope = platformAdmin900()) {
+            assertThatThrownBy(() -> controller.releaseHeldGoods(FACTORY, 100L, COLLIDING_ID))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("QUALITY_BATCH_NOT_PASSED"));
+        }
+
+        assertThat(ruleExecutionActors()).singleElement().satisfies(actor -> {
+            assertThat(actor[0]).isEqualTo("平台管理员#900").isNotEqualTo("撞号的别厂员工");
+            assertThat(actor[1]).isEqualTo("platform_admin");
+        });
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findById(COLLIDING_ID);
+    }
+
+    @Test
+    @DisplayName("F3 特批申请人: 平台管理员 900 提交特批 → 申请行记平台身份; 阴性对照: 本厂账号照常记本人")
+    void platformSpecialApprovalRequesterIsNotTheCollidingFactoryUser() {
+        collidingFactoryUser();
+        inspect("qi-fail", "FAIL", "80");
+
+        String approvalId;
+        try (var scope = platformAdmin900()) {
+            approvalId = specialApprovals().submitSpecialApproval(FACTORY, "qi-fail",
+                    specialRequest("CONDITIONAL_RELEASE"), COLLIDING_ID).getApprovalId();
+        }
+        DecisionAuditLog row = audits.get(approvalId);
+        assertThat(row.getExecutorId()).isEqualTo(COLLIDING_ID);
+        assertThat(row.getExecutorName()).isEqualTo("平台管理员#900").isNotEqualTo("撞号的别厂员工");
+        assertThat(row.getExecutorRole()).isEqualTo("platform_admin");
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findById(COLLIDING_ID);
+
+        // 阴性对照: 本厂质检员提交, 取的是本厂账号
+        String own = specialApprovals().submitSpecialApproval(FACTORY, "qi-fail",
+                specialRequest("CONDITIONAL_RELEASE"), INSPECTOR).getApprovalId();
+        assertThat(audits.get(own).getExecutorName()).isEqualTo("质量");
+        org.mockito.Mockito.verify(users).findByIdAndFactoryId(INSPECTOR, FACTORY);
+    }
+
     // ==================== #1548 第二轮审查 ====================
 
     @Test

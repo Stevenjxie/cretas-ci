@@ -91,6 +91,20 @@ public interface PurchaseService {
                                       String notes);
 
     /**
+     * AI 审批工具专用 (SEC-XT-FOLLOW F6): 锁住业务单后由引擎核对 {@code expectedNodeId} 仍是当前节点,
+     * 变了 409 {@code OA_TASK_NODE_CHANGED}; 锁内实例已结束 409 {@code OA_TASK_ALREADY_ENDED},
+     * 不原样返回当成功。{@code expectedNodeId} 为空同样 409, 不按当前节点猜。
+     */
+    PurchaseOrder applyWorkflowActionAtNode(String factoryId,
+                                            String orderId,
+                                            String instanceId,
+                                            Long actorId,
+                                            String actorRole,
+                                            String expectedNodeId,
+                                            HistoryAction action,
+                                            String notes);
+
+    /**
      * F006 demo-only approval boundary.  The implementation revalidates the
      * demo tenant, role, order marker, actor and APPROVE action before entering
      * the ordinary workflow transition kernel.

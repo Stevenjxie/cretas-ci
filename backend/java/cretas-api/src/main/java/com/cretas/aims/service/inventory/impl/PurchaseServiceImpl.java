@@ -1021,6 +1021,29 @@ public class PurchaseServiceImpl implements PurchaseService {
                 action, notes, false);
     }
 
+    @Override
+    @Transactional
+    @Loggable(module = "PURCHASE_ORDER", action = "OA_ACTION", entityType = "PurchaseOrder",
+              entityIdParam = "orderId")
+    public PurchaseOrder applyWorkflowActionAtNode(String factoryId,
+                                                   String orderId,
+                                                   String instanceId,
+                                                   Long actorId,
+                                                   String actorRole,
+                                                   String expectedNodeId,
+                                                   HistoryAction action,
+                                                   String notes) {
+        requireExpectedNode(expectedNodeId);
+        return applyWorkflowActionInternal(factoryId, orderId, instanceId, actorId, actorRole,
+                action, notes, false, expectedNodeId, true);
+    }
+
+    private static void requireExpectedNode(String expectedNodeId) {
+        if (expectedNodeId == null || expectedNodeId.isBlank()) {
+            throw WorkflowEngineService.taskNodeChanged();
+        }
+    }
+
     @org.springframework.beans.factory.annotation.Value("${cretas.demo-sandbox.node.enabled:false}")
     private boolean demoSandboxNodeEnabled;
     @org.springframework.beans.factory.annotation.Value("${cretas.demo-sandbox.node.factory-id:F006}")
@@ -1081,6 +1104,24 @@ public class PurchaseServiceImpl implements PurchaseService {
                                                        String notes,
                                                        boolean demoSelfApprovalBypass,
                                                        String expectedNodeId) {
+        return applyWorkflowActionInternal(factoryId, orderId, instanceId, actorId, actorRole,
+                action, notes, demoSelfApprovalBypass, expectedNodeId, false);
+    }
+
+    /**
+     * @param pinnedToExpectedNode true = AI 审批工具路径 (SEC-XT-FOLLOW F6): 锁内实例已结束返回 409,
+     *                             不当成功原样返回; 引擎在锁内按 {@code expectedNodeId} 核对当前节点。
+     */
+    private PurchaseOrder applyWorkflowActionInternal(String factoryId,
+                                                       String orderId,
+                                                       String instanceId,
+                                                       Long actorId,
+                                                       String actorRole,
+                                                       HistoryAction action,
+                                                       String notes,
+                                                       boolean demoSelfApprovalBypass,
+                                                       String expectedNodeId,
+                                                       boolean pinnedToExpectedNode) {
         PurchaseOrder order = purchaseOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("采购订单不存在: " + orderId));
         if (workflowEngine == null) {
@@ -1107,6 +1148,9 @@ public class PurchaseServiceImpl implements PurchaseService {
             validateDemoApprovalEligibility(order, factoryId, actorId, actorRole, action);
         }
         if (instance.getStatus() != InstanceStatus.RUNNING) {
+            if (pinnedToExpectedNode) {
+                throw WorkflowEngineService.actionOnEndedInstance(instance.getStatus());
+            }
             // Terminal replays are pure reads. Do not refresh approval timestamps,
             // append history, or bump the purchase-order version on a duplicate action.
             return order;
@@ -1122,8 +1166,9 @@ public class PurchaseServiceImpl implements PurchaseService {
         if (action == HistoryAction.REJECT && (notes == null || notes.isBlank())) {
             throw new BusinessException(422, "驳回采购单必须填写原因").withHintTarget("notes");
         }
-        ApprovalWorkflowInstance updated = workflowEngine.transitionNode(
-                instanceId, actorId, actorRole, action, notes);
+        ApprovalWorkflowInstance updated = pinnedToExpectedNode
+                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         projectWorkflowState(order, updated, actorId);
         return saveAndAnnounceSupplyChange(order);
     }
