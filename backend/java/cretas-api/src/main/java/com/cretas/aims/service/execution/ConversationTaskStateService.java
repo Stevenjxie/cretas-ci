@@ -52,6 +52,9 @@ public class ConversationTaskStateService {
 
     private final ConversationSessionRepository sessions;
 
+    @Autowired
+    private WriteConversationAdmission writeConversationAdmission;
+
     @Value("${cretas.ai.task-state.enabled:false}")
     private boolean enabled;
 
@@ -114,7 +117,8 @@ public class ConversationTaskStateService {
     }
 
     /** 恢复的结果: 会话 (已回到 ACTIVE) 与要对用户说的话。 */
-    public record Resumed(ConversationSession session, String message) {
+    public record Resumed(ConversationSession session, String message, boolean denied) {
+        public Resumed(ConversationSession session, String message) { this(session, message, false); }
     }
 
     /**
@@ -224,7 +228,13 @@ public class ConversationTaskStateService {
                                        Function<String, List<String>> intentNames,
                                        BiFunction<String, String, String> paramLabels) {
         if (!isEnabledFor(factoryId)) return Optional.empty();
-        return TaskContinuationRule.resumeTarget(input, stack(factoryId, userId), phraseIntent, intentNames)
+        Optional<ConversationSession> target = TaskContinuationRule.resumeTarget(input,
+                peek(factoryId, userId), phraseIntent, intentNames);
+        if (target.isEmpty()) return Optional.empty();
+        var denied = writeConversationAdmission.byIntent(factoryId, userId, target.get().getKnownIntentCode());
+        if (denied.isPresent()) return Optional.of(new Resumed(target.get(), denied.get(), true));
+        return stack(factoryId, userId).stream()
+                .filter(s -> s.getSessionId().equals(target.get().getSessionId())).findFirst()
                 .flatMap(session -> resume(session, intentNames, paramLabels));
     }
 
@@ -238,10 +248,24 @@ public class ConversationTaskStateService {
                 || input == null || input.isBlank() || TaskContinuationRule.containsValue(input)) {
             return Optional.empty();
         }
+        Optional<ConversationSession> target = peek(factoryId, userId).stream()
+                .filter(session -> intentCode.equals(session.getKnownIntentCode())).findFirst();
+        if (target.isEmpty()) return Optional.empty();
+        var denied = writeConversationAdmission.byIntent(factoryId, userId, target.get().getKnownIntentCode());
+        if (denied.isPresent()) return Optional.of(new Resumed(target.get(), denied.get(), true));
         return stack(factoryId, userId).stream()
-                .filter(session -> intentCode.equals(session.getKnownIntentCode()))
+                .filter(session -> session.getSessionId().equals(target.get().getSessionId()))
                 .findFirst()
                 .flatMap(session -> resume(session, intentNames, paramLabels));
+    }
+
+    private List<ConversationSession> peek(String factoryId, Long userId) {
+        if (factoryId == null || userId == null) return List.of();
+        return sessions.findSuspendedByFactoryAndUser(factoryId, userId).stream()
+                .filter(s -> factoryId.equals(s.getFactoryId()) && userId.equals(s.getUserId()))
+                .sorted(Comparator.comparing(ConversationSession::getSuspendedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
     }
 
     private Optional<Resumed> resume(ConversationSession session, Function<String, List<String>> intentNames,
@@ -285,7 +309,11 @@ public class ConversationTaskStateService {
                 }
             }
             boolean withholdNumbers = secrecy == null || secrecy.isOn(factoryId, SecrecyItem.PROCESS_SECRET);
-            return TaskStateSummary.build(current, stack(factoryId, userId), withholdNumbers);
+            LocalDateTime cutoff = clock.get().minus(SUSPENDED_MAX_AGE);
+            List<ConversationSession> live = peek(factoryId, userId).stream()
+                    .filter(s -> s.getSuspendedAt() != null && !s.getSuspendedAt().isBefore(cutoff))
+                    .toList();
+            return TaskStateSummary.build(current, live, withholdNumbers);
         } catch (RuntimeException e) {
             log.warn("[TaskState] 摘要生成失败, 本轮不带任务状态: {}", e.getMessage());
             return Map.of();

@@ -49,6 +49,8 @@ class ConversationSlotAnswerGroundingContractTest {
                 .thenAnswer(inv -> Optional.ofNullable(saved.get()));
         service = new ConversationServiceImpl(repo, mock(AIIntentConfigRepository.class),
                 mock(ExpressionLearningService.class), llm);
+        ReflectionTestUtils.setField(service, "writeConversationAdmission",
+                mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(service, "maxRounds", 5);
         ReflectionTestUtils.setField(service, "timeoutMinutes", 10);
     }

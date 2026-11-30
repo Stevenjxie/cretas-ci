@@ -78,6 +78,8 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Service
 public class SseStreamingService {
+    @Autowired
+    private WriteConversationAdmission writeConversationAdmission;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
@@ -595,6 +597,16 @@ public class SseStreamingService {
             }
             if (!factoryPackConstrained && explicitIntent.isPresent()) {
                 AIIntentConfig intent = explicitIntent.get();
+                if (intent.getToolName() != null) {
+                    ToolExecutor tool = toolRegistry.getExecutor(intent.getToolName()).orElse(null);
+                    if (tool != null && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+                        var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+                        if (denied.isPresent()) {
+                            streamNoPermission(emitter, intent, denied.get(), startTime);
+                            return;
+                        }
+                    }
+                }
                 sendSseEvent(emitter, "intent_recognized", intentRecognizedEvent(intent, 1.0d,
                         "EXPLICIT"));
                 recordClarificationSelection(factoryId, userId, userRole, request, intent);
@@ -900,6 +912,17 @@ public class SseStreamingService {
             if (intentDenied != null) {
                 streamNoPermission(emitter, intent, intentDenied, startTime);
                 return;
+            }
+            // A bound write tool must pass the same RBAC gate as execution before any
+            // parameter extraction, clarification, task resume, or confirmation card.
+            ToolExecutor admissionTool = intent.getToolName() == null ? null
+                    : toolRegistry.getExecutor(intent.getToolName()).orElse(null);
+            if (admissionTool != null && admissionTool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+                var denied = writeConversationAdmission.check(admissionTool, factoryId, userId, intent);
+                if (denied.isPresent()) {
+                    streamNoPermission(emitter, intent, denied.get(), startTime);
+                    return;
+                }
             }
             IntentExecuteResponse readModeBlocked = IntentTurnSharedSteps.readModeWriteBlocked(
                     request, intent, intentAccessModeFilter, writeGuardService);
@@ -1683,6 +1706,13 @@ public class SseStreamingService {
         }
         com.cretas.aims.entity.conversation.ConversationSession session = open.get();
         String slotSessionId = session.getSessionId();
+        var slotDenied = writeConversationAdmission.byIntent(factoryId, userId, session.getKnownIntentCode());
+        if (slotDenied.isPresent()) {
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(slotDenied.get()).formattedText(slotDenied.get())
+                    .executedAt(LocalDateTime.now()).build(), startTime);
+            return true;
+        }
         if (SupplierComparisonReadIntent.CODE.equals(session.getKnownIntentCode())
                 && streamSupplierSlotAdmissionDenied(emitter, factoryId, session.getKnownIntentCode(),
                 userId, userRole, startTime)) {
@@ -1744,6 +1774,10 @@ public class SseStreamingService {
 
         com.cretas.aims.service.ConversationService.ConversationResponse reply =
                 conversationService.continueConversation(factoryId, userId, slotSessionId, request.getUserInput());
+        if (reply != null && reply.getMessage() != null && reply.getMessage().startsWith("没有权限")) {
+            streamNoPermission(emitter, intent, reply.getMessage(), startTime);
+            return true;
+        }
         if (reply == null || reply.getStatus() == null
                 || reply.getStatus() == com.cretas.aims.entity.conversation.ConversationSession.SessionStatus.CANCELLED
                 || reply.getStatus() == com.cretas.aims.entity.conversation.ConversationSession.SessionStatus.TIMEOUT) {
@@ -1855,11 +1889,21 @@ public class SseStreamingService {
                     : taskStateService.tryResumeSelectedTask(factoryId, userId, selectedCode, request.getUserInput(),
                             hasNewParameters, intentNames(factoryId), paramLabels(factoryId));
         } catch (Exception e) {
-            log.warn("[SSE][TaskResume] 恢复失败, 按新话识别: {}", e.getMessage());
-            return false;
+            log.warn("[SSE][TaskResume] 恢复或权限校验失败: {}", e.getMessage());
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message("没有权限继续，或权限校验暂不可用。")
+                    .formattedText("没有权限继续，或权限校验暂不可用。")
+                    .executedAt(LocalDateTime.now()).build(), startTime);
+            return true;
         }
         if (resumed.isEmpty()) {
             return false;
+        }
+        if (resumed.get().denied()) {
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(resumed.get().message()).formattedText(resumed.get().message())
+                    .executedAt(LocalDateTime.now()).build(), startTime);
+            return true;
         }
         com.cretas.aims.entity.conversation.ConversationSession session = resumed.get().session();
         streamTerminalResponse(emitter, IntentExecuteResponse.builder()

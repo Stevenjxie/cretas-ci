@@ -90,6 +90,8 @@ class OrdinaryEntryTaskStateContractTest {
         ConversationSessionRepository repo = inMemorySessions();
         conversations = new ConversationServiceImpl(
                 repo, mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -110,8 +112,9 @@ class OrdinaryEntryTaskStateContractTest {
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
 
         taskState = new ConversationTaskStateService(repo);
+        ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
         taskState.setEnabled(true);
-        OrdinaryEntryPipeline.bind(orchestrator, taskState);
+        OrdinaryEntryPipeline.bind(orchestrator, taskState, admission);
 
         ToolExecutor tool = mock(ToolExecutor.class);
         when(tool.getToolName()).thenReturn("work_process_task_complete");

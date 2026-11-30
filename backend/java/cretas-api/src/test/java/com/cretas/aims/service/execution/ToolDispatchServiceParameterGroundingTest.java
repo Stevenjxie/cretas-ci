@@ -94,6 +94,7 @@ class ToolDispatchServiceParameterGroundingTest {
         dispatch = new ToolDispatchService(registry, mapper, llm, redundancy,
                 mock(SelfCorrectionService.class), correctionAgent, mock(ExternalVerifierService.class),
                 validator, learning);
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokenService);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuard);
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);

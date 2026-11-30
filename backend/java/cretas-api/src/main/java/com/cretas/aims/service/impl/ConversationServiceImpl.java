@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class ConversationServiceImpl implements ConversationService {
+    @Autowired
+    private com.cretas.aims.service.execution.WriteConversationAdmission writeConversationAdmission;
 
     private final ConversationSessionRepository sessionRepository;
     private final AIIntentConfigRepository intentConfigRepository;
@@ -144,6 +146,10 @@ public class ConversationServiceImpl implements ConversationService {
             List<RequiredParameter> requiredParameters,
             List<String> clarificationQuestions,
             Map<String, Object> alreadyCollected) {
+
+        var denied = writeConversationAdmission.byIntent(factoryId, userId, intentCode);
+        if (denied.isPresent()) return ConversationResponse.builder().completed(false)
+                .status(SessionStatus.CANCELLED).message(denied.get()).build();
 
         log.info("开始参数收集对话: factory={}, user={}, intent={}, params={}",
                 factoryId, userId, intentCode, requiredParameters.size());
@@ -393,6 +399,12 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         ConversationSession session = optSession.get();
+
+        if (session.isParameterCollectionMode()) {
+            var denied = writeConversationAdmission.byIntent(factoryId, userId, session.getKnownIntentCode());
+            if (denied.isPresent()) return ConversationResponse.builder().sessionId(sessionId)
+                    .status(session.getStatus()).completed(false).message(denied.get()).build();
+        }
 
         // 检查会话状态
         if (session.isExpired()) {

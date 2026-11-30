@@ -215,6 +215,7 @@ class ToolDispatchServiceLastActionTest {
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuard);
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
