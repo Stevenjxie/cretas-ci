@@ -56,8 +56,8 @@ class TenantScopedLookupAstContractTest {
             "ShipmentRecordRepository", Map.of(),
             "ConversionRepository", Map.of(),
             "EmployeeWorkSessionRepository", Map.of(),
-            // 新建时撞到已有编号就拒绝 (防 save 改写那一行), 不取数据
-            "BatchRelationRepository", Map.of("BatchRelationServiceImpl#createBatchRelation", 1));
+            // B262 N4: 新建忽略请求体编号, 不再按编号判存在
+            "BatchRelationRepository", Map.of());
 
     /** 「类/仓储」→ 例外「类#方法」及次数。 */
     private static final Map<String, Map<String, Integer>> CLEAN_PAIRS = Map.of(
@@ -68,6 +68,9 @@ class TenantScopedLookupAstContractTest {
             // 唯一入口, 取到后按全局 / 本厂 / 平台过滤
             "ScaleProtocolController/ScaleProtocolConfigRepository",
             Map.of("ScaleProtocolController#requireVisibleProtocol", 1),
+            // B261 ②: 秤设备入口唯一取协议处, 取到后按内置 / 本厂过滤
+            "ScaleDeviceController/ScaleProtocolConfigRepository",
+            Map.of("ScaleDeviceController#findUsableProtocol", 1),
             "SalesDeliveryBatchAllocationServiceImpl/SalesDeliveryItemRepository", Map.of(
                     // 这三处取到后按发货单判工厂 (见 DELIVERY_FACTORY_CHECKED)
                     "SalesDeliveryBatchAllocationServiceImpl#allocate", 1,

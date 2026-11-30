@@ -196,6 +196,21 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         this.applicationEventPublisher = applicationEventPublisher;
     }
 
+    /**
+     * 销售退货带了源单号就必须是本厂的销售订单 (B262 N3): 别厂订单与不存在的订单同一个 404,
+     * 不再静默 200 把别厂单号存进退货单和关联表。没带源单号的无货退款照旧。
+     */
+    private void requireOwnSourceSalesOrder(String factoryId, String sourceOrderId) {
+        if (sourceOrderId == null || sourceOrderId.isBlank()) {
+            return;
+        }
+        // 仓储是 JPA 仓储, 运行时恒在; 只有直接 new 服务的单测才为空 (与本类其它 salesOrderRepository 用法同一约定)
+        if (salesOrderRepository != null
+                && salesOrderRepository.findByIdAndFactoryId(sourceOrderId, factoryId).isEmpty()) {
+            throw new BusinessException(404, "源销售订单不存在").withCode("RETURN_SOURCE_ORDER_NOT_FOUND");
+        }
+    }
+
     @Override
     @Transactional
     public ReturnOrder createReturnOrder(String factoryId, CreateReturnOrderRequest request, Long userId) {
@@ -217,6 +232,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         if (physicalSalesReturn && (request.getSourceOrderId() == null || request.getSourceOrderId().isBlank())) {
             throw salesReturnEvidenceError("销售实物退货必须关联源销售订单",
                     "请提供真实销售订单号后再登记实物退货；无货退款不需要入库证据");
+        }
+        if (returnType == ReturnType.SALES_RETURN) {
+            requireOwnSourceSalesOrder(factoryId, request.getSourceOrderId());
         }
         Map<Integer, ShippedLinePrice> shippedPriceByLine = new HashMap<>();
         if (physicalSalesReturn) {

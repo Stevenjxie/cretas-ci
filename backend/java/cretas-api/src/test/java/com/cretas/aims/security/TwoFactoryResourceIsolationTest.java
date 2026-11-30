@@ -517,9 +517,16 @@ class TwoFactoryResourceIsolationTest {
                 .isEqualTo(404);
         assertThat(send(HttpMethod.DELETE, a.path("/batch-relations/" + b.relation), a.token, null).status())
                 .isEqualTo(404);
+        // B262 N4: 请求体 id 一律忽略 —— 别厂已有编号与不存在编号同一个响应, 都落新编号
         Reply hijack = send(HttpMethod.POST, a.path("/batch-relations"), a.token, "{\"id\":\"" + b.relation
-                + "\",\"productionBatchId\":77,\"materialBatchId\":\"MB-NEW\",\"quantityUsed\":1,\"unit\":\"kg\"}");
-        assertThat(hijack.status()).as(hijack.body()).isEqualTo(400);
+                + "\",\"productionBatchId\":77,\"materialBatchId\":\"MB-HIJACK\",\"quantityUsed\":1,\"unit\":\"kg\"}");
+        Reply unknownId = send(HttpMethod.POST, a.path("/batch-relations"), a.token, "{\"id\":\"NO-SUCH-ID-" + a.factory
+                + "\",\"productionBatchId\":77,\"materialBatchId\":\"MB-UNKNOWN\",\"quantityUsed\":1,\"unit\":\"kg\"}");
+        assertThat(hijack.status()).as(hijack.body()).isEqualTo(200);
+        assertThat(unknownId.status()).as(unknownId.body()).isEqualTo(hijack.status());
+        assertThat(jdbc.queryForList("select id from batch_relations where factory_id = ? and material_batch_id in (?, ?)",
+                String.class, a.factory, "MB-HIJACK", "MB-UNKNOWN"))
+                .hasSize(2).doesNotContain(b.relation, "NO-SUCH-ID-" + a.factory);
 
         BatchRelation untouched = batchRelations.findById(b.relation).orElseThrow();
         assertThat(untouched.getFactoryId()).isEqualTo(b.factory);
@@ -566,6 +573,24 @@ class TwoFactoryResourceIsolationTest {
                 String.format(dto, a.material, a.product));
         assertThat(own.status()).as(own.body()).isEqualTo(200);
         assertThat(own.body()).contains("原料-" + a.factory);
+
+        // B262 N5: 历史上引用了别厂原料 / 产品编号的本厂脏行, 详情和列表都不显示别厂名字
+        MaterialProductConversion dirty = new MaterialProductConversion();
+        dirty.setId("CV-DIRTY-" + a.factory);
+        dirty.setFactoryId(a.factory);
+        dirty.setMaterialTypeId(b.material);
+        dirty.setProductTypeId(b.product);
+        dirty.setConversionRate(new BigDecimal("0.3"));
+        dirty.setIsActive(true);
+        save(dirty);
+        Reply dirtyDetail = get(a.path("/conversions/" + dirty.getId()), a.token);
+        assertThat(dirtyDetail.status()).as(dirtyDetail.body()).isEqualTo(200);
+        assertThat(dirtyDetail.body()).doesNotContain("原料-" + b.factory).doesNotContain("产品-" + b.factory);
+        Reply dirtyList = get(a.path("/conversions?page=1&size=50"), a.token);
+        assertThat(dirtyList.status()).as(dirtyList.body()).isEqualTo(200);
+        assertThat(dirtyList.body()).contains(dirty.getId())
+                .doesNotContain("原料-" + b.factory).doesNotContain("产品-" + b.factory)
+                .contains("原料-" + a.factory);
     }
 
     @Test
@@ -652,10 +677,17 @@ class TwoFactoryResourceIsolationTest {
         String create = "{\"returnType\":\"SALES_RETURN\",\"counterpartyId\":\"%s\",\"sourceOrderId\":\"%s\","
                 + "\"returnDate\":\"" + LocalDate.now() + "\",\"withGoods\":false,\"reason\":\"退款\","
                 + "\"items\":[{\"productTypeId\":\"%s\",\"itemName\":\"产品\",\"quantity\":1,\"unit\":\"box\",\"unitPrice\":100}]}";
+        // B262 N3: 别厂源单号与不存在的源单号同一个 404, 不落单
+        Integer before = jdbc.queryForObject("select count(*) from return_orders where factory_id = ?", Integer.class, a.factory);
         Reply cross = send(HttpMethod.POST, a.path("/return-orders"), a.token,
                 String.format(create, a.customer, b.salesOrder, a.product));
-        assertThat(cross.status()).as(cross.body()).isEqualTo(200);
-        assertThat(taxOf(a, b.salesOrder)).as("别厂订单的 13% 不能算进来").isEqualByComparingTo("0");
+        Reply missing = send(HttpMethod.POST, a.path("/return-orders"), a.token,
+                String.format(create, a.customer, "SO-NO-SUCH-" + a.factory, a.product));
+        assertThat(cross.status()).as(cross.body()).isEqualTo(404);
+        assertThat(missing.status()).as(missing.body()).isEqualTo(404);
+        assertThat(cross.body()).doesNotContain("SO-" + b.factory);
+        assertThat(jdbc.queryForObject("select count(*) from return_orders where factory_id = ?", Integer.class, a.factory))
+                .as("拒绝时不落单").isEqualTo(before);
         Reply mine = send(HttpMethod.POST, a.path("/return-orders"), a.token,
                 String.format(create, a.customer, a.salesOrder, a.product));
         assertThat(mine.status()).as(mine.body()).isEqualTo(200);

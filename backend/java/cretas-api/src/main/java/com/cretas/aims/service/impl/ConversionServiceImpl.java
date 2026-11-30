@@ -201,8 +201,8 @@ public class ConversionServiceImpl implements ConversionService {
     @Transactional(readOnly = true)
     public ConversionDTO getConversion(String factoryId, String id) {
         MaterialProductConversion conversion = requireConversion(factoryId, id);
-        RawMaterialType materialType = materialTypeRepository.findById(conversion.getMaterialTypeId()).orElse(null);
-        ProductType productType = productTypeRepository.findById(conversion.getProductTypeId()).orElse(null);
+        RawMaterialType materialType = ownMaterial(factoryId, conversion.getMaterialTypeId()).orElse(null);
+        ProductType productType = ownProduct(factoryId, conversion.getProductTypeId()).orElse(null);
         return convertToDTO(conversion, materialType, productType);
     }
 
@@ -224,9 +224,9 @@ public class ConversionServiceImpl implements ConversionService {
                 .map(MaterialProductConversion::getProductTypeId)
                 .collect(Collectors.toSet());
 
-        Map<String, RawMaterialType> materialTypeMap = materialTypeRepository.findAllById(materialTypeIds).stream()
+        Map<String, RawMaterialType> materialTypeMap = ownMaterials(factoryId, materialTypeIds).stream()
                 .collect(Collectors.toMap(RawMaterialType::getId, m -> m));
-        Map<String, ProductType> productTypeMap = productTypeRepository.findAllById(productTypeIds).stream()
+        Map<String, ProductType> productTypeMap = ownProducts(factoryId, productTypeIds).stream()
                 .collect(Collectors.toMap(ProductType::getId, p -> p));
 
         List<ConversionDTO> dtos = page.getContent().stream()
@@ -249,11 +249,11 @@ public class ConversionServiceImpl implements ConversionService {
                 factoryId, materialTypeId);
 
         // 批量预加载 - 避免N+1查询
-        RawMaterialType materialType = materialTypeRepository.findById(materialTypeId).orElse(null);
+        RawMaterialType materialType = ownMaterial(factoryId, materialTypeId).orElse(null);
         Set<String> productTypeIds = conversions.stream()
                 .map(MaterialProductConversion::getProductTypeId)
                 .collect(Collectors.toSet());
-        Map<String, ProductType> productTypeMap = productTypeRepository.findAllById(productTypeIds).stream()
+        Map<String, ProductType> productTypeMap = ownProducts(factoryId, productTypeIds).stream()
                 .collect(Collectors.toMap(ProductType::getId, p -> p));
 
         return conversions.stream()
@@ -273,11 +273,11 @@ public class ConversionServiceImpl implements ConversionService {
                 factoryId, productTypeId);
 
         // 批量预加载 - 避免N+1查询
-        ProductType productType = productTypeRepository.findById(productTypeId).orElse(null);
+        ProductType productType = ownProduct(factoryId, productTypeId).orElse(null);
         Set<String> materialTypeIds = conversions.stream()
                 .map(MaterialProductConversion::getMaterialTypeId)
                 .collect(Collectors.toSet());
-        Map<String, RawMaterialType> materialTypeMap = materialTypeRepository.findAllById(materialTypeIds).stream()
+        Map<String, RawMaterialType> materialTypeMap = ownMaterials(factoryId, materialTypeIds).stream()
                 .collect(Collectors.toMap(RawMaterialType::getId, m -> m));
 
         return conversions.stream()
@@ -299,8 +299,8 @@ public class ConversionServiceImpl implements ConversionService {
                 .orElseThrow(() -> new BusinessException(404, "未找到对应的转换率配置")
                         .withHint("请先创建对应的原材料-产品转换率配置"));
 
-        RawMaterialType materialType = materialTypeRepository.findById(materialTypeId).orElse(null);
-        ProductType productType = productTypeRepository.findById(productTypeId).orElse(null);
+        RawMaterialType materialType = ownMaterial(factoryId, materialTypeId).orElse(null);
+        ProductType productType = ownProduct(factoryId, productTypeId).orElse(null);
 
         return convertToDTO(conversion, materialType, productType);
     }
@@ -319,7 +319,7 @@ public class ConversionServiceImpl implements ConversionService {
         Set<String> materialTypeIds = conversions.stream()
                 .map(MaterialProductConversion::getMaterialTypeId)
                 .collect(Collectors.toSet());
-        Map<String, RawMaterialType> materialTypeMap = materialTypeRepository.findAllById(materialTypeIds).stream()
+        Map<String, RawMaterialType> materialTypeMap = ownMaterials(factoryId, materialTypeIds).stream()
                 .collect(Collectors.toMap(RawMaterialType::getId, m -> m));
 
         return conversions.stream()
@@ -363,7 +363,7 @@ public class ConversionServiceImpl implements ConversionService {
         Set<String> productTypeIds = conversions.stream()
                 .map(MaterialProductConversion::getProductTypeId)
                 .collect(Collectors.toSet());
-        Map<String, ProductType> productTypeMap = productTypeRepository.findAllById(productTypeIds).stream()
+        Map<String, ProductType> productTypeMap = ownProducts(factoryId, productTypeIds).stream()
                 .collect(Collectors.toMap(ProductType::getId, p -> p));
 
         return conversions.stream()
@@ -457,9 +457,9 @@ public class ConversionServiceImpl implements ConversionService {
                 .map(MaterialProductConversion::getProductTypeId)
                 .collect(Collectors.toSet());
 
-        Map<String, RawMaterialType> materialTypeMap = materialTypeRepository.findAllById(materialTypeIds).stream()
+        Map<String, RawMaterialType> materialTypeMap = ownMaterials(factoryId, materialTypeIds).stream()
                 .collect(Collectors.toMap(RawMaterialType::getId, m -> m));
-        Map<String, ProductType> productTypeMap = productTypeRepository.findAllById(productTypeIds).stream()
+        Map<String, ProductType> productTypeMap = ownProducts(factoryId, productTypeIds).stream()
                 .collect(Collectors.toMap(ProductType::getId, p -> p));
 
         return conversions.stream()
@@ -783,9 +783,9 @@ public class ConversionServiceImpl implements ConversionService {
         // 批量预加载材料和产品类型名称
         Set<String> materialTypeIds = histories.stream().map(ConversionChangeHistory::getMaterialTypeId).collect(Collectors.toSet());
         Set<String> productTypeIds = histories.stream().map(ConversionChangeHistory::getProductTypeId).collect(Collectors.toSet());
-        Map<String, String> materialTypeNames = materialTypeRepository.findAllById(materialTypeIds).stream()
+        Map<String, String> materialTypeNames = ownMaterials(factoryId, materialTypeIds).stream()
                 .collect(Collectors.toMap(RawMaterialType::getId, RawMaterialType::getName));
-        Map<String, String> productTypeNames = productTypeRepository.findAllById(productTypeIds).stream()
+        Map<String, String> productTypeNames = ownProducts(factoryId, productTypeIds).stream()
                 .collect(Collectors.toMap(ProductType::getId, ProductType::getName));
 
         List<ConversionHistoryAnalysisDTO.ConversionTrend> trends = byConversion.entrySet().stream()
@@ -953,9 +953,9 @@ public class ConversionServiceImpl implements ConversionService {
         }
 
         // 获取材料和产品类型名称
-        materialTypeRepository.findById(history.getMaterialTypeId())
+        ownMaterial(history.getFactoryId(), history.getMaterialTypeId())
                 .ifPresent(mt -> dto.setMaterialTypeName(mt.getName()));
-        productTypeRepository.findById(history.getProductTypeId())
+        ownProduct(history.getFactoryId(), history.getProductTypeId())
                 .ifPresent(pt -> dto.setProductTypeName(pt.getName()));
 
         // 获取操作人用户名
@@ -965,5 +965,35 @@ public class ConversionServiceImpl implements ConversionService {
         }
 
         return dto;
+    }
+
+    // ==================== 名称展示只取本厂 (B262 N5) ====================
+    // 转换率与历史行展示原料 / 产品名时只认本厂的行: 历史上引用了别厂编号的脏行显示为无名称,
+    // 不再按编号取到别厂的名字。
+
+    private java.util.Optional<RawMaterialType> ownMaterial(String factoryId, String id) {
+        if (factoryId == null || id == null) return java.util.Optional.empty();
+        return materialTypeRepository.findByIdAndFactoryId(id, factoryId);
+    }
+
+    private java.util.Optional<ProductType> ownProduct(String factoryId, String id) {
+        if (factoryId == null || id == null) return java.util.Optional.empty();
+        return productTypeRepository.findByIdAndFactoryId(id, factoryId);
+    }
+
+    private List<RawMaterialType> ownMaterials(String factoryId, java.util.Collection<String> ids) {
+        List<RawMaterialType> own = new java.util.ArrayList<>();
+        materialTypeRepository.findAllById(ids).forEach(m -> {
+            if (factoryId != null && factoryId.equals(m.getFactoryId())) own.add(m);
+        });
+        return own;
+    }
+
+    private List<ProductType> ownProducts(String factoryId, java.util.Collection<String> ids) {
+        List<ProductType> own = new java.util.ArrayList<>();
+        productTypeRepository.findAllById(ids).forEach(p -> {
+            if (factoryId != null && factoryId.equals(p.getFactoryId())) own.add(p);
+        });
+        return own;
     }
 }
