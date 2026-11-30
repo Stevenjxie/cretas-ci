@@ -486,6 +486,8 @@ class CustomerListToolAiPathPermissionTest {
             Set.of("sales:read_write", "sales:read", "finance:read_write", "finance:read");
 
     private static final Map<String, String> REGISTERED_NOT_GATED = Map.of(
+            "production_demand_query", "生产缺产查询允许生产角色；客户字段按客户创建人范围投影，无法确认时不显示。",
+            "shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。",
             "customer_stats",
             "默认分支是 getOverallCustomerStatistics + 两张分布表 —— 那三个 HTTP 端点按档 C 留开; "
                     + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式",

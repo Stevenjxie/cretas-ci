@@ -195,7 +195,7 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         for (String cid : affectedCustomerIds) {
             if (collected >= sampleLimit) break;
             Optional<Customer> cOpt = customerRepository.findByIdAndFactoryId(cid, factoryId);
-            cOpt.filter(c -> visibleOwners == null || (c.getCreatedBy() != null && visibleOwners.contains(c.getCreatedBy())))
+            cOpt.filter(c -> com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, visibleOwners))
                     .map(Customer::getName).ifPresent(sampleNames::add);
             collected++;
         }
@@ -272,12 +272,9 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         int sentCount = 0;
         int failedCount = 0;
         for (String cid : affectedCustomerIds) {
-            Optional<Customer> cOpt = customerRepository.findByIdAndFactoryId(cid, factoryId);
-            String customerName = cOpt.map(Customer::getName).orElse("尊敬的客户");
-            String body = userMessage != null && !userMessage.isBlank()
-                    ? userMessage
-                    : String.format(SMS_TEMPLATE, factoryId, customerName, batchNumber,
-                            event.getTriggerReason());
+            // Factory broadcasts reach every employee; neither customer data nor free text belongs here.
+            String body = String.format("批次 %s，涉及 %d 家客户，详情见召回单", batchNumber,
+                    affectedCustomerIds.size());
             try {
                 // 简化: 用 broadcastFactory 而非 notifyUser (Customer 不一定有内部 userId)
                 // 实际场景: 接 SMS gateway 用 customer.phone

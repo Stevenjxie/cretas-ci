@@ -28,6 +28,6 @@ public class ShipmentPendingTodayTool extends AbstractBusinessTool {
     }
     @Override protected List<String> getRequiredParameters() { return List.of(); }
     @Override protected Map<String,Object> doExecute(String factoryId, Map<String,Object> params, Map<String,Object> context) {
-        return shipments.queryTodayPendingShipments(factoryId);
+        return shipments.queryTodayPendingShipments(factoryId, context);
     }
 }

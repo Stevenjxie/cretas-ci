@@ -25,6 +25,8 @@ import java.util.Map;
 @Slf4j
 @Component
 public class InvoiceStatusTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     @Autowired
     private InvoiceRecordRepository invoiceRecordRepository;
@@ -64,6 +66,7 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
                                              Map<String, Object> context) throws Exception {
         String invoiceId = getString(params, "invoiceId");
         String salesOrderId = getString(params, "salesOrderId");
+        var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
 
         if ((invoiceId == null || invoiceId.isBlank())
                 && (salesOrderId == null || salesOrderId.isBlank())) {
@@ -74,7 +77,7 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         if (invoiceId != null && !invoiceId.isBlank()) {
             InvoiceRecord record = invoiceService.getInvoice(factoryId, invoiceId);
             return buildSimpleResult("开票记录查询完成",
-                    Map.of("invoices", List.of(toSummary(record))));
+                    Map.of("invoices", List.of(toSummary(factoryId, record, owners))));
         }
 
         // salesOrderId — 返回该订单下所有 invoice,按 createdAt desc
@@ -87,7 +90,7 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         }
         List<Map<String, Object>> summaries = new ArrayList<>();
         for (InvoiceRecord r : records) {
-            summaries.add(toSummary(r));
+            summaries.add(toSummary(factoryId, r, owners));
         }
         summaries.sort(Comparator.comparing(m -> ((String) m.get("createdAt")),
                 Comparator.nullsLast(Comparator.reverseOrder())));
@@ -100,12 +103,14 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
      * Convert InvoiceRecord to LLM-friendly summary.
      * LinkedHashMap 保 key order 稳定输出。
      */
-    private Map<String, Object> toSummary(InvoiceRecord r) {
+    private Map<String, Object> toSummary(String factoryId, InvoiceRecord r, List<Long> owners) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("invoiceId", r.getId());
         m.put("invoiceNumber", r.getInvoiceNumber());
         m.put("salesOrderId", r.getSalesOrderId());
         m.put("customerName", r.getCustomerName());
+        m.put("customerId", r.getCustomerId());
+        com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, m, owners, customerRepository);
         m.put("status", r.getStatus() != null ? r.getStatus().name() : null);
         m.put("invoiceType", r.getInvoiceType() != null ? r.getInvoiceType().name() : null);
         m.put("amount", r.getAmount());

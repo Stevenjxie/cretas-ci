@@ -211,6 +211,10 @@ class RushOrderImpactToolDataContractTest {
         ReflectionTestUtils.setField(tool, "materialAssessor", assessor);
         ReflectionTestUtils.setField(tool, "insertSlotRepository", slots);
         ReflectionTestUtils.setField(tool, "urgentInsertService", service);
+        var customerScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        org.mockito.Mockito.lenient().when(customerScope.recordAccessForExecution(any(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
+        ReflectionTestUtils.setField(tool, "businessRowScope", customerScope);
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper().findAndRegisterModules());
     }
 
@@ -277,6 +281,23 @@ class RushOrderImpactToolDataContractTest {
     }
 
     // ------------------------------------------------------------------ 场景
+
+    @Test
+    void impactEntryHidesUnattributableCustomersForRestrictedScope() throws Exception {
+        stock.put("QA-RM-NJ", new BigDecimal("1800"));
+        stock.put("QA-RM-JL", new BigDecimal("150"));
+        slotThursdayMorning();
+        pendingPlans.add(plan("QA-PLAN-A", "QA-PP-A", LocalDateTime.of(2026, 11, 19, 10, 0),
+                LocalDateTime.of(2026, 11, 19, 16, 0), "QA-客户甲", LocalDate.of(2026, 11, 19)));
+        staffed(6, 4);
+        var scope = (com.cretas.aims.security.BusinessRowScope) ReflectionTestUtils.getField(tool, "businessRowScope");
+        when(scope.recordAccessForExecution(any(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(1L), "sales", true));
+        assertThat(run(SAID).toString()).contains("QA-PP-A").doesNotContain("QA-客户甲");
+        when(scope.recordAccessForExecution(any(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
+        assertThat(run(SAID).toString()).contains("QA-客户甲");
+    }
 
     @Test
     @DisplayName("缺料 + 挪原单: 2 吨 = 2000kg, 牛腱缺 700kg; 一号线 6 小时时段挤掉 2 张原单 (晚 6 小时 / 3 小时)")

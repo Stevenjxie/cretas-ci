@@ -162,7 +162,7 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
         return rows.stream().filter(row -> {
             Object id = row.get("counterpartyId");
             return id instanceof String customerId && customerRepository.findByIdAndFactoryId(customerId, factoryId)
-                    .filter(customer -> customer.getCreatedBy() != null && owners.contains(customer.getCreatedBy())).isPresent();
+                    .filter(customer -> com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer, owners)).isPresent();
         }).toList();
     }
 

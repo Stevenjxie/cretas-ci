@@ -139,13 +139,19 @@ class CustomerNotifyBatchToolTest {
         lenient().when(customerRepository.findByIdAndFactoryId("c1", FACTORY_ID))
                 .thenReturn(Optional.of(c));
 
-        Map<String, Object> params = Map.of("batchNumber", BATCH, "recallEventId", EVENT_ID);
-        Map<String, Object> result = invoke("doExecute", FACTORY_ID, params, ctx());
-        Map<String, Object> data = (Map<String, Object>) result.get("data");
+        var call = com.cretas.aims.ai.dto.ToolCall.builder().id("recall")
+                .function(com.cretas.aims.ai.dto.ToolCall.FunctionCall.builder().name(tool.getToolName())
+                        .arguments("{\"batchNumber\":\"" + BATCH + "\",\"recallEventId\":100,\"message\":\"鲜湘缘餐厅\"}").build()).build();
+        String response = tool.execute(call, ctx());
+        var data = objectMapper.readTree(response).path("data").path("data");
 
-        assertEquals(1, data.get("sentCount"));
-        verify(notificationService, times(1))
-                .broadcastFactory(anyString(), anyString(), anyString());
+        assertEquals(1, data.path("sentCount").asInt());
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationService, times(1)).broadcastFactory(anyString(), anyString(), body.capture());
+        assertTrue(body.getValue().contains(BATCH));
+        assertTrue(body.getValue().contains("1 家客户"));
+        assertTrue(body.getValue().contains("详情见召回单"));
+        assertFalse(body.getValue().contains("鲜湘缘餐厅"));
         verify(recallActionRepository, times(1)).save(any(RecallAction.class));
         verify(recallEventRepository, times(1)).save(any(RecallEvent.class));
         assertEquals("NOTIFYING", event.getStatus());  // INVESTIGATING → NOTIFYING
