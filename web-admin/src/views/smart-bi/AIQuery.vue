@@ -1082,6 +1082,7 @@ function incompleteMessage(reason: NonNullable<ChatMessage['incompleteReason']>)
 
 // 图表实例缓存
 const chartInstances: Map<string, echarts.ECharts> = new Map();
+const renderedAskCharts = new WeakMap<echarts.ECharts, Record<string, unknown>>();
 const refitChart = new WeakMap<echarts.ECharts, () => void>();
 
 // Container ref for ResizeObserver-based chart resize
@@ -1341,6 +1342,7 @@ async function tryJavaIntentChat(
   query: string,
   assistantId: string,
   pageRequest?: { action: PageAction; token: string; sessionId: string },
+  chartContext?: import('@/api/smartbi/analysis').AskChartContext,
 ): Promise<'handled' | 'fall-through'> {
   const idx = () => chatHistory.value.findIndex((m) => m.id === assistantId);
   const factoryId = authStore.factoryId;
@@ -1361,6 +1363,9 @@ async function tryJavaIntentChat(
       ? (operateSessionId.value || (operateSessionId.value = createChatSessionId()))
       : (javaIntentSessionId.value || getOrCreateChatSessionId()));
     const requestContext: Record<string, unknown> = {};
+    if (chartContext && !pageRequest && !isOperateTab) {
+      requestContext.askChartContext = { ...chartContext, session_id: intentSessionForRequest };
+    }
     if (analysisContinuation) {
     }
     if (ownerActionQuery) {
@@ -1762,6 +1767,38 @@ function lastAssistantAnswer(): ChatMessage | undefined {
   return undefined;
 }
 
+function precedingChartContext(uploadId: number | null, sessionId: string, automaticSource: boolean) {
+  const previous = lastAssistantAnswer();
+  if (!previous || previous.id === 'welcome' || (previous.sourceUploadId ?? null) !== uploadId
+      || Boolean(previous.analysisRequest?.autoSelectUpload) !== automaticSource) return undefined;
+  const config = previous.chartConfig;
+  const context: import('@/api/smartbi/analysis').AskChartContext = {
+    session_id: sessionId, upload_id: previous.autoSourceUploadId ?? uploadId,
+  };
+  const instance = chartInstances.get(previous.id);
+  const option = instance && renderedAskCharts.get(instance);
+  if (!option || !config || answerTable(previous.blocks)) return context;
+  const dimensionAxis = [option.xAxis, option.yAxis].flat().find(axis =>
+    axis && typeof axis === 'object' && 'data' in axis && Array.isArray(axis.data) && axis.data.length > 0);
+  const categories = extractChartLabels(option, config.type).filter(Boolean).slice(0, 50)
+    .map(label => label.slice(0, 120));
+  const dimension = dimensionAxis && 'name' in dimensionAxis ? String(dimensionAxis.name ?? '').slice(0, 120) : '';
+  if (categories.length) {
+    context.chart = {
+      dimension,
+      categories,
+      series: normalizeSeriesData(option, config.type).slice(0, 12).map(series => ({
+        name: (series.name ?? '').slice(0, 120),
+        values: series.data.slice(0, categories.length).map(point => {
+          const value = point && typeof point === 'object' && 'value' in point ? point.value : point;
+          return typeof value === 'number' && Number.isFinite(value) ? value : null;
+        }),
+      })),
+    };
+  }
+  return context;
+}
+
 // ── B473: 统一入口「等待用户选择 / 补参」只有这一份状态 ──────────────────────────
 // 服务端先问 (NEED_CLARIFICATION) 或缺参追问 (NEED_MORE_INFO / CONVERSATION_CONTINUE) 时记下:
 // 选项会话 id、那一轮的表、原话、页签。按钮点选与打字回复都只经 consumePendingTurn 消费;
@@ -1915,6 +1952,10 @@ async function sendMessage(
   if (!query) return;
   const uploadId = effectiveUploadId.value;
   const explicitlySelected = hasExplicitUpload.value;
+  const defaultSelected = uploadId !== null && uploadId === defaultUploadId.value;
+  const automaticSource = selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0;
+  const chartContext = !pageRequest && !templateCode && activeAiTab.value === 'consult'
+    ? precedingChartContext(uploadId, getOrCreateChatSessionId(), automaticSource) : undefined;
   // B473: 统一入口 (开关开 + 显式选具体表 + 非操作页写账号)。开关关 (或没读到) 时恒为 false, 其余与改前逐字相同。
   const unified = !pageRequest && !templateCode && unifiedEligibleNow(uploadId, explicitlySelected);
   // 按钮点选已在 onClarifyClick 经 consumePendingTurn 验过; 到这里仍不满足 = 终态失效, 不落旧路径。
@@ -1979,11 +2020,11 @@ async function sendMessage(
   isTyping.value = true;
 
   // An unbound factory turn goes through the same business decision as the panel.
-  const sourceBound = explicitlySelected || defaultUploadId.value !== null
+  const sourceBound = explicitlySelected || defaultSelected || automaticSource
     || (selectedUploadId.value === null && currentData.value.length > 0);
   const sourceRoute = chooseAiQueryRoute({ tab: activeAiTab.value, hasAnyWrite: hasAnyWrite.value, sourceBound });
   const intentResult = !pageRequest && (templateCode || explicitlySelected || sourceRoute === 'upload-analysis')
-    ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest);
+    ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest, chartContext);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
     isTyping.value = false;
@@ -2008,7 +2049,7 @@ async function sendMessage(
   // 统一入口恒为只读模式, 操作页的写类问题会被拦成「请切换到操作页」而死循环。
   // entrySessionId 只来自 pendingTurn (点选 / 打字回复), 用完回到聊天会话。
 
-  const autoSelectUpload = intentResult === 'fall-through' && !explicitlySelected;
+  const autoSelectUpload = !templateCode && !pageRequest && automaticSource && sourceRoute === 'upload-analysis';
   const requestParams = {
     query,
     templateCode,
@@ -2017,6 +2058,9 @@ async function sendMessage(
     table_type: autoSelectUpload ? undefined : currentTableType.value || undefined,
     uploadId: !autoSelectUpload && uploadId !== null ? String(uploadId) : undefined,
     uploadExplicitlySelected: !autoSelectUpload && uploadId !== null ? explicitlySelected : undefined,
+    sourceScope: defaultSelected ? 'default_upload' as const : undefined,
+    chartContext,
+    ...(intentResult === 'fall-through' && !sourceBound ? { allowTenantDataFallback: false } : {}),
     ...(autoSelectUpload ? { autoSelectUpload: true } : {}),
     history: historyForContext.length > 0 ? historyForContext : undefined,
     sessionId: entrySessionId ?? getOrCreateChatSessionId(),
@@ -2137,6 +2181,9 @@ function startAnalysisStream(
       const idx = getMessageIndex();
       if (idx !== -1) {
         const msg = chatHistory.value[idx];
+        if (result.uploadId && !msg.autoSourceLabel) {
+          msg.autoSourceLabel = dataSources.value.find(source => source.id === result.uploadId)?.fileName;
+        }
         // done carries the full answer, including any corrections made after streaming.
         const answerCorrected = (result as { answer_corrected?: boolean }).answer_corrected === true;
         const finalContent = result.answer || (!msg.loading && msg.content) || t('common.ask.analysisComplete');
@@ -2680,6 +2727,7 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig, conc
         const resolvedOption = processEChartsOptions(displayWeimeiMaterialData(chartConfig.option, factoryId.value) as Record<string, unknown>);
         normalizeChartLayout(resolvedOption, width, timeSeries, conclusion);
         chart.setOption(resolvedOption as echarts.EChartsOption);
+        renderedAskCharts.set(chart, resolvedOption);
       };
       refitChart.set(chart, fit);
       fit();

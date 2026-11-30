@@ -15,6 +15,7 @@ import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.workdesk.WechatRecordCreateTool;
@@ -80,6 +81,8 @@ import java.util.concurrent.TimeUnit;
 public class SseStreamingService {
     @Autowired
     private WriteConversationAdmission writeConversationAdmission;
+    @Autowired(required = false)
+    private PythonSmartBIClient askChartClient;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
@@ -765,6 +768,15 @@ public class SseStreamingService {
                 verifiedUpload = verification.uploadId();
             }
 
+            if (trustedFactoryActor && !factoryPackConstrained && verifiedUpload == null
+                    && "READ".equalsIgnoreCase(request.getMode())) {
+                IntentExecuteResponse chartAnswer = resolveAskChart(factoryId, userId, userRole, request, userInput);
+                if (chartAnswer != null) {
+                    streamTerminalResponse(emitter, chartAnswer, startTime);
+                    return;
+                }
+            }
+
             // 任务状态摘要 (白名单, 见 TaskStateSummary): 开关关 / 没有任务时为空。
             Map<String, Object> taskState = taskStateService != null && trustedFactoryActor
                     ? taskStateService.summary(factoryId, userId, request.getSessionId()) : Map.of();
@@ -816,7 +828,7 @@ public class SseStreamingService {
                 return;
             }
 
-            // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
+            // 已绑定的上传表只接受上传结果或澄清；由用户点选系统来源后才能进入系统能力。
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
                 IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(
                         factoryId, request, userId, userRole, verifiedUpload,
@@ -825,8 +837,16 @@ public class SseStreamingService {
                 return;
             }
 
-            if (verifiedUpload != null && matchResult.getBestMatch() != null
-                    && UploadAnalysisEntryService.CODE.equals(matchResult.getBestMatch().getIntentCode())) {
+            if (verifiedUpload != null && matchResult.hasMatch()
+                    && !UploadAnalysisEntryService.CODE.equals(matchResult.getBestMatch().getIntentCode())) {
+                String message = "这次要求使用所选上传表，暂时无法从该表完成查询。请换一种问法或切换数据来源。";
+                streamTerminalResponse(emitter, IntentExecuteResponse.builder().intentRecognized(false)
+                        .status("NEED_CLARIFICATION").message(message).formattedText(message)
+                        .metadata(Map.of("reasonCode", "UPLOAD_SCOPE_CONFLICT")).build(), startTime);
+                return;
+            }
+
+            if (verifiedUpload != null) {
                 IntentExecuteResponse upClarify = buildClarificationResponseForStream(
                         matchResult, factoryId, userId, userRole, request.getMode());
                 upClarify = ClarificationCandidateService.attachChoiceSession(
@@ -1138,6 +1158,30 @@ public class SseStreamingService {
      * 本轮识别用的最近对话: 入口已解析就用解析结果 (与普通入口同一份),
      * 否则退回只读 App 带来的 {@code context.recentTurns}。见 {@link RecognitionHistoryResolver}。
      */
+    IntentExecuteResponse resolveAskChart(String factoryId, Long userId, String userRole,
+                                         IntentExecuteRequest request, String question) {
+        if (askChartClient == null || request.getContext() == null
+                || !(request.getContext().get("askChartContext") instanceof Map<?, ?> chart)
+                || request.getSessionId() == null || !request.getSessionId().equals(chart.get("session_id"))) {
+            return null;
+        }
+        try {
+            var result = askChartClient.analyzeGeneral(factoryId, String.valueOf(userId), userRole,
+                    new PythonSmartBIClient.GeneralAnalysisCall(question, null, null, null,
+                            request.getSessionId(), null, null, false, Map.of("ask_chart_probe", chart)));
+            if (result == null || !result.isChartContextHandled() || !result.hasAnalysis()) {
+                return null;
+            }
+            return IntentExecuteResponse.builder().intentRecognized(false)
+                    .status(result.isSuccess() ? "COMPLETED" : "NEED_CLARIFICATION")
+                    .message(result.getEffectiveAnalysis()).formattedText(result.getEffectiveAnalysis())
+                    .sessionId(request.getSessionId()).executedAt(LocalDateTime.now()).build();
+        } catch (java.io.IOException | RuntimeException e) {
+            log.warn("Chart context resolution unavailable for the Ask turn");
+            return null;
+        }
+    }
+
     static java.util.List<Map<String, String>> recentTurns(IntentExecuteRequest request) {
         return RecognitionHistoryResolver.effective(request);
     }
