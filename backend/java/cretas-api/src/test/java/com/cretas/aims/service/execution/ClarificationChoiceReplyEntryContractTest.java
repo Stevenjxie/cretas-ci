@@ -125,6 +125,63 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("澄清后回「1」/ 选项名: 两个入口都能选中 (首轮回 sessionId; 选中 = 点了按钮, 写操作照走 W0 确认)")
 public class ClarificationChoiceReplyEntryContractTest {
 
+    @Test
+    void deniedSseChoiceLeavesStoredConversationUnchanged() throws Exception {
+        Harness h = new Harness(Entry.SSE);
+        var first = h.send(QUESTION, null);
+        var session = h.sessions.get(first.getSessionId());
+        String messages = session.getMessagesJson();
+        clearInvocations(h.repo);
+        when(h.admission.byIntent(FACTORY, USER, WRITE)).thenReturn(Optional.of("没有权限"));
+        assertThat(h.send("1", first.getSessionId()).getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+        assertThat(session.getMessagesJson()).isEqualTo(messages);
+        verify(h.repo, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void skillTextChoiceUsesSkillPreflightBeforeChangingSession() throws Exception {
+        for (boolean allowed : List.of(true, false)) {
+            Harness h = new Harness(Entry.SSE);
+            String code = "DAILY_CUSTOMER_FOLLOWUP";
+            AIIntentConfig skillIntent = AIIntentConfig.builder().intentCode(code).intentName("今日客户跟进")
+                    .intentCategory("QUERY").businessType("COMMON").build();
+            skillIntent.setIsActive(true);
+            when(h.admission.resolveForChoice(FACTORY, code)).thenReturn(Optional.of(skillIntent));
+            when(h.admission.byIntent(FACTORY, USER, code)).thenReturn(Optional.of("没有权限"));
+            when(h.recognizer.getIntentByCode(FACTORY, code)).thenReturn(Optional.of(skillIntent));
+            when(h.recognizer.hasPermission(code, ROLE)).thenReturn(true);
+            when(h.dynamic.tryExplicitSkillRouteForIntent(eq(skillIntent), anyString(), eq(FACTORY), eq(USER), eq(ROLE)))
+                    .thenReturn(IntentExecuteResponse.builder().status("SUCCESS").message("跟进结果").build());
+            when(h.configService.hasPermission(FACTORY, code, ROLE)).thenReturn(true);
+            var skills = mock(com.cretas.aims.service.skill.SkillRegistry.class);
+            var skill = mock(com.cretas.aims.dto.skill.SkillDefinition.class);
+            var executor = mock(com.cretas.aims.service.skill.SkillExecutor.class);
+            when(skills.getSkillForFactory(FACTORY, "daily-customer-followup")).thenReturn(skill);
+            when(skill.isEnabled()).thenReturn(true);
+            when(executor.permissionRefusal(eq(skill), any())).thenReturn(allowed ? Optional.empty() : Optional.of("没有权限"));
+            ReflectionTestUtils.setField(h.candidates, "skillRegistry", skills);
+            ReflectionTestUtils.setField(h.candidates, "skillExecutor", executor);
+            String id = h.conversations.startClarificationChoice(FACTORY, USER, "客户跟进",
+                    List.of(com.cretas.aims.service.ConversationService.CandidateInfo.builder()
+                            .intentCode(code).intentName("今日客户跟进").confidence(0.8).build()), "请选择");
+            var session = h.sessions.get(id);
+            String before = session.getMessagesJson();
+            clearInvocations(h.repo);
+            var result = h.send("1", id);
+            verify(executor).permissionRefusal(eq(skill), any());
+            if (allowed) {
+                assertThat(result.getStatus()).isNotEqualTo("NO_PERMISSION");
+                verify(h.repo, org.mockito.Mockito.atLeastOnce()).save(any());
+            } else {
+                assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+                assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+                assertThat(session.getMessagesJson()).isEqualTo(before);
+                verify(h.repo, org.mockito.Mockito.never()).save(any());
+            }
+        }
+    }
+
     enum Entry { ORDINARY, SSE }
 
     private static final String FACTORY = "F006";
@@ -256,6 +313,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             config.setIsActive(true);
             when(h.configService.getIntentByCode(FACTORY, option[0])).thenReturn(Optional.of(config));
             when(h.recognizer.getIntentByCode(FACTORY, option[0])).thenReturn(Optional.of(config));
+            when(h.admission.resolveForChoice(FACTORY, option[0])).thenReturn(Optional.of(config));
             when(h.recognizer.hasPermission(option[0], ROLE)).thenReturn(true);
             when(h.permissionGate.check(org.mockito.ArgumentMatchers.argThat(
                     c -> c != null && option[0].equals(c.getIntentCode())), eq(USER), eq(ROLE)))
@@ -477,11 +535,14 @@ public class ClarificationChoiceReplyEntryContractTest {
         final AIIntentService recognizer = mock(AIIntentService.class);
         final IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
         final IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
+        final WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
         final SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         final IntentKnowledgeBase knowledgeBase = mock(IntentKnowledgeBase.class);
         final ToolDispatchService toolDispatch;
         final ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        final DynamicToolSelectionService dynamic = mock(DynamicToolSelectionService.class);
         final ConversationServiceImpl conversations;
+        final ConversationSessionRepository repo;
         final ClarificationCandidateService candidates;
         final List<Object[]> events = new ArrayList<>();
         String lastExecutedInput;
@@ -497,9 +558,10 @@ public class ClarificationChoiceReplyEntryContractTest {
             String firstCategory = historyTool == null ? "PRODUCTION" : "QUERY";
             String firstToolName = historyTool == null ? "work_process_task_complete" : historyTool.getToolName();
             toolDispatch = historyTool == null ? mock(ToolDispatchService.class) : historyDispatch(question, reference);
-            ConversationSessionRepository repo = inMemory();
+            repo = inMemory();
             conversations = new ConversationServiceImpl(repo, mock(AIIntentConfigRepository.class), null,
                     mock(DashScopeClient.class));
+            ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -522,6 +584,7 @@ public class ClarificationChoiceReplyEntryContractTest {
                 config.setIsActive(true);
                 when(configService.getIntentByCode(FACTORY, c[0])).thenReturn(Optional.of(config));
                 when(recognizer.getIntentByCode(FACTORY, c[0])).thenReturn(Optional.of(config));
+                when(admission.resolveForChoice(FACTORY, c[0])).thenReturn(Optional.of(config));
                 when(recognizer.hasPermission(c[0], ROLE)).thenReturn(true);
                 when(permissionGate.check(org.mockito.ArgumentMatchers.argThat(
                         i -> i != null && c[0].equals(i.getIntentCode())), eq(USER), eq(ROLE)))
@@ -572,6 +635,7 @@ public class ClarificationChoiceReplyEntryContractTest {
                     mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                     mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                     mock(ToolResultValidatorService.class), extraction);
+            ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", admission);
             ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
             when(rbac.check(any(), any())).thenReturn(ToolRbacEnforcer.Decision.allow());
             ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
@@ -609,6 +673,7 @@ public class ClarificationChoiceReplyEntryContractTest {
                     mock(AgenticRAGRouterService.class), mock(ResultValidatorService.class), toolDispatch,
                     mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
             ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
+            ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", admission);
             ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(orchestrator, "configService", configService);
             ReflectionTestUtils.setField(orchestrator, "clarificationCandidateService", candidates);
@@ -633,7 +698,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             when(factories.findById(anyString())).thenReturn(Optional.of(factory));
             SseStreamingService sse = spy(new SseStreamingService(
                     recognizer, semanticCache, knowledgeBase, mock(AnalysisRouterService.class), HTTP_JSON,
-                    toolRegistry, toolDispatch, mock(DynamicToolSelectionService.class),
+                    toolRegistry, toolDispatch, dynamic,
                     mock(DashScopeClient.class), mock(DashScopeConfig.class)));
             ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                     factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
@@ -641,6 +706,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(sse, "clarificationCandidateService", candidates);
             ReflectionTestUtils.setField(sse, "conversationService", conversations);
+            ReflectionTestUtils.setField(sse, "writeConversationAdmission", admission);
             doAnswer(invocation -> {
                 if (sendEvents) {
                     invocation.callRealMethod();

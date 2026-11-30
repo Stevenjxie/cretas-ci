@@ -173,8 +173,10 @@ public class ConversationController {
         SseEmitter emitter = new SseEmitter(60_000L);
         emitter.onTimeout(() -> log.warn("Conversation reply stream timeout"));
 
+        var actor = com.cretas.aims.security.AuthenticatedActor.current(httpRequest).orElse(null);
+
         sseExecutor.execute(() -> {
-            try {
+            try (var actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
                 emitter.send(SseEmitter.event().name("processing")
                         .data("{\"message\":\"正在处理...\"}"));
 

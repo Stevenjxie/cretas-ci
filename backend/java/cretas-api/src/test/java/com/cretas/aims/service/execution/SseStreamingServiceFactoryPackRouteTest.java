@@ -282,6 +282,7 @@ class SseStreamingServiceFactoryPackRouteTest {
                     dynamicToolSelectionService,
                     dashScopeClient,
                     mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", policy);
             ReflectionTestUtils.setField(service, "writeGuardService", writeGuardService);
             ReflectionTestUtils.setField(service, "businessTypeGate", businessTypeGate);

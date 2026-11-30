@@ -76,6 +76,7 @@ class ToolDispatchDailyWritePreviewTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         previewTokenService = mock(PreviewTokenService.class);
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokenService);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());

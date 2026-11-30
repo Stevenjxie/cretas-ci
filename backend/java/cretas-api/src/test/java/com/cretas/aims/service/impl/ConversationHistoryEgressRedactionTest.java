@@ -170,6 +170,7 @@ class ConversationHistoryEgressRedactionTest {
         AIIntentConfigRepository intents = mock(AIIntentConfigRepository.class);
         when(intents.findActiveByFactoryIdWithPriority(FACTORY)).thenReturn(List.of());
         ConversationServiceImpl service = new ConversationServiceImpl(sessions, intents, null, llm);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(service, "llmEgressGuard", guard);
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> user = ArgumentCaptor.forClass(String.class);
@@ -199,6 +200,7 @@ class ConversationHistoryEgressRedactionTest {
         AIIntentConfigRepository intents = mock(AIIntentConfigRepository.class);
         when(intents.findActiveByFactoryIdWithPriority(FACTORY)).thenReturn(List.of());
         ConversationServiceImpl conversation = new ConversationServiceImpl(sessions, intents, null, llm);
+        org.springframework.test.util.ReflectionTestUtils.setField(conversation, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(conversation, "llmEgressGuard", guard);
 
         ReferenceResult r = coref.resolveWithLLM("那家供应商呢", List.of("那家供应商"), context());
@@ -228,6 +230,7 @@ class ConversationHistoryEgressRedactionTest {
                 .thenAnswer(inv -> Optional.ofNullable(stored.get(inv.getArgument(0, String.class))));
         ConversationServiceImpl service = new ConversationServiceImpl(
                 sessions, mock(AIIntentConfigRepository.class), null, llm);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(service, "llmEgressGuard", guard);
         ReflectionTestUtils.setField(service, "maxRounds", 5);
         ReflectionTestUtils.setField(service, "timeoutMinutes", 10);

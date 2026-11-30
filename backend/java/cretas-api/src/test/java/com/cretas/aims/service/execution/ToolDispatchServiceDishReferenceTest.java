@@ -55,6 +55,7 @@ class ToolDispatchServiceDishReferenceTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        ReflectionTestUtils.setField(service, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         ReflectionTestUtils.setField(
                 service,
                 "writeGuardService",

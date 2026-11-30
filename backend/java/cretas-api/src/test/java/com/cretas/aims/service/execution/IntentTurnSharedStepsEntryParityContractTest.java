@@ -586,6 +586,7 @@ class IntentTurnSharedStepsEntryParityContractTest {
                     rag, mock(ResultValidatorService.class), dispatcher,
                     dynamicTools, preprocessor);
             ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
+            ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(orchestrator, "configService", configService);
             ReflectionTestUtils.setField(orchestrator, "chatBusinessFactGuard", guard);
@@ -616,6 +617,7 @@ class IntentTurnSharedStepsEntryParityContractTest {
             FactoryAnalysisTestMetadata.bindNamedFactories(s);
             ReflectionTestUtils.setField(s, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(s, "conversationService", conversations);
+            ReflectionTestUtils.setField(s, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(s, "intentPermissionGate", permissionGate);
             ReflectionTestUtils.setField(s, "queryPreprocessorService", preprocessor);
             ReflectionTestUtils.setField(s, "chatBusinessFactGuard", guard);

@@ -118,6 +118,7 @@ class UserDisableConfirmationContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         PreviewTokenService dispatchTokenService = mock(PreviewTokenService.class);
         WriteGuardService dispatchWriteGuard = mock(WriteGuardService.class);
         ReflectionTestUtils.setField(dispatch, "previewTokenService", dispatchTokenService);

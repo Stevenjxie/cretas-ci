@@ -130,6 +130,7 @@ class IntentExecutionOrchestratorConfirmationContractTest {
         ReflectionTestUtils.setField(enforcer, "businessRowScope", scope);
         ToolDispatchService realDispatch = new ToolDispatchService(toolRegistry, mapper, null,
                 null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(realDispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(realDispatch, "toolRbacEnforcer", enforcer);
         Map<String, Object> params = Map.of("year", 2026, "month", 11);
         String snapshot = "{\"currentStatus\":\"OPEN\"}";

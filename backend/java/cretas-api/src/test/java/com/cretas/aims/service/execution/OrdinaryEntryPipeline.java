@@ -102,6 +102,9 @@ final class OrdinaryEntryPipeline {
                 write(target, sse, value);
             }
         }
+        if (ReflectionTestUtils.getField(sse, "writeConversationAdmission") == null) {
+            ReflectionTestUtils.setField(sse, "writeConversationAdmission", Mockito.mock(WriteConversationAdmission.class));
+        }
         ReflectionTestUtils.setField(sse, "turnSteps", orchestrator);
         Object memory = ReflectionTestUtils.getField(sse, "conversationMemoryService");
         if (memory != null && Mockito.mockingDetails(memory).isMock()) {

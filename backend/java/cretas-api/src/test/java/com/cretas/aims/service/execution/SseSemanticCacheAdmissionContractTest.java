@@ -38,6 +38,145 @@ class SseSemanticCacheAdmissionContractTest {
     private static final String INPUT = "查询库存";
     private static final String CODE = "MATERIAL_STOCK_QUERY";
 
+    @Test
+    void deniedClarificationChoiceDoesNotConsumeSession() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("choice");
+        h.request.setUserInput("1");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.peekClarificationChoice("F006", 201L, "choice", "1"))
+                .thenReturn(Optional.of("PURCHASE_ORDER_CREATE"));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.resolveForChoice("F006", "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of(
+                AIIntentConfig.builder().intentCode("PURCHASE_ORDER_CREATE").toolName("purchase_order_create").build()));
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of("没有权限"));
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        assertThat(h.execute().getStatus()).isEqualTo("NO_PERMISSION");
+        verify(admission).byIntent("F006", 201L, "PURCHASE_ORDER_CREATE");
+        verify(conversations, never()).resolveClarificationChoice(anyString(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void allowedClarificationChoiceReachesResolver() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("choice");
+        h.request.setUserInput("1");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.peekClarificationChoice("F006", 201L, "choice", "1"))
+                .thenReturn(Optional.of("PURCHASE_ORDER_CREATE"));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.resolveForChoice("F006", "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of(
+                AIIntentConfig.builder().intentCode("PURCHASE_ORDER_CREATE").toolName("purchase_order_create").build()));
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        when(h.intents.recognizeIntentWithConfidence(eq("1"), eq("F006"), eq(3), eq(201L), eq("viewer"),
+                any(), eq("READ"), any(), any())).thenReturn(h.currentMatch);
+        h.dispatchReturns(h.freshResponse());
+        assertThat(h.execute().getStatus()).isEqualTo("SUCCESS");
+        verify(admission).byIntent("F006", 201L, "PURCHASE_ORDER_CREATE");
+        verify(conversations).resolveClarificationChoice("F006", 201L, "choice", "1");
+    }
+
+    @Test
+    void deniedOldWriteSessionDoesNotBlockNewReadQuestion() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", true);
+        h.request.setSessionId("old");
+        var session = com.cretas.aims.entity.conversation.ConversationSession.createForParameterCollection(
+                "F006", 201L, "PURCHASE_ORDER_CREATE", List.of(), "采购");
+        session.setSessionId("old");
+        ConversationService conversations = mock(ConversationService.class);
+        when(conversations.getSession("F006", 201L, "old")).thenReturn(Optional.of(session));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        when(admission.byIntent("F006", 201L, "PURCHASE_ORDER_CREATE")).thenReturn(Optional.of("没有权限"));
+        ConversationTaskStateService tasks = mock(ConversationTaskStateService.class);
+        when(tasks.classify(eq(session), eq(INPUT), any(), any(), any())).thenReturn(TaskContinuationRule.Action.INTERRUPT);
+        ReflectionTestUtils.setField(h.service, "conversationService", conversations);
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission", admission);
+        ReflectionTestUtils.setField(h.service, "taskStateService", tasks);
+        h.dispatchReturns(h.freshResponse());
+        assertThat(h.execute().getStatus()).isEqualTo("SUCCESS");
+        verify(tasks, never()).interrupt(anyString(), anyLong(), any());
+        verify(conversations, never()).cancelConversation(anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void purchaseWritePermissionIsCheckedBeforeSlotCollection() throws Exception {
+        Harness h = new Harness("F006", 201L, "viewer", false);
+        h.current.setIntentCode("PURCHASE_ORDER_CREATE");
+        h.request.setMode("OPERATE");
+        h.request.setUserInput("创建采购单");
+        IntentKnowledgeBase knowledge = (IntentKnowledgeBase) ReflectionTestUtils.getField(h.service, "knowledgeBase");
+        when(knowledge.detectQuestionType("创建采购单")).thenReturn(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND);
+        when(h.intents.recognizeIntentWithConfidence(eq("创建采购单"), eq("F006"), eq(3), eq(201L), eq("viewer"),
+                any(), eq("OPERATE"), any(), any())).thenReturn(h.currentMatch);
+        h.current.setRequiredPermission(null);
+        h.current.setToolName("purchase_order_create");
+        when(h.intents.hasPermission(h.current.getIntentCode(), "viewer")).thenReturn(true);
+        var purchase = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderCreateTool(
+                mock(com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService.class));
+        ToolRegistry registry = (ToolRegistry) ReflectionTestUtils.getField(h.service, "toolRegistry");
+        when(registry.getExecutor("purchase_order_create")).thenReturn(Optional.of(purchase));
+        SlotFillingService slot = mock(SlotFillingService.class);
+        when(slot.checkAndStartSlotFilling(anyString(), anyLong(), any(), any(), any()))
+                .thenReturn(IntentExecuteResponse.builder().status("NEED_MORE_INFO").message("请提供供应商").build());
+        ReflectionTestUtils.setField(h.service, "slotFillingService", slot);
+        ToolRbacGuard guard = new ToolRbacGuard();
+        UserRepository users = mock(UserRepository.class);
+        when(users.findById(201L)).thenReturn(Optional.of(h.actor));
+        ReflectionTestUtils.setField(guard, "userRepository", users);
+        ReflectionTestUtils.setField(guard, "permissionService", h.permissions);
+        ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+        ReflectionTestUtils.setField(h.service, "toolRbacEnforcer", enforcer);
+        var frontline = mock(com.cretas.aims.service.intent.FrontlineAiWriteGrantService.class);
+        when(frontline.denyReason(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission",
+                new WriteConversationAdmission(new ToolPermissionChain(enforcer, frontline), registry, h.intents));
+        IntentExecuteResponse result = h.execute();
+        assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(result.getMessage()).contains("权限");
+        verifyNoInteractions(slot);
+    }
+
+    @Test
+    void permittedPurchaseWriteStillStartsSlotCollection() throws Exception {
+        Harness h = new Harness("F006", 150L, "factory_super_admin", true);
+        h.current.setIntentCode("PURCHASE_ORDER_CREATE");
+        h.request.setMode("OPERATE");
+        h.request.setUserInput("创建采购单");
+        IntentKnowledgeBase knowledge = (IntentKnowledgeBase) ReflectionTestUtils.getField(h.service, "knowledgeBase");
+        when(knowledge.detectQuestionType("创建采购单")).thenReturn(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND);
+        when(h.intents.recognizeIntentWithConfidence(eq("创建采购单"), eq("F006"), eq(3), eq(150L), eq("factory_super_admin"),
+                any(), eq("OPERATE"), any(), any())).thenReturn(h.currentMatch);
+        h.current.setRequiredPermission(null);
+        h.current.setToolName("purchase_order_create");
+        when(h.intents.hasPermission(h.current.getIntentCode(), "factory_super_admin")).thenReturn(true);
+        var purchase = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderCreateTool(
+                mock(com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService.class));
+        ToolRegistry registry = (ToolRegistry) ReflectionTestUtils.getField(h.service, "toolRegistry");
+        when(registry.getExecutor("purchase_order_create")).thenReturn(Optional.of(purchase));
+        SlotFillingService slot = mock(SlotFillingService.class);
+        when(slot.checkAndStartSlotFilling(anyString(), anyLong(), any(), any(), any()))
+                .thenReturn(IntentExecuteResponse.builder().status("NEED_MORE_INFO").message("请提供供应商").build());
+        ReflectionTestUtils.setField(h.service, "slotFillingService", slot);
+        UserRepository users = mock(UserRepository.class);
+        when(users.findById(150L)).thenReturn(Optional.of(h.actor));
+        ToolRbacGuard guard = new ToolRbacGuard();
+        ReflectionTestUtils.setField(guard, "userRepository", users);
+        ReflectionTestUtils.setField(guard, "permissionService", h.permissions);
+        ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+        ReflectionTestUtils.setField(h.service, "toolRbacEnforcer", enforcer);
+        var frontline = mock(com.cretas.aims.service.intent.FrontlineAiWriteGrantService.class);
+        when(frontline.denyReason(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(h.service, "writeConversationAdmission",
+                new WriteConversationAdmission(new ToolPermissionChain(enforcer, frontline), registry, h.intents));
+        assertThat(h.execute().getStatus()).isEqualTo("NEED_MORE_INFO");
+        verify(slot).checkAndStartSlotFilling(anyString(), anyLong(), any(), any(), any());
+    }
+
     @ParameterizedTest
     @CsvSource({"150,factory_super_admin", "101,warehouse_worker", "102,warehouse_worker"})
     void sharedBossExecutionResultNeverReplacesFreshActorDispatch(long id, String role) throws Exception {

@@ -93,6 +93,7 @@ class ReportWorkChoiceReplyOrdinaryEntryContractTest {
         repo = inMemorySessions();
         conversations = new ConversationServiceImpl(
                 repo, mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -110,6 +111,7 @@ class ReportWorkChoiceReplyOrdinaryEntryContractTest {
                 mock(ComplexityRouter.class), mock(AgentOrchestrator.class), mock(AgenticRAGRouterService.class),
                 mock(ResultValidatorService.class), toolDispatchService,
                 mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
         BusinessTypeGate businessTypeGate = mock(BusinessTypeGate.class);
         when(businessTypeGate.check(any(), any())).thenReturn(Optional.empty());
@@ -119,6 +121,7 @@ class ReportWorkChoiceReplyOrdinaryEntryContractTest {
 
         // 与 prod 同一种开法: 全局关, 只有 F006 在白名单里
         taskState = new ConversationTaskStateService(repo);
+        org.springframework.test.util.ReflectionTestUtils.setField(taskState, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         taskState.setEnabled(false);
         taskState.setFactories("F006");
         OrdinaryEntryPipeline.bind(orchestrator, taskState);

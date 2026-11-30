@@ -1907,6 +1907,7 @@ class StreamTurnCollectorEntryParityContractTest {
                     .builder().token("tok-1").commandDigest("digest-1")
                     .expiresAt(java.time.LocalDateTime.now().plusMinutes(5)).build());
             ReflectionTestUtils.setField(real, "previewTokenService", previewTokens);
+            ReflectionTestUtils.setField(real, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(real, "writeGuardService", new WriteGuardService());
             when(toolRegistry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
             toolDispatch = spy(real);
@@ -2014,6 +2015,7 @@ class StreamTurnCollectorEntryParityContractTest {
                     rag, mock(ResultValidatorService.class), toolDispatch,
                     dynamicTools, preprocessor);
             ReflectionTestUtils.setField(o, "intentPermissionGate", permissionGate);
+            ReflectionTestUtils.setField(o, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(o, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(o, "configService", configService);
             ReflectionTestUtils.setField(o, "chatBusinessFactGuard", guard);
@@ -2049,6 +2051,7 @@ class StreamTurnCollectorEntryParityContractTest {
             FactoryAnalysisTestMetadata.bindNamedFactories(s);
             ReflectionTestUtils.setField(s, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(s, "conversationService", conversations);
+            ReflectionTestUtils.setField(s, "writeConversationAdmission", mock(WriteConversationAdmission.class));
             ReflectionTestUtils.setField(s, "intentPermissionGate", permissionGate);
             if (wireAccessModeFilter) {
                 ReflectionTestUtils.setField(s, "intentAccessModeFilter",

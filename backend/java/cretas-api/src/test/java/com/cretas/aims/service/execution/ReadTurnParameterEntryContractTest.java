@@ -943,6 +943,7 @@ class ReadTurnParameterEntryContractTest {
             dispatch = org.mockito.Mockito.spy(new ToolDispatchService(registry, mapper, mock(DashScopeClient.class), redundancy,
                     mock(SelfCorrectionService.class), correction, mock(ExternalVerifierService.class), validator,
                     mock(ParameterExtractionLearningService.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
             when(toolRbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
             ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", toolRbac);
@@ -988,6 +989,7 @@ class ReadTurnParameterEntryContractTest {
                         recognizer, semanticCache, mock(IntentKnowledgeBase.class),
                         mock(AnalysisRouterService.class), mapper, registry, dispatch,
                         mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+                org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
                 ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                         factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
                 ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());

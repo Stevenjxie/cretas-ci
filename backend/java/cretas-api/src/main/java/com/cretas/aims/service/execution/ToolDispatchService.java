@@ -76,6 +76,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ToolDispatchService {
     @Autowired
+    private WriteConversationAdmission writeConversationAdmission;
+    @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
 
     private final ToolRegistry toolRegistry;
@@ -194,6 +196,11 @@ public class ToolDispatchService {
                                                    Long userId, String userRole,
                                                    IntentMatchResult matchResult,
                                                    ToolReadAccess replayAccess) {
+        if (tool != null && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+            var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+            if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+        }
         // 深层外发 (抽参、纠错、选工具、消歧…) 不带工厂参数: 按本次路径上认定的工厂脱敏 —— 平台账号替某厂
         // 操作时也按那家工厂的保密产品名换代号 (Steve 2026-10-29, LlmEgressGuard.analysing)
         try (var egressFactory = com.cretas.aims.service.consent.LlmEgressGuard.analysing(factoryId)) {
@@ -1453,6 +1460,11 @@ public class ToolDispatchService {
                                                      IntentExecuteRequest request,
                                                      AIIntentConfig intent,
                                                      Long userId, String userRole) {
+        if (tool != null && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+            var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+            if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+        }
         // 深层外发 (抽参、纠错、选工具、消歧…) 不带工厂参数: 按本次路径上认定的工厂脱敏 —— 平台账号替某厂
         // 操作时也按那家工厂的保密产品名换代号 (Steve 2026-10-29, LlmEgressGuard.analysing)
         try (var egressFactory = com.cretas.aims.service.consent.LlmEgressGuard.analysing(factoryId)) {
@@ -1690,6 +1702,9 @@ public class ToolDispatchService {
                 || request == null || intent == null || userId == null) {
             return null;
         }
+        var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+        if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
         Map<String, Object> context = request.getContext() == null
                 ? new HashMap<>() : new HashMap<>(request.getContext());
         if (!isBlankParam(context.get(resolver.choiceParameter()))) {
@@ -1797,6 +1812,7 @@ public class ToolDispatchService {
                 Map<String, Object> missing = new HashMap<>();
                 missing.put("missingParameters", List.of(param));
                 openPreviewQuestionSession(tool, factoryId, userId, intent, params, missing, asked);
+                if ("NO_PERMISSION".equals(asked.getStatus())) return asked;
                 boolean attached = false;
                 if (asked.getSessionId() != null && conversationService != null) {
                     List<ConversationService.CandidateInfo> options = new ArrayList<>();
@@ -2083,6 +2099,16 @@ public class ToolDispatchService {
     private void openPreviewQuestionSession(ToolExecutor tool, String factoryId, Long userId, AIIntentConfig intent,
                                             Map<String, Object> params, Map<String, Object> previewData,
                                             IntentExecuteResponse asked) {
+        if (tool != null && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+            var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
+            if (denied.isPresent()) {
+                asked.setStatus("NO_PERMISSION");
+                asked.setMessage(denied.get());
+                asked.setFormattedText(denied.get());
+                asked.setClarificationQuestions(null);
+                return;
+            }
+        }
         if (conversationService == null || userId == null || factoryId == null || previewData == null) {
             return;
         }

@@ -203,6 +203,7 @@ class SseStreamingServiceExplicitIntentAndPermissionTest {
                     aiIntentService, mock(SemanticCacheService.class), mock(IntentKnowledgeBase.class),
                     mock(AnalysisRouterService.class), new ObjectMapper(), toolRegistry, toolDispatchService,
                     mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", policy);
             ReflectionTestUtils.setField(service, "writeGuardService", writeGuardService);
             ReflectionTestUtils.setField(service, "businessTypeGate", businessTypeGate);

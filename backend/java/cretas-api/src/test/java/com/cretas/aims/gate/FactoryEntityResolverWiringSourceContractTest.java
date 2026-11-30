@@ -51,6 +51,7 @@ class FactoryEntityResolverWiringSourceContractTest {
             "ai/tool/impl/hr/AttendanceStatusTool.java",
             "ai/tool/impl/hr/AttendanceTodayTool.java",
             "ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java",
+            "ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java",
             "ai/tool/impl/material/MaterialBatchQueryTool.java");
 
     private static String code(String relative) throws IOException {

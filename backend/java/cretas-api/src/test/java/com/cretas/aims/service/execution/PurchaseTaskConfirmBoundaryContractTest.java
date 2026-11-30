@@ -74,6 +74,7 @@ class PurchaseTaskConfirmBoundaryContractTest {
                 dispatch, mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
         ReflectionTestUtils.setField(orchestrator, "previewTokenService", tokenService);
         ReflectionTestUtils.setField(orchestrator, "controlledPurchase", controlled);
+        ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
         intentRepository = mock(com.cretas.aims.repository.config.AIIntentConfigRepository.class);
         ReflectionTestUtils.setField(orchestrator, "intentConfigRepository", intentRepository);
@@ -302,6 +303,122 @@ class PurchaseTaskConfirmBoundaryContractTest {
     }
 
     @Test
+    void explicitIntentCannotShowConfirmationWhenToolAdmissionDenies() {
+        WriteConversationAdmission admission = (WriteConversationAdmission)
+                ReflectionTestUtils.getField(orchestrator, "writeConversationAdmission");
+        when(admission.check(eq(canonicalTool), eq(FACTORY), eq(USER), any()))
+                .thenReturn(Optional.of("没有权限"));
+        var request = IntentExecuteRequest.builder().intentCode("PURCHASE_ORDER_CREATE")
+                .userInput("创建采购单").build();
+        var result = orchestrator.executeWithExplicitIntent(FACTORY, request, USER, "FACTORY_ADMIN");
+        assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(result.getMessage()).contains("没有权限");
+        verify(permissionGate).check(any(), eq(USER), anyString());
+        verifyNoInteractions(dispatch);
+    }
+
+    @Test
+    void explicitIntentNeverFallsBackToAnotherFactory() {
+        var foreign = AIIntentConfig.builder().factoryId("F002").intentCode("PERIOD_REOPEN")
+                .intentName("反结账").toolName("period_reopen").intentCategory("DATA_OP")
+                .requiredPermission("finance:read_write").businessType("FACTORY")
+                .requiresApproval(false).isActive(true).build();
+        when(aiIntentService.getIntentByCode(FACTORY, "PERIOD_REOPEN")).thenReturn(Optional.empty());
+        when(aiIntentService.getIntentByCode("PERIOD_REOPEN")).thenReturn(Optional.of(foreign));
+        var request = IntentExecuteRequest.builder().intentCode("PERIOD_REOPEN").userInput("反结账").build();
+        var response = orchestrator.executeWithExplicitIntent(FACTORY, request, USER, "finance_manager");
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+        verify(aiIntentService, never()).getIntentByCode("PERIOD_REOPEN");
+        verifyNoInteractions(dispatch);
+        verify(permissionGate, never()).check(any(), anyLong(), anyString());
+    }
+
+    @Test
+    void explicitPeriodReopenDeniesSelfScopeAfterIntentPermissionPasses() {
+        var tool = new com.cretas.aims.ai.tool.impl.workdesk.PeriodReopenTool();
+        var intent = AIIntentConfig.builder().intentCode("PERIOD_REOPEN").intentName("反结账")
+                .toolName("period_reopen").intentCategory("DATA_OP").requiredPermission("finance:read_write")
+                .businessType("FACTORY").requiresApproval(false).isActive(true).build();
+        when(aiIntentService.getIntentByCode(FACTORY, "PERIOD_REOPEN")).thenReturn(Optional.of(intent));
+        when(registry.getExecutor("period_reopen")).thenReturn(Optional.of(tool));
+        var user = new com.cretas.aims.entity.User();
+        user.setId(USER); user.setFactoryId(FACTORY); user.setRoleCode("finance_manager");
+        var users = mock(com.cretas.aims.repository.UserRepository.class);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
+        var guard = new com.cretas.aims.ai.tool.ToolRbacGuard();
+        ReflectionTestUtils.setField(guard, "userRepository", users);
+        ReflectionTestUtils.setField(guard, "permissionService", permissions);
+        var rbac = new com.cretas.aims.ai.tool.ToolRbacEnforcer();
+        ReflectionTestUtils.setField(rbac, "rbacGuard", guard);
+        var scope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(scope.creatorIdsForSubject(eq(FACTORY), any())).thenReturn(List.of(USER));
+        ReflectionTestUtils.setField(rbac, "businessRowScope", scope);
+        var frontline = mock(com.cretas.aims.service.intent.FrontlineAiWriteGrantService.class);
+        when(frontline.denyReason(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission",
+                new WriteConversationAdmission(new ToolPermissionChain(rbac, frontline), registry, aiIntentService));
+        var request = IntentExecuteRequest.builder().intentCode("PERIOD_REOPEN").userInput("反结账").build();
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER, FACTORY, "finance_manager"))) {
+            var response = orchestrator.executeWithExplicitIntent(FACTORY, request, USER, "finance_manager");
+            assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(response.getMessage()).contains("全工厂");
+            verify(permissionGate).check(any(), eq(USER), eq("finance_manager"));
+            verify(scope).creatorIdsForSubject(eq(FACTORY), any());
+        }
+    }
+
+    @Test
+    void explicitPeriodReopenAllowsSameFactoryWithFinanceAndAllScope() {
+        var tool = new com.cretas.aims.ai.tool.impl.workdesk.PeriodReopenTool();
+        var intent = AIIntentConfig.builder().factoryId(FACTORY).intentCode("PERIOD_REOPEN").intentName("反结账")
+                .toolName("period_reopen").intentCategory("DATA_OP").requiredPermission("finance:read_write")
+                .businessType("FACTORY").requiresApproval(false).isActive(true).build();
+        when(aiIntentService.getIntentByCode(FACTORY, "PERIOD_REOPEN")).thenReturn(Optional.of(intent));
+        when(registry.getExecutor("period_reopen")).thenReturn(Optional.of(tool));
+        var user = new com.cretas.aims.entity.User();
+        user.setId(USER); user.setFactoryId(FACTORY); user.setRoleCode("finance_manager");
+        var users = mock(com.cretas.aims.repository.UserRepository.class);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
+        var guard = new com.cretas.aims.ai.tool.ToolRbacGuard();
+        ReflectionTestUtils.setField(guard, "userRepository", users);
+        ReflectionTestUtils.setField(guard, "permissionService", permissions);
+        var rbac = new com.cretas.aims.ai.tool.ToolRbacEnforcer();
+        ReflectionTestUtils.setField(rbac, "rbacGuard", guard);
+        var scope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(scope.creatorIdsForSubject(eq(FACTORY), any())).thenReturn(null);
+        ReflectionTestUtils.setField(rbac, "businessRowScope", scope);
+        var frontline = mock(com.cretas.aims.service.intent.FrontlineAiWriteGrantService.class);
+        when(frontline.denyReason(anyString(), anyString(), any(), any())).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission",
+                new WriteConversationAdmission(new ToolPermissionChain(rbac, frontline), registry, aiIntentService));
+        var request = IntentExecuteRequest.builder().intentCode("PERIOD_REOPEN").userInput("反结账").build();
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER, FACTORY, "finance_manager"))) {
+            var admission = (WriteConversationAdmission) ReflectionTestUtils.getField(orchestrator, "writeConversationAdmission");
+            assertThat(admission.check(tool, FACTORY, USER, intent)).isEmpty();
+            intent.setFactoryId("F002");
+            when(aiIntentService.getIntentByCode(FACTORY, "PERIOD_REOPEN")).thenReturn(Optional.empty());
+            when(aiIntentService.getIntentByCode("PERIOD_REOPEN")).thenReturn(Optional.of(intent));
+            var rejected = orchestrator.executeWithExplicitIntent(FACTORY, request, USER, "finance_manager");
+            assertThat(rejected.getStatus()).isEqualTo("FAILED");
+            verifyNoInteractions(dispatch);
+            intent.setFactoryId(FACTORY);
+            when(aiIntentService.getIntentByCode(FACTORY, "PERIOD_REOPEN")).thenReturn(Optional.of(intent));
+            var response = orchestrator.executeWithExplicitIntent(FACTORY, request, USER, "finance_manager");
+            assertThat(response.getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            verify(permissionGate).check(any(), eq(USER), eq("finance_manager"));
+            verify(scope, atLeastOnce()).creatorIdsForSubject(eq(FACTORY), any());
+        }
+    }
+
+    @Test
     void actualDispatchDoesNotIssueTokenWhenCanonicalFacadeRejectsFlatPreview() throws Exception {
         ToolDispatchService actualDispatch = actualDispatch();
         PurchaseOrderCreateTool tool = new PurchaseOrderCreateTool(controlled);
@@ -333,6 +450,7 @@ class PurchaseTaskConfirmBoundaryContractTest {
         ReflectionTestUtils.setField(actual, "previewTokenService", tokenService);
         ReflectionTestUtils.setField(actual, "writeGuardService", new WriteGuardService());
         ReflectionTestUtils.setField(actual, "controlledPurchase", controlled);
+        ReflectionTestUtils.setField(actual, "writeConversationAdmission", mock(WriteConversationAdmission.class));
         return actual;
     }
 

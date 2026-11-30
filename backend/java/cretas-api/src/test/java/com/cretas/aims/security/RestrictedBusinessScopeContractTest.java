@@ -27,6 +27,17 @@ import static org.mockito.Mockito.*;
 class RestrictedBusinessScopeContractTest {
     private static final String FACTORY = "F1";
 
+    @Test
+    void activeCustomerRouteUsesSharedFinalDecision() throws Exception {
+        DataScopeResolver resolver = mock(DataScopeResolver.class);
+        DataScopeRouteInterceptor interceptor = new DataScopeRouteInterceptor(resolver, mock(JdbcTemplate.class));
+        when(resolver.resolve(56L)).thenReturn(context(DataScope.SELF), context(DataScope.ALL));
+        assertThatThrownBy(() -> interceptor.preHandle(request("GET", "/customers/active", "unrelated", Map.of()),
+                new MockHttpServletResponse(), handler("unrelated"))).isInstanceOf(BusinessException.class);
+        assertThat(interceptor.preHandle(request("GET", "/customers/active", "unrelated", Map.of()),
+                new MockHttpServletResponse(), handler("unrelated"))).isTrue();
+    }
+
     @ParameterizedTest
     @EnumSource(value = DataScope.class, names = {"SELF", "SELF_AND_BELOW", "DEPT_AND_BELOW"})
     void unsupportedProductionAndFinanceRoutesFailClosedForEveryNonAllScope(DataScope scope) throws Exception {

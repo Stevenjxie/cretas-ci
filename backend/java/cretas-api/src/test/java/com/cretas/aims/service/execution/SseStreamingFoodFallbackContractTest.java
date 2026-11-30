@@ -38,6 +38,7 @@ class SseStreamingFoodFallbackContractTest {
     private final SseStreamingService service = spy(new SseStreamingService(
             intents, cache, knowledge, analysis, new ObjectMapper(), mock(ToolRegistry.class),
             mock(ToolDispatchService.class), mock(DynamicToolSelectionService.class), llm, config));
+    { org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", mock(WriteConversationAdmission.class)); }
     private final SseEmitter emitter = mock(SseEmitter.class);
 
     private void execute(Optional<AIIntentConfig> food, boolean isAnalysis) throws Exception {

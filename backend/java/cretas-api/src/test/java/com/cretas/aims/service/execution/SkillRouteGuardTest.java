@@ -485,6 +485,7 @@ class SkillRouteGuardTest {
             service = spy(new SseStreamingService(aiIntentService, semanticCache, mock(IntentKnowledgeBase.class),
                     mock(AnalysisRouterService.class), new ObjectMapper(), toolRegistry, toolDispatch, dynamic,
                     mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", packPolicy);
             FactoryAnalysisTestMetadata.bindNamedFactories(service);
             ReflectionTestUtils.setField(service, "writeGuardService", writeGuard);

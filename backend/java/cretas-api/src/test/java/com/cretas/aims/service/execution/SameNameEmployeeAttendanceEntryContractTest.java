@@ -493,6 +493,7 @@ class SameNameEmployeeAttendanceEntryContractTest {
                     redundancy, mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                     mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                     mock(ParameterExtractionLearningService.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
             ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
             when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
@@ -542,6 +543,7 @@ class SameNameEmployeeAttendanceEntryContractTest {
                         recognizer, semanticCache, mock(IntentKnowledgeBase.class),
                         mock(AnalysisRouterService.class), mapper, registry, dispatch,
                         mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+                org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
                 ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                         factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
                 ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());

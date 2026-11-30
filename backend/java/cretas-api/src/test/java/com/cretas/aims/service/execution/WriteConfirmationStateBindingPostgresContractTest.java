@@ -129,6 +129,7 @@ class WriteConfirmationStateBindingPostgresContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(real, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         WriteGuardService guard = mock(WriteGuardService.class);
         when(guard.isWriteTool(tool)).thenReturn(true);
         ReflectionTestUtils.setField(real, "previewTokenService", previewTokens);

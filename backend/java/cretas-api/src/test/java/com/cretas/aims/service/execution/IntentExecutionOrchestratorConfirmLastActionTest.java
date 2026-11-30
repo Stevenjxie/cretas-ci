@@ -148,6 +148,7 @@ class IntentExecutionOrchestratorConfirmLastActionTest {
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(d, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(d, "writeGuardService", new WriteGuardService());
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());

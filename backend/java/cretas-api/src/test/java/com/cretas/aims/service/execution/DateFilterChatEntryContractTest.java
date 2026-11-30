@@ -104,6 +104,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -154,6 +156,7 @@ class DateFilterChatEntryContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
@@ -570,6 +573,13 @@ class DateFilterChatEntryContractTest {
         trace.setMaterials(List.of(material));
         when(traceability.getFullTrace(TRACE_FACTORY, TRACE_BATCH)).thenReturn(trace);
         BatchTraceByCustomerDateTool tool = withMapper(new BatchTraceByCustomerDateTool());
+        var guard = mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
+        when(guard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
+        ReflectionTestUtils.setField(tool, "rbacGuard", guard);
+        ReflectionTestUtils.setField(tool, "businessRowScope", rowScope);
         ReflectionTestUtils.setField(tool, "customerRepository", customers);
         ReflectionTestUtils.setField(tool, "shipmentRecordRepository", shipments);
         ReflectionTestUtils.setField(tool, "traceabilityService", traceability);
@@ -660,6 +670,7 @@ class DateFilterChatEntryContractTest {
                 mock(AnalysisRouterService.class), mapper.copy().findAndRegisterModules(), registry, traceDispatch,
                 mock(DynamicToolSelectionService.class),
                 mock(DashScopeClient.class), mock(DashScopeConfig.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         BusinessTypeGate businessType = mock(BusinessTypeGate.class);
         when(businessType.resolveDomain(TRACE_FACTORY)).thenReturn("FACTORY");
         ReflectionTestUtils.setField(sse, "businessTypeGate", businessType);
@@ -1272,6 +1283,7 @@ class DateFilterChatEntryContractTest {
                 mock(AnalysisRouterService.class), mapper.copy().findAndRegisterModules(), registry, dispatch,
                 mock(DynamicToolSelectionService.class),
                 mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+        org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         BusinessTypeGate businessType = mock(BusinessTypeGate.class);
         when(businessType.resolveDomain(F)).thenReturn("FACTORY");
         when(businessType.check(anyString(), any())).thenReturn(Optional.empty());

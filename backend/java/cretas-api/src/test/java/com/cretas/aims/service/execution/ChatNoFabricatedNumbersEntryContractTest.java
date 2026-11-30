@@ -229,6 +229,7 @@ class ChatNoFabricatedNumbersEntryContractTest {
             knowledgeBase.initDefaults();
             conversations = new ConversationServiceImpl(mock(ConversationSessionRepository.class),
                     mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -382,6 +383,7 @@ class ChatNoFabricatedNumbersEntryContractTest {
             SseStreamingService s = spy(new SseStreamingService(
                     recognizer, semanticCache, knowledgeBase, mock(AnalysisRouterService.class), new ObjectMapper(),
                     toolRegistry, toolDispatch, mock(DynamicToolSelectionService.class), llm, llmConfig));
+            org.springframework.test.util.ReflectionTestUtils.setField(s, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(s, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
                     factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
             FactoryAnalysisTestMetadata.bindNamedFactories(s);

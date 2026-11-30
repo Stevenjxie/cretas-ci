@@ -129,6 +129,7 @@ class WechatWriteParameterEntryContractTest {
         dispatch = spy(new ToolDispatchService(registry, mapper, model, mock(ToolCallRedundancyService.class),
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class), learning));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         doAnswer(call -> {
             @SuppressWarnings("unchecked")
             Map<String, Object> accepted = (Map<String, Object>) call.callRealMethod();
@@ -164,6 +165,7 @@ class WechatWriteParameterEntryContractTest {
         when(knowledge.detectQuestionType(anyString())).thenReturn(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND);
         stream = spy(new SseStreamingService(intents, cache, knowledge, mock(AnalysisRouterService.class),
                 mapper, registry, dispatch, mock(DynamicToolSelectionService.class), model, new DashScopeConfig()));
+        org.springframework.test.util.ReflectionTestUtils.setField(stream, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         var domain = mock(BusinessTypeGate.class);
         when(domain.resolveDomain(anyString())).thenReturn("FACTORY");
         when(domain.check(anyString(), eq(intent))).thenReturn(Optional.empty());

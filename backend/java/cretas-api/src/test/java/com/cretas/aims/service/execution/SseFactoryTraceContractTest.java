@@ -36,6 +36,7 @@ class SseFactoryTraceContractTest {
         var executor = Executors.newSingleThreadExecutor();
         var real = new SseStreamingService(null, null, null, null,
                 new ObjectMapper().findAndRegisterModules(), null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(real, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(real, "sseExecutor", executor);
         var service = spy(real);
         var client = mock(AgentOpsClient.class);

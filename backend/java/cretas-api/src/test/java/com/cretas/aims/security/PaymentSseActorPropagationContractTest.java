@@ -30,6 +30,7 @@ class PaymentSseActorPropagationContractTest {
             return call.callRealMethod();
         }).when(mapper).writeValueAsString(any());
         var service=new SseStreamingService(null,null,null,null,mapper,null,null,null,null,null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         var businessTypeGate = mock(BusinessTypeGate.class);
         when(businessTypeGate.resolveDomain("F1")).thenReturn("FACTORY");
         ReflectionTestUtils.setField(service, "businessTypeGate", businessTypeGate);

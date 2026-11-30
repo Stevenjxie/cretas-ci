@@ -214,6 +214,7 @@ class ReportWorkChoiceReplyStreamEntryContractTest {
             repo = inMemorySessions();
             conversations = new ConversationServiceImpl(
                     repo, mock(AIIntentConfigRepository.class), null, conversationLlm);
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -228,6 +229,7 @@ class ReportWorkChoiceReplyStreamEntryContractTest {
                     aiIntentService, semanticCache, knowledgeBase,
                     mock(AnalysisRouterService.class), new ObjectMapper(), toolRegistry, toolDispatchService,
                     mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy",
                     new FactoryCapabilityPackRoutingPolicy(factoryRepository,
                             new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
@@ -293,6 +295,7 @@ class ReportWorkChoiceReplyStreamEntryContractTest {
         /** 打开任务状态 (挂起 / 恢复 / 摘要), 用与会话服务同一张会话表。 */
         ConversationTaskStateService enableTaskState(boolean enabled) {
             ConversationTaskStateService taskState = new ConversationTaskStateService(repo);
+            org.springframework.test.util.ReflectionTestUtils.setField(taskState, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             taskState.setEnabled(enabled);
             ReflectionTestUtils.setField(service, "taskStateService", taskState);
             return taskState;

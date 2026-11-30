@@ -71,6 +71,7 @@ class SseF006BossMiniContractTest {
         service = spy(new SseStreamingService(intents, mock(SemanticCacheService.class), knowledge,
                 analysis, new ObjectMapper(), mock(ToolRegistry.class), mock(ToolDispatchService.class),
                 mock(DynamicToolSelectionService.class), cloud, config));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         emitter = mock(SseEmitter.class);
         doNothing().when(service).sendSseEvent(any(), any(), any());
         ReflectionTestUtils.setField(service, "f006BossQuestionClient", mini);

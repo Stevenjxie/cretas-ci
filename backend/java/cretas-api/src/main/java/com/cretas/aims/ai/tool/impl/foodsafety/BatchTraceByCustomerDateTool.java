@@ -8,6 +8,9 @@ import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ShipmentRecordRepository;
 import com.cretas.aims.service.TraceabilityService;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.service.entity.EntityKind;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -62,6 +65,15 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
 
     @Autowired
     private TraceabilityService traceabilityService;
+
+    @Autowired
+    private FactoryEntityResolver entityResolver;
+
+    @Autowired
+    private ToolRbacGuard rbacGuard;
+
+    @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     @Override
     public String getToolName() {
@@ -165,12 +177,27 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
         String nameKeyword = customerNameParam != null ? customerNameParam
                 : (customer == null ? customerIdParam : null);
         if (customer == null && nameKeyword != null) {
-            List<Customer> candidates = matchCustomers(factoryId, nameKeyword);
-            if (candidates.size() > 1) {
-                return ambiguousCustomer(nameKeyword, candidates);
-            }
-            if (candidates.size() == 1) {
-                customer = candidates.get(0);
+            boolean canListCustomers = rbacGuard.hasAnyPermission(context,
+                    "sales:read", "sales:read_write", "finance:read", "finance:read_write")
+                    && businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context))
+                    .creatorIds() == null;
+            if (!canListCustomers) {
+                FactoryEntityResolver.Resolution resolution = entityResolver.resolve(factoryId, EntityKind.CUSTOMER, nameKeyword);
+                if (resolution.status() != FactoryEntityResolver.Status.UNIQUE) {
+                    return buildSimpleResult("请提供完整客户名或编号", Map.of());
+                }
+                customer = findById(factoryId, resolution.matches().get(0).id());
+                if (customer == null) {
+                    return buildSimpleResult("请提供完整客户名或编号", Map.of());
+                }
+            } else {
+                List<Customer> candidates = matchCustomers(factoryId, nameKeyword);
+                if (candidates.size() > 1) {
+                    return ambiguousCustomer(nameKeyword, candidates);
+                }
+                if (candidates.size() == 1) {
+                    customer = candidates.get(0);
+                }
             }
         }
 

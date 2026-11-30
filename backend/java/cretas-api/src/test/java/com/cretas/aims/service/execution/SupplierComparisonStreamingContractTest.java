@@ -794,6 +794,7 @@ class SupplierComparisonStreamingContractTest {
                     mock(AnalysisRouterService.class), objectMapper, toolRegistry, toolDispatch,
                     dynamicToolSelectionService, mock(DashScopeClient.class),
                     mock(DashScopeConfig.class)));
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             if (ReflectionUtils.findField(SseStreamingService.class, "intentConfigRepository") != null) {
                 ReflectionTestUtils.setField(service, "intentConfigRepository", intentConfigs);
             }
@@ -839,6 +840,7 @@ class SupplierComparisonStreamingContractTest {
                     mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                     mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                     mock(com.cretas.aims.service.ParameterExtractionLearningService.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
             return new StreamingFixture(dispatch, registry, redundancy);
@@ -908,7 +910,7 @@ class SupplierComparisonStreamingContractTest {
             completed.setSessionId(SESSION);
             completed.addCollectedParameter("materialType", "猪肉");
             when(conversationService.getSession(FACTORY, USER_ID, SESSION))
-                    .thenReturn(Optional.of(open), Optional.of(completed));
+                    .thenReturn(Optional.of(open), Optional.of(open), Optional.of(completed));
             when(conversationService.continueConversation(FACTORY, USER_ID, SESSION, "猪肉"))
                     .thenReturn(ConversationService.ConversationResponse.builder()
                             .sessionId(SESSION).status(ConversationSession.SessionStatus.COMPLETED)
@@ -940,6 +942,7 @@ class SupplierComparisonStreamingContractTest {
                             .filter(session -> invocation.getArgument(2, Long.class).equals(session.getUserId())));
             ConversationServiceImpl conversations = new ConversationServiceImpl(
                     realSessionRepository, mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(conversations, "maxRounds", 5);
             ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
             IntentSlotConfiguration slotConfiguration = new IntentSlotConfiguration();

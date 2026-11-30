@@ -197,6 +197,7 @@ class FinanceStatementReplyContractTest {
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatcher, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatcher, "writeGuardService", new WriteGuardService());
         ReflectionTestUtils.setField(dispatcher, "toolRbacEnforcer", enforcer);
         ReflectionTestUtils.setField(dispatcher, "priceUserRepository", users);

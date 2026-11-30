@@ -79,6 +79,9 @@ import java.util.stream.Collectors;
 public class IntentExecutionOrchestrator {
 
     @Autowired
+    private WriteConversationAdmission writeConversationAdmission;
+
+    @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
     @Autowired(required = false)
     private FactoryFollowUpService factoryFollowUpService;
@@ -477,7 +480,7 @@ public class IntentExecutionOrchestrator {
         }
         log.info("使用显式意图代码执行: intentCode={}, factoryId={}", intentCode, factoryId);
 
-        Optional<AIIntentConfig> intentOpt = getIntentByCodeWithPlatformFallback(factoryId, intentCode);
+        Optional<AIIntentConfig> intentOpt = getIntentForConversationAdmission(factoryId, intentCode);
         if (intentOpt.isEmpty()) {
             if (factoryPackRoute.isConstrained()) {
                 return buildFactoryPackNoMatch(
@@ -997,6 +1000,13 @@ public class IntentExecutionOrchestrator {
     public IntentExecuteResponse explicitIntentStopBeforeExecution(
             String factoryId, IntentExecuteRequest request, AIIntentConfig intent,
             Long userId, String userRole, FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute) {
+        ToolExecutor admissionTool = intent.getToolName() == null ? null
+                : toolRegistry.getExecutor(intent.getToolName()).orElse(null);
+        if (admissionTool != null && admissionTool.getAccessMode() == ToolExecutor.AccessMode.WRITE) {
+            var denied = writeConversationAdmission.check(admissionTool, factoryId, userId, intent);
+            if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
+                    .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+        }
         IntentExecuteResponse readModeBlocked = IntentTurnSharedSteps.readModeWriteBlocked(
                 request, intent, intentAccessModeFilter, writeGuardService);
         if (readModeBlocked != null) {
@@ -1213,7 +1223,7 @@ public class IntentExecutionOrchestrator {
         }
     }
 
-    private Optional<AIIntentConfig> getIntentByCodeWithPlatformFallback(String factoryId, String intentCode) {
+    Optional<AIIntentConfig> getIntentByCodeWithPlatformFallback(String factoryId, String intentCode) {
         if (com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(intentCode)) {
             return Optional.empty();
         }
@@ -1229,6 +1239,17 @@ public class IntentExecutionOrchestrator {
             return intentOpt;
         }
         return aiIntentService.getIntentByCode(intentCode);
+    }
+
+    Optional<AIIntentConfig> getIntentForConversationAdmission(String factoryId, String intentCode) {
+        if (factoryId == null || factoryId.isBlank() || intentCode == null || intentCode.isBlank()
+                || com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(intentCode)) return Optional.empty();
+        intentCode = com.cretas.aims.ai.catalog.FactoryIntentCatalog.canonicalCode(intentCode);
+        if (SupplierComparisonReadIntent.CODE.equals(intentCode))
+            return SupplierComparisonReadIntent.resolve(factoryId, toolRegistry, intentConfigRepository);
+        if ("PURCHASE_ORDER_CREATE".equals(intentCode)) return controlledPurchaseIntent(factoryId);
+        return aiIntentService.getIntentByCode(factoryId, intentCode)
+                .filter(config -> config.getFactoryId() == null || factoryId.equals(config.getFactoryId()));
     }
 
     private IntentExecuteResponse retiredCapabilityResponse() {

@@ -86,6 +86,8 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
         repo = inMemorySessions();
         ConversationServiceImpl conversations = new ConversationServiceImpl(
                 repo, mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
+        ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -112,9 +114,10 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
 
         // 与 prod 同一种开法: 全局关, 只有 F006 在白名单里
         taskState = new ConversationTaskStateService(repo);
+        ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
         taskState.setEnabled(false);
         taskState.setFactories("F006");
-        OrdinaryEntryPipeline.bind(orchestrator, taskState);
+        OrdinaryEntryPipeline.bind(orchestrator, taskState, admission);
 
         // 报工工具: 参数说明与 WorkProcessTaskCompleteTool 的 schema 相同 (给人看的名字从这里来)
         ToolExecutor tool = mock(ToolExecutor.class);

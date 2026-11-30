@@ -37,6 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -75,12 +77,20 @@ class AnyOfParameterExtractionDispatchContractTest {
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
 
         tool = new BatchTraceByCustomerDateTool();
+        var guard = mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
+        when(guard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
+        ReflectionTestUtils.setField(tool, "rbacGuard", guard);
+        ReflectionTestUtils.setField(tool, "businessRowScope", rowScope);
         shipments = mock(ShipmentRecordRepository.class);
         customers = mock(CustomerRepository.class);
         ReflectionTestUtils.setField(tool, "shipmentRecordRepository", shipments);

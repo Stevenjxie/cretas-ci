@@ -39,6 +39,7 @@ class ReportTrendsDisplayContractTest {
         dispatch = new ToolDispatchService(registry,mapper,llm,mock(ToolCallRedundancyService.class),
             mock(SelfCorrectionService.class),mock(CorrectionAgentService.class),mock(ExternalVerifierService.class),
             mock(ToolResultValidatorService.class),mock(ParameterExtractionLearningService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ToolRbacEnforcer rbac=mock(ToolRbacEnforcer.class);
         when(rbac.check(any(),anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(dispatch,"toolRbacEnforcer",rbac);
