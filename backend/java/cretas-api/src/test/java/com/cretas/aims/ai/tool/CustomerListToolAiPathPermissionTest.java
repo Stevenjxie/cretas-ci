@@ -503,7 +503,8 @@ class CustomerListToolAiPathPermissionTest {
                     + "使用者是质量角色, 挂销售/财务码会打断追溯链",
             "batch_full_trace",
             "食安批次全链追溯: 客户来自该批次的出货记录, 不枚举客户表; 客户仓库只用于按 id 判定出货客户是否在调用者客户范围内 "
-                    + "(B544, OrderListTool.customerVisible), 范围外客户编号与追溯节点隐去, 只回可见客户编号 + 客户数; "
+                    + "(B544, OrderListTool.customerVisible), 范围外客户的编号与追溯/出货节点上的客户名置空(节点本身保留), "
+                    + "回复只含可见客户的编号与名称及客户总家数(含范围外家数); "
                     + "使用者是质量角色, 挂销售/财务码会打断召回追溯链",
             "customer_notify_batch",
             "召回通知: 客户集合来自**该批次的出货记录**而不是客户表枚举, 只回 customerCount + sampleNames; "
