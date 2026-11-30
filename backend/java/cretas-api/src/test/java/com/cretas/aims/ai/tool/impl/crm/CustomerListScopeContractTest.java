@@ -4,7 +4,6 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.workdesk.CustomerPriorityQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.AccountsReceivableAgingTool;
-import com.cretas.aims.ai.tool.impl.foodsafety.BatchFullTraceTool;
 import com.cretas.aims.ai.tool.impl.workdesk.CallRecordFollowupPendingTool;
 import com.cretas.aims.ai.tool.impl.workdesk.WechatRecordRecentQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.OpportunityStageAlertTool;
@@ -104,7 +103,6 @@ class CustomerListScopeContractTest {
         ReflectionTestUtils.setField(list, "customerService", customers);
         var finance = new AccountsReceivableAgingTool(); setup(finance);
         com.cretas.aims.security.ArApAccessFixture.use(finance, f -> null);
-        var trace = new BatchFullTraceTool(); setup(trace);
         var callRecords = new CallRecordFollowupPendingTool(); setup(callRecords);
         var wechat = new WechatRecordRecentQueryTool(); setup(wechat);
         var opportunities = new OpportunityStageAlertTool(); setup(opportunities);
@@ -120,7 +118,8 @@ class CustomerListScopeContractTest {
             scope(s);
             assertThat(call(list, "{}")).contains("visible-customer").doesNotContain("private-customer");
             assertThat(call(finance, "{}")).contains("数据范围").doesNotContain("private-customer");
-            assertThat(call(trace, "{\"batchNumber\":\"B-123\"}")).contains("数据范围").doesNotContain("private-customer");
+            // batch_full_trace no longer refuses restricted roles: it keeps the chain and hides out-of-scope
+            // customers. That property is pinned in BatchFullTraceCustomerScopeContractTest.
             assertThat(call(callRecords, "{}")).contains("数据范围");
             assertThat(call(wechat, "{}")).contains("数据范围");
             assertThat(call(opportunities, "{}")).contains("数据范围");

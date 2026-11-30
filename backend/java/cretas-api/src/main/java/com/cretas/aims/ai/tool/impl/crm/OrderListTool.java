@@ -247,12 +247,27 @@ public class OrderListTool extends AbstractBusinessTool {
                                 com.cretas.aims.repository.CustomerRepository customers) {
         if (owners == null) return;
         Object id = row.get("customerId");
-        boolean visible = id instanceof String customerId && customers.findByIdAndFactoryId(customerId, factoryId)
-                .filter(c -> c.getCreatedBy() != null && owners.contains(c.getCreatedBy())).isPresent();
-        if (!visible) {
+        if (!customerVisible(factoryId, id instanceof String customerId ? customerId : null, owners, customers)) {
             row.put("customerId", null);
             row.put("customerName", null);
             row.put("remark", null);
+        }
+    }
+
+    /**
+     * The single customer-identity visibility rule for AI reads: {@code owners == null} is an ALL/bypass
+     * caller; otherwise the customer must exist in this factory and be created by someone in the caller's
+     * creator chain. An unknown id or an unreadable record is not visible (fail closed).
+     */
+    public static boolean customerVisible(String factoryId, String customerId, List<Long> owners,
+                                          com.cretas.aims.repository.CustomerRepository customers) {
+        if (owners == null) return true;
+        if (customerId == null || customerId.isBlank() || customers == null) return false;
+        try {
+            return customers.findByIdAndFactoryId(customerId, factoryId)
+                    .filter(c -> c.getCreatedBy() != null && owners.contains(c.getCreatedBy())).isPresent();
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
