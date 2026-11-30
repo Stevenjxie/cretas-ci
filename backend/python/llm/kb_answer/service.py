@@ -1,0 +1,209 @@
+"""通用问答 = 大模型 + 知识库检索 (AI-LLM-TOOLS-P01-1130 ⑥)。
+
+流程 (不含任何句子规则; 「是不是知识类问题」由 Java 决策层判定后才会到这里):
+  1. 用问题原文检索知识库 (复用 food_kb.KnowledgeRetriever, 只读);
+  2. 一条都没命中 -> 直接答「知识库里没有依据」, 不调模型、不凭记忆答;
+  3. 命中 -> 把条目 (id/标题/原文) 交给模型, 要求只依据条目作答并用 [id] 标注引用;
+  4. 校验: 至少一个引用且引用的 id 必须是检索到的; 回答里的每个数字必须能在被引用条目原文里找到,
+     否则整条作废, 回「知识库里没有依据」(宁可不答, 不编数字)。
+
+模型: 默认本地 27B (与 F006 老板问答同一 Aurora 通道); 备选只允许 `DECISION_ALIYUN_ALLOWLIST`
+里的免费型号, ⛔ qwen3.8-flash、⛔ A 账号付费型号、⛔ OpenAI。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
+
+logger = logging.getLogger(__name__)
+
+NO_BASIS_TEXT = "知识库里没有依据，无法回答这个问题。"
+NO_BASIS_MARK = "NO_BASIS"
+TOP_K = 5
+MAX_DOC_CHARS = 1500
+FORBIDDEN_MODELS = frozenset({"qwen3.8-flash"})
+
+SYSTEM_PROMPT = (
+    "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
+    "不得使用条目以外的记忆或常识。回答要求：\n"
+    "1. 每个结论后面用 [条目id] 标注引用，id 必须是给出的条目 id；\n"
+    "2. 回答里出现的数字、期限、日期必须原样来自被引用的条目原文，不得推算或改写；\n"
+    "3. 条目不足以回答问题时，只输出 NO_BASIS 这一个词，不要解释；\n"
+    "4. 用中文，不超过300字。"
+)
+
+_CITE = re.compile(r"\[(\d+)\]")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+@dataclass
+class KbDoc:
+    id: int
+    title: str
+    content: str
+    source: str = ""
+
+
+@dataclass
+class LlmReply:
+    text: str
+    provider: str
+    model: str
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+
+
+@dataclass
+class KbAnswer:
+    answer: str
+    hit: bool                      # 检索是否命中条目
+    grounded: bool                 # 回答是否有依据 (False = 答的是「没有依据」)
+    citations: List[Dict[str, Any]] = field(default_factory=list)
+    reason: str = ""               # no_hits / model_no_basis / no_valid_citation / numbers_not_in_sources / ok
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    retrieved_ids: List[int] = field(default_factory=list)
+    retrieval_ms: int = 0
+    llm_ms: int = 0
+    total_ms: int = 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "answer": self.answer, "hit": self.hit, "grounded": self.grounded, "citations": self.citations,
+            "reason": self.reason, "provider": self.provider, "model": self.model,
+            "inputTokens": self.input_tokens, "outputTokens": self.output_tokens,
+            "retrievedIds": self.retrieved_ids, "retrievalMs": self.retrieval_ms,
+            "llmMs": self.llm_ms, "totalMs": self.total_ms,
+        }
+
+
+Retrieve = Callable[[str], Awaitable[Sequence[KbDoc]]]
+Chat = Callable[[str, str], Awaitable[LlmReply]]
+
+
+def assert_model_allowed(provider: str, model: str) -> None:
+    """备选模型闸: 本地 27B 之外只放白名单内的阿里云免费型号。"""
+    from common.llm_router import DECISION_ALIYUN_ALLOWLIST
+    if model in FORBIDDEN_MODELS:
+        raise ValueError(f"model not allowed: {model}")
+    if provider == "mac-mini":
+        return
+    if model not in DECISION_ALIYUN_ALLOWLIST.get(provider, frozenset()):
+        raise ValueError(f"model not in allowlist: {provider}/{model}")
+
+
+def _norm_number(raw: str) -> str:
+    return raw.replace(",", "")
+
+
+def _numbers(text: str) -> List[str]:
+    return [_norm_number(m) for m in _NUMBER.findall(_CITE.sub("", text))]
+
+
+def _build_user_prompt(question: str, docs: Sequence[KbDoc]) -> str:
+    blocks = [f"【知识库条目 id={d.id} 标题={d.title}】\n{d.content[:MAX_DOC_CHARS]}" for d in docs]
+    return "\n\n".join(blocks) + f"\n\n【问题】{question}"
+
+
+def _no_basis(reason: str, *, hit: bool, docs: Sequence[KbDoc], reply: Optional[LlmReply],
+              retrieval_ms: int, llm_ms: int, started: float) -> KbAnswer:
+    return KbAnswer(
+        answer=NO_BASIS_TEXT, hit=hit, grounded=False, reason=reason,
+        provider=reply.provider if reply else None, model=reply.model if reply else None,
+        input_tokens=reply.input_tokens if reply else None,
+        output_tokens=reply.output_tokens if reply else None,
+        retrieved_ids=[d.id for d in docs], retrieval_ms=retrieval_ms, llm_ms=llm_ms,
+        total_ms=int((time.monotonic() - started) * 1000))
+
+
+async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAnswer:
+    started = time.monotonic()
+    t0 = time.monotonic()
+    docs = list(await retrieve(question))[:TOP_K]
+    retrieval_ms = int((time.monotonic() - t0) * 1000)
+    if not docs:
+        return _no_basis("no_hits", hit=False, docs=[], reply=None,
+                         retrieval_ms=retrieval_ms, llm_ms=0, started=started)
+
+    t1 = time.monotonic()
+    reply = await chat(SYSTEM_PROMPT, _build_user_prompt(question, docs))
+    llm_ms = int((time.monotonic() - t1) * 1000)
+    text = (reply.text or "").strip()
+    common = dict(hit=True, docs=docs, reply=reply, retrieval_ms=retrieval_ms, llm_ms=llm_ms, started=started)
+    if not text or NO_BASIS_MARK in text:
+        return _no_basis("model_no_basis", **common)
+
+    by_id = {d.id: d for d in docs}
+    cited_ids: List[int] = []
+    for raw in _CITE.findall(text):
+        cid = int(raw)
+        if cid in by_id and cid not in cited_ids:
+            cited_ids.append(cid)
+    if not cited_ids:
+        return _no_basis("no_valid_citation", **common)
+
+    source_text = _norm_number("\n".join(by_id[c].title + "\n" + by_id[c].content for c in cited_ids))
+    source_numbers = set(_NUMBER.findall(source_text))
+    for number in _numbers(text):
+        if number not in source_numbers:
+            return _no_basis("numbers_not_in_sources", **common)
+
+    citations = [{"id": c, "title": by_id[c].title, "source": by_id[c].source} for c in cited_ids]
+    footer = "\n依据：" + "；".join(f"[{c['id']}]《{c['title']}》" for c in citations)
+    return KbAnswer(
+        answer=text + footer, hit=True, grounded=True, citations=citations, reason="ok",
+        provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
+        output_tokens=reply.output_tokens, retrieved_ids=[d.id for d in docs],
+        retrieval_ms=retrieval_ms, llm_ms=llm_ms, total_ms=int((time.monotonic() - started) * 1000))
+
+
+# ── 生产接线: 检索 = food_kb 检索器; 模型 = 本地 27B (Aurora 通道, 与 F006 老板问答同一把锁) ──
+
+async def food_kb_retrieve(question: str) -> List[KbDoc]:
+    from food_kb.services.knowledge_retriever import get_knowledge_retriever
+    retriever = get_knowledge_retriever()
+    if not retriever.is_ready():
+        raise RuntimeError("knowledge retriever not ready")
+    rows = await retriever.retrieve(query=question, top_k=TOP_K)
+    return [KbDoc(id=int(r.id), title=r.title or "", content=r.content or "", source=r.source or "")
+            for r in rows if r.id is not None]
+
+
+async def local_27b_chat(system: str, user: str) -> LlmReply:
+    """本地 27B 非流式一次调用。忙 / 连不上 / 超时都抛异常, 由 Java 回旧路径。"""
+    import httpx
+    from llm import f006_mini_provider as mini
+    from llm.f006_mini_lease import MiniBusy, acquire_host_lease
+    assert_model_allowed(mini.PROVIDER, mini.MODEL)
+    if mini._inflight.locked():
+        raise RuntimeError("local model busy")
+    async with mini._inflight:
+        try:
+            lease = acquire_host_lease()
+        except MiniBusy as exc:
+            raise RuntimeError("local model busy") from exc
+        try:
+            payload = {"model": mini.MODEL, "stream": False, "think": False,
+                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                       "options": {"temperature": 0.1, "num_predict": 512}}
+            async with asyncio.timeout(mini.TOTAL_TIMEOUT_S):
+                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                                             timeout=httpx.Timeout(mini.READ_TIMEOUT_S, connect=3)) as client:
+                    response = await client.post(mini.OLLAMA_URL, json=payload)
+                    response.raise_for_status()
+                    frame = json.loads(response.text)
+            if frame.get("done_reason") != "stop":
+                raise RuntimeError("incomplete answer")
+            content = (frame.get("message") or {}).get("content", "")
+            pin, pout = frame.get("prompt_eval_count"), frame.get("eval_count")
+            return LlmReply(content, mini.PROVIDER, mini.MODEL,
+                            pin if type(pin) is int else None, pout if type(pout) is int else None)
+        finally:
+            lease.close()

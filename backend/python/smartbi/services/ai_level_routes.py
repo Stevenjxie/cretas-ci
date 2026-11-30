@@ -49,6 +49,7 @@ INGRESS = {
         "/chat": None, "/chat-stream": None, "/tool-call": None, "/intent-classify": None, "/vision": None,
     },
     ("llm/api/f006_boss_question.py", "/api/llm"): {"/f006-boss-question-stream": None},
+    ("llm/api/kb_answer.py", "/api/llm"): {"/kb-answer": None},
     ("smartbi/api/field.py", "/api/field"): {
         "/detect": "pass", "/types": "pass", "/map": None, "/chart-config": None,
     },
