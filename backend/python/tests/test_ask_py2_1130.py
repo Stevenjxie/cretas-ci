@@ -99,6 +99,30 @@ async def test_an_empty_unresolved_condition_does_not_block_a_computable_plan(bl
     assert outcome.kind == "computed"
 
 
+@pytest.mark.parametrize("marker, shown", [
+    (["夜班"], "夜班"),
+    (["夜班", "B线"], "夜班、B线"),
+    ({"班次": "夜班"}, "夜班"),
+    ({"shift": {"nested": 1}}, "问题里的限定条件"),
+    (True, "问题里的限定条件"),
+    (1, "问题里的限定条件"),
+])
+async def test_any_non_empty_unresolved_condition_marker_refuses_whatever_its_json_type(marker, shown):
+    # Review F2 (11-30): only str markers used to refuse; list / dict / true computed over every row.
+    plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": marker}
+    outcome, calls = await _ask(COMPOUND + NIGHT, plan)
+    assert len(calls) == 1
+    assert outcome.kind == "refuse" and shown in outcome.text
+    assert outcome.result is None and not outcome.facts and not outcome.answer
+
+
+@pytest.mark.parametrize("blank", [[], {}, False, ["", "  "], ()])
+async def test_empty_non_string_markers_still_compute(blank):
+    plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": blank}
+    outcome, _ = await _ask(COMPOUND, plan)
+    assert outcome.kind == "computed" and "43.36" in outcome.text
+
+
 def test_the_planner_prompt_offers_the_unresolved_condition_way_out():
     prompt = build_plan_prompt(COMPOUND + NIGHT, FRAME)
     daily = build_plan_prompt(COMPOUND + NIGHT, FRAME, daily=True)

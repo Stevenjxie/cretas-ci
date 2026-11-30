@@ -2587,6 +2587,30 @@ def _plan_item_week_answer(res: ExecResult, descending: bool, month: Optional[st
 
 
 UNRESOLVED_CONDITION_NOTE = "无法识别条件「{condition}」：表里没有可对应的字段或取值，因此没有计算。请改用表里已有的字段或取值提问。"
+UNRESOLVED_CONDITION_GENERIC = "问题里的限定条件"
+
+
+def _unresolved_condition_name(condition) -> str | None:
+    """Return a display name when the planner marked any unresolved condition, else None.
+
+    Any non-empty marker counts, whatever its JSON type: a planner that answers ["夜班"], {"班次": "夜班"}
+    or true still told us it could not bind a restriction, and computing over every row would answer a
+    different question. Only absent / blank / empty / false markers let the plan compute.
+    """
+    if condition is None or condition is False:
+        return None
+    if isinstance(condition, str):
+        return condition.strip() or None
+    if isinstance(condition, (list, tuple, set)):
+        names = [str(item).strip() for item in condition if item is not None and str(item).strip()]
+        return "、".join(names) if names else None
+    if isinstance(condition, dict):
+        if not condition:
+            return None
+        names = [str(value).strip() for value in condition.values()
+                 if isinstance(value, (str, int, float)) and not isinstance(value, bool) and str(value).strip()]
+        return "、".join(names) if names else UNRESOLVED_CONDITION_GENERIC
+    return UNRESOLVED_CONDITION_GENERIC
 UNCOMPUTED_NOTE = (
     "## 行级计算未完成\n"
     "本次未能对全表执行逐行计算 ({reason})。回答规则: 只可引用上面的全量聚合数字; "
@@ -2755,11 +2779,13 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(error)), plan=plan,
                                    refusal=_refusal_of(error))
         condition = plan.pop("unresolved_condition", None)  # a blank marker is not a plan field
-        if isinstance(condition, str) and condition.strip():
+        condition_name = _unresolved_condition_name(condition)
+        if condition_name is not None:
             # The planner named a restriction it could not bind to a field or value. Computing over the
             # whole table would answer a different question, so refuse by name (no retry: a retry could drop it).
-            return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition.strip()),
-                                   plan=plan, missing=condition.strip())
+            # Any non-empty marker refuses, whatever its JSON type (str / list / dict / true).
+            return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition_name),
+                                   plan=plan, missing=condition_name)
         if intent == "overview":
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)
