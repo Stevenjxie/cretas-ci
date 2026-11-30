@@ -13,6 +13,7 @@ import com.cretas.aims.service.inventory.SalesService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -28,6 +29,9 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class OrderListTool extends AbstractBusinessTool {
+
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     private static final int WIDENED_DAYS = 30;
 
@@ -92,6 +96,7 @@ public class OrderListTool extends AbstractBusinessTool {
         // 待财务审核: 与 SalesController 同一道二次拦截 (#736), 工具路径上 controller 不运行
         FinanceReviewStatusGuard.check(statusValue, getUserRole(context), "销售单");
         boolean byCustomer = wantsCustomerSummary(params);
+        if (byCustomer) businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         boolean defaultWindow = Boolean.TRUE.equals(params.get(TimeRangeFilter.DEFAULT_WINDOW));
         String input = context.get("request") instanceof IntentExecuteRequest request
                 ? request.getUserInput() : getString(params, "originalUserInput", getString(params, "userInput"));
@@ -127,16 +132,16 @@ public class OrderListTool extends AbstractBusinessTool {
         // 汇总要看完整窗口内的订单 (不分页), 其余仍按页
         int querySize = byCustomer ? 100 : size;
         int queryPage = byCustomer ? 1 : page;
-        PageResponse<SalesOrder> orders = query(factoryId, status, from, to, queryPage, querySize);
+        PageResponse<SalesOrder> orders = query(factoryId, status, from, to, queryPage, querySize, context);
         String windowNotice = null;
         if (defaultWindow && orders.getTotalElements() == 0 && from != null && to != null) {
             // 默认「最近 N 天」没有订单: 不回「没有记录」, 找最近一次有订单的日期, 给出以它结尾的同长度一段
-            LocalDate latest = latestOrderDate(factoryId);
+            LocalDate latest = latestOrderDate(factoryId, context);
             if (latest != null) {
                 long days = java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1;
                 // 放宽成以最近一次订单日期结尾的 30 天 (7 天可能只截到一个零头)
                 LocalDate newFrom = latest.minusDays(WIDENED_DAYS - 1);
-                orders = query(factoryId, status, newFrom, latest, byCustomer ? 1 : page, querySize);
+                orders = query(factoryId, status, newFrom, latest, byCustomer ? 1 : page, querySize, context);
                 windowNotice = TimeRangeFilter.widenedNotice((int) days, latest, newFrom, latest);
                 from = newFrom;
                 to = latest;
@@ -146,7 +151,7 @@ public class OrderListTool extends AbstractBusinessTool {
         log.info("查询销售订单列表 - factoryId={}, page={}, size={}, status={}",
                 factoryId, page, size, statusValue);
         Map<String, Object> result = new HashMap<>();
-        result.put("orders", toSummaries(orders.getContent()));
+        result.put("orders", visibleSummaries(factoryId, orders.getContent(), context));
         result.put("total", orders.getTotalElements());
         if (!byCustomer) {
             result.put("page", orders.getPage());
@@ -172,18 +177,20 @@ public class OrderListTool extends AbstractBusinessTool {
     }
 
     private PageResponse<SalesOrder> query(String factoryId, SalesOrderStatus status, LocalDate from, LocalDate to,
-                                           int page, int size) {
-        if (status == null && from == null && to == null) {
-            return salesService.getSalesOrders(factoryId, page, size);
+                                           int page, int size, Map<String, Object> context) {
+        var access = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context));
+        if (access.creatorIds() != null) {
+            return salesService.getSalesOrdersInExecutionScope(factoryId, status, from, to, page, size,
+                    getUserId(context), getUserRole(context));
         }
-        // 状态 / 日期都在数据库里、分页之前过滤, 并按 DataScope 收窄 (getSalesOrdersByStatus 不收窄)
+        if (status == null && from == null && to == null) return salesService.getSalesOrders(factoryId, page, size);
         return salesService.getSalesOrdersFiltered(factoryId, status, from, to, page, size);
     }
 
     /** 最近一次有订单的订单日期: 取最近创建的 100 单里最大的订单日期 (已按数据范围收窄); 没有订单为 null。 */
-    private LocalDate latestOrderDate(String factoryId) {
+    private LocalDate latestOrderDate(String factoryId, Map<String, Object> context) {
         LocalDate latest = null;
-        PageResponse<SalesOrder> recent = salesService.getSalesOrders(factoryId, 1, 100);
+        PageResponse<SalesOrder> recent = query(factoryId, null, null, null, 1, 100, context);
         for (SalesOrder order : recent == null ? List.<SalesOrder>of() : recent.getContent()) {
             if (order.getOrderDate() != null && (latest == null || order.getOrderDate().isAfter(latest))) {
                 latest = order.getOrderDate();
@@ -224,6 +231,44 @@ public class OrderListTool extends AbstractBusinessTool {
             rows.add(toSummary(order));
         }
         return rows;
+    }
+
+    private List<Map<String, Object>> visibleSummaries(String factoryId, List<SalesOrder> orders, Map<String, Object> context) {
+        List<Long> owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        List<Map<String, Object>> rows = toSummaries(orders);
+        if (owners == null) return rows;
+        for (Map<String, Object> row : rows) {
+            projectCustomer(factoryId, row, owners, customerRepository);
+        }
+        return rows;
+    }
+
+    static void projectCustomer(String factoryId, Map<String, Object> row, List<Long> owners,
+                                com.cretas.aims.repository.CustomerRepository customers) {
+        if (owners == null) return;
+        Object id = row.get("customerId");
+        if (!customerVisible(factoryId, id instanceof String customerId ? customerId : null, owners, customers)) {
+            row.put("customerId", null);
+            row.put("customerName", null);
+            row.put("remark", null);
+        }
+    }
+
+    /**
+     * The single customer-identity visibility rule for AI reads: {@code owners == null} is an ALL/bypass
+     * caller; otherwise the customer must exist in this factory and be created by someone in the caller's
+     * creator chain. An unknown id or an unreadable record is not visible (fail closed).
+     */
+    public static boolean customerVisible(String factoryId, String customerId, List<Long> owners,
+                                          com.cretas.aims.repository.CustomerRepository customers) {
+        if (owners == null) return true;
+        if (customerId == null || customerId.isBlank() || customers == null) return false;
+        try {
+            return customers.findByIdAndFactoryId(customerId, factoryId)
+                    .filter(c -> c.getCreatedBy() != null && owners.contains(c.getCreatedBy())).isPresent();
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     static boolean wantsCustomerSummary(Map<String, Object> params) {

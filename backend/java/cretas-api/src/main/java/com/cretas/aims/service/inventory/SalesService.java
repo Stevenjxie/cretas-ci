@@ -42,6 +42,8 @@ public interface SalesService {
     PageResponse<SalesOrder> getSalesOrdersFiltered(String factoryId, SalesOrderStatus status,
                                                     java.time.LocalDate orderDateFrom, java.time.LocalDate orderDateTo,
                                                     int page, int size);
+    PageResponse<SalesOrder> getSalesOrdersInExecutionScope(String factoryId, SalesOrderStatus status,
+            java.time.LocalDate from, java.time.LocalDate to, int page, int size, Long userId, String role);
 
     /**
      * 列表页服务端搜索: 关键词(订单号/客户/销售员/备注) + 状态 + 订单日期, 每项可选, 在分页之前由数据库过滤,

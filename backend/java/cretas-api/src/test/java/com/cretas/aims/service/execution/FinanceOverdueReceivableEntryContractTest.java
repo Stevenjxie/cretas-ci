@@ -191,6 +191,7 @@ class FinanceOverdueReceivableEntryContractTest {
         when(h.formatter.formatAndSet(any(), any()))
                 .thenAnswer(inv -> formatter.formatAndSet(inv.getArgument(0), inv.getArgument(1)));
         AccountsReceivableAgingTool tool = new AccountsReceivableAgingTool();
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(eq(tool), any())).thenReturn(ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);

@@ -27,6 +27,9 @@ import java.util.*;
 @Component
 public class CustomerPurchaseHistoryTool extends AbstractBusinessTool {
 
+    @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     private static final int MAX_CUSTOMER_CHOICES = 5;
 
     @Autowired
@@ -84,11 +87,17 @@ public class CustomerPurchaseHistoryTool extends AbstractBusinessTool {
         log.info("执行客户购买历史查询 - 工厂ID: {}, 参数: {}", factoryId, params);
 
         String customerReference = getString(params, "customerId", "").strip();
-        CustomerDTO customer = customerReference.isEmpty() ? null : findCustomer(factoryId, customerReference);
+        List<CustomerDTO> visible = customerService.searchCustomersInActorScope(factoryId, null);
+        CustomerDTO customer = visible.stream().filter(c -> customerReference.equals(c.getId())).findFirst().orElse(null);
         if (customer == null) {
-            var resolution = entityResolver.resolve(factoryId, EntityKind.CUSTOMER, customerReference);
-            customer = resolution.unique().map(match -> findCustomer(factoryId, match.id())).orElse(null);
+            var resolution = entityResolver.customerReadCatalog(visible).resolveExact(customerReference);
+            if (resolution.status() != FactoryEntityResolver.Status.UNIQUE) {
+                resolution = entityResolver.resolve(factoryId, EntityKind.CUSTOMER, customerReference);
+            }
+            customer = resolution.unique().flatMap(match -> visible.stream()
+                    .filter(c -> match.id().equals(c.getId())).findFirst()).orElse(null);
             if (customer == null) {
+                businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return askForCustomer(factoryId, resolution);
             }
         }

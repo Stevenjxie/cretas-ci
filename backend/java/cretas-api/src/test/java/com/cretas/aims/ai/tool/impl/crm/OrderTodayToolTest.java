@@ -24,8 +24,9 @@ class OrderTodayToolTest {
         order.setId("SO-ID-1");
         when(repository.findByFactoryIdAndDateRange("F001", today, today)).thenReturn(List.of(order));
 
-        Map<String, Object> result = new OrderTodayTool(repository)
-                .doExecute("F001", Map.of(), Map.of());
+        var tool = new OrderTodayTool(repository);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
+        Map<String, Object> result = tool.doExecute("F001", Map.of(), Map.of());
 
         assertThat(result.get("source")).isEqualTo("sales_orders");
         assertThat(result.get("total")).isEqualTo(1);

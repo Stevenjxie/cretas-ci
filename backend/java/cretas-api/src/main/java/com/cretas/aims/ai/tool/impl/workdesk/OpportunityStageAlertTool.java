@@ -37,6 +37,7 @@ import java.util.Optional;
 @Slf4j
 @Component
 public class OpportunityStageAlertTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     private static final int DEFAULT_SLA_DAYS = 21;
     private static final int DEFAULT_LIMIT = 50;
@@ -103,6 +104,7 @@ public class OpportunityStageAlertTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         int slaDays = clamp(getInteger(params, "slaDays", DEFAULT_SLA_DAYS), 1, MAX_SLA_DAYS);
         int limit = clamp(getInteger(params, "limit", DEFAULT_LIMIT), 1, MAX_LIMIT);
         Long ownerId = getLong(params, "ownerId");

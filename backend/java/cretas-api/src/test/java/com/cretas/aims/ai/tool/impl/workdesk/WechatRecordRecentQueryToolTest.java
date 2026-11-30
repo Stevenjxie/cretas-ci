@@ -37,6 +37,8 @@ class WechatRecordRecentQueryToolTest {
     @InjectMocks
     private WechatRecordRecentQueryTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private WechatRecordRepository wechatRecordRepository;
 
@@ -49,6 +51,9 @@ class WechatRecordRecentQueryToolTest {
     @BeforeEach
     void setUp() throws Exception {
         injectField(tool, "objectMapper", objectMapper);
+        org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
     }
 
     @Test

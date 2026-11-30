@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
 /** Ranks actual sales-order lines, never dashboard aggregates. */
 @Component
 public class ProductSalesRankingTool extends AbstractBusinessTool {
+
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
     private final ProductSalesRankingService rankingService;
     /** 只在「X月比Y月涨了 / 主要是哪个客户带来的」拆分里用 (按客户汇总订单金额); 没有它就只能按产品拆。 */
     @Autowired(required = false)
@@ -261,6 +263,7 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
         boolean showAmounts = replyShowsAmount(context, "amount");
         Map<String, Object> product = contributions(productTotals(factoryId, p[0], p[1]),
                 productTotals(factoryId, p[2], p[3]), "productName", showAmounts);
+        if (salesService != null) businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         Map<String, Object> customer = salesService == null ? null
                 : contributions(customerTotals(factoryId, p[0], p[1]), customerTotals(factoryId, p[2], p[3]),
                 "customerName", showAmounts);

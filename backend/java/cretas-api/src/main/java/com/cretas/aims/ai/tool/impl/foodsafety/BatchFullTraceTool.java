@@ -4,7 +4,11 @@ import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.BatchReferenceClarifier;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
+import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
 import com.cretas.aims.entity.ShipmentRecord;
+import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.ShipmentRecordRepository;
 import com.cretas.aims.service.TraceabilityService;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +49,9 @@ import java.util.stream.Collectors;
 public class BatchFullTraceTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private TraceabilityService traceabilityService;
 
     @Autowired
@@ -52,6 +59,12 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
 
     @Autowired
     private ProductionBatchRepository productionBatchRepository;
+
+    @Autowired
+    private CustomerRepository customerRepository;
+
+    @Autowired
+    private SalesDeliveryRecordRepository salesDeliveryRecordRepository;
 
     @Override
     public String getToolName() {
@@ -99,6 +112,12 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
+        // Identity comes from the trusted execution context (never params). Non-ALL callers keep the full
+        // trace; only customer identity outside their scope is projected away below (owners == null ⇒ ALL).
+        com.cretas.aims.security.BusinessRowScope.RecordAccess access =
+                businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context));
+        // A missing policy answer is "not visible", not "whole factory".
+        List<Long> owners = access == null ? List.of() : access.creatorIds();
         String batchNumber = getString(params, "batchNumber");
         // 「成品批次 / 这个批次」是泛称不是批次号: 不查, 追问并列最近批次
         if (BatchReferenceClarifier.isGenericReference(batchNumber)) {
@@ -120,15 +139,23 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
         List<ShipmentRecord> shipments = shipmentRecordRepository
                 .findByFactoryIdAndBatchNumber(factoryId, batchNumber);
 
+        Map<String, Boolean> visibleById = new HashMap<>();
+        java.util.function.Predicate<String> visible = id -> visibleById.computeIfAbsent(id == null ? "" : id,
+                k -> OrderListTool.customerVisible(factoryId, k, owners, customerRepository));
+
         Set<String> affectedCustomerIds = new LinkedHashSet<>();
+        Set<String> hiddenCustomerIds = new LinkedHashSet<>();
+        Set<String> visibleShipmentNumbers = new LinkedHashSet<>();
         List<Map<String, Object>> affectedShipments = new ArrayList<>();
         for (ShipmentRecord s : shipments) {
+            boolean shown = visible.test(s.getCustomerId());
             if (s.getCustomerId() != null) {
-                affectedCustomerIds.add(s.getCustomerId());
+                (shown ? affectedCustomerIds : hiddenCustomerIds).add(s.getCustomerId());
             }
+            if (shown && s.getShipmentNumber() != null) visibleShipmentNumbers.add(s.getShipmentNumber());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("shipmentNumber", s.getShipmentNumber());
-            row.put("customerId", s.getCustomerId());
+            row.put("customerId", shown ? s.getCustomerId() : null);
             row.put("productName", s.getProductName());
             row.put("quantity", s.getQuantity());
             row.put("shipmentDate", s.getShipmentDate() != null
@@ -136,17 +163,84 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
             affectedShipments.add(row);
         }
 
+        boolean hidTraceCustomer = owners != null
+                && projectTraceCustomers(factoryId, traceResp, visibleShipmentNumbers, visible);
+
+        int customerCount = affectedCustomerIds.size() + hiddenCustomerIds.size();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("batchNumber", batchNumber);
         data.put("trace", traceResp);
         data.put("affectedCustomerIds", new ArrayList<>(affectedCustomerIds));
-        data.put("affectedCustomerCount", affectedCustomerIds.size());
+        data.put("affectedCustomerCount", customerCount);
+        boolean limited = !hiddenCustomerIds.isEmpty() || hidTraceCustomer;
+        if (owners != null && limited) {
+            data.put("customerScopeLimited", true);
+        }
         data.put("affectedShipments", affectedShipments);
         data.put("affectedShipmentCount", affectedShipments.size());
         data.put("actionHint", "/quality/recall?batchNumber=" + batchNumber);
 
-        String message = traceMessage(batchNumber, traceResp, affectedShipments.size(), affectedCustomerIds.size());
+        String message = traceMessage(batchNumber, traceResp, affectedShipments.size(), customerCount);
+        if (owners != null && limited) {
+            message += "部分出货客户不在你的数据范围内，客户名称已隐藏。";
+        }
         return buildSimpleResult(message, data);
+    }
+
+    /**
+     * Non-ALL caller: drop customer names from the trace DTO unless the shipment's customer is provably visible.
+     * Legacy shipment rows map by shipment number to the ShipmentRecords read above; sales-delivery rows and
+     * lineage SHIPMENT_RECORD nodes map to their SalesDeliveryRecord. Anything that cannot be mapped is hidden.
+     *
+     * @return whether any customer name was removed
+     */
+    private boolean projectTraceCustomers(String factoryId, TraceabilityDTO.FullTraceResponse trace,
+                                          Set<String> visibleShipmentNumbers,
+                                          java.util.function.Predicate<String> visible) {
+        if (trace == null) return false;
+        boolean hid = false;
+        if (trace.getShipments() != null) {
+            for (TraceabilityDTO.ShipmentInfo s : trace.getShipments()) {
+                if (s == null || s.getCustomerName() == null) continue;
+                boolean shown = s.getShipmentNumber() != null
+                        && (visibleShipmentNumbers.contains(s.getShipmentNumber())
+                        || visible.test(deliveryCustomer(() -> salesDeliveryRecordRepository
+                                .findByFactoryIdAndDeliveryNumber(factoryId, s.getShipmentNumber()))));
+                if (!shown) {
+                    s.setCustomerName(null);
+                    hid = true;
+                }
+            }
+        }
+        TraceabilityDTO.LineageSection lineage = trace.getLineage();
+        if (lineage != null) {
+            for (List<TraceabilityDTO.LineageDepthGroup> groups
+                    : java.util.Arrays.asList(lineage.getAncestors(), lineage.getDescendants())) {
+                if (groups == null) continue;
+                for (TraceabilityDTO.LineageDepthGroup g : groups) {
+                    if (g == null || g.getNodes() == null) continue;
+                    for (TraceabilityDTO.LineageNode n : g.getNodes()) {
+                        if (n == null || n.getName() == null || !"SHIPMENT_RECORD".equals(n.getNodeType())) continue;
+                        boolean shown = n.getNodeId() != null && visible.test(deliveryCustomer(() ->
+                                salesDeliveryRecordRepository.findByIdAndFactoryId(n.getNodeId(), factoryId)));
+                        if (!shown) {
+                            n.setName(null);
+                            hid = true;
+                        }
+                    }
+                }
+            }
+        }
+        return hid;
+    }
+
+    private String deliveryCustomer(java.util.function.Supplier<java.util.Optional<SalesDeliveryRecord>> lookup) {
+        if (salesDeliveryRecordRepository == null) return null;
+        try {
+            return lookup.get().map(SalesDeliveryRecord::getCustomerId).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** 回复正文: 先答「用了哪些原料批次、哪些供应商」, 再说出货影响; ⛔ 不指向内部字段名。 */

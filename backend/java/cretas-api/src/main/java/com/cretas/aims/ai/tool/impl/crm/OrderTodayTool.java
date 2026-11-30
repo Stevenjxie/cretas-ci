@@ -16,6 +16,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class OrderTodayTool extends AbstractBusinessTool {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     private final SalesOrderRepository salesOrderRepository;
 
     @Override
@@ -44,6 +47,7 @@ public class OrderTodayTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(
             String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
         LocalDate today = LocalDate.now();
         List<SalesOrder> orders = salesOrderRepository.findByFactoryIdAndDateRange(factoryId, today, today);
         return Map.of(

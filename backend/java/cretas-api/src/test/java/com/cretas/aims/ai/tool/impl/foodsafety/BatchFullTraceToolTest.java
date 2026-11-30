@@ -35,6 +35,8 @@ class BatchFullTraceToolTest {
     @InjectMocks
     private BatchFullTraceTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private TraceabilityService traceabilityService;
 
@@ -59,6 +61,10 @@ class BatchFullTraceToolTest {
     @DisplayName("UT-BFT-02: gathers affected customers from ShipmentRecord")
     @SuppressWarnings("unchecked")
     void gathersAffectedCustomers() throws Exception {
+        // ALL caller (creatorIds == null): customer ids pass through unchanged
+        when(businessRowScope.recordAccessForExecution(org.mockito.ArgumentMatchers.eq(FACTORY_ID),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "factory_super_admin", true));
         when(traceabilityService.getFullTrace(anyString(), anyString()))
                 .thenReturn(new TraceabilityDTO.FullTraceResponse());
 

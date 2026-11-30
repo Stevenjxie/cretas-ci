@@ -46,6 +46,12 @@ class OrderListWorkdeskContractTest {
     private final SalesService salesService = mock(SalesService.class);
     private final OrderListTool tool = new OrderListTool(salesService);
 
+    @org.junit.jupiter.api.BeforeEach
+    void configureCustomerScope() {
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
+                com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
+    }
+
     @Test
     void defaultWindowEmptyWidensToLatestOrderDateAndSaysSo() {
         LocalDate today = LocalDate.now();

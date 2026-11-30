@@ -46,6 +46,7 @@ class AccountsReceivableCollectFirstContractTest {
     @BeforeEach
     void setUp() {
         tool = new AccountsReceivableAgingTool();
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         customers = mock(CustomerRepository.class);
         arAp = mock(ArApService.class);
         FinanceRowScopeQuery scope = mock(FinanceRowScopeQuery.class);

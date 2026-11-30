@@ -560,7 +560,13 @@ class CustomerListToolAiPathPermissionTest {
                 continue;
             }
             try {
-                Object instance = c.getDeclaredConstructor().newInstance();
+                Object instance = c.equals(com.cretas.aims.ai.tool.impl.crm.OrderListTool.class)
+                        ? new com.cretas.aims.ai.tool.impl.crm.OrderListTool(mock(com.cretas.aims.service.inventory.SalesService.class))
+                        : c.equals(com.cretas.aims.ai.tool.impl.crm.OrderQueryTool.class)
+                        ? new com.cretas.aims.ai.tool.impl.crm.OrderQueryTool(mock(com.cretas.aims.service.inventory.SalesService.class),
+                            mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class),
+                            mock(com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository.class))
+                        : c.getDeclaredConstructor().newInstance();
                 ToolExecutor te = (ToolExecutor) instance;
                 touchesCustomerData.add(te.getToolName());
                 effectiveCodes.put(te.getToolName(), resolver.resolveRequiredPermissions(te));

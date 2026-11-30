@@ -133,6 +133,7 @@ class SameNameReplyFormatterContractTest {
                 new Object[]{"c3", "华联批发", "CU003", null, null, null, true},
                 new Object[]{"c4", "老张家卤味店", "CU004", null, null, null, true}));
         CustomerCrmStatusQueryTool tool = new CustomerCrmStatusQueryTool();
+        ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ReflectionTestUtils.setField(tool, "customerService", customers);
         ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(directory, null));
         return tool;

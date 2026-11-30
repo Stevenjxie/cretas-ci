@@ -39,6 +39,8 @@ class OpportunityStageAlertToolTest {
     @InjectMocks
     private OpportunityStageAlertTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private SalesOpportunityRepository salesOpportunityRepository;
 

@@ -56,6 +56,7 @@ class BatchTraceByCustomerDateToolContractTest {
     @BeforeEach
     void setUp() throws Exception {
         injectField(tool, "objectMapper", objectMapper);
+        org.mockito.Mockito.lenient().when(entityResolver.customerReadCatalog(anyList())).thenCallRealMethod();
         org.mockito.Mockito.lenient().when(rbacGuard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
         org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
                 .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
@@ -105,6 +106,30 @@ class BatchTraceByCustomerDateToolContractTest {
     }
 
     @Test
+    void exactCustomerOutsideCurrentScopeIsNotDisclosed() throws Exception {
+        Customer other = new Customer();
+        other.setId("other"); other.setName("private-customer"); other.setCreatedBy(99L);
+        when(customerRepository.findByIdAndFactoryId("other", FACTORY_ID)).thenReturn(Optional.of(other));
+        when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
+        String result = executeJson(Map.of("customerId", "other", "date", "2026-11-05"));
+        assertFalse(result.contains("private-customer"), result);
+        org.mockito.Mockito.verifyNoInteractions(shipmentRecordRepository);
+    }
+
+    @Test
+    void exactNameResolvesInsideScopeDespiteOtherOwnersNamesake() throws Exception {
+        Customer own = new Customer(); own.setId("own"); own.setName("same-customer"); own.setCreatedBy(42L);
+        Customer other = new Customer(); other.setId("other"); other.setName("same-customer"); other.setCreatedBy(99L);
+        when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(own, other));
+        when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
+        String result = executeJson(Map.of("customerName", "same-customer", "date", "2026-11-05"));
+        assertTrue(result.contains("own"), result);
+        assertFalse(result.contains("other"), result);
+    }
+
+    @Test
     void restrictedCallerCannotEnumerateAmbiguousCustomers() throws Exception {
         Customer a = new Customer();
         a.setId("a");
@@ -119,7 +144,7 @@ class BatchTraceByCustomerDateToolContractTest {
                 List.of(), List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", a.getName(), "", Map.of(), true),
                 new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("b", b.getName(), "", Map.of(), true)),
                 com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.CONTAINS);
-        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(resolution);
+        org.mockito.Mockito.lenient().when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(resolution);
         String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
         assertFalse(result.contains("上海餐厅甲"), result);
         assertFalse(result.contains("上海餐厅乙"), result);
@@ -131,7 +156,7 @@ class BatchTraceByCustomerDateToolContractTest {
         when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
                 .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(1L), "sales", true));
         var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
-        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
+        org.mockito.Mockito.lenient().when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
                 new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅", List.of(),
                         List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", "上海餐厅甲", "", Map.of(), true),
                                 new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("b", "上海餐厅乙", "", Map.of(), true)),
@@ -153,7 +178,7 @@ class BatchTraceByCustomerDateToolContractTest {
                 .factoryId(FACTORY_ID).userId(1L).scope(scope).build());
         when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(1L));
         var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
-        when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
+        org.mockito.Mockito.lenient().when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
                 new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅", List.of(),
                         List.of(new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("a", "上海餐厅甲", "", Map.of(), true)),
                         com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.CONTAINS));
@@ -182,10 +207,10 @@ class BatchTraceByCustomerDateToolContractTest {
         var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
         var candidate = new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate(
                 DEMO_CUSTOMER_ID, DEMO_CUSTOMER_NAME, "", Map.of(), true);
-        when(entityResolver.resolve(FACTORY_ID, kind, DEMO_CUSTOMER_NAME)).thenReturn(
+        org.mockito.Mockito.lenient().when(entityResolver.resolve(FACTORY_ID, kind, DEMO_CUSTOMER_NAME)).thenReturn(
                 new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, DEMO_CUSTOMER_NAME,
                         List.of(candidate), List.of(), com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.NONE));
-        when(customerRepository.findByIdAndFactoryId(DEMO_CUSTOMER_ID, FACTORY_ID)).thenReturn(Optional.of(demoCustomer()));
+        when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(demoCustomer()));
         when(shipmentRecordRepository.findByFactoryIdAndCustomerIdOrderByShipmentDateDesc(FACTORY_ID, DEMO_CUSTOMER_ID))
                 .thenReturn(List.of(demoShipment(LocalDate.of(2026, 11, 5), "牛肉", "FG-1")));
         String result = executeJson(Map.of("customerName", DEMO_CUSTOMER_NAME, "date", "2026-11-05"));

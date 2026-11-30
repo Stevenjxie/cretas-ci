@@ -37,6 +37,8 @@ class CallRecordFollowupPendingToolTest {
     @InjectMocks
     private CallRecordFollowupPendingTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private CallRecordRepository callRecordRepository;
 

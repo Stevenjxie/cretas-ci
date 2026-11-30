@@ -500,6 +500,10 @@ public class ClarificationChoiceReplyEntryContractTest {
             when(repository.searchByFiltersPaged(eq(FACTORY), eq(null), eq(null), eq(null), eq(null), any()))
                     .thenReturn(new PageImpl<>(local));
             customers = new CustomerServiceImpl(repository, new CustomerMapper(), null);
+            var customerScopes = mock(com.cretas.aims.security.DataScopeResolver.class);
+            when(customerScopes.resolve(USER)).thenReturn(com.cretas.aims.security.DataScopeContext.builder()
+                    .factoryId(FACTORY).userId(USER).roleCode(ROLE).scope(com.cretas.aims.entity.enums.DataScope.ALL).build());
+            ReflectionTestUtils.setField(customers, "dataScopeResolver", customerScopes);
             ReflectionTestUtils.setField(customers, "ledgerSummaryService", ledger);
             when(ledger.customerPurchaseHistory(FACTORY, CUSTOMER_ID)).thenReturn(List.of(
                     Map.of("orderNumber", "SO-HISTORY-42", "productName", "回归样品", "quantity", 17, "unit", "kg")));
@@ -507,6 +511,8 @@ public class ClarificationChoiceReplyEntryContractTest {
             when(directory.findCustomerRows(FACTORY)).thenReturn(local.stream()
                     .map(c -> new Object[]{c.getId(), c.getName(), null, null, null, null, true}).toList());
             ReflectionTestUtils.setField(tool, "objectMapper", HTTP_JSON);
+            ReflectionTestUtils.setField(tool, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(
+                    customerScopes, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
             ReflectionTestUtils.setField(tool, "customerService", customers);
             ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(directory, null));
         }

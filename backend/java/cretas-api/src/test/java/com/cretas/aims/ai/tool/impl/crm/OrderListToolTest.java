@@ -24,8 +24,10 @@ class OrderListToolTest {
         PageResponse<SalesOrder> page = PageResponse.of(List.of(order), 1, 20, 1L);
         when(salesService.getSalesOrders("F001", 1, 20)).thenReturn(page);
 
-        Map<String, Object> result = new OrderListTool(salesService)
-                .doExecute("F001", Map.of(), Map.of());
+        OrderListTool tool = new OrderListTool(salesService);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
+                com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
+        Map<String, Object> result = tool.doExecute("F001", Map.of(), Map.of());
 
         assertThat(result.get("source")).isEqualTo("sales_orders");
         assertThat(result.get("orders")).isEqualTo(OrderListTool.toSummaries(List.of(order)));

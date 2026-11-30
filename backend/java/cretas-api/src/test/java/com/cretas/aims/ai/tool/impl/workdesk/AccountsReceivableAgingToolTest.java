@@ -31,6 +31,8 @@ class AccountsReceivableAgingToolTest {
     @InjectMocks
     private AccountsReceivableAgingTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private ArApService arApService;
 
@@ -42,6 +44,9 @@ class AccountsReceivableAgingToolTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
         com.cretas.aims.security.ArApAccessFixture.use(tool, factory -> null);
         injectField(tool, "objectMapper", objectMapper);
     }

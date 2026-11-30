@@ -177,7 +177,7 @@ class OptionalFilterChatEntryContractTest {
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
         PurchaseOrderListTool tool = withMapper(new PurchaseOrderListTool());
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
-        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        var rowScope = com.cretas.aims.security.CustomerScopeTestFixture.unrestricted();
         org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
                 .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
         ReflectionTestUtils.setField(tool, "rowScope", rowScope);
@@ -274,6 +274,8 @@ class OptionalFilterChatEntryContractTest {
 
     private <T extends ToolExecutor> T withMapper(T tool) {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        if (tool instanceof OrderListTool)
+            ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         return tool;
     }
 

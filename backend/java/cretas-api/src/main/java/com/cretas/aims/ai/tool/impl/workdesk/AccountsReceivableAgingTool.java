@@ -35,6 +35,9 @@ import java.util.Map;
 public class AccountsReceivableAgingTool extends AbstractBusinessTool {
 
     @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
+    @Autowired
     private ArApService arApService;
 
     /** 客户欠款排名读客户主数据余额 —— 与经营分析页 (ProductionReportServiceImpl.getFinanceReport) 同一数据源。 */
@@ -91,14 +94,17 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
             throw new com.cretas.aims.exception.BusinessException(403,
                     com.cretas.aims.security.ArApAmountAccess.deniedMessage());
         }
+        var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         if ("overdue".equalsIgnoreCase(getString(params, "view"))) {
-            return doOverdueCollection(factoryId, context);
+            return doOverdueCollection(factoryId, context, owners);
         }
         if (!"aging".equalsIgnoreCase(getString(params, "view"))) {
-            return doOwedRanking(factoryId, context, access.wholeFactory());
+            if (access.wholeFactory()) businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
+            return doOwedRanking(factoryId, context, access.wholeFactory(), owners);
         }
 
-        List<Map<String, Object>> aging = arApService.getAgingAnalysis(factoryId, CounterpartyType.CUSTOMER);
+        List<Map<String, Object>> aging = visibleCustomerRows(factoryId,
+                arApService.getAgingAnalysis(factoryId, CounterpartyType.CUSTOMER), owners);
 
         // 简单聚合: 60+ 天高风险总额
         java.math.BigDecimal highRiskAmount = java.math.BigDecimal.ZERO;
@@ -151,12 +157,21 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
         return buildSimpleResult(msg.toString(), data);
     }
 
+    private List<Map<String, Object>> visibleCustomerRows(String factoryId, List<Map<String, Object>> rows, List<Long> owners) {
+        if (rows == null || owners == null) return rows;
+        return rows.stream().filter(row -> {
+            Object id = row.get("counterpartyId");
+            return id instanceof String customerId && customerRepository.findByIdAndFactoryId(customerId, factoryId)
+                    .filter(customer -> customer.getCreatedBy() != null && owners.contains(customer.getCreatedBy())).isPresent();
+        }).toList();
+    }
+
     private static java.math.BigDecimal decimal(Object o) {
         return o instanceof Number ? new java.math.BigDecimal(o.toString()) : java.math.BigDecimal.ZERO;
     }
 
     /** 客户欠款排名: 客户应收余额 > 0 从多到少, 预收(余额 < 0)单独一句不混进应收。 */
-    private Map<String, Object> doOwedRanking(String factoryId, Map<String, Object> context, boolean wholeFactory) {
+    private Map<String, Object> doOwedRanking(String factoryId, Map<String, Object> context, boolean wholeFactory, List<Long> owners) {
         if (!wholeFactory) {
             // creators != null = 财务范围不是全厂 (空列表 = 一行都看不到); 查不到范围按受限处理 (fail closed)
             Map<String, Object> restricted = new LinkedHashMap<>();
@@ -183,7 +198,7 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
         data.put("source", "客户应收余额 (与经营分析页同口径)");
         data.put("owingCustomerCount", owing.size());
         data.put("actionHint", "/finance/ar-ap?tab=aging&type=CUSTOMER");
-        String overdueBlock = overdueCollectionBlock(factoryId, showAmounts, data);
+        String overdueBlock = overdueCollectionBlock(factoryId, showAmounts, data, owners);
         StringBuilder msg = new StringBuilder();
         if (!overdueBlock.isEmpty()) {
             msg.append(overdueBlock).append("\n\n")
@@ -225,13 +240,13 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
     }
 
     /** 逾期催收视图: 账龄页口径的逾期客户明细与优先单据，另附应付一句。 */
-    private Map<String, Object> doOverdueCollection(String factoryId, Map<String, Object> context) {
+    private Map<String, Object> doOverdueCollection(String factoryId, Map<String, Object> context, List<Long> owners) {
         boolean showAmounts = replyShowsAmounts(context, "totalAmount", "highRiskAmount");
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("mode", "OVERDUE_COLLECTION");
         data.put("source", "应收挂账流水 (与账龄页同口径)");
         data.put("actionHint", "/finance/ar-ap?tab=aging&type=CUSTOMER");
-        String block = overdueCollectionBlock(factoryId, showAmounts, data);
+        String block = overdueCollectionBlock(factoryId, showAmounts, data, owners);
         if (block.isEmpty()) {
             block = "应收流水里没有已逾期的记录，暂时没有需要催收的单据。";
         }
@@ -242,8 +257,8 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
      * 「逾期应收客户 + 建议先催」文字块 (账龄页口径)。没有逾期单据返回空串。
      * 排序 = 逾期天数 x 未结清金额 从大到小, 取前 {@link #COLLECT_TOP_N} 张; 逐张写单号 / 客户 / 金额 / 逾期天数 / 理由。
      */
-    private String overdueCollectionBlock(String factoryId, boolean showAmounts, Map<String, Object> data) {
-        List<Map<String, Object>> docs = arApService.getOverdueReceivableDocuments(factoryId);
+    private String overdueCollectionBlock(String factoryId, boolean showAmounts, Map<String, Object> data, List<Long> owners) {
+        List<Map<String, Object>> docs = visibleCustomerRows(factoryId, arApService.getOverdueReceivableDocuments(factoryId), owners);
         if (docs == null || docs.isEmpty()) {
             return "";
         }
