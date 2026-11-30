@@ -57,7 +57,10 @@ class PlatformRoleBoundaryGateContractTest {
             "service/impl/UserServiceImpl#provisionDefaultUsers", "fixed factory roles only",
             "service/platform/PlatformFactoryAccessService#roleLevels", "synthetic User, never stored",
             "controller/permission/PermissionMatrixController#writeCell",
-            "synthetic audit actor copied from the typed platform AuthenticatedActor, never stored");
+            "synthetic audit actor copied from the typed platform AuthenticatedActor, never stored",
+            "security/ActorIdentityGuard#resolveActingUser",
+            "B260: synthetic acting user for an authenticated PLATFORM_ADMIN actor whose id is the caller's own; "
+                    + "role copied from that actor (fallback platform_admin), never stored, not a factory user");
 
     private static final String DEFINITION = "defines the role set or enum";
     private static final String PLATFORM_IDENTITY_FIRST = "behind a typed platform actor or /api/platform";
@@ -69,6 +72,9 @@ class PlatformRoleBoundaryGateContractTest {
             Map.entry("entity/enums/PlatformRole", DEFINITION),
             Map.entry("security/AuthenticatedActor", DEFINITION),
             Map.entry("security/PlatformRoleBoundary", DEFINITION),
+            Map.entry("security/ActorIdentityGuard",
+                    "B260: platform_admin only as the fallback label of a synthetic acting user built after "
+                            + "AuthenticatedActor.isPlatformAdmin() and actorId == caller; grants nothing"),
             Map.entry("config/JwtAuthInterceptor", "role consulted only when the token is an explicit platform token"),
             Map.entry("config/RequireRoleInterceptor", "platform set consulted only for a typed platform actor"),
             Map.entry("utils/JwtUtil", "view-token check also requires actorType PLATFORM_ADMIN and factoryId PLATFORM"),
