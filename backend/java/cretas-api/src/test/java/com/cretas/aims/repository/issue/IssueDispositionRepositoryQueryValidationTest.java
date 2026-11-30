@@ -89,7 +89,8 @@ class IssueDispositionRepositoryQueryValidationTest {
 
     @BeforeEach
     void seed() {
-        when(users.findById(any())).thenAnswer(i -> {
+        // SEC-APPROVAL-NODE-1201 R3: 权限按「本厂账号」查 (findByIdAndFactoryId); 别厂同号见 aSameIdUserOfAnotherFactory…
+        when(users.findByIdAndFactoryId(any(), any())).thenAnswer(i -> {
             User u = new User();
             if (Long.valueOf(73L).equals(i.getArgument(0))) {
                 u.setRoleCode(null);
@@ -214,7 +215,7 @@ class IssueDispositionRepositoryQueryValidationTest {
                 .containsExactlyInAnyOrder(IssueDisposition.SourceType.COST_DEVIATION, IssueDisposition.SourceType.DELIVERY_RISK);
 
         // 72 只有销售读权限 (没有财务 / 价格查看 / 生产) ⇒ 拿不到成本类处置 (标题和关闭说明都不能漏出去)
-        when(users.findById(72L)).thenAnswer(i -> {
+        when(users.findByIdAndFactoryId(72L, F1)).thenAnswer(i -> {
             User u = new User();
             u.setRoleCode("sales_manager");
             return Optional.of(u);
@@ -234,6 +235,29 @@ class IssueDispositionRepositoryQueryValidationTest {
     private IssueDisposition only() {
         return repository.findByFactoryIdAndSourceTypeAndSourceId(F1,
                 IssueDisposition.SourceType.DELIVERY_RISK, riskId).orElseThrow();
+    }
+
+    @Test
+    void aSameIdUserOfAnotherFactoryCannotHandleOrReadThisFactorysIssues() {
+        // SEC-APPROVAL-NODE-1201 R3: 编号 81 是 F2 的工厂超管 (按编号全表查查得到, 什么权限都有), 在 F1 没有这个账号
+        ActorRef intruder = new ActorRef(AuthenticatedActorType.FACTORY_USER, 81L);
+        User f2Admin = new User();
+        f2Admin.setId(81L);
+        f2Admin.setFactoryId(F2);
+        f2Admin.setRoleCode("factory_super_admin");
+        when(users.findById(81L)).thenReturn(Optional.of(f2Admin));
+        when(users.findByIdAndFactoryId(81L, F2)).thenReturn(Optional.of(f2Admin));
+        when(users.findByIdAndFactoryId(81L, F1)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.close(F1, intruder, risk(), "HANDLED", "别厂的人来关"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("无法识别当前操作人");
+        assertThatThrownBy(() -> service.listActive(F1, intruder))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("无法识别当前操作人");
+        em.flush();
+        assertThat(repository.findAll()).isEmpty();
+
+        // 阳性对照: 同一编号在自己的厂照常有权限 (读到的是空列表, 不是拒绝)
+        assertThat(service.listActive(F2, intruder)).isEmpty();
     }
 
     @Test

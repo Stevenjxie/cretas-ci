@@ -168,7 +168,8 @@ class WorkflowInstanceControllerTest {
         dto.setUsername(username);
         lenient().when(mobileService.getUserFromToken(anyString())).thenReturn(dto);
         User user = buildUser(userId, username, roleCode);
-        lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        // SEC-APPROVAL-NODE-1201 R3: 当前操作人按本厂账号解析
+        lenient().when(userRepository.findByIdAndFactoryId(eq(userId), anyString())).thenReturn(Optional.of(user));
     }
 
     private ApprovalWorkflow buildWorkflow(String id, String label, String approverRole) {

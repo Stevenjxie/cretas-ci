@@ -33,13 +33,18 @@ public class ApprovalAuthority {
     }
 
     /**
-     * @return 这个账号有没有该类审批的权限; 账号查不到 → 没有 (fail closed)。
+     * @param factoryId 单据所在工厂: 只认本厂账号 (SEC-APPROVAL-NODE-1201 R3)。平台账号与工厂账号是两张表、编号可以相同,
+     *                  按编号全表查会把别厂 / 平台同号账号的权限算到这次审批上; 平台主体按已认证身份解析
+     *                  ({@link com.cretas.aims.security.ActorIdentityGuard#resolveActingUser})。
+     * @return 这个账号有没有该类审批的权限; 账号查不到 (含别厂同号账号) → 没有 (fail closed)。
      */
-    public boolean canApprove(@Nullable Long userId, String approvalModule) {
-        if (userId == null || permissionService == null || userRepository == null) {
+    public boolean canApprove(@Nullable String factoryId, @Nullable Long userId, String approvalModule) {
+        if (factoryId == null || factoryId.isBlank() || userId == null
+                || permissionService == null || userRepository == null) {
             return false;
         }
-        User user = userRepository.findById(userId).orElse(null);
+        User user = com.cretas.aims.security.ActorIdentityGuard
+                .resolveActingUser(userRepository, userId, factoryId).orElse(null);
         return user != null && permissionService.hasPermission(user, code(approvalModule));
     }
 }

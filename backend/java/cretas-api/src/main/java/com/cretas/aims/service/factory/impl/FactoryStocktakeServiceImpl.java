@@ -689,7 +689,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     public void approve(String stocktakeId, String factoryId, Long approverId, String requestRole,
             Long expectedVersion, String selfApprovalReason) {
         // 角色检查（C1 孪生坑：不用 SecurityContext）
-        assertApprovalAuthority(approverId, requestRole);
+        assertApprovalAuthority(factoryId, approverId, requestRole);
         FactoryStocktake stocktake = findAndValidateForUpdate(stocktakeId, factoryId);
         assertExpectedVersion(stocktake, expectedVersion);
         assertStatus(stocktake, FactoryStocktake.Status.PENDING_APPROVAL, "审批");
@@ -719,7 +719,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Override
     @Transactional
     public void reject(String stocktakeId, String factoryId, String reason, Long userId, String requestRole) {
-        assertApprovalAuthority(userId, requestRole);
+        assertApprovalAuthority(factoryId, userId, requestRole);
         FactoryStocktake stocktake = findAndValidateForUpdate(stocktakeId, factoryId);
         assertStatus(stocktake, FactoryStocktake.Status.PENDING_APPROVAL, "驳回");
         stocktake.setStatus(FactoryStocktake.Status.REJECTED);
@@ -749,13 +749,13 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Autowired(required = false)
     private com.cretas.aims.service.workflow.ApprovalAuthority approvalAuthority;
 
-    private void assertApprovalAuthority(Long approverId, String requestRole) {
+    private void assertApprovalAuthority(String factoryId, Long approverId, String requestRole) {
         if (approvalAuthority == null) {
             // 手工构造的单测没有注入权限服务: 按默认名单 (= 权限码的默认授权)
             assertApprovalRole(requestRole);
             return;
         }
-        if (!approvalAuthority.canApprove(approverId,
+        if (!approvalAuthority.canApprove(factoryId, approverId,
                 com.cretas.aims.service.impl.PermissionServiceImpl.APPROVAL_STOCKTAKE)) {
             throw new BusinessException(403, "当前账号没有盘点差异审批权限")
                     .withHint("默认由财务经理或工厂管理员审批; 工厂管理员可在权限配置里把「盘点差异审批」授给其他岗位");
@@ -1641,7 +1641,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
         // 未注入 (手工构造的单测) 时沿用改动前行为: 由 OA 节点的审批角色决定。
         if (approvalAuthority != null
                 && (action == HistoryAction.APPROVE || action == HistoryAction.REJECT)
-                && !approvalAuthority.canApprove(actorId,
+                && !approvalAuthority.canApprove(factoryId, actorId,
                         com.cretas.aims.service.impl.PermissionServiceImpl.APPROVAL_STOCKTAKE)) {
             throw new BusinessException(403, "当前账号没有盘点差异审批权限")
                     .withCode("STOCKTAKE_APPROVAL_PERMISSION_REQUIRED")

@@ -395,7 +395,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         boolean platformApprover = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
                 .filter(com.cretas.aims.security.AuthenticatedActor::hasFactoryBypass).isPresent();
         boolean mayApprove = approvalAuthority != null
-                ? approvalAuthority.canApprove(actingUserId,
+                ? approvalAuthority.canApprove(auditLog.getFactoryId(), actingUserId,
                         com.cretas.aims.service.impl.PermissionServiceImpl.APPROVAL_QUALITY_DISPOSITION)
                 : role != null && APPROVER_ROLES.contains(role);
         if (!platformApprover && !mayApprove) {

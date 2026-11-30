@@ -381,9 +381,11 @@ class FactoryStocktakeM12ContractTest {
         ReflectionTestUtils.setField(permissions, "platformRepo", platformRepo);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryRepo);
         com.cretas.aims.repository.UserRepository users = mock(com.cretas.aims.repository.UserRepository.class);
-        lenient().when(users.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> {
+        // SEC-APPROVAL-NODE-1201 R3: 审批权按「本厂账号」查 (findByIdAndFactoryId), 只有 F006 的账号
+        lenient().when(users.findByIdAndFactoryId(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
             String role = roleById.get(inv.<Long>getArgument(0));
-            if (role == null) return Optional.empty();
+            if (role == null || !"F006".equals(inv.getArgument(1))) return Optional.empty();
             com.cretas.aims.entity.User u = new com.cretas.aims.entity.User();
             u.setId(inv.getArgument(0));
             u.setRoleCode(role);

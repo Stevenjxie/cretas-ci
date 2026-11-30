@@ -205,18 +205,22 @@ class F006DemoWorkflowApprovalContractTest {
         tokenUser.setId(1309L);
         when(mobileService.getUserFromToken("demo-token")).thenReturn(tokenUser);
 
-        User wrongTenant = controllerUser("F007", "factory_super_admin");
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(wrongTenant));
-        assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(
-                "APPROVE", null, "id-1", "node-1"), "F006_DEMO_TENANT_REQUIRED");
+        // SEC-APPROVAL-NODE-1201 R3: 操作人只按本厂 (F006) 账号解析; 1309 是 F007 的账号时在 F006 根本查不到 → 401,
+        // 比原来查到别厂账号再按租户拒绝更早挡住 (任何写入之前)
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> controller.executeDemoAction("F006", "instance-demo", "Bearer demo-token",
+                new WorkflowInstanceController.WorkflowActionRequest("APPROVE", null, "id-1", "node-1")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code")
+                .isEqualTo(401);
 
         User wrongRole = controllerUser("F006", "procurement_manager");
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(wrongRole));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(wrongRole));
         assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(
                 "APPROVE", null, "id-2", "node-1"), "F006_DEMO_ROLE_REQUIRED");
 
         User demoAdmin = controllerUser("F006", "factory_super_admin");
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(demoAdmin));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(demoAdmin));
         assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(
                 "REJECT", null, "id-3", "node-1"), "F006_DEMO_APPROVE_ONLY");
         assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(
@@ -249,7 +253,7 @@ class F006DemoWorkflowApprovalContractTest {
         UserDTO tokenUser = new UserDTO();
         tokenUser.setId(1309L);
         when(mobileService.getUserFromToken("demo-token")).thenReturn(tokenUser);
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(controllerUser("F006", "factory_super_admin")));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(controllerUser("F006", "factory_super_admin")));
 
         assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(
                 "APPROVE", "演示通过", "disabled-1", "node-1"), "F006_DEMO_SANDBOX_DISABLED");
@@ -265,7 +269,7 @@ class F006DemoWorkflowApprovalContractTest {
         UserDTO tokenUser = new UserDTO();
         tokenUser.setId(1309L);
         when(mobileService.getUserFromToken("demo-token")).thenReturn(tokenUser);
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(controllerUser("F006", "factory_super_admin")));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(controllerUser("F006", "factory_super_admin")));
         when(orderRepository.findByIdAndFactoryId("po-demo", "F006")).thenReturn(Optional.of(order));
         when(controllerPurchaseService.applyDemoApproveAction(
                 eq("F006"), eq("po-demo"), eq("instance-demo"), eq(1309L),
@@ -296,7 +300,7 @@ class F006DemoWorkflowApprovalContractTest {
         User otherAdmin = controllerUser("F006", "factory_super_admin");
         otherAdmin.setId(1310L);
         otherAdmin.setUsername("f006_other_admin");
-        when(userRepository.findById(1310L)).thenReturn(Optional.of(otherAdmin));
+        when(userRepository.findByIdAndFactoryId(1310L, "F006")).thenReturn(Optional.of(otherAdmin));
         order.setCreatedBy(1310L);
 
         assertControllerCode(new WorkflowInstanceController.WorkflowActionRequest(

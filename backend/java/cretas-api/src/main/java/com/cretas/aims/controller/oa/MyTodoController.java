@@ -90,6 +90,7 @@ public class MyTodoController {
         if (userId == null) {
             return none;
         }
+        // SEC-APPROVAL-NODE-1201 R3: 平台主体已在上面按平台角色分流; 这里按编号查后立即核对工厂, 别厂同号账号返回空待办
         User user = userRepository.findById(userId).orElse(null);
         if (user == null || !Objects.equals(factoryId, user.getFactoryId())) {
             log.warn("[MyTodo] 用户读不到或不属于路径工厂, 返回空待办: userId={} factoryId={}", userId, factoryId);

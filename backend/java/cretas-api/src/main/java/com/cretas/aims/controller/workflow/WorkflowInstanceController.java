@@ -181,7 +181,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
         // 1. 解析 user
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -242,6 +242,7 @@ public class WorkflowInstanceController {
         }
         if (!initiatorIds.isEmpty()) {
             try {
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
                 userRepository.findAllById(initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
@@ -455,7 +456,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody WorkflowActionRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) throw new BusinessException(401, "未授权 — JWT 解析失败");
         ApprovalWorkflowInstance instance = workflowEngine.getInstance(factoryId, instanceId)
                 .orElseThrow(() -> new BusinessException(404, "OA 审批实例不存在"));
@@ -528,7 +529,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody WorkflowActionRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -816,7 +817,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -856,7 +857,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -884,7 +885,7 @@ public class WorkflowInstanceController {
             @RequestParam(required = false) String initiator,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -914,7 +915,7 @@ public class WorkflowInstanceController {
             @RequestParam(required = false) String initiator,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -962,7 +963,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
         // resolve user 仅用于审计日志, 不做过滤 (RBAC 在 @RequireRole 拦了非 admin)
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -1004,7 +1005,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody RestartWorkflowBindingRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -1079,6 +1080,7 @@ public class WorkflowInstanceController {
         Map<Long, String> usernameById = new HashMap<>();
         if (!initiatorIds.isEmpty()) {
             try {
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
                 userRepository.findAllById(initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
@@ -1433,11 +1435,16 @@ public class WorkflowInstanceController {
         return mobileService.getUserFromToken(token).getId();
     }
 
-    private User resolveCurrentUser(String authorization) {
+    /**
+     * SEC-APPROVAL-NODE-1201 R3: 当前操作人只认本厂账号 (平台主体按已认证身份解析)。
+     * 平台账号与工厂账号是两张表、编号可以相同; 按编号全表查会把别厂 / 平台同号账号的角色拿来判审批权。
+     */
+    private User resolveCurrentUser(String factoryId, String authorization) {
         try {
             Long userId = extractUserId(authorization);
             if (userId == null) return null;
-            return userRepository.findById(userId).orElse(null);
+            return com.cretas.aims.security.ActorIdentityGuard
+                    .resolveActingUser(userRepository, userId, factoryId).orElse(null);
         } catch (Exception e) {
             log.debug("resolveCurrentUser failed: {}", e.getMessage());
             return null;

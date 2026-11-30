@@ -127,7 +127,8 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         if (userRole == null || userRole.isBlank()) {
             // fallback: 从 DB 取
             if (userId != null) {
-                Optional<User> userOpt = userRepository.findById(userId);
+                // SEC-APPROVAL-NODE-1201 R3: 角色决定能看哪些待审, 只认本厂账号 (别厂 / 平台同号账号不算)
+                Optional<User> userOpt = userRepository.findByIdAndFactoryId(userId, factoryId);
                 if (userOpt.isPresent()) {
                     userRole = userOpt.get().getRoleCode();
                 }

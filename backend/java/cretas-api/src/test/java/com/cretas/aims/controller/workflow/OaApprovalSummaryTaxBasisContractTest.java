@@ -239,7 +239,7 @@ class OaApprovalSummaryTaxBasisContractTest {
         dto.setId(100L);
         dto.setUsername("lsm_admin");
         lenient().when(mobileService.getUserFromToken(anyString())).thenReturn(dto);
-        lenient().when(userRepository.findById(100L))
+        lenient().when(userRepository.findByIdAndFactoryId(eq(100L), anyString()))
                 .thenReturn(Optional.of(buildUser(100L, "lsm_admin", "factory_super_admin")));
     }
 

@@ -77,7 +77,8 @@ class ApprovalWorkflowExecutorRuleIntegrationTest {
         u.setRoleCode("OPERATOR");
         u.setDepartment("finance");
         u.setUsername("initiator-test");
-        lenient().when(userRepository.findById(INITIATOR_ID)).thenReturn(Optional.of(u));
+        // SEC-APPROVAL-NODE-1201 R3: 发起人按本厂账号查
+        lenient().when(userRepository.findByIdAndFactoryId(eq(INITIATOR_ID), anyString())).thenReturn(Optional.of(u));
     }
 
     // ==================== fixtures ====================

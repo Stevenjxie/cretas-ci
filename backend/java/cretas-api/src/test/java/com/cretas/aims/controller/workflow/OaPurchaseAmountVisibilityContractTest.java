@@ -79,7 +79,7 @@ class OaPurchaseAmountVisibilityContractTest {
         UserDTO dto = new UserDTO();
         dto.setId(7L);
         lenient().when(mobileService.getUserFromToken(anyString())).thenReturn(dto);
-        lenient().when(userRepository.findById(7L)).thenReturn(Optional.of(sales));
+        lenient().when(userRepository.findByIdAndFactoryId(eq(7L), anyString())).thenReturn(Optional.of(sales));
         lenient().when(userRepository.findAllById(any())).thenReturn(List.of());
         // 在旧固定名单里 (price:view), 但配置没给采购读
         lenient().when(permissionService.hasPermission(eq(sales), anyString())).thenReturn(true);
