@@ -57,3 +57,6 @@ FoodKBFeedbackControllerC2Test
 EmailSenderTest
 BatchRelationCreateIgnoresBodyIdTest
 ScaleDeviceProtocolFactoryScopeTest
+CustomerNotifyBatchToolTest
+ProductionDemandQueryToolTest
+TraceabilityServiceImplTest
