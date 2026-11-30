@@ -47,6 +47,8 @@ class CustomerNotifyBatchToolTest {
     @InjectMocks
     private CustomerNotifyBatchTool tool;
 
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     @Mock
     private ShipmentRecordRepository shipmentRecordRepository;
     @Mock
@@ -64,6 +66,8 @@ class CustomerNotifyBatchToolTest {
     @BeforeEach
     void setUp() throws Exception {
         injectField(tool, "objectMapper", objectMapper);
+        lenient().when(businessRowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
     }
 
     @Test

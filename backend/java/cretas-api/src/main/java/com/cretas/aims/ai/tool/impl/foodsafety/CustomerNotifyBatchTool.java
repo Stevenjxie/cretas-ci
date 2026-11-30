@@ -53,6 +53,9 @@ import java.util.Set;
 @Component
 public class CustomerNotifyBatchTool extends AbstractBusinessTool {
 
+    @Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     /** 短信草稿模板 — 实际推送时由 NotificationService 渲染. */
     private static final String SMS_TEMPLATE =
             "【%s食品安全召回】尊敬的%s, 我司召回 %s 批次产品 (原因: %s). " +
@@ -185,13 +188,15 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         }
 
         // 收集 customer name 样例 (最多 5 个用于 preview 展示)
+        var visibleOwners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         List<String> sampleNames = new ArrayList<>();
         int sampleLimit = Math.min(5, affectedCustomerIds.size());
         int collected = 0;
         for (String cid : affectedCustomerIds) {
             if (collected >= sampleLimit) break;
             Optional<Customer> cOpt = customerRepository.findByIdAndFactoryId(cid, factoryId);
-            cOpt.ifPresent(c -> sampleNames.add(c.getName()));
+            cOpt.filter(c -> visibleOwners == null || (c.getCreatedBy() != null && visibleOwners.contains(c.getCreatedBy())))
+                    .map(Customer::getName).ifPresent(sampleNames::add);
             collected++;
         }
         result.put("sampleCustomerNames", sampleNames);

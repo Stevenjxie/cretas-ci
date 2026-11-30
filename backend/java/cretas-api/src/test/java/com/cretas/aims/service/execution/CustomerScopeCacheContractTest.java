@@ -25,7 +25,7 @@ class CustomerScopeCacheContractTest {
     @ParameterizedTest
     @ValueSource(strings = {"customer_active", "customer_list", "customer_priority_query", "customer_by_type",
             "customer_crm_status_query", "customer_price_memory_query", "customer_purchase_history", "batch_trace_by_customer_date", "batch_full_trace",
-            "call_record_followup_pending", "wechat_record_recent_query", "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today"})
+            "call_record_followup_pending", "wechat_record_recent_query", "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today", "customer_notify_batch"})
     void scopeChangeCannotReplayOldCustomerList(String name) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ToolCallRecordRepository records = mock(ToolCallRecordRepository.class);
