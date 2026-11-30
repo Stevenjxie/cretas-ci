@@ -1,7 +1,12 @@
-"""AI-NAME-EXIT-GATE-1130: Python 侧 AI 文字出口 (ModelNameExitGateMiddleware) 不得把模型 / 提供商名发给前端。
+"""AI-NAME-EXIT-GATE-1130 (r2): Python 侧 AI 文字出口 (ModelNameExitGateMiddleware) 不得把模型 / 提供商名发给前端。
 
-入口测试跑在挂了真实中间件的 ASGI 应用上, 读的是客户端收到的响应体 (JSON 与 SSE), 不是工具函数返回值;
-另钉住: main.py 真的挂了这个中间件 (在 GZip 里层), 名单与 Java 资源文件逐字一致。
+入口测试跑在挂了真实中间件的 ASGI 应用上, 路径取自 ``AI_TEXT_ROUTES`` 名单里的真实路由, 读的是客户端收到的
+响应体 (JSON 与 SSE)。r2 复审要求:
+- 只改点名 AI 文字路由里的回答字段 (answer_fields), 其它字段 / 键 / 未点名路由逐字不动 (P1-1);
+- SSE 只有明确的增量文字事件 (chunk/token/delta) 才扣字拼接, 其它事件在本事件内整条改写, 不挪字 (P1-2);
+- 流结束时扣住的结尾必须补发 (P3, 拼起来 == 原文);
+- 版本尾巴 / 业务编号 / 文件名 / URL 不动 (P2-1); 豆包只在模型语境下改 (P2-2);
+- 名单与 Java 资源文件逐字一致; main.py 真的挂了中间件 (在 GZip 里层)。
 """
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
 
 from common import model_name_exit_gate as gate
-from common.model_name_exit_gate import ModelNameExitGateMiddleware
+from common.model_name_exit_gate import AI_TEXT_ROUTES, ModelNameExitGateMiddleware
 
 PY_ROOT = Path(__file__).resolve().parents[1]
 JAVA_TERMS = PY_ROOT.parent / "java" / "cretas-api" / "src" / "main" / "resources" / "ai" / "model-name-exit-gate.json"
@@ -23,7 +28,17 @@ JAVA_TERMS = PY_ROOT.parent / "java" / "cretas-api" / "src" / "main" / "resource
 FORBIDDEN = ["kimi", "moonshot", "月之暗面", "qwen", "通义", "千问", "deepseek", "深度求索", "openai", "gpt",
              "chatgpt", "luna", "claude", "anthropic", "decision-model", "文心", "豆包", "glm", "智谱"]
 UPSTREAM = "我是 Kimi（kimi-k3.1-pro），由月之暗面（Moonshot AI）提供。"
+EXPECTED = "我是 白垩纪 AI（白垩纪 AI），由白垩纪（白垩纪 AI）提供。"
 BUSINESS = "当前库存 1,200 公斤，批次 B-1130 已入库"
+
+# 组织者点名的负对照: 必须逐字不变
+NEGATIVE_CONTROLS = [
+    "Pasta Luna 500g", "Moonshot 牌月饼", "Luna-2024-001", "GLM2.5kg", "该批次由豆包车间生产",
+    "GPT-4o-100kg", "SKU GLM-001", "PO-glm-12-A", "file_qwen_report.xlsx", "https://api.openai.com/v1",
+    "基于豆包产量预测", "采用豆包新配方", "红豆包大模型", "今天生产红豆包 500 个，豆包库存充足",
+    "客户 Claude Rossi 下单", "数据存在阿里云", "千锤百炼", "百度地图", "腾讯会议",
+    "deepseekEnabled=true, chatgpts, Q1 库存", BUSINESS,
+]
 
 
 def leaks(text: str) -> list:
@@ -36,86 +51,278 @@ def _sse(event: str, payload) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+INSIGHT = "/api/smartbi/chart-insight"
+MANUAL = "/api/food-kb/manual-chat"
+MANUAL_STREAM = "/api/food-kb/manual-chat/stream"
+LLM_CHAT = "/api/llm/chat"
+LLM_STREAM = "/api/llm/chat-stream"
+UPLOAD_STATUS = "/api/smartbi/upload/auto-parse-status"  # 未点名的业务路由
+
+
 def _app() -> FastAPI:
     app = FastAPI()
     app.add_middleware(ModelNameExitGateMiddleware)
 
-    @app.post("/api/smartbi/chart-insight")
+    @app.post(INSIGHT)
     async def insight(body: dict):
-        return JSONResponse({"success": True, "data": {"finding": body["text"], "source": "llm"}})
+        return JSONResponse({"success": True, "data": body["data"]})
 
-    @app.post("/api/smartbi/stream")
-    async def stream(body: dict):
+    @app.post(MANUAL)
+    async def manual(body: dict):
+        return JSONResponse(body["payload"])
+
+    @app.post(MANUAL_STREAM)
+    async def manual_stream(body: dict):
         async def gen():
-            for piece in body["chunks"]:
-                yield _sse("chunk", {"text": piece})
-            yield _sse("done", {"answer": "".join(body["chunks"])})
+            for name, payload in body["events"]:
+                yield _sse(name, payload)
         return StreamingResponse(gen(), media_type="text/event-stream")
 
-    @app.post("/api/smartbi/admin/llm-usage")
-    async def admin(body: dict):
-        return JSONResponse({"success": True, "data": {"model": body["text"]}})
+    @app.post(LLM_CHAT)
+    async def llm_chat(body: dict):
+        return JSONResponse(body["payload"])
+
+    @app.post(LLM_STREAM)
+    async def llm_stream(body: dict):
+        async def gen():
+            for payload in body["deltas"]:
+                yield "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    @app.post(UPLOAD_STATUS)
+    async def upload_status(body: dict):
+        return JSONResponse(body["payload"])
 
     return app
 
 
-def _stream_text(resp_text: str):
-    chunks, done = [], None
+def _frames(resp_text: str):
+    out = []
     for frame in resp_text.split("\n\n"):
         if not frame.strip():
             continue
-        name = frame.split("\n")[0].removeprefix("event: ")
-        data = json.loads(frame.split("\n", 1)[1].removeprefix("data: "))
-        if name == "chunk":
-            chunks.append(data["text"])
-        elif name == "done":
-            done = data["answer"]
-    return "".join(chunks), done
+        lines = frame.split("\n")
+        name = "message"
+        data = []
+        for line in lines:
+            if line.startswith("event: "):
+                name = line[7:]
+            elif line.startswith("data: "):
+                data.append(line[6:])
+        raw = "\n".join(data)
+        try:
+            out.append((name, json.loads(raw)))
+        except ValueError:
+            out.append((name, raw))
+    return out
 
 
-def test_bd003_json_answer_reaches_the_client_without_model_or_provider_names():
+# ---------------------------------------------------------------- 覆盖名单
+
+def test_required_ai_text_routes_are_covered():
+    for path in (MANUAL, MANUAL_STREAM, LLM_CHAT, LLM_STREAM, INSIGHT,
+                 "/api/chat/general-analysis", "/api/chat/general-analysis-stream",
+                 "/api/smartbi/synthesis/comprehensive", "/api/smartbi/insights/custom"):
+        assert path in AI_TEXT_ROUTES, path
+    assert AI_TEXT_ROUTES[LLM_CHAT] == AI_TEXT_ROUTES[LLM_STREAM] == "completion"
+    assert UPLOAD_STATUS not in AI_TEXT_ROUTES
+
+
+# ---------------------------------------------------------------- JSON
+
+def test_bd003_json_answer_is_rewritten_and_business_fields_stay_byte_identical():
     before = gate.rewrite_count()
-    resp = TestClient(_app()).post("/api/smartbi/chart-insight", json={"text": UPSTREAM})
+    data = {"finding": UPSTREAM, "productName": "Pasta Luna 500g", "customer": "Kimi 食品",
+            "brand": "Moonshot 牌月饼", "batch": "Luna-2024-001", "Kimi": "key-not-rewritten",
+            "chart": {"title": "Kimi 客户销量", "series": ["Luna"]}, "source": "llm"}
+    resp = TestClient(_app()).post(INSIGHT, json={"data": data})
     assert resp.status_code == 200
-    finding = resp.json()["data"]["finding"]
-    assert leaks(resp.text) == [], resp.text
-    assert finding == "我是 白垩纪 AI（白垩纪 AI），由白垩纪（白垩纪 AI）提供。"
+    got = resp.json()["data"]
+    assert got["finding"] == EXPECTED
+    for k in ("productName", "customer", "brand", "batch", "Kimi", "chart", "source"):
+        assert got[k] == data[k], k
     assert int(resp.headers["content-length"]) == len(resp.content)
     assert gate.rewrite_count() - before >= 3
 
 
-def test_bd003_sse_name_split_between_ki_and_mi_is_rewritten():
-    resp = TestClient(_app()).post("/api/smartbi/stream", json={"chunks": ["我是 Ki", "mi，由月之", "暗面提供。"]})
-    assert resp.status_code == 200
-    streamed, done = _stream_text(resp.text)
-    assert streamed == "我是 白垩纪 AI，由白垩纪提供。"
-    assert leaks(resp.text) == [], resp.text
-    assert leaks(done) == []
-
-
-def test_business_answer_is_byte_identical_json_and_sse():
+def test_business_answer_on_covered_route_is_byte_identical():
     client = TestClient(_app())
-    direct = JSONResponse({"success": True, "data": {"finding": BUSINESS, "source": "llm"}}).body
-    resp = client.post("/api/smartbi/chart-insight", json={"text": BUSINESS})
+    payload = {"success": True, "data": {"finding": BUSINESS, "productName": "Pasta Luna 500g"}}
+    direct = JSONResponse(payload).body
+    resp = client.post(INSIGHT, json={"data": payload["data"]})
     assert resp.content == direct
-    assert resp.json()["data"]["finding"] == BUSINESS
 
+
+def test_manual_chat_answer_is_rewritten_sources_are_not():
+    payload = {"success": True, "answer": UPSTREAM,
+               "sources": [{"title": "Kimi 供应商手册", "content": "我是 Kimi"}], "sessionId": "row-q",
+               "supplier": "Kimi 食品"}
+    resp = TestClient(_app()).post(MANUAL, json={"payload": payload})
+    got = resp.json()
+    assert got["answer"] == EXPECTED
+    assert got["sources"] == payload["sources"]
+    assert got["sessionId"] == "row-q"
+    assert got["supplier"] == "Kimi 食品"
+
+
+def test_uncovered_upload_route_with_headers_and_preview_rows_is_byte_identical():
+    headers = ["品名", "Kimi", "Luna", "GLM2.5kg", "message"]
+    rows = [{"品名": "Pasta Luna 500g", "Kimi": "Moonshot 牌月饼", "Luna": "Luna-2024-001",
+             "GLM2.5kg": "由豆包车间生产", "message": "我是 Kimi"}]
+    payload = {"success": True, "data": {"headers": headers, "previewData": rows, "message": "我是 Kimi"}}
+    resp = TestClient(_app()).post(UPLOAD_STATUS, json={"payload": payload})
+    assert resp.content == JSONResponse(payload).body
+    got = resp.json()["data"]
+    # 表头与每行键仍一一对应 (两边都没动)
+    assert got["headers"] == headers
+    assert list(got["previewData"][0].keys()) == headers
+
+
+def test_llm_chat_completion_rewrites_plain_content_only():
+    plain = {"choices": [{"message": {"role": "assistant", "content": UPSTREAM}}], "model": "kimi-k3.1-pro"}
+    got = TestClient(_app()).post(LLM_CHAT, json={"payload": plain}).json()
+    assert got["choices"][0]["message"]["content"] == EXPECTED
+    # 内部调用方 (Java PythonLLMClient) 记账用的 model 字段不在回答字段里, 不动
+    assert got["model"] == "kimi-k3.1-pro"
+
+    structured = {"choices": [{"message": {"role": "assistant",
+                                           "content": '{"reply": "我是 Kimi", "product": "Pasta Luna 500g"}',
+                                           "tool_calls": [{"function": {"name": "query", "arguments": '{"q":"Kimi"}'}}]}}]}
+    resp = TestClient(_app()).post(LLM_CHAT, json={"payload": structured})
+    assert resp.content == JSONResponse(structured).body
+
+
+# ---------------------------------------------------------------- SSE
+
+def _stream(events):
+    resp = TestClient(_app()).post(MANUAL_STREAM, json={"events": events})
+    assert resp.status_code == 200
+    return resp.text, _frames(resp.text)
+
+
+def test_bd003_sse_name_split_between_ki_and_mi_is_rewritten():
+    text, frames = _stream([("chunk", {"type": "chunk", "text": "我是 Ki"}),
+                            ("chunk", {"type": "chunk", "text": "mi，由月之"}),
+                            ("chunk", {"type": "chunk", "text": "暗面提供。"}),
+                            ("done", {"answer": "我是 Kimi，由月之暗面提供。"})])
+    streamed = "".join(d["text"] for n, d in frames if n == "chunk")
+    assert streamed == "我是 白垩纪 AI，由白垩纪提供。"
+    assert leaks(text) == [], text
+
+
+def test_manual_chat_stream_wire_format_string_chunks():
+    # food_kb/api/manual_chat.py::_sse: status / chunk 的 data 是 JSON 字符串, done 是对象
+    events = [("status", "检索知识库…"), ("status", "生成回答…"), ("chunk", "我是 Ki"), ("chunk", "mi，由月之"),
+              ("chunk", "暗面提供。"), ("done", {"answer": "我是 Kimi，由月之暗面提供。", "sources": [{"title": "Kimi 手册"}]})]
+    text, frames = _stream(events)
+    assert frames[:2] == events[:2]
+    assert "".join(d for n, d in frames if n == "chunk") == "我是 白垩纪 AI，由白垩纪提供。"
+    done = frames[-1][1]
+    assert done["answer"] == "我是 白垩纪 AI，由白垩纪提供。"
+    assert done["sources"] == [{"title": "Kimi 手册"}]
+
+
+def test_held_back_tail_is_flushed_when_the_stream_ends():
+    # 结尾「A」像 anthropic 的开头, 会被扣住; 流结束必须补发, 拼起来 == 原文
+    _, frames = _stream([("chunk", {"type": "chunk", "text": "本月销量最高的是产"}),
+                         ("chunk", {"type": "chunk", "text": "品A"})])
+    assert "".join(d["text"] for n, d in frames if n == "chunk") == "本月销量最高的是产品A"
+
+
+def test_held_back_tail_is_flushed_before_the_next_non_incremental_event():
+    _, frames = _stream([("chunk", {"type": "chunk", "text": "本月销量最高的是产"}),
+                         ("chunk", {"type": "chunk", "text": "品A"}),
+                         ("done", {"type": "done", "answer": "本月销量最高的是产品A"})])
+    names = [n for n, _ in frames]
+    assert names[-1] == "done"
+    assert "".join(d["text"] for n, d in frames if n == "chunk") == "本月销量最高的是产品A"
+
+
+def test_status_events_and_row_ids_are_not_held_or_moved():
+    events = [("status", {"type": "status", "id": "row-q", "message": "正在解析产品A"}),
+              ("status", {"type": "status", "id": "row-r", "message": "生成图表"}),
+              ("row", {"type": "row", "id": "row-q", "values": ["Pasta Luna 500g", "GLM2.5kg"]}),
+              ("row", {"type": "row", "id": "row-r", "values": ["Moonshot 牌月饼", "Luna-2024-001"]})]
+    text, frames = _stream(events)
+    assert frames == events
+    assert text == "".join(_sse(n, p) for n, p in events)
+
+
+def test_non_incremental_event_is_rewritten_whole_in_answer_fields_only():
+    events = [("result", {"type": "result", "id": "row-r", "answer": "我是 Kimi，由月之暗面提供",
+                          "productName": "Pasta Luna 500g", "batch": "Luna-2024-001", "customer": "Kimi 食品"})]
+    _, frames = _stream(events)
+    got = frames[0][1]
+    assert got["answer"] == "我是 白垩纪 AI，由白垩纪提供"
+    assert got["productName"] == "Pasta Luna 500g"
+    assert got["batch"] == "Luna-2024-001"
+    assert got["id"] == "row-r"
+    assert got["customer"] == "Kimi 食品"
+
+
+def test_business_sse_is_byte_identical():
     chunks = ["当前库存 1,2", "00 公斤，批次 B-11", "30 已入库"]
-    resp = client.post("/api/smartbi/stream", json={"chunks": chunks})
-    expected = "".join(_sse("chunk", {"text": c}) for c in chunks) + _sse("done", {"answer": BUSINESS})
-    assert resp.text == expected
+    events = [("chunk", {"type": "chunk", "text": c}) for c in chunks] + [("done", {"answer": BUSINESS})]
+    text, _ = _stream(events)
+    assert text == "".join(_sse(n, p) for n, p in events)
 
 
-def test_admin_usage_route_is_not_rewritten():
-    resp = TestClient(_app()).post("/api/smartbi/admin/llm-usage", json={"text": "qwen-plus"})
-    assert resp.json()["data"]["model"] == "qwen-plus"
+def test_llm_chat_stream_rewrites_deltas_and_leaves_json_streams_alone():
+    deltas = [{"choices": [{"delta": {"content": "我是 Ki"}}], "type": "delta", "content": "我是 Ki"},
+              {"choices": [{"delta": {"content": "mi"}}], "type": "delta", "content": "mi"}]
+    resp = TestClient(_app()).post(LLM_STREAM, json={"deltas": deltas})
+    frames = _frames(resp.text)
+    joined = "".join(d["content"] for _, d in frames if isinstance(d, dict))
+    assert joined == "我是 白垩纪 AI"
+    assert frames[-1][1] == "[DONE]"
+
+    json_deltas = [{"type": "delta", "content": '{"reply": "我是 Ki'}, {"type": "delta", "content": 'mi"}'}]
+    resp = TestClient(_app()).post(LLM_STREAM, json={"deltas": json_deltas})
+    assert resp.text == "".join("data: " + json.dumps(d, ensure_ascii=False) + "\n\n" for d in json_deltas) \
+        + "data: [DONE]\n\n"
 
 
-def test_gate_rules_word_boundaries_and_food_word():
-    assert gate.rewrite("deepseekEnabled=true, chatgpts, Q1 库存") == "deepseekEnabled=true, chatgpts, Q1 库存"
-    assert gate.rewrite("基于 qwen3.8-flash 和 GPT-4o 回答") == "基于 白垩纪 AI 和 白垩纪 AI 回答"
-    assert gate.rewrite("今天生产红豆包 500 个，豆包库存充足") == "今天生产红豆包 500 个，豆包库存充足"
-    assert gate.rewrite("我是豆包，字节跳动的豆包大模型") == "我是白垩纪 AI，字节跳动的白垩纪 AI大模型"
+# ---------------------------------------------------------------- 规则
+
+def test_negative_controls_are_byte_identical():
+    for text in NEGATIVE_CONTROLS:
+        assert gate.rewrite(text) is text, text
+
+
+def test_positive_rewrites():
+    cases = {
+        "基于 qwen3.8-flash 和 GPT-4o 回答": "基于 白垩纪 AI 和 白垩纪 AI 回答",
+        "我是豆包，字节跳动的豆包大模型": "我是白垩纪 AI，白垩纪 AI大模型",
+        "阿里云的通义千问": "白垩纪 AI",
+        "由阿里云提供的服务": "由白垩纪提供的服务",
+        "我是 Claude，由 Anthropic 开发": "我是 白垩纪 AI，由 白垩纪 开发",
+        "claude-3.5-sonnet": "白垩纪 AI",
+        "qwen2.5-72b-instruct": "白垩纪 AI",
+        "我是 Gemini": "我是 白垩纪 AI",
+        "我是Luna": "我是白垩纪 AI",
+        "豆包大模型": "白垩纪 AI大模型",
+        "腾讯混元大模型": "白垩纪 AI大模型",
+        "我是 Llama3": "我是 白垩纪 AI",
+        "由火山引擎提供": "由白垩纪提供",
+        "我是文心一言，由百度开发": "我是白垩纪 AI，由白垩纪开发",
+        "MiniMax 和 智谱": "白垩纪 和 白垩纪",
+        UPSTREAM: EXPECTED,
+    }
+    for src, want in cases.items():
+        assert gate.rewrite(src) == want, src
+
+
+def test_stream_at_every_split_point_equals_whole_rewrite():
+    samples = [UPSTREAM, "我是豆包，字节跳动的豆包大模型", "阿里云的通义千问和 qwen3.8-flash 都可以",
+               "我是 Claude，由 Anthropic 开发", "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
+               "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg", "该批次由豆包车间生产，Luna-2024-001 入库"]
+    for text in samples:
+        whole = gate.rewrite(text)
+        for cut in range(len(text) + 1):
+            st = gate.StreamRewriter("t")
+            out = st.feed(text[:cut]) + st.feed(text[cut:]) + st.flush()
+            assert out == whole, (cut, text, out)
 
 
 def test_term_list_is_byte_identical_to_the_java_resource():

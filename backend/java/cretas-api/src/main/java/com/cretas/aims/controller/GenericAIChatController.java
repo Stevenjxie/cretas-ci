@@ -1,6 +1,7 @@
 package com.cretas.aims.controller;
 
 import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.service.execution.ModelNameExitGate;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
@@ -10,7 +11,6 @@ import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.dto.ai.GenericChatRequest;
 import com.cretas.aims.dto.ai.GenericChatResponse;
-import com.cretas.aims.service.execution.ModelNameExitGate;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
@@ -170,12 +170,11 @@ public class GenericAIChatController {
             log.info("AI Chat 响应: model={}, thinking={}, tokensUsed={}, elapsed={}ms, finishReason={}",
                     model, enableThinking, tokensUsed, elapsed, finishReason);
 
-            // 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130)
+            // 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130); 真实模型名只进上面的日志, 不进响应 (r2)
             content = ModelNameExitGate.rewrite(content, MODEL_NAME_EXIT);
             GenericChatResponse response = GenericChatResponse.builder()
                     .content(content)
                     .tokensUsed(tokensUsed)
-                    .model(model)
                     .finishReason(finishReason)
                     .build();
 
@@ -275,9 +274,9 @@ public class GenericAIChatController {
                         .extraBody(ExtraBody.builder().enableThinking(enableThinking).build())
                         .build();
 
-                // Send metadata event
+                // Send metadata event (r2: 不带模型名, 只进日志)
                 emitter.send(SseEmitter.event().name("meta")
-                        .data("{\"model\":\"" + model + "\",\"thinking\":" + enableThinking + "}"));
+                        .data("{\"thinking\":" + enableThinking + "}"));
 
                 // R4: Stream tokens with timing
                 long streamT0 = System.currentTimeMillis();
@@ -311,7 +310,6 @@ public class GenericAIChatController {
                             doneData.put("fullContent", fullContent);
                             doneData.put("tokensUsed", tokensUsed != null ? tokensUsed : 0);
                             doneData.put("finishReason", finishReason);
-                            doneData.put("model", model);
                             emitter.send(SseEmitter.event().name("done")
                                     .data(objectMapper.writeValueAsString(doneData)));
                             emitter.complete();

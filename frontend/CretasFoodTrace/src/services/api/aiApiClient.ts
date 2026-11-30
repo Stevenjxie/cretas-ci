@@ -135,7 +135,8 @@ export interface IntentSSECallbacks {
   /** 流式文本 token（D3 对话/咨询直接流式输出） */
   onToken?: (token: string) => void;
   /** 模型元数据（D3 流式模式信息） */
-  onMeta?: (data: { model: string; thinking: boolean; questionType: string }) => void;
+  // AI-NAME-EXIT-GATE-1130: meta 不再带模型名 (按能力等级卖, 不露模型名)
+  onMeta?: (data: { thinking: boolean; questionType: string }) => void;
   /** 执行结果 */
   onResult?: (result: Record<string, unknown>) => void;
   /** 完成 */
@@ -1198,7 +1199,6 @@ class AIApiClient {
         const d = safeParseJSON(event.data);
         if (d) {
           callbacks.onMeta?.({
-            model: (d.model as string) || '',
             thinking: (d.thinking as boolean) || false,
             questionType: (d.questionType as string) || '',
           });

@@ -142,12 +142,16 @@ class ModelNameExitGateControllerTest {
         DashScopeClient llm = mock(DashScopeClient.class);
         when(llm.chatCompletion(any())).thenReturn(ChatCompletionFixture.reply(UPSTREAM, "stop"));
 
-        String content = chatController(llm).chat(question()).getData().getContent();
+        var data = chatController(llm).chat(question()).getData();
+        String content = data.getContent();
 
         assertThat(leaks(content)).as(content).isEmpty();
+        // r2: 同步响应不再带真实模型名 (只进服务端日志)
+        assertThat(data.getModel()).isNull();
     }
 
     /** 流式 token 逐片发出, 拼起来就是用户看到的正文; done 里的 fullContent 也要干净。 */
+    /** [0] 拼起来的 token 正文, [1] done.fullContent, [2] meta 原文, [3] done 原文。 */
     private String[] stream(List<String> chunks, String full) throws Exception {
         DashScopeClient llm = mock(DashScopeClient.class);
         doAnswer(inv -> {
@@ -161,6 +165,7 @@ class ModelNameExitGateControllerTest {
         SseEmitter emitter = chatController(llm).chatStream(question());
         StringBuilder tokens = new StringBuilder();
         String done = null;
+        String meta = null;
         for (int i = 0; i < 200 && done == null; i++) {
             Thread.sleep(25);
             tokens.setLength(0);
@@ -178,10 +183,11 @@ class ModelNameExitGateControllerTest {
                 data = data.endsWith("\n\n") ? data.substring(0, data.length() - 2) : data;
                 if (frame.startsWith("event:token")) tokens.append(data);
                 if (frame.startsWith("event:done")) done = data;
+                if (frame.startsWith("event:meta")) meta = data;
             }
         }
         assertThat(done).as("done event arrived").isNotNull();
-        return new String[]{tokens.toString(), mapper.readTree(done).path("fullContent").asText()};
+        return new String[]{tokens.toString(), mapper.readTree(done).path("fullContent").asText(), meta, done};
     }
 
     @Test
@@ -190,6 +196,18 @@ class ModelNameExitGateControllerTest {
 
         assertThat(out[0]).isEqualTo("我是 白垩纪 AI，由白垩纪提供。");
         assertThat(leaks(out[1])).as(out[1]).isEmpty();
+        // r2: meta / done 不带模型名 (配置里的 fast / plus 只进日志)
+        assertThat(mapper.readTree(out[2]).has("model")).as(out[2]).isFalse();
+        assertThat(mapper.readTree(out[3]).has("model")).as(out[3]).isFalse();
+    }
+
+    /** 守「流结束时放出扣住的结尾」: 结尾「A」像 anthropic 的开头会被扣住, 结束时必须原样补发。 */
+    @Test
+    void genericChatStreamFlushesTheHeldBackTailAtTheEnd() throws Exception {
+        String[] out = stream(List.of("本月销量最高的是产", "品A"), "本月销量最高的是产品A");
+
+        assertThat(out[0]).isEqualTo("本月销量最高的是产品A");
+        assertThat(out[1]).isEqualTo("本月销量最高的是产品A");
     }
 
     @Test

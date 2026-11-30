@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import com.cretas.aims.util.ErrorSanitizer;
+import com.cretas.aims.service.execution.ModelNameExitGate;
 
 /**
  * 多轮对话控制器
@@ -53,6 +54,8 @@ import com.cretas.aims.util.ErrorSanitizer;
 public class ConversationController {
 
     private final ConversationService conversationService;
+    /** 模型 / 提供商名出口闸的出口名 (AI-NAME-EXIT-GATE-1130 r2)。 */
+    static final String MODEL_NAME_EXIT = "conversation";
     private final ExecutorService sseExecutor = java.util.concurrent.Executors.newFixedThreadPool(
             4, r -> { Thread t = new Thread(r, "conversation-sse"); t.setDaemon(true); return t; });
 
@@ -72,8 +75,8 @@ public class ConversationController {
         log.info("Starting conversation: factory={}, user={}, input='{}'",
                 factoryId, userId, truncate(request.getUserInput(), 50));
 
-        ConversationResponse response = conversationService.startConversation(
-                factoryId, userId, request.getUserInput());
+        ConversationResponse response = gateModelNames(conversationService.startConversation(
+                factoryId, userId, request.getUserInput()));
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
@@ -99,8 +102,8 @@ public class ConversationController {
         log.info("Continuing conversation: session={}, reply='{}'",
                 sessionId, truncate(request.getUserReply(), 50));
 
-        ConversationResponse response = conversationService.continueConversation(
-                factoryId, userId, sessionId, request.getUserReply());
+        ConversationResponse response = gateModelNames(conversationService.continueConversation(
+                factoryId, userId, sessionId, request.getUserReply()));
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);
@@ -129,8 +132,8 @@ public class ConversationController {
                 emitter.send(SseEmitter.event().name("processing")
                         .data("{\"message\":\"正在处理...\"}"));
 
-                ConversationResponse response = conversationService.startConversation(
-                        factoryId, userId, request.getUserInput());
+                ConversationResponse response = gateModelNames(conversationService.startConversation(
+                        factoryId, userId, request.getUserInput()));
 
                 Map<String, Object> result = new HashMap<>();
                 result.put("success", true);
@@ -180,8 +183,8 @@ public class ConversationController {
                 emitter.send(SseEmitter.event().name("processing")
                         .data("{\"message\":\"正在处理...\"}"));
 
-                ConversationResponse response = conversationService.continueConversation(
-                        factoryId, userId, sessionId, request.getUserReply());
+                ConversationResponse response = gateModelNames(conversationService.continueConversation(
+                        factoryId, userId, sessionId, request.getUserReply()));
 
                 Map<String, Object> result = new HashMap<>();
                 result.put("success", true);
@@ -403,6 +406,17 @@ public class ConversationController {
                 .createdAt(session.getCreatedAt() != null ? session.getCreatedAt().toString() : null)
                 .lastActiveAt(session.getLastActiveAt() != null ? session.getLastActiveAt().toString() : null)
                 .build();
+    }
+
+    /**
+     * 助手消息 (澄清问题 / 最终回复, 由模型生成) 发给用户前改写模型 / 提供商名; 意图码、候选等业务字段不动。
+     * done 事件的 fullContent 取自同一个 message, 一并覆盖。
+     */
+    static ConversationResponse gateModelNames(ConversationResponse response) {
+        if (response != null && response.getMessage() != null) {
+            response.setMessage(ModelNameExitGate.rewrite(response.getMessage(), MODEL_NAME_EXIT));
+        }
+        return response;
     }
 
     private String truncate(String s, int maxLen) {

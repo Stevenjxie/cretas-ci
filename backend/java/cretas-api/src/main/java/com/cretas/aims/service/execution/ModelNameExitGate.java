@@ -10,10 +10,12 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,15 +24,23 @@ import java.util.regex.Pattern;
  * 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130; Steve 11-24「AI 按能力等级卖, 不露模型名」)。
  *
  * <p>输出安全闸, 不是句意规则: 不看用户问了什么、不拦截提问, 只把**要发给用户的 AI 回答文字**里出现的
- * 模型名 / 提供商名改写成中性称呼 (模型 → 「白垩纪 AI」, 提供商 → 「白垩纪」)。
- * 名单只在 {@code resources/ai/model-name-exit-gate.json} 一处 (Python 侧逐字副本由 Python 测试钉住)。
+ * 模型名 / 提供商名改写成中性称呼 (模型 → 「白垩纪 AI」, 提供商 → 「白垩纪」)。业务数据字段一律不经过这里。
+ * 名单与规则只在 {@code resources/ai/model-name-exit-gate.json} 一处 (Python 侧逐字副本由 Python 测试钉住,
+ * Python {@code common/model_name_exit_gate.py} 用同一套拼法)。
  *
- * <p>匹配规则: 拉丁名大小写不敏感, 左右不能紧挨 ASCII 字母 (所以 {@code deepseekEnabled}、{@code chatgpts}
- * 这类字段/子串不动), 名字后面的版本尾巴 ({@code -k3.1-pro}、{@code 3.8-flash}、{@code -4o}) 一起换掉;
- * 中文名整词匹配; 「豆包」是食品词, 只在旁边有上下文词 (我是 / 由 / 字节跳动的 … / …大模型) 时改写。
+ * <p>匹配规则 (r2, 复审 P2-1/P2-2/P2-6):
+ * <ul>
+ *   <li>always: 拉丁名大小写不敏感, 左右不能紧挨字母/数字/下划线/斜杠, 也不能是 {@code -x}/{@code .x} 的一段
+ *       (所以 {@code deepseekEnabled}、{@code file_qwen_report.xlsx}、{@code api.openai.com}、{@code PO-glm-12-A}、
+ *       {@code GLM2.5kg}、{@code GPT-4o-100kg}、{@code SKU GLM-001} 都不动); 版本尾巴只认已知形状
+ *       (数字段 {@code 3.8}/{@code -4o}/{@code -k3.1}/{@code -72b}, 词段 flash/plus/pro…), 数字后面跟单位就整体不认。</li>
+ *   <li>context_only: 也会是客户/产品/食品/云厂商名的词 (Claude、Luna、Moonshot、豆包、阿里云…), 只在明确的模型语境里改:
+ *       「我是 X」「X 大模型 / X AI」「由 X 开发/提供」「字节跳动的豆包」「claude-3.5-sonnet」这种带版本尾巴的拉丁名。
+ *       所以「Pasta Luna 500g」「Moonshot 牌月饼」「客户 Claude Rossi」「由豆包车间生产」「红豆包大模型」都不动。</li>
+ * </ul>
  *
- * <p>流式: {@link Stream} 把可能是名字开头的结尾 (「Ki」「月之」「通义」) 先扣住, 下一片到了再一起判断,
- * 结束时 {@link Stream#flush()} 放出; 名字被切在两个分片之间也会被改写。
+ * <p>流式: {@link Stream} 把可能是名字 / 语境组合开头的结尾 (「Ki」「月之」「我是豆」「阿里云的」) 先扣住, 下一片到了
+ * 再一起判断, 结束时 {@link Stream#flush()} 放出; 已经发出的最后几个字留作左边界上下文。
  *
  * <p>可观测: 每次改写打一行 {@code [model-name-gate]} 日志 (只有出口名、改写个数、累计数, 不打印回答),
  * {@link #rewriteCount()} 是进程内累计计数。
@@ -46,12 +56,17 @@ public final class ModelNameExitGate {
     private static final String NEUTRAL_PROVIDER;
     /** 小写拉丁名 / 中文名 → 中性称呼。 */
     private static final Map<String, String> REPLACEMENT = new HashMap<>();
+    /** 所有拉丁名 (小写): 流式扣尾判断用。 */
     private static final List<String> LATIN_TERMS = new ArrayList<>();
-    /** 中文名 + 豆包的上下文组合: 用来判断流式结尾要不要先扣住。 */
-    private static final List<String> CJK_TRIGGERS = new ArrayList<>();
+    /** 所有「可能跨片」的组合的前缀 (小写, 含完整组合本身): 结尾落在这里就先扣住。 */
+    private static final Set<String> TRIGGER_PREFIXES = new HashSet<>();
+    private static int maxTrigger;
     private static final int MAX_LATIN_HOLD = 80;
+    /** 改写已发出文字的左边界只看前 2 个字符。 */
+    private static final int CONTEXT_CHARS = 2;
     private static final Pattern PATTERN;
-    private static final Pattern DUPLICATE_NEUTRAL;
+    /** 回答对象 / SSE 事件里属于 AI 回答文字的键 (名单 answer_fields); 其余键一律不动。 */
+    static final List<String> ANSWER_FIELDS;
 
     static {
         JsonNode root;
@@ -65,60 +80,111 @@ public final class ModelNameExitGate {
         }
         NEUTRAL_MODEL = root.path("neutral").path("model").asText();
         NEUTRAL_PROVIDER = root.path("neutral").path("provider").asText();
-        List<String> cjkTerms = new ArrayList<>();
-        for (String kind : List.of("model", "provider")) {
-            String neutral = "model".equals(kind) ? NEUTRAL_MODEL : NEUTRAL_PROVIDER;
-            root.path("latin").path(kind).forEach(n -> {
-                String t = n.asText().toLowerCase(Locale.ROOT);
-                LATIN_TERMS.add(t);
-                REPLACEMENT.put(t, neutral);
-            });
-            root.path("cjk").path(kind).forEach(n -> {
-                cjkTerms.add(n.asText());
-                REPLACEMENT.put(n.asText(), neutral);
-            });
-        }
+
+        List<String> alwaysLatinModel = texts(root.path("always").path("latin").path("model"), true);
+        List<String> alwaysLatinProvider = texts(root.path("always").path("latin").path("provider"), true);
+        List<String> alwaysCjkModel = texts(root.path("always").path("cjk").path("model"), false);
+        List<String> alwaysCjkProvider = texts(root.path("always").path("cjk").path("provider"), false);
         JsonNode ctx = root.path("context_only");
-        List<String> contextTerms = new ArrayList<>();
-        ctx.path("model").forEach(n -> {
-            contextTerms.add(n.asText());
-            REPLACEMENT.put(n.asText(), NEUTRAL_MODEL);
-        });
-        List<String> before = new ArrayList<>();
-        ctx.path("before").forEach(n -> before.add(n.asText()));
-        List<String> after = new ArrayList<>();
-        ctx.path("after").forEach(n -> after.add(n.asText()));
+        List<String> ctxLatinModel = texts(ctx.path("latin").path("model"), true);
+        List<String> ctxLatinProvider = texts(ctx.path("latin").path("provider"), true);
+        List<String> ctxCjkModel = texts(ctx.path("cjk").path("model"), false);
+        List<String> ctxCjkProvider = texts(ctx.path("cjk").path("provider"), false);
+        List<String> selfPrefix = texts(ctx.path("self_prefix"), false);
+        List<String> modelSuffix = texts(ctx.path("model_suffix"), false);
+        List<String> makerVerbs = texts(ctx.path("maker_verbs"), false);
+        List<String> links = texts(ctx.path("provider_links"), false);
+        String leftOk = ctx.path("cjk_left_ok").asText();
+        List<String> versionSuffixes = texts(root.path("version_suffixes"), true);
+        ANSWER_FIELDS = List.copyOf(texts(root.path("answer_fields"), false));
 
-        Comparator<String> longestFirst = Comparator.comparingInt(String::length).reversed();
-        LATIN_TERMS.sort(longestFirst);
-        cjkTerms.sort(longestFirst);
-        before.sort(longestFirst);
-        after.sort(longestFirst);
+        for (String t : concat(alwaysLatinModel, alwaysCjkModel, ctxLatinModel, ctxCjkModel)) {
+            REPLACEMENT.put(t, NEUTRAL_MODEL);
+        }
+        for (String t : concat(alwaysLatinProvider, alwaysCjkProvider, ctxLatinProvider, ctxCjkProvider)) {
+            REPLACEMENT.put(t, NEUTRAL_PROVIDER);
+        }
+        LATIN_TERMS.addAll(concat(alwaysLatinModel, alwaysLatinProvider, ctxLatinModel, ctxLatinProvider));
+        LATIN_TERMS.sort(Comparator.comparingInt(String::length).reversed());
 
-        CJK_TRIGGERS.addAll(cjkTerms);
-        for (String term : contextTerms) {
-            for (String b : before) CJK_TRIGGERS.add(b + term);
-            for (String a : after) CJK_TRIGGERS.add(term + a);
+        List<String> ctxLatin = concat(ctxLatinModel, ctxLatinProvider);
+        List<String> ctxCjk = concat(ctxCjkModel, ctxCjkProvider);
+        List<String> ctxAll = concat(ctxLatin, ctxCjk);
+        List<String> providersAll = concat(alwaysLatinProvider, ctxLatinProvider, alwaysCjkProvider, ctxCjkProvider);
+        List<String> modelsLatin = concat(alwaysLatinModel, ctxLatinModel);
+        List<String> modelsCjk = concat(alwaysCjkModel, ctxCjkModel);
+
+        String llb = "(?<![A-Za-z0-9_/\\\\])(?<![A-Za-z0-9][-.])";
+        String rb = "(?![A-Za-z0-9_/\\\\])(?![-.][A-Za-z0-9])";
+        String cjkLetter = "[\\u4e00-\\u9fff]";
+        String sp = "[ \\t]*";
+        String segNum = "(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\\.[0-9]{1,2})*[obk]?(?![0-9]))";
+        String segWord = "(?:" + alternation(versionSuffixes) + ")(?![A-Za-z])";
+        String tail = "(?:[-_]?" + segNum + "|[-_]" + segWord + ")(?:[-_]" + segNum + "|[-_]" + segWord + ")*";
+        StringBuilder suffix = new StringBuilder();
+        for (String s : sorted(modelSuffix)) {
+            if (suffix.length() > 0) suffix.append('|');
+            suffix.append(Pattern.quote(s));
+            if (isAsciiLetter(s.charAt(s.length() - 1))) suffix.append("(?![A-Za-z])");
         }
 
-        String latin = "(?<![A-Za-z])(?<lat>" + alternation(LATIN_TERMS)
-                + ")(?![A-Za-z])(?:[-_.][A-Za-z0-9]+|[0-9][A-Za-z0-9]*)*";
-        String ctxTerms = alternation(contextTerms);
-        String ctxBefore = "(?<ctxb>" + alternation(before) + ")(?<ctxbt>" + ctxTerms + ")";
-        String ctxAfter = "(?<ctxat>" + ctxTerms + ")(?=" + alternation(after) + ")";
-        String cjk = "(?<cjk>" + alternation(cjkTerms) + ")";
-        PATTERN = Pattern.compile(latin + "|" + ctxBefore + "|" + ctxAfter + "|" + cjk,
+        String pv = llb + "(?<pvp>(?:" + alternation(providersAll) + ")" + sp + "(?:" + alternation(links) + ")" + sp
+                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")(?:" + tail + ")?" + rb
+                + "|(?<pvc>" + alternation(modelsCjk) + "))";
+        String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<selfl>" + alternation(ctxLatin)
+                + ")(?:" + tail + ")?" + rb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
+        String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
+                + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
+        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")(?:" + tail + ")?" + rb;
+        String cjk = "(?<cjk>" + alternation(concat(alwaysCjkModel, alwaysCjkProvider)) + ")";
+        String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")(?:" + tail + ")?|(?:(?<!" + cjkLetter
+                + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
+                + suffix + "))";
+        String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")(?:" + tail + ")" + rb;
+        PATTERN = Pattern.compile(String.join("|", pv, self, maker, latin, cjk, sfx, versioned),
                 Pattern.CASE_INSENSITIVE);
-        DUPLICATE_NEUTRAL = Pattern.compile(Pattern.quote(NEUTRAL_MODEL)
-                + "(?:[ \\t]*[/、,，][ \\t]*" + Pattern.quote(NEUTRAL_MODEL) + "|[ \\t]+" + Pattern.quote(NEUTRAL_MODEL) + ")+");
+
+        // 流式扣尾: 会跨片的组合 (中文名 / 我是X / X大模型 / 由X开发 / 某厂商的某模型) 的全部前缀
+        List<String> triggers = new ArrayList<>(concat(alwaysCjkModel, alwaysCjkProvider));
+        List<String> spaces = List.of("", " ");
+        for (String p : selfPrefix) for (String s : spaces) for (String t : ctxAll) triggers.add(p + s + t);
+        for (String t : ctxAll) for (String s : spaces) for (String x : modelSuffix) triggers.add(t + s + x);
+        for (String s1 : spaces) for (String t : ctxAll) for (String s2 : spaces) for (String co : List.of("", "公司"))
+            for (String v : makerVerbs) triggers.add("由" + s1 + t + s2 + co + v);
+        for (String pr : providersAll) for (String s1 : spaces) for (String l : links) for (String s2 : spaces)
+            for (String m : concat(modelsLatin, modelsCjk)) triggers.add(pr + s1 + l + s2 + m);
+        for (String t : triggers) {
+            String low = t.toLowerCase(Locale.ROOT);
+            maxTrigger = Math.max(maxTrigger, low.length());
+            for (int i = 1; i <= low.length(); i++) TRIGGER_PREFIXES.add(low.substring(0, i));
+        }
     }
 
     private ModelNameExitGate() {
     }
 
+    private static List<String> texts(JsonNode array, boolean lower) {
+        List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(lower ? n.asText().toLowerCase(Locale.ROOT) : n.asText()));
+        return out;
+    }
+
+    @SafeVarargs
+    private static List<String> concat(List<String>... lists) {
+        List<String> out = new ArrayList<>();
+        for (List<String> l : lists) out.addAll(l);
+        return out;
+    }
+
+    private static List<String> sorted(List<String> terms) {
+        List<String> copy = new ArrayList<>(terms);
+        copy.sort(Comparator.comparingInt(String::length).reversed());
+        return copy;
+    }
+
     private static String alternation(List<String> terms) {
         StringBuilder sb = new StringBuilder();
-        for (String t : terms) {
+        for (String t : sorted(terms)) {
             if (sb.length() > 0) sb.append('|');
             sb.append(Pattern.quote(t));
         }
@@ -135,37 +201,60 @@ public final class ModelNameExitGate {
         if (text == null || text.isEmpty()) {
             return text;
         }
+        return rewriteFrom(text, 0, exit);
+    }
+
+    private static String neutral(String term) {
+        return REPLACEMENT.getOrDefault(term.toLowerCase(Locale.ROOT), NEUTRAL_MODEL);
+    }
+
+    private static String firstGroup(Matcher m, String a, String b) {
+        return m.group(a) != null ? m.group(a) : m.group(b);
+    }
+
+    /** 只改写 {@code text[from..]} (前面的字符只作左边界上下文), 返回改写后的这一段; 没命中时返回原段。 */
+    private static String rewriteFrom(String text, int from, String exit) {
         Matcher m = PATTERN.matcher(text);
+        m.useTransparentBounds(true);
+        m.useAnchoringBounds(false);
+        m.region(from, text.length());
         if (!m.find()) {
-            return text;
+            return from == 0 ? text : text.substring(from);
         }
-        StringBuilder out = new StringBuilder(text.length() + 16);
+        StringBuilder out = new StringBuilder(text.length() - from + 16);
         int hits = 0;
-        int last = 0;
+        int last = from;
         do {
             out.append(text, last, m.start());
             String replacement;
-            if (m.group("lat") != null) {
-                replacement = REPLACEMENT.get(m.group("lat").toLowerCase(Locale.ROOT));
-            } else if (m.group("ctxb") != null) {
-                replacement = m.group("ctxb") + REPLACEMENT.get(m.group("ctxbt"));
-            } else if (m.group("ctxat") != null) {
-                replacement = REPLACEMENT.get(m.group("ctxat"));
+            if (m.group("pvp") != null) {
+                replacement = neutral(firstGroup(m, "pvl", "pvc"));
+            } else if (m.group("selfp") != null) {
+                replacement = m.group("selfp") + neutral(firstGroup(m, "selfl", "selfc"));
+            } else if (m.group("mkp") != null) {
+                replacement = m.group("mkp") + neutral(firstGroup(m, "mkl", "mkc"));
+            } else if (m.group("lat") != null) {
+                replacement = neutral(m.group("lat"));
+            } else if (m.group("cjk") != null) {
+                replacement = neutral(m.group("cjk"));
+            } else if (m.group("sfxl") != null || m.group("sfxc") != null) {
+                replacement = neutral(firstGroup(m, "sfxl", "sfxc"));
             } else {
-                replacement = REPLACEMENT.get(m.group("cjk"));
+                replacement = neutral(m.group("verl"));
             }
-            out.append(replacement == null ? NEUTRAL_MODEL : replacement);
+            out.append(replacement);
             last = m.end();
             hits++;
         } while (m.find());
         out.append(text, last, text.length());
-        String rewritten = DUPLICATE_NEUTRAL.matcher(out).replaceAll(Matcher.quoteReplacement(NEUTRAL_MODEL));
+        // r2: 不再合并相邻的「白垩纪 AI」: 合并会跨流式分片, 让流式与整段结果不一致
+        String rewritten = out.toString();
         long total = REWRITES.addAndGet(hits);
         log.info("[model-name-gate] rewrote {} model/provider name(s) exit={} total={}", hits, exit, total);
         return rewritten;
     }
 
-    /** 回答对象里给用户看的文字字段 (原地改写, 返回同一个对象)。 */
+    /** 回答对象里给用户看的文字字段 (原地改写, 返回同一个对象)。resultData 等业务数据不动。 */
     public static IntentExecuteResponse rewrite(IntentExecuteResponse response, String exit) {
         if (response == null) {
             return null;
@@ -198,11 +287,8 @@ public final class ModelNameExitGate {
         return changed ? out : null;
     }
 
-    /** SSE 事件里给用户看的文字键 (fullContent / message / content / text / answer); 其余键 (含 model 元数据) 不动。 */
-    private static final List<String> EVENT_TEXT_KEYS = List.of("fullContent", "message", "content", "text", "answer");
-
     /**
-     * 非 token 事件的数据: 回答对象改文字字段; Map 只改 {@link #EVENT_TEXT_KEYS} 里的字符串值 (有改动才复制一份);
+     * 非 token 事件的数据: 回答对象改文字字段; Map 只改 {@link #ANSWER_FIELDS} 里的字符串值 (有改动才复制一份);
      * 纯字符串整段改写; 其它类型原样。
      */
     static Object rewriteEventData(Object data, String exit) {
@@ -214,7 +300,7 @@ public final class ModelNameExitGate {
         }
         if (data instanceof Map<?, ?> map) {
             Map<Object, Object> copy = null;
-            for (String key : EVENT_TEXT_KEYS) {
+            for (String key : ANSWER_FIELDS) {
                 if (map.get(key) instanceof String text) {
                     String r = rewrite(text, exit);
                     if (r != text) {
@@ -232,42 +318,58 @@ public final class ModelNameExitGate {
         return new Stream(exit);
     }
 
-    /** 结尾可能是名字开头的长度 (要先扣住等下一片)。 */
+    /** 结尾可能是名字 / 语境组合开头的长度 (要先扣住等下一片)。与 Python {@code hold_length} 相同。 */
     static int holdLength(CharSequence buf) {
         int len = buf.length();
+        String lower = buf.toString().toLowerCase(Locale.ROOT);
         int hold = 0;
         // 拉丁: 结尾那串 [A-Za-z0-9._-] 里, 从「前一个字符不是字母」的位置起, 是某个名字的开头或已含完整名字 (版本尾巴可能还在路上)
         int runStart = len;
-        while (runStart > 0 && isRunChar(buf.charAt(runStart - 1)) && len - runStart < MAX_LATIN_HOLD) {
+        while (runStart > 0 && isRunChar(lower.charAt(runStart - 1)) && len - runStart < MAX_LATIN_HOLD) {
             runStart--;
         }
         for (int p = runStart; p < len; p++) {
-            if (p > runStart && isAsciiLetter(buf.charAt(p - 1))) continue;
-            String s = buf.subSequence(p, len).toString().toLowerCase(Locale.ROOT);
-            if (latinCandidate(s)) {
+            if (p > runStart && isAsciiLetter(lower.charAt(p - 1))) continue;
+            String run = lower.substring(p);
+            String full = fullTermAtStart(run);
+            if (full != null || isTermPrefix(run)) {
                 hold = len - p;
+                if (full != null) {
+                    // 「阿里云的」+「qwen3.8-fl」: 名字前面的厂商 / 我是 / 由 也要一起扣住
+                    String virtual = lower.substring(0, p) + full;
+                    int vlen = virtual.length();
+                    for (int l = Math.min(maxTrigger, vlen); l > full.length(); l--) {
+                        if (TRIGGER_PREFIXES.contains(virtual.substring(vlen - l))) {
+                            hold = Math.max(hold, len - (vlen - l));
+                            break;
+                        }
+                    }
+                }
                 break;
             }
         }
-        // 中文: 结尾是某个中文名 / 豆包上下文组合的真前缀
-        for (String trigger : CJK_TRIGGERS) {
-            int max = Math.min(trigger.length() - 1, len);
-            for (int l = max; l > hold; l--) {
-                if (trigger.regionMatches(true, 0, buf.subSequence(len - l, len).toString(), 0, l)) {
-                    hold = l;
-                    break;
-                }
+        for (int l = Math.min(maxTrigger, len); l > hold; l--) {
+            if (TRIGGER_PREFIXES.contains(lower.substring(len - l))) {
+                hold = l;
+                break;
             }
         }
         return hold;
     }
 
-    private static boolean latinCandidate(String s) {
+    private static boolean isTermPrefix(String s) {
         for (String t : LATIN_TERMS) {
             if (t.startsWith(s)) return true;
-            if (s.startsWith(t) && (s.length() == t.length() || !isAsciiLetter(s.charAt(t.length())))) return true;
         }
         return false;
+    }
+
+    /** {@code s} 以某个完整拉丁名开头且名字后面不是字母: 返回最长的那个名字。 */
+    private static String fullTermAtStart(String s) {
+        for (String t : LATIN_TERMS) {
+            if (s.startsWith(t) && (s.length() == t.length() || !isAsciiLetter(s.charAt(t.length())))) return t;
+        }
+        return null;
     }
 
     private static boolean isRunChar(char c) {
@@ -278,10 +380,23 @@ public final class ModelNameExitGate {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
+    /** 切口不能落在一个已成形的匹配中间 (「字节跳动的豆包」+「大」): 落在里面就退到匹配开头。与 Python {@code _safe_cut} 相同。 */
+    static int safeCut(CharSequence buf, int cut) {
+        if (cut <= 0) return cut;
+        Matcher m = PATTERN.matcher(buf);
+        while (m.find()) {
+            if (m.start() >= cut) break;
+            if (m.end() > cut) return m.start();
+        }
+        return cut;
+    }
+
     /** 一条流一个实例 (非线程安全, 由调用方按流串行使用)。 */
     public static final class Stream {
         private final String exit;
         private final StringBuilder pending = new StringBuilder();
+        /** 已经发出去的最后几个原文字符: 只当左边界上下文, 不再改写。 */
+        private String emitted = "";
 
         private Stream(String exit) {
             this.exit = exit;
@@ -290,14 +405,13 @@ public final class ModelNameExitGate {
         /** 收一片, 返回现在可以安全下发的文字 (可能是空串)。 */
         public String feed(String chunk) {
             if (chunk != null) pending.append(chunk);
-            int hold = holdLength(pending);
-            int cut = pending.length() - hold;
+            int cut = safeCut(pending, pending.length() - holdLength(pending));
             if (cut <= 0) {
                 return "";
             }
             String ready = pending.substring(0, cut);
             pending.delete(0, cut);
-            return rewrite(ready, exit);
+            return release(ready);
         }
 
         /** 流结束: 放出扣住的结尾 (已改写)。 */
@@ -307,7 +421,14 @@ public final class ModelNameExitGate {
             }
             String rest = pending.toString();
             pending.setLength(0);
-            return rewrite(rest, exit);
+            return release(rest);
+        }
+
+        private String release(String ready) {
+            String withContext = emitted + ready;
+            String out = rewriteFrom(withContext, emitted.length(), exit);
+            emitted = withContext.substring(Math.max(0, withContext.length() - CONTEXT_CHARS));
+            return out;
         }
     }
 }

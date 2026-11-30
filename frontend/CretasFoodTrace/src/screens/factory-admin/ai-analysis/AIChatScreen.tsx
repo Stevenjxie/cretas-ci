@@ -838,7 +838,7 @@ function AIChatScreenContent() {
 
         onMeta: (data) => {
           if (!isCurrentStream()) return;
-          console.log('[AI Stream] Meta:', data.model, data.questionType);
+          console.log('[AI Stream] Meta:', data.questionType);
           // 更新分析模式
           setMessages((prev) =>
             prev.map((msg) =>

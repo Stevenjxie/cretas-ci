@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import com.cretas.aims.service.execution.ModelNameExitGate;
 
 /**
  * AI表单助手控制器
@@ -309,6 +310,14 @@ public class FormAssistantController {
 
     // ==================== API端点 ====================
 
+    /** 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130 r2): 只改给用户看的说明文字 (message / 追问 / 解释 / 拒绝理由);
+     *  fieldValues / unparsedText / extractedText / correctedValues 是业务数据, 不动。 */
+    static final String MODEL_NAME_EXIT = "form-assistant";
+
+    static String nameGate(String text) {
+        return ModelNameExitGate.rewrite(text, MODEL_NAME_EXIT);
+    }
+
     /**
      * AI表单解析 - 文本/语音输入
      *
@@ -374,9 +383,9 @@ public class FormAssistantController {
             result.setFieldValues(parseResult.getFieldValues());
             result.setConfidence(parseResult.getConfidence());
             result.setUnparsedText(parseResult.getUnparsedText());
-            result.setMessage(parseResult.getMessage());
+            result.setMessage(nameGate(parseResult.getMessage()));
             result.setMissingRequiredFields(parseResult.getMissingRequiredFields());
-            result.setFollowUpQuestion(parseResult.getFollowUpQuestion());
+            result.setFollowUpQuestion(nameGate(parseResult.getFollowUpQuestion()));
 
             // 🔴 2026-08-13: 这句原本无条件写「解析成功」—— 它只读 fieldValues.size()
             // 和 missingFields, 从不看 result.isSuccess()。于是排查时日志一路写着
@@ -462,9 +471,9 @@ public class FormAssistantController {
                 result.setFieldValues(parseResult.getFieldValues());
                 result.setConfidence(parseResult.getConfidence());
                 result.setUnparsedText(parseResult.getUnparsedText());
-                result.setMessage(parseResult.getMessage());
+                result.setMessage(nameGate(parseResult.getMessage()));
                 result.setMissingRequiredFields(parseResult.getMissingRequiredFields());
-                result.setFollowUpQuestion(parseResult.getFollowUpQuestion());
+                result.setFollowUpQuestion(nameGate(parseResult.getFollowUpQuestion()));
 
                 emitter.send(SseEmitter.event().name("result").data(result));
                 emitter.send(SseEmitter.event().name("done")
@@ -551,7 +560,7 @@ public class FormAssistantController {
             result.setExtractedText(ocrResult.getExtractedText());
             result.setFieldValues(ocrResult.getFieldValues());
             result.setConfidence(ocrResult.getConfidence());
-            result.setMessage(ocrResult.getMessage());
+            result.setMessage(nameGate(ocrResult.getMessage()));
 
             log.info("AI表单OCR解析成功: factoryId={}, fieldCount={}, confidence={}",
                     factoryId,
@@ -663,12 +672,12 @@ public class FormAssistantController {
             // 5. 转换响应
             SchemaGenerateResponse result = new SchemaGenerateResponse();
             result.setSuccess(schemaResult.isSuccess());
-            result.setMessage(schemaResult.getMessage());
+            result.setMessage(nameGate(schemaResult.getMessage()));
             result.setSuggestions(schemaResult.getSuggestions());
 
             // 设置相关性判断结果
             result.setRelevant(schemaResult.isRelevant());
-            result.setRejectionReason(schemaResult.getRejectionReason());
+            result.setRejectionReason(nameGate(schemaResult.getRejectionReason()));
             result.setSuggestedEntityType(schemaResult.getSuggestedEntityType());
 
             // 转换字段列表（仅当相关时才有字段）
@@ -789,9 +798,9 @@ public class FormAssistantController {
             result.setSuccess(feedbackResult.isSuccess());
             result.setCorrectionHints(feedbackResult.getCorrectionHints());
             result.setCorrectedValues(feedbackResult.getCorrectedValues());
-            result.setExplanation(feedbackResult.getExplanation());
+            result.setExplanation(nameGate(feedbackResult.getExplanation()));
             result.setConfidence(feedbackResult.getConfidence());
-            result.setMessage(feedbackResult.getMessage());
+            result.setMessage(nameGate(feedbackResult.getMessage()));
 
             log.info("校验反馈成功: factoryId={}, hintsCount={}, hasCorrectedValues={}",
                     factoryId,

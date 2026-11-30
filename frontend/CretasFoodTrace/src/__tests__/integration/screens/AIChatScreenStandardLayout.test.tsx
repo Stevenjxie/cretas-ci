@@ -75,7 +75,7 @@ async function send(view: ReturnType<typeof render>, text: string) {
 function replyWith(result: Record<string, unknown>, completeStatus = 'COMPLETED') {
   mockExecuteIntentStream.mockImplementationOnce(async (_input: string, callbacks: any) => {
     callbacks.onSessionId?.('s1');
-    callbacks.onMeta?.({ model: 'x', questionType: 'BUSINESS' });
+    callbacks.onMeta?.({ thinking: false, questionType: 'BUSINESS' });
     callbacks.onResult?.(result);
     callbacks.onComplete?.({ status: completeStatus, totalLatencyMs: 4200 });
   });

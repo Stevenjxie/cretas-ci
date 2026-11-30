@@ -1,20 +1,34 @@
 {
-  "_comment": "AI-NAME-EXIT-GATE-1130: names of models / providers that must never reach a user in an AI answer (Steve 11-24: AI is sold by capability level, model names are not shown). This file is the ONLY list on the Java side; backend/python/common/model_name_exit_gate.json must be byte-identical (pinned by backend/python/tests/test_model_name_exit_gate.py). Latin terms match case-insensitively on ASCII-letter boundaries (a version tail such as -k3.1-pro / 3.8-flash / -4o is swallowed with the name); CJK terms match as whole strings; context_only terms (food words such as 豆包) are rewritten only next to a context word.",
+  "_comment": "AI-NAME-EXIT-GATE-1130: model / provider names that must never reach a user in an AI answer (Steve 11-24: AI is sold by capability level, model names are not shown). ONLY list for Java (ModelNameExitGate) and Python (common/model_name_exit_gate.py); the Python copy must be byte-identical (pinned by backend/python/tests/test_model_name_exit_gate.py). always.*: rewritten wherever they stand as a whole word (latin: no ASCII letter/digit/_/slash next to it, no -x/.x continuation, so identifiers, file names, URLs and codes such as GLM2.5kg / Luna-2024-001 / PO-glm-12-A stay); a version tail (3.8-flash, -k3.1-pro, -4o) goes with the name. context_only.*: words that are also ordinary business words (customer / product names, food words, cloud vendors) and are rewritten only in unambiguous model context: right after a self_prefix (我是 Claude), right before a model_suffix (豆包大模型, Moonshot AI), 由 X 开发/提供, a provider + link before a model name (字节跳动的豆包, 阿里云的通义千问), or a latin name with a version tail (claude-3.5-sonnet). answer_fields: the only JSON keys whose string values are AI answer text (Java SSE map events, Python AI-text routes).",
   "neutral": {
     "model": "白垩纪 AI",
     "provider": "白垩纪"
   },
-  "latin": {
-    "model": ["kimi", "qwen", "deepseek", "gpt", "chatgpt", "luna", "claude", "decision-model", "glm", "chatglm", "doubao"],
-    "provider": ["moonshot", "openai", "anthropic", "zhipu", "dashscope"]
-  },
-  "cjk": {
-    "model": ["通义千问", "千问", "通义", "文心一言", "文心", "智谱清言"],
-    "provider": ["月之暗面", "深度求索", "智谱"]
+  "always": {
+    "latin": {
+      "model": ["kimi", "qwen", "deepseek", "gpt", "chatgpt", "decision-model", "glm", "chatglm", "doubao", "gemini", "hunyuan"],
+      "provider": ["openai", "anthropic", "zhipu", "dashscope", "bytedance", "volcengine", "minimax"]
+    },
+    "cjk": {
+      "model": ["通义千问", "千问", "通义", "文心一言", "文心", "智谱清言", "腾讯混元"],
+      "provider": ["月之暗面", "深度求索", "智谱"]
+    }
   },
   "context_only": {
-    "model": ["豆包"],
-    "before": ["字节跳动的", "字节跳动", "火山引擎的", "火山引擎", "我是", "我叫", "叫做", "由", "基于", "采用", "使用的是", "用的是"],
-    "after": ["大模型", "模型", "助手"]
-  }
+    "latin": {
+      "model": ["claude", "luna", "llama", "ernie"],
+      "provider": ["moonshot"]
+    },
+    "cjk": {
+      "model": ["豆包", "混元"],
+      "provider": ["字节跳动", "火山引擎", "阿里云", "阿里巴巴", "百炼", "百度", "腾讯"]
+    },
+    "self_prefix": ["我的名字是", "我是", "我叫", "名叫", "叫做"],
+    "model_suffix": ["大语言模型", "大模型", "模型", "人工智能", "智能助手", "助手", "AI"],
+    "maker_verbs": ["开发", "提供", "训练", "研发", "推出", "打造"],
+    "provider_links": ["旗下的", "推出的", "开发的", "旗下", "的"],
+    "cjk_left_ok": "是用的叫由与和"
+  },
+  "version_suffixes": ["flash", "plus", "pro", "turbo", "max", "mini", "lite", "long", "instruct", "chat", "coder", "vl", "thinking", "preview", "latest", "sonnet", "opus", "haiku", "air", "omni", "vision", "reasoner"],
+  "answer_fields": ["answer", "aiAnalysis", "finding", "implication", "suggestion", "recommendation", "executive_summary", "action_items", "content", "message", "fullContent", "text", "insight", "analysis", "narrative"]
 }

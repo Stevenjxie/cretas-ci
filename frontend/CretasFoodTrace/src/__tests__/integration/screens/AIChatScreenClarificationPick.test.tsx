@@ -105,7 +105,7 @@ function flattenText(node: any): string {
 
 function installTextReply(text: string) {
   mockExecuteIntentStream.mockImplementation(async (_message: string, callbacks: any) => {
-    callbacks.onMeta?.({ model: 'x', questionType: 'BUSINESS' });
+    callbacks.onMeta?.({ thinking: false, questionType: 'BUSINESS' });
     callbacks.onResult?.({ status: 'COMPLETED', message: text, intentCode: 'X', metadata: {} });
     callbacks.onComplete?.({ status: 'COMPLETED', cacheHit: false, totalLatencyMs: 4200 });
   });

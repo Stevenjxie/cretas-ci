@@ -183,18 +183,134 @@ class ModelNameExitGateStreamContractTest {
         assertThat(frame("complete").path("fullContent").asText()).isEqualTo(BUSINESS);
     }
 
+    /** 守「流结束时放出扣住的结尾」(r2 P3): 结尾「A」像 anthropic 的开头会被扣住, complete 之前必须原样补发。 */
     @Test
-    void gateRulesWordBoundariesVersionTailsAndFoodWord() {
+    void heldBackTailIsFlushedBeforeTheTerminalEvent() throws Exception {
+        service.sendSseEvent(emitter, "token", "本月销量最高的是产");
+        service.sendSseEvent(emitter, "token", "品A");
+        service.sendSseEvent(emitter, "complete", Map.of("status", "SUCCESS", "fullContent", "本月销量最高的是产品A"));
+
+        assertThat(tokens()).isEqualTo("本月销量最高的是产品A");
+        // 补发的结尾在 complete 之前
+        assertThat(emitter.frames.get(emitter.frames.size() - 1)[0]).isEqualTo("complete");
+        assertThat(emitter.frames.get(emitter.frames.size() - 2)[0]).isEqualTo("token");
+    }
+
+    /** 守「扣住的结尾在下一个非 token 事件之前放出」: 进度 / 结果事件整条改写, 不参与扣字, 不挪字。 */
+    @Test
+    void nonTokenEventsAreRewrittenWholeAndKeepTheirIdsAndOrder() throws Exception {
+        service.sendSseEvent(emitter, "progress", Map.of("stage", "parsing", "id", "row-q", "message", "正在解析产品A"));
+        service.sendSseEvent(emitter, "progress", Map.of("stage", "chart", "id", "row-r", "message", "生成图表"));
+        service.sendSseEvent(emitter, "token", "结论：我是 Ki");
+        service.sendSseEvent(emitter, "token", "mi");
+        service.sendSseEvent(emitter, "progress", Map.of("stage", "chart", "id", "row-q", "message", "生成图表"));
+        service.sendSseEvent(emitter, "result", Map.of("id", "row-r", "productName", "Pasta Luna 500g",
+                "message", "我是 Kimi，由月之暗面提供", "batch", "Luna-2024-001"));
+        service.sendSseEvent(emitter, "complete", Map.of("status", "SUCCESS"));
+
+        List<String> names = emitter.frames.stream().map(f -> f[0]).toList();
+        assertThat(names.stream().filter(n -> !"token".equals(n)).toList())
+                .containsExactly("progress", "progress", "progress", "result", "complete");
+        // 扣住的「Kimi」在第三个 progress 之前整段放出 (已改写)
+        assertThat(names.lastIndexOf("token")).isLessThan(names.lastIndexOf("progress"));
+        JsonNode first = mapper.readTree(emitter.frames.get(0)[1]);
+        assertThat(first.path("id").asText()).isEqualTo("row-q");
+        assertThat(first.path("message").asText()).isEqualTo("正在解析产品A");
+        JsonNode second = mapper.readTree(emitter.frames.get(1)[1]);
+        assertThat(second.path("id").asText()).isEqualTo("row-r");
+        assertThat(second.path("message").asText()).isEqualTo("生成图表");
+        JsonNode third = mapper.readTree(emitter.frames.get(names.lastIndexOf("progress"))[1]);
+        assertThat(third.path("id").asText()).isEqualTo("row-q");
+        assertThat(third.path("message").asText()).isEqualTo("生成图表");
+        assertThat(tokens()).isEqualTo("结论：我是 白垩纪 AI");
+        JsonNode result = frame("result");
+        assertThat(result.path("message").asText()).isEqualTo("我是 白垩纪 AI，由白垩纪提供");
+        assertThat(result.path("productName").asText()).isEqualTo("Pasta Luna 500g");
+        assertThat(result.path("batch").asText()).isEqualTo("Luna-2024-001");
+        assertThat(result.path("id").asText()).isEqualTo("row-r");
+    }
+
+    /** 流式切成任意两片, 拼起来与整段改写逐字一致 (扣字 + 安全切口不改变结果)。 */
+    @Test
+    void streamingAtEverySplitPointEqualsWholeTextRewrite() {
+        List<String> samples = List.of(
+                "我是 Kimi（kimi-k3.1-pro），由月之暗面（Moonshot AI）提供。",
+                "我是豆包，字节跳动的豆包大模型",
+                "阿里云的通义千问和 qwen3.8-flash 都可以",
+                "我是 Claude，由 Anthropic 开发",
+                "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
+                "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg",
+                "该批次由豆包车间生产，Luna-2024-001 入库");
+        for (String text : samples) {
+            String whole = ModelNameExitGate.rewrite(text, "t");
+            for (int cut = 0; cut <= text.length(); cut++) {
+                ModelNameExitGate.Stream st = ModelNameExitGate.stream("t");
+                String out = st.feed(text.substring(0, cut)) + st.feed(text.substring(cut)) + st.flush();
+                assertThat(out).as("split at %d of %s", cut, text).isEqualTo(whole);
+            }
+        }
+    }
+
+    @Test
+    void gateRulesPositives() {
         assertThat(ModelNameExitGate.rewrite("deepseekEnabled=true, chatgpts, Q1 库存", "t"))
                 .isEqualTo("deepseekEnabled=true, chatgpts, Q1 库存");
         assertThat(ModelNameExitGate.rewrite("基于 qwen3.8-flash 和 GPT-4o 回答", "t"))
                 .isEqualTo("基于 白垩纪 AI 和 白垩纪 AI 回答");
-        assertThat(ModelNameExitGate.rewrite("今天生产红豆包 500 个，豆包库存充足", "t"))
-                .isEqualTo("今天生产红豆包 500 个，豆包库存充足");
+        // r2 P2-6: 「字节跳动的豆包」整体是提供商+模型, 不再留下「字节跳动的白垩纪 AI」
         assertThat(ModelNameExitGate.rewrite("我是豆包，字节跳动的豆包大模型", "t"))
-                .isEqualTo("我是白垩纪 AI，字节跳动的白垩纪 AI大模型");
+                .isEqualTo("我是白垩纪 AI，白垩纪 AI大模型");
+        assertThat(ModelNameExitGate.rewrite("阿里云的通义千问", "t")).isEqualTo("白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("由阿里云提供的服务", "t")).isEqualTo("由白垩纪提供的服务");
+        assertThat(ModelNameExitGate.rewrite("我是 Claude，由 Anthropic 开发", "t")).isEqualTo("我是 白垩纪 AI，由 白垩纪 开发");
+        assertThat(ModelNameExitGate.rewrite("claude-3.5-sonnet", "t")).isEqualTo("白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("qwen2.5-72b-instruct", "t")).isEqualTo("白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("我是 Gemini", "t")).isEqualTo("我是 白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("我是Luna", "t")).isEqualTo("我是白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("豆包大模型", "t")).isEqualTo("白垩纪 AI大模型");
+        assertThat(ModelNameExitGate.rewrite("腾讯混元大模型", "t")).isEqualTo("白垩纪 AI大模型");
+        assertThat(ModelNameExitGate.rewrite("我是 Llama3", "t")).isEqualTo("我是 白垩纪 AI");
+        assertThat(ModelNameExitGate.rewrite("由火山引擎提供", "t")).isEqualTo("由白垩纪提供");
+        assertThat(ModelNameExitGate.rewrite("我是文心一言，由百度开发", "t")).isEqualTo("我是白垩纪 AI，由白垩纪开发");
+        assertThat(ModelNameExitGate.rewrite("MiniMax 和 智谱", "t")).isEqualTo("白垩纪 和 白垩纪");
         assertThat(ModelNameExitGate.rewrite("OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问", "t"))
                 .doesNotContainIgnoringCase("openai").doesNotContainIgnoringCase("gpt").doesNotContainIgnoringCase("claude")
                 .doesNotContain("智谱", "文心", "通义", "千问").doesNotContainIgnoringCase("glm");
+    }
+
+    /** r2 负对照 (组织者点名): 业务文字逐字不变。 */
+    @Test
+    void businessTextNegativeControlsAreByteIdentical() {
+        List<String> untouched = List.of(
+                "Pasta Luna 500g", "Moonshot 牌月饼", "Luna-2024-001", "GLM2.5kg", "该批次由豆包车间生产",
+                "GPT-4o-100kg", "SKU GLM-001", "PO-glm-12-A", "file_qwen_report.xlsx", "https://api.openai.com/v1",
+                "基于豆包产量预测", "采用豆包新配方", "红豆包大模型", "今天生产红豆包 500 个，豆包库存充足",
+                "客户 Claude Rossi 下单", "数据存在阿里云", "千锤百炼", "百度地图", "腾讯会议",
+                "当前库存 1,200 公斤，批次 B-1130 已入库");
+        for (String text : untouched) {
+            assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isSameAs(text);
+        }
+    }
+
+    /** r2 P2-4: 对话流的 meta / complete 不带真实模型名 (只进服务端日志)。 */
+    @Test
+    void conversationalStreamMetaAndCompleteCarryNoModelField() throws Exception {
+        doAnswer(call -> {
+            Consumer<ChatCompletionResponse> complete = call.getArgument(2);
+            complete.accept(ChatCompletionFixture.reply("你好", "stop"));
+            return null;
+        }).when(cloud).chatCompletionStream(any(), any(), any());
+        try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 77L, "F007", "factory_super_admin"))) {
+            ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", emitter, "F007",
+                    IntentExecuteRequest.builder().userInput(BD_003).build(), 77L, "factory_super_admin");
+        }
+        assertThat(frame("meta").has("model")).as(frame("meta").toString()).isFalse();
+        assertThat(frame("meta").has("thinking")).isTrue();
+        assertThat(frame("complete").has("model")).as(frame("complete").toString()).isFalse();
+        assertThat(frame("complete").path("fullContent").asText()).isEqualTo("你好");
+        for (String[] f : emitter.frames) {
+            assertThat(f[1]).as("%s frame", f[0]).doesNotContain("cloud-model");
+        }
     }
 }

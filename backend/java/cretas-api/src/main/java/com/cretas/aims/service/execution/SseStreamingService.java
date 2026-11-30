@@ -2215,8 +2215,9 @@ public class SseStreamingService {
                         .enableThinking(useThinking).build())
                 .build();
 
+        // AI-NAME-EXIT-GATE-1130 r2: 真实模型名只进服务端日志, 不上线路 (Steve 11-24: 按能力等级卖, 不露模型名)
+        log.info("Conversational stream meta: model={}, thinking={}, questionType={}", model, useThinking, questionType);
         sendSseEvent(emitter, "meta", Map.of(
-                "model", model,
                 "thinking", useThinking,
                 "questionType", questionType.name()));
 
@@ -2261,7 +2262,6 @@ public class SseStreamingService {
                                 "fullContent", fullContent,
                                 "tokensUsed", tokensUsed != null ? tokensUsed : 0,
                                 "finishReason", finishReason,
-                                "model", model,
                                 "totalLatencyMs", System.currentTimeMillis() - startTime
                         ));
                         emitter.complete();
@@ -2325,8 +2325,10 @@ public class SseStreamingService {
             var answer = f006BossQuestionClient.stream(factoryId, userId, userRole, redacted.text(0), thinking,
                     metadata -> {
                         try {
+                            // AI-NAME-EXIT-GATE-1130 r2: provider/model 只进服务端日志, 不上线路
+                            log.info("F006 Mini meta: provider={}, model={}, correlationId={}",
+                                    metadata.provider(), metadata.model(), metadata.correlationId());
                             sendSseEvent(emitter, "meta", Map.of(
-                                    "provider", metadata.provider(), "model", metadata.model(),
                                     "thinking", metadata.thinking(), "correlationId", metadata.correlationId(),
                                     "questionType", QuestionType.GENERAL_QUESTION.name()));
                         } catch (IOException e) {
@@ -2349,9 +2351,10 @@ public class SseStreamingService {
                     throw new java.io.UncheckedIOException(e); // 客户端断开: 不发结果, 走下面的断开出口
                 }
             }
+            // AI-NAME-EXIT-GATE-1130 r2: provider/model 不进 resultData/complete (用户线路), 只记日志
+            log.info("F006 Mini answer source: provider={}, model={}, correlationId={}",
+                    answer.provider(), answer.model(), answer.correlationId());
             Map<String, Object> source = new LinkedHashMap<>();
-            source.put("provider", answer.provider());
-            source.put("model", answer.model());
             source.put("correlationId", answer.correlationId());
             source.put("usageAvailable", answer.usage() != null);
             source.put("usage", answer.usage());

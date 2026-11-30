@@ -1,22 +1,32 @@
 """模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130; Steve 11-24「AI 按能力等级卖, 不露模型名」)。
 
-输出安全闸, 不是句意规则: 不看用户问了什么、不拦截提问, 只把发给前端的 AI 文字里出现的模型名 /
-提供商名改写成中性称呼 (模型 → 「白垩纪 AI」, 提供商 → 「白垩纪」)。
+输出安全闸, 不是句意规则: 不看用户问了什么、不拦截提问, 只把发给前端的 **AI 回答文字** 里出现的模型名 /
+提供商名改写成中性称呼 (模型 → 「白垩纪 AI」, 提供商 → 「白垩纪」)。业务数据一律不动。
 
-名单只在 ``model_name_exit_gate.json`` 一处; 它是 Java ``resources/ai/model-name-exit-gate.json`` 的逐字副本,
-``tests/test_model_name_exit_gate.py`` 钉住两份一致。匹配规则与 Java ``ModelNameExitGate`` 相同:
-拉丁名大小写不敏感、左右不紧挨 ASCII 字母、版本尾巴一起换; 中文名整词; 「豆包」只在上下文词旁改写。
+名单与规则只在 ``model_name_exit_gate.json`` 一处; 它是 Java ``resources/ai/model-name-exit-gate.json`` 的逐字副本,
+``tests/test_model_name_exit_gate.py`` 钉住两份一致。正则拼法与 Java ``ModelNameExitGate`` 一一对应 (always 名整词改;
+context_only 名只在「我是 X」「X 大模型」「由 X 开发」「厂商的 X」「带版本尾巴」这些明确语境改)。
 
-出口: :class:`ModelNameExitGateMiddleware` 挂在 FastAPI 应用上 (main.py), 只作用于 AI 文字路由前缀
-(``/api/smartbi``、``/api/chat``、``/api/insight``、``/api/analysis``), 排除管理端 (``/api/smartbi/admin``
-本来就要列模型用量)。JSON 响应改写所有字符串值 (键不动, 没命中就原字节下发); SSE 按事件改写 data 里的
-字符串, 结尾像名字开头 (「Ki」) 的那一事件先扣住, 下一同名事件到了再拼上判断, 所以名字切在两个事件之间也认。
+出口 (r2, 复审 P1-1/P1-2): :class:`ModelNameExitGateMiddleware` 只管 :data:`AI_TEXT_ROUTES` 里点名的 AI 文字路由
+(精确路径, 不再按前缀覆盖 /api/smartbi 全部)。
+
+- ``answer`` 路由: JSON 只改 ``answer_fields`` 键 (answer/finding/content/message/text…) 的字符串值, 键与其它字段
+  (客户名、产品名、表头、previewData、charts、sources…) 一律不动; SSE 里只有「增量」字段 (chunk/token/delta 事件的
+  文字, 或 ``{"type": "delta", "text": ...}``) 才跨事件扣尾拼接, 扣住的尾巴在下一个非增量事件前 / 流结束时作为一条同形
+  增量事件补发; 其它事件各自整段改写自己的 answer 字段, 不跨事件挪字。
+- ``completion`` 路由 (/api/llm/chat、/api/llm/chat-stream, 只有 Java 调): 只改 ``choices[].message.content`` /
+  delta 文字, 且内容看起来是 JSON (``{`` ``[`` 或 ```` ``` ```` 开头) 时整条不动 —— Java 拿它当数据解析 (多轮澄清、
+  表单解析、画布方案), 改了会改业务数据; tool_calls 参数从不碰。
+
+Java 内部调用 (带内部密钥) 不跳过: 改写是幂等的 (「白垩纪 AI」不含任何名单词), Java 出口再过一遍不会二次变化;
+而 insights/custom/stream 等是 Java 原样转发的, 跳过就漏了。
 
 可观测: 每次改写一行 ``[model-name-gate]`` 日志 (出口名、个数、累计数, 不打印回答); :func:`rewrite_count`。
 """
 from __future__ import annotations
 
 import codecs
+import copy
 import json
 import logging
 import re
@@ -28,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 _TERMS_FILE = Path(__file__).with_name("model_name_exit_gate.json")
 _MAX_LATIN_HOLD = 80
+_CONTEXT_CHARS = 2
 
 
 def _load() -> Dict[str, Any]:
@@ -39,41 +50,95 @@ _CFG = _load()
 NEUTRAL_MODEL: str = _CFG["neutral"]["model"]
 NEUTRAL_PROVIDER: str = _CFG["neutral"]["provider"]
 
+
+def _low(xs: List[str]) -> List[str]:
+    return [x.lower() for x in xs]
+
+
+_A = _CFG["always"]
+_C = _CFG["context_only"]
+_ALWAYS_LATIN_MODEL = _low(_A["latin"]["model"])
+_ALWAYS_LATIN_PROVIDER = _low(_A["latin"]["provider"])
+_ALWAYS_CJK_MODEL = list(_A["cjk"]["model"])
+_ALWAYS_CJK_PROVIDER = list(_A["cjk"]["provider"])
+_CTX_LATIN_MODEL = _low(_C["latin"]["model"])
+_CTX_LATIN_PROVIDER = _low(_C["latin"]["provider"])
+_CTX_CJK_MODEL = list(_C["cjk"]["model"])
+_CTX_CJK_PROVIDER = list(_C["cjk"]["provider"])
+_SELF = list(_C["self_prefix"])
+_SUFFIX = list(_C["model_suffix"])
+_VERBS = list(_C["maker_verbs"])
+_LINKS = list(_C["provider_links"])
+_LEFT_OK = re.sub(r"[\\\[\]^-]", "", _C["cjk_left_ok"])
+_VERSION_SUFFIXES = _low(_CFG["version_suffixes"])
+ANSWER_FIELDS: Tuple[str, ...] = tuple(_CFG["answer_fields"])
+
 _REPLACEMENT: Dict[str, str] = {}
-_LATIN: List[str] = []
-_CJK: List[str] = []
-for _kind, _neutral in (("model", NEUTRAL_MODEL), ("provider", NEUTRAL_PROVIDER)):
-    for _t in _CFG["latin"][_kind]:
-        _LATIN.append(_t.lower())
-        _REPLACEMENT[_t.lower()] = _neutral
-    for _t in _CFG["cjk"][_kind]:
-        _CJK.append(_t)
-        _REPLACEMENT[_t] = _neutral
-_CTX_TERMS: List[str] = list(_CFG["context_only"]["model"])
-for _t in _CTX_TERMS:
+for _t in _ALWAYS_LATIN_MODEL + _ALWAYS_CJK_MODEL + _CTX_LATIN_MODEL + _CTX_CJK_MODEL:
     _REPLACEMENT[_t] = NEUTRAL_MODEL
-_BEFORE: List[str] = list(_CFG["context_only"]["before"])
-_AFTER: List[str] = list(_CFG["context_only"]["after"])
+for _t in _ALWAYS_LATIN_PROVIDER + _ALWAYS_CJK_PROVIDER + _CTX_LATIN_PROVIDER + _CTX_CJK_PROVIDER:
+    _REPLACEMENT[_t] = NEUTRAL_PROVIDER
 
-for _lst in (_LATIN, _CJK, _BEFORE, _AFTER, _CTX_TERMS):
-    _lst.sort(key=len, reverse=True)
-
-_CJK_TRIGGERS: List[str] = list(_CJK) + [b + t for t in _CTX_TERMS for b in _BEFORE] + [t + a for t in _CTX_TERMS for a in _AFTER]
+_LATIN_TERMS = sorted(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER + _CTX_LATIN_MODEL + _CTX_LATIN_PROVIDER,
+                      key=len, reverse=True)
+_CTX_LATIN = _CTX_LATIN_MODEL + _CTX_LATIN_PROVIDER
+_CTX_CJK = _CTX_CJK_MODEL + _CTX_CJK_PROVIDER
+_CTX_ALL = _CTX_LATIN + _CTX_CJK
+_PROVIDERS_ALL = _ALWAYS_LATIN_PROVIDER + _CTX_LATIN_PROVIDER + _ALWAYS_CJK_PROVIDER + _CTX_CJK_PROVIDER
+_MODELS_LATIN = _ALWAYS_LATIN_MODEL + _CTX_LATIN_MODEL
+_MODELS_CJK = _ALWAYS_CJK_MODEL + _CTX_CJK_MODEL
 
 
 def _alt(terms: List[str]) -> str:
-    return "|".join(re.escape(t) for t in terms)
+    return "|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True))
 
 
-_PATTERN = re.compile(
-    r"(?<![A-Za-z])(?P<lat>" + _alt(_LATIN) + r")(?![A-Za-z])(?:[-_.][A-Za-z0-9]+|[0-9][A-Za-z0-9]*)*"
-    + r"|(?P<ctxb>" + _alt(_BEFORE) + r")(?P<ctxbt>" + _alt(_CTX_TERMS) + r")"
-    + r"|(?P<ctxat>" + _alt(_CTX_TERMS) + r")(?=" + _alt(_AFTER) + r")"
-    + r"|(?P<cjk>" + _alt(_CJK) + r")",
-    re.IGNORECASE,
-)
-_NM = re.escape(NEUTRAL_MODEL)
-_DUPLICATE = re.compile(_NM + r"(?:[ \t]*[/、,，][ \t]*" + _NM + r"|[ \t]+" + _NM + r")+")
+_LLB = r"(?<![A-Za-z0-9_/\\])(?<![A-Za-z0-9][-.])"
+_RB = r"(?![A-Za-z0-9_/\\])(?![-.][A-Za-z0-9])"
+_CJK_LETTER = r"[一-鿿]"
+_SP = r"[ \t]*"
+_SEG_NUM = r"(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})*[obk]?(?![0-9]))"
+_SEG_WORD = r"(?:" + _alt(_VERSION_SUFFIXES) + r")(?![A-Za-z])"
+_TAIL = r"(?:[-_]?" + _SEG_NUM + r"|[-_]" + _SEG_WORD + r")(?:[-_]" + _SEG_NUM + r"|[-_]" + _SEG_WORD + r")*"
+_SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
+                      for s in sorted(_SUFFIX, key=len, reverse=True))
+
+_PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt(_LINKS) + r")" + _SP
+       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")(?:" + _TAIL + r")?" + _RB
+       + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
+_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<selfl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL
+            + r")?" + _RB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
+_MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
+          + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
+_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")(?:" + _TAIL + r")?" + _RB
+_CJK = r"(?P<cjk>" + _alt(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r")"
+_SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL + r")?|(?:(?<!" + _CJK_LETTER
+        + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
+_VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL + r")" + _RB
+
+_PATTERN = re.compile("|".join([_PV, _SELF_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)
+
+
+def _build_trigger_prefixes() -> Tuple[set, int]:
+    triggers: List[str] = list(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER)
+    spaces = ("", " ")
+    triggers += [p + s + t for p in _SELF for s in spaces for t in _CTX_ALL]
+    triggers += [t + s + x for t in _CTX_ALL for s in spaces for x in _SUFFIX]
+    triggers += ["由" + s1 + t + s2 + co + v for s1 in spaces for t in _CTX_ALL for s2 in spaces
+                 for co in ("", "公司") for v in _VERBS]
+    triggers += [pr + s1 + l + s2 + m for pr in _PROVIDERS_ALL for s1 in spaces for l in _LINKS for s2 in spaces
+                 for m in _MODELS_LATIN + _MODELS_CJK]
+    prefixes = set()
+    longest = 0
+    for t in triggers:
+        low = t.lower()
+        longest = max(longest, len(low))
+        for i in range(1, len(low) + 1):
+            prefixes.add(low[:i])
+    return prefixes, longest
+
+
+_TRIGGER_PREFIXES, _MAX_TRIGGER = _build_trigger_prefixes()
 
 _lock = threading.Lock()
 _rewrites = 0
@@ -92,29 +157,51 @@ def _count(hits: int, exit_name: str) -> None:
     logger.info("[model-name-gate] rewrote %d model/provider name(s) exit=%s total=%d", hits, exit_name, total)
 
 
-def rewrite(text: Any, exit_name: str = "python") -> Any:
-    """改写一段文字; 非字符串 / 没命中时原样返回。"""
-    if not isinstance(text, str) or not text:
-        return text
+def _neutral(term: str) -> str:
+    return _REPLACEMENT.get(term.lower(), NEUTRAL_MODEL)
+
+
+def _replacement(m: "re.Match[str]") -> str:
+    g = m.group
+    if g("pvp") is not None:
+        return _neutral(g("pvl") or g("pvc"))
+    if g("selfp") is not None:
+        return g("selfp") + _neutral(g("selfl") or g("selfc"))
+    if g("mkp") is not None:
+        return g("mkp") + _neutral(g("mkl") or g("mkc"))
+    if g("lat") is not None:
+        return _neutral(g("lat"))
+    if g("cjk") is not None:
+        return _neutral(g("cjk"))
+    if g("sfxl") is not None or g("sfxc") is not None:
+        return _neutral(g("sfxl") or g("sfxc"))
+    return _neutral(g("verl"))
+
+
+def _rewrite_from(text: str, start: int, exit_name: str) -> str:
+    """只改写 ``text[start:]`` (前面的字符只作左边界上下文), 返回改写后的这一段。"""
+    parts: List[str] = []
+    last = start
     hits = 0
-
-    def _sub(m: "re.Match[str]") -> str:
-        nonlocal hits
+    for m in _PATTERN.finditer(text, start):
+        parts.append(text[last:m.start()])
+        parts.append(_replacement(m))
+        last = m.end()
         hits += 1
-        if m.group("lat") is not None:
-            return _REPLACEMENT.get(m.group("lat").lower(), NEUTRAL_MODEL)
-        if m.group("ctxb") is not None:
-            return m.group("ctxb") + _REPLACEMENT.get(m.group("ctxbt"), NEUTRAL_MODEL)
-        if m.group("ctxat") is not None:
-            return _REPLACEMENT.get(m.group("ctxat"), NEUTRAL_MODEL)
-        return _REPLACEMENT.get(m.group("cjk"), NEUTRAL_MODEL)
-
-    out = _PATTERN.sub(_sub, text)
     if not hits:
-        return text
-    out = _DUPLICATE.sub(NEUTRAL_MODEL, out)
+        return text if start == 0 else text[start:]
+    parts.append(text[last:])
+    # r2: 不再合并相邻的「白垩纪 AI」: 合并会跨流式分片, 让流式与整段结果不一致
+    out = "".join(parts)
     _count(hits, exit_name)
     return out
+
+
+def rewrite(text: Any, exit_name: str = "python") -> Any:
+    """改写一段完整文字; 非字符串 / 没命中时原样返回同一个对象。"""
+    if not isinstance(text, str) or not text:
+        return text
+    return _rewrite_from(text, 0, exit_name)
 
 
 def _is_letter(c: str) -> bool:
@@ -125,105 +212,161 @@ def _is_run(c: str) -> bool:
     return _is_letter(c) or ("0" <= c <= "9") or c in "._-"
 
 
-def _latin_candidate(s: str) -> bool:
-    for t in _LATIN:
-        if t.startswith(s):
-            return True
+def _is_term_prefix(s: str) -> bool:
+    return any(t.startswith(s) for t in _LATIN_TERMS)
+
+
+def _full_term_at_start(s: str) -> Optional[str]:
+    for t in _LATIN_TERMS:
         if s.startswith(t) and (len(s) == len(t) or not _is_letter(s[len(t)])):
-            return True
-    return False
+            return t
+    return None
 
 
 def hold_length(buf: str) -> int:
-    """结尾可能是名字开头的长度 (要先扣住等下一片)。与 Java ``ModelNameExitGate.holdLength`` 相同。"""
+    """结尾可能是名字 / 语境组合开头的长度 (要先扣住等下一片)。与 Java ``ModelNameExitGate.holdLength`` 相同。"""
     n = len(buf)
+    low = buf.lower()
     hold = 0
     run_start = n
-    while run_start > 0 and _is_run(buf[run_start - 1]) and n - run_start < _MAX_LATIN_HOLD:
+    while run_start > 0 and _is_run(low[run_start - 1]) and n - run_start < _MAX_LATIN_HOLD:
         run_start -= 1
     for p in range(run_start, n):
-        if p > run_start and _is_letter(buf[p - 1]):
+        if p > run_start and _is_letter(low[p - 1]):
             continue
-        if _latin_candidate(buf[p:].lower()):
+        run = low[p:]
+        full = _full_term_at_start(run)
+        if full is not None or _is_term_prefix(run):
             hold = n - p
+            if full is not None:
+                virtual = low[:p] + full
+                vlen = len(virtual)
+                for ln in range(min(_MAX_TRIGGER, vlen), len(full), -1):
+                    if virtual[vlen - ln:] in _TRIGGER_PREFIXES:
+                        hold = max(hold, n - (vlen - ln))
+                        break
             break
-    for trig in _CJK_TRIGGERS:
-        for ln in range(min(len(trig) - 1, n), hold, -1):
-            if trig[:ln].lower() == buf[n - ln:].lower():
-                hold = ln
-                break
+    for ln in range(min(_MAX_TRIGGER, n), hold, -1):
+        if low[n - ln:] in _TRIGGER_PREFIXES:
+            hold = ln
+            break
     return hold
 
 
+def _safe_cut(buf: str, cut: int) -> int:
+    """切口不能落在一个已成形的匹配中间 (「字节跳动的豆包」+「大」): 落在里面就退到匹配开头。"""
+    for m in _PATTERN.finditer(buf):
+        if m.start() >= cut:
+            break
+        if m.end() > cut:
+            return m.start()
+    return cut
+
+
 class StreamRewriter:
-    """一条流一个实例: feed 返回可安全下发的部分, flush 放出扣住的结尾。"""
+    """一条增量文字流一个实例: feed 返回可安全下发的部分, flush 放出扣住的结尾。"""
 
     def __init__(self, exit_name: str) -> None:
         self._exit = exit_name
         self._pending = ""
+        self._emitted = ""
+
+    @property
+    def pending(self) -> str:
+        return self._pending
+
+    def _release(self, ready: str) -> str:
+        with_ctx = self._emitted + ready
+        out = _rewrite_from(with_ctx, len(self._emitted), self._exit)
+        self._emitted = with_ctx[-_CONTEXT_CHARS:]
+        return out
 
     def feed(self, chunk: str) -> str:
         buf = self._pending + (chunk or "")
-        h = hold_length(buf)
-        self._pending = buf[len(buf) - h:] if h else ""
-        ready = buf[: len(buf) - h]
-        return rewrite(ready, self._exit) if ready else ""
+        cut = _safe_cut(buf, len(buf) - hold_length(buf))
+        self._pending = buf[cut:]
+        ready = buf[:cut]
+        return self._release(ready) if ready else ""
 
     def flush(self) -> str:
         rest, self._pending = self._pending, ""
-        return rewrite(rest, self._exit) if rest else ""
+        return self._release(rest) if rest else ""
 
 
-def rewrite_json(node: Any, exit_name: str) -> Tuple[Any, bool]:
-    """所有字符串值 (不含键) 改写; 返回 (新结构, 是否有改动)。"""
-    if isinstance(node, str):
-        out = rewrite(node, exit_name)
-        return out, out is not node
+# ---------------------------------------------------------------- JSON answer fields
+
+#: 不往下走的子树: 图表 / 数据行 / 表头 / 引用来源 / 工具调用参数 —— 都是业务数据或机器读的结构。
+SKIP_SUBTREES = frozenset({
+    "charts", "chart", "chartConfig", "chart_config", "alerts", "sources", "data_source", "dataSource", "rows",
+    "previewData", "preview_data", "headers", "columns", "series", "dataset", "data_summary_compact",
+    "tool_calls", "function", "arguments", "usage", "messages", "related_questions", "relatedQuestions",
+})
+
+
+def rewrite_answer_fields(node: Any, exit_name: str) -> Tuple[Any, bool]:
+    """只改 ``ANSWER_FIELDS`` 键下的字符串 (或字符串列表) 值; 键、其它字段、跳过的子树原样。返回 (新结构, 是否改动)。"""
     if isinstance(node, dict):
         changed = False
-        res = {}
+        res: Dict[Any, Any] = {}
         for k, v in node.items():
-            nv, c = rewrite_json(v, exit_name)
-            changed |= c
+            nv = v
+            if k in SKIP_SUBTREES:
+                pass
+            elif k in ANSWER_FIELDS and isinstance(v, str):
+                nv = rewrite(v, exit_name)
+            elif k in ANSWER_FIELDS and isinstance(v, list) and all(isinstance(x, str) for x in v):
+                nv = [rewrite(x, exit_name) for x in v]
+                if all(a is b for a, b in zip(nv, v)):
+                    nv = v
+            elif isinstance(v, (dict, list)):
+                nv, _ = rewrite_answer_fields(v, exit_name)
+            changed |= nv is not v
             res[k] = nv
         return (res if changed else node), changed
     if isinstance(node, list):
         changed = False
-        res_l = []
+        out = []
         for v in node:
-            nv, c = rewrite_json(v, exit_name)
+            nv, c = rewrite_answer_fields(v, exit_name) if isinstance(v, (dict, list)) else (v, False)
             changed |= c
-            res_l.append(nv)
-        return (res_l if changed else node), changed
+            out.append(nv)
+        return (out if changed else node), changed
     return node, False
+
+
+def _looks_like_json(text: str) -> bool:
+    s = text.lstrip()
+    return s.startswith("{") or s.startswith("[") or s.startswith("```")
+
+
+def rewrite_completion(obj: Any, exit_name: str) -> Tuple[Any, bool]:
+    """/api/llm/chat 响应: 只改 choices[].message.content (非 JSON 样内容); tool_calls 等一概不动。"""
+    if not isinstance(obj, dict) or not isinstance(obj.get("choices"), list):
+        return obj, False
+    changed = False
+    new = obj
+    for i, choice in enumerate(obj["choices"]):
+        msg = choice.get("message") if isinstance(choice, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, str) or _looks_like_json(content):
+            continue
+        out = rewrite(content, exit_name)
+        if out is content:
+            continue
+        if not changed:
+            new = copy.deepcopy(obj)
+            changed = True
+        new["choices"][i]["message"]["content"] = out
+    return new, changed
 
 
 # ---------------------------------------------------------------- SSE
 
-_Path = Tuple[Any, ...]
-
-
-def _leaves(node: Any, path: _Path = ()) -> List[_Path]:
-    if isinstance(node, str):
-        return [path]
-    if isinstance(node, dict):
-        return [p for k, v in node.items() for p in _leaves(v, path + (k,))]
-    if isinstance(node, list):
-        return [p for i, v in enumerate(node) for p in _leaves(v, path + (i,))]
-    return []
-
-
-def _get(node: Any, path: _Path) -> Any:
-    for k in path:
-        node = node[k]
-    return node
-
-
-def _set(node: Any, path: _Path, value: Any) -> Any:
-    if not path:
-        return value
-    node[path[0]] = _set(node[path[0]], path[1:], value)
-    return node
+#: 事件名就说明「这是增量文字」(data 是字符串)。
+INCREMENTAL_EVENTS = frozenset({"chunk", "token", "delta"})
+#: data 是对象时, type 是这些之一且下面这个字段是字符串 → 增量文字。
+INCREMENTAL_TYPES = frozenset({"delta", "token", "chunk"})
+INCREMENTAL_FIELDS = ("text", "delta", "token", "content")
 
 
 class _Event:
@@ -232,18 +375,19 @@ class _Event:
     def __init__(self, raw: str) -> None:
         self.raw = raw
         self.name = "message"
-        self.before: List[str] = []
-        self.after: List[str] = []
+        self.lines: List[str] = []  # 非 data 行, data 行位置用 None 占
         data_lines: List[str] = []
         for line in raw.split("\n"):
             if line.startswith("data:"):
                 d = line[5:]
                 data_lines.append(d[1:] if d.startswith(" ") else d)
+                if not self.lines or self.lines[-1] is not None:
+                    self.lines.append(None)  # type: ignore[arg-type]
                 continue
             if line.startswith("event:"):
                 self.name = line[6:].strip()
-            (self.after if data_lines else self.before).append(line)
-        self.has = bool(data_lines)
+            self.lines.append(line)
+        self.has_data = bool(data_lines)
         self.is_json = False
         self.obj: Any = None
         if data_lines:
@@ -253,63 +397,89 @@ class _Event:
                 self.is_json = True
             except ValueError:
                 self.obj = data
-        self.changed = False
-        self.tails: Dict[_Path, str] = {}
 
-    def has_data(self) -> bool:
-        return self.has
+    def render(self, obj: Any) -> str:
+        data = json.dumps(obj, ensure_ascii=False) if self.is_json else str(obj)
+        out: List[str] = []
+        for line in self.lines:
+            if line is None:
+                out += ["data: " + d for d in data.split("\n")]
+            else:
+                out.append(line)
+        return "\n".join(out)
 
-    def render(self) -> str:
-        if not self.changed:
-            return self.raw
-        data = json.dumps(self.obj, ensure_ascii=False) if self.is_json else str(self.obj)
-        return "\n".join(self.before + ["data: " + d for d in data.split("\n")] + self.after)
+    def incremental_key(self) -> Optional[Tuple[str, Optional[str]]]:
+        """(stream key, 字段名); 字段名 None 表示 data 本身是增量字符串。"""
+        if not self.has_data:
+            return None
+        if isinstance(self.obj, str) and self.name in INCREMENTAL_EVENTS:
+            return (self.name, None)
+        if isinstance(self.obj, dict) and self.obj.get("type") in INCREMENTAL_TYPES:
+            for f in INCREMENTAL_FIELDS:
+                if isinstance(self.obj.get(f), str):
+                    return (self.name + "/" + str(self.obj.get("type")), f)
+        return None
 
 
 class SseRewriter:
-    """按事件改写 SSE 文字流 (输入输出都是 str; 事件以空行分隔)。"""
+    """按事件改写 SSE 文字流 (输入输出都是 str; 事件以空行分隔)。
 
-    def __init__(self, exit_name: str) -> None:
+    ``completion=True``: /api/llm/chat-stream 口径 —— 只改 delta 文字; 第一段 delta 像 JSON 时整条流不动。
+    """
+
+    def __init__(self, exit_name: str, completion: bool = False) -> None:
         self._exit = exit_name
+        self._completion = completion
         self._buf = ""
-        self._pending: Optional[_Event] = None
+        # stream key -> (rewriter, 模板事件, 字段名)
+        self._streams: Dict[str, Tuple[StreamRewriter, _Event, Optional[str]]] = {}
+        self._json_stream: Optional[bool] = None
 
-    def _string_leaf(self, ev: _Event, path: _Path) -> Optional[str]:
-        try:
-            v = _get(ev.obj, path)
-        except (KeyError, IndexError, TypeError):
-            return None
-        return v if isinstance(v, str) else None
+    def _with_text(self, ev: _Event, field: Optional[str], text: str) -> str:
+        if field is None:
+            return ev.render(text)
+        obj = dict(ev.obj)
+        obj[field] = text
+        return ev.render(obj)
 
-    def _process(self, ev: _Event, final: bool) -> str:
+    def _flush_streams(self) -> str:
         out = ""
-        prev = self._pending
-        self._pending = None
-        if prev is not None:
-            for path, tail in prev.tails.items():
-                cur = self._string_leaf(ev, path) if (ev.name == prev.name and ev.has_data()) else None
-                if cur is not None:
-                    ev.obj = _set(ev.obj, path, tail + cur)
-                    ev.changed = True
-                else:
-                    prev.obj = _set(prev.obj, path, _get(prev.obj, path) + rewrite(tail, self._exit))
-            prev.tails = {}
-            out += prev.render() + "\n\n"
-        if ev.has_data():
-            for path in _leaves(ev.obj):
-                s = _get(ev.obj, path)
-                h = 0 if final else hold_length(s)
-                head, tail = (s[: len(s) - h], s[len(s) - h:]) if h else (s, "")
-                new = rewrite(head, self._exit) if head else head
-                if tail:
-                    ev.tails[path] = tail
-                if new != s:
-                    ev.obj = _set(ev.obj, path, new)
-                    ev.changed = True
-        if ev.tails:
-            self._pending = ev
-            return out
-        return out + ev.render() + "\n\n"
+        for rw, template, field in self._streams.values():
+            tail = rw.flush()
+            if tail:
+                out += self._with_text(template, field, tail) + "\n\n"
+        self._streams = {}
+        return out
+
+    def _process(self, ev: _Event) -> str:
+        key = ev.incremental_key()
+        if key is not None:
+            name, field = key
+            text = ev.obj if field is None else ev.obj[field]
+            if self._completion:
+                if self._json_stream is None and text.strip():
+                    self._json_stream = _looks_like_json(text)
+                if self._json_stream is not False:
+                    return ev.raw + "\n\n"
+            entry = self._streams.get(name)
+            if entry is None:
+                entry = (StreamRewriter(self._exit), ev, field)
+            rw = entry[0]
+            self._streams[name] = (rw, ev, field)
+            ready = rw.feed(text)
+            if ready == text:
+                return ev.raw + "\n\n"
+            return self._with_text(ev, field, ready) + "\n\n"
+        out = self._flush_streams()
+        if not ev.has_data or not ev.is_json or self._completion:
+            # 非增量且不是 JSON 的 data (如 [DONE]、纯文字状态): 原样; completion 路由非 delta 事件也原样
+            return out + ev.raw + "\n\n"
+        if isinstance(ev.obj, str):
+            new = rewrite(ev.obj, self._exit)
+            changed = new is not ev.obj
+        else:
+            new, changed = rewrite_answer_fields(ev.obj, self._exit)
+        return out + (ev.render(new) if changed else ev.raw) + "\n\n"
 
     def feed(self, text: str) -> str:
         self._buf += text
@@ -319,29 +489,41 @@ class SseRewriter:
             if i < 0:
                 break
             raw, self._buf = self._buf[:i], self._buf[i + 2:]
-            out += self._process(_Event(raw), final=False)
+            out += self._process(_Event(raw))
         return out
 
     def finish(self) -> str:
         out = ""
         if self._buf:
             raw, self._buf = self._buf, ""
-            # 末尾没有空行分隔的残段: 照常改写, 不补分隔符
-            rendered = self._process(_Event(raw), final=True)
-            out += rendered[:-2] if rendered.endswith("\n\n") and not raw.endswith("\n\n") else rendered
-        elif self._pending is not None:
-            prev, self._pending = self._pending, None
-            for path, tail in prev.tails.items():
-                prev.obj = _set(prev.obj, path, _get(prev.obj, path) + rewrite(tail, self._exit))
-            prev.tails = {}
-            out += prev.render() + "\n\n"
-        return out
+            # 末尾没有空行分隔的残段: 照常处理, 不补分隔符
+            rendered = self._process(_Event(raw))
+            out += rendered[:-2] if rendered.endswith("\n\n") else rendered
+            tail = self._flush_streams()
+            if tail:
+                out += "\n\n" + tail
+            return out
+        return self._flush_streams()
 
 
 # ---------------------------------------------------------------- ASGI middleware
 
-DEFAULT_INCLUDE = ("/api/smartbi", "/api/chat", "/api/insight", "/api/analysis")
-DEFAULT_EXCLUDE = ("/api/smartbi/admin",)
+#: 点名的 AI 文字路由 (精确路径) → 口径。新增 AI 文字出口要显式加在这里 (复审 P1-1: 不再按前缀覆盖)。
+AI_TEXT_ROUTES: Dict[str, str] = {
+    "/api/smartbi/chart-insight": "answer",
+    "/api/smartbi/synthesis/comprehensive": "answer",
+    "/api/smartbi/synthesis/comprehensive-stream": "answer",
+    "/api/chat/general-analysis": "answer",
+    "/api/chat/general-analysis-stream": "answer",
+    "/api/smartbi/insights/custom": "answer",
+    "/api/smartbi/insights/custom/stream": "answer",
+    "/api/insight/generate": "answer",
+    "/api/insight/generate-stream": "answer",
+    "/api/food-kb/manual-chat": "answer",
+    "/api/food-kb/manual-chat/stream": "answer",
+    "/api/llm/chat": "completion",
+    "/api/llm/chat-stream": "completion",
+}
 
 
 def _header(headers: List[Tuple[bytes, bytes]], name: bytes) -> str:
@@ -354,21 +536,17 @@ def _header(headers: List[Tuple[bytes, bytes]], name: bytes) -> str:
 class ModelNameExitGateMiddleware:
     """纯 ASGI 中间件 (不用 BaseHTTPMiddleware, 免得把 SSE 攒成整包)。"""
 
-    def __init__(self, app, include=DEFAULT_INCLUDE, exclude=DEFAULT_EXCLUDE, exit_name: str = "python-http") -> None:
+    def __init__(self, app, routes: Optional[Dict[str, str]] = None, exit_name: str = "python-http") -> None:
         self.app = app
-        self.include = tuple(include)
-        self.exclude = tuple(exclude)
+        self.routes = dict(AI_TEXT_ROUTES if routes is None else routes)
         self.exit_name = exit_name
 
-    def _applies(self, path: str) -> bool:
-        return any(path == p or path.startswith(p + "/") for p in self.include) and not any(
-            path == p or path.startswith(p + "/") for p in self.exclude)
-
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or not self._applies(scope.get("path", "")):
+        profile = self.routes.get(scope.get("path", "").rstrip("/") or "/") if scope.get("type") == "http" else None
+        if profile is None:
             await self.app(scope, receive, send)
             return
-
+        completion = profile == "completion"
         state: Dict[str, Any] = {"mode": None, "start": None, "body": [], "sse": None, "decoder": None}
 
         async def send_wrapper(message):
@@ -380,7 +558,7 @@ class ModelNameExitGateMiddleware:
                     state["mode"] = "pass"
                 elif "text/event-stream" in ctype:
                     state["mode"] = "sse"
-                    state["sse"] = SseRewriter(self.exit_name + "-sse")
+                    state["sse"] = SseRewriter(self.exit_name + "-sse", completion=completion)
                     state["decoder"] = codecs.getincrementaldecoder("utf-8")(errors="replace")
                     message = dict(message)
                     message["headers"] = [(k, v) for k, v in headers if k.lower() != b"content-length"]
@@ -406,7 +584,10 @@ class ModelNameExitGateMiddleware:
                 out = raw
                 try:
                     obj = json.loads(raw.decode("utf-8"))
-                    new, changed = rewrite_json(obj, self.exit_name + "-json")
+                    if completion:
+                        new, changed = rewrite_completion(obj, self.exit_name + "-completion")
+                    else:
+                        new, changed = rewrite_answer_fields(obj, self.exit_name + "-json")
                     if changed:
                         out = json.dumps(new, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except (ValueError, UnicodeDecodeError):

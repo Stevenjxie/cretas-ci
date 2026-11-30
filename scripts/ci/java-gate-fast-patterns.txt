@@ -57,3 +57,6 @@ FoodKBFeedbackControllerC2Test
 EmailSenderTest
 BatchRelationCreateIgnoresBodyIdTest
 ScaleDeviceProtocolFactoryScopeTest
+# AI-NAME-EXIT-GATE-1130: 模型名出口闸的控制器 / 出口测试 (流式契约测试已命中 *ContractTest)
+ModelNameExitGateControllerTest
+ModelNameExitGateOutletsTest
