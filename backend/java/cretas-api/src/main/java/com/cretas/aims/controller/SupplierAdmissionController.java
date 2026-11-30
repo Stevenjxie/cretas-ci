@@ -3,6 +3,8 @@ package com.cretas.aims.controller;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.SupplierAdmissionRuleService;
 import com.cretas.aims.util.ErrorSanitizer;
 import com.cretas.aims.service.SupplierAdmissionRuleService.*;
@@ -38,6 +40,8 @@ public class SupplierAdmissionController {
 
     private final SupplierAdmissionRuleService supplierAdmissionRuleService;
     private final SupplierRepository supplierRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArApAmountAccess arApAmountAccess;
 
     /**
      * 评估供应商准入资格
@@ -367,7 +371,11 @@ public class SupplierAdmissionController {
 
             // 构建报告
             Map<String, Object> report = new HashMap<>();
-            report.put("supplier", buildSupplierSummary(supplier));
+            boolean showBalances = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId).wholeFactory();
+            report.put("supplier", buildSupplierSummary(supplier, showBalances));
+            if (!showBalances) {
+                report.put("arApAmountNotice", ArApAmountAccess.deniedMessage());
+            }
             report.put("admissionEvaluation", admissionResult);
             report.put("generatedAt", java.time.LocalDateTime.now().toString());
 
@@ -388,19 +396,17 @@ public class SupplierAdmissionController {
     /**
      * 构建供应商摘要信息
      */
-    private Map<String, Object> buildSupplierSummary(Supplier supplier) {
-        Map<String, Object> summary = new HashMap<>();
-        summary.put("id", supplier.getId());
-        summary.put("name", supplier.getName());
-        summary.put("code", supplier.getCode());
-        summary.put("contactPerson", supplier.getContactPerson());
-        summary.put("contactPhone", supplier.getContactPhone());
-        summary.put("rating", supplier.getRating());
-        summary.put("isActive", supplier.getIsActive());
-        summary.put("businessLicense", supplier.getBusinessLicense() != null ? "已提供" : "未提供");
-        summary.put("qualityCertificates", supplier.getQualityCertificates());
-        summary.put("creditLimit", supplier.getCreditLimit());
-        summary.put("currentBalance", supplier.getCurrentBalance());
-        return summary;
+    private SupplierReportSummary buildSupplierSummary(Supplier supplier, boolean showBalances) {
+        return new SupplierReportSummary(supplier.getId(), supplier.getName(), supplier.getCode(),
+                supplier.getContactPerson(), supplier.getContactPhone(), supplier.getRating(), supplier.getIsActive(),
+                supplier.getBusinessLicense() != null ? "已提供" : "未提供", supplier.getQualityCertificates(),
+                showBalances ? supplier.getCreditLimit() : null, showBalances ? supplier.getCurrentBalance() : null);
+    }
+
+    private record SupplierReportSummary(
+            String id, String name, String code, String contactPerson, String contactPhone, Integer rating,
+            Boolean isActive, String businessLicense, String qualityCertificates,
+            @PriceSensitive BigDecimal creditLimit,
+            @PriceSensitive BigDecimal currentBalance) {
     }
 }

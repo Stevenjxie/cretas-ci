@@ -1,7 +1,12 @@
 package com.cretas.aims.security;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.utils.SecurityUtils;
+
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * 审批人 / 执行人一律以服务端认证主体为准。
@@ -26,6 +31,21 @@ public final class ActorIdentityGuard {
     /** HTTP 入口: 认证主体取 {@code JwtAuthInterceptor} 写入的 userId。 */
     public static Long requireCurrentUser(Long claimedId, String actorLabel) {
         return requireSelf(claimedId, SecurityUtils.currentUserId(), actorLabel);
+    }
+
+    public static Long requireFactoryToolActor(String factoryId, Map<String, Object> context) {
+        return AuthenticatedActor.fromCurrentExecution()
+                .or(() -> explicitToolActor(context))
+                .filter(actor -> actor.type() == AuthenticatedActorType.FACTORY_USER)
+                .filter(actor -> factoryId != null && factoryId.equals(actor.factoryId()))
+                .map(AuthenticatedActor::id)
+                .orElseThrow(() -> new BusinessException(403, ErrorMessages.text("tool.factoryActorRequired"))
+                        .withCode(ACTOR_IDENTITY_UNKNOWN));
+    }
+
+    private static Optional<AuthenticatedActor> explicitToolActor(Map<String, Object> context) {
+        return context != null && context.get(ToolRbacGuard.SUBJECT_KEY) instanceof AuthenticatedActor actor
+                ? Optional.of(actor) : Optional.empty();
     }
 
     /**

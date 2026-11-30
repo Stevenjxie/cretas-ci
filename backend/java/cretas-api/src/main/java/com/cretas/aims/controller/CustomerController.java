@@ -21,6 +21,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.enums.ErrorCode;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.BusinessRowScope;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -105,6 +107,10 @@ public class CustomerController {
     private final PriceMaskResolver priceMaskResolver;
     // Sprint 4 W2 S-PRICE-1
     private final com.cretas.aims.service.CustomerPriceMemoryService customerPriceMemoryService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArApAmountAccess arApAmountAccess;
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessRowScope counterpartyRowScope;
 
     // ================================================================
     // owner 裁定 (2026-09-06) 的四个权限码 —— 客户名单可见性的**唯一**口径。
@@ -614,8 +620,10 @@ public class CustomerController {
             @Parameter(description = "客户ID", example = "CUST-001", required = true)
             @PathVariable @NotBlank String customerId) {
 
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
         Map<String, Object> statistics = customerService.getCustomerStatistics(factoryId, customerId);
-        return ApiResponse.success(CounterpartyStatisticsResponse.Customer.from(statistics));
+        return ApiResponse.success(CounterpartyStatisticsResponse.Customer.from(statistics, access,
+                ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope)));
     }
 
     /**

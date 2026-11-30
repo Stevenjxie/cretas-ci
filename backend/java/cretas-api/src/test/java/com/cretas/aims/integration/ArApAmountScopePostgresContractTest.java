@@ -322,7 +322,7 @@ class ArApAmountScopePostgresContractTest {
         when(customers.findByIdAndFactoryId("CREDIT", FACTORY)).thenReturn(creditFixture);
         var creditService = new com.cretas.aims.service.crm.impl.CustomerCreditCheckServiceImpl(customers);
         http = standaloneSetup(new ReportController(reports, null, null, null, null), arApController,
-                new com.cretas.aims.controller.CustomerCreditController(creditService))
+                new com.cretas.aims.controller.CustomerCreditController(creditService, amountAccess))
                 .setControllerAdvice(advice, new com.cretas.aims.exception.GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
                 .addFilters(new PriceSensitiveContextFilter())
@@ -460,6 +460,18 @@ class ArApAmountScopePostgresContractTest {
                         .isEqualTo(language.getValue());
             }
         }
+    }
+
+    @Test
+    void salesCreditGrantDoesNotUnlockLedgerAmountsInAnAllowedReport() throws Exception {
+        var sales = user("sales_manager");
+        var moduleOverrides = new java.util.HashMap<>(grants.getRoleModuleOverride());
+        moduleOverrides.put("sales_manager", Map.of("analytics", "r", "finance", "-", "sales", "rw"));
+        grants.setRoleModuleOverride(moduleOverrides);
+        configs.save(grants);
+        permissions.invalidateCache();
+        assertThat(getData(sales, "customers/CREDIT/credit-status").path("used").isNumber()).isTrue();
+        assertBalances(getData(sales, "reports/finance"), false);
     }
 
     @Test

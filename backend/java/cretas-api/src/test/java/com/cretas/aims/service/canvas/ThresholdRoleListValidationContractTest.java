@@ -26,8 +26,9 @@ class ThresholdRoleListValidationContractTest {
     @Test
     @DisplayName("所有接收人 / 权限名单 key 都在校验范围内; 其它 key 不受影响")
     void everyRoleListKeyIsCovered() {
-        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(16) // 阳性对照: 集合没被清空 (+ 质检待决定通知 + 取消已批准销售单 + 报废审批 + 付款执行, 2026-11-11; + 解除已消耗批次的来源个体, #1968; + 三表金额查看, #2142)
-                .contains(ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW);
+        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(17)
+                .contains(ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
+                        ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW);
         for (String key : ThresholdKeys.ROLE_LIST_KEYS) {
             assertThat(ThresholdKeys.validateSemantics(key, "nobody")).as(key).isNotNull();
             assertThat(ThresholdKeys.validateSemantics(key, "warehouse_manager,factory_super_admin")).as(key).isNull();

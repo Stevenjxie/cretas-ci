@@ -2,6 +2,8 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.customer.CreditStatusDTO;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.service.crm.CustomerCreditCheckService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -32,6 +34,7 @@ import java.math.BigDecimal;
 public class CustomerCreditController {
 
     private final CustomerCreditCheckService creditCheckService;
+    private final ArApAmountAccess arApAmountAccess;
 
     @GetMapping("/{customerId}/credit-status")
     @Operation(
@@ -46,6 +49,9 @@ public class CustomerCreditController {
             @Parameter(description = "可选: 拟下单金额, 用于预判是否超额", example = "5000.00")
             @RequestParam(required = false) BigDecimal requestedAmount) {
 
+        if (!arApAmountAccess.canViewCounterpartyBalance(factoryId)) {
+            throw new BusinessException(403, ArApAmountAccess.deniedMessage());
+        }
         BigDecimal req = requestedAmount != null ? requestedAmount : BigDecimal.ZERO;
         log.debug("查询客户信用: factoryId={}, customerId={}, requestedAmount={}",
                 factoryId, customerId, req);

@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.entity.enums.PaymentMethod;
 import com.cretas.aims.service.finance.PaymentRecordService;
 import lombok.extern.slf4j.Slf4j;
@@ -54,7 +55,7 @@ public class PaymentRecordTool extends AbstractBusinessTool {
                 method, date,
                 getString(params, "paymentReference"),
                 null, // receiptUrl via API upload, not AI tool
-                getLong(params, "userId"),
+                ActorIdentityGuard.requireFactoryToolActor(factoryId, context),
                 getString(params, "remark"));
         return buildSimpleResult("收款记录已创建", Map.of(
                 "paymentNumber", record.getPaymentNumber(),

@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.rd;
 
 import com.cretas.aims.entity.rd.ProductSample;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.rd.ProductSampleService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -216,7 +218,8 @@ class SampleApproveToolTest {
             Map<String, Object> context) throws Exception {
         var method = findMethod(tool.getClass(), "doExecute");
         method.setAccessible(true);
-        try {
+        try (var scope = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.FACTORY_USER, 88L, factoryId, "rd_manager"))) {
             return (Map<String, Object>) method.invoke(tool, factoryId, params, context);
         } catch (java.lang.reflect.InvocationTargetException ite) {
             if (ite.getCause() instanceof RuntimeException re) throw re;

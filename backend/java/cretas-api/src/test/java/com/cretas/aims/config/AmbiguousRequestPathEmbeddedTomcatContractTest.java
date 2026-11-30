@@ -28,6 +28,7 @@ import com.cretas.aims.repository.ProductProcessWorkflowRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
@@ -186,6 +187,7 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
     @MockBean private FactoryBlueprintService blueprintService;
     @MockBean private MobileService mobileService;
     @MockBean private CustomerCreditCheckService creditCheckService;
+    @MockBean private ArApAmountAccess arApAmountAccess;
     @MockBean private AiValueSummaryService aiValueSummaryService;
     @MockBean private OperationLogService operationLogService;
     @MockBean private ProductCostVarianceConfigRepository varianceConfigRepository;
@@ -429,6 +431,7 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
     @Test
     @DisplayName("encoded values real clients send still reach the controller, decoded")
     void legalEncodedValuesStillWork() throws IOException {
+        when(arApAmountAccess.canViewCounterpartyBalance("F001")).thenReturn(true);
         // %3B reaches Java as %3B only through a raw-passing vhost; see the filter's javadoc.
         Outcome encodedId = probe("/api/mobile/F001/customers/A%3Bb%20c%2B%25%E4%B8%AD/credit-status",
                 factoryToken, creditCheckService, "checkCreditAvailable");

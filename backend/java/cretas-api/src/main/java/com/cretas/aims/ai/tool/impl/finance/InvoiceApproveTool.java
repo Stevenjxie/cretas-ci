@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.finance.InvoiceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,7 +39,7 @@ public class InvoiceApproveTool extends AbstractBusinessTool {
         var record = invoiceService.approveInvoice(
                 factoryId,
                 getString(params, "invoiceId"),
-                getLong(params, "userId"),
+                ActorIdentityGuard.requireFactoryToolActor(factoryId, context),
                 getString(params, "notes"));
         return buildSimpleResult("开票申请已审核通过", Map.of(
                 "invoiceNumber", record.getInvoiceNumber(),

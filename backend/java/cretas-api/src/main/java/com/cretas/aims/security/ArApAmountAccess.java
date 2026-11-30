@@ -50,6 +50,28 @@ public class ArApAmountAccess {
         return access == null ? new Decision(factoryId, null, Scope.DENIED, List.of()) : access.current(factoryId);
     }
 
+    public static Decision counterpartyOrDenied(ArApAmountAccess access, String factoryId) {
+        return access == null ? denied(factoryId, null) : access.currentCounterparty(factoryId);
+    }
+
+    /** Master-data balances are factory-wide snapshots and require whole-factory scope. */
+    public boolean canViewCounterpartyBalance(String factoryId) {
+        return currentCounterparty(factoryId).wholeFactory();
+    }
+
+    private Decision currentCounterparty(String factoryId) {
+        var actor = AuthenticatedActor.fromCurrentRequest().orElse(null);
+        return refreshForActor(factoryId, actor, true);
+    }
+
+    public static boolean canViewCounterpartyLedger(Decision decision, BusinessRowScope rowScope) {
+        if (decision.wholeFactory()) return true;
+        if (!decision.visible() || rowScope == null) return false;
+        // The ledger summary and this check share the request's record-creator snapshot.
+        List<Long> queriedOwners = rowScope.recordCreatorIds(decision.factoryId());
+        return queriedOwners != null && new java.util.HashSet<>(decision.owners()).containsAll(queriedOwners);
+    }
+
     public Decision current(String factoryId) {
         var carried = WORKER.get();
         var actor = carried == null ? AuthenticatedActor.fromCurrentRequest().orElse(null)
@@ -72,6 +94,10 @@ public class ArApAmountAccess {
 
     /** Read current permissions even inside an SSE worker's captured scope. */
     public Decision refreshForActor(String factoryId, AuthenticatedActor actor) {
+        return refreshForActor(factoryId, actor, false);
+    }
+
+    private Decision refreshForActor(String factoryId, AuthenticatedActor actor, boolean counterpartyView) {
         var denied = denied(factoryId, actor);
         if (actor == null || factoryId == null || factoryId.isBlank()) return denied;
         if (actor.isPlatformAdmin()) {
@@ -83,7 +109,7 @@ public class ArApAmountAccess {
                     .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
                     .filter(u -> actor.role() != null && actor.role().equalsIgnoreCase(u.getRoleCode()))
                     .orElse(null);
-            if (user == null || !prices.canViewArApAmounts(user)) return denied;
+            if (user == null || !prices.canViewArApAmounts(user, counterpartyView)) return denied;
             var scope = scopes.resolveForLedger(user);
             if (scope.getScope() == DataScope.ALL) return new Decision(factoryId, actor, Scope.FACTORY, List.of());
             return new Decision(factoryId, actor, Scope.OWNERS, scopes.resolveLedgerOwners(scope));
