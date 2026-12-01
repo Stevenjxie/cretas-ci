@@ -1,8 +1,8 @@
-"""2026-11-25 Steve 定 (B467): qwen3.8-flash 不做任何事; 阿里云只用 A、C 账号还有免费额度的模型。
+"""阿里云只发送到免费额度白名单内的账号和型号。
 
 两层都要查:
-  1. 源码 (AST): 生产 Python 的字符串常量里没有停用型号、没有 B 账号。docstring 与注释不算, 那是说明文字。
-  2. 运行期: 每个槽真正展开的链、VL 缺省链、环境变量覆盖、直接点名, 都到不了停用型号和 B 账号。
+  1. 源码 (AST): 禁用型号与 B 账号只出现于对应的登记或守卫。
+  2. 运行期: 每个槽真正展开的链、VL 缺省链、环境变量覆盖、直接点名均受同一份名单约束。
 
   3. 写死的型号名(不止停用的那几个)必须在允许清单; 直连 /chat/completions 的地方必须登记并先过判定。
 
@@ -29,16 +29,12 @@ B_NAMES = {"aliyun_b", "aliyun_b_vl", "LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_B_BASE
 ALLOWED = {
     ("common/llm_router.py", "_PAID_MODEL_DENYLIST"),
     ("common/llm_router.py", "_PAID_MODEL_PREFIX_DENYLIST"),
-    ("common/llm_router.py", "direct_call_refusal"),  # 识别停用账号并拒绝
     ("common/llm_metrics.py", "_guess_provider"),
     # 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复, 但只许出现在决策槽白名单及其登记处(计费表 / 最小集 / 能力登记 /
     # 决策顺序 / 工作空间决策对 / 账号映射)。别处再写 B 仍然红。
     ("common/llm_router.py", "_LOGPROB_VERIFIED"),
     ("common/llm_router.py", "DECISION_ALIYUN_ALLOWLIST"),
     ("common/llm_router.py", "_DECISION_ALIYUN_ORDER"),
-    ("common/llm_router.py", "_SAFE_MODELS"),
-    ("common/llm_router.py", "_MINIMAL_SAFE_SET"),
-    ("common/llm_router.py", "_FREE_QUOTA_ACCOUNTS"),
     ("common/llm_router.py", "_provider_config"),
     ("common/llm_router.py", "ALIYUN_B_DECISION_PAIR"),
     ("common/llm_router.py", "_REGISTRY_AUDIT_PROBE"),
@@ -161,38 +157,39 @@ def _all_runtime_pairs(module):
 
 
 def _offenders(pairs):
-    """停用型号一律算; B 账号只有在决策槽白名单里的型号不算 (AI-DECISION-HOTFIX-1130)。"""
-    return sorted(p for p in pairs if (p[0].startswith("aliyun_b") and not llm_router._in_decision_allowlist(p))
+    return sorted(p for p in pairs if (p[0].startswith("aliyun") and p not in llm_router._ALIYUN_FREE_QUOTA)
                   or p[1].lower().startswith(BANNED_MODELS))
 
 
-def test_runtime_chains_only_use_free_quota_models_on_a_and_c():
+def test_runtime_chains_only_use_compatible_free_quota_models():
     pairs = _all_runtime_pairs(llm_router)
     assert _offenders(pairs) == []
-    aliyun = {p for chain in llm_router.SLOT_MODELS.values() for p in chain if p[0].startswith("aliyun")}
-    assert aliyun and {a for a, _m in aliyun} == {"aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl"}
-    assert {m for _a, m in aliyun} == {"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-max", "kimi-k3.1-pro",
-                                       "qwen3.8-max-0902"}
-    # B 与 qwen3.8-max-0902 只在决策槽
-    for slot, chain in llm_router.SLOT_MODELS.items():
-        if slot is not llm_router.SLOT.DECISION:
-            assert not [p for p in chain if p[0] == "aliyun_b_vl" or p[1] == "qwen3.8-max-0902"], slot
+    aliyun = {p for p in pairs if p[0].startswith("aliyun")}
+    assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
+    assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA)
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     # 阳性对照
     assert _offenders([("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_b_vl", "x"), ("aliyun_a_vl", "qwen4-max")]) == [
-        ("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_b_vl", "x")]
+        ("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen4-max"), ("aliyun_b_vl", "x")]
 
 
 @pytest.mark.parametrize("pair", [
     ("aliyun_a_vl", "qwen3.8-flash"),
     ("aliyun_c_vl", "qwen3.8-flash-2026-10-01"),
     ("aliyun_a_vl", "qwen3.7-flash"),
+    ("aliyun_b_vl", "qwen-plus"),
+    ("aliyun_b_vl", "decision-model-preview"),
+    ("aliyun_c_vl", "qwen4-max"),
+    ("aliyun_a_vl", "qwen3.8-max-0902"),
 ])
 def test_vl_env_override_cannot_bring_them_back(monkeypatch, pair):
-    """就算有人同时改了 LLM_VL_CHAIN 和识图登记表, 停用型号 / B 账号也进不了链; 同一条里的合格条目照常进。"""
-    good = ("aliyun_c_vl", "qwen4-max")
+    """An off-list startup candidate is rejected even if its vision capability is registered."""
+    good = next(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_c_vl" and p in llm_router._VISION_VERIFIED)
     monkeypatch.setitem(llm_router._VISION_VERIFIED, pair, "假装登记过")
     monkeypatch.setattr(llm_router, "_VL_CHAIN", llm_router._parse_pairs("%s/%s,%s/%s" % (pair + good)))
+    with pytest.raises(ValueError, match="LLM_VL_CHAIN.*outside the free-quota allowlist"):
+        llm_router._vl_pool()
+    monkeypatch.setattr(llm_router, "_VL_CHAIN", [good])
     assert llm_router._vl_pool() == [good]
 
 
@@ -200,16 +197,26 @@ def test_vl_env_override_cannot_bring_them_back(monkeypatch, pair):
     (("aliyun_a_vl", "qwen3.8-flash"), "paid_denylist"),
     (("aliyun_c_vl", "qwen3.8-flash-latest"), "paid_denylist"),
     (("aliyun_a_vl", "qwen3.7-flash"), "paid_denylist"),
-    # 停用机制用假账号名钉住 (B 已于 2026-11-30 恢复)
     (("aliyun_fake_disabled", "qwen4-max"), "provider_disabled"),
+    (("aliyun_b", "qwen4-max"), "not_allowlisted"),
+    (("aliyun_b_vl", "qwen-plus"), "paid_denylist"),
+    (("aliyun_b_vl", "qwen3.8-max-0902"), "not_allowlisted"),
+    (("aliyun_c_vl", "qwen4-max"), "not_allowlisted"),
+    (("aliyun_a_vl", "qwen3.8-max-0902"), "not_allowlisted"),
 ])
 def test_the_gate_refuses_them_even_if_someone_registers_them(monkeypatch, pair, reason):
     monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({"aliyun_fake_disabled"}))
     monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     assert llm_router._refuse_reason(*pair) == reason
-    monkeypatch.setitem(llm_router._SAFE_MODELS, ("aliyun_c_vl", "some-free-model"), None)
-    assert llm_router._refuse_reason("aliyun_c_vl", "some-free-model") is None
+    good = next(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_a_vl")
+    assert llm_router._refuse_reason(*good, today=llm_router._REGISTRY_AUDIT_DATE) is None
+
+
+def test_startup_builder_rejects_a_retired_cloud_model(monkeypatch):
+    monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.CHAT, [("aliyun_a_vl", "qwen4-max")])
+    with pytest.raises(ValueError, match="chat.*outside the free-quota allowlist"):
+        llm_router._build_chain(llm_router.SLOT.CHAT)
 
 
 def test_liveness_positive_control_is_not_a_banned_model():
@@ -242,7 +249,7 @@ _NAME_ONLY = {
 }
 #: 路由器自己: 它的登记表就是清单, 由 _refuse_reason 与上面第 2 层守。
 _REGISTRY_FILE = "common/llm_router.py"
-_ALLOWED_ALIYUN = {m for a, m in llm_router._SAFE_MODELS if a.startswith("aliyun")}
+_ALLOWED_ALIYUN = {model for _, model in llm_router._ALIYUN_FREE_QUOTA}
 
 #: 会直连 /chat/completions 的函数 → 发送前必须先调的判定。新增直连必须登记在这里。
 _DIRECT_SENDERS = {
@@ -435,7 +442,7 @@ def test_the_gate_catches_other_direct_shapes(rel, src):
 
 
 @pytest.mark.parametrize("src", [
-    'MODEL = "qwen4-max"', 'MODEL = "qwen3:8b"', 'MODEL = "qwen3.8:27b"', 'x = "qwen_only"', 'x = "deepseek"',
+    'MODEL = "kimi-k3.1-pro"', 'MODEL = "qwen3:8b"', 'MODEL = "qwen3.8:27b"', 'x = "qwen_only"', 'x = "deepseek"',
     '"""qwen3.5-flash"""', '# qwen3.5-flash\nx = 1', 'x = "QwenVLClient"',
 ])
 def test_the_model_scan_leaves_allowed_and_local_names_alone(src):

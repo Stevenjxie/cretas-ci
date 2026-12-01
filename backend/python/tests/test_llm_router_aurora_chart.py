@@ -16,9 +16,8 @@ pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 AURORA = ("aurora_chart", "qwen3:14b")
 REX = ("local_canada", "qwen3:8b")
-ALIYUN_A = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
-FAST = [(a, m) for m in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-max")
-        for a in ("aliyun_a_vl", "aliyun_c_vl")]
+ALIYUN_A = ("aliyun_a_vl", "kimi-k3.1-pro")
+ALIYUN_C = ("aliyun_c_vl", "kimi-k3.1-pro")
 BASE_URL = "http://127.0.0.1:11440/v1"
 REX_URL = "http://127.0.0.1:11437/v1"
 PAYLOAD = {"messages": [{"role": "user", "content": "return a JSON object"}]}
@@ -47,9 +46,9 @@ def configured_router(monkeypatch):
 
 
 def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHART] == [REX, *FAST]
+    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHART] == [REX]
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [("local_canada", "qwen3:8b"), *FAST]
+    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [*llm_router._CHAT_ALIYUN_ORDER, REX]
     assert f006_mini_provider.PROVIDER == "mac-mini"
     assert f006_mini_provider.MODEL == "qwen3.8:27b"
     assert f006_mini_provider.OLLAMA_URL == "http://127.0.0.1:11435/api/chat"
@@ -329,6 +328,9 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
     monkeypatch.setenv("SMARTBI_CHART_PLANNER_BACKGROUND", "1")
     monkeypatch.delenv("CHART_INSIGHT_LLM_SLOT", raising=False)
     monkeypatch.setattr(llm_router, "_LOCAL_ATTEMPT_TIMEOUT_S", 8.0)
+    # Inject approved test hops to exercise generic fallback after the c2
+    # default chart chain removed the exhausted Aliyun candidates.
+    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHART, [REX, ALIYUN_A, ALIYUN_C])
     outer_timeouts = []
 
     async def observe_outer_timeout(awaitable, timeout):

@@ -558,7 +558,7 @@ B_KEY = "test-b-key-not-real"
 
 @pytest.fixture
 def aliyun_env(monkeypatch):
-    """B481: 走真实的 `_refuse_reason` / `_provider_config`(只用环境变量注入 C 账号 key 和新端点变量), 不再绕过护栏。"""
+    """Exercise the production route policy with synthetic workspace credentials."""
     monkeypatch.setenv(C_URL_ENV, URL)
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", C_KEY)
     monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", B_KEY)
@@ -643,12 +643,13 @@ def test_aliyun_decision_b_workspace_uses_only_the_b_key(monkeypatch, aliyun_env
     assert [(u, h["Authorization"]) for u, h, _b in client.sent] == [(b_url, f"Bearer {B_KEY}")]
 
 
-def test_aliyun_decision_pair_is_c_account_and_passes_the_gate(aliyun_env):
+def test_production_workspace_configuration_passes_its_own_allowlist_category(monkeypatch, aliyun_env):
     assert llm_router.ALIYUN_DECISION_PAIR == ("aliyun_c_vl", "decision-model-preview")
     assert llm_router.ALIYUN_DECISION_URL_ENV == C_URL_ENV
     assert llm_router.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model-preview"), llm_router.ALIYUN_DECISION_PAIR)
-    assert llm_router._refuse_reason("aliyun_c_vl", "decision-model-preview") is None
-    assert llm_router._refuse_reason("aliyun_b_vl", "decision-model-preview") is None
+    for pair in llm_router.ALIYUN_DECISION_PAIRS:
+        assert llm_router._refuse_reason(*pair, workspace=True) is None
+        assert llm_router._refuse_reason(*pair) == "native_only"
     assert llm_router.aliyun_decision_enabled() is True
     # 单独放行只限这两对, 别的型号 / A 账号的同名型号不被带出来
     assert llm_router._refuse_reason("aliyun_a_vl", "decision-model-preview") == "not_allowlisted"
@@ -657,14 +658,16 @@ def test_aliyun_decision_pair_is_c_account_and_passes_the_gate(aliyun_env):
 
 def test_aliyun_b_is_back_but_only_for_allowlisted_models_and_qwen38_flash_stays_refused(aliyun_env):
     assert "aliyun_b_vl" not in llm_router._DISABLED_ACCOUNTS
-    assert llm_router._refuse_reason("aliyun_b_vl", "qwen-plus") == "not_allowlisted"
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen-plus") == "paid_denylist"
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen3.8-max-0902") == "not_allowlisted"
     assert llm_router.is_paid_denied("qwen3.8-flash")
     assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
     assert llm_router._refuse_reason("aliyun_b_vl", "qwen3.8-flash") is not None
 
 
 def test_aliyun_decision_pair_is_on_no_chain():
-    assert all(llm_router.ALIYUN_DECISION_PAIR not in chain for chain in llm_router.SLOT_MODELS.values())
+    assert all(not set(llm_router.ALIYUN_DECISION_PAIRS).intersection(chain)
+               for chain in llm_router.SLOT_MODELS.values())
 
 
 def test_fallback_thresholds_default_to_the_b467_calibration():

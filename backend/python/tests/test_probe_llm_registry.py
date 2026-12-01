@@ -392,45 +392,43 @@ def test_probe_sends_nothing_on_the_expiry_day_and_reports_not_measured(monkeypa
     """2026-11-25 Steve 定 (B467): 到期当天起一个请求都不发; 全部跳过是「没量到」(rc=2), 不是绿。"""
     from datetime import date
 
-    pairs = {("aliyun_a_vl", "qwen4-max"): date(2027, 2, 14)}
-    rc, sent = _run_probe_over(monkeypatch, pairs, date(2027, 2, 14))
+    pairs = {("aliyun_c_vl", "qwen3.8-max-0902"): date(2026, 12, 1)}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 12, 1), account="aliyun_c_vl")
     assert sent == [] and rc == 2
     out = capsys.readouterr().out
     assert "共探 0 个" in out
     dead, _, rest = out.partition("已过期, 待清理")
-    assert "aliyun_a_vl/qwen4-max" not in dead and "aliyun_a_vl/qwen4-max  (skipped expired)" in rest
+    assert "aliyun_c_vl/qwen3.8-max-0902" not in dead and "aliyun_c_vl/qwen3.8-max-0902  (skipped expired)" in rest
     # 对照: 前一天照常探
-    rc, sent = _run_probe_over(monkeypatch, pairs, date(2027, 2, 13))
-    assert rc == 0 and sent and set(sent) == {"qwen4-max"}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 30), account="aliyun_c_vl")
+    assert rc == 0 and sent and set(sent) == {"qwen3.8-max-0902"}
 
 
 def test_probe_skips_refused_and_keyless_entries_without_calling_them_dead(monkeypatch, capsys):
     from datetime import date
 
     far = date(2099, 1, 1)
-    # 2026-11-30 (AI-DECISION-HOTFIX-1130): B 恢复, B qwen4-max 在决策白名单 ⇒ 合法探针项(共探 2 个);
-    # B 名单外型号(glm-4.7)仍按 not_allowlisted 跳过, 不发请求。
-    pairs = {("aliyun_a_vl", "qwen4-max"): far, ("aliyun_a_vl", "qwen3.8-flash"): far,
-             ("aliyun_b_vl", "qwen4-max"): far, ("aliyun_b_vl", "glm-4.7"): far}
-    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25))
+    pairs = {("aliyun_a_vl", "kimi-k3.1-pro"): far, ("aliyun_a_vl", "qwen3.8-flash"): far,
+             ("aliyun_b_vl", "qwen4-max"): far}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key={"aliyun_a_vl": "synthetic-a"})
     out = capsys.readouterr().out
-    assert rc == 0 and set(sent) == {"qwen4-max"}
-    assert "共探 2 个" in out
+    assert rc == 0 and set(sent) == {"kimi-k3.1-pro"}
+    assert "共探 1 个" in out
     assert "aliyun_a_vl/qwen3.8-flash  (skipped paid_denylist)" in out
-    assert "aliyun_b_vl/glm-4.7  (skipped not_allowlisted)" in out
+    assert "aliyun_b_vl/qwen4-max  (skipped empty_key)" in out
     assert "实测不可用 (0)" in out
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key="")
     assert rc == 2 and sent == []
-    assert "aliyun_a_vl/qwen4-max  (skipped empty_key)" in capsys.readouterr().out
+    assert "aliyun_a_vl/kimi-k3.1-pro  (skipped empty_key)" in capsys.readouterr().out
 
 
 def test_registry_probe_alerts_when_a_is_missing_even_if_c_succeeds(monkeypatch, capsys):
     from datetime import date
 
     far = date(2099, 1, 1)
-    pairs = {("aliyun_a_vl", "deepseek-v4.1-flash-1017"): far, ("aliyun_c_vl", "qwen4-max"): far}
+    pairs = {("aliyun_a_vl", "kimi-k3.1-pro"): far, ("aliyun_c_vl", "kimi-k3.1-pro"): far}
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key={"aliyun_c_vl": "synthetic-c"})
-    assert rc == 2 and set(sent) == {"qwen4-max"}
+    assert rc == 2 and set(sent) == {"kimi-k3.1-pro"}
     output = capsys.readouterr().out
     assert "共探 1 个" in output and "instrument=missing-a-key" in output
 
@@ -439,8 +437,8 @@ def test_account_probe_uses_only_the_selected_registry_entries(monkeypatch, caps
     from datetime import date
 
     far = date(2099, 1, 1)
-    pairs = {("aliyun_a_vl", "deepseek-v4.1-flash-1017"): far, ("aliyun_c_vl", "qwen4-max"): far}
+    pairs = {("aliyun_a_vl", "kimi-k3.1-pro"): far, ("aliyun_c_vl", "kimi-k3.1-pro"): far}
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25),
                                key={"aliyun_c_vl": "synthetic-c"}, account="aliyun_c_vl")
-    assert rc == 0 and set(sent) == {"qwen4-max"}
+    assert rc == 0 and set(sent) == {"kimi-k3.1-pro"}
     assert "missing-a-key" not in capsys.readouterr().out

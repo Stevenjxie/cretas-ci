@@ -200,7 +200,7 @@ def test_openai_strict_json_model_keeps_determinism_params():
 
 def test_dashscope_params_still_apply_to_dashscope_accounts():
     """对照: 同一个 profile 对阿里云账号仍下发 enable_thinking —— 上面的「不下发」来自供应商分支。"""
-    p = llm_router._apply_slot_params(SLOT.CHAT, "aliyun_a_vl", "deepseek-v4.1-flash-1017", {"messages": []})
+    p = llm_router._apply_slot_params(SLOT.CHAT, "aliyun_a_vl", "kimi-k3.1-pro", {"messages": []})
     assert p["enable_thinking"] is False
 
 
@@ -260,13 +260,13 @@ def test_every_paid_pair_has_a_probe_reading_and_vision_slots_use_verified_pairs
 
 def test_vl_env_cannot_pick_unverified_disabled_or_unenabled_paid_pairs(monkeypatch):
     chain = [("openai", "gpt-5.4-nano"),          # 未登记识图
-             ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),     # 合格(阿里云)
+             ("aliyun_a_vl", "kimi-k3.1-pro"),     # 合格(阿里云)
              ("openai", "gpt-4.1-mini")]           # 登记了识图, 但付费: 只在可选启用时可选
     monkeypatch.setattr(llm_router, "_VL_CHAIN", chain)
     monkeypatch.delenv("LLM_PAID_GENERATIVE", raising=False)
-    assert llm_router._vl_pool() == [("aliyun_a_vl", "deepseek-v4.1-flash-1017")]
+    assert llm_router._vl_pool() == [("aliyun_a_vl", "kimi-k3.1-pro")]
     monkeypatch.setenv("LLM_PAID_GENERATIVE", "1")       # 出口 + key 由 fixture 配好
-    assert llm_router._vl_pool() == [("aliyun_a_vl", "deepseek-v4.1-flash-1017"), ("openai", "gpt-4.1-mini")]
+    assert llm_router._vl_pool() == [("aliyun_a_vl", "kimi-k3.1-pro"), ("openai", "gpt-4.1-mini")]
     monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({"aliyun_a_vl"}))
     assert llm_router._vl_pool() == [("openai", "gpt-4.1-mini")]
     monkeypatch.setattr(llm_router, "_VL_CHAIN", [("openai", "gpt-5.4-nano")])

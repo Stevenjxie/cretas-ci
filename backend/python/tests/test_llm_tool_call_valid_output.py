@@ -39,7 +39,7 @@ from common.llm_router import SLOT, call_chain
 
 # 2026-10-07: aistore / deepseek 清出注册表(Steve 复审裁定), 夹具换成在册的阿里云两个
 # 逻辑账号(2026-11-25 起是 A、C) —— 正好也是 10-06 那次生产事故里**真的回了 200 + tool_calls** 的两跳。
-_CHAIN = [("aliyun_a_vl", "deepseek-v4.1-flash-1017"), ("aliyun_c_vl", "deepseek-v4.1-flash-1017")]
+_CHAIN = [("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")]
 #: 两跳同一个 DashScope 端点, 只能按 Authorization 里的 key 认账号。
 _KEY_TO_ACCOUNT = {"key_a_fake": "aliyun_a_vl", "key_c_fake": "aliyun_c_vl"}
 
@@ -244,6 +244,41 @@ def _http_client():
 
 def _tool_call_body() -> Dict[str, Any]:
     return {"messages": _MSG, "slot": "chat", "tools": _TOOLS, "tool_choice": "auto"}
+
+
+@pytest.mark.parametrize("uses_tool", [True, False], ids=["tool-call", "legacy-chat"])
+@pytest.mark.parametrize("qwen_expired", [False, True], ids=["during-grant", "expired"])
+def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, qwen_expired):
+    call_name = "extract_parameters"  # ToolDispatchService's wire contract
+    if uses_tool:
+        path = "/api/llm/tool-call"
+        body = {**_tool_call_body(), "tools": [
+            {**_TOOLS[0], "function": {**_TOOLS[0]["function"], "name": call_name}}
+        ]}
+        completion = _completion("", _qwen_tool_call(name=call_name))
+    else:
+        path = "/api/llm/chat"
+        body = {"messages": _MSG, "slot": "chat", "caller": "llm.parameter_extraction", "temperature": 0.1}
+        completion = _completion('{"taskId":1827}')
+    seen = []
+
+    class Client:
+        async def post(self, url, *, headers, json, timeout):
+            seen.append((headers["Authorization"], json["model"]))
+            return _resp(200, payload=completion)
+
+    monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "synthetic-local")
+    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a")
+    monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "synthetic-c")
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 1) if qwen_expired
+                        else datetime.date(2026, 11, 30))
+    monkeypatch.setattr(llm_router, "get_llm_http_client", Client)
+    response = _http_client().post(path, json=body)
+    assert response.status_code == 200, response.text
+    expected = ("Bearer synthetic-local", "qwen3:8b") if qwen_expired else (
+        "Bearer synthetic-c", "qwen3.8-max-0902")
+    assert seen == [expected]
+    assert response.json()["choices"] == completion["choices"]
 
 
 def test_endpoint_returns_tool_calls_to_the_caller(monkeypatch):

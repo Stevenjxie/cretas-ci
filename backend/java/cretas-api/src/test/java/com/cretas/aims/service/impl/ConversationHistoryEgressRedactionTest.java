@@ -236,7 +236,7 @@ class ConversationHistoryEgressRedactionTest {
         ReflectionTestUtils.setField(service, "timeoutMinutes", 10);
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> user = ArgumentCaptor.forClass(String.class);
-        when(llm.chat(system.capture(), user.capture())).thenAnswer(inv -> {
+        when(llm.chatForExtraction(system.capture(), user.capture())).thenAnswer(inv -> {
             String said = inv.getArgument(1);
             String org = said.replaceAll("(?s).*?(\\[单位[A-Z]+]).*", "$1");
             String phone = said.replaceAll("(?s).*?(\\[电话[A-Z]+]).*", "$1");

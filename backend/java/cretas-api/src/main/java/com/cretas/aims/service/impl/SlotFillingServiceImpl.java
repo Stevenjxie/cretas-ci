@@ -392,7 +392,8 @@ public class SlotFillingServiceImpl implements SlotFillingService {
             com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted =
                     llmEgressGuard.texts(EGRESS_SITE, null, systemPrompt, userInput);
             if (redacted.refused()) return Collections.emptyMap();
-            String response = redacted.restoreJsonText(pythonLLMClient.chatLowTemp(redacted.text(0), redacted.text(1)));
+            String response = redacted.restoreJsonText(
+                    pythonLLMClient.chatForExtraction(redacted.text(0), redacted.text(1), 0.1));
             if (response == null || response.isEmpty()) return Collections.emptyMap();
 
             // 去掉 markdown code fence (有些模型不听话)

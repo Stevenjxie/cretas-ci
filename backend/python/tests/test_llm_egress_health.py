@@ -16,7 +16,7 @@ from common import llm_egress_health as eh
 def _clean_env(monkeypatch):
     for k in ("LLM_EGRESS_PROXY", "LLM_EGRESS_PROXY_FALLBACK", "LLM_EGRESS_FORCE", "LLM_OPENAI_API_KEY",
               "LLM_EGRESS_SWITCH_AFTER", "LLM_EGRESS_FAILBACK_AFTER", "LLM_EGRESS_ALERT_AFTER",
-              "LLM_EGRESS_STATE_DIR", "LLM_EGRESS_PROBE_URL"):
+              "LLM_EGRESS_STATE_DIR", "LLM_EGRESS_PROBE_URL", "LLM_EGRESS_PROBE"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(eh, "_active_name", "primary")
     yield
@@ -81,10 +81,9 @@ def test_socks_handshake_ok_then_upstream_classified(monkeypatch):
 
 @pytest.mark.parametrize("code,key,up,outcome", [
     (200, "sk-x", True, "ok"),
-    (401, "", True, "auth"),        # 没配 key: 401 证明 OpenAI 应答了
     (401, "sk-x", False, "auth"),   # 配了 key 还 401: key 坏, Luna 照样用不了
-    (403, "", False, "region_blocked"),
-    (503, "", False, "http_503"),
+    (403, "sk-x", False, "region_blocked"),
+    (503, "sk-x", False, "http_503"),
 ])
 def test_upstream_classification(monkeypatch, code, key, up, outcome):
     if key:
@@ -106,6 +105,7 @@ def test_upstream_classification(monkeypatch, code, key, up, outcome):
 
 
 def test_upstream_timeout(monkeypatch):
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", "sk-x")
     def handler(request):
         raise httpx.ConnectTimeout("t", request=request)
     real = httpx.AsyncClient
@@ -114,6 +114,80 @@ def test_upstream_timeout(monkeypatch):
                                               **{k: v for k, v in kw.items() if k != "proxy"}))
     r = asyncio.run(eh._probe_upstream("socks5h://127.0.0.1:1", 2.0))
     assert not r.up and r.outcome == "timeout"
+
+
+@pytest.mark.parametrize("scheme", ["socks5h", "http"])
+def test_background_probe_keeps_measuring_without_openai_key(tmp_path, monkeypatch, capsys, scheme):
+    requests = []
+    proxy_bytes = []
+
+    class UnexpectedClient:
+        def __init__(self, **kwargs):
+            requests.append(kwargs)
+            raise AssertionError("paused upstream opened an HTTP client")
+
+    monkeypatch.setattr(httpx, "AsyncClient", UnexpectedClient)
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", " ")
+    monkeypatch.setenv("LLM_EGRESS_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(eh, "_env_float", lambda name, default: 0.01 if "INTERVAL" in name else default)
+
+    async def main():
+        async def handler(reader, writer):
+            try:
+                payload = await reader.read(1024)
+                proxy_bytes.append(payload)
+                if payload == b"\x05\x01\x00":
+                    writer.write(b"\x05\x00")
+                    await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("LLM_EGRESS_PROXY", f"{scheme}://127.0.0.1:{port}")
+        state_path = tmp_path / eh.STATE_FILE
+        async with server:
+            assert eh.start_background_probe() is not None
+            try:
+                for _ in range(250):
+                    state = eh._read_state(str(state_path))
+                    if state.get("rounds", 0) >= 2:
+                        return state
+                    await asyncio.sleep(0.01)
+                pytest.fail("background probe did not record both rounds")
+            finally:
+                await eh.stop_background_probe()
+
+    reading = asyncio.run(main())["egresses"]["primary"]["last"]
+    assert proxy_bytes == [b"\x05\x01\x00" if scheme == "socks5h" else b""] * 2
+    assert requests == []
+    assert reading["layers"]["tunnel"]["up"]
+    assert reading["layers"]["proxy"]["outcome"] == ("ok" if scheme == "socks5h" else "not_configured")
+    assert reading["layers"]["upstream"] == {"up": False, "outcome": "not_configured", "s": 0.0}
+    assert reading["up"] and reading["first_down"] is None
+    assert eh.check_state(str(tmp_path)) == 0
+    assert json.loads(capsys.readouterr().out)["upstream_outcome"] == "not_configured"
+    assert not (tmp_path / eh.ALERT_FILE).exists()
+
+
+def test_explicit_non_openai_probe_does_not_forward_openai_key(monkeypatch):
+    monkeypatch.setenv("LLM_EGRESS_PROBE_URL", "https://api.openai.com.example.invalid/health")
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", "sk-x")
+    seen = []
+    real = httpx.AsyncClient
+
+    def handler(request):
+        seen.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200)
+
+    def factory(*, proxy, **kwargs):
+        return real(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    reading = asyncio.run(eh._probe_upstream("socks5h://127.0.0.1:1", 2.0))
+    assert reading.up
+    assert seen == [("https://api.openai.com.example.invalid/health", None)]
 
 
 # ───────────── 切换 / 告警 (纯函数) ─────────────

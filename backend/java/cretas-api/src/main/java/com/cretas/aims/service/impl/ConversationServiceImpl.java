@@ -1249,7 +1249,7 @@ public class ConversationServiceImpl implements ConversationService {
                 return extractParametersSimple(uncollectedParams, userReply);
             }
             String response = masked.restoreJsonText(
-                    dashScopeClient.chat(systemPrompt, "用户输入: " + masked.text(0)));
+                    dashScopeClient.chatForExtraction(systemPrompt, "用户输入: " + masked.text(0)));
 
             // 解析 LLM 响应, 再过出处校验: 没在原话里出现的数 / 不是原话的备注丢掉, 槽位保持未收集继续追问
             return groundExtraction(parseParameterExtractionResponse(response, uncollectedParams),

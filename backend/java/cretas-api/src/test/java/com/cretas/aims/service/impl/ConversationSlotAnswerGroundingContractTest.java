@@ -74,7 +74,7 @@ class ConversationSlotAnswerGroundingContractTest {
     @Test
     void inventedQuantityAndNarrationAreDroppedButTheSpokenNumberIsKept() {
         String sid = start();
-        when(llm.chat(anyString(), anyString())).thenReturn(
+        when(llm.chatForExtraction(anyString(), anyString())).thenReturn(
                 "{\"extracted\":{\"taskId\":\"1827\",\"actualQuantity\":\"0\","
                         + "\"notes\":\"用户仅提供了数字1827，未明确实际产量，需补充确认\"},\"reasoning\":\"x\"}");
 
@@ -89,7 +89,7 @@ class ConversationSlotAnswerGroundingContractTest {
     @Test
     void spokenQuantityAndSpokenNoteAreAccepted() {
         String sid = start();
-        when(llm.chat(anyString(), anyString())).thenReturn(
+        when(llm.chatForExtraction(anyString(), anyString())).thenReturn(
                 "{\"extracted\":{\"taskId\":\"1827\",\"actualQuantity\":\"0\",\"notes\":\"设备故障\"}}");
 
         ConversationService.ConversationResponse r = service.continueConversation(

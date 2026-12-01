@@ -46,15 +46,24 @@ echo "READING: HEREDOC_LINES=$n"
 
 # ── 假模块: common.llm_router / httpx ─────────────────────────────────────
 FAKE="$TMP/fake"; mkdir -p "$FAKE/common"; : > "$FAKE/common/__init__.py"
+cat > "$FAKE/common/llm_client.py" <<'PYF'
+class EgressRedactionError(RuntimeError):
+    pass
+PYF
 cat > "$FAKE/common/llm_router.py" <<'PYF'
-import os, datetime
+import os, datetime, json
+from common.llm_client import EgressRedactionError
 if os.environ.get("FAKE_CRASH"):
     raise RuntimeError("boom-at-import")
 _pairs = [p.split("/") for p in os.environ.get("FAKE_MODELS", "").split(",") if p]
-_SAFE_MODELS = {(a, m): None for a, m in _pairs}
+_ALIYUN_FREE_QUOTA = {(a, m): None for a, m in _pairs}
 _REGISTRY_AUDIT_DATE = datetime.date.today() - datetime.timedelta(days=int(os.environ.get("FAKE_AUDIT_DAYS_AGO", "1")))
 _REGISTRY_MAX_AGE_DAYS = 21
 _KNOWN = set(os.environ.get("FAKE_KNOWN", "aistore,deepseek,zhipu").split(","))
+def _refuse_reason(account, model):
+    return "expired" if model == "expired" else None
+def _is_quota_exhausted(status, body):
+    return "FreeTierOnly" in body or (status == 403 and json.loads(body).get("code") == "insufficient_quota")
 def _provider_config(account):
     # 与真 router 同形: 未知账号返回 ("", ""), ⛔ 不抛
     if account not in _KNOWN:
@@ -117,12 +126,19 @@ ok "HTTP 500 / 网络两次失败 ⇒ FLAGGED rc=1"
 # ── 6. 403 FreeTierOnly / 402 exhausted 算 billing-safe ───────────────────
 run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_STATUS=403 FAKE_BODY="FreeTierOnly"
 [ "$RC" = 0 ] || fail "[6] 期望 rc=0 实得 $RC: $OUT"
-ok "403 FreeTierOnly ⇒ billing-safe rc=0"
+run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_STATUS=403 FAKE_BODY='{"code":"insufficient_quota"}'
+[ "$RC" = 0 ] || fail "[6b] 期望 rc=0 实得 $RC: $OUT"
+ok "403 FreeTierOnly / insufficient_quota ⇒ billing-safe rc=0"
 
 # ── 7. 注册表过期 ⇒ rc=3 ──────────────────────────────────────────────────
 run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_AUDIT_DAYS_AGO=30
 [ "$RC" = 3 ] || fail "[7] 期望 rc=3 实得 $RC"; assert_out "REGISTRY STALE" "[7]"
 ok "审计快照 30d ⇒ rc=3 REGISTRY STALE"
 
-echo "READING: RC2_REASONS_CONSTRUCTED=2 [all-no-key unhandled-exception]"
+run_probe FAKE_MODELS="aistore/expired" LLM_AISTORE_API_KEY=k
+[ "$RC" = 2 ] || fail "[8] 期望 rc=2 实得 $RC: $OUT"
+assert_out "no active Aliyun free-quota entries" "[8]"
+ok "候选已过期 ⇒ rc=2 并且不发探针"
+
+echo "READING: RC2_REASONS_CONSTRUCTED=3 [all-no-key unhandled-exception no-active-entries]"
 echo "PASS: test-llm-router-canary-probe.sh ($PASSED 组断言)"
