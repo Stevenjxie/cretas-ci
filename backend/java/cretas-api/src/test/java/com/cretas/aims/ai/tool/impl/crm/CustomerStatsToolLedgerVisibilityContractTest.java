@@ -86,6 +86,11 @@ class CustomerStatsToolLedgerVisibilityContractTest {
                 "currentBalance", new BigDecimal("42"), "creditAvailable", new BigDecimal("158"),
                 "pendingCollection", new BigDecimal("41"), "receivedAmount", new BigDecimal("91")));
 
+        // Factory-wide overall statistics with ONE customer: the totals are exactly C1's balance / limit.
+        when(customers.getOverallCustomerStatistics(FACTORY)).thenReturn(Map.of(
+                "totalCustomers", 1L, "activeCustomers", 1L, "averageRating", 0.0,
+                "totalOutstandingBalance", new BigDecimal("42"), "totalCreditLimit", new BigDecimal("200")));
+
         tool = new CustomerStatsTool();
         ReflectionTestUtils.setField(tool, "objectMapper", json);
         ReflectionTestUtils.setField(tool, "customerService", customers);
@@ -152,9 +157,45 @@ class CustomerStatsToolLedgerVisibilityContractTest {
         assertThat(stats(sales).path("totalOrders").asLong()).isEqualTo(3L);
     }
 
+    @Test
+    void overallWholeFactoryLedgerAccountSeesBalanceTotals() throws Exception {
+        JsonNode overall = overall(sales);
+        assertThat(overall.path("totalCustomers").asLong()).isEqualTo(1L);
+        assertThat(overall.path("totalOutstandingBalance").decimalValue()).isEqualByComparingTo("42");
+        assertThat(overall.path("totalCreditLimit").decimalValue()).isEqualByComparingTo("200");
+        assertThat(overall.has("arApAmountNotice")).as(overall.toString()).isFalse();
+    }
+
+    @Test
+    void overallSalesOnlyAccountWithoutLedgerGrantGetsNoBalanceTotals() throws Exception {
+        // SEC-CUSTSTATS-TOTALS-1201 (review P2-1): the account that cannot see C1's currentBalance must not
+        // read it back as the one-customer factory total. Same revocation as the single-customer negative.
+        when(thresholds.getString(FACTORY, ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null)).thenReturn("");
+        assertThat(stats(sales).has("currentBalance")).isFalse();
+        String response = execute(sales, null);
+        JsonNode overall = json.readTree(response).path("data").path("overallStatistics");
+        assertThat(overall.path("totalCustomers").asLong()).as(response).isEqualTo(1L);
+        for (String key : List.of("totalOutstandingBalance", "totalCreditLimit")) {
+            assertThat(overall.has(key)).as("%s must be absent: %s", key, response).isFalse();
+            assertThat(response).as(key).doesNotContain(key);
+        }
+        assertThat(overall.path("arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage());
+    }
+
+    private JsonNode overall(AuthenticatedActor actor) throws Exception {
+        String response = execute(actor, null);
+        JsonNode root = json.readTree(response);
+        assertThat(root.path("success").asBoolean()).as(response).isTrue();
+        assertThat(root.path("data").path("type").asText()).as(response).isEqualTo("OVERALL");
+        JsonNode overall = root.path("data").path("overallStatistics");
+        assertThat(overall.isObject()).as(response).isTrue();
+        return overall;
+    }
+
     private String execute(AuthenticatedActor actor, String customerId) throws Exception {
+        String arguments = customerId == null ? "{}" : "{\"customerId\":\"" + customerId + "\"}";
         var call = ToolCall.builder().id("custstats").function(ToolCall.FunctionCall.builder()
-                .name(tool.getToolName()).arguments("{\"customerId\":\"" + customerId + "\"}").build()).build();
+                .name(tool.getToolName()).arguments(arguments).build()).build();
         Map<String, Object> context = Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role());
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             return tool.execute(call, context);

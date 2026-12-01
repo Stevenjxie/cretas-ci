@@ -117,6 +117,9 @@ public class ToolRbacEnforcer {
             //    (ArApAmountAccess.counterpartyOrDenied + canViewCounterpartyLedger +
             //    CounterpartyStatisticsResponse.Customer.from), 钉在 CustomerStatsToolLedgerVisibilityContractTest。
             //    仍在案: 工具本身的四码门槛 (getRequiredPermissions) 与 /{id}/statistics 一致; 默认分支见上。
+            //    ✅ SEC-CUSTSTATS-TOTALS-1201: 默认分支的两个全厂余额合计 (totalOutstandingBalance/totalCreditLimit)
+            //    与 /overall-statistics 走同一判定 + 同一投影 (CounterpartyStatisticsResponse.customerOverall),
+            //    非全厂往来金额范围省略; 计数/分布仍档 C。
             //
             // ⛔ 同样**故意没有**映射 customer_tracking_recent_query: 它走 CustomerRepository
             //    而不是 CustomerService 的名单方法, 且必须**先有 customerId** 才能反查出一个名字

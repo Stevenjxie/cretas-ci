@@ -115,8 +115,11 @@ public class CustomerStatsTool extends AbstractBusinessTool {
         } else {
             businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
             // 查询整体统计
+            // SEC-CUSTSTATS-TOTALS-1201: same decision + projection as GET /customers/overall-statistics —
+            // the factory-wide balance totals only for whole-factory AR/AP scope, omitted otherwise.
             Map<String, Object> overallStats = customerService.getOverallCustomerStatistics(factoryId);
-            result.put("overallStatistics", overallStats);
+            result.put("overallStatistics", CounterpartyStatisticsResponse.customerOverall(overallStats,
+                    ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
             result.put("type", "OVERALL");
 
             if (includeRatingDistribution) {

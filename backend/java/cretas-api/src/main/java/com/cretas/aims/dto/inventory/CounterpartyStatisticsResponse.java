@@ -7,6 +7,8 @@ import com.cretas.aims.service.inventory.TradeCaliberSettings;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** HTTP projections of the ledger statistics, including the existing compatibility keys. */
@@ -22,6 +24,29 @@ public final class CounterpartyStatisticsResponse {
         if (access.wholeFactory()) return null;
         return access.visible() ? ErrorMessages.text("finance.arApAmount.counterpartyScopeDenied")
                 : ArApAmountAccess.deniedMessage();
+    }
+
+    /**
+     * Factory-wide balance totals in {@code CustomerService#getOverallCustomerStatistics}: the sum of every
+     * customer's {@code currentBalance} / {@code creditLimit}. With one customer the total IS that customer's
+     * balance, so they follow the same decision as {@link Customer#from}'s balances.
+     */
+    public static final List<String> CUSTOMER_OVERALL_BALANCE_KEYS =
+            List.of("totalOutstandingBalance", "totalCreditLimit");
+
+    /**
+     * SEC-CUSTSTATS-TOTALS-1201: one projection for {@code GET /customers/overall-statistics} and
+     * {@code customer_stats} without customerId. Balance totals only for whole-factory AR/AP scope (same
+     * {@code access.wholeFactory()} as the per-customer balances); hidden totals are omitted, not null/0.
+     * Counts and distributions stay. Returns a copy: the service result is cached and must not be mutated.
+     */
+    public static Map<String, Object> customerOverall(Map<String, Object> statistics, ArApAmountAccess.Decision access) {
+        Map<String, Object> out = new LinkedHashMap<>(statistics);
+        if (!access.wholeFactory()) {
+            CUSTOMER_OVERALL_BALANCE_KEYS.forEach(out::remove);
+            out.put("arApAmountNotice", notice(access));
+        }
+        return out;
     }
 
     public record Customer(

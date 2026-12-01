@@ -935,6 +935,12 @@ public class CustomerController {
      * 谁加了 {@code topCustomers} / {@code largestCustomerName} 之类的 key，那条会当场红 ——
      * ⛔ 那时请把本端点<b>改判档 A 并挂上裁定四码</b>，而不是把新 key 加进断言。</p>
      *
+     * <p>🔴 SEC-CUSTSTATS-TOTALS-1201: 无客户身份 ≠ 无金额 —— {@code totalOutstandingBalance} /
+     * {@code totalCreditLimit} 是全厂余额合计, 只有一家客户时就等于那家的余额。两个合计现与
+     * {@code /{customerId}/statistics} 的余额走同一判定 ({@code ArApAmountAccess.counterpartyOrDenied(..).wholeFactory()}),
+     * 不可见时省略这两个 key 并带 {@code arApAmountNotice}; 计数与分布不变。AI {@code customer_stats} 无 customerId
+     * 分支用同一投影 {@code CounterpartyStatisticsResponse.customerOverall}。</p>
+     *
      * <p>⚠️ 与 {@code /{customerId}/statistics}(档 B, 已关) 的区别是<b>有没有 customerId 这一维</b>:
      * 有, 就是「这一家客户给我们贡献了多少钱」; 没有, 就是一个总数。</p>
      */
@@ -944,7 +950,10 @@ public class CustomerController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId) {
 
+        // SEC-CUSTSTATS-TOTALS-1201: the two balance totals follow the per-customer balance decision
+        // (/{customerId}/statistics); same projection as customer_stats without customerId.
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
         Map<String, Object> statistics = customerService.getOverallCustomerStatistics(factoryId);
-        return ApiResponse.success(statistics);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerOverall(statistics, access));
     }
 }
