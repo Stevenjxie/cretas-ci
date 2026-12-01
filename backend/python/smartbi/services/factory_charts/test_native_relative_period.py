@@ -29,13 +29,25 @@ ROWS = [  # (day, quantity): before / inside last week / this week
 STOCK_LOADERS = {module: module.load for module in (sources, operational_sources, trusted_business_sources)}
 
 
+def pin_today(monkeypatch, today):
+    """Pin both clocks the route reads: the Shanghai business day (native windows) and the month resolver's
+    date.today() in conversation.resolve_period (近N个月 / 今年 / 上月), so no answer depends on the run date."""
+    class FrozenDate(date):
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr(snapshots, "business_today", lambda: today)
+    monkeypatch.setattr(conversation, "date", FrozenDate)
+
+
 @pytest.fixture(autouse=True)
 def harness(monkeypatch):
     async def native_factory(_factory_id):
         return False
 
     monkeypatch.setattr("smartbi.services.external_production.has_configured_blacklake", native_factory)
-    monkeypatch.setattr(snapshots, "business_today", lambda: TODAY)
+    pin_today(monkeypatch, TODAY)
     old = conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
     state = {"rows": list(ROWS), "plan_versions": [], "rank_versions": [], "model_calls": 0,
              "loads": 0, "wip_quantity": 52, "reverse_stock": False}
@@ -1144,10 +1156,33 @@ async def test_today_and_recent_weeks_are_windows_not_all_history(harness, quest
 
 @pytest.mark.asyncio
 async def test_recent_months_stay_on_the_month_resolver_not_all_history(harness):
+    # ASK-PY-INTEG-1300-FIX-1201: the harness pins today (2026-11-23) for the month resolver as well; before,
+    # this asked date.today() and broke when the run date moved into December.
     data = await ask("近三个月产量多少")
     assert data["period"]["periodType"] == "month_range"
+    assert data["period"]["year"] == 2026
     assert (data["period"]["startMonth"], data["period"]["endMonth"]) == (9, 11)
     assert "统计期间" not in data["answer"]
+
+
+@pytest.mark.asyncio
+async def test_recent_months_crossing_the_year_fail_closed_instead_of_a_wrong_period(harness, monkeypatch):
+    # Today 2027-01-15: 近三个月 is 2026-11 .. 2027-01. The period payload is one year plus startMonth/endMonth,
+    # which cannot hold a range across a year, so the resolver asks for an explicit period instead of
+    # answering 2027-01 alone or months 11..1 of one year. Pinned so a future change is a visible decision.
+    pin_today(monkeypatch, date(2027, 1, 15))
+    harness["rows"] = [("2026-11-10", 7), ("2026-12-10", 11), ("2027-01-05", 13)]
+    data = await ask("近三个月产量多少")
+    assert data["status"] == "clarification", data
+    assert "跨年度" in data["answer"], data["answer"]
+    assert data["period"]["periodType"] != "month_range"
+    for amount in ("31", "24", "13袋", "11袋"):
+        assert amount not in data["answer"], data["answer"]
+    # The same question one month earlier stays inside 2026 and resolves to 10..12.
+    pin_today(monkeypatch, date(2026, 12, 15))
+    december = await ask("近三个月产量多少")
+    assert december["period"]["periodType"] == "month_range"
+    assert (december["period"]["year"], december["period"]["startMonth"], december["period"]["endMonth"]) == (2026, 10, 12)
 
 
 @pytest.mark.asyncio
