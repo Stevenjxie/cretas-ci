@@ -219,7 +219,8 @@ class QcSampleStock {
             boolean restoringStock = FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())
                     && before.add(quantity).signum() > 0;
             boolean recalled = !restoringStock && finishedGoodsRecallGuard.hasRecallRecord(batch);
-            if (FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus()) && (!recalled || disposed(batch))) {
+            boolean isolated = FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus());
+            if (isolated && disposed(batch)) {
                 throw returnBlocked(locked, "已隔离为不良品");
             }
             if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && disposed(batch)) {
@@ -227,8 +228,12 @@ class QcSampleStock {
             }
             // QC-B290 N3 (Steve 12-01 定 B): 未处理的 CCP 偏离 / 上游扣留 409 (数量不动);
             // 召回中或计划质检不合格, 退回量恢复为不良品隔离, 走「成品报损」出口。
-            boolean quarantine = restoringStock
+            // N3-R2 F-5: 已是隔离 (例如上一笔退样记回的) 时同样分类, 隔离理由仍成立就并入隔离量, 否则照旧拒绝。
+            boolean quarantine = (restoringStock || (isolated && !recalled))
                     && qcReleaseService.finishedGoodsSampleReturnNeedsQuarantine(c.getFactoryId(), batch);
+            if (isolated && !recalled && !quarantine) {
+                throw returnBlocked(locked, "已隔离为不良品");
+            }
             batch.setSampleConsumedQuantity(nz(batch.getSampleConsumedQuantity()).subtract(quantity));
             String stockActionHint = null;
             if (recalled) {

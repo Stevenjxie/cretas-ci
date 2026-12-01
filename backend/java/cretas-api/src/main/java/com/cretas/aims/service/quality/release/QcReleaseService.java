@@ -97,6 +97,8 @@ public class QcReleaseService {
     public static final String CODE_BLOCKED_BY_SCRAPPED_BATCH = "QC_RELEASE_BLOCKED_BY_SCRAPPED_BATCH";
     /** 计划有报废批次而这批货分不清归属 (不猜)。 */
     public static final String CODE_OWNERSHIP_UNCLEAR = "QC_RELEASE_OWNERSHIP_UNCLEAR";
+    /** 退样批次所在计划有批次在返工、还没复检结论 (N3-R2 F-4): 未处理, 409。 */
+    public static final String CODE_SAMPLE_RETURN_PLAN_REWORK = "QC_SAMPLE_RETURN_PLAN_REWORK_PENDING";
 
     /** 成品归属判据要读血缘边; required=false 仅为手工构造的单测, 真要判归属时没注入会直接报错 (不当「分得清」)。 */
     @Autowired(required = false)
@@ -311,16 +313,7 @@ public class QcReleaseService {
                     assertNoOpenDeviation(openDeviations(factoryId, cmd.targetType(), null, w, null),
                             w.getBatchNumber());
                     // 第二轮审查 M2: 在制批次所在计划有批次质检 FAILED ⇒ 不能放行
-                    String what = "在制半成品批次 " + w.getBatchNumber();
-                    List<ScrappedRef> scrapped =
-                            assertPlansQcNotFailed(factoryId, wipPlanIds(factoryId, w), null, what);
-                    if (!scrapped.isEmpty()) {
-                        Long source = wipSourceBatchId(w);
-                        if (source == null) {
-                            throw ownershipUnclear(what, "认不出它来自哪个生产批次");
-                        }
-                        assertNotFromScrapped(scrapped, Set.of(source), what);
-                    }
+                    assertWipPlanQcNotFailed(factoryId, w);
                 }
                 // #1590 遗留 M5: 被扣留 (冻结 / 偏离扣留) 的在制批次放行时还原扣留前状态
                 w.setStatus(release ? MaterialBatchHoldService.releaseTarget(w, MaterialBatchStatus.AVAILABLE)
@@ -450,24 +443,21 @@ public class QcReleaseService {
      * <ul>
      *   <li>本批或本厂血缘上游有未处理的 CCP 偏离, 或上游冻结待检 / 待检 / 待处置不良品 ⇒ 409 (原错误码和提示),
      *       数量不动 —— 扣留还没人处理, 不能先把货记回来;</li>
-     *   <li>召回中 (本批或血缘上的生产批次 / 成品被召回冻结), 或本批计划质检不合格 ⇒ 返回 {@code true}:
+     *   <li>本计划有批次在返工 (需返工 / 返工中 / 返工完成待复检), 还没有最终结论 ⇒ 409
+     *       ({@link #CODE_SAMPLE_RETURN_PLAN_REWORK}, N3-R2 F-4: 未处理 = 409);</li>
+     *   <li>召回中 (本批或血缘上的生产批次 / 成品被召回冻结), 或本批计划质检不合格 (FAILED / 报废) ⇒ 返回 {@code true}:
      *       退回量恢复为不合格隔离 (DEFECTIVE), 走既有「成品报损」出口;</li>
      *   <li>两类同时成立 ⇒ 409 优先 (偏离还没处理)。</li>
      * </ul>
+     * 本批自己的 DEFECTIVE 状态不算理由 (N3-R2 F-5: 第二笔退样时本批已是隔离, 要看隔离的原因是否仍成立)。
      * 调用方须先锁定成品行。
      */
     public boolean finishedGoodsSampleReturnNeedsQuarantine(String factoryId, FinishedGoodsBatch batch) {
         SampleReturnScan scan = new SampleReturnScan(batch.getId(), planSet(batch.getProductionPlanId()));
         assertFinishedStockHoldsClear(factoryId, batch, scan);
         assertAncestorHoldsClear(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()), scan);
-        try {
-            assertPlanQcNotFailed(factoryId, batch);
-        } catch (BusinessException e) {
-            if (!CODE_BLOCKED_BY_QC_FAILED.equals(e.getErrorCode())
-                    && !CODE_BLOCKED_BY_SCRAPPED_BATCH.equals(e.getErrorCode())
-                    && !CODE_OWNERSHIP_UNCLEAR.equals(e.getErrorCode())) {
-                throw e;
-            }
+        assertOwnPlansNotAwaitingRework(factoryId, scan.ownPlans);
+        if (planQcFailed(() -> assertPlanQcNotFailed(factoryId, batch))) {
             scan.quarantine = true;
         }
         return scan.quarantine;
@@ -475,15 +465,65 @@ public class QcReleaseService {
 
     /**
      * 已耗尽的原料或在制批次退样: 与 {@link #finishedGoodsSampleReturnNeedsQuarantine} 同一分法。
-     * 返回 {@code true} = 血缘上有召回或本计划生产批次质检不合格, 退回量恢复为不合格隔离;
+     * 返回 {@code true} = 血缘上有召回, 或 (在制) 本计划质检不合格 —— 与在制批次质检放行同一份计划级判据
+     * ({@link #assertWipPlanQcNotFailed}, N3-R2 F-1: 不在血缘上的兄弟批次判了不合格也算); 退回量恢复为不合格隔离。
      * 批次自身判过不合格 (放行记录 / 工序超时复检) 由调用方按 {@link MaterialQcRejectionGuard} 另判。
      */
     public boolean materialSampleReturnNeedsQuarantine(String factoryId, MaterialBatch batch) {
-        SampleReturnScan scan = new SampleReturnScan(batch.getId(), MaterialQcRejectionGuard.isWipBatch(batch)
-                ? wipPlanIds(factoryId, batch) : java.util.Set.of());
+        boolean wip = MaterialQcRejectionGuard.isWipBatch(batch);
+        SampleReturnScan scan = new SampleReturnScan(batch.getId(), wip ? wipPlanIds(factoryId, batch) : java.util.Set.of());
         assertMaterialStockHoldsClear(factoryId, batch);
         assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()), scan);
+        assertOwnPlansNotAwaitingRework(factoryId, scan.ownPlans);
+        if (wip && planQcFailed(() -> assertWipPlanQcNotFailed(factoryId, batch))) {
+            scan.quarantine = true;
+        }
         return scan.quarantine;
+    }
+
+    /**
+     * 计划级「质检不合格」判定 → 是否不合格 (N3-R2 F-6)。<b>只</b>包住计划级判据本身: 只认它会抛的三种错误码;
+     * 上游扣留 / CCP 偏离的扫描一律在这里之外抛 409, 不许挪进来 (上游扣留与计划不合格共用错误码, 挪进来就会被静默洗成隔离)。
+     */
+    private static boolean planQcFailed(Runnable planLevelCheck) {
+        try {
+            planLevelCheck.run();
+            return false;
+        } catch (BusinessException e) {
+            if (!CODE_BLOCKED_BY_QC_FAILED.equals(e.getErrorCode())
+                    && !CODE_BLOCKED_BY_SCRAPPED_BATCH.equals(e.getErrorCode())
+                    && !CODE_OWNERSHIP_UNCLEAR.equals(e.getErrorCode())) {
+                throw e;
+            }
+            return true;
+        }
+    }
+
+    /** 返工还没出最终结论的质检状态 (N3-R2 F-4)。返工完成 = 等复检 (QualityStatus 注释; 各仓储查询也按未解除算)。 */
+    private static boolean awaitingRework(QualityStatus quality) {
+        return quality == QualityStatus.REWORK_REQUIRED || quality == QualityStatus.REWORKING
+                || quality == QualityStatus.REWORK_COMPLETED;
+    }
+
+    /** 退样批次自己的计划里有批次在返工 ⇒ 409 (未处理, 不能先把货记回来)。 */
+    private void assertOwnPlansNotAwaitingRework(String factoryId, java.util.Set<String> ownPlans) {
+        if (productionBatchRepo == null) {
+            return;
+        }
+        for (String planId : ownPlans) {
+            for (var state : productionBatchRepo.findQcStatesInPlan(factoryId, planId)) {
+                if (awaitingRework(state.getQualityStatus())) {
+                    throw planReworkPending(state.getBatchNumber());
+                }
+            }
+        }
+    }
+
+    private static BusinessException planReworkPending(String batchNumber) {
+        return new BusinessException(409, "本计划的生产批次 " + batchNumber + " 还在返工，没有复检结论，样品退回暂不能冲销")
+                .withCode(CODE_SAMPLE_RETURN_PLAN_REWORK)
+                .withHint("请等该批次返工复检出结论（放行或判不合格）后，再回来冲销样品退回")
+                .withSeverity("BLOCKING");
     }
 
     /**
@@ -514,7 +554,51 @@ public class QcReleaseService {
         assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()), null);
     }
 
+    /**
+     * 成品本批或本厂血缘上游 (任意层) 有召回 (N3-R2 F-3)。与退样 / 发货扣留扫描同一条血缘遍历、同一份召回判据
+     * ({@link #stockRecalled} / {@link #productionRecalled}); 只读, 不抛扣留。计划级放行用它挡住
+     * 「别的计划上游召回 → 退样隔离」的成品, 不让放行把隔离洗回可售。
+     */
+    public boolean lineageUnderRecall(String factoryId, FinishedGoodsBatch batch) {
+        if (stockRecalled(batch)) {
+            return true;
+        }
+        boolean[] recalled = {false};
+        walkAncestors(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()), node -> {
+            if (!recalled[0] && nodeRecalled(factoryId, node)) {
+                recalled[0] = true;
+            }
+        });
+        return recalled[0];
+    }
+
+    private boolean nodeRecalled(String factoryId, LineageNode node) {
+        return switch (node.type()) {
+            case NODE_FINISHED_BATCH -> finishedGoodsRepo.findByFactoryIdAndIdIn(factoryId, List.of(node.id()))
+                    .stream().anyMatch(this::stockRecalled);
+            case NODE_PRODUCTION_BATCH -> productionBatchRepo != null
+                    && productionBatchRepo.findByIdAndFactoryId(Long.valueOf(node.id()), factoryId)
+                    .map(production -> productionRecalled(factoryId, production)).orElse(false);
+            default -> false;
+        };
+    }
+
+    /** 成品召回判据 (唯一一份): 召回记录或召回冻结状态。 */
+    private boolean stockRecalled(FinishedGoodsBatch stock) {
+        return finishedGoodsRecallGuard.hasRecallRecord(stock) || FinishedGoodsBatch.Status.FROZEN.equals(stock.getStatus());
+    }
+
+    /** 生产批次召回判据 (唯一一份)。 */
+    private boolean productionRecalled(String factoryId, com.cretas.aims.entity.ProductionBatch production) {
+        return finishedGoodsRecallGuard.hasProductionRecall(factoryId, production.getId());
+    }
+
     private void assertAncestorHoldsClear(String factoryId, LineageNode root, SampleReturnScan scan) {
+        walkAncestors(factoryId, root, node -> assertLineageNodeHoldsClear(factoryId, node, scan));
+    }
+
+    /** 本厂血缘向上遍历 (不含 root 本身), 每个祖先节点访问一次。 */
+    private void walkAncestors(String factoryId, LineageNode root, java.util.function.Consumer<LineageNode> visit) {
         var visited = new HashSet<LineageNode>();
         var pending = new ArrayDeque<LineageNode>();
         pending.add(root);
@@ -524,7 +608,7 @@ public class QcReleaseService {
                 continue;
             }
             if (!node.equals(root)) {
-                assertLineageNodeHoldsClear(factoryId, node, scan);
+                visit.accept(node);
             }
             for (var edge : batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(
                     factoryId, node.id(), node.type())) {
@@ -536,7 +620,7 @@ public class QcReleaseService {
     private record LineageNode(String type, String id) {}
 
     private void assertFinishedStockHoldsClear(String factoryId, FinishedGoodsBatch batch, SampleReturnScan scan) {
-        if (finishedGoodsRecallGuard.hasRecallRecord(batch) || FinishedGoodsBatch.Status.FROZEN.equals(batch.getStatus())) {
+        if (stockRecalled(batch)) {
             if (scan == null) {
                 throw recallHold(batch.getBatchNumber());
             }
@@ -545,9 +629,12 @@ public class QcReleaseService {
         assertNoOpenDeviation(openDeviations(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS,
                 null, null, batch), batch.getBatchNumber());
         var releases = recordRepo.findByTarget(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS, batch.getId());
-        boolean rejected = FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus())
-                || (!releases.isEmpty() && QcReleaseRecord.Decision.REJECTED.equals(releases.get(0).getDecision()));
-        if (scan != null && rejected && (batch.getId().equals(scan.rootId) || (batch.getProductionPlanId() != null
+        boolean root = scan != null && batch.getId().equals(scan.rootId);
+        boolean rejectedAtRelease = !releases.isEmpty()
+                && QcReleaseRecord.Decision.REJECTED.equals(releases.get(0).getDecision());
+        // 退样本批: 它自己的 DEFECTIVE 可能就是上一笔退样记的隔离 (F-5), 只认放行判退这一结论
+        boolean rejected = rejectedAtRelease || (!root && FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus()));
+        if (scan != null && rejected && (root || (batch.getProductionPlanId() != null
                 && scan.ownPlans.contains(batch.getProductionPlanId())))) {
             scan.quarantine = true; // 本批 / 本计划的成品判了不合格 = 质检失败
         } else if (FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus()) || rejected) {
@@ -561,7 +648,7 @@ public class QcReleaseService {
                     .forEach(stock -> assertFinishedStockHoldsClear(factoryId, stock, scan));
             case NODE_PRODUCTION_BATCH -> productionBatchRepo.findByIdAndFactoryId(Long.valueOf(node.id()), factoryId)
                     .ifPresent(production -> {
-                        if (finishedGoodsRecallGuard.hasProductionRecall(factoryId, production.getId())) {
+                        if (productionRecalled(factoryId, production)) {
                             if (scan == null) {
                                 throw recallHold(production.getBatchNumber());
                             }
@@ -572,9 +659,14 @@ public class QcReleaseService {
                                     production.getBatchNumber());
                         }
                         QualityStatus quality = production.getQualityStatus();
-                        boolean ownPlanFailed = scan != null && quality != null && quality.isDispositionLocked()
-                                && production.getProductionPlanId() != null
+                        boolean ownPlan = scan != null && production.getProductionPlanId() != null
                                 && scan.ownPlans.contains(production.getProductionPlanId());
+                        if (ownPlan && awaitingRework(quality)) {
+                            throw planReworkPending(production.getBatchNumber()); // F-4: 返工未出结论 = 未处理
+                        }
+                        // F-4: 只有 FAILED / 报废 才是「本计划质检失败 → 隔离」
+                        boolean ownPlanFailed = ownPlan
+                                && (quality == QualityStatus.FAILED || quality == QualityStatus.SCRAPPED);
                         if (ownPlanFailed) {
                             scan.quarantine = true; // 本计划生产批次质检不合格 = 计划质检失败, 不是上游扣留
                         } else if (quality != null && (quality.isDispositionLocked()
@@ -614,6 +706,22 @@ public class QcReleaseService {
         return new BusinessException(409, "批次 " + batchNumber + " 处于质检扣留")
                 .withCode("QC_RELEASE_BLOCKED_BY_QC_FAILED")
                 .withHint("请到「质量管理」核对该批次的质检放行或不合格处置记录");
+    }
+
+    /**
+     * 在制批次所在计划质检不合格 ⇒ 409 (第二轮审查 M2)。在制质检放行与在制退样 (N3-R2 F-1) 共用这一份计划级判据:
+     * 计划里有批次判不合格 (不论在不在这个在制批次的血缘上) 就算; 报废批次只在这批在制出自它 (或认不出出处) 时算。
+     */
+    private void assertWipPlanQcNotFailed(String factoryId, MaterialBatch w) {
+        String what = "在制半成品批次 " + w.getBatchNumber();
+        List<ScrappedRef> scrapped = assertPlansQcNotFailed(factoryId, wipPlanIds(factoryId, w), null, what);
+        if (!scrapped.isEmpty()) {
+            Long source = wipSourceBatchId(w);
+            if (source == null) {
+                throw ownershipUnclear(what, "认不出它来自哪个生产批次");
+            }
+            assertNotFromScrapped(scrapped, Set.of(source), what);
+        }
     }
 
     /** 审查中 5: 同计划有生产批次质检判 FAILED ⇒ 成品不能放行 (与质检失败隔离同一口径)。 */

@@ -99,6 +99,7 @@ import static org.mockito.Mockito.when;
 })
 @Import({LinkArrayServiceImpl.class, ReturnOrderServiceImpl.class, FactoryRecallFollowUpService.class,
         QualityDispositionInventoryService.class, FinishedGoodsRecallGuard.class,
+        com.cretas.aims.service.quality.release.QcReleaseService.class,
         FinishedGoodsFeedServiceImpl.class, IntermediateOwnershipGuard.class,
         DisposalRecordService.class, DisposalCostAccountingService.class, QualityDispositionDecisionGuard.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")

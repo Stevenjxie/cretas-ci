@@ -158,6 +158,14 @@ public class QualityDispositionInventoryService {
     @Autowired
     private FactoryRecallService factoryRecallService;
 
+    /**
+     * N3-R2 F-3: 计划级放行逐个成品做血缘召回扫描 (与退样 / 发货扣留同一份召回判据, 见
+     * {@link com.cretas.aims.service.quality.release.QcReleaseService#lineageUnderRecall})。
+     * 别的计划上游召回 → 退样记回隔离的成品, 本计划放行不能把它洗回可售。缺了就不放行 (不降级)。
+     */
+    @Autowired(required = false)
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService;
+
     /** 放行时认出「质检放行单独判了不合格」的成品批: 那是对这批货本身的结论, 处置批次不能把它洗掉。 */
     @Autowired
     private com.cretas.aims.repository.quality.QcReleaseRecordRepository qcReleaseRecordRepository;
@@ -577,6 +585,13 @@ public class QualityDispositionInventoryService {
         for (FinishedGoodsBatch fg : candidates) {
             if (factoryRecallService.hasFinishedGoodsRecallRecord(factoryId, fg)) {
                 heldReasons.put(fg.getId(), HELD_RECALLED);
+                continue;
+            }
+            if (qcReleaseService == null) {
+                throw new IllegalStateException("计划级放行缺少血缘召回扫描 (QcReleaseService), 不能放行");
+            }
+            if (qcReleaseService.lineageUnderRecall(factoryId, fg)) {
+                heldReasons.put(fg.getId(), HELD_RECALLED); // 本批或血缘上游 (任意计划) 在召回
                 continue;
             }
             String reason = null;

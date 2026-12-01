@@ -254,6 +254,9 @@ class QualityBatchDispositionContractTest {
         });
         ReflectionTestUtils.setField(bridge, "batchLineageEdgeRepository", lineage);
         ReflectionTestUtils.setField(bridge, "factoryRecallService", recalls);
+        // N3-R2 F-3: 血缘召回扫描 (这里桩成「无召回」, 真扫描在 QcSampleConsumptionPostgresContractTest)
+        ReflectionTestUtils.setField(bridge, "qcReleaseService",
+                mock(com.cretas.aims.service.quality.release.QcReleaseService.class));
         ReflectionTestUtils.setField(bridge, "qcReleaseRecordRepository", releaseRecords);
         ReflectionTestUtils.setField(bridge, "qcInspectionPolicy", policy);
         timeLimitEvents = mock(ProcessTimeLimitEventRepository.class);

@@ -55,6 +55,32 @@ public final class QcSampleNet {
         }
     }
 
+    /**
+     * 原料 / 在制批次现在的库存是不是全部来自「退样记回一个已用完的批次」(QC-B290 N3-R2 F-2, Steve 12-01 定 B)。
+     * 从最新流水往回找最近一笔「冲销前余额 ≤ 0」的冲销 (退样把已用完的批次记回来, 即隔离的起点), 把它及之后
+     * 各笔流水带来的余额变化加总; 找得到且 {@code availableBefore} 不超过这个总数 = 这批现有的量全是退回的样品。
+     * 报损审批据此在退回量全部报损后把批次转为已用完, 放行下游; 别的原因的不良品 (没有这样的冲销) 不受影响。
+     */
+    public static boolean stockIsReturnedSampleOnly(QcSampleStockMovementRepository repository, String factoryId,
+                                                    String batchId, BigDecimal availableBefore) {
+        if (repository == null || availableBefore == null) {
+            return false;
+        }
+        BigDecimal gained = BigDecimal.ZERO;
+        for (var m : repository.findByFactoryIdAndStockTypeAndStockIdOrderByOccurredAtDescIdDesc(
+                factoryId, StockType.MATERIAL_BATCH, batchId)) {
+            if (m.getBalanceBefore() == null || m.getBalanceAfter() == null) {
+                return false; // 余额没记全, 认不出来就不当退样隔离
+            }
+            gained = gained.add(m.getBalanceAfter().subtract(m.getBalanceBefore()));
+            if (com.cretas.aims.entity.quality.QcSampleStockMovement.REVERSAL.equals(m.getMovementType())
+                    && m.getBalanceBefore().signum() <= 0) {
+                return availableBefore.compareTo(gained) <= 0;
+            }
+        }
+        return false;
+    }
+
     /** 仅有抽样净额时保留 material_batches.used_quantity 的六位小数。 */
     public static BigDecimal materialUsedQuantity(BigDecimal used, BigDecimal sampled) {
         return used.setScale(sampled.signum() > 0 ? 6 : 2, RoundingMode.HALF_UP);
