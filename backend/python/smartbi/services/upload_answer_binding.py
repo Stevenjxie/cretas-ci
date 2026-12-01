@@ -417,7 +417,7 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
         issue = "adjusted_workdays" if outcome.result and outcome.result.mode == "unsupported_calendar" else None
         return unavailable_upload_answer(locale, "no_usable_plan", issue=issue, refusal=outcome.refusal)
     if outcome.exact_plan:
-        return _render_picked(candidates, outcome.result, locale, source_id, restricted)
+        return _render_picked(candidates, outcome.result, locale, source_id, restricted, outcome.plan)
     try:
         prompt = json.dumps({"question": question, "previous_question": previous_question, "candidates": [
             {"id": candidate.id, **candidate.scope} for candidate in candidates
@@ -440,10 +440,10 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
         picked = candidates
     if not picked:
         return unavailable_upload_answer(locale, "no_usable_plan")
-    return _render_picked(picked, outcome.result, locale, source_id, restricted)
+    return _render_picked(picked, outcome.result, locale, source_id, restricted, outcome.plan)
 
 
-def _render_picked(picked, result, locale, source_id, restricted):
+def _render_picked(picked, result, locale, source_id, restricted, plan=None):
     for selection in picked:
         for fact in selection.facts:
             if (fact.value is None or fact.unavailable) and not _empty_group(fact):
@@ -455,11 +455,44 @@ def _render_picked(picked, result, locale, source_id, restricted):
     if restricted or source_id is None:
         return BoundUploadAnswer(body, computed=True)
     try:
-        charts = [chart for selection in picked if (chart := _chart_selection(selection, result, locale))]
+        # The planner's chart field (presentation only) may ask for a pie; the executed facts decide whether one fits.
+        pie = (plan or {}).get("chart") == "pie"
+        charts = [_as_pie(chart, selection, result) if pie else chart
+                  for selection in picked if (chart := _chart_selection(selection, result, locale))]
     except Exception:
         logger.warning("Unable to render the bound upload chart", exc_info=True)
         return BoundUploadAnswer(body, computed=True, charts_ready=False)
     return BoundUploadAnswer(body, computed=True, charts=charts, chart_source_id=source_id)
+
+
+def _as_pie(chart, selection, result):
+    """Redraw a grouped bar as a pie when its groups are parts of one whole, else keep the bar.
+
+    Parts of one whole: every grouped fact is a share or carries a computed share, there are 2..PIE_MAX_SLICES
+    groups and no value is negative. Decided from the executed facts, never from the sentence.
+    """
+    from smartbi.services.question_chart import PIE_MAX_SLICES
+
+    option = chart.get("option") or {}
+    series = option.get("series") or []
+    labels = (option.get("xAxis") or {}).get("data")
+    groups = [fact for fact in selection.facts if fact.group]
+    if chart.get("type") != "bar" or len(series) != 1 or not labels or not groups:
+        return chart
+    values = series[0].get("data") or []
+    if not 2 <= len(values) <= PIE_MAX_SLICES or len(values) != len(labels) or any(
+            value is None or float(value) < 0 for value in values):
+        return chart
+    if not all(fact.operation == "share" or any(
+            extra.operation == "share" for extra in result.supplemental_facts.get(fact.id, ())) for fact in groups):
+        return chart
+    title = chart.get("title")
+    return {"type": "pie", "title": title, "option": {
+        "title": {"text": title}, "tooltip": {"trigger": "item", "renderMode": "richText"},
+        "series": [{"type": "pie", "name": series[0].get("name"), "data": [
+            {"name": label, "value": float(value)} for label, value in zip(labels, values)
+        ]}],
+    }}
 
 
 def _chart_selection(selection, result, locale):

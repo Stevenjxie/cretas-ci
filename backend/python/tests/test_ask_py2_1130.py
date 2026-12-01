@@ -3,8 +3,10 @@
 Two roots are pinned here.
 
 1. The fixed rollup refused a share question only because of how the answer should be drawn
-   ("..., 用饼图显示") or because the total was spelled out ("占总产量的百分比"). Presentation is part of
-   the share grammar; an unresolved condition after it is still refused by name.
+   ("..., 用饼图显示") or because the total was spelled out ("占总产量的百分比"). Since
+   ASK-PY-INTEG-1300-FIX-1201 the fixed share grammar is unchanged (no sentence rule): a share it does not
+   parse as a whole goes to the planner, which computes it from its structured plan and asks for a pie with
+   the plan's chart field. An unresolved condition after the pie request is refused by name by the planner.
 2. A planner that cannot bind a restriction ("只统计夜班") used to have no way to say so, and the
    server then computed over every row. The plan now carries unresolved_condition and the server
    refuses by name before it executes anything.
@@ -15,8 +17,10 @@ import pandas as pd
 import pytest
 
 from smartbi.services import upload_daily_ask
-from smartbi.services.row_level_qa import build_plan_prompt, answer_row_level
+from smartbi.services.row_level_qa import build_plan_prompt, answer_row_level, validate_plan
 from smartbi.services.upload_daily_ask import _prepare_upload_rollup, upload_rollup_intent
+from tests.test_upload_daily_ask import assert_complete, post
+from tests.test_weimei_retest_r4 import _clean_agg_cache  # noqa: F401
 
 FRAME = pd.DataFrame([
     {"日期": "2026-10-01", "产品": "A", "产量": 10.5},
@@ -37,26 +41,69 @@ COMPOUND = "各产品订单条数占产量的占比"
 NIGHT = "，只统计夜班。"
 
 
-@pytest.mark.parametrize("locale,question", [
-    ("zh-CN", "各产品产量占比，用饼图显示"),
-    ("zh-CN", "各产品产量占比，以饼图展示。"),
-    ("zh-CN", "各产品的产量占总产量的百分比"),
-    ("en-US", "Show the percentage share of production by product, and show it as a pie chart"),
+ROWS = FRAME.to_dict("records")
+GROUP_SHARE = {"intent": "compute", "publish": "exact", "group_by": ["产品"],
+               "metrics": [{"func": "sum", "col": "产量"}], "include_group_share": True}
+PIE = {**GROUP_SHARE, "chart": "pie"}
+
+
+async def _post(monkeypatch, question, plan, locale="zh-CN"):
+    events, done, prose, planner = await post(monkeypatch, question, ROWS, locale=locale, plans=[plan])
+    assert_complete(events, done)
+    assert not prose
+    return done, planner
+
+
+@pytest.mark.parametrize("locale,question,plan,chart", [
+    ("zh-CN", "各产品产量占比，用饼图显示", PIE, "pie"),
+    ("zh-CN", "各产品产量占比，以饼图展示。", PIE, "pie"),
+    ("zh-CN", "各产品的产量占总产量的百分比", GROUP_SHARE, "bar"),
+    ("en-US", "Show the percentage share of production by product, and show it as a pie chart", PIE, "pie"),
 ])
-def test_share_with_presentation_or_spelled_out_total_is_computed(locale, question):
+async def test_share_with_presentation_or_spelled_out_total_is_computed(monkeypatch, locale, question, plan, chart):
+    # Converted (ASK-PY-INTEG-1300-FIX-1201) from the regex rollup to the planner's structured plan on the real
+    # POST/SSE entry: the fixed grammar does not claim the sentence, the stubbed planner returns the plan, the
+    # server computes it. Same numbers as before; the pie comes from the plan's chart field, not the sentence.
     assert upload_rollup_intent(question) == "share"
-    prepared = _prepare_upload_rollup(question, FRAME, META, locale)
-    assert prepared is not None and getattr(prepared, "func", None) is not upload_daily_ask.upload_rollup_refusal
-    outcome = prepared()
-    assert outcome.kind == "computed", outcome
-    assert "43.36%" in outcome.answer and "56.64%" in outcome.answer
+    assert _prepare_upload_rollup(question, FRAME, META, locale) is None  # handed on, never refused
+    done, planner = await _post(monkeypatch, question, plan, locale)
+    assert len(planner) == 1 and done.get("source") == "upload_bound_facts", done
+    assert "43.36%" in done["answer"] and "56.64%" in done["answer"], done["answer"]
+    [drawn] = done["charts"]
+    [series] = drawn["option"]["series"]
+    assert drawn["type"] == series["type"] == chart
+    if chart == "pie":
+        assert {item["name"]: item["value"] for item in series["data"]} == {"A": 15.5, "B": 20.25}
+    else:
+        assert dict(zip(drawn["option"]["xAxis"]["data"], series["data"])) == {"A": 15.5, "B": 20.25}
 
 
-def test_pie_tail_does_not_hide_an_unresolved_condition():
+async def test_pie_tail_does_not_hide_an_unresolved_condition(monkeypatch):
     question = "各产品产量占比，用饼图显示，只统计夜班。"
-    prepared = _prepare_upload_rollup(question, FRAME, META, "zh-CN")
-    assert getattr(prepared, "func", None) is upload_daily_ask.upload_rollup_refusal
-    assert "夜班" in prepared().text
+    assert _prepare_upload_rollup(question, FRAME, META, "zh-CN") is None
+    done, planner = await _post(monkeypatch, question, {**PIE, "unresolved_condition": "夜班"})
+    assert len(planner) == 1
+    assert "夜班" in done["answer"] and not done["charts"], done
+    assert "43.36" not in done["answer"] and "15.5" not in done["answer"] and "20.25" not in done["answer"]
+
+
+async def test_pie_field_on_a_plan_without_shares_draws_no_pie(monkeypatch):
+    # Negative control: chart=pie only changes how a whole split into shares is drawn. Plain group totals
+    # (no include_group_share) keep the bar.
+    plan = {key: value for key, value in PIE.items() if key != "include_group_share"}
+    done, _ = await _post(monkeypatch, "各产品产量，用饼图显示", plan)
+    assert [chart["type"] for chart in done["charts"]] == ["bar"]
+
+
+def test_chart_field_is_presentation_only_and_kept_only_for_pie():
+    kept = validate_plan(dict(PIE), FRAME)
+    assert kept["chart"] == "pie"
+    for other in ("bar", "Pie", 1, None, ["pie"]):
+        assert "chart" not in validate_plan({**GROUP_SHARE, "chart": other}, FRAME)
+    without = validate_plan(dict(GROUP_SHARE), FRAME)
+    assert {k: v for k, v in kept.items() if k != "chart"} == without
+    prompt = build_plan_prompt("各产品产量占比，用饼图显示", FRAME)
+    assert '"chart": "pie"' in prompt
 
 
 def _planner(plan, calls):
