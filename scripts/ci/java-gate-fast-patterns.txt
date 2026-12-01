@@ -63,3 +63,13 @@ TraceabilityServiceImplTest
 CustomerRevenueTrendToolTest
 # TRANSFER-UNIT-FIXTURE-1201: 调拨发运批次选择/跨厂成品借单位只认本厂产品; #2264 起 NPE 一直红但不在 PR 选择范围, 无人发现
 TransferShipBatchSelectionTest
+# INTEG-1201-2300: 本批新测试类进 PR 快检 (pr-test-selection 棘轮 unselected 1250 > 基线 1240)
+AiTurnAuditWiringTest
+AiTurnContextTest
+KbAnswerSwitchTest
+ToolInvocationEntryTest
+ToolReadPermissionShadowProbeTest
+PriceVisibilityFinanceArApTest
+AiTurnStreamWorkerTraceTest
+ToolInvocationEntryWiringTest
+IntentAutoCreateFrozenTest
