@@ -93,7 +93,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.hibernate.ddl-auto=create", "spring.flyway.enabled=false"})
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({CustomerServiceImpl.class, CustomerMapper.class, ExcelUtil.class})
+@Import({CustomerServiceImpl.class, CustomerMapper.class, ExcelUtil.class, com.cretas.aims.security.BusinessRowScope.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class CustomerDeletionPostgresRepositoryQueryValidationTest {
 

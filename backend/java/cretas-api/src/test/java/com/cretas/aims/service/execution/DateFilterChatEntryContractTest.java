@@ -407,6 +407,8 @@ class DateFilterChatEntryContractTest {
                     .scope(com.cretas.aims.entity.enums.DataScope.valueOf(scope)).build());
         }
         ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
+        when(resolver.resolveCreatedByChain(any())).thenReturn(List.of(actorId));
+        ReflectionTestUtils.setField(service, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(resolver, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         var tool = withMapper(new CustomerSearchTool());
         ReflectionTestUtils.setField(tool, "customerService", service);
         ReflectionTestUtils.setField(tool, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(resolver, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
@@ -568,6 +570,7 @@ class DateFilterChatEntryContractTest {
         }
         Customer customer = new Customer();
         customer.setId("trace-customer");
+        customer.setFactoryId(TRACE_FACTORY);
         customer.setName("上海连锁餐饮");
         CustomerRepository customers = mock(CustomerRepository.class);
         when(customers.findByFactoryId(TRACE_FACTORY)).thenReturn(List.of(customer));

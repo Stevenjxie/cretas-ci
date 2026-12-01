@@ -77,7 +77,7 @@ class BatchTraceByCustomerDateToolContractTest {
     private static final String DEMO_CUSTOMER_NAME = "上海连锁餐饮有限公司";
 
     private Customer demoCustomer() {
-        Customer c = new Customer();
+        Customer c = new Customer(); c.setFactoryId(FACTORY_ID);
         c.setId(DEMO_CUSTOMER_ID);
         c.setName(DEMO_CUSTOMER_NAME);
         return c;
@@ -107,7 +107,7 @@ class BatchTraceByCustomerDateToolContractTest {
 
     @Test
     void exactCustomerOutsideCurrentScopeIsNotDisclosed() throws Exception {
-        Customer other = new Customer();
+        Customer other = new Customer(); other.setFactoryId(FACTORY_ID);
         other.setId("other"); other.setName("private-customer"); other.setCreatedBy(99L);
         when(customerRepository.findByIdAndFactoryId("other", FACTORY_ID)).thenReturn(Optional.of(other));
         when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
@@ -119,8 +119,8 @@ class BatchTraceByCustomerDateToolContractTest {
 
     @Test
     void exactNameResolvesInsideScopeDespiteOtherOwnersNamesake() throws Exception {
-        Customer own = new Customer(); own.setId("own"); own.setName("same-customer"); own.setCreatedBy(42L);
-        Customer other = new Customer(); other.setId("other"); other.setName("same-customer"); other.setCreatedBy(99L);
+        Customer own = new Customer(); own.setFactoryId(FACTORY_ID); own.setId("own"); own.setName("same-customer"); own.setCreatedBy(42L);
+        Customer other = new Customer(); other.setFactoryId(FACTORY_ID); other.setId("other"); other.setName("same-customer"); other.setCreatedBy(99L);
         when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(own, other));
         when(businessRowScope.recordAccessForExecution(anyString(), anyLong(), nullable(String.class)))
                 .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(42L), "sales", true));
@@ -131,10 +131,10 @@ class BatchTraceByCustomerDateToolContractTest {
 
     @Test
     void restrictedCallerCannotEnumerateAmbiguousCustomers() throws Exception {
-        Customer a = new Customer();
+        Customer a = new Customer(); a.setFactoryId(FACTORY_ID);
         a.setId("a");
         a.setName("上海餐厅甲");
-        Customer b = new Customer();
+        Customer b = new Customer(); b.setFactoryId(FACTORY_ID);
         b.setId("b");
         b.setName("上海餐厅乙");
         org.mockito.Mockito.lenient().when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(a, b));
@@ -176,7 +176,7 @@ class BatchTraceByCustomerDateToolContractTest {
         injectField(tool, "businessRowScope", rowScope);
         when(scopes.resolve(1L)).thenReturn(com.cretas.aims.security.DataScopeContext.builder()
                 .factoryId(FACTORY_ID).userId(1L).scope(scope).build());
-        when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(1L));
+        org.mockito.Mockito.lenient().when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(1L));
         var kind = com.cretas.aims.service.entity.EntityKind.CUSTOMER;
         org.mockito.Mockito.lenient().when(entityResolver.resolve(FACTORY_ID, kind, "上海餐厅")).thenReturn(
                 new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind, "上海餐厅", List.of(),
@@ -186,15 +186,16 @@ class BatchTraceByCustomerDateToolContractTest {
                 new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
                         1L, FACTORY_ID, "sales"))) {
             String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
-            assertTrue(result.contains("请提供完整客户名或编号"), result);
+            assertTrue(result.contains(scope == com.cretas.aims.entity.enums.DataScope.CUSTOM
+                    ? "无有效工厂数据身份" : "请提供完整客户名或编号"), result);
             assertFalse(result.contains("上海餐厅甲"), result);
         }
     }
 
     @Test
     void permittedCallerRetainsAmbiguousCustomerCandidates() throws Exception {
-        Customer a = new Customer(); a.setId("a"); a.setName("上海餐厅甲");
-        Customer b = new Customer(); b.setId("b"); b.setName("上海餐厅乙");
+        Customer a = new Customer(); a.setFactoryId(FACTORY_ID); a.setId("a"); a.setName("上海餐厅甲");
+        Customer b = new Customer(); b.setFactoryId(FACTORY_ID); b.setId("b"); b.setName("上海餐厅乙");
         when(customerRepository.findByFactoryId(FACTORY_ID)).thenReturn(List.of(a, b));
         String result = executeJson(Map.of("customerName", "上海餐厅", "date", "2026-11-05"));
         assertTrue(result.contains("上海餐厅甲"), result);
@@ -315,7 +316,7 @@ class BatchTraceByCustomerDateToolContractTest {
     void findsShipmentsOnDate() throws Exception {
         LocalDate target = LocalDate.of(2026, 5, 18);
 
-        Customer cust = new Customer();
+        Customer cust = new Customer(); cust.setFactoryId(FACTORY_ID);
         cust.setId(CUSTOMER_ID);
         cust.setName("鲜湘缘餐厅");
         when(customerRepository.findByIdAndFactoryId(CUSTOMER_ID, FACTORY_ID))
@@ -353,7 +354,7 @@ class BatchTraceByCustomerDateToolContractTest {
     @DisplayName("UT-BTCD-03: doExecute — no shipments on date returns empty + actionHint")
     @SuppressWarnings("unchecked")
     void noShipmentsReturnsEmpty() throws Exception {
-        Customer known = new Customer();
+        Customer known = new Customer(); known.setFactoryId(FACTORY_ID);
         known.setId(CUSTOMER_ID);
         known.setName("鲜湘缘餐厅");
         when(customerRepository.findByIdAndFactoryId(anyString(), anyString()))

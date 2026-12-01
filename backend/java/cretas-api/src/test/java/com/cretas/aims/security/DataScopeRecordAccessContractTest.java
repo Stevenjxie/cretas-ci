@@ -64,7 +64,8 @@ class DataScopeRecordAccessContractTest {
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(request));
         try {
             doThrow(new BusinessException(403,"scope deny-control")).when(resolver).assertCanAccess("F1",100L);
-            assertThatThrownBy(()->createChild(resource,resolver)).isInstanceOf(BusinessException.class).hasMessage("scope deny-control");
+            assertThatThrownBy(()->createChild(resource,resolver)).isInstanceOf(BusinessException.class)
+                .hasMessage(resource.equals("sales") ? "销售订单不存在或无权访问" : "scope deny-control");
             verify(resolver).assertCanAccess("F1",100L);
             reset(resolver);
             // An owned DRAFT parent passes row access and reaches the real status guard.
@@ -83,10 +84,30 @@ class DataScopeRecordAccessContractTest {
         verify(deliveries,never()).save(any());verify(resolver).assertCanAccess("F1",100L);
     }
 
+    @org.junit.jupiter.api.Test void asyncDeliveryRechecksLockedOrderOwner() {
+        var svc=mock(SalesServiceImpl.class,CALLS_REAL_METHODS);
+        var orders=mock(SalesOrderRepository.class); var customers=mock(CustomerRepository.class);
+        var deliveries=mock(SalesDeliveryRecordRepository.class); var scope=mock(BusinessRowScope.class);
+        var order=new SalesOrder(); order.setCustomerId("C1"); order.setCreatedBy(100L); order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
+        when(orders.findByIdAndFactoryIdForUpdate("PARENT","F1")).thenReturn(Optional.of(order));
+        when(customers.findByIdAndFactoryId("C1","F1")).thenReturn(Optional.of(new Customer()));
+        when(scope.recordAccessForExecution("F1",56L,"sales")).thenReturn(new BusinessRowScope.RecordAccess(java.util.List.of(56L),"sales",true));
+        ReflectionTestUtils.setField(svc,"salesOrderRepository",orders); ReflectionTestUtils.setField(svc,"customerRepository",customers);
+        ReflectionTestUtils.setField(svc,"deliveryRecordRepository",deliveries); ReflectionTestUtils.setField(svc,"businessRowScope",scope);
+        var dto=new com.cretas.aims.dto.inventory.CreateDeliveryRequest(); dto.setSalesOrderId("PARENT"); dto.setCustomerId("C1"); dto.setItems(java.util.List.of());
+        var actor=new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","sales");
+        try(var ignored=AuthenticatedActor.trustedAsyncScope(actor)) {
+            assertThatThrownBy(() -> svc.createDeliveryRecord("F1",dto,56L)).hasMessage("销售订单不存在或无权访问");
+            verify(deliveries,never()).save(any());
+            order.setCreatedBy(56L);
+            assertThatThrownBy(() -> svc.createDeliveryRecord("F1",dto,56L)).isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(409));
+        }
+    }
+
     private void createChild(String type,DataScopeResolver resolver) {
         if(type.equals("sales")) {
             var svc=mock(SalesServiceImpl.class,CALLS_REAL_METHODS);var orders=mock(SalesOrderRepository.class);var customers=mock(CustomerRepository.class);var deliveries=mock(SalesDeliveryRecordRepository.class);
-            var order=new SalesOrder();order.setCreatedBy(100L);order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
+            var order=new SalesOrder();order.setCustomerId("C1");order.setCreatedBy(100L);order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.DRAFT);
             when(orders.findByIdAndFactoryIdForUpdate("PARENT","F1")).thenReturn(Optional.of(order));
             when(customers.findByIdAndFactoryId("C1","F1")).thenReturn(Optional.of(new Customer()));
             ReflectionTestUtils.setField(svc,"salesOrderRepository",orders);ReflectionTestUtils.setField(svc,"customerRepository",customers);ReflectionTestUtils.setField(svc,"deliveryRecordRepository",deliveries);ReflectionTestUtils.setField(svc,"dataScopeResolver",resolver);

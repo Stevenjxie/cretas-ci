@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class CustomerRevenueTrendToolTest {
+    @Mock private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     private static final String FACTORY_ID = "F006";
 
@@ -49,6 +50,8 @@ class CustomerRevenueTrendToolTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(any(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
         injectField(tool, "objectMapper", objectMapper);
     }
 

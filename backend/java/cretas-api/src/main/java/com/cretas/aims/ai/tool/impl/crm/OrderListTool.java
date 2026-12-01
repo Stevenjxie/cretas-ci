@@ -243,7 +243,7 @@ public class OrderListTool extends AbstractBusinessTool {
         return rows;
     }
 
-    static void projectCustomer(String factoryId, Map<String, Object> row, List<Long> owners,
+    public static void projectCustomer(String factoryId, Map<String, Object> row, List<Long> owners,
                                 com.cretas.aims.repository.CustomerRepository customers) {
         if (owners == null) return;
         Object id = row.get("customerId");
@@ -265,7 +265,7 @@ public class OrderListTool extends AbstractBusinessTool {
         if (customerId == null || customerId.isBlank() || customers == null) return false;
         try {
             return customers.findByIdAndFactoryId(customerId, factoryId)
-                    .filter(c -> c.getCreatedBy() != null && owners.contains(c.getCreatedBy())).isPresent();
+                    .filter(c -> com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, owners)).isPresent();
         } catch (RuntimeException e) {
             return false;
         }

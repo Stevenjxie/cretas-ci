@@ -504,6 +504,7 @@ public class ClarificationChoiceReplyEntryContractTest {
             when(customerScopes.resolve(USER)).thenReturn(com.cretas.aims.security.DataScopeContext.builder()
                     .factoryId(FACTORY).userId(USER).roleCode(ROLE).scope(com.cretas.aims.entity.enums.DataScope.ALL).build());
             ReflectionTestUtils.setField(customers, "dataScopeResolver", customerScopes);
+            ReflectionTestUtils.setField(customers, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(customerScopes, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
             ReflectionTestUtils.setField(customers, "ledgerSummaryService", ledger);
             when(ledger.customerPurchaseHistory(FACTORY, CUSTOMER_ID)).thenReturn(List.of(
                     Map.of("orderNumber", "SO-HISTORY-42", "productName", "回归样品", "quantity", 17, "unit", "kg")));

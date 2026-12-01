@@ -47,6 +47,8 @@ import java.util.*;
 @Slf4j
 @Component
 public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     @Autowired
     private SalesService salesService;
@@ -126,7 +128,7 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
 
         // Query 模式: 无 salesOrderId → 列今日待发
         if (salesOrderId == null || salesOrderId.isBlank()) {
-            return queryTodayPendingShipments(factoryId);
+            return queryTodayPendingShipments(factoryId, context);
         }
 
         // Confirm 模式
@@ -142,19 +144,21 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
         Long userId = context.get("userId") != null
                 ? ((Number) context.get("userId")).longValue() : 0L;
 
-        return confirmShipment(factoryId, salesOrderId, rawItems, deliveryDate, remark, userId, testRun);
+        var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        return confirmShipment(factoryId, salesOrderId, rawItems, deliveryDate, remark, userId, testRun, owners);
     }
 
     /** Query 模式 — 列今日待发 SO. */
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
     @com.cretas.aims.annotation.DataScope("created_by")
-    public Map<String, Object> queryTodayPendingShipments(String factoryId) {
+    public Map<String, Object> queryTodayPendingShipments(String factoryId, Map<String, Object> context) {
+        var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         LocalDate today = LocalDate.now();
         List<SalesOrder> visibleOrders = new ArrayList<>();
         boolean truncated = false;
         // Use the same row-scoped service as order_list; never load other salespeople's orders first.
         for (int page = 1; page <= 100; page++) {
-            var visible = salesService.getSalesOrdersFiltered(factoryId, null, null, null, page, 200);
+            var visible = salesService.getSalesOrdersInExecutionScope(factoryId, null, null, null, page, 200, getUserId(context), getUserRole(context));
             visibleOrders.addAll(visible.getContent());
             if (visible.getTotalPages() == null || page >= visible.getTotalPages()) break;
             if (page == 100) truncated = true;
@@ -176,6 +180,7 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
             orderInfo.put("orderNumber", so.getOrderNumber());
             orderInfo.put("customerId", so.getCustomerId());
             orderInfo.put("customerName", so.getCustomerName());
+            com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, orderInfo, owners, customerRepository);
             orderInfo.put("requiredDeliveryDate", so.getRequiredDeliveryDate());
             orderInfo.put("status", so.getStatus().name());
             orderInfo.put("statusDisplay", so.getStatus().getDisplayName());
@@ -231,12 +236,12 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
     private Map<String, Object> confirmShipment(String factoryId, String salesOrderId,
                                                 List<Map<String, Object>> rawItems,
                                                 LocalDate deliveryDate, String remark,
-                                                Long userId, Boolean testRun) {
+                                                Long userId, Boolean testRun, List<Long> owners) {
         // 加载 SO + 校验
-        SalesOrder so = salesOrderRepository.findById(salesOrderId)
-                .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在: " + salesOrderId));
-        if (!factoryId.equals(so.getFactoryId())) {
-            throw new BusinessException(403, "无权访问该订单");
+        SalesOrder so = salesOrderRepository.findById(salesOrderId).orElse(null);
+        if (so == null || !factoryId.equals(so.getFactoryId())
+                || (owners != null && (so.getCreatedBy() == null || !owners.contains(so.getCreatedBy())))) {
+            throw new ResourceNotFoundException("销售订单不存在或无权访问");
         }
         if (so.getStatus() == null
                 || !OrderUsageWhitelists.SO_DELIVERABLE.contains(so.getStatus())) {
@@ -354,11 +359,16 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
 
         // 构造 AI reply
         Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> customer = new HashMap<>();
+        customer.put("customerId", so.getCustomerId());
+        customer.put("customerName", so.getCustomerName());
+        com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, owners, customerRepository);
+        String customerName = (String) customer.get("customerName");
         result.put("mode", "CONFIRM");
         result.put("status", "CREATED");
         result.put("deliveryId", saved.getId());
         result.put("deliveryNumber", saved.getDeliveryNumber());
-        result.put("customerName", so.getCustomerName());
+        result.put("customerName", customerName);
         result.put("orderNumber", so.getOrderNumber());
         result.put("itemCount", saved.getItems() != null ? saved.getItems().size() : 0);
         result.put("totalAmount", saved.getTotalAmount());
@@ -366,14 +376,14 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
         result.put("actionHint", String.format(
                 "已生发货单 %s (客户 %s, 行数 %d) — 前往打印: /sales/orders/%s/delivery/%s",
                 saved.getDeliveryNumber(),
-                so.getCustomerName() != null ? so.getCustomerName() : "(未命名)",
+                customerName != null ? customerName : "(未命名)",
                 saved.getItems() != null ? saved.getItems().size() : 0,
                 so.getId(),
                 saved.getId()));
         result.put("message", String.format(
                 "已生发货单 %s (客户 %s, %d 行)",
                 saved.getDeliveryNumber(),
-                so.getCustomerName() != null ? so.getCustomerName() : "(未命名)",
+                customerName != null ? customerName : "(未命名)",
                 saved.getItems() != null ? saved.getItems().size() : 0));
         result.put("printPath", String.format("/sales/orders/%s/delivery/%s",
                 so.getId(), saved.getId()));
