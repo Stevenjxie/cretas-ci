@@ -513,14 +513,18 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
         day = llm_router._REGISTRY_AUDIT_DATE
         assert all(llm_router._refuse_reason(*p, day) is None for p in chain), chain
         if slot.value in _MEASURED_LOCAL_COMPETENT:
-            assert chain == [local], f"{slot.value}: {chain}"
+            # 2026-12-01 Q1 (Steve 改判): 不再本地优先; 性质 = B 白名单(按配置顺序)在本地之前, 本地按档位降序(14B 在 8B 之前),
+            # 链上只有这些, 8B 垫底
+            assert chain == llm_router._Q1_B_FALLBACK_ORDER + llm_router._Q1_LOCAL_EXTRA + [local], (
+                f"{slot.value}: {chain}")
         elif slot is llm_router.SLOT.EXTRACTION:
             assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
             assert chain[0][0].startswith("aliyun") and chain[-1] == local, f"{slot.value}: {chain}"
         else:
             assert local not in chain, f"{slot.value}: 本地不该进识图 / 读概率槽: {chain}"
-    assert {s.value for s in llm_router._LOCAL_FIRST_SLOTS} == _MEASURED_LOCAL_COMPETENT
+    # 2026-12-01: 这几个槽已移出本地优先(Steve 改判), 本地优先集合现在必须不含它们 —— 旧顺序不许悄悄回来
+    assert not ({s.value for s in llm_router._LOCAL_FIRST_SLOTS} & _MEASURED_LOCAL_COMPETENT)
 
     monkeypatch.setenv("LLM_EGRESS_PROXY", "socks5h://127.0.0.1:11438")
     monkeypatch.setenv("LLM_OPENAI_API_KEY", "k")

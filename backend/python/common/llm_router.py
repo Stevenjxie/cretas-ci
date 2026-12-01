@@ -484,7 +484,9 @@ def decision_choice_available() -> bool:
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
 #   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
-_LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
+# 2026-12-01 Steve 改判: simple_text / chart / mapper 不再本地优先, 统一「B 白名单 → 本地 27B→14B→8B→4B」(见 _Q1_LOCAL_LADDER)。
+# 机制保留(删条目不删机制)。
+_LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ()
 _LOCAL_PAIR: Tuple[str, str] = ("local_canada", "qwen3:8b")
 # The opt-in, on-demand chart gateway has its own fixed local pair. Keeping it
 # out of the general registry also keeps unattended registry inference off Aurora.
@@ -1730,24 +1732,60 @@ _CHAT_ALIYUN_ORDER = [
 ]
 _EXTRACTION_ALIYUN_ORDER = [("aliyun_c_vl", "qwen3.8-max-0902")]
 
-# 2026-12-01 Q1 (Steve 拍板 A): AI 抽取 / simple_text / 图表 / mapper 四个槽的备用补上阿里云 B 免费白名单型号。
-# ⛔ 这里只是「想用哪几个」, 不是第二份白名单: 真正放不放行只看 `DECISION_ALIYUN_ALLOWLIST`
-#    (`_refuse_reason` 在 call_chain 里每一跳先判; `_validate_free_quota_chain` 在建链时再判一次)。
-#    白名单里删掉某条, 它在链里就被拒, 不会漏到线上。
+# 2026-12-01 Q1 (Steve 改判): AI 抽取 / simple_text / 图表 / mapper 四个槽的备用 = 有序降级链:
+#   ① B 账号白名单里的全部免费型号(下面 `_Q1_B_FALLBACK_ORDER`, 任一个 403 额度用完/熔断就跳下一个)
+#   ② 本地四档 27B → 14B → 8B → 4B(`_Q1_LOCAL_LADDER`, 仓库里没有部署的档位 pair=None, 不进链)
+#   ③ qwen3.8-flash / A 的 qwen-max 系列照旧禁用(`is_paid_denied` ∧ `_refuse_reason`)。
+# ⛔ 这里只是「想用哪几个、什么顺序」, 不是第二份白名单: 真正放不放行只看 `DECISION_ALIYUN_ALLOWLIST`
+#    (`_refuse_reason` 在 call_chain 里每一跳先判; `_validate_free_quota_chain` 在建链时再判一次),
+#    且 test_q1_b_fallback_slots 钉住「本表 == 白名单里 B 的 compatible 型号」, 两份漂开就红。
 _Q1_B_FALLBACK_ORDER = [
+    ("aliyun_b_vl", "qwen4-max"),
     ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_b_vl", "kimi-k3.1-pro"),
+    ("aliyun_b_vl", "deepseek-v4.1-flash"),   # 12-13 到期, 排最后
 ]
+
+# 本地四档(档位, 路由 pair, 位置/跳过原因)。都跑在两台 Mac mini 的 ollama 上(不是 GPU 机器), 2026-12-01 只读实测:
+#   27B  Canada mini 有 qwen3.8:27b(冷载 6.4s, 单次 7.1s); Aurora 只有 IQ3 评测量化 pomelox-eval-qwen38-gsq-iq3s(冷载 7.8s, 单次 9.5s)。
+#        但路由器没有任何指向它们的 provider(local_canada 的 bearer 代理只放行 qwen3:8b, aurora_chart 固定 14B)
+#        ⇒ pair=None 跳过; 要启用须改 mini 上代理/新增 provider, 属部署事项, 本任务不做。
+#   14B  Aurora mini aurora_chart/qwen3:14b @127.0.0.1:11440 bearer 网关(Canada 上也有 qwen3:14b, 未接路由)。单次 1.8s(冷载 1.05s)。
+#   8B   Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道, 常驻加载, 单次 0.27s。
+#   4B   两台 mini 的 ollama 里都没有 4B ⇒ 未部署, 跳过。
+# 「可用」不写死, 每次调用时按推理服务信号判: provider 配置缺失(服务地址/token 没配) → empty_api_key 跳过;
+# 网关 429 / 本地并发满 → local_busy 跳过(Aurora 白天还给 F006 用); 连不上 / 超时 / 空输出 → 记错换下一档。
+_Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
+    ("27b", None, "Canada mini qwen3.8:27b 已部署但无路由 provider(代理只放行 8B): 跳过"),
+    ("14b", _AURORA_CHART_PAIR, "Aurora mini aurora_chart/qwen3:14b @127.0.0.1:11440 bearer 网关"),
+    ("8b", _LOCAL_PAIR, "Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道"),
+    ("4b", None, "两台 mini 均无 4B: 未部署, 跳过"),
+]
+_Q1_LOCAL_LADDER_PAIRS: List[Tuple[str, str]] = [pair for _, pair, _ in _Q1_LOCAL_LADDER if pair is not None]
+# 8B 已在 `_TEXT_TAIL` 绝对置底(并作为 simple_text/chart/mapper 的本地优先链头), 这里只补 14B, 避免重复。
+_Q1_LOCAL_EXTRA = [pair for pair in _Q1_LOCAL_LADDER_PAIRS if pair != _LOCAL_PAIR]
+
+
+def local_tier_status() -> List[Dict[str, object]]:
+    """四档本地的当下状态(给验收/报告用): 未部署 / 配置缺失(跳过) / 已配置。不发请求。"""
+    out: List[Dict[str, object]] = []
+    for tier, pair, where in _Q1_LOCAL_LADDER:
+        if pair is None:
+            state = "not_deployed"
+        else:
+            state = "configured" if _provider_config(pair[0])[1] else "skipped_unconfigured"
+        out.append({"tier": tier, "pair": pair, "where": where, "state": state})
+    return out
 
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     SLOT.CHAT: _CHAT_ALIYUN_ORDER + _FAST_TEXT_POOL,
-    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
+    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
-    SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
+    SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
     # CHART — 紧凑 JSON (关思考 + json_object)。与 CHAT 同一批快模型。
-    SLOT.CHART: _Q1_B_FALLBACK_ORDER + _STRICT_JSON_POOL,
+    SLOT.CHART: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # MAPPER — 短 JSON 字段映射。契约是「短 JSON, 快而有界」, 由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 强制:
     # 池内不得含 _THINKING_ONLY / _SLOW_MODELS / Max 档。
@@ -1763,7 +1801,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     #    都没跑过, "快"不是"会输出合契约的 JSON"的证据。要用先测。
     # 池内约束(非 _THINKING_ONLY / 非 _SLOW_MODELS / 非 Max 档)由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 守。
-    SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _STRICT_JSON_POOL,
+    SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
     SLOT.INSIGHTS: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
     SLOT.REVIEW: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
