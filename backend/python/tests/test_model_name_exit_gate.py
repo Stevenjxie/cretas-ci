@@ -90,6 +90,40 @@ BRAND_EXEMPTION_LEAKS = {
     "我是 Luna 橄榄油的客服": "我是 白垩纪 AI 橄榄油的客服",
 }
 
+# r7 (P2-1/P2-2): 前缀与名字之间任意空白 (多个半角空格 / Tab / 全角 U+3000), 整句与流式都改
+R7_WHITESPACE_POSITIVES = {
+    "我是  Claude 咖啡顾问": "我是  白垩纪 AI 咖啡顾问",
+    "我是\tClaude 咖啡": "我是\t白垩纪 AI 咖啡",
+    "我是　Claude": "我是　白垩纪 AI",
+    "我是　Claude 咖啡顾问": "我是　白垩纪 AI 咖啡顾问",
+    "我是  Kimi 品牌顾问": "我是  白垩纪 AI 品牌顾问",
+    "我叫 \t　Luna 饮品助手": "我叫 \t　白垩纪 AI 饮品助手",
+}
+# r7 (P2-3): 新前缀 本助手是 / 我是一个 / I am / I'm / I’m (大小写不敏感)
+R7_PREFIX_POSITIVES = {
+    "本助手是 Claude": "本助手是 白垩纪 AI",
+    "本助手是 Luna 饮品助手": "本助手是 白垩纪 AI 饮品助手",
+    "我是一个 Claude 咖啡顾问": "我是一个 白垩纪 AI 咖啡顾问",
+    "I am Claude": "I am 白垩纪 AI",
+    "I'm Llama": "I'm 白垩纪 AI",
+    "i am claude, your assistant": "i am 白垩纪 AI, your assistant",
+    "I’m Luna 橄榄油 assistant": "I’m 白垩纪 AI 橄榄油 assistant",
+    "I AM　Kimi 品牌顾问": "I AM　白垩纪 AI 品牌顾问",
+}
+# r7 (P2-4): 自报身份前缀后中文型号名紧跟汉字也改
+R7_CJK_SELF_POSITIVES = {
+    "我是豆包饮料助手": "我是白垩纪 AI饮料助手",
+    "我叫豆包": "我叫白垩纪 AI",
+    "我是  豆包饮料助手": "我是  白垩纪 AI饮料助手",
+}
+# r7 负对照: 必须逐字不变 (作为 不是前缀; I am 后面不是型号名; 无前缀的中文名照旧豁免; 英文前缀要词边界)
+R7_NEGATIVES = [
+    "作为 Luna 的经销商", "作为 Claude 咖啡的老顾客", "I am buying Luna olive oil", "Luna 橄榄油的客服电话",
+    "我们是 Luna 橄榄油的经销商", "豆包子", "由豆包车间生产", "今天吃了豆包", "Hi am Claude Rossi",
+    # 空白上限 16: 第 17 个空白起整句不认, 流式也不扣 (扣尾有界)
+    "我是" + " " * 17 + "Claude 咖啡顾问",
+]
+
 # r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
 DATED_MODEL_IDS = [
     "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
@@ -379,6 +413,31 @@ def test_brand_exemption_does_not_leak_self_provider_versioned_or_single_char_wo
         assert gate.rewrite(text) == expected, text
 
 
+def test_r7_whitespace_new_prefixes_and_cjk_after_prefix_are_rewritten():
+    assert len(R7_WHITESPACE_POSITIVES) == 6 and len(R7_PREFIX_POSITIVES) == 8 and len(R7_CJK_SELF_POSITIVES) == 3
+    for table in (R7_WHITESPACE_POSITIVES, R7_PREFIX_POSITIVES, R7_CJK_SELF_POSITIVES):
+        for text, expected in table.items():
+            assert gate.rewrite(text) == expected, text
+    # 空白上限内 (16 个) 仍改
+    assert gate.rewrite("我是" + " " * 16 + "Claude") == "我是" + " " * 16 + "白垩纪 AI"
+
+
+def test_r7_negatives_are_byte_identical():
+    assert len(R7_NEGATIVES) == 10
+    for text in R7_NEGATIVES:
+        assert gate.rewrite(text) is text, text
+
+
+def test_r7_stream_hold_after_self_prefix_whitespace_is_bounded():
+    # 前缀 + 空白 (≤16) 还没等到名字: 整段扣住; 超过 16 个就放行, 不无限扣
+    assert gate.hold_length("我是" + " " * 16) == 18
+    assert gate.hold_length("我是　\t ") == 5
+    assert gate.hold_length("I'm　") == 4
+    assert gate.hold_length("我是" + " " * 17) == 0
+    assert gate.hold_length("我是" + "　" * 500) == 0
+    assert gate.hold_length("好的" + " " * 5) == 0
+
+
 def test_positive_rewrites():
     cases = {
         "基于 qwen3.8-flash 和 GPT-4o 回答": "基于 白垩纪 AI 和 白垩纪 AI 回答",
@@ -442,12 +501,19 @@ def test_stream_at_every_split_point_equals_whole_rewrite():
                UPSTREAM, "我是豆包，字节跳动的豆包大模型", "阿里云的通义千问和 qwen3.8-flash 都可以",
                "我是 Claude，由 Anthropic 开发", "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
                "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg", "该批次由豆包车间生产，Luna-2024-001 入库"]
-    for text in samples:
+    r7 = (list(R7_WHITESPACE_POSITIVES) + list(R7_PREFIX_POSITIVES) + list(R7_CJK_SELF_POSITIVES) + R7_NEGATIVES
+          + ["由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"])
+    for text in samples + r7:
         whole = gate.rewrite(text)
         for cut in range(len(text) + 1):
             st = gate.StreamRewriter("t")
             out = st.feed(text[:cut]) + st.feed(text[cut:]) + st.flush()
             assert out == whole, (cut, text, out)
+    # r7: 逐字喂入也与整句一致
+    for text in r7:
+        st = gate.StreamRewriter("t")
+        out = "".join(st.feed(c) for c in text) + st.flush()
+        assert out == gate.rewrite(text), (text, out)
 
 
 def test_term_list_is_byte_identical_to_the_java_resource():

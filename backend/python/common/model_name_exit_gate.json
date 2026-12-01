@@ -23,7 +23,8 @@
       "model": ["豆包", "混元", "星火", "百川"],
       "provider": ["字节跳动", "火山引擎", "阿里云", "阿里巴巴", "百炼", "百度", "腾讯", "讯飞"]
     },
-    "self_prefix": ["我的名字是", "我是", "我叫", "名叫", "叫做"],
+    "_self_prefix_comment": "r7: whitespace between a self_prefix and the name is any run of up to 16 ASCII spaces / tabs / U+3000 (same bound in whole-text regex and stream hold). After a self_prefix nothing is exempt, a CJK name followed by more CJK included (我是豆包饮料助手). Latin prefixes (I am / I'm / I’m) are case-insensitive and need a non-letter on their left. 作为 is deliberately NOT a self_prefix (作为 Luna 的经销商).",
+    "self_prefix": ["本助手是", "我是一个", "我的名字是", "我是", "我叫", "名叫", "叫做", "I am", "I'm", "I’m"],
     "model_suffix": ["大语言模型", "大模型", "模型", "人工智能", "智能助手", "助手", "AI"],
     "maker_verbs": ["开发", "提供", "训练", "研发", "推出", "打造"],
     "provider_links": ["旗下的", "推出的", "开发的", "旗下", "的"],

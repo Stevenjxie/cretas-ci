@@ -61,6 +61,9 @@ public final class ModelNameExitGate {
     /** 所有「可能跨片」的组合的前缀 (小写, 含完整组合本身): 结尾落在这里就先扣住。 */
     private static final Set<String> TRIGGER_PREFIXES = new HashSet<>();
     private static int maxTrigger;
+    private static int maxTriggerRaw;
+    /** r7: 一段空白 (空格 / Tab / U+3000) 最多认几个 (整句正则与流式扣尾同一上限)。 */
+    static final int MAX_WS = 16;
     private static final int MAX_LATIN_HOLD = 80;
     /** 改写已发出文字的左边界只看前 2 个字符。 */
     private static final int CONTEXT_CHARS = 2;
@@ -119,7 +122,11 @@ public final class ModelNameExitGate {
         String llb = "(?<![A-Za-z0-9_/\\\\])(?<![A-Za-z0-9][-.])";
         String rb = "(?![A-Za-z0-9_/\\\\])(?![-.][A-Za-z0-9])";
         String cjkLetter = "[\\u4e00-\\u9fff]";
-        String sp = "[ \\t]*";
+        // r7 (P2-1/P2-2): 空白 = 半角空格 / Tab / 全角 U+3000, 一段最多 MAX_WS 个。整句正则与流式扣尾用同一个上限:
+        // 流式扣尾时把结尾的每段空白折叠成一个半角空格再查触发前缀表 (collapsedWs), 超过上限的空白段整句不认、流式也不扣,
+        // 所以扣住的长度有界 (≤ maxTrigger + 2 段空白 × (MAX_WS - 1)), 不会无限扣住输出。与 Python 相同。
+        String ws = "[ \\t\\u3000]";
+        String sp = ws + "{0," + MAX_WS + "}";
         String segNum = "(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\\.[0-9]{1,2})*[obks]?(?![0-9]))";
         String segWord = "(?:" + alternation(versionSuffixes) + ")(?![A-Za-z])";
         // r3 P1: 日期段 (0902 / 20241022 / 2026-01-23) 只认在第一段之后, 所以 Luna-2024-001 这种首段即年份的批号不动
@@ -148,10 +155,19 @@ public final class ModelNameExitGate {
         String pv = llb + "(?<pvp>(?:" + alternation(providersAll) + ")" + sp + "(?:" + alternation(links) + ")" + sp
                 + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
-        String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<sela>"
+        // r7 (P2-3): 英文前缀 (I am / I'm / I’m) 左边不能是字母数字 (Hi am / AIM 不算); 中文前缀不加左边界
+        StringBuilder selfAlt = new StringBuilder();
+        for (String p : sorted(selfPrefix)) {
+            if (selfAlt.length() > 0) selfAlt.append('|');
+            if (isAsciiLetter(p.charAt(0))) selfAlt.append("(?<![A-Za-z0-9_])");
+            selfAlt.append(Pattern.quote(p));
+        }
+        // r7 (P2-4): 自报身份前缀之后一律不豁免, 中文型号名后面紧跟汉字也改 (我是豆包饮料助手); 无前缀的「豆包子」不走这条。
+        // selfc 同时列 always 中文名并按长度优先, 免得「我是讯飞星火」只吃到 context_only 的「讯飞」留下「星火」
+        String self = "(?<selfp>(?:" + selfAlt + ")" + sp + ")(?:(?<sela>"
                 + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb
                 + "|(?<selfl>" + alternation(ctxLatin) + ")" + tailAny + "?" + rb
-                + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
+                + "|(?<selfc>" + alternation(concat(ctxCjk, alwaysCjkModel, alwaysCjkProvider)) + "))";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
         String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")(?:" + tailWord + rb + "|"
@@ -167,11 +183,12 @@ public final class ModelNameExitGate {
         List<String> notBeforeHeads = new ArrayList<>();
         for (String w : notBefore) for (int i = 1; i < w.length(); i++) notBeforeHeads.add(w.substring(0, i));
         SPACED_HOLD = Pattern.compile(llb + "(?<term>" + alternation(LATIN_TERMS) + ")(?:" + tail
-                + ")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|[ \\t]*(?:" + alternation(notBeforeHeads)
-                + ")|[ \\t]+)\\z", Pattern.CASE_INSENSITIVE);
+                + ")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|" + sp + "(?:" + alternation(notBeforeHeads)
+                + ")|" + ws + "{1," + MAX_WS + "})\\z", Pattern.CASE_INSENSITIVE);
 
         // 流式扣尾: 会跨片的组合 (中文名 / 我是X / X大模型 / 由X开发 / 某厂商的某模型) 的全部前缀
         List<String> triggers = new ArrayList<>(concat(alwaysCjkModel, alwaysCjkProvider));
+        // 表里只放 0 / 1 个半角空格; 结尾任意空白 (≤ MAX_WS 个空格/Tab/U+3000) 查表前先折成一个半角空格 (collapsedWs)
         List<String> spaces = List.of("", " ");
         // r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然「我是 」先发出, 后片「Kimi 品牌」单独看会被豁免)
         for (String p : selfPrefix) for (String s : spaces)
@@ -186,6 +203,8 @@ public final class ModelNameExitGate {
             maxTrigger = Math.max(maxTrigger, low.length());
             for (int i = 1; i <= low.length(); i++) TRIGGER_PREFIXES.add(low.substring(0, i));
         }
+        // 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 MAX_WS 个、折叠后 1 个: 原文扣尾上限
+        maxTriggerRaw = maxTrigger + 2 * (MAX_WS - 1);
     }
 
     private ModelNameExitGate() {
@@ -374,8 +393,8 @@ public final class ModelNameExitGate {
             hold = withLeadingTrigger(lower, spaced.start(), spaced.group("term").toLowerCase(Locale.ROOT),
                     len - spaced.start());
         }
-        for (int l = Math.min(maxTrigger, len); l > hold; l--) {
-            if (TRIGGER_PREFIXES.contains(lower.substring(len - l))) {
+        for (int l = Math.min(maxTriggerRaw, len); l > hold; l--) {
+            if (triggerAt(lower.substring(len - l))) {
                 hold = l;
                 break;
             }
@@ -383,13 +402,46 @@ public final class ModelNameExitGate {
         return hold;
     }
 
+    /**
+     * 每段空白 (空格/Tab/U+3000) 折成一个半角空格再查触发前缀表; 有一段超过 {@link #MAX_WS} 个返回 null
+     * (整句正则也只认到 MAX_WS 个, 超过的不扣, 扣尾有界)。与 Python {@code _collapsed_ws} 相同。
+     */
+    static String collapsedWs(String s) {
+        boolean any = false;
+        for (int i = 0; i < s.length() && !any; i++) any = isWs(s.charAt(i));
+        if (!any) return s;
+        StringBuilder out = new StringBuilder(s.length());
+        int run = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (isWs(c)) {
+                run++;
+                if (run > MAX_WS) return null;
+                if (run == 1) out.append(' ');
+            } else {
+                run = 0;
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean isWs(char c) {
+        return c == ' ' || c == '\t' || c == '　';
+    }
+
+    private static boolean triggerAt(String s) {
+        String c = collapsedWs(s);
+        return c != null && TRIGGER_PREFIXES.contains(c);
+    }
+
     /** 「阿里云的」+「qwen3.8-fl」: 名字前面的厂商 / 我是 / 由 也要一起扣住。 */
     private static int withLeadingTrigger(String lower, int p, String full, int hold) {
         int len = lower.length();
         String virtual = lower.substring(0, p) + full;
         int vlen = virtual.length();
-        for (int l = Math.min(maxTrigger, vlen); l > full.length(); l--) {
-            if (TRIGGER_PREFIXES.contains(virtual.substring(vlen - l))) {
+        for (int l = Math.min(maxTriggerRaw, vlen); l > full.length(); l--) {
+            if (triggerAt(virtual.substring(vlen - l))) {
                 return Math.max(hold, len - (vlen - l));
             }
         }

@@ -252,6 +252,8 @@ class ModelNameExitGateStreamContractTest {
         samples.addAll(BRAND_NEGATIVE_CONTROLS);
         samples.addAll(BRAND_EXEMPTION_LEAKS.keySet());
         samples.addAll(List.of("Mistral 推荐的橄榄油", "我是 Kimi，番茄酱库存 30 箱"));
+        List<String> r7 = r7StreamSamples();
+        samples.addAll(r7);
         for (String text : samples) {
             String whole = ModelNameExitGate.rewrite(text, "t");
             for (int cut = 0; cut <= text.length(); cut++) {
@@ -260,6 +262,87 @@ class ModelNameExitGateStreamContractTest {
                 assertThat(out).as("split at %d of %s", cut, text).isEqualTo(whole);
             }
         }
+        // r7: 逐字喂入也与整句一致
+        for (String text : r7) {
+            ModelNameExitGate.Stream st = ModelNameExitGate.stream("t");
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) out.append(st.feed(text.substring(i, i + 1)));
+            out.append(st.flush());
+            assertThat(out.toString()).as("char by char %s", text).isEqualTo(ModelNameExitGate.rewrite(text, "t"));
+        }
+    }
+
+    private static List<String> r7StreamSamples() {
+        List<String> r7 = new java.util.ArrayList<>();
+        r7.addAll(R7_WHITESPACE_POSITIVES.keySet());
+        r7.addAll(R7_PREFIX_POSITIVES.keySet());
+        r7.addAll(R7_CJK_SELF_POSITIVES.keySet());
+        r7.addAll(R7_NEGATIVES);
+        r7.addAll(List.of("由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"));
+        return r7;
+    }
+
+    /** r7 (P2-1/P2-2): 前缀与名字之间任意空白 (多个半角空格 / Tab / 全角 U+3000), 整句与流式都改。 */
+    static final java.util.Map<String, String> R7_WHITESPACE_POSITIVES = orderedMap(
+            "我是  Claude 咖啡顾问", "我是  白垩纪 AI 咖啡顾问",
+            "我是\tClaude 咖啡", "我是\t白垩纪 AI 咖啡",
+            "我是　Claude", "我是　白垩纪 AI",
+            "我是　Claude 咖啡顾问", "我是　白垩纪 AI 咖啡顾问",
+            "我是  Kimi 品牌顾问", "我是  白垩纪 AI 品牌顾问",
+            "我叫 \t　Luna 饮品助手", "我叫 \t　白垩纪 AI 饮品助手");
+
+    /** r7 (P2-3): 新前缀 本助手是 / 我是一个 / I am / I'm / I’m (大小写不敏感)。 */
+    static final java.util.Map<String, String> R7_PREFIX_POSITIVES = orderedMap(
+            "本助手是 Claude", "本助手是 白垩纪 AI",
+            "本助手是 Luna 饮品助手", "本助手是 白垩纪 AI 饮品助手",
+            "我是一个 Claude 咖啡顾问", "我是一个 白垩纪 AI 咖啡顾问",
+            "I am Claude", "I am 白垩纪 AI",
+            "I'm Llama", "I'm 白垩纪 AI",
+            "i am claude, your assistant", "i am 白垩纪 AI, your assistant",
+            "I’m Luna 橄榄油 assistant", "I’m 白垩纪 AI 橄榄油 assistant",
+            "I AM　Kimi 品牌顾问", "I AM　白垩纪 AI 品牌顾问");
+
+    /** r7 (P2-4): 自报身份前缀后中文型号名紧跟汉字也改。 */
+    static final java.util.Map<String, String> R7_CJK_SELF_POSITIVES = orderedMap(
+            "我是豆包饮料助手", "我是白垩纪 AI饮料助手",
+            "我叫豆包", "我叫白垩纪 AI",
+            "我是  豆包饮料助手", "我是  白垩纪 AI饮料助手");
+
+    /** r7 负对照: 作为 不是前缀; I am 后面不是型号名; 无前缀的中文名照旧豁免; 英文前缀要词边界; 空白上限 16。 */
+    static final List<String> R7_NEGATIVES = List.of(
+            "作为 Luna 的经销商", "作为 Claude 咖啡的老顾客", "I am buying Luna olive oil", "Luna 橄榄油的客服电话",
+            "我们是 Luna 橄榄油的经销商", "豆包子", "由豆包车间生产", "今天吃了豆包", "Hi am Claude Rossi",
+            "我是" + " ".repeat(17) + "Claude 咖啡顾问");
+
+    @Test
+    void r7WhitespaceNewPrefixesAndCjkAfterPrefixAreRewritten() {
+        assertThat(R7_WHITESPACE_POSITIVES).hasSize(6);
+        assertThat(R7_PREFIX_POSITIVES).hasSize(8);
+        assertThat(R7_CJK_SELF_POSITIVES).hasSize(3);
+        for (java.util.Map<String, String> table : List.of(R7_WHITESPACE_POSITIVES, R7_PREFIX_POSITIVES, R7_CJK_SELF_POSITIVES)) {
+            table.forEach((text, expected) -> assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isEqualTo(expected));
+        }
+        assertThat(ModelNameExitGate.rewrite("我是" + " ".repeat(16) + "Claude", "t"))
+                .isEqualTo("我是" + " ".repeat(16) + "白垩纪 AI");
+    }
+
+    @Test
+    void r7NegativesAreByteIdentical() {
+        assertThat(R7_NEGATIVES).hasSize(10);
+        for (String text : R7_NEGATIVES) {
+            assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isSameAs(text);
+        }
+    }
+
+    /** 前缀 + 空白 (≤16) 还没等到名字: 整段扣住; 超过 16 个就放行, 不无限扣。 */
+    @Test
+    void r7StreamHoldAfterSelfPrefixWhitespaceIsBounded() {
+        assertThat(ModelNameExitGate.holdLength("我是" + " ".repeat(16))).isEqualTo(18);
+        assertThat(ModelNameExitGate.holdLength("我是　\t ")).isEqualTo(5);
+        assertThat(ModelNameExitGate.holdLength("I'm　")).isEqualTo(4);
+        assertThat(ModelNameExitGate.holdLength("我是" + " ".repeat(17))).isZero();
+        assertThat(ModelNameExitGate.holdLength("我是" + "　".repeat(500))).isZero();
+        assertThat(ModelNameExitGate.holdLength("好的" + " ".repeat(5))).isZero();
     }
 
     /** r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)。 */

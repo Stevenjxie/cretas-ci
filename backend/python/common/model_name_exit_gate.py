@@ -97,7 +97,13 @@ def _alt(terms: List[str]) -> str:
 _LLB = r"(?<![A-Za-z0-9_/\\])(?<![A-Za-z0-9][-.])"
 _RB = r"(?![A-Za-z0-9_/\\])(?![-.][A-Za-z0-9])"
 _CJK_LETTER = r"[一-鿿]"
-_SP = r"[ \t]*"
+# r7 (P2-1/P2-2): 空白 = 半角空格 / Tab / 全角 U+3000, 一段最多 _MAX_WS 个。整句正则与流式扣尾用同一个上限:
+# 流式扣尾时把结尾的每段空白折叠成一个半角空格再查触发前缀表 (_collapsed_ws), 超过上限的空白段整句不认、流式也不扣,
+# 所以扣住的长度有界 (≤ _MAX_TRIGGER + 2 段空白 × (_MAX_WS - 1)), 不会无限扣住输出。
+_MAX_WS = 16
+_WS_CHARS = " \t　"
+_WS = r"[ \t　]"
+_SP = _WS + r"{0," + str(_MAX_WS) + r"}"
 _SEG_NUM = r"(?:[vkra]?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})*[obks]?(?![0-9]))"
 _SEG_WORD = r"(?:" + _alt(_VERSION_SUFFIXES) + r")(?![A-Za-z])"
 # r3 P1: 日期段 (0902 / 20241022 / 2026-01-23) 只认在第一段之后, 所以 Luna-2024-001 这种首段即年份的批号不动
@@ -121,10 +127,15 @@ _SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-
 _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt(_LINKS) + r")" + _SP
        + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
-_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<sela>"
+# r7 (P2-3): 英文前缀 (I am / I'm / I’m) 左边不能是字母数字 (Hi am / AIM 不算); 中文前缀不加左边界
+_SELF_ALT = "|".join((r"(?<![A-Za-z0-9_])" if p[0].isascii() and p[0].isalpha() else "") + re.escape(p)
+                     for p in sorted(_SELF, key=len, reverse=True))
+# r7 (P2-4): 自报身份前缀之后一律不豁免, 中文型号名后面紧跟汉字也改 (我是豆包饮料助手); 无前缀的「豆包子」不走这条。
+# selfc 同时列 always 中文名并按长度优先, 免得「我是讯飞星火」只吃到 context_only 的「讯飞」留下「星火」
+_SELF_RE = (r"(?P<selfp>(?:" + _SELF_ALT + r")" + _SP + r")(?:(?P<sela>"
             + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
             + r"|(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
-            + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
+            + r"|(?P<selfc>" + _alt(_CTX_CJK + _ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r"))")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
 _LATIN = (_LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")(?:" + _TAIL_WORD + _RB
@@ -138,12 +149,13 @@ _PATTERN = re.compile("|".join([_PV, _SELF_RE, _MAKER, _LATIN, _CJK, _SFX, _VERS
 # 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」或「名字 + 品类词的开头」(「Kimi 品」+「牌番茄酱」) 时先扣住
 _NOT_BEFORE_HEADS = [w[:i] for w in _NOT_BEFORE for i in range(1, len(w))]
 _SPACED_HOLD = re.compile(_LLB + r"(?P<term>" + _alt(_LATIN_TERMS) + r")(?:" + _TAIL
-                          + r")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|[ \t]*(?:" + _alt(_NOT_BEFORE_HEADS)
-                          + r")|[ \t]+)\Z", re.IGNORECASE)
+                          + r")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|" + _SP + r"(?:" + _alt(_NOT_BEFORE_HEADS)
+                          + r")|" + _WS + r"{1," + str(_MAX_WS) + r"})\Z", re.IGNORECASE)
 
 
 def _build_trigger_prefixes() -> Tuple[set, int]:
     triggers: List[str] = list(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER)
+    # 表里只放 0 / 1 个半角空格; 结尾任意空白 (≤ _MAX_WS 个空格/Tab/U+3000) 查表前先折成一个半角空格 (_collapsed_ws)
     spaces = ("", " ")
     # r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然后片「Kimi 品牌」单独看会被豁免)
     triggers += [p + s + t for p in _SELF for s in spaces
@@ -164,6 +176,33 @@ def _build_trigger_prefixes() -> Tuple[set, int]:
 
 
 _TRIGGER_PREFIXES, _MAX_TRIGGER = _build_trigger_prefixes()
+# 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 _MAX_WS 个、折叠后 1 个: 原文扣尾上限
+_MAX_TRIGGER_RAW = _MAX_TRIGGER + 2 * (_MAX_WS - 1)
+
+
+def _collapsed_ws(s: str) -> Optional[str]:
+    """每段空白 (空格/Tab/U+3000) 折成一个半角空格再查触发前缀表; 有一段超过 _MAX_WS 个返回 None
+    (整句正则 _SP 也只认到 _MAX_WS 个, 超过的不扣, 扣尾有界)。与 Java ``collapsedWs`` 相同。"""
+    if not any(c in _WS_CHARS for c in s):
+        return s
+    out: List[str] = []
+    run = 0
+    for c in s:
+        if c in _WS_CHARS:
+            run += 1
+            if run > _MAX_WS:
+                return None
+            if run == 1:
+                out.append(" ")
+        else:
+            run = 0
+            out.append(c)
+    return "".join(out)
+
+
+def _trigger_at(s: str) -> bool:
+    c = _collapsed_ws(s)
+    return c is not None and c in _TRIGGER_PREFIXES
 
 _lock = threading.Lock()
 _rewrites = 0
@@ -253,8 +292,8 @@ def _with_leading_trigger(low: str, p: int, full: str, hold: int) -> int:
     n = len(low)
     virtual = low[:p] + full
     vlen = len(virtual)
-    for ln in range(min(_MAX_TRIGGER, vlen), len(full), -1):
-        if virtual[vlen - ln:] in _TRIGGER_PREFIXES:
+    for ln in range(min(_MAX_TRIGGER_RAW, vlen), len(full), -1):
+        if _trigger_at(virtual[vlen - ln:]):
             return max(hold, n - (vlen - ln))
     return hold
 
@@ -280,8 +319,8 @@ def hold_length(buf: str) -> int:
     spaced = _SPACED_HOLD.search(low, max(0, n - _MAX_LATIN_HOLD))
     if spaced is not None and n - spaced.start() > hold:
         hold = _with_leading_trigger(low, spaced.start(), spaced.group("term").lower(), n - spaced.start())
-    for ln in range(min(_MAX_TRIGGER, n), hold, -1):
-        if low[n - ln:] in _TRIGGER_PREFIXES:
+    for ln in range(min(_MAX_TRIGGER_RAW, n), hold, -1):
+        if _trigger_at(low[n - ln:]):
             hold = ln
             break
     return hold
