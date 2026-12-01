@@ -206,7 +206,6 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
  "columns": ["需要展示的原始列名，仅用于明细查询"],
  "include_total": false,
  "include_group_share": false,
- "chart": "pie"  (用户要求用饼图展示各组的量或占比时写；只决定怎么画，不改变计算，也不是筛选条件),
  "breakdown_by": "对排名第一的分组再按该字段拆解 (如问原因)",
  "breakdown_groups": ["用户明确点名、要求合并小计及占比的分项原值；未点名则省略"],
  "note": "口径说明 (如原表没有该数量, 改按品项数回答)"
@@ -923,9 +922,6 @@ def validate_plan(plan: dict, df: pd.DataFrame) -> dict:
     out["sort_explicit"] = bool(plan.get("sort_by"))
     if plan.get("judgement") is True:
         out["judgement"] = True
-    if plan.get("chart") == "pie":
-        # Presentation chosen by the planner: how the grouped result is drawn, never what is computed.
-        out["chart"] = "pie"
     bb = plan.get("breakdown_by")
     out["breakdown_by"] = _resolve_col(bb, cols) if bb else None
     breakdown_groups = _plan_list(plan, "breakdown_groups")

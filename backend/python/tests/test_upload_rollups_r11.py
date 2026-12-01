@@ -1,6 +1,5 @@
 """Whole-upload answer, blocks and ECharts agreement through the public SSE route."""
 from decimal import Decimal
-import json
 import re
 
 import pytest
@@ -266,6 +265,7 @@ async def test_named_numeric_measure_is_not_confused_with_row_counts(monkeypatch
 
 
 @pytest.mark.parametrize("locale,question,condition", [
+    ("zh-CN", "用饼图显示各产品产量占比，只统计夜班。", "夜班"),
     ("en-US", "Show monthly production as a line chart, only where approved.", "approved"),
     ("it-IT", "Somma produzione per codice prodotto solo per ordini approvati.", "ordini approvati"),
 ])
@@ -274,28 +274,6 @@ async def test_unresolved_conditions_do_not_leak_whole_table(monkeypatch, source
     assert condition in done["answer"]
     assert not done["charts"] and not done.get("blocks")
     assert "13,543" not in done["answer"] and "13.543" not in done["answer"]
-
-
-async def test_unresolved_share_condition_is_refused_by_the_planner_without_leaking_whole_table(
-        monkeypatch, source_rows):
-    # Converted from the zh-CN case above (ASK-PY-INTEG-1300-FIX-1201): the share grammar no longer refuses
-    # by sentence shape; the planner names the condition it cannot bind and the server refuses by that name.
-    question = "用饼图显示各产品产量占比，只统计夜班。"
-    plan = {"intent": "compute", "publish": "exact", "group_by": ["产品ID"],
-            "metrics": [{"func": "sum", "col": "产量"}], "include_group_share": True, "chart": "pie",
-            "unresolved_condition": "夜班"}
-    events, done, prose, planner = await post(monkeypatch, question, source_rows, locale="zh-CN",
-                                              answer=BAD_ANSWERS["zh-CN"], plans=[plan])
-    assert_complete(events, done)
-    assert len(planner) == 1 and not prose
-    assert "夜班" in done["answer"]
-    assert not done["charts"]
-    # The planner refusal carries only the available-field suggestions (no computed table, no number).
-    blocks = done.get("blocks") or {}
-    assert all(item.get("type") != "table" for item in blocks.get("items", ()))
-    shown = done["answer"] + json.dumps(blocks, ensure_ascii=False)
-    for leak in ("13,543", "13.543", "35,640", "33.33", "38.00", "28.67"):
-        assert leak not in shown, leak
 
 
 async def test_direct_cache_hit_reuses_verified_blocks(monkeypatch, source_rows):

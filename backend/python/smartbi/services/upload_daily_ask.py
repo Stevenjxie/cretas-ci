@@ -1358,13 +1358,9 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
     if len(matches) != 1:
         # The fixed rollup handles one additive metric. Let the planner bind
         # compound shares, including a count divided by a different measure.
-        # A share the fixed grammar does not parse as a whole (a presentation request after it, a spelled-out
-        # total, a condition) goes to the planner: what the rest of the sentence means is the planner's to
-        # decide, and the planner refuses an unbindable condition by name (unresolved_condition) while the
-        # post-check refuses a dropped table value. Only an ambiguous parse (several fixed matches) stays here.
+        # With exactly one named measure and no row-count numerator the fixed rollup still
+        # owns the question: an unresolved condition on it must be refused by name, not handed on.
         if intent == "share":
-            if not matches:
-                return None
             named_measures = {name for name in frame
                               if roles.get(name, {}).get("is_measure") and _mentions(q, name)}
             if explicit_production and any(_mentions(q, name) for name in _PRODUCTION_WORDS):
