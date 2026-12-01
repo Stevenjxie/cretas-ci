@@ -112,7 +112,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         plan.setEndTime(originalEndTime);
 
         ProductionPlanRepository planRepo = mock(ProductionPlanRepository.class);
-        when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
 
         ProductionPlanServiceImpl svc = newService(planRepo);
 
@@ -131,7 +131,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         ProductionPlan plan = planWithStatus(ProductionPlanStatus.CANCELLED);
 
         ProductionPlanRepository planRepo = mock(ProductionPlanRepository.class);
-        when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
 
         ProductionPlanServiceImpl svc = newService(planRepo);
 
@@ -147,7 +147,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         ProductionPlan plan = planWithStatus(ProductionPlanStatus.PAUSED);
 
         ProductionPlanRepository planRepo = mock(ProductionPlanRepository.class);
-        when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
 
         ProductionPlanServiceImpl svc = newService(planRepo);
 
@@ -164,7 +164,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         plan.setStartTime(LocalDateTime.now().minusHours(2));
 
         ProductionPlanRepository planRepo = mock(ProductionPlanRepository.class);
-        when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
         when(planRepo.save(org.mockito.ArgumentMatchers.any(ProductionPlan.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
@@ -190,7 +190,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         ProductionPlan plan = planWithStatus(ProductionPlanStatus.PENDING);
 
         ProductionPlanRepository planRepo = mock(ProductionPlanRepository.class);
-        when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
+        when(planRepo.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
         when(planRepo.save(org.mockito.ArgumentMatchers.any(ProductionPlan.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 

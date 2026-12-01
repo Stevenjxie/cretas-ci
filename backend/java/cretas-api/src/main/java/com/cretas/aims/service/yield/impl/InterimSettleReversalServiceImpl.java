@@ -94,7 +94,8 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
                         .findTopByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqDesc(factoryId, planId)
                         .filter(com.cretas.aims.service.production.PendingProductionCost::isPending).isPresent()) {
             throw new BusinessException(409, "该计划已停产且成本待补，不能撤销小结")
-                    .withCode("INTERIM_REVERSE_STOP_COST_PENDING");
+                    .withCode("INTERIM_REVERSE_STOP_COST_PENDING")
+                    .withHint("请由财务通过现有批次成本更正流程补齐半成品入库的实际成本；成本补齐前不能撤销已停产计划的小结");
         }
 
         // ── 定位目标小结 (指定 seq / 默认最近一次); 已撤销 (硬删) → empty → 双撤幂等拒绝 ──

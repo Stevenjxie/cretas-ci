@@ -69,6 +69,7 @@ class FinishedGoodsAdmissionOrderAstContractTest {
             "ProductionPlanServiceImpl#confirmWarehouseReceipt/4",
             "ProductionPlanServiceImpl#recalculateSettledPlanCosts/2",
             "ProductionPlanServiceImpl#settleProduction/4",
+            "ProductionPlanServiceImpl#stopProduction/2",
             "ProductionPlanServiceImpl#updateActualCosts/6",
             "ReturnOrderServiceImpl#createReturnOrder/3",
             "ReturnOrderServiceImpl#completeReturnOrder/2",

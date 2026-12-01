@@ -196,6 +196,12 @@ class ProcessSecretDataLayerContractTest {
                     "按产品指标的输出带 productTypeId, 汇总出成字段按归属裁剪"),
             Map.entry("service/indicator/strategy/impl/FactoryLuDailyOutputStrategy.java", "厂级日产量合计"),
             Map.entry("service/production/FormalFinishedOutputScope.java", "只取批号做口径过滤"),
+            Map.entry("service/production/PendingProductionCost.java",
+                    "停产成本待补: process_sheet_rows 只在 JOIN/WHERE 里按产品、成品标记、产出>留样、上游半成品批号过滤, "
+                            + "只输出计划 ID / 计数 / 发货行与订单行 ID, 不取配方或报工数量"),
+            Map.entry("service/importrecon/ImportReconStore.java",
+                    "导入对账: 按工厂读已完工正式批次的完工日 / 产品编码 / 批号 / 单批良品量 / 单位 (单批总量, 本单档允许), "
+                            + "不读配方表与工艺参数"),
             Map.entry("service/production/ProductionProgressDashboardService.java", "按产品 / 工序的当日产量 (总量)"),
             Map.entry("service/smartbi/impl/ProductionDataExportServiceImpl.java", "导出 (另一个会话负责)"));
 
