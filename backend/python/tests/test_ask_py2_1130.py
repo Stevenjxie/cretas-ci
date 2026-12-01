@@ -80,7 +80,9 @@ async def _ask(question, plan):
 async def test_compound_share_reaches_the_planner_and_unparseable_condition_is_refused_by_name():
     question = COMPOUND + NIGHT
     assert upload_rollup_intent(question) == "share"
-    assert _prepare_upload_rollup(question, FRAME, META, "zh-CN") is None  # not the rollup's to answer
+    # 降本40 12-01: the upload entry keeps main's refusal for compound shares (no planner hand-off yet).
+    _assert_rollup_refuses_without_a_number(question)
+    # The planner's own guard still refuses an unresolved condition by name on any path that reaches it.
     plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A, "unresolved_condition": "夜班"}
     outcome, calls = await _ask(question, plan)
     assert len(calls) == 1, "a retry could let the planner drop the condition"
@@ -88,8 +90,15 @@ async def test_compound_share_reaches_the_planner_and_unparseable_condition_is_r
     assert outcome.result is None and not outcome.facts and not outcome.answer
 
 
+def _assert_rollup_refuses_without_a_number(question):
+    prepared = _prepare_upload_rollup(question, FRAME, META, "zh-CN")
+    assert getattr(prepared, "func", None) is upload_daily_ask.upload_rollup_refusal
+    text = prepared().text
+    assert text and not any(number in text for number in ("43.36", "56.64", "15.5", "20.25")), text
+
+
 async def test_same_compound_share_without_the_condition_is_computed():
-    assert _prepare_upload_rollup(COMPOUND, FRAME, META, "zh-CN") is None
+    _assert_rollup_refuses_without_a_number(COMPOUND)  # upload entry: main's refusal
     plan = {"intent": "compute", "publish": "exact", "operation": SHARE_A}
     outcome, _ = await _ask(COMPOUND, plan)
     assert outcome.kind == "computed" and outcome.facts

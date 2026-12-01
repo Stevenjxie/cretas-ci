@@ -1224,12 +1224,6 @@ _TIED_DATES = re.compile(
     r"|(?:elenca|indica|mostra|includi|riporta) (?:tutte le |tutti i |ogni )?(?:date|giorni|data|giorno)(?: (?:a pari merito|in parità))?)", re.I,
 )
 _ROLLUP_SCOPE = re.compile(r"(?:[ ,]+(?:in|for|during|a|nel|di|per) #|[ ,]*[仅只]?(?:统计|取|限于)?#(?:份|的数据|的记录)?)$", re.I)
-# A row-count numerator ("条数占产量") makes a share compound even with one named measure.
-# Only used to hand the question on to the planner, never to answer or refuse it.
-_ROW_COUNT_NUMERATOR = re.compile(
-    r"条数|计数|笔数|行数|记录数|\brow counts?\b|\bnumber of (?:rows|records|orders)\b|\bcount of\b"
-    r"|\bconteggio\b|\bnumero di (?:righe|record|ordini)\b", re.I,
-)
 _ROLLUP_EQUALITY = re.compile(
     rf"(?:[,，;； ]+(?:where|with|dove|con)\s+|[,，;； ]*(?:仅限|只统计|筛选))"
     rf"(?P<field>{_QUOTED.pattern})\s*=\s*(?P<value>{_QUOTED.pattern})[?？.。!！ ]*$", re.I,
@@ -1356,17 +1350,9 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
                 periods = match.groupdict()
                 matches.append((metric, group, periods.get("period") or periods.get("period_by") or periods.get("repeated")))
     if len(matches) != 1:
-        # The fixed rollup handles one additive metric. Let the planner bind
-        # compound shares, including a count divided by a different measure.
-        # With exactly one named measure and no row-count numerator the fixed rollup still
-        # owns the question: an unresolved condition on it must be refused by name, not handed on.
-        if intent == "share":
-            named_measures = {name for name in frame
-                              if roles.get(name, {}).get("is_measure") and _mentions(q, name)}
-            if explicit_production and any(_mentions(q, name) for name in _PRODUCTION_WORDS):
-                named_measures.update(explicit_production)
-            if len(named_measures) != 1 or _ROW_COUNT_NUMERATOR.search(question):
-                return None
+        # A share the fixed grammar does not parse as a whole stays refused (main's behaviour), compound shares
+        # included: handed to the planner, a condition the model fails to flag would come back as whole-table
+        # shares, and that cannot be evaluated offline yet (降本40 12-01; ASK-PY-SHARE-STRUCT-REFUSE-1202).
         named_metric = any(_mentions(q, name) for name in frame if roles.get(name, {}).get("is_measure"))
         if intent == "group" and not (
             named_metric or _QUOTED.search(q) or any(_mentions(q, name) for name in _PRODUCTION_WORDS)
