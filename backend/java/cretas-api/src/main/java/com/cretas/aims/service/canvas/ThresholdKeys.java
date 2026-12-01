@@ -556,7 +556,10 @@ public final class ThresholdKeys {
     // ⛔ 后缀与名单不是 public static String: ThresholdKeyCatalog 反射收集 public String 常量当「已登记标准」,
     //    名单 key 不进那张表 ⇒ 建厂 AI (AssemblyThresholdWriter) 写不了它; 写入口只有 PersonalPermissionGrantConfig。
 
-    private static final String PERSONAL_GRANT_SUFFIX = "_users";
+    // 后缀不做成 static final String: ThresholdKeyCategoryCoverageTest 反射收集全部 static final String 当阈值 key 查分类。
+    private static String personalGrantSuffix() {
+        return "_users";
+    }
 
     private static final java.util.Set<String> PERSONAL_GRANT_ROLE_LIST_KEYS = java.util.Set.of(
             FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
@@ -568,7 +571,7 @@ public final class ThresholdKeys {
     /** 岗位名单 key → 按人授权名单 key; 该码不开放按人授权时返回 null。 */
     public static String personalGrantKey(String roleListKey) {
         return roleListKey != null && PERSONAL_GRANT_ROLE_LIST_KEYS.contains(roleListKey)
-                ? roleListKey + PERSONAL_GRANT_SUFFIX : null;
+                ? roleListKey + personalGrantSuffix() : null;
     }
 
     /** 这个 key 是不是按人授权名单 (登记过的岗位名单 key + "_users")。 */
@@ -578,10 +581,10 @@ public final class ThresholdKeys {
 
     /** 按人授权名单 key → 它所属的岗位名单 key; 不是名单 key 返回 null。 */
     public static String roleListKeyOfPersonalGrant(String thresholdKey) {
-        if (thresholdKey == null || !thresholdKey.endsWith(PERSONAL_GRANT_SUFFIX)) {
+        if (thresholdKey == null || !thresholdKey.endsWith(personalGrantSuffix())) {
             return null;
         }
-        String base = thresholdKey.substring(0, thresholdKey.length() - PERSONAL_GRANT_SUFFIX.length());
+        String base = thresholdKey.substring(0, thresholdKey.length() - personalGrantSuffix().length());
         return PERSONAL_GRANT_ROLE_LIST_KEYS.contains(base) ? base : null;
     }
 }

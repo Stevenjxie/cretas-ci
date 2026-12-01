@@ -33,7 +33,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.repository.CustomerRepository customerRepository;
     /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
-    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
+    @org.springframework.beans.factory.annotation.Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     private final SalesService salesService;
     private final SalesOrderRepository salesOrderRepository;
