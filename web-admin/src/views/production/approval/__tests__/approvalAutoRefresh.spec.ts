@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 报工审批页的 30s 轮询, 必须跟着 keep-alive 的 activate/deactivate 走。
  *
@@ -70,7 +71,7 @@ describe('报工审批页 — 轮询跟随 keep-alive 生命周期', () => {
           default: () => (active.value ? h(ApprovalList) : h('div', { key: 'other' })),
         });
       },
-    }), { global: { stubs: { 'el-card': false } } });
+    }), { global: { stubs: nuxtPilotStubs } });
     return { wrapper, active };
   }
 

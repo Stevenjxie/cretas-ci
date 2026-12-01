@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { CompatTable, CompatTableColumn } from '@/components/compat';
+import { CompatButton, CompatEmpty, CompatInput, CompatTag, CompatTooltip } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * PendingQueue.vue — 未完成生产计划队列 (Clerk View)
  *
@@ -13,7 +21,7 @@ import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
-import { ElMessage } from 'element-plus';
+
 import { Refresh, Search, WarningFilled } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
 
@@ -132,14 +140,14 @@ async function loadData() {
     });
 
     if (pendingList === null || inProgressList === null) {
-      ElMessage({ message: '部分计划数据加载失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: t('production.plans_pendingqueue.message_32ce6dacdc02'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e) {
     console.error('[未完成队列] 加载失败', e);
     pendingLoaded.value = false;
     inProgressLoaded.value = false;
     planRows.value = [];
-    ElMessage({ message: '加载未完成计划失败', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: t('production.plans_pendingqueue.message_361127153943'), type: 'error', duration: 0, showClose: true });
   } finally {
     loading.value = false;
   }
@@ -160,10 +168,10 @@ function getStatusType(status: string): '' | 'success' | 'warning' | 'info' | 'd
 
 function getStatusText(status: string): string {
   const map: Record<string, string> = {
-    PENDING: '待执行',
-    PLANNED: '待执行',
-    PREPARED: '草稿',
-    IN_PROGRESS: '进行中',
+    PENDING: t('production.plans_pendingqueue.display_637da5612300'),
+    PLANNED: t('production.plans_pendingqueue.display_637da5612300'),
+    PREPARED: t('production.plans_pendingqueue.display_2a2fd29bd27a'),
+    IN_PROGRESS: t('production.plans_pendingqueue.display_dc9591e56d50'),
   };
   return map[String(status).toUpperCase()] ?? status;
 }
@@ -211,21 +219,21 @@ function getDateUrgencyTag(row: TableRow): {
   switch (urgency) {
     case 'overdue':
       return {
-        text: '已超期',
+        get text() { return t('production.plans_pendingqueue.display_203fd19b314a'); },
         type: 'danger',
-        tooltip: `计划日 ${row.plannedDate} 已过期，请尽快处理`,
+        tooltip: t('production.plans_pendingqueue.display_9f49304f1cda', { date: row.plannedDate }),
       };
     case 'urgent':
       return {
-        text: '今明到期',
+        get text() { return t('production.plans_pendingqueue.display_a96c6eca66e0'); },
         type: 'danger',
-        tooltip: `计划日 ${row.plannedDate} 极度紧迫`,
+        tooltip: t('production.plans_pendingqueue.display_8a0065beed9d', { date: row.plannedDate }),
       };
     case 'soon':
       return {
-        text: '3天内',
+        get text() { return t('production.plans_pendingqueue.display_e2d0c532dc4a'); },
         type: 'warning',
-        tooltip: `计划日 ${row.plannedDate} 即将到期`,
+        tooltip: t('production.plans_pendingqueue.display_669ac8a39333', { date: row.plannedDate }),
       };
     case 'normal':
       return { text: '', type: 'info', tooltip: '' };
@@ -305,10 +313,10 @@ function selectStatus(key: QueueFilterKey): void {
 }
 
 const CAPSULE_LABEL: Record<QueueFilterKey, string> = {
-  ALL: '全部',
-  PENDING: '待执行',
-  IN_PROGRESS: '进行中',
-  OVERDUE: '已超期',
+  ALL: t('production.plans_pendingqueue.display_5c55a67935af'),
+  PENDING: t('production.plans_pendingqueue.display_637da5612300'),
+  IN_PROGRESS: t('production.plans_pendingqueue.display_dc9591e56d50'),
+  OVERDUE: t('production.plans_pendingqueue.display_203fd19b314a'),
 };
 
 /**
@@ -320,17 +328,35 @@ const CAPSULE_LABEL: Record<QueueFilterKey, string> = {
  * 会以为整个队列空了。
  */
 const emptyDescription = computed(() => {
-  if (!bothLoaded.value) return '数据未加载完整 — 请点刷新重试';
+  if (!bothLoaded.value) return t('production.plans_pendingqueue.display_7750cb39c81e');
   if (statusFilter.value !== 'ALL') {
-    return `当前筛选「${CAPSULE_LABEL[statusFilter.value]}」下没有计划`;
+    return t('production.plans_pendingqueue.display_d5943de53cfd', { filter: CAPSULE_LABEL[statusFilter.value] });
   }
-  return keyword.value.trim() ? '没有匹配的计划' : '暂无未完成计划';
+  return keyword.value.trim() ? t('production.plans_pendingqueue.display_bef1cb97197b') : t('production.plans_pendingqueue.display_4c0cec3e6296');
 });
 
 // ==================== Navigation ====================
 function goToPlanList() {
   router.push('/production/plans');
 }
+
+const tableDisplay = useBusinessTableColumns({
+  storageKey: 'production-plans-pendingqueue-0-columns',
+  columns: () => [
+    { key: 'product', get label() { return t('production.plans_pendingqueue.label_aea82737cc01'); } },
+    { key: 'plannedQuantity', get label() { return t('production.plans_pendingqueue.label_ad4af312dbc2'); } },
+    { key: 'reportedQuantity', get label() { return t('production.plans_pendingqueue.label_43aa5510d168'); } },
+    { key: 'plannedDate', get label() { return t('production.plans_pendingqueue.label_011247215d19'); } },
+    { key: 'status', get label() { return t('production.plans_pendingqueue.label_6320b4a8722a'); } },
+    { key: 'reportingMode', get label() { return t('production.plans_pendingqueue.label_32ac10e7e9ae'); } },
+    { key: 'materials', get label() { return t('production.plans_pendingqueue.label_6446454e8e36'); } },
+    { key: 'progress', get label() { return t('production.plans_pendingqueue.label_0e9a450f5823'); } },
+    { key: 'source', get label() { return t('production.plans_pendingqueue.label_a488e93d69cc'); } },
+  ],
+  defaults: ['product', 'plannedQuantity', 'reportedQuantity', 'plannedDate', 'status', 'reportingMode', 'materials', 'progress', 'source'],
+  max: 9,
+});
+const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDisplay;
 </script>
 
 <template>
@@ -338,12 +364,12 @@ function goToPlanList() {
     <!-- Header -->
     <div class="queue-header">
       <div class="queue-header-left">
-        <h2 class="queue-title">未完成计划队列</h2>
-        <span class="queue-subtitle">按计划日期升序 — 最紧迫排最前</span>
+        <h2 class="queue-title">{{ t('production.plans_pendingqueue.text_f6fccf8954b3') }}</h2>
+        <span class="queue-subtitle">{{ t('production.plans_pendingqueue.text_125555adaf65') }}</span>
       </div>
       <div class="queue-header-right">
-        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
-        <el-button type="info" link @click="goToPlanList">→ 返回完整计划列表</el-button>
+        <CompatButton :icon="Refresh" :loading="loading" @click="loadData">{{ t('production.plans_pendingqueue.action_aee887434131') }}</CompatButton>
+        <UButton color="info" variant="link" @click="goToPlanList">{{ t('production.plans_pendingqueue.action_ec8f3ce6b076') }}</UButton>
       </div>
     </div>
 
@@ -357,7 +383,7 @@ function goToPlanList() {
         :aria-pressed="statusFilter === 'ALL'"
         @click="selectStatus('ALL')"
       >
-        全部 <strong class="capsule-count">{{ formatCount(allCount) }}</strong>
+        {{ t('production.plans_pendingqueue.text_5c55a67935af') }} <strong class="capsule-count">{{ formatCount(allCount) }}</strong>
       </button>
       <button
         type="button"
@@ -367,7 +393,7 @@ function goToPlanList() {
         :aria-pressed="statusFilter === 'PENDING'"
         @click="selectStatus('PENDING')"
       >
-        待执行 <strong class="capsule-count">{{ formatCount(pendingCount) }}</strong>
+        {{ t('production.plans_pendingqueue.text_637da5612300') }} <strong class="capsule-count">{{ formatCount(pendingCount) }}</strong>
       </button>
       <button
         type="button"
@@ -377,7 +403,7 @@ function goToPlanList() {
         :aria-pressed="statusFilter === 'IN_PROGRESS'"
         @click="selectStatus('IN_PROGRESS')"
       >
-        进行中 <strong class="capsule-count">{{ formatCount(inProgressCount) }}</strong>
+        {{ t('production.plans_pendingqueue.text_dc9591e56d50') }} <strong class="capsule-count">{{ formatCount(inProgressCount) }}</strong>
       </button>
       <!--
         ⛔ 不加 `v-if="overdueCount > 0"`: 胶囊消失时「0 条超期」和「没问到」
@@ -391,29 +417,37 @@ function goToPlanList() {
         :aria-pressed="statusFilter === 'OVERDUE'"
         @click="selectStatus('OVERDUE')"
       >
-        ⚠ 已超期 <strong class="capsule-count">{{ formatCount(overdueCount) }}</strong>
+        {{ t('production.plans_pendingqueue.text_f5b4830f67f9') }} <strong class="capsule-count">{{ formatCount(overdueCount) }}</strong>
       </button>
-      <span v-if="lastRefreshedAt" class="refresh-time">上次刷新 {{ lastRefreshedAt }}</span>
+      <span v-if="lastRefreshedAt" class="refresh-time">{{ t('production.plans_pendingqueue.text_2ae6c8b76cb6') }} {{ lastRefreshedAt }}</span>
     </div>
 
     <!-- Search filter -->
     <div class="filter-row">
-      <el-input
+      <CompatInput
         v-model="keyword"
-        placeholder="按计划编号 / 产品名称 / 客户筛选"
+        :placeholder="t('production.plans_pendingqueue.placeholder_3069b97f54bd')"
         :prefix-icon="Search"
         clearable
         style="width: 320px"
       />
       <span class="filter-count">
-        共 <strong>{{ filteredRows.length }}</strong> 条未完成计划
+        {{ t('production.plans_pendingqueue.text_76e547a8fa54') }} <strong>{{ filteredRows.length }}</strong> {{ t('production.plans_pendingqueue.text_6faae6edbe50') }}
       </span>
     </div>
 
     <!-- Table -->
-    <el-table
+    <div class="mb-2 flex justify-end">
+      <ListColumnSelector
+        v-model="tableDisplayKeys"
+        :columns="tableDisplayColumns"
+        :max="9"
+        @reset="tableDisplay.reset"
+      />
+    </div>
+    <CompatTable class="business-list-table"
       :data="filteredRows"
-      v-loading="loading"
+      :loading="loading"
       :empty-text="emptyDescription"
       stripe
       border
@@ -428,142 +462,142 @@ function goToPlanList() {
       "
     >
       <!-- 计划编号 -->
-      <el-table-column prop="planNumber" label="计划编号" width="160" fixed="left" />
+      <CompatTableColumn key="planNumber" prop="planNumber" :label="t('production.plans_pendingqueue.label_c68a7f735afe')" width="160" fixed="left" />
 
       <!-- 产品 -->
-      <el-table-column label="产品" min-width="160" show-overflow-tooltip>
+      <CompatTableColumn v-if="tableDisplay.isVisible('product')" key="product" :label="t('production.plans_pendingqueue.label_aea82737cc01')" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">
           {{ row.productTypeName || row.productName || row.productTypeId || '-' }}
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 客户 -->
-      <el-table-column
+      <CompatTableColumn v-if="tableDisplay.isVisible('plannedQuantity')" key="plannedQuantity"
         prop="sourceCustomerName"
-        label="客户"
+        :label="t('production.plans_pendingqueue.label_ad4af312dbc2')"
         min-width="120"
         show-overflow-tooltip
       />
 
       <!-- 计划数量 -->
-      <el-table-column
-        label="计划量"
+      <CompatTableColumn v-if="tableDisplay.isVisible('reportedQuantity')" key="reportedQuantity"
+        :label="t('production.plans_pendingqueue.label_43aa5510d168')"
         width="100"
         align="right"
       >
         <template #default="{ row }">{{ formatPlannedQuantity(row.plannedQuantity) }}</template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 计划日期 + 紧迫度 -->
-      <el-table-column label="计划日期" width="160" align="center">
+      <CompatTableColumn v-if="tableDisplay.isVisible('plannedDate')" key="plannedDate" :label="t('production.plans_pendingqueue.label_011247215d19')" width="160" align="center">
         <template #default="{ row }">
           <div class="date-cell">
             <span>{{ row.plannedDate || '-' }}</span>
-            <el-tooltip
+            <CompatTooltip
               v-if="getDateUrgencyTag(row).text"
               :content="getDateUrgencyTag(row).tooltip"
               placement="top"
             >
-              <el-tag
+              <CompatTag
                 :type="getDateUrgencyTag(row).type"
                 size="small"
                 style="margin-left: 4px"
-              >{{ getDateUrgencyTag(row).text }}</el-tag>
-            </el-tooltip>
+              >{{ getDateUrgencyTag(row).text }}</CompatTag>
+            </CompatTooltip>
           </div>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 状态 -->
-      <el-table-column label="状态" width="100" align="center">
+      <CompatTableColumn v-if="tableDisplay.isVisible('status')" key="status" :label="t('production.plans_pendingqueue.label_6320b4a8722a')" width="100" align="center">
         <template #default="{ row }">
-          <el-tag :type="getStatusType(row.status)" size="small">
+          <CompatTag :type="getStatusType(row.status)" size="small">
             {{ getStatusText(row.status) }}
-          </el-tag>
+          </CompatTag>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 报工模式 -->
-      <el-table-column label="报工模式" width="90" align="center">
+      <CompatTableColumn v-if="tableDisplay.isVisible('reportingMode')" key="reportingMode" :label="t('production.plans_pendingqueue.label_32ac10e7e9ae')" width="90" align="center">
         <template #default="{ row }">
-          <el-tag
+          <UBadge variant="soft"
             v-if="row.skipProcessReporting === false"
-            type="warning"
-            size="small"
-            title="逐道工序报工"
-          >逐道</el-tag>
-          <el-tag v-else type="info" size="small" title="两点报工（领料+产出）">
-            免工序
-          </el-tag>
+            color="warning"
+            size="sm"
+            :title="t('production.plans_pendingqueue.title_9c4db651846b')"
+          >{{ t('production.plans_pendingqueue.text_0ccc3e54cd13') }}</UBadge>
+          <UBadge variant="soft" v-else color="info" size="sm" :title="t('production.plans_pendingqueue.title_9ea97a63bf52')">
+            {{ t('production.plans_pendingqueue.text_1287b1f994d8') }}
+          </UBadge>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 物料风险 -->
-      <el-table-column label="物料" width="90" align="center">
+      <CompatTableColumn v-if="tableDisplay.isVisible('materials')" key="materials" :label="t('production.plans_pendingqueue.label_6446454e8e36')" width="90" align="center">
         <template #default="{ row }">
-          <el-tooltip
+          <CompatTooltip
             v-if="hasMaterialRisk(row)"
-            content="CR值 < 1：排程紧张，建议确认原料到位"
+            :content="t('production.plans_pendingqueue.content_3323b3cfed9e')"
             placement="top"
           >
-            <el-tag type="danger" size="small" effect="plain">
-              <el-icon><WarningFilled /></el-icon>
-              排程紧
-            </el-tag>
-          </el-tooltip>
+            <UBadge color="error" size="sm" variant="outline">
+              <span><WarningFilled /></span>
+              {{ t('production.plans_pendingqueue.text_7a543bdcde25') }}
+            </UBadge>
+          </CompatTooltip>
           <span v-else class="material-ok">✓</span>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 指派主管 -->
-      <el-table-column
+      <CompatTableColumn v-if="tableDisplay.isVisible('progress')" key="progress"
         prop="assignedSupervisorName"
-        label="主管"
+        :label="t('production.plans_pendingqueue.label_0e9a450f5823')"
         width="90"
         show-overflow-tooltip
       />
 
       <!-- 来源 -->
-      <el-table-column label="来源" width="90" align="center">
+      <CompatTableColumn v-if="tableDisplay.isVisible('source')" key="source" :label="t('production.plans_pendingqueue.label_a488e93d69cc')" width="90" align="center">
         <template #default="{ row }">
-          <el-tag
+          <UBadge variant="soft"
             v-if="String(row.planNumber || '').startsWith('SEC-')"
-            type="warning"
-            size="small"
-          >二次加工</el-tag>
-          <el-tag
+            color="warning"
+            size="sm"
+          >{{ t('production.plans_pendingqueue.text_a9c95c3293fb') }}</UBadge>
+          <UBadge variant="soft"
             v-else-if="row.sourceType === 'CUSTOMER_ORDER'"
-            type="primary"
-            size="small"
-          >销售单</el-tag>
-          <el-tag v-else-if="row.sourceType === 'AI_FORECAST'" type="success" size="small">
-            AI预测
-          </el-tag>
-          <el-tag v-else size="small">手动</el-tag>
+            color="primary"
+            size="sm"
+          >{{ t('production.plans_pendingqueue.text_1fa1f762cd49') }}</UBadge>
+          <UBadge variant="soft" v-else-if="row.sourceType === 'AI_FORECAST'" color="success" size="sm">
+            {{ t('production.plans_pendingqueue.text_5bc21e98c136') }}
+          </UBadge>
+          <UBadge variant="soft" v-else size="sm">{{ t('production.plans_pendingqueue.text_962f41ef825b') }}</UBadge>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
       <!-- 操作 -->
-      <el-table-column label="操作" width="100" fixed="right" align="center">
+      <CompatTableColumn key="actions" :label="t('production.plans_pendingqueue.label_ed31fbb483ee')" width="100" fixed="right" align="center">
         <template #default="{ row }">
-          <el-button
-            type="primary"
-            link
-            size="small"
+          <UButton
+            color="primary"
+            variant="link"
+            size="sm"
             @click="router.push(`/production/plans?highlight=${row.id}`)"
           >
-            查看计划
-          </el-button>
+            {{ t('production.plans_pendingqueue.action_aed5b2af529b') }}
+          </UButton>
         </template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
 
     <!-- Empty hint -->
     <div v-if="!loading && filteredRows.length === 0" class="empty-hint">
-      <el-empty :description="emptyDescription" :image-size="80">
-        <el-button v-if="statusFilter !== 'ALL'" @click="selectStatus('ALL')">清除筛选</el-button>
-        <el-button type="primary" @click="goToPlanList">去查看完整计划列表</el-button>
-      </el-empty>
+      <CompatEmpty :description="emptyDescription" :image-size="80">
+        <UButton color="neutral" variant="outline" v-if="statusFilter !== 'ALL'" @click="selectStatus('ALL')">{{ t('production.plans_pendingqueue.action_657d9cbf45ec') }}</UButton>
+        <UButton color="primary" @click="goToPlanList">{{ t('production.plans_pendingqueue.action_5d474ddb210b') }}</UButton>
+      </CompatEmpty>
     </div>
   </div>
 </template>

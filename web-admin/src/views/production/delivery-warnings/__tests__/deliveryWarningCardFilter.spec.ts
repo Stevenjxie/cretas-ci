@@ -23,8 +23,8 @@ vi.mock('@/store/modules/auth', () => ({
   useAuthStore: () => ({ factoryId: 'F006' }),
 }));
 vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => apiGet(...args) }));
-vi.mock('element-plus', () => ({
-  ElMessage: { error: (...a: unknown[]) => elMessageError(...a) },
+vi.mock('@/components/compat/messages', () => ({
+  useCompatMessages: () => ({ ElMessage: { error: (...a: unknown[]) => elMessageError(...a) } }),
 }));
 
 import DeliveryWarnings from '../list.vue';

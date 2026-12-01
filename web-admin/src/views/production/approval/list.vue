@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { CompatTable, CompatTableColumn } from '@/components/compat';
+import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatEmpty, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatSelect, CompatTag, CompatTooltip } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Check, Close, Refresh } from '@element-plus/icons-vue';
 import { handleCatchError, getErrorMessage } from '@/utils/errorToast';
 import {
@@ -14,6 +20,7 @@ import {
 import OpinionInputDialog from '@/components/approval/OpinionInputDialog.vue';
 import { businessMediaLink } from '@/api/attachment';
 import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -61,11 +68,11 @@ async function loadCorrectableReports() {
       correctableReports.value = response.data?.content || [];
       correctionLoadError.value = '';
     } else {
-      correctionLoadError.value = response.message || '加载报工核对列表失败';
+      correctionLoadError.value = response.message || t('production.approval_list.display_c6a38bdada9c');
     }
   } catch (error) {
-    handleCatchError(error, '加载报工核对列表失败');
-    correctionLoadError.value = getErrorMessage(error, '加载报工核对列表失败');
+    handleCatchError(error, t('production.approval_list.display_c6a38bdada9c'));
+    correctionLoadError.value = getErrorMessage(error, t('production.approval_list.display_c6a38bdada9c'));
   } finally {
     correctionLoading.value = false;
   }
@@ -89,7 +96,7 @@ function openCorrection(row: CorrectableReportItem) {
 async function submitCorrection() {
   if (!factoryId.value || !correctionTarget.value || correctionSubmitting.value) return;
   if (!correctionForm.value.reason.trim()) {
-    ElMessage.warning('请填写修正原因');
+    ElMessage.warning(t('production.approval_list.message_7ac6b01889ff'));
     return;
   }
   correctionSubmitting.value = true;
@@ -99,21 +106,21 @@ async function submitCorrection() {
       reason: correctionForm.value.reason.trim(),
       notes: correctionForm.value.notes.trim(),
     });
-    ElMessage.success('修正草稿已提交 OA 审批；批准前原报工仍然有效');
+    ElMessage.success(t('production.approval_list.message_b629dd43bf08'));
     correctionDialogVisible.value = false;
     await Promise.all([loadCorrectableReports(), loadData()]);
   } catch (error) {
-    handleCatchError(error, '提交报工修正失败');
+    handleCatchError(error, t('production.approval_list.display_366df3299bba'));
   } finally {
     correctionSubmitting.value = false;
   }
 }
 
 function correctionStatusText(row: CorrectableReportItem): string {
-  if (row.lastCorrection?.status === 'PENDING_APPROVAL') return '待审批';
-  if (row.dataCorrected) return '报工数据已修正';
-  if (row.lastCorrection?.status === 'REJECTED') return '上次修正已驳回';
-  return '未修正';
+  if (row.lastCorrection?.status === 'PENDING_APPROVAL') return t('production.approval_list.display_dcb49342a5e5');
+  if (row.dataCorrected) return t('production.approval_list.display_109fb3e2d359');
+  if (row.lastCorrection?.status === 'REJECTED') return t('production.approval_list.display_c306adb8fea8');
+  return t('production.approval_list.display_8a54a9103704');
 }
 
 function correctionStatusType(row: CorrectableReportItem): 'warning' | 'success' | 'danger' | 'info' {
@@ -128,11 +135,11 @@ function hasPendingCorrection(row: CorrectableReportItem): boolean {
 }
 
 function correctionKindLabel(kind: string | null | undefined): string {
-  if (kind === 'INPUT') return '投入';
-  if (kind === 'SEGMENT') return '过程';
-  if (kind === 'OUTPUT') return '完工';
-  if (!kind) return '旧式整合';
-  return `未知(${kind})`;
+  if (kind === 'INPUT') return t('production.approval_list.display_21477bfd41fb');
+  if (kind === 'SEGMENT') return t('production.approval_list.display_15b18a0a2ad9');
+  if (kind === 'OUTPUT') return t('production.approval_list.display_05960c5dff23');
+  if (!kind) return t('production.approval_list.display_4645a73246b9');
+  return t('production.approval_list.display_189f68280eae', { kind });
 }
 
 function correctionKindAllowed(row: CorrectableReportItem): boolean {
@@ -140,7 +147,7 @@ function correctionKindAllowed(row: CorrectableReportItem): boolean {
 }
 
 function trustedCorrectionUnit(row: CorrectableReportItem): string {
-  return row.outputUnit?.trim() || '单位未知';
+  return row.outputUnit?.trim() || t('production.approval_list.display_a639cdadd972');
 }
 
 // 筛选: 报工模式/报工阶段/工序 (实时按当前待审批队列里实际存在的值生成选项, 非固定枚举)
@@ -250,14 +257,14 @@ async function loadData() {
     } else {
       // response.success === false: 原先这个分支静默不做事, allData 停在陈旧/空值上
       // 且没有任何信号 —— 与"加载成功且真的没有待审批"无法区分.
-      loadError.value = response.message || '加载待审批列表失败';
+      loadError.value = response.message || t('production.approval_list.display_26563193c534');
     }
   } catch (e) {
     // UX polish (2026-05-20): interceptor toast already covers 4xx/5xx.
-    handleCatchError(e, '加载待审批列表失败,请检查网络');
+    handleCatchError(e, t('production.approval_list.display_d42bc0e637e3'));
     // LIUSHANMEN 生产事故 (2026-09-01): 403 走这条路, allData 保持 []，
     // 页面此前渲染「待审批 0」+「暂无数据」—— 与"确实没有待审批"读数完全相同.
-    loadError.value = getErrorMessage(e, '加载待审批列表失败,请检查网络');
+    loadError.value = getErrorMessage(e, t('production.approval_list.display_d42bc0e637e3'));
   } finally {
     loading.value = false;
     inFlight = false;
@@ -285,7 +292,7 @@ async function confirmApprove() {
   approveSubmitting.value = true;
   try {
     await approveReport(factoryId.value, row.id);
-    ElMessage.success('已通过');
+    ElMessage.success(t('production.approval_list.message_3fa9b684903a'));
     approveDialogVisible.value = false;
     approveTargetRow.value = null;
     loadData();
@@ -297,7 +304,7 @@ async function confirmApprove() {
     // identifiable by err.actionHint OR err.status === 409 — both routes axios already toasted).
     const err = e as { status?: number; actionHint?: string | null } | undefined;
     if (!err || (err.status !== 409 && !err.actionHint)) {
-      ElMessage.error('审批失败');
+      ElMessage.error(t('production.approval_list.message_b3aff95e48b0'));
     }
     // R26 follow-up (reviewer #16 concern #4): only reload on 409 (already-processed
     // race — backend state diverged from UI cache). On 502/network error, loadData()
@@ -333,7 +340,7 @@ async function handleRejectConfirm(reason: string) {
   if (!factoryId.value || !row) return;
   try {
     await rejectReport(factoryId.value, row.id, reason);
-    ElMessage.success('已驳回');
+    ElMessage.success(t('production.approval_list.message_4dbcdec8693b'));
     loadData();
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -352,13 +359,13 @@ async function handleBatchApprove() {
   if (!factoryId.value || selectedIds.value.length === 0 || batchApproveSubmitting.value) return;
   try {
     await ElMessageBox.confirm(
-      `确定批量通过 ${selectedIds.value.length} 条报工记录？`,
-      '批量审批',
-      { type: 'warning', confirmButtonText: '确认批量审批', cancelButtonText: '取消' }
+      t('production.approval_list.display_3dac3e4710df', { count: selectedIds.value.length }),
+      t('production.approval_list.message_17c3c6de31fa'),
+      { type: 'warning', confirmButtonText: t('production.approval_list.confirmbuttontext_313c1f19a2a5'), cancelButtonText: t('production.approval_list.cancelbuttontext_2cd0f3be8738') }
     );
     batchApproveSubmitting.value = true;
     await batchApproveReports(factoryId.value, selectedIds.value);
-    ElMessage.success(`已批量通过 ${selectedIds.value.length} 条`);
+    ElMessage.success(t('production.approval_list.display_e8a8131e6d84', { count: selectedIds.value.length }));
     selectedIds.value = [];
     loadData();
   } catch (e) {
@@ -366,7 +373,7 @@ async function handleBatchApprove() {
     // R26 P1: skip fallback when interceptor handled rich error (same gate as handleApprove).
     const err = e as { status?: number; actionHint?: string | null } | undefined;
     if (!err || (err.status !== 409 && !err.actionHint)) {
-      ElMessage.error('批量审批失败');
+      ElMessage.error(t('production.approval_list.message_2e6dece58e41'));
     }
     // R26 follow-up (reviewer #16 concern #4): only reload on 409 race.
     if (err?.status === 409) loadData();
@@ -413,9 +420,9 @@ function backdateTagType(reportDate: string | null): 'warning' | 'danger' | '' {
 function backdateTagText(reportDate: string | null): string {
   const diff = backdateDays(reportDate);
   if (diff === null || diff >= 0) return '';
-  if (diff === -1) return '补录 T-1';
-  if (diff === -2) return '补录 T-2 极限';
-  return `补录 T${diff} 已锁`;
+  if (diff === -1) return t('production.approval_list.display_16798bbd2ce6');
+  if (diff === -2) return t('production.approval_list.display_62ced8cae997');
+  return t('production.approval_list.display_cdcda2827d00', { diff });
 }
 
 function formatQty(value: number | null | undefined) {
@@ -436,17 +443,17 @@ function formatTimeRange(row: ApprovalItem) {
 }
 
 function reportModeLabel(mode: string | null | undefined) {
-  if (mode === 'MODE_1') return '按工序';
-  if (mode === 'MODE_2') return '按批次';
-  if (mode === 'MODE_3') return '按人头';
+  if (mode === 'MODE_1') return t('production.approval_list.display_5a1f383d7630');
+  if (mode === 'MODE_2') return t('production.approval_list.display_a82e69ffe800');
+  if (mode === 'MODE_3') return t('production.approval_list.display_27d192ae0159');
   return mode || '-';
 }
 
 function reportKindLabel(kind: string | null | undefined) {
-  if (kind === 'INPUT') return '投入';
-  if (kind === 'SEGMENT') return '过程';
-  if (kind === 'OUTPUT') return '完工';
-  return kind || '整合报工';
+  if (kind === 'INPUT') return t('production.approval_list.display_21477bfd41fb');
+  if (kind === 'SEGMENT') return t('production.approval_list.display_15b18a0a2ad9');
+  if (kind === 'OUTPUT') return t('production.approval_list.display_05960c5dff23');
+  return kind || t('production.approval_list.display_0b3632dd17ac');
 }
 
 function taskDisplayId(row: ApprovalItem) {
@@ -474,20 +481,20 @@ function hasProcessDetail(row: ApprovalItem) {
 }
 
 const customFieldLabels: Record<string, string> = {
-  evidenceWorkflow: '录入口径',
-  batchNumber: '生产批次',
-  sampleBoxes: '留样盒数',
-  remainingBoxes: '剩余盒数',
-  trimWeightKg: '料头/损耗kg',
-  byproductText: '副产物说明',
-  upstreamInputKg: '上游投入kg',
-  upstreamOutputKg: '上游产出kg',
-  grossWeightKg: '毛重kg',
-  tareWeightKg: '皮重kg',
-  netWeightKg: '净重kg',
-  laborSegmentsText: '多时段人工',
-  sourceExcel: '来源订单',
-  evidenceFiles: '原始证据文件',
+  evidenceWorkflow: t('production.approval_list.display_1188286bf8f3'),
+  batchNumber: t('production.approval_list.display_c675b0572236'),
+  sampleBoxes: t('production.approval_list.display_128d72f60284'),
+  remainingBoxes: t('production.approval_list.display_4d1a33b4bdb8'),
+  trimWeightKg: t('production.approval_list.display_a994ff5315f3'),
+  byproductText: t('production.approval_list.display_096ebf98aa0d'),
+  upstreamInputKg: t('production.approval_list.display_c6a997f6e69a'),
+  upstreamOutputKg: t('production.approval_list.display_ca1c194f7254'),
+  grossWeightKg: t('production.approval_list.display_6896dd8a3a28'),
+  tareWeightKg: t('production.approval_list.display_da8e60295b0a'),
+  netWeightKg: t('production.approval_list.display_73fe8bc50ce9'),
+  laborSegmentsText: t('production.approval_list.display_c1335a4e6640'),
+  sourceExcel: t('production.approval_list.display_472876096b98'),
+  evidenceFiles: t('production.approval_list.display_0bdfb297bc12'),
 };
 
 function customFieldLabel(key: string) {
@@ -500,7 +507,7 @@ function formatCustomFieldValue(value: unknown) {
     return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
   }
   if (typeof value === 'string') {
-    return value === 'TEXT_INPUT_WITH_MEDIA_EVIDENCE' ? '文字录入 + 照片/视频证据' : value;
+    return value === 'TEXT_INPUT_WITH_MEDIA_EVIDENCE' ? t('production.approval_list.display_0ce9c210a4b5') : value;
   }
   return JSON.stringify(value);
 }
@@ -522,7 +529,7 @@ function isVideoEvidence(url: string): boolean {
   return /\.(mp4|mov|webm)(\?|#|$)/i.test(url) || url.includes('/videos/');
 }
 
-const { t: evidenceText } = useT();
+
 function evidenceLink(url: string, links: unknown) {
   return businessMediaLink(url, links, factoryId.value);
 }
@@ -535,23 +542,86 @@ function evidenceImages(urls: string[], links: unknown): string[] {
     });
 }
 
+const previewOpen = ref(false);
+const previewImages = ref<string[]>([]);
+const previewIndex = ref(0);
+const previewScale = ref(1);
+const previewRotation = ref(0);
+
+function resetEvidenceView() {
+  previewScale.value = 1;
+  previewRotation.value = 0;
+}
+
+function openEvidencePreview(urls: string[], url: string, links: unknown) {
+  previewImages.value = evidenceImages(urls, links);
+  if (!previewImages.value.length) return;
+  previewIndex.value = evidenceImageIndex(urls, url, links);
+  resetEvidenceView();
+  previewOpen.value = true;
+}
+
+function moveEvidencePreview(step: number) {
+  const count = previewImages.value.length;
+  if (count < 2) return;
+  previewIndex.value = (previewIndex.value + step + count) % count;
+  resetEvidenceView();
+}
+
 function evidenceImageIndex(urls: string[], url: string, links: unknown): number {
   const idx = evidenceImages(urls, links).indexOf(evidenceLink(url, links).url ?? '');
   return idx < 0 ? 0 : idx;
 }
+
+const tableDisplay = useBusinessTableColumns({
+  storageKey: 'production-approval-list-0-columns',
+  columns: () => [
+    { key: 'id', get label() { return t('production.approval_list.label_309a9dfb5a09'); } },
+    { key: 'batchTask', get label() { return t('production.approval_list.label_4eb6bd708dfc'); } },
+    { key: 'reporterName', get label() { return t('production.approval_list.label_c6da342818d0'); } },
+    { key: 'reportDate', get label() { return t('production.approval_list.label_194f14b5bc2b'); } },
+    { key: 'productName', get label() { return t('production.approval_list.label_aea82737cc01'); } },
+    { key: 'processCategory', get label() { return t('production.approval_list.label_648cd106a0b7'); } },
+    { key: 'effectiveResult', get label() { return t('production.approval_list.label_fd15989608f3'); } },
+    { key: 'correctionStatus', get label() { return t('production.approval_list.label_682388334972'); } },
+  ],
+  defaults: ['id', 'batchTask', 'reporterName', 'reportDate', 'productName', 'processCategory', 'effectiveResult', 'correctionStatus'],
+  max: 8,
+});
+const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDisplay;
+
+const approvalTableDisplay = useBusinessTableColumns({
+  storageKey: 'production-approval-list-1-columns',
+  columns: () => [
+    { key: 'reporterName', get label() { return t('production.approval_list.label_c6da342818d0'); } },
+    { key: 'reportDate', get label() { return t('production.approval_list.label_194f14b5bc2b'); } },
+    { key: 'productName', get label() { return t('production.approval_list.label_aea82737cc01'); } },
+    { key: 'processCategory', get label() { return t('production.approval_list.label_648cd106a0b7'); } },
+    { key: 'inputQuantity', get label() { return t('production.approval_list.label_21477bfd41fb'); } },
+    { key: 'outputQuantity', get label() { return t('production.approval_list.label_4c97f9db086d'); } },
+    { key: 'totalWorkers', get label() { return t('production.approval_list.label_389485a87c70'); } },
+    { key: 'totalWorkMinutes', get label() { return t('production.approval_list.label_b24c8b905cb4'); } },
+    { key: 'isSupplemental', get label() { return t('production.approval_list.label_ba40014ff496'); } },
+    { key: 'processTaskId', get label() { return t('production.approval_list.label_aa2353039024'); } },
+  ],
+  defaults: ['reporterName', 'reportDate', 'productName', 'processCategory', 'inputQuantity', 'outputQuantity', 'totalWorkers', 'totalWorkMinutes', 'isSupplemental', 'processTaskId'],
+  max: 10,
+});
+const { visibleKeys: approvalTableDisplayKeys, columns: approvalTableDisplayColumns } = approvalTableDisplay;
 </script>
 
 <template>
   <div class="page-container">
-    <el-card>
+    <UCard>
       <div class="toolbar">
         <div class="toolbar-left">
-          <h2 style="margin: 0">报工审批</h2>
-          <el-tag :type="loadError ? 'danger' : 'warning'">待审批 {{ loadError ? '—' : allData.length }}</el-tag>
+          <h2 style="margin: 0">{{ t('production.approval_list.text_d1e768e8860f') }}</h2>
+          <CompatTag :type="loadError ? 'danger' : 'warning'">{{ t('production.approval_list.text_dcb49342a5e5') }} {{ loadError ? '—' : allData.length }}</CompatTag>
         </div>
         <div class="toolbar-right">
-          <el-button :icon="Refresh" @click="loadData" />
-          <el-button
+          <UButton icon="i-lucide-refresh-cw" variant="outline" color="neutral"
+            :aria-label="t('production.approval_list.refresh')" @click="loadData" />
+          <CompatButton
             v-if="canApproveReports && selectedIds.length > 0"
             type="success"
             :icon="Check"
@@ -559,160 +629,177 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
             :disabled="batchApproveSubmitting"
             @click="handleBatchApprove"
           >
-            批量通过 ({{ selectedIds.length }})
-          </el-button>
+            {{ t('production.approval_list.action_0afab0ef6993') }}{{ selectedIds.length }})
+          </CompatButton>
         </div>
       </div>
       <!-- LIUSHANMEN 生产事故 (2026-09-01): 加载失败(如 403)时不能只剩「待审批 0」+「暂无数据」，
            那与「确实没有待审批」是同一个画面。这里显式喊出来，且不claim为空。 -->
-      <el-alert
+      <CompatAlert
         v-if="loadError"
         class="load-error"
         type="error"
         :closable="false"
-        title="待审批列表加载失败 —— 以下不代表「暂无待审批」"
+        :title="t('production.approval_list.title_ad81704fcb13')"
         style="margin-top: 12px"
       >
         <template #default>
           <span>{{ loadError }}</span>
-          <el-button link type="primary" @click="loadData">重新加载</el-button>
+          <UButton variant="link" color="primary" @click="loadData">{{ t('production.approval_list.action_7bdd5ce1e298') }}</UButton>
         </template>
-      </el-alert>
-    </el-card>
+      </CompatAlert>
+    </UCard>
 
-    <el-card v-if="canCorrectReports" class="correction-card" style="margin-top: 16px">
+    <UCard v-if="canCorrectReports" class="correction-card" style="margin-top: 16px">
       <template #header>
         <div class="correction-heading">
           <div>
-            <h3>报工核对 / 修正</h3>
-            <p>只修正结果字段；投入与库存差异请走退补料或盘点。提交后先审批，批准前原值继续有效。</p>
+            <h3>{{ t('production.approval_list.text_286501acb544') }}</h3>
+            <p>{{ t('production.approval_list.text_fff1b360cd6c') }}</p>
           </div>
-          <el-button :icon="Refresh" :loading="correctionLoading" @click="loadCorrectableReports">刷新核对列表</el-button>
+          <CompatButton :icon="Refresh" :loading="correctionLoading" @click="loadCorrectableReports">{{ t('production.approval_list.action_686aac5a5518') }}</CompatButton>
         </div>
       </template>
-      <el-alert
+      <CompatAlert
         v-if="correctionLoadError"
         class="load-error"
         type="error"
         :closable="false"
-        title="报工核对列表加载失败 —— 以下不代表「无未结单报工」"
+        :title="t('production.approval_list.title_5710e1f55ef5')"
         style="margin-bottom: 12px"
       >
         <template #default>
           <span>{{ correctionLoadError }}</span>
-          <el-button link type="primary" @click="loadCorrectableReports">重新加载</el-button>
+          <UButton variant="link" color="primary" @click="loadCorrectableReports">{{ t('production.approval_list.action_7bdd5ce1e298') }}</UButton>
         </template>
-      </el-alert>
-      <el-table
-        v-loading="correctionLoading"
+      </CompatAlert>
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector
+          v-model="tableDisplayKeys"
+          :columns="tableDisplayColumns"
+          :max="8"
+          @reset="tableDisplay.reset"
+        />
+      </div>
+      <CompatTable class="business-list-table"
+        :loading="correctionLoading"
         :data="correctableReports"
         row-key="id"
         stripe
-        :empty-text="correctionLoadError ? '加载失败，数据未知' : '暂无未结单报工'"
+        :empty-text="correctionLoadError ? t('production.approval_list.empty_text_934dd2d42efb') : t('production.approval_list.empty_text_535539379c1d')"
       >
-        <el-table-column type="expand" width="44">
+        <CompatTableColumn type="expand" width="44">
           <template #default="{ row }">
             <div v-if="row.lastCorrection" class="correction-audit">
-              <el-alert
-                :title="row.lastCorrection.status === 'PENDING_APPROVAL' ? '待审批：当前有效值仍为原报工' : correctionStatusText(row)"
+              <CompatAlert
+                :title="row.lastCorrection.status === 'PENDING_APPROVAL' ? t('production.approval_list.title_6210c2704134') : correctionStatusText(row)"
                 :type="correctionStatusType(row)"
                 :closable="false"
                 show-icon
               />
               <div v-for="correction in row.corrections || [row.lastCorrection]" :key="correction.id" class="correction-history-item">
-                <el-descriptions :column="3" border size="small">
-                  <el-descriptions-item label="审批状态">{{ correction.status }}</el-descriptions-item>
-                  <el-descriptions-item label="修正原因" :span="2">{{ correction.reason }}</el-descriptions-item>
-                  <el-descriptions-item label="实际产出">{{ formatQty(correction.originalOutputQuantity) }} → {{ formatQty(correction.proposedOutputQuantity) }}</el-descriptions-item>
-                  <el-descriptions-item label="良品">{{ formatQty(correction.originalGoodQuantity) }} → {{ formatQty(correction.proposedGoodQuantity) }}</el-descriptions-item>
-                  <el-descriptions-item label="不良品">{{ formatQty(correction.originalDefectQuantity) }} → {{ formatQty(correction.proposedDefectQuantity) }}</el-descriptions-item>
-                  <el-descriptions-item label="人数">{{ correction.originalTotalWorkers ?? '-' }} → {{ correction.proposedTotalWorkers ?? '-' }}</el-descriptions-item>
-                  <el-descriptions-item label="工时(分钟)">{{ correction.originalTotalWorkMinutes ?? '-' }} → {{ correction.proposedTotalWorkMinutes ?? '-' }}</el-descriptions-item>
-                  <el-descriptions-item label="审批实例">{{ correction.workflowInstanceId || '-' }}</el-descriptions-item>
-                  <el-descriptions-item label="修正人">{{ correction.submittedByName || `用户 ${correction.submittedBy}` }}</el-descriptions-item>
-                  <el-descriptions-item label="修正时间">{{ correction.submittedAt }}</el-descriptions-item>
-                  <el-descriptions-item label="审批意见">{{ correction.decisionNotes || '-' }}</el-descriptions-item>
-                  <el-descriptions-item label="备注" :span="3">{{ correction.originalNotes || '-' }} → {{ correction.proposedNotes || '-' }}</el-descriptions-item>
-                </el-descriptions>
+                <CompatDescriptions :column="3" border size="small">
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_5d9f1d27b14c')">{{ correction.status }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_2d7ddcf8d90e')" :span="2">{{ correction.reason }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_60b6b37831c2')">{{ formatQty(correction.originalOutputQuantity) }} → {{ formatQty(correction.proposedOutputQuantity) }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_32c7506624af')">{{ formatQty(correction.originalGoodQuantity) }} → {{ formatQty(correction.proposedGoodQuantity) }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_cdfad7941f8e')">{{ formatQty(correction.originalDefectQuantity) }} → {{ formatQty(correction.proposedDefectQuantity) }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_389485a87c70')">{{ correction.originalTotalWorkers ?? '-' }} → {{ correction.proposedTotalWorkers ?? '-' }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_79dd8662d4e2')">{{ correction.originalTotalWorkMinutes ?? '-' }} → {{ correction.proposedTotalWorkMinutes ?? '-' }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_f659bbd2ffe4')">{{ correction.workflowInstanceId || '-' }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_26ea2cc16c56')">{{ correction.submittedByName || t('production.approval_list.display_dc1f83e6dc15', { id: correction.submittedBy }) }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_7c1304165299')">{{ correction.submittedAt }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_97d012369eab')">{{ correction.decisionNotes || '-' }}</CompatDescriptionsItem>
+                  <CompatDescriptionsItem :label="t('production.approval_list.label_daede9881787')" :span="3">{{ correction.originalNotes || '-' }} → {{ correction.proposedNotes || '-' }}</CompatDescriptionsItem>
+                </CompatDescriptions>
               </div>
             </div>
-            <el-empty v-else description="该报工尚无修正记录" :image-size="48" />
+            <CompatEmpty v-else :description="t('production.approval_list.description_cc7cdd1dc6e4')" :image-size="48" />
           </template>
-        </el-table-column>
-        <el-table-column prop="id" label="报工 ID" width="95" />
-        <el-table-column label="批次 / 任务" min-width="150">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('id')" key="id" prop="id" :label="t('production.approval_list.label_309a9dfb5a09')" width="95" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('batchTask')" key="batchTask" :label="t('production.approval_list.label_4eb6bd708dfc')" min-width="150">
           <template #default="{ row }">
             {{ row.batchId ?? '-' }} / {{ row.workProcessTaskId ?? '-' }}
           </template>
-        </el-table-column>
-        <el-table-column prop="reporterName" label="报工人" width="100" />
-        <el-table-column prop="reportDate" label="报工日期" width="120" />
-        <el-table-column prop="productName" label="产品" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="processCategory" label="工序" min-width="110" />
-        <el-table-column label="当前有效结果" min-width="250">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('reporterName')" key="reporterName" prop="reporterName" :label="t('production.approval_list.label_c6da342818d0')" width="100" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('reportDate')" key="reportDate" prop="reportDate" :label="t('production.approval_list.label_194f14b5bc2b')" width="120" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('productName')" key="productName" prop="productName" :label="t('production.approval_list.label_aea82737cc01')" min-width="120" show-overflow-tooltip />
+        <CompatTableColumn v-if="tableDisplay.isVisible('processCategory')" key="processCategory" prop="processCategory" :label="t('production.approval_list.label_648cd106a0b7')" min-width="110" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('effectiveResult')" key="effectiveResult" :label="t('production.approval_list.label_fd15989608f3')" min-width="250">
           <template #default="{ row }">
-            产出 {{ formatQty(row.outputQuantity) }} · 良品 {{ formatQty(row.goodQuantity) }} · 不良 {{ formatQty(row.defectQuantity) }} · {{ correctionKindLabel(row.reportKind) }} · {{ trustedCorrectionUnit(row) }}
+            {{ t('production.approval_list.text_4c97f9db086d') }} {{ formatQty(row.outputQuantity) }} {{ t('production.approval_list.text_c1f1d5b50d50') }} {{ formatQty(row.goodQuantity) }} {{ t('production.approval_list.text_6427dd15ced0') }} {{ formatQty(row.defectQuantity) }} · {{ correctionKindLabel(row.reportKind) }} · {{ trustedCorrectionUnit(row) }}
           </template>
-        </el-table-column>
-        <el-table-column label="修正状态" min-width="150">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('correctionStatus')" key="correctionStatus" :label="t('production.approval_list.label_682388334972')" min-width="150">
           <template #default="{ row }">
-            <el-tag :type="correctionStatusType(row)">{{ correctionStatusText(row) }}</el-tag>
+            <CompatTag :type="correctionStatusType(row)">{{ correctionStatusText(row) }}</CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column v-if="canCorrectReports" label="操作" width="130" fixed="right">
+        </CompatTableColumn>
+        <CompatTableColumn key="actions" v-if="canCorrectReports" :label="t('production.approval_list.label_ed31fbb483ee')" width="130" fixed="right">
           <template #default="{ row }">
-            <el-button
-              type="primary"
-              text
+            <UButton
+              color="primary"
+              variant="ghost"
               :disabled="hasPendingCorrection(row) || !correctionKindAllowed(row)"
               @click="openCorrection(row)"
-            >核对修正</el-button>
+            >{{ t('production.approval_list.action_07e21d661ce0') }}</UButton>
           </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+        </CompatTableColumn>
+      </CompatTable>
+    </UCard>
 
-    <el-card style="margin-top: 16px">
+    <UCard style="margin-top: 16px">
       <!-- 筛选: 按当前待审批队列里实际存在的 报工模式/报工阶段/工序 生成选项, 非固定枚举 -->
       <div class="filter-bar">
-        <el-select v-model="filterReportMode" placeholder="全部报工模式" clearable style="width: 140px" @change="handleFilterChange">
-          <el-option v-for="opt in reportModeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-        </el-select>
-        <el-select v-model="filterReportKind" placeholder="全部报工阶段" clearable style="width: 140px" @change="handleFilterChange">
-          <el-option v-for="opt in reportKindOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-        </el-select>
-        <el-select v-model="filterProcessCategory" placeholder="全部工序" clearable style="width: 140px" @change="handleFilterChange">
-          <el-option v-for="cat in processCategoryOptions" :key="cat" :label="cat" :value="cat" />
-        </el-select>
-        <el-button :icon="Refresh" @click="handleFilterReset">重置</el-button>
+        <CompatSelect v-model="filterReportMode" :placeholder="t('production.approval_list.placeholder_1c12c6664a7e')" clearable style="width: 140px" @change="handleFilterChange">
+          <CompatOption v-for="opt in reportModeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+        </CompatSelect>
+        <CompatSelect v-model="filterReportKind" :placeholder="t('production.approval_list.placeholder_e6b04662ee98')" clearable style="width: 140px" @change="handleFilterChange">
+          <CompatOption v-for="opt in reportKindOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+        </CompatSelect>
+        <CompatSelect v-model="filterProcessCategory" :placeholder="t('production.approval_list.placeholder_814c40af3839')" clearable style="width: 140px" @change="handleFilterChange">
+          <CompatOption v-for="cat in processCategoryOptions" :key="cat" :label="cat" :value="cat" />
+        </CompatSelect>
+        <CompatButton :icon="Refresh" @click="handleFilterReset">{{ t('production.approval_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
-      <el-table
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector
+          v-model="approvalTableDisplayKeys"
+          :columns="approvalTableDisplayColumns"
+          :max="10"
+          @reset="approvalTableDisplay.reset"
+        />
+      </div>
+      <CompatTable class="business-list-table"
         :data="tableData"
-        v-loading="loading"
+        :loading="loading"
         row-key="id"
         stripe
-        :empty-text="loadError ? '加载失败，数据未知，请点击右上角刷新重试' : '暂无待审批数据'"
+        :empty-text="loadError ? t('production.approval_list.empty_text_4b47ebd14c23') : t('production.approval_list.empty_text_dd5ee8c6f218')"
         @selection-change="handleSelectionChange"
+        clear-selection-on-data-change
       >
-        <el-table-column type="selection" width="50" />
-        <el-table-column type="expand" width="44">
+        <CompatTableColumn type="selection" width="50" />
+        <CompatTableColumn type="expand" width="44">
           <template #default="{ row }">
             <div class="report-detail">
-              <el-descriptions :column="3" border size="small">
-                <el-descriptions-item label="产品">{{ row.productName || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="投入量">{{ formatQty(row.inputQuantity) }}</el-descriptions-item>
-                <el-descriptions-item label="产出量">{{ formatQty(row.outputQuantity) }}</el-descriptions-item>
-                <el-descriptions-item label="人数">{{ row.totalWorkers ?? '-' }}</el-descriptions-item>
-                <el-descriptions-item label="工时分钟">{{ row.totalWorkMinutes ?? '-' }}</el-descriptions-item>
-                <el-descriptions-item label="工序时间">{{ formatTimeRange(row) }}</el-descriptions-item>
-                <el-descriptions-item label="报工模式">{{ reportModeLabel(row.reportMode) }}</el-descriptions-item>
-                <el-descriptions-item label="报工阶段">{{ reportKindLabel(row.reportKind) }}</el-descriptions-item>
-                <el-descriptions-item label="来源WIP">{{ row.sourceWipNo || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="任务ID">{{ taskDisplayId(row) }}</el-descriptions-item>
-                <el-descriptions-item label="证据数量">{{ row.photos?.length ?? 0 }}</el-descriptions-item>
-                <el-descriptions-item label="备注" :span="3">{{ row.notes || '-' }}</el-descriptions-item>
-                <el-descriptions-item v-if="hasProcessDetail(row)" label="过程报工明细" :span="3">
+              <CompatDescriptions :column="3" border size="small">
+                <CompatDescriptionsItem :label="t('production.approval_list.label_aea82737cc01')">{{ row.productName || '-' }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_fda1fc944c20')">{{ formatQty(row.inputQuantity) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_4d19b5c73a0f')">{{ formatQty(row.outputQuantity) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_389485a87c70')">{{ row.totalWorkers ?? '-' }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_4391a355f1d7')">{{ row.totalWorkMinutes ?? '-' }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_a6ed6bd8c536')">{{ formatTimeRange(row) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_32ac10e7e9ae')">{{ reportModeLabel(row.reportMode) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_a519042486b2')">{{ reportKindLabel(row.reportKind) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_5bb9f7d04555')">{{ row.sourceWipNo || '-' }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_aa2353039024')">{{ taskDisplayId(row) }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_1ae45e7ad841')">{{ row.photos?.length ?? 0 }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_daede9881787')" :span="3">{{ row.notes || '-' }}</CompatDescriptionsItem>
+                <CompatDescriptionsItem v-if="hasProcessDetail(row)" :label="t('production.approval_list.label_f1301b3b8cf7')" :span="3">
                   <div class="process-detail-block">
                     <div v-if="row.laborSegments?.length" class="process-segments">
                       <div
@@ -720,57 +807,57 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
                         :key="idx"
                         class="process-segment-line"
                       >
-                        <el-tag size="small" effect="plain">第 {{ idx + 1 }} 段</el-tag>
+                        <UBadge size="sm" variant="outline">{{ t('production.approval_list.text_af50a0fe2a50') }} {{ Number(idx) + 1 }} {{ t('production.approval_list.text_0477dbbdee99') }}</UBadge>
                         <span>{{ textValue(seg.startTime) }}~{{ textValue(seg.endTime) }}</span>
-                        <span>{{ textValue(seg.headcount) }} 人</span>
-                        <span>处理 {{ segmentQty(seg, 'processedQuantity', 'processedUnit') }}</span>
-                        <span>阶段产出 {{ segmentQty(seg, 'stageOutputQuantity', 'stageOutputUnit') }}</span>
-                        <span>过程损耗 {{ segmentQty(seg, 'segmentWasteQuantity', 'segmentWasteUnit') }}</span>
-                        <span v-if="seg.note">备注 {{ textValue(seg.note) }}</span>
+                        <span>{{ textValue(seg.headcount) }} {{ t('production.approval_list.text_50f5d65d5729') }}</span>
+                        <span>{{ t('production.approval_list.text_e99a6717b691') }} {{ segmentQty(seg, 'processedQuantity', 'processedUnit') }}</span>
+                        <span>{{ t('production.approval_list.text_0e746c399587') }} {{ segmentQty(seg, 'stageOutputQuantity', 'stageOutputUnit') }}</span>
+                        <span>{{ t('production.approval_list.text_acd342114eb1') }} {{ segmentQty(seg, 'segmentWasteQuantity', 'segmentWasteUnit') }}</span>
+                        <span v-if="seg.note">{{ t('production.approval_list.text_daede9881787') }} {{ textValue(seg.note) }}</span>
                       </div>
                     </div>
                     <div v-if="row.byproducts?.length" class="custom-field-tags">
-                      <el-tag
+                      <UBadge
                         v-for="(bp, idx) in row.byproducts"
                         :key="idx"
-                        type="warning"
-                        effect="plain"
+                        color="warning"
+                        variant="outline"
                         class="custom-field-tag"
                       >
-                        副产物 {{ textValue(bp.name) }}: {{ formatQty(Number(bp.quantity)) }} {{ displayProcessUnit(bp.unit) }}
-                      </el-tag>
+                        {{ t('production.approval_list.text_429a76426c21') }} {{ textValue(bp.name) }}: {{ formatQty(Number(bp.quantity)) }} {{ displayProcessUnit(bp.unit) }}
+                      </UBadge>
                     </div>
                     <div class="custom-field-tags">
-                      <el-tag v-if="row.wasteQuantity !== null && row.wasteQuantity !== undefined" type="danger" effect="plain" class="custom-field-tag">
-                        完工损耗: {{ formatQty(row.wasteQuantity) }}
-                      </el-tag>
-                      <el-tag v-if="row.sampleRetainQuantity !== null && row.sampleRetainQuantity !== undefined" type="info" effect="plain" class="custom-field-tag">
-                        留样: {{ row.sampleRetainQuantity }}
-                      </el-tag>
+                      <UBadge v-if="row.wasteQuantity !== null && row.wasteQuantity !== undefined" color="error" variant="outline" class="custom-field-tag">
+                        {{ t('production.approval_list.text_7e75e1f1683c') }} {{ formatQty(row.wasteQuantity) }}
+                      </UBadge>
+                      <UBadge v-if="row.sampleRetainQuantity !== null && row.sampleRetainQuantity !== undefined" color="info" variant="outline" class="custom-field-tag">
+                        {{ t('production.approval_list.text_059afa762515') }} {{ row.sampleRetainQuantity }}
+                      </UBadge>
                     </div>
                   </div>
-                </el-descriptions-item>
-                <el-descriptions-item label="文字录入明细" :span="3">
+                </CompatDescriptionsItem>
+                <CompatDescriptionsItem :label="t('production.approval_list.label_bf1174d36086')" :span="3">
                   <div v-if="customFieldEntries(row).length" class="custom-field-tags">
-                    <el-tag
+                    <UBadge
                       v-for="item in customFieldEntries(row)"
                       :key="item.key"
-                      type="info"
-                      effect="plain"
+                      color="info"
+                      variant="outline"
                       class="custom-field-tag"
                     >
                       {{ item.label }}: {{ item.value }}
-                    </el-tag>
+                    </UBadge>
                   </div>
                   <span v-else>-</span>
-                </el-descriptions-item>
-              </el-descriptions>
+                </CompatDescriptionsItem>
+              </CompatDescriptions>
               <div class="evidence-panel">
-                <div class="evidence-title">现场证据</div>
+                <div class="evidence-title">{{ t('production.approval_list.text_388496423776') }}</div>
                 <div v-if="row.photos && row.photos.length" class="evidence-media">
                   <template v-for="(url, i) in row.photos" :key="i">
                     <span v-if="!evidenceLink(url, row.photoDisplay).url" role="status">
-                      {{ evidenceLink(url, row.photoDisplay).error || evidenceText('common.attachmentlist.previewUnavailable') }}
+                      {{ evidenceLink(url, row.photoDisplay).error || t('common.attachmentlist.previewUnavailable') }}
                     </span>
                     <video
                       v-else-if="isVideoEvidence(url)"
@@ -778,73 +865,73 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
                       class="evidence-item"
                       controls
                     />
-                    <el-image
+                    <button
                       v-else
-                      :src="evidenceLink(url, row.photoDisplay).url"
-                      fit="cover"
-                      :preview-src-list="evidenceImages(row.photos, row.photoDisplay)"
-                      :initial-index="evidenceImageIndex(row.photos, url, row.photoDisplay)"
+                      type="button"
                       class="evidence-item"
-                      preview-teleported
-                    />
+                      :aria-label="t('production.approval_list.previewEvidence')"
+                      @click="openEvidencePreview(row.photos, url, row.photoDisplay)"
+                    >
+                      <img :src="evidenceLink(url, row.photoDisplay).url" alt="" class="size-full object-cover" />
+                    </button>
                   </template>
                 </div>
-                <div v-else class="evidence-empty">暂无现场证据</div>
+                <div v-else class="evidence-empty">{{ t('production.approval_list.text_feab6cdfe251') }}</div>
               </div>
             </div>
           </template>
-        </el-table-column>
-        <el-table-column prop="reporterName" label="报工人" width="100" />
-        <el-table-column prop="reportDate" label="报工日期" width="160">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('reporterName')" key="reporterName" prop="reporterName" :label="t('production.approval_list.label_c6da342818d0')" width="100" />
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('reportDate')" key="reportDate" prop="reportDate" :label="t('production.approval_list.label_194f14b5bc2b')" width="160">
           <template #default="{ row }">
             <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
               <span>{{ formatDate(row.reportDate) }}</span>
-              <el-tooltip
+              <CompatTooltip
                 v-if="backdateTagType(row.reportDate)"
                 :content="backdateTagType(row.reportDate) === 'danger'
-                  ? 'T-3 及更早已锁死，后端将拒绝此报工。请联系主管通过 ERP 后台处理。'
-                  : 'T-1 ~ T-2 补录窗口内，可正常审批。'"
+                  ? t('production.approval_list.content_708009240a0c')
+                  : t('production.approval_list.content_50c31338a658')"
                 placement="top"
               >
-                <el-tag
+                <CompatTag
                   :type="backdateTagType(row.reportDate)"
                   size="small"
                   style="cursor:default"
-                >{{ backdateTagText(row.reportDate) }}</el-tag>
-              </el-tooltip>
+                >{{ backdateTagText(row.reportDate) }}</CompatTag>
+              </CompatTooltip>
             </div>
           </template>
-        </el-table-column>
-        <el-table-column prop="productName" label="产品" min-width="120" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('productName')" key="productName" prop="productName" :label="t('production.approval_list.label_aea82737cc01')" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ row.productName || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="processCategory" label="工序" min-width="110" show-overflow-tooltip />
-        <el-table-column prop="inputQuantity" label="投入" width="90">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('processCategory')" key="processCategory" prop="processCategory" :label="t('production.approval_list.label_648cd106a0b7')" min-width="110" show-overflow-tooltip />
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('inputQuantity')" key="inputQuantity" prop="inputQuantity" :label="t('production.approval_list.label_21477bfd41fb')" width="90">
           <template #default="{ row }">{{ formatQty(row.inputQuantity) }}</template>
-        </el-table-column>
-        <el-table-column prop="outputQuantity" label="产出" width="90">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('outputQuantity')" key="outputQuantity" prop="outputQuantity" :label="t('production.approval_list.label_4c97f9db086d')" width="90">
           <template #default="{ row }">
             <span :class="{ 'text-warning': row.isSupplemental }">
               {{ formatQty(row.outputQuantity) }}
             </span>
           </template>
-        </el-table-column>
-        <el-table-column prop="totalWorkers" label="人数" width="80">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('totalWorkers')" key="totalWorkers" prop="totalWorkers" :label="t('production.approval_list.label_389485a87c70')" width="80">
           <template #default="{ row }">{{ row.totalWorkers ?? '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="totalWorkMinutes" label="工时" width="80">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('totalWorkMinutes')" key="totalWorkMinutes" prop="totalWorkMinutes" :label="t('production.approval_list.label_b24c8b905cb4')" width="80">
           <template #default="{ row }">{{ row.totalWorkMinutes ?? '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="isSupplemental" label="类型" width="80">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('isSupplemental')" key="isSupplemental" prop="isSupplemental" :label="t('production.approval_list.label_ba40014ff496')" width="80">
           <template #default="{ row }">
-            <el-tag v-if="row.isSupplemental" type="warning" size="small">补报</el-tag>
-            <el-tag v-else type="info" size="small">正常</el-tag>
+            <UBadge variant="soft" v-if="row.isSupplemental" color="warning" size="sm">{{ t('production.approval_list.text_63e56f902834') }}</UBadge>
+            <UBadge variant="soft" v-else color="info" size="sm">{{ t('production.approval_list.text_296de0e31f8c') }}</UBadge>
           </template>
-        </el-table-column>
-        <el-table-column prop="processTaskId" label="任务ID" width="120" show-overflow-tooltip />
-        <el-table-column label="操作" width="160" fixed="right" v-if="canApproveReports">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="approvalTableDisplay.isVisible('processTaskId')" key="processTaskId" prop="processTaskId" :label="t('production.approval_list.label_aa2353039024')" width="120" show-overflow-tooltip />
+        <CompatTableColumn key="actions" :label="t('production.approval_list.label_ed31fbb483ee')" width="160" fixed="right" v-if="canApproveReports">
           <template #default="{ row }">
-            <el-button
+            <CompatButton
               type="success"
               text
               size="small"
@@ -852,16 +939,46 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
               :disabled="approveSubmitting && approveTargetRow?.id === row.id"
               @click="handleApprove(row)"
             >
-              通过
-            </el-button>
-            <el-button type="danger" text size="small" :icon="Close" @click="handleReject(row)">
-              驳回
-            </el-button>
+              {{ t('production.approval_list.action_1e9f2561b7cf') }}
+            </CompatButton>
+            <CompatButton type="danger" text size="small" :icon="Close" @click="handleReject(row)">
+              {{ t('production.approval_list.action_089e6ed3f55f') }}
+            </CompatButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
+      <UModal v-model:open="previewOpen" :title="t('production.approval_list.previewEvidence')"
+        :ui="{ content: 'sm:max-w-5xl' }">
+        <template #body>
+          <div class="grid gap-3" @keydown.left.prevent="moveEvidencePreview(-1)" @keydown.right.prevent="moveEvidencePreview(1)">
+            <div class="overflow-auto">
+              <img :src="previewImages[previewIndex]" :alt="t('production.approval_list.previewEvidence')"
+                class="mx-auto max-h-[65vh] max-w-full object-contain"
+                :style="{ transform: `scale(${previewScale}) rotate(${previewRotation}deg)` }" />
+            </div>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <UButton icon="i-lucide-zoom-out" variant="outline" color="neutral"
+                :aria-label="t('production.approval_list.zoomOutEvidence')" :disabled="previewScale <= 0.5"
+                @click="previewScale -= 0.25" />
+              <UButton icon="i-lucide-zoom-in" variant="outline" color="neutral"
+                :aria-label="t('production.approval_list.zoomInEvidence')" :disabled="previewScale >= 3"
+                @click="previewScale += 0.25" />
+              <UButton icon="i-lucide-rotate-ccw" variant="outline" color="neutral"
+                :aria-label="t('production.approval_list.rotateLeftEvidence')" @click="previewRotation -= 90" />
+              <UButton icon="i-lucide-rotate-cw" variant="outline" color="neutral"
+                :aria-label="t('production.approval_list.rotateRightEvidence')" @click="previewRotation += 90" />
+              <UButton variant="outline" color="neutral" @click="resetEvidenceView">{{ t('production.approval_list.resetEvidence') }}</UButton>
+            </div>
+            <div v-if="previewImages.length > 1" class="flex items-center justify-center gap-3">
+              <UButton variant="outline" @click="moveEvidencePreview(-1)">{{ t('production.approval_list.previousEvidence') }}</UButton>
+              <span>{{ previewIndex + 1 }} / {{ previewImages.length }}</span>
+              <UButton variant="outline" @click="moveEvidencePreview(1)">{{ t('production.approval_list.nextEvidence') }}</UButton>
+            </div>
+          </div>
+        </template>
+      </UModal>
 
-      <el-pagination
+      <CompatPagination
         v-if="filteredData.length > 0"
         style="margin-top: 16px; justify-content: flex-end"
         :current-page="pagination.page"
@@ -870,13 +987,13 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
         layout="total, prev, pager, next"
         @current-change="handlePageChange"
       />
-    </el-card>
+    </UCard>
 
     <!-- C-OPINION-1: 驳回意见弹框 (R3 必选 dropdown + R2 context line) -->
     <OpinionInputDialog
       v-if="factoryId"
       v-model:visible="rejectDialogVisible"
-      title="驳回报工"
+      :title="t('production.approval_list.title_e4d5460353da')"
       :context-line="
         rejectTargetRow
           ? `${rejectTargetRow.reporterName ?? '?'} - ${rejectTargetRow.processCategory ?? '?'} (${formatDate(rejectTargetRow.reportDate)})`
@@ -884,110 +1001,110 @@ function evidenceImageIndex(urls: string[], url: string, links: unknown): number
       "
       :factory-id="factoryId"
       decision-type="CUSTOM"
-      other-placeholder="请输入驳回原因"
-      confirm-text="驳回"
+      :other-placeholder="t('production.approval_list.display_70f54f6d21e4')"
+      :confirm-text="t('production.approval_list.display_089e6ed3f55f')"
       @confirm="handleRejectConfirm"
     />
 
     <!-- fool-proof-design.md Rule 1+2: 通过前必先展示完整上下文再确认, 不可一键秒批.
          镜像 production/batches/detail.vue「申请撤回整单」弹框的 el-alert 上下文 pattern. -->
-    <el-dialog
+    <CompatDialog
       v-model="approveDialogVisible"
-      title="确认审批通过"
+      :title="t('production.approval_list.title_417c2afc004e')"
       width="480px"
       :close-on-click-modal="false"
       :close-on-press-escape="!approveSubmitting"
       destroy-on-close
       @close="cancelApprove"
     >
-      <el-alert
+      <CompatAlert
         v-if="approveTargetRow"
-        :title="`${approveTargetRow.productName || '产品未知'} - ${approveTargetRow.processCategory || '工序未知'}`"
+        :title="`${approveTargetRow.productName || t('production.approval_list.display_922c6de33065')} - ${approveTargetRow.processCategory || t('production.approval_list.display_a9197b51610b')}`"
         type="warning"
         :closable="false"
         show-icon
       >
         <template #default>
           <div class="approve-context">
-            <span>报工人: <strong>{{ approveTargetRow.reporterName || '-' }}</strong></span>
-            <span>报工日期: <strong>{{ formatDate(approveTargetRow.reportDate) }}</strong></span>
-            <span>投入量: <strong>{{ formatQty(approveTargetRow.inputQuantity) }}</strong></span>
-            <span>产出量: <strong>{{ formatQty(approveTargetRow.outputQuantity) }}</strong></span>
-            <span>人数: <strong>{{ approveTargetRow.totalWorkers ?? '-' }}</strong></span>
-            <span>工时(分钟): <strong>{{ approveTargetRow.totalWorkMinutes ?? '-' }}</strong></span>
+            <span>{{ t('production.approval_list.text_f764014d78c3') }} <strong>{{ approveTargetRow.reporterName || '-' }}</strong></span>
+            <span>{{ t('production.approval_list.text_c4d9a3c13b19') }} <strong>{{ formatDate(approveTargetRow.reportDate) }}</strong></span>
+            <span>{{ t('production.approval_list.text_2078b1ea1557') }} <strong>{{ formatQty(approveTargetRow.inputQuantity) }}</strong></span>
+            <span>{{ t('production.approval_list.text_4889f0b55d8d') }} <strong>{{ formatQty(approveTargetRow.outputQuantity) }}</strong></span>
+            <span>{{ t('production.approval_list.text_3a748d4b0bd2') }} <strong>{{ approveTargetRow.totalWorkers ?? '-' }}</strong></span>
+            <span>{{ t('production.approval_list.text_09c4d3a4784e') }} <strong>{{ approveTargetRow.totalWorkMinutes ?? '-' }}</strong></span>
           </div>
         </template>
-      </el-alert>
-      <el-alert
+      </CompatAlert>
+      <CompatAlert
         style="margin-top:12px"
-        title="审批通过后将计入下游成本/工资核算，不可撤销（如需撤销请到「报工撤回」流程重新审批）。"
+        :title="t('production.approval_list.title_0c3719a3fe66')"
         type="info"
         :closable="false"
         show-icon
       />
       <template #footer>
         <div style="display:flex;justify-content:flex-end;gap:8px">
-          <el-button :disabled="approveSubmitting" @click="cancelApprove">取消</el-button>
-          <el-button
-            type="success"
+          <UButton color="neutral" variant="outline" :disabled="approveSubmitting" @click="cancelApprove">{{ t('production.approval_list.action_2cd0f3be8738') }}</UButton>
+          <UButton
+            color="success"
             :loading="approveSubmitting"
             :disabled="approveSubmitting"
             @click="confirmApprove"
-          >确认审批通过</el-button>
+          >{{ t('production.approval_list.action_417c2afc004e') }}</UButton>
         </div>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog
+    <CompatDialog
       v-model="correctionDialogVisible"
-      title="报工核对修正"
+      :title="t('production.approval_list.title_f9b04f664004')"
       width="720px"
       :close-on-click-modal="false"
       :close-on-press-escape="!correctionSubmitting"
       destroy-on-close
     >
       <template v-if="correctionTarget">
-        <el-alert
-          title="只修改报工结果。审批通过前，下方原始值仍是结单以外的当前有效事实；投入与库存不会在这里改变。"
+        <CompatAlert
+          :title="t('production.approval_list.title_2deb5040a0b8')"
           type="warning"
           :closable="false"
           show-icon
         />
-        <el-descriptions :column="3" border size="small" style="margin-top: 12px">
-          <el-descriptions-item label="报工人">{{ correctionTarget.reporterName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="产品">{{ correctionTarget.productName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="工序">{{ correctionTarget.processCategory || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="报工 ID">{{ correctionTarget.id }}</el-descriptions-item>
-          <el-descriptions-item label="批次 ID">{{ correctionTarget.batchId ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="任务 ID">{{ correctionTarget.workProcessTaskId ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="报工阶段">{{ correctionKindLabel(correctionTarget.reportKind) }}</el-descriptions-item>
-          <el-descriptions-item label="可信产出单位">{{ trustedCorrectionUnit(correctionTarget) }}</el-descriptions-item>
-          <el-descriptions-item label="原实际产出">{{ formatQty(correctionTarget.outputQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="原良品">{{ formatQty(correctionTarget.goodQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="原不良品">{{ formatQty(correctionTarget.defectQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="原人数">{{ correctionTarget.totalWorkers ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="原工时(分钟)">{{ correctionTarget.totalWorkMinutes ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="原备注">{{ correctionTarget.notes || '-' }}</el-descriptions-item>
-        </el-descriptions>
-        <el-form label-width="120px" style="margin-top: 16px">
+        <CompatDescriptions :column="3" border size="small" style="margin-top: 12px">
+          <CompatDescriptionsItem :label="t('production.approval_list.label_c6da342818d0')">{{ correctionTarget.reporterName || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_aea82737cc01')">{{ correctionTarget.productName || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_648cd106a0b7')">{{ correctionTarget.processCategory || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_309a9dfb5a09')">{{ correctionTarget.id }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_5cff9a355ee0')">{{ correctionTarget.batchId ?? '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_68c60746f1d0')">{{ correctionTarget.workProcessTaskId ?? '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_a519042486b2')">{{ correctionKindLabel(correctionTarget.reportKind) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_9401931ecfb7')">{{ trustedCorrectionUnit(correctionTarget) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_b0774847df46')">{{ formatQty(correctionTarget.outputQuantity) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_98dc9dceeca9')">{{ formatQty(correctionTarget.goodQuantity) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_6c5297f0c0f5')">{{ formatQty(correctionTarget.defectQuantity) }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_bbebcdbaabda')">{{ correctionTarget.totalWorkers ?? '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_4506ce93e97a')">{{ correctionTarget.totalWorkMinutes ?? '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.approval_list.label_e65b233de996')">{{ correctionTarget.notes || '-' }}</CompatDescriptionsItem>
+        </CompatDescriptions>
+        <CompatForm label-width="120px" style="margin-top: 16px">
           <div class="correction-form-grid">
-            <el-form-item label="修正实际产出"><el-input-number v-model="correctionForm.outputQuantity" :min="0" :precision="2" /></el-form-item>
-            <el-form-item label="修正良品"><el-input-number v-model="correctionForm.goodQuantity" :min="0" :precision="2" /></el-form-item>
-            <el-form-item label="修正不良品"><el-input-number v-model="correctionForm.defectQuantity" :min="0" :precision="2" /></el-form-item>
-            <el-form-item label="修正人数"><el-input-number v-model="correctionForm.totalWorkers" :min="0" :precision="0" /></el-form-item>
-            <el-form-item label="修正工时"><el-input-number v-model="correctionForm.totalWorkMinutes" :min="0" :precision="0" /></el-form-item>
+            <CompatFormItem :label="t('production.approval_list.label_780d840bc74f')"><CompatInputNumber v-model="correctionForm.outputQuantity" :min="0" :precision="2" /></CompatFormItem>
+            <CompatFormItem :label="t('production.approval_list.label_c080037ad5bb')"><CompatInputNumber v-model="correctionForm.goodQuantity" :min="0" :precision="2" /></CompatFormItem>
+            <CompatFormItem :label="t('production.approval_list.label_4e05235e341e')"><CompatInputNumber v-model="correctionForm.defectQuantity" :min="0" :precision="2" /></CompatFormItem>
+            <CompatFormItem :label="t('production.approval_list.label_eaa6a2b358a2')"><CompatInputNumber v-model="correctionForm.totalWorkers" :min="0" :precision="0" /></CompatFormItem>
+            <CompatFormItem :label="t('production.approval_list.label_02637000ece0')"><CompatInputNumber v-model="correctionForm.totalWorkMinutes" :min="0" :precision="0" /></CompatFormItem>
           </div>
-          <el-form-item label="报工备注"><el-input v-model="correctionForm.notes" maxlength="500" show-word-limit /></el-form-item>
-          <el-form-item label="修正原因" required>
-            <el-input v-model="correctionForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="说明核对依据和为什么需要修正" />
-          </el-form-item>
-        </el-form>
+          <CompatFormItem :label="t('production.approval_list.label_247aafae7172')"><CompatInput v-model="correctionForm.notes" maxlength="500" show-word-limit /></CompatFormItem>
+          <CompatFormItem :label="t('production.approval_list.label_2d7ddcf8d90e')" required>
+            <CompatInput v-model="correctionForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="t('production.approval_list.placeholder_460582b7cb88')" />
+          </CompatFormItem>
+        </CompatForm>
       </template>
       <template #footer>
-        <el-button :disabled="correctionSubmitting" @click="correctionDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="correctionSubmitting" :disabled="correctionSubmitting" @click="submitCorrection">提交 OA 审批</el-button>
+        <UButton color="neutral" variant="outline" :disabled="correctionSubmitting" @click="correctionDialogVisible = false">{{ t('production.approval_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="correctionSubmitting" :disabled="correctionSubmitting" @click="submitCorrection">{{ t('production.approval_list.action_34be9e568933') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

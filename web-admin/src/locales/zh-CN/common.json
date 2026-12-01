@@ -2165,5 +2165,7 @@
   "common.blacklakeCost.ai.line": "{line} {material} {quantity}{unit} 单价 {price} 金额 {amount}",
   "common.blacklakeCost.ai.issues": "领料明细：{lines}",
   "common.blacklakeCost.ai.question": "分析工单 {code}（{product}，{date}）：总成本 {total}，材料 {material}，人工 {labor}。成本是否正常？主要由哪些领料构成？",
-  "common.blacklakeCost.ai.unreliableQuestion": "工单 {code}（{product}，{date}）领料单价为负，黑湖原值总成本 {total}、材料 {material}。请判断是录入错误还是计算错误，并说明应在黑湖核对哪一行。"
+  "common.blacklakeCost.ai.unreliableQuestion": "工单 {code}（{product}，{date}）领料单价为负，黑湖原值总成本 {total}、材料 {material}。请判断是录入错误还是计算错误，并说明应在黑湖核对哪一行。",
+  "common.compatTable.collapse": "收起详情",
+  "common.compatTable.expand": "展开详情"
 }

@@ -1310,5 +1310,7 @@
   "common.blacklakeCost.ai.question": "a61e8fcc88267505e975c58c07256e4a320ed84588bf803881f143ed09d92770",
   "common.blacklakeCost.ai.unreliableQuestion": "0d60f6e55d8e5d7db3836677c78319768264342b6dba0bcb48c10392ad86bb86",
   "common.blacklakeFixed.drill.col.process": "648cd106a0b73ab9392f91b0aad78e66ddec35231f976eec0fb2a846aa7c0260",
-  "common.blacklakeCost.detail.rowHint": "f1548ef50efc854aa1375a35b00019660024d79e3b097f627da0c9ef09fa996c"
+  "common.blacklakeCost.detail.rowHint": "f1548ef50efc854aa1375a35b00019660024d79e3b097f627da0c9ef09fa996c",
+  "common.compatTable.collapse": "0ae7312510f4b495b658402129dd2c794689cfb63573698cf40ab78f029b27b5",
+  "common.compatTable.expand": "4bf0fb2140bae8f4bdc32afa69f5b36c3a0ae05ab4982e66d6193d79b2a1fc3c"
 }

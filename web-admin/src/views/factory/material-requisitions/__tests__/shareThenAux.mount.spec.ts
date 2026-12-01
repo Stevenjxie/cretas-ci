@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 确认领料 —— 主料份额推算与辅料推算是同一屏的兄弟机制, 顺序固定「RAW 份额 → 辅料」。
  *
@@ -40,7 +41,7 @@ vi.mock('@/api/request', () => ({
   put: (...args: unknown[]) => harness.put(...args),
   default: { get: (...args: unknown[]) => harness.requestGet(...args) },
 }));
-vi.mock('element-plus', () => ({
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({
   ElMessage: Object.assign(
     (...a: unknown[]) => harness.message(...a),
     {
@@ -51,7 +52,7 @@ vi.mock('element-plus', () => ({
     },
   ),
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
-}));
+}) }));
 
 import RequisitionList from '../list.vue';
 
@@ -98,22 +99,23 @@ function mountList() {
   return shallowMount(RequisitionList, {
     global: {
       stubs: {
-        ElTable: ElTableStub,
-        ElTableColumn: ElTableColumnStub,
-        ElButton: PassThrough('ElButton'),
-        ElDialog: PassThrough('ElDialog'),
-        ElForm: PassThrough('ElForm'),
-        ElFormItem: PassThrough('ElFormItem'),
+        ...nuxtPilotStubs,
+        CompatTable: ElTableStub,
+        CompatTableColumn: ElTableColumnStub,
+        CompatButton: PassThrough('ElButton'),
+        CompatDialog: PassThrough('ElDialog'),
+        CompatForm: PassThrough('ElForm'),
+        CompatFormItem: PassThrough('ElFormItem'),
         ElDescriptions: PassThrough('ElDescriptions'),
         ElDescriptionsItem: PassThrough('ElDescriptionsItem'),
-        ElInput: PassThrough('ElInput'),
-        ElInputNumber: PassThrough('ElInputNumber'),
-        ElAlert: PassThrough('ElAlert'),
-        ElSelect: PassThrough('ElSelect'),
-        ElOption: PassThrough('ElOption'),
-        ElPagination: PassThrough('ElPagination'),
+        CompatInput: PassThrough('ElInput'),
+        CompatInputNumber: PassThrough('ElInputNumber'),
+        CompatAlert: PassThrough('ElAlert'),
+        CompatSelect: PassThrough('ElSelect'),
+        CompatOption: PassThrough('ElOption'),
+        CompatPagination: PassThrough('ElPagination'),
         ElCard: PassThrough('ElCard'),
-        ElTag: PassThrough('ElTag'),
+        CompatTag: PassThrough('ElTag'),
       },
     },
   });

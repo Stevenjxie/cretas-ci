@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
 import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
-import { ElMessage } from 'element-plus';
+import { useCompatMessages } from '@/components/compat/messages';
 import { useT } from '@/i18n-pilot/useT';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
@@ -18,6 +19,7 @@ import { isSelfApproval, validateSelfApprovalReason } from '@/utils/selfApproval
 
 const router = useRouter();
 const { t } = useT();
+const { ElMessage } = useCompatMessages();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -58,12 +60,12 @@ const REJECT_REASONS = [
 const rejectReasonSelected = ref('数据仍需保留');
 const rejectReasonItems = REJECT_REASONS.map(r => ({ label: r, value: r }));
 const statusItems = computed(() => [
-  { label: '全部', value: 'ALL' },
-  { label: '待审批', value: 'PENDING' },
-  { label: '已批准', value: 'APPROVED' },
-  { label: '已撤回', value: 'DONE' },
-  { label: '已驳回', value: 'REJECTED' },
-  { label: t('production.reversals.cancelled'), value: 'CANCELLED' },
+  { get label() { return t('production.reversals_list.display_5c55a67935af'); }, value: 'ALL' },
+  { get label() { return t('production.reversals_list.display_dcb49342a5e5'); }, value: 'PENDING' },
+  { get label() { return t('production.reversals_list.display_b42cb548c1d4'); }, value: 'APPROVED' },
+  { get label() { return t('production.reversals_list.display_0462a8aa7036'); }, value: 'DONE' },
+  { get label() { return t('production.reversals_list.display_4dbcdec8693b'); }, value: 'REJECTED' },
+  { get label() { return t('production.reversals.cancelled'); }, value: 'CANCELLED' },
 ]);
 // USelect 的选项值不能是空串: 页面内用 ALL 表示不筛, 请求时还原成空串
 const statusSelect = computed({
@@ -71,18 +73,30 @@ const statusSelect = computed({
   set: (v: string) => { statusFilter.value = v === 'ALL' ? '' : v; },
 });
 const columns = computed<TableColumn<TableRow>[]>(() => [
-  { id: 'batch', header: '批次 ID' },
-  { id: 'scope', header: '撤回范围' },
-  { id: 'status', header: '状态' },
-  { id: 'reason', header: '申请原因' },
-  { id: 'reverted', header: '已回退流水' },
-  { id: 'submittedBy', header: '提交人 ID' },
-  { id: 'approvedBy', header: '审批人 ID' },
-  { id: 'approvedAt', header: '审批时间' },
-  { id: 'createdAt', header: '申请时间' },
-  { id: 'cancelledAt', header: t('production.reversals.cancelled_at') },
-  { id: 'actions', header: '操作' },
+  { id: 'batch', get header() { return t('production.reversals_list.display_5cff9a355ee0'); } },
+  { id: 'scope', get header() { return t('production.reversals_list.display_de98db4efd44'); } },
+  { id: 'status', get header() { return t('production.reversals_list.display_6320b4a8722a'); } },
+  { id: 'reason', get header() { return t('production.reversals_list.display_a011e134d42c'); } },
+  { id: 'reverted', get header() { return t('production.reversals_list.display_5bf6e567c28e'); } },
+  { id: 'submittedBy', get header() { return t('production.reversals_list.display_8672fe54c2c5'); } },
+  { id: 'approvedBy', get header() { return t('production.reversals_list.display_fb0807908807'); } },
+  { id: 'approvedAt', get header() { return t('production.reversals_list.display_85e9184c863c'); } },
+  { id: 'createdAt', get header() { return t('production.reversals_list.display_e9b5d944cc4b'); } },
+  { id: 'cancelledAt', get header() { return t('production.reversals.cancelled_at'); } },
+  { id: 'actions', get header() { return t('production.reversals_list.display_ed31fbb483ee'); } },
 ]);
+const availableReversalColumns = () => columns.value.filter(column => column.id !== 'batch' && column.id !== 'actions');
+const defaultReversalColumns = availableReversalColumns().map(column => String(column.id));
+const reversalDisplay = useBusinessTableColumns({
+  storageKey: 'production-reversal-approval-columns',
+  columns: () => availableReversalColumns().map(column => ({ key: String(column.id), label: String(column.header) })),
+  defaults: defaultReversalColumns,
+  max: defaultReversalColumns.length,
+});
+const { columns: reversalChoices, visibleKeys: reversalKeys } = reversalDisplay;
+const visibleReversalColumns = computed(() => columns.value.filter(column =>
+  column.id === 'batch' || column.id === 'actions' || reversalDisplay.isVisible(String(column.id)),
+));
 const txnCount = (r: TableRow) => (Array.isArray(r.revertedTxnIds) ? r.revertedTxnIds.length : 0);
 const rejectReasonOther = ref('');
 
@@ -98,7 +112,7 @@ async function loadData() {
       tableData.value = Array.isArray(res.data) ? res.data : [];
     }
   } catch (e) {
-    handleCatchError(e, '加载撤回申请列表失败，请检查网络');
+    handleCatchError(e, t('production.reversals_list.display_e2ee42211950'));
   } finally {
     loading.value = false;
   }
@@ -116,17 +130,17 @@ function getStatusType(status: string): 'warning' | 'success' | 'info' | 'danger
 
 function getStatusText(status: string): string {
   const map: Record<string, string> = {
-    PENDING: '待审批',
-    APPROVED: '已批准',
-    DONE: '已撤回',
-    REJECTED: '已驳回',
+    PENDING: t('production.reversals_list.display_dcb49342a5e5'),
+    APPROVED: t('production.reversals_list.display_b42cb548c1d4'),
+    DONE: t('production.reversals_list.display_0462a8aa7036'),
+    REJECTED: t('production.reversals_list.display_4dbcdec8693b'),
     CANCELLED: t('production.reversals.cancelled'),
   };
   return map[status?.toUpperCase()] || status || '-';
 }
 
 function getReversalScopeText(scope: string): string {
-  return scope === 'WHOLE_ORDER' ? '整单撤回' : scope || '-';
+  return scope === 'WHOLE_ORDER' ? t('production.reversals_list.display_385d1fbaf2ad') : scope || '-';
 }
 
 // 点击审批/拒绝 — 打开 Dialog 并设置上下文
@@ -165,15 +179,15 @@ async function confirmApproval() {
       }
       await put(`/${factoryId.value}/reversals/${logId}/approve`,
         isSelfApprove.value ? { selfApprovalReason: selfApprovalReason.value.trim() } : {});
-      ElMessage.success('已批准撤回申请，系统正在执行撤回');
+      ElMessage.success(t('production.reversals_list.display_f7ba27f8ffd1'));
     } else {
       await put(`/${factoryId.value}/reversals/${logId}/reject`, { reason: finalReason });
-      ElMessage.success('已驳回撤回申请');
+      ElMessage.success(t('production.reversals_list.display_5037dcae0a08'));
     }
     approvalDialogVisible.value = false;
     loadData();
   } catch (e) {
-    handleCatchError(e, approvalAction.value === 'approve' ? '审批操作失败' : '驳回操作失败');
+    handleCatchError(e, approvalAction.value === 'approve' ? t('production.reversals_list.display_eabbad8f78a4') : t('production.reversals_list.display_51027078a768'));
   } finally {
     approvalLoading.value = false;
   }
@@ -209,18 +223,22 @@ function goToBatch(batchId: number) {
   <div class="page-container">
     <div class="cs-page-head">
       <div>
-        <h2>报工撤回申请</h2>
-        <p>管理生产批次的整单撤回申请与审批</p>
+        <h2>{{ t('production.reversals_list.display_3c02a946e958') }}</h2>
+        <p>{{ t('production.reversals_list.display_2fcb327a8d61') }}</p>
       </div>
       <div class="head-actions">
         <USelect v-model="statusSelect" :items="statusItems" class="w-36" @update:model-value="loadData" />
-        <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">刷新</UButton>
+        <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">{{ t('production.reversals_list.display_aee887434131') }}</UButton>
       </div>
     </div>
 
     <section class="cs-card">
-      <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table">
-        <template #empty>暂无撤回申请</template>
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector v-model="reversalKeys" :columns="reversalChoices"
+          :max="defaultReversalColumns.length" @reset="reversalDisplay.reset" />
+      </div>
+      <UTable :data="tableData" :columns="visibleReversalColumns" :loading="loading" class="cs-table business-list-table">
+        <template #empty>{{ t('production.reversals_list.display_e0e6bd8e9bfa') }}</template>
         <template #batch-cell="{ row }">
           <UButton variant="link" class="font-semibold" @click="goToBatch(row.original.batchId as number)">#{{ row.original.batchId }}</UButton>
         </template>
@@ -232,7 +250,7 @@ function goToBatch(batchId: number) {
         </template>
         <template #reason-cell="{ row }"><span class="muted">{{ row.original.reason || '—' }}</span></template>
         <template #reverted-cell="{ row }">
-          <span v-if="txnCount(row.original) > 0" class="ok">{{ txnCount(row.original) }} 笔</span>
+          <span v-if="txnCount(row.original) > 0" class="ok">{{ t('production.reversals_list.transactionCount', { count: txnCount(row.original) }) }}</span>
           <span v-else class="muted">—</span>
         </template>
         <template #submittedBy-cell="{ row }"><span class="muted">{{ row.original.submittedBy || '—' }}</span></template>
@@ -245,10 +263,10 @@ function goToBatch(batchId: number) {
             <UButton v-if="isOwnRequest(row.original)" size="xs" color="warning" variant="outline" @click="openCancelDialog(row.original)">
               {{ t('production.reversals.cancel') }}
             </UButton>
-            <UButton v-if="allowSelfApproval || !isOwnRequest(row.original)" size="xs" color="success" @click="openApprovalDialog(row.original, 'approve')">批准</UButton>
-            <UButton v-if="!isOwnRequest(row.original)" size="xs" color="error" variant="outline" @click="openApprovalDialog(row.original, 'reject')">驳回</UButton>
+            <UButton v-if="allowSelfApproval || !isOwnRequest(row.original)" size="xs" color="success" @click="openApprovalDialog(row.original, 'approve')">{{ t('production.reversals_list.display_8cbe697b1573') }}</UButton>
+            <UButton v-if="!isOwnRequest(row.original)" size="xs" color="error" variant="outline" @click="openApprovalDialog(row.original, 'reject')">{{ t('production.reversals_list.display_089e6ed3f55f') }}</UButton>
           </div>
-          <UButton v-else size="xs" variant="link" @click="goToBatch(row.original.batchId as number)">查看批次</UButton>
+          <UButton v-else size="xs" variant="link" @click="goToBatch(row.original.batchId as number)">{{ t('production.reversals_list.display_affc0e8d22f8') }}</UButton>
         </template>
       </UTable>
     </section>
@@ -272,37 +290,37 @@ function goToBatch(batchId: number) {
     <!-- ===== 审批弹窗 ===== -->
     <UModal
       v-model:open="approvalDialogVisible"
-      :title="approvalAction === 'approve' ? '批准撤回申请' : '驳回撤回申请'"
-      description="审批整单撤回申请"
+      :title="approvalAction === 'approve' ? t('production.reversals_list.display_49288673a261') : t('production.reversals_list.display_7bc163641be6')"
+      :description="t('production.reversals_list.display_f806bf04715b')"
       :dismissible="false"
       :ui="{ content: 'max-w-[520px]', description: 'sr-only' }"
     >
       <template #body>
         <template v-if="approvalTarget">
           <!-- 批次上下文（fool-proof Rule 2: context 必带） -->
-          <UAlert color="info" variant="subtle" icon="i-lucide-info" class="mb-4" :title="`撤回对象: 批次 #${approvalTarget.batchId}`">
+          <UAlert color="info" variant="subtle" icon="i-lucide-info" class="mb-4" :title="t('production.reversals_list.display_90303e81410e', { batch: approvalTarget.batchId })">
             <template #description>
               <div class="ctx">
-                <span v-if="approvalTarget.planId">关联计划: <strong>{{ approvalTarget.planId }}</strong><br></span>
-                撤回范围: <strong>{{ getReversalScopeText(approvalTarget.reversalScope as string) }}</strong><br>
+                <span v-if="approvalTarget.planId">{{ t('production.reversals_list.relatedPlan') }} <strong>{{ approvalTarget.planId }}</strong><br></span>
+                {{ t('production.reversals_list.scopeLabel') }} <strong>{{ getReversalScopeText(approvalTarget.reversalScope as string) }}</strong><br>
                 <template v-if="txnCount(approvalTarget) > 0">
-                  将回退流水: <strong>{{ txnCount(approvalTarget) }} 笔</strong>（含原料回补 / WIP 作废 / 成品软删）<br>
+                  {{ t('production.reversals_list.transactionLabel') }} <strong>{{ t('production.reversals_list.transactionCount', { count: txnCount(approvalTarget) }) }}</strong>{{ t('production.reversals_list.transactionDetail') }}<br>
                 </template>
-                申请原因: <strong>{{ approvalTarget.reason || '（未填写）' }}</strong>
+                {{ t('production.reversals_list.reasonLabel') }} <strong>{{ approvalTarget.reason || t('production.reversals_list.display_733d556a05e2') }}</strong>
               </div>
             </template>
           </UAlert>
 
           <!-- 拒绝时: 原因 dropdown（fool-proof Rule 3） -->
           <template v-if="approvalAction === 'reject'">
-            <UFormField label="驳回原因" required>
-              <USelect v-model="rejectReasonSelected" :items="rejectReasonItems" placeholder="选择驳回原因" class="w-full" data-testid="reject-reason" />
+            <UFormField :label="t('production.reversals_list.display_1245e49f52f3')" required>
+              <USelect v-model="rejectReasonSelected" :items="rejectReasonItems" :placeholder="t('production.reversals_list.display_d2ee4f7d2afc')" class="w-full" data-testid="reject-reason" />
             </UFormField>
             <UTextarea
               v-if="rejectReasonSelected === '其他'"
               v-model="rejectReasonOther"
               :rows="3"
-              placeholder="请补充说明驳回原因"
+              :placeholder="t('production.reversals_list.display_648658e44bc6')"
               :maxlength="300"
               class="w-full mt-2"
             />
@@ -310,7 +328,7 @@ function goToBatch(batchId: number) {
               v-else
               v-model="rejectReasonOther"
               :rows="2"
-              :placeholder="`可选: 补充说明（已选: ${rejectReasonSelected}）`"
+              :placeholder="t('production.reversals_list.display_098ba1b8002a', { reason: rejectReasonSelected })"
               :maxlength="200"
               class="w-full mt-2"
             />
@@ -318,24 +336,24 @@ function goToBatch(batchId: number) {
 
           <!-- 批准时: 可选意见 -->
           <template v-else>
-            <UFormField label="审批意见（可选）">
-              <UTextarea v-model="approvalOpinion" :rows="3" placeholder="可填写审批意见，不填写则默认通过" :maxlength="200" class="w-full" />
+            <UFormField :label="t('production.reversals_list.display_641f9e32d738')">
+              <UTextarea v-model="approvalOpinion" :rows="3" :placeholder="t('production.reversals_list.display_315b7c31ef55')" :maxlength="200" class="w-full" />
             </UFormField>
             <UAlert
               color="warning"
               variant="subtle"
               icon="i-lucide-triangle-alert"
               class="mt-3"
-              title="批准后将自动执行整单撤回: 原料回补、WIP 作废、成品软删、移动均价重算。此操作不可逆。"
+              :title="t('production.reversals_list.display_7118dcd46793')"
             />
-            <SelfApprovalReasonField v-if="isSelfApprove" v-model="selfApprovalReason" action-label="审批" />
+            <SelfApprovalReasonField v-if="isSelfApprove" v-model="selfApprovalReason" :action-label="t('production.reversals_list.display_64d021080a5f')" />
           </template>
         </template>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="approvalDialogVisible = false">取消</UButton>
+        <UButton color="neutral" variant="outline" @click="approvalDialogVisible = false">{{ t('production.reversals_list.display_2cd0f3be8738') }}</UButton>
         <UButton :color="approvalAction === 'approve' ? 'success' : 'error'" :loading="approvalLoading" @click="confirmApproval">
-          {{ approvalAction === 'approve' ? '确认批准' : '确认驳回' }}
+          {{ approvalAction === 'approve' ? t('production.reversals_list.display_38034be43042') : t('production.reversals_list.display_c68e99e0908b') }}
         </UButton>
       </template>
     </UModal>

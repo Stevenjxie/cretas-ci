@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 领料单打印 —— 后端 `GET /{factoryId}/print/material-requisition/{id}` 已在生产验证可用
  * (200, application/pdf, ReportLab PDF)，前端此前**没有任何入口**调用它 (形态 B: built,
@@ -50,7 +51,7 @@ vi.mock('@/api/request', () => ({
   put: (...args: unknown[]) => harness.put(...args),
   default: { get: (...args: unknown[]) => harness.requestGet(...args) },
 }));
-vi.mock('element-plus', () => ({
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({
   ElMessage: {
     success: (...a: unknown[]) => harness.success(...a),
     error: (...a: unknown[]) => harness.error(...a),
@@ -58,7 +59,7 @@ vi.mock('element-plus', () => ({
     info: vi.fn(),
   },
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
-}));
+}) }));
 
 import RequisitionList from '../list.vue';
 
@@ -105,22 +106,23 @@ const PassThrough = (name: string) => defineComponent({
 });
 
 const stubs = {
-  ElTable: ElTableStub,
-  ElTableColumn: ElTableColumnStub,
-  ElButton: ElButtonStub,
+  ...nuxtPilotStubs,
+  CompatTable: ElTableStub,
+  CompatTableColumn: ElTableColumnStub,
+  CompatButton: ElButtonStub,
   ElCard: PassThrough('ElCard'),
-  ElTag: PassThrough('ElTag'),
-  ElSelect: PassThrough('ElSelect'),
-  ElOption: PassThrough('ElOption'),
-  ElPagination: PassThrough('ElPagination'),
-  ElDialog: PassThrough('ElDialog'),
-  ElForm: PassThrough('ElForm'),
-  ElFormItem: PassThrough('ElFormItem'),
+  CompatTag: PassThrough('ElTag'),
+  CompatSelect: PassThrough('ElSelect'),
+  CompatOption: PassThrough('ElOption'),
+  CompatPagination: PassThrough('ElPagination'),
+  CompatDialog: PassThrough('ElDialog'),
+  CompatForm: PassThrough('ElForm'),
+  CompatFormItem: PassThrough('ElFormItem'),
   ElDescriptions: PassThrough('ElDescriptions'),
   ElDescriptionsItem: PassThrough('ElDescriptionsItem'),
-  ElInput: PassThrough('ElInput'),
-  ElInputNumber: PassThrough('ElInputNumber'),
-  ElAlert: PassThrough('ElAlert'),
+  CompatInput: PassThrough('ElInput'),
+  CompatInputNumber: PassThrough('ElInputNumber'),
+  CompatAlert: PassThrough('ElAlert'),
 };
 
 const ROW = {

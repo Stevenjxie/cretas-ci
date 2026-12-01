@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { CompatButton, CompatInput, CompatPagination, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, onMounted, ref } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { get } from '@/api/request';
@@ -52,7 +57,7 @@ async function loadData() {
       pagination.value.total = data.totalElements || 0;
     }
   } catch (e) {
-    handleCatchError(e, '加载退料记录失败');
+    handleCatchError(e, t('factory.material_returns_list.display_0ad21b62e95f'));
   } finally {
     loading.value = false;
   }
@@ -67,48 +72,70 @@ function handlePageChange(page: number) {
   pagination.value.page = page;
   loadData();
 }
+
+const tableDisplay = useBusinessTableColumns({
+  storageKey: 'factory-material-returns-list-0-columns',
+  columns: () => [
+    { key: 'requisitionNo', get label() { return t('factory.material_returns_list.label_c6683012f4fe'); } },
+    { key: 'material', get label() { return t('factory.material_returns_list.label_fa53c33f04aa'); } },
+    { key: 'batch', get label() { return t('factory.material_returns_list.label_cb5386f1a98a'); } },
+    { key: 'returnQuantity', get label() { return t('factory.material_returns_list.label_99f82399cd54'); } },
+    { key: 'returnStatus', get label() { return t('factory.material_returns_list.label_6320b4a8722a'); } },
+  ],
+  defaults: ['requisitionNo', 'material', 'batch', 'returnQuantity', 'returnStatus'],
+  max: 5,
+});
+const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDisplay;
 </script>
 
 <template>
   <div class="page-container">
     <div class="page-header">
       <div>
-        <h2>退料记录</h2>
-        <span class="page-subtitle">生产关单回仓台账</span>
+        <h2>{{ t('factory.material_returns_list.text_b2195b3972d2') }}</h2>
+        <span class="page-subtitle">{{ t('factory.material_returns_list.text_8f9993100fe7') }}</span>
       </div>
       <div class="header-actions">
-        <el-input v-model="requisitionNo" clearable placeholder="需求单号 (如 MR-20260701-001)" class="filter-input" @keyup.enter="handleSearch" />
-        <el-button type="primary" @click="handleSearch">查询</el-button>
-        <el-button :icon="Refresh" @click="loadData">刷新</el-button>
+        <CompatInput v-model="requisitionNo" clearable :placeholder="t('factory.material_returns_list.placeholder_45fee489efa5')" class="filter-input" @keyup.enter="handleSearch" />
+        <UButton color="primary" @click="handleSearch">{{ t('factory.material_returns_list.action_bcd6771e08ec') }}</UButton>
+        <CompatButton :icon="Refresh" @click="loadData">{{ t('factory.material_returns_list.action_aee887434131') }}</CompatButton>
       </div>
     </div>
 
-    <el-card shadow="never" class="content-card">
-      <el-table v-loading="loading" :data="tableData" border stripe>
-        <el-table-column prop="createdAt" label="执行时间" width="160">
+    <UCard  class="content-card">
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector
+          v-model="tableDisplayKeys"
+          :columns="tableDisplayColumns"
+          :max="5"
+          @reset="tableDisplay.reset"
+        />
+      </div>
+      <CompatTable class="business-list-table" :loading="loading" :data="tableData" border stripe>
+        <CompatTableColumn key="createdAt" prop="createdAt" :label="t('factory.material_returns_list.label_45e03e436ed0')" width="160">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="需求单号" min-width="180" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('requisitionNo')" key="requisitionNo" :label="t('factory.material_returns_list.label_c6683012f4fe')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.requisitionNo || row.requisitionId }}</template>
-        </el-table-column>
-        <el-table-column label="物料名称" min-width="160" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('material')" key="material" :label="t('factory.material_returns_list.label_fa53c33f04aa')" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">{{ row.materialName || row.materialTypeId }}</template>
-        </el-table-column>
-        <el-table-column label="批次号" min-width="170" show-overflow-tooltip>
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('batch')" key="batch" :label="t('factory.material_returns_list.label_cb5386f1a98a')" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ row.batchNumber || row.materialBatchId }}</template>
-        </el-table-column>
-        <el-table-column prop="returnQuantity" label="退回数量" width="120" align="right" />
-        <el-table-column prop="returnStatus" label="状态" width="110" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="tableDisplay.isVisible('returnQuantity')" key="returnQuantity" prop="returnQuantity" :label="t('factory.material_returns_list.label_99f82399cd54')" width="120" align="right" />
+        <CompatTableColumn v-if="tableDisplay.isVisible('returnStatus')" key="returnStatus" prop="returnStatus" :label="t('factory.material_returns_list.label_6320b4a8722a')" width="110" align="center">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.returnStatus === 'EXECUTED' ? 'success' : 'warning'">
-              {{ row.returnStatus === 'EXECUTED' ? '已执行' : row.returnStatus }}
-            </el-tag>
+            <CompatTag size="small" :type="row.returnStatus === 'EXECUTED' ? 'success' : 'warning'">
+              {{ row.returnStatus === 'EXECUTED' ? t('factory.material_returns_list.text_5f4d7cf2c82d') : row.returnStatus }}
+            </CompatTag>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
       <div class="pagination-wrapper">
-        <el-pagination
+        <CompatPagination
           v-model:current-page="pagination.page"
           :page-size="pagination.size"
           :total="pagination.total"
@@ -116,7 +143,7 @@ function handlePageChange(page: number) {
           @current-change="handlePageChange"
         />
       </div>
-    </el-card>
+    </UCard>
   </div>
 </template>
 

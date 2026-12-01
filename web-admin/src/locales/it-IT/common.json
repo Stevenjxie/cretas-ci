@@ -2165,5 +2165,7 @@
   "common.blacklakeCost.drawer.title": "Ordine di produzione {code}",
   "common.blacklakeCost.drawer.ask": "Chiedi all’AI su questo ordine di produzione",
   "common.blacklakeCost.ai.question": "Analizza l’ordine di produzione {code} ({product}, {date}): costo totale {total}, materiali {material}, manodopera {labor}. Il costo è normale e quali prelievi lo determinano?",
-  "common.blacklakeCost.ai.unreliableQuestion": "L’ordine di produzione {code} ({product}, {date}) ha un prezzo di prelievo negativo; totale Blacklake {total}, materiali {material}. È un errore di inserimento o di calcolo, e quale riga va verificata in Blacklake?"
+  "common.blacklakeCost.ai.unreliableQuestion": "L’ordine di produzione {code} ({product}, {date}) ha un prezzo di prelievo negativo; totale Blacklake {total}, materiali {material}. È un errore di inserimento o di calcolo, e quale riga va verificata in Blacklake?",
+  "common.compatTable.collapse": "Comprimi dettagli",
+  "common.compatTable.expand": "Espandi dettagli"
 }
