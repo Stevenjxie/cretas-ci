@@ -146,7 +146,7 @@ class ToolDescriptorPolicyResolverTest {
             String role,
             Set<String> permissions) {
         return new ExecutionPrincipal(
-                "F001", businessType, "1001", PrincipalType.USER,
+                "F001", businessType, "1001", PrincipalType.FACTORY_USER,
                 Set.of(role), permissions, Set.of());
     }
 

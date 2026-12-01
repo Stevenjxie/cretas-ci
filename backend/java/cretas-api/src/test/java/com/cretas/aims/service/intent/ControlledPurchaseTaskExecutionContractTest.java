@@ -40,7 +40,7 @@ class ControlledPurchaseTaskExecutionContractTest {
     com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository frontline = mock(com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository.class);
     ControlledPurchaseTaskExecutionService service = new ControlledPurchaseTaskExecutionService(grants, grantRepo,
             tokens, policy, factory, materials, suppliers, preview, mapper, em, toolProvider, frontline);
-    ExecutionPrincipal principal = new ExecutionPrincipal("F-1", "FACTORY", "42", PrincipalType.USER,
+    ExecutionPrincipal principal = new ExecutionPrincipal("F-1", "FACTORY", "42", PrincipalType.FACTORY_USER,
             Set.of("purchaser"), Set.of("procurement:read_write"), Set.of());
 
     @BeforeEach void currentIdentity() {
@@ -49,7 +49,7 @@ class ControlledPurchaseTaskExecutionContractTest {
         Factory activeFactory = new Factory(); activeFactory.setIsActive(true);
         when(em.find(User.class, 42L)).thenReturn(activeUser);
         when(em.find(Factory.class, "F-1")).thenReturn(activeFactory);
-        when(factory.create("F-1",42L,"purchaser")).thenReturn(principal);
+        when(factory.create(PrincipalType.FACTORY_USER,"F-1",42L,"purchaser")).thenReturn(principal);
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of("canViewPurchasePrices",true))));
         RawMaterialType activeMaterial = new RawMaterialType(); activeMaterial.setIsActive(true); activeMaterial.setFactoryId("F-1");
         Supplier activeSupplier = new Supplier(); activeSupplier.setIsActive(true); activeSupplier.setFactoryId("F-1");
@@ -114,7 +114,7 @@ class ControlledPurchaseTaskExecutionContractTest {
         when(toolRegistry.isToolEnabledForFactory("F-1","purchase_order_create")).thenReturn(false);
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("已停用");
         when(toolRegistry.isToolEnabledForFactory("F-1","purchase_order_create")).thenReturn(true);
-        var changed = new ExecutionPrincipal("F-1","FACTORY","42",PrincipalType.USER,Set.of("operator"),Set.of("procurement:read_write"),Set.of());
+        var changed = new ExecutionPrincipal("F-1","FACTORY","42",PrincipalType.FACTORY_USER,Set.of("operator"),Set.of("procurement:read_write"),Set.of());
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(changed,Map.of("canViewPurchasePrices",true))));
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("一线角色");
         verify(frontline).findByFactoryIdAndRevokedAtIsNull("F-1");

@@ -57,3 +57,4 @@ FoodKBFeedbackControllerC2Test
 EmailSenderTest
 BatchRelationCreateIgnoresBodyIdTest
 ScaleDeviceProtocolFactoryScopeTest
+ToolPrincipalTypeSourceGuardTest

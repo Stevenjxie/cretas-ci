@@ -46,7 +46,7 @@ class AutonomousRunAsGatewayPolicyContractTest {
             when(tool.getVersion()).thenReturn("1.0.0");
             when(registry.getExecutor(name)).thenReturn(Optional.of(tool));
         }
-        when(principals.create(eq("F001"), eq(42L), any())).thenReturn(principal(Set.of()));
+        when(principals.create(eq(PrincipalType.SYSTEM_RUN_AS), eq("F001"), eq(42L), any())).thenReturn(principal(Set.of()));
         when(gateway.execute(any())).thenAnswer(call -> {
             ToolExecutionCommand c = call.getArgument(0);
             return new ToolExecutionResult(c.requestId(), c.toolName(), "1.0.0", "audit-1", c.traceId(),
@@ -68,7 +68,7 @@ class AutonomousRunAsGatewayPolicyContractTest {
         when(tool.getAccessMode()).thenReturn(AccessMode.READ);
         when(tool.getVersion()).thenReturn("1.0.0");
         when(registry.getExecutor("material_expired_query")).thenReturn(Optional.of(tool));
-        when(principals.create(eq("F001"), eq(42L), any())).thenReturn(principal(Set.of()));
+        when(principals.create(eq(PrincipalType.SYSTEM_RUN_AS), eq("F001"), eq(42L), any())).thenReturn(principal(Set.of()));
         when(gateway.execute(any())).thenAnswer(call -> {
             ToolExecutionCommand c = call.getArgument(0);
             return new ToolExecutionResult(c.requestId(), c.toolName(), "1.0.0", "audit-1", c.traceId(),
@@ -92,7 +92,7 @@ class AutonomousRunAsGatewayPolicyContractTest {
     }
 
     private static ExecutionPrincipal principal(Set<String> permissions) {
-        return new ExecutionPrincipal("F001", "FACTORY", "42", PrincipalType.USER,
+        return new ExecutionPrincipal("F001", "FACTORY", "42", PrincipalType.SYSTEM_RUN_AS,
                 Set.of("warehouse_manager"), permissions, Set.of());
     }
 }

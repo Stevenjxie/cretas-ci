@@ -55,7 +55,7 @@ class ToolExecutionRepositoryQueryValidationTest {
     @Test
     void requiresNewServiceTransactionsPersistAndAtomicallyCloseAuditAndReservation() {
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F-SERVICE", "FACTORY", "42", PrincipalType.USER,
+                "F-SERVICE", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("hr:read_write"), Set.of());
         ToolExecutionCommand command = new ToolExecutionCommand(
                 "request-service", "correlation-service", "trace-service",
@@ -101,7 +101,7 @@ class ToolExecutionRepositoryQueryValidationTest {
         idempotencyRepository.saveAndFlush(record);
         assertThat(idempotencyRepository
                 .findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
-                        "F-JPA", PrincipalType.USER, "42", "user_disable", "2.0.0", hash("idem")))
+                        "F-JPA", PrincipalType.FACTORY_USER, "42", "user_disable", "2.0.0", hash("idem")))
                 .isPresent();
 
         assertThat(idempotencyRepository.completeFromState(
@@ -143,7 +143,7 @@ class ToolExecutionRepositoryQueryValidationTest {
     void concurrentRequiresNewReservationsHaveExactlyOneWinner() throws Exception {
         String suffix = java.util.UUID.randomUUID().toString();
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F-RACE-" + suffix, "FACTORY", "42", PrincipalType.USER,
+                "F-RACE-" + suffix, "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("hr:read_write"), Set.of());
         String auditIdOne = ledgerService.beginAudit(
                 commandForAudit("request-race-1-" + suffix, principal), principal);
@@ -202,7 +202,7 @@ class ToolExecutionRepositoryQueryValidationTest {
     private static ToolExecutionAuditEvent audit(String id, LocalDateTime now) {
         return ToolExecutionAuditEvent.start(
                 id, hash("request-" + id), hash("correlation-" + id), hash("trace-" + id),
-                "F-JPA", "FACTORY", PrincipalType.USER, "42", "user_disable", "2.0.0",
+                "F-JPA", "FACTORY", PrincipalType.FACTORY_USER, "42", "user_disable", "2.0.0",
                 ToolExecutionSource.AI_CHAT, ToolExecutionMode.EXECUTE, now);
     }
 
@@ -236,7 +236,7 @@ class ToolExecutionRepositoryQueryValidationTest {
             String auditId,
             LocalDateTime now) {
         return ToolExecutionIdempotencyRecord.reserve(
-                id, "F-JPA", "FACTORY", PrincipalType.USER, "42", "user_disable", "2.0.0",
+                id, "F-JPA", "FACTORY", PrincipalType.FACTORY_USER, "42", "user_disable", "2.0.0",
                 hash("idem"), hash("command"), hash("token"), auditId, now);
     }
 

@@ -112,11 +112,22 @@ public class AutonomousGrantService {
      * descriptor version recorded at consumption, not the tool's current version.
      */
     @Transactional(readOnly = true)
+    @SuppressWarnings("deprecation")
     public Optional<ToolExecutionIdempotencyRecord> gatewayRecord(String factoryId, Long runAsUserId, String toolName,
             Consumption consumption) {
-        return gatewayLedger.findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
-                factoryId, PrincipalType.USER, String.valueOf(runAsUserId), toolName, consumption.descriptorVersion(),
-                ToolCommandDigest.persistentSecretFingerprint(consumption.idempotencyKey()));
+        // B397: runs record as SYSTEM_RUN_AS; runs recorded before the typed ledger were backfilled to
+        // FACTORY_USER (or still read USER when written by a pre-B397 slot). Same run-as id, same key.
+        for (PrincipalType type : new PrincipalType[] {
+                PrincipalType.SYSTEM_RUN_AS, PrincipalType.FACTORY_USER, PrincipalType.USER}) {
+            Optional<ToolExecutionIdempotencyRecord> record =
+                    gatewayLedger.findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
+                            factoryId, type, String.valueOf(runAsUserId), toolName, consumption.descriptorVersion(),
+                            ToolCommandDigest.persistentSecretFingerprint(consumption.idempotencyKey()));
+            if (record.isPresent()) {
+                return record;
+            }
+        }
+        return Optional.empty();
     }
 
     @Transactional

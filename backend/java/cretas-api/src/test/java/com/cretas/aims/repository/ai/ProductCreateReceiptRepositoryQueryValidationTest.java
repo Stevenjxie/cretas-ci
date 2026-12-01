@@ -45,10 +45,10 @@ class ProductCreateReceiptRepositoryQueryValidationTest {
         repository.saveAndFlush(row);
 
         assertThat(repository.findByFullProductCreateLocator(
-                "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-1"), hash("command-1"), hash("confirmation-1"))).isPresent();
         assertThat(repository.attachProductCreateReference(
-                "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-1"), hash("command-1"), hash("confirmation-1"),
                 ToolExecutionIdempotencyRecord.State.IN_PROGRESS,
                 "PRODUCT_TYPE", "P-1", "PRODUCT_CREATED")).isEqualTo(1);
@@ -58,7 +58,7 @@ class ProductCreateReceiptRepositoryQueryValidationTest {
         assertThat(attached.getResultEntityId()).isEqualTo("P-1");
         assertThat(attached.getResultReferenceStage()).isEqualTo("PRODUCT_CREATED");
         assertThat(repository.advanceProductCreateReference(
-                row.getId(), "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                row.getId(), "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-1"), hash("command-1"), hash("confirmation-1"),
                 ToolExecutionIdempotencyRecord.State.IN_PROGRESS,
                 "PRODUCT_TYPE", "P-1", "PRODUCT_CREATED", "COPY_COMMITTED")).isEqualTo(1);
@@ -72,7 +72,7 @@ class ProductCreateReceiptRepositoryQueryValidationTest {
         assertThat(replay.getResultEntityId()).isEqualTo(completed.getResultEntityId());
         assertThat(replay.getResultReferenceStage()).isEqualTo("COPY_COMMITTED");
         assertThat(repository.advanceProductCreateReference(
-                row.getId(), "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                row.getId(), "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("wrong"), hash("command-1"), hash("confirmation-1"),
                 ToolExecutionIdempotencyRecord.State.IN_PROGRESS,
                 "PRODUCT_TYPE", "P-1", "COPY_COMMITTED", "READBACK_VERIFIED")).isZero();
@@ -92,7 +92,7 @@ class ProductCreateReceiptRepositoryQueryValidationTest {
 
     private static ToolExecutionIdempotencyRecord record(String id, String command, String confirmation) {
         return ToolExecutionIdempotencyRecord.reserve(
-                id, "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                id, "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-1"), hash(command), hash(confirmation), "audit-" + id, LocalDateTime.now());
     }
 

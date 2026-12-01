@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.eq;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -32,9 +33,9 @@ class InventoryAnalysisWorkflowTest {
         AuthenticatedToolPrincipalFactory principalFactory =
                 mock(AuthenticatedToolPrincipalFactory.class);
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F006", "FACTORY", "42", PrincipalType.USER,
+                "F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("skill_workflow"), Set.of(), Set.of());
-        when(principalFactory.create("F006", 42L, "skill_workflow")).thenReturn(principal);
+        when(principalFactory.create(PrincipalType.FACTORY_USER, "F006", 42L, "skill_workflow")).thenReturn(principal);
         when(gateway.execute(any())).thenAnswer(invocation -> succeeded(
                 invocation.<ToolExecutionCommand>getArgument(0)));
 
@@ -82,9 +83,9 @@ class InventoryAnalysisWorkflowTest {
         AuthenticatedToolPrincipalFactory principalFactory =
                 mock(AuthenticatedToolPrincipalFactory.class);
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F006", "FACTORY", "42", PrincipalType.USER,
+                "F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("skill_workflow"), Set.of(), Set.of());
-        when(principalFactory.create(any(), any(), any())).thenReturn(principal);
+        when(principalFactory.create(eq(PrincipalType.FACTORY_USER), any(), any(), any())).thenReturn(principal);
         when(gateway.execute(any())).thenAnswer(invocation -> {
             ToolExecutionCommand command = invocation.getArgument(0);
             if ("material_batch_query".equals(command.toolName())) {

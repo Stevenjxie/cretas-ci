@@ -153,11 +153,11 @@ class DeferredPurchaseGrantPostgresLifecycleContractTest {
         jdbc.update("INSERT INTO users(id,factory_id,username,password_hash,is_active,created_at,updated_at) VALUES(?,?,?,'test',TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", OTHER_USER, FACTORY, "other");
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, "purchaser");
         var http = new MockHttpServletRequest(); http.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor); RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(http));
-        var principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.USER, Set.of("purchaser"), Set.of("procurement:read_write"), Set.of());
-        when(principalFactory.create(FACTORY, USER, "purchaser")).thenReturn(principal);
+        var principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.FACTORY_USER, Set.of("purchaser"), Set.of("procurement:read_write"), Set.of());
+        when(principalFactory.create(PrincipalType.FACTORY_USER, FACTORY, USER, "purchaser")).thenReturn(principal);
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of("canViewPurchasePrices", true))));
-        var otherPrincipal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(OTHER_USER), PrincipalType.USER, Set.of("purchaser"), Set.of("procurement:read_write"), Set.of());
-        when(principalFactory.create(FACTORY, OTHER_USER, "purchaser")).thenReturn(otherPrincipal);
+        var otherPrincipal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(OTHER_USER), PrincipalType.FACTORY_USER, Set.of("purchaser"), Set.of("procurement:read_write"), Set.of());
+        when(principalFactory.create(PrincipalType.FACTORY_USER, FACTORY, OTHER_USER, "purchaser")).thenReturn(otherPrincipal);
         when(policy.rehydrate(otherPrincipal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(otherPrincipal, Map.of("canViewPurchasePrices", true))));
         when(toolRegistry.isToolEnabledForFactory(FACTORY, "purchase_order_create")).thenReturn(true);
         when(toolRegistry.isToolEnabledForFactory(FACTORY, "purchase_grant_execute")).thenReturn(true);
@@ -436,7 +436,7 @@ class DeferredPurchaseGrantPostgresLifecycleContractTest {
         replacePurchaseBoundaryWithRealService(() -> revoked.set(true));
         when(policy.rehydrate(any())).thenAnswer(invocation -> revoked.get()
                 ? Optional.empty() : Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(
-                new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.USER,
+                new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.FACTORY_USER,
                         Set.of("purchaser"), Set.of("procurement:read_write"), Set.of()), Map.of("canViewPurchasePrices", true))));
         assertThatThrownBy(() -> service.executeLater(FACTORY, "preview-" + token.getId(), 1L)).isInstanceOf(Throwable.class);
         verify(boundarySpy).createPurchaseOrder(eq(FACTORY), any(), eq(USER));

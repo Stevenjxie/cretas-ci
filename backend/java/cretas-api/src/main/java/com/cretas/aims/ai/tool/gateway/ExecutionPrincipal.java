@@ -25,10 +25,14 @@ public record ExecutionPrincipal(
         roles = ContractValidation.immutableNonBlankSet(roles, "roles");
         permissions = ContractValidation.immutableNonBlankSet(permissions, "permissions");
         scopes = ContractValidation.immutableNonBlankSet(scopes, "scopes");
-        if (principalType == PrincipalType.USER && roles.isEmpty()) {
-            throw new IllegalArgumentException("USER principals require at least one role");
+        if (principalType == PrincipalType.USER) {
+            // B397: the untyped legacy value only survives in old ledger rows.
+            throw new IllegalArgumentException("USER is a legacy persisted value; use a typed principal");
         }
-        if (principalType != PrincipalType.USER && scopes.isEmpty()) {
+        if (principalType.isHuman() && roles.isEmpty()) {
+            throw new IllegalArgumentException(principalType + " principals require at least one role");
+        }
+        if (!principalType.isHuman() && scopes.isEmpty()) {
             throw new IllegalArgumentException(
                     principalType + " principals require at least one scope");
         }

@@ -182,7 +182,7 @@ class ToolPrincipalPolicyTest {
             Set<String> roles,
             Set<String> permissions) {
         return new ExecutionPrincipal(
-                tenant, businessType, "42", PrincipalType.USER, roles, permissions, Set.of());
+                tenant, businessType, "42", PrincipalType.FACTORY_USER, roles, permissions, Set.of());
     }
 
     /** S5-12: 工具通道的采购价口径与 HTTP 一致 —— 在旧名单里 (price:view) 不等于能看采购价。 */

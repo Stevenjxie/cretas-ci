@@ -1,5 +1,7 @@
 package com.cretas.aims.service.intent;
 
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
+
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.entity.ai.AiPurchaseTaskGrant;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
@@ -125,7 +127,7 @@ class AiPurchaseTaskGrantServiceContractTest {
             assertThat(controlled.executeConfirmed("F-1", claim.getToken().getId(), claim.getClaimId()).purchaseOrderId()).isEqualTo(first.purchaseOrderId());
             assertThat(purchaseOrderRepository.count()).isEqualTo(before+1);
             var current = new com.cretas.aims.ai.tool.gateway.ExecutionPrincipal("F-1","FACTORY","42",
-                    com.cretas.aims.ai.tool.gateway.PrincipalType.USER,java.util.Set.of("purchaser"),java.util.Set.of(),java.util.Set.of());
+                    com.cretas.aims.ai.tool.gateway.PrincipalType.FACTORY_USER,java.util.Set.of("purchaser"),java.util.Set.of(),java.util.Set.of());
             when(principalPolicy.rehydrate(any())).thenReturn(Optional.of(new com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy.RehydratedPrincipal(current,java.util.Map.of("canViewPurchasePrices",false))));
             var read = controlled.status("F-1", first.grantId());
             assertThat(read.state()).isEqualTo("DRAFT"); assertThat(read.purchaseOrderId()).isEqualTo(first.purchaseOrderId());
@@ -204,8 +206,8 @@ class AiPurchaseTaskGrantServiceContractTest {
                 new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,42L,"F-1","purchaser"));
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(http));
         var principal = new com.cretas.aims.ai.tool.gateway.ExecutionPrincipal("F-1","FACTORY","42",
-                com.cretas.aims.ai.tool.gateway.PrincipalType.USER,java.util.Set.of("purchaser"),java.util.Set.of("procurement:read_write"),java.util.Set.of());
-        when(principalFactory.create("F-1",42L,"purchaser")).thenReturn(principal);
+                com.cretas.aims.ai.tool.gateway.PrincipalType.FACTORY_USER,java.util.Set.of("purchaser"),java.util.Set.of("procurement:read_write"),java.util.Set.of());
+        when(principalFactory.create(PrincipalType.FACTORY_USER, "F-1",42L,"purchaser")).thenReturn(principal);
         when(principalPolicy.rehydrate(principal)).thenReturn(Optional.of(new com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy.RehydratedPrincipal(principal,java.util.Map.of("canViewPurchasePrices",true))));
         when(toolRegistry.isToolEnabledForFactory("F-1","purchase_order_create")).thenReturn(true);
         doAnswer(invocation -> Optional.of(entityManager.getEntityManager().find(Supplier.class,"SUP-1"))).when(controlledSuppliers).findByIdAndFactoryId("SUP-1","F-1");
@@ -233,7 +235,7 @@ class AiPurchaseTaskGrantServiceContractTest {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void permissionRevocationAndTokenExpiryAtCommitCannotSpendOrPersistPurchase() throws Exception {
         var claim = confirmedPurchase(); long orders = purchaseOrderRepository.count();
-        var principal = principalFactory.create("F-1",42L,"purchaser");
+        var principal = principalFactory.create(PrincipalType.FACTORY_USER, "F-1",42L,"purchaser");
         var allowed = principalPolicy.rehydrate(principal);
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         when(principalPolicy.rehydrate(principal)).thenAnswer(invocation -> calls.incrementAndGet() < 3 ? allowed : Optional.empty());

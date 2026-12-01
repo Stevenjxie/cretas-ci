@@ -243,9 +243,9 @@ class ProductCreateActualToolGatewayPostgresContractTest {
         when(bomRecipeService.getSeasoningByProduct(anyString(), anyString())).thenReturn(Optional.empty());
 
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                FACTORY_ID, "FACTORY", Long.toString(USER_ID), PrincipalType.USER,
+                FACTORY_ID, "FACTORY", Long.toString(USER_ID), PrincipalType.FACTORY_USER,
                 Set.of("dispatcher"), Set.of("production:read_write", "system:read_write"), Set.of());
-        when(principalFactory.create(FACTORY_ID, USER_ID, "dispatcher")).thenReturn(principal);
+        when(principalFactory.create(PrincipalType.FACTORY_USER, FACTORY_ID, USER_ID, "dispatcher")).thenReturn(principal);
         when(principalPolicy.rehydrate(any(ExecutionPrincipal.class))).thenReturn(Optional.of(
                 new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of(
                         "factoryId", FACTORY_ID, "tenantId", FACTORY_ID,
@@ -368,6 +368,8 @@ class ProductCreateActualToolGatewayPostgresContractTest {
         request.setAttribute("userId", Long.toString(USER_ID));
         request.setAttribute("role", "dispatcher");
         request.setAttribute("username", "actual-tool-fixture");
+        request.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, FACTORY_ID, "dispatcher"));
         return request;
     }
 

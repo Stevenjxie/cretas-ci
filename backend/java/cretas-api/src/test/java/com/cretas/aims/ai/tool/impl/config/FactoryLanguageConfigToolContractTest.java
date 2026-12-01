@@ -84,7 +84,7 @@ class FactoryLanguageConfigToolContractTest {
     @Test
     void onlyProtectedServiceSourceResolvesAnExplicitRoleAndConfirmationPolicy() {
         var resolver = ToolDescriptorPolicyResolver.loadDefault();
-        var actor = new ExecutionPrincipal("LOCAL-A", "FACTORY", "1", PrincipalType.USER,
+        var actor = new ExecutionPrincipal("LOCAL-A", "FACTORY", "1", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("system:read_write"), Set.of());
         for (ToolExecutionSource source : ToolExecutionSource.values()) {
             var command = new ToolExecutionCommand("id", "id", "id", NAME, VERSION,

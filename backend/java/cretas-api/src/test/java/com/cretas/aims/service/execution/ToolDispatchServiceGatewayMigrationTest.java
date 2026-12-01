@@ -74,9 +74,9 @@ class ToolDispatchServiceGatewayMigrationTest {
         when(migrationRegistry.contains("restaurant_dish_list")).thenReturn(true);
         when(migrationRegistry.expectedVersion("restaurant_dish_list"))
                 .thenReturn(Optional.of("1.0.0"));
-        when(principalFactory.create("R-1", 42L, "restaurant_manager"))
+        when(principalFactory.create(PrincipalType.FACTORY_USER, "R-1", 42L, "restaurant_manager"))
                 .thenReturn(new ExecutionPrincipal(
-                        "R-1", "RESTAURANT", "42", PrincipalType.USER,
+                        "R-1", "RESTAURANT", "42", PrincipalType.FACTORY_USER,
                         Set.of("restaurant_manager"), Set.of(), Set.of()));
 
         dispatch = new ToolDispatchService(

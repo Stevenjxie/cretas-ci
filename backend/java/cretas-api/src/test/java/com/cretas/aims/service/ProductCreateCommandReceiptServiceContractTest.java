@@ -45,7 +45,7 @@ class ProductCreateCommandReceiptServiceContractTest {
                 .hasMessageContaining("scope");
         try (ProductCreateCommandReceiptService.CommandScope ignored = scope()) {
             assertThatThrownBy(() -> ProductCreateCommandReceiptService.openScope(
-                    "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                    "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                     "idem2", "command2", "confirmation2"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("nested");
@@ -56,7 +56,7 @@ class ProductCreateCommandReceiptServiceContractTest {
     void attachesAndAdvancesOnlyTheFullLocator() {
         try (ProductCreateCommandReceiptService.CommandScope ignored = scope()) {
             when(repository.attachProductCreateReference(
-                    eq("F006"), eq("FACTORY"), eq(PrincipalType.USER), eq("42"),
+                    eq("F006"), eq("FACTORY"), eq(PrincipalType.FACTORY_USER), eq("42"),
                     eq("product_create"), eq("2.0.0"), eq("idem"), eq("command"),
                     eq("confirmation"), eq(ToolExecutionIdempotencyRecord.State.IN_PROGRESS),
                     eq("PRODUCT_TYPE"), eq("P1"), eq("PRODUCT_CREATED"))).thenReturn(1);
@@ -65,17 +65,17 @@ class ProductCreateCommandReceiptServiceContractTest {
             ToolExecutionIdempotencyRecord row = record("ledger-1");
             setReference(row, "PRODUCT_TYPE", "P1", ProductCreateCommandReceiptService.PRODUCT_CREATED);
             when(repository.findByFullProductCreateLocator(
-                    eq("F006"), eq("FACTORY"), eq(PrincipalType.USER), eq("42"),
+                    eq("F006"), eq("FACTORY"), eq(PrincipalType.FACTORY_USER), eq("42"),
                     eq("product_create"), eq("2.0.0"), eq("idem"), eq("command"),
                     eq("confirmation"))).thenReturn(Optional.of(row));
             when(repository.advanceProductCreateReference(
-                    eq("ledger-1"), eq("F006"), eq("FACTORY"), eq(PrincipalType.USER), eq("42"),
+                    eq("ledger-1"), eq("F006"), eq("FACTORY"), eq(PrincipalType.FACTORY_USER), eq("42"),
                     eq("product_create"), eq("2.0.0"), eq("idem"), eq("command"), eq("confirmation"),
                     eq(ToolExecutionIdempotencyRecord.State.IN_PROGRESS), eq("PRODUCT_TYPE"), eq("P1"),
                     eq("PRODUCT_CREATED"), eq("COPY_COMMITTED"))).thenReturn(1);
             service.recordCopyCommitted("P1");
             verify(repository).advanceProductCreateReference(
-                    eq("ledger-1"), eq("F006"), eq("FACTORY"), eq(PrincipalType.USER), eq("42"),
+                    eq("ledger-1"), eq("F006"), eq("FACTORY"), eq(PrincipalType.FACTORY_USER), eq("42"),
                     eq("product_create"), eq("2.0.0"), eq("idem"), eq("command"), eq("confirmation"),
                     eq(ToolExecutionIdempotencyRecord.State.IN_PROGRESS), eq("PRODUCT_TYPE"), eq("P1"),
                     eq("PRODUCT_CREATED"), eq("COPY_COMMITTED"));
@@ -110,13 +110,13 @@ class ProductCreateCommandReceiptServiceContractTest {
 
     private ProductCreateCommandReceiptService.CommandScope scope() {
         return ProductCreateCommandReceiptService.openScope(
-                "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 "idem", "command", "confirmation");
     }
 
     private static ToolExecutionIdempotencyRecord record(String id) {
         return ToolExecutionIdempotencyRecord.reserve(
-                id, "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                id, "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 "idem", "command", "confirmation", "audit-" + id, LocalDateTime.now());
     }
 

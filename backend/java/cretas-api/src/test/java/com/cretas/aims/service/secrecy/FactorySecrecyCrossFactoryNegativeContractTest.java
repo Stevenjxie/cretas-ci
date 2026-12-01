@@ -1,5 +1,7 @@
 package com.cretas.aims.service.secrecy;
 
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
+
 import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
@@ -90,7 +92,7 @@ class FactorySecrecyCrossFactoryNegativeContractTest {
         ToolPrincipalPolicy policy = new ToolPrincipalPolicy(users, factories, mock(PermissionService.class));
 
         com.cretas.aims.ai.tool.gateway.ExecutionPrincipal asserted = new com.cretas.aims.ai.tool.gateway.ExecutionPrincipal(
-                A, "FACTORY", String.valueOf(B_USER), com.cretas.aims.ai.tool.gateway.PrincipalType.USER,
+                A, "FACTORY", String.valueOf(B_USER), com.cretas.aims.ai.tool.gateway.PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of(), Set.of());
         assertThat(policy.rehydrate(asserted)).as("B 厂账号自称 A 厂: 工具身份重建失败").isEmpty();
     }

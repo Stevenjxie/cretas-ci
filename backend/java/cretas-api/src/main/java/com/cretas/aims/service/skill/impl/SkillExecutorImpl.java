@@ -1565,7 +1565,9 @@ public class SkillExecutorImpl implements SkillExecutor {
         Map<String, Object> gatewayParams = gatewayParameters(params);
         com.cretas.aims.ai.tool.gateway.ExecutionPrincipal principal;
         try {
-            principal = toolPrincipalFactory.create(factoryId, userId, userRole);
+            principal = toolPrincipalFactory.create(
+                    com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory.interactiveType(userId),
+                    factoryId, userId, userRole);
         } catch (SecurityException noIdentity) {
             recordStep(context, toolName, executor, gatewayParams, "DENIED", null);
             throw new IllegalStateException("没有可确认的执行人，未执行「" + toolName + "」。");
@@ -1839,8 +1841,10 @@ public class SkillExecutorImpl implements SkillExecutor {
             return false;
         }
         try {
+            Long preflightUserId = parseUserId(context.getUserId());
             com.cretas.aims.ai.tool.gateway.ExecutionPrincipal asserted = toolPrincipalFactory.create(
-                    context.getFactoryId(), parseUserId(context.getUserId()), context.getUserRole());
+                    com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory.interactiveType(preflightUserId),
+                    context.getFactoryId(), preflightUserId, context.getUserRole());
             var current = toolPrincipalPolicy.rehydrate(asserted);
             if (current.isEmpty()) {
                 return false;

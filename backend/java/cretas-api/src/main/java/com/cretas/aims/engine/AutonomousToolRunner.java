@@ -147,7 +147,7 @@ public class AutonomousToolRunner {
         }
         ExecutionPrincipal principal;
         try {
-            principal = principals.create(factoryId, runAsUserId, ASSERTED_ROLE);
+            principal = principals.create(PrincipalType.SYSTEM_RUN_AS, factoryId, runAsUserId, ASSERTED_ROLE);
         } catch (SecurityException unavailableTenant) {
             return new Outcome("GATEWAY_DENIED", "run-as identity rejected: " + unavailableTenant.getMessage(), null);
         }
@@ -222,7 +222,7 @@ public class AutonomousToolRunner {
         try {
             ExecutionPrincipal actor;
             try {
-                actor = principals.create(factoryId, runAsUserId, ASSERTED_ROLE);
+                actor = principals.create(PrincipalType.SYSTEM_RUN_AS, factoryId, runAsUserId, ASSERTED_ROLE);
             } catch (RuntimeException noUser) {
                 // Missing run-as, unavailable tenant, or the lookup itself failing: the refusal is still
                 // recorded, attributed to the scheduler.

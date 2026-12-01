@@ -48,7 +48,7 @@ class ToolExecutionContractsTest {
     void userUsesRolesWhileServiceAndSystemUseScopes() {
         Set<String> roles = new HashSet<>(Set.of("ANALYST"));
         ExecutionPrincipal user = new ExecutionPrincipal(
-                "tenant-F006", "RESTAURANT", "user-42", PrincipalType.USER,
+                "tenant-F006", "RESTAURANT", "user-42", PrincipalType.FACTORY_USER,
                 roles, Set.of("inventory:read"), Set.of());
         roles.add("ADMIN");
 
@@ -64,7 +64,7 @@ class ToolExecutionContractsTest {
         assertThat(service.scopes()).containsExactly("restaurant.read");
         assertThat(system.scopes()).containsExactly("scheduled.read");
         assertThatThrownBy(() -> new ExecutionPrincipal(
-                "tenant-F006", "RESTAURANT", "user-42", PrincipalType.USER,
+                "tenant-F006", "RESTAURANT", "user-42", PrincipalType.FACTORY_USER,
                 Set.of(), Set.of(), Set.of("restaurant.read")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("USER principals");
@@ -429,7 +429,7 @@ class ToolExecutionContractsTest {
                 "tenant-F006",
                 "RESTAURANT",
                 "user-42",
-                PrincipalType.USER,
+                PrincipalType.FACTORY_USER,
                 Set.of("ANALYST"),
                 Set.of("inventory:read"),
                 Set.of());

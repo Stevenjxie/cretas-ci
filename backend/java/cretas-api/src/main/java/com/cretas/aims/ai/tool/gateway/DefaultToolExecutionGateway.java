@@ -85,6 +85,14 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
                     emptyPayload(), "Execution deadline expired", false);
         }
 
+        if (current.principal().principalType() == PrincipalType.PLATFORM_USER
+                && !platformMayRun(command.toolName())) {
+            ledgerService.completeAudit(
+                    auditEventId, ToolExecutionStatus.DENIED, GatewayResultCode.PLATFORM_WRITE_DENIED);
+            return result(command, auditEventId, ToolExecutionStatus.DENIED,
+                    emptyPayload(), PLATFORM_WRITE_DENIED_MESSAGE, false);
+        }
+
         Optional<ResolvedTool> resolvedOptional =
                 runtimeRegistry.resolve(command, current.principal());
         if (resolvedOptional.isEmpty() && legacyToolMigrationRegistry != null) {
@@ -172,6 +180,10 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
                 auditEventId);
         ToolExecutionIdempotencyRecord idempotencyRecord;
         try {
+            if (ledgerService.findLegacyUntyped(reservation).isPresent()) {
+                // B397: the same request was recorded under the legacy untyped value; replay it.
+                return classifyExisting(command, auditEventId, reservation);
+            }
             idempotencyRecord = ledgerService.reserve(reservation);
         } catch (DataIntegrityViolationException conflict) {
             return classifyExisting(command, auditEventId, reservation);
@@ -429,6 +441,25 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
                 && "PENDING_DDL".equals(node.path("status").asText());
     }
 
+    /** B397 user-facing refusal for platform accounts on factory write tools (HTTP 403 at the entries). */
+    public static final String PLATFORM_WRITE_DENIED_MESSAGE = "平台账号暂不能执行工厂写操作";
+
+    /**
+     * Until platform tool access is migrated, a platform principal may only run approved tools whose
+     * declared action is READ or ANALYZE. WRITE/UPDATE/DELETE and side-effecting GENERATE/NOTIFY are
+     * refused; an unreadable declaration is refused too. Tools without an approved policy are left to
+     * admission, which never admits a platform principal on the legacy lane.
+     */
+    private boolean platformMayRun(String toolName) {
+        try {
+            return runtimeRegistry.approvedActionType(toolName)
+                    .map(DefaultToolExecutionGateway::isNonMutatingAction)
+                    .orElse(true);
+        } catch (RuntimeException unavailablePolicy) {
+            return false;
+        }
+    }
+
     private static boolean isNonMutatingAction(ToolExecutor.ActionType actionType) {
         return actionType == ToolExecutor.ActionType.READ
                 || actionType == ToolExecutor.ActionType.ANALYZE;
@@ -490,7 +521,7 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
     }
 
     private static SecurityUtils.Scope trustedUserScope(RehydratedPrincipal current) {
-        if (current != null && current.principal().principalType() == PrincipalType.USER) {
+        if (current != null && current.principal().principalType().isFactoryUserBacked()) {
             try {
                 return SecurityUtils.trustedUserIdScope(
                         Long.valueOf(current.principal().principalId()));
@@ -503,12 +534,16 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
 
     private static AuthenticatedActor.ActorScope trustedActorScope(RehydratedPrincipal current) {
         var principal = current.principal();
-        if (principal.principalType() == PrincipalType.USER) {
+        if (principal.principalType().isFactoryUserBacked()
+                || principal.principalType() == PrincipalType.PLATFORM_USER) {
             long id = Long.parseLong(principal.principalId());
             if (id > 0) {
                 String role = (String) current.executionContext().get("roleCode");
+                AuthenticatedActorType actorType = principal.principalType() == PrincipalType.PLATFORM_USER
+                        ? AuthenticatedActorType.PLATFORM_ADMIN
+                        : AuthenticatedActorType.FACTORY_USER;
                 return AuthenticatedActor.trustedAsyncScope(
-                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, principal.tenantId(), role));
+                        new AuthenticatedActor(actorType, id, principal.tenantId(), role));
             }
         }
         return AuthenticatedActor.trustedAsyncScope(null);

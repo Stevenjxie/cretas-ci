@@ -66,7 +66,7 @@ class DefaultToolExecutionGatewayTest {
         gateway = new DefaultToolExecutionGateway(
                 principalPolicy, runtimeRegistry, confirmationLease, ledgerService, objectMapper);
         currentPrincipal = new ExecutionPrincipal(
-                "F-1", "FACTORY", "42", PrincipalType.USER,
+                "F-1", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("hr:read_write"), Set.of());
         current = new RehydratedPrincipal(currentPrincipal, Map.of(
                 "factoryId", "F-1", "tenantId", "F-1", "businessType", "FACTORY",
@@ -1021,7 +1021,7 @@ class DefaultToolExecutionGatewayTest {
                 "ledger-1",
                 "F-1",
                 "FACTORY",
-                PrincipalType.USER,
+                PrincipalType.FACTORY_USER,
                 "42",
                 "user_disable",
                 "2.0.0",

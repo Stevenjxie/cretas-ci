@@ -349,7 +349,7 @@ class UserDisableConfirmationContractTest {
         ReflectionTestUtils.setField(actualTool, "factoryConfigService", factoryConfig);
 
         ExecutionPrincipal principal = new ExecutionPrincipal("F-CONFIRM", "FACTORY", "10",
-                PrincipalType.USER, Set.of("factory_admin"), Set.of("hr:read_write"), Set.of());
+                PrincipalType.FACTORY_USER, Set.of("factory_admin"), Set.of("hr:read_write"), Set.of());
         RehydratedPrincipal current = new RehydratedPrincipal(principal,
                 Map.of("factoryId", "F-CONFIRM", "tenantId", "F-CONFIRM", "userId", 10L,
                         "userRole", "factory_admin", "roleCode", "factory_admin"));

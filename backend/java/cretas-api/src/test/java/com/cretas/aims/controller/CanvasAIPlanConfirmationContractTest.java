@@ -42,7 +42,7 @@ class CanvasAIPlanConfirmationContractTest {
         CanvasAIController controller = new CanvasAIController(
                 registry, new ObjectMapper(), mock(DashScopeClient.class), mobile, gateway);
         ReflectionTestUtils.setField(controller, "previewTokenService", previewTokens);
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller).defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 7L, "F001", "factory_super_admin"))).build();
     }
 
     @Test

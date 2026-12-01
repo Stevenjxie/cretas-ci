@@ -3,6 +3,7 @@ package com.cretas.aims.service.config.aiconfig;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
 import com.cretas.aims.ai.tool.gateway.ConfirmationProof;
 import com.cretas.aims.ai.tool.gateway.ExecutionPrincipal;
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
 import com.cretas.aims.ai.tool.gateway.ToolCommandDigest;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionCommand;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionGateway;
@@ -202,7 +203,8 @@ public class FactoryLanguageConfigService {
         }
         ExecutionPrincipal asserted;
         try {
-            asserted = principals.create(factoryId, actor.id(), actor.role());
+            asserted = principals.create(
+                    PrincipalType.fromActor(actor.type()), factoryId, actor.id(), actor.role());
         } catch (SecurityException error) {
             throw forbidden();
         }

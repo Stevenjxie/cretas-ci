@@ -90,10 +90,34 @@ public class ToolExecutionLedgerService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public Optional<ToolExecutionIdempotencyRecord> findExisting(Reservation reservation) {
+        Optional<ToolExecutionIdempotencyRecord> typed = find(reservation, reservation.principal().principalType());
+        return typed.isPresent() ? typed : legacyUntyped(reservation);
+    }
+
+    /**
+     * B397 replay compatibility: a record written as the untyped legacy {@code USER} (a slot still on
+     * the pre-B397 build after V20261202_61 ran) belongs to the factory user with that id. Only a
+     * FACTORY_USER reservation may match it; platform and run-as identities never do.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @SuppressWarnings("deprecation")
+    public Optional<ToolExecutionIdempotencyRecord> findLegacyUntyped(Reservation reservation) {
+        return legacyUntyped(reservation);
+    }
+
+    @SuppressWarnings("deprecation")
+    private Optional<ToolExecutionIdempotencyRecord> legacyUntyped(Reservation reservation) {
+        if (reservation.principal().principalType() != PrincipalType.FACTORY_USER) {
+            return Optional.empty();
+        }
+        return find(reservation, PrincipalType.USER);
+    }
+
+    private Optional<ToolExecutionIdempotencyRecord> find(Reservation reservation, PrincipalType type) {
         return idempotencyRepository
                 .findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
                         reservation.principal().tenantId(),
-                        reservation.principal().principalType(),
+                        type,
                         reservation.principal().principalId(),
                         reservation.toolName(),
                         reservation.descriptorVersion(),

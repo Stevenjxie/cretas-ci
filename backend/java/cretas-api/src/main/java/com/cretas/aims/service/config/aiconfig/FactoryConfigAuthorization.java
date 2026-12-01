@@ -2,6 +2,7 @@ package com.cretas.aims.service.config.aiconfig;
 
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
 import com.cretas.aims.ai.tool.gateway.ExecutionPrincipal;
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
 import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
 import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.exception.BusinessException;
@@ -32,7 +33,8 @@ final class FactoryConfigAuthorization {
         }
         ExecutionPrincipal asserted;
         try {
-            asserted = principals.create(factoryId, actor.id(), actor.role());
+            asserted = principals.create(
+                    PrincipalType.fromActor(actor.type()), factoryId, actor.id(), actor.role());
         } catch (SecurityException error) {
             throw forbidden();
         }

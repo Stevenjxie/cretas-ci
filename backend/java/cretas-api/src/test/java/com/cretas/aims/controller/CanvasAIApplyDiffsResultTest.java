@@ -89,7 +89,7 @@ class CanvasAIApplyDiffsResultTest {
 
     @ParameterizedTest @NullAndEmptySource @ValueSource(strings = {"1", "2"})
     void legacyHttpClientIsRejectedBeforeAnyExecution(String protocol) throws Exception {
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "F001", "factory_super_admin"))).build();
         var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .post("/api/mobile/LOCAL_B05/config/v2/ai/apply-diffs")
                 .contentType("application/json").content("[]");
@@ -104,7 +104,7 @@ class CanvasAIApplyDiffsResultTest {
     @Test void protocolThreeWithoutServerProofIsRejectedBeforeExecution() throws Exception {
         var tool = new ContractTool();
         when(registry.getExecutor(TOOL)).thenReturn(Optional.of(tool));
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "F001", "factory_super_admin"))).build();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .post("/api/mobile/LOCAL_B05/config/v2/ai/apply-diffs")
                 .header("X-Canvas-Result-Protocol", "3").header("Authorization", "Bearer local-test")
@@ -116,7 +116,7 @@ class CanvasAIApplyDiffsResultTest {
     }
 
     @Test void protocolThreeWithNoActorCannotClaimOrExecute() throws Exception {
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/").requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "F001", "factory_super_admin"))).build();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .post("/api/mobile/LOCAL_B05/config/v2/ai/apply-diffs")
                 .header("X-Canvas-Result-Protocol", "3").contentType("application/json").content("[]"))

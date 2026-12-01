@@ -149,7 +149,7 @@ class GatewayPreExecutionStateCheckContractTest {
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokens);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
 
-        principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.USER,
+        principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.FACTORY_USER,
                 Set.of(ROLE), Set.of("production:read_write"), Set.of());
         when(principalPolicy.rehydrate(any(ExecutionPrincipal.class))).thenReturn(Optional.of(
                 new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of(

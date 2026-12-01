@@ -28,7 +28,7 @@ class ToolRuntimeClassificationContractTest {
         ToolDescriptorPolicyResolver resolver = new ToolDescriptorPolicyResolver(descriptors);
         for (ToolDescriptor descriptor : writes) {
             assertThat(descriptor.allowedSources()).doesNotContain(ToolExecutionSource.AI_INTENT_DISPATCH);
-            ExecutionPrincipal actor = new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+            ExecutionPrincipal actor = new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                     java.util.Set.of("factory_super_admin"), descriptor.requiredPermissions(), java.util.Set.of());
             ToolExecutionCommand command = new ToolExecutionCommand("request", "correlation", "trace",
                     descriptor.toolName(), descriptor.version(), new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode(),

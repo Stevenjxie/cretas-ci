@@ -257,8 +257,14 @@ public class AiProductCreateController {
         if (parsedUserId <= 0) {
             throw new BusinessException(403, "Trusted authentication context is invalid");
         }
-        ExecutionPrincipal principal = principalFactory.create(
-                factoryId, parsedUserId, normalizedRole);
+        ExecutionPrincipal principal;
+        try {
+            principal = principalFactory.create(
+                    AuthenticatedToolPrincipalFactory.interactiveType(request, parsedUserId),
+                    factoryId, parsedUserId, normalizedRole);
+        } catch (SecurityException untypedOrUnavailableIdentity) {
+            throw new BusinessException(403, "Trusted authentication context is invalid");
+        }
         return new AuthenticatedIdentity(
                 parsedUserId, boundedUsername(stringAttribute(request, "username")), principal);
     }

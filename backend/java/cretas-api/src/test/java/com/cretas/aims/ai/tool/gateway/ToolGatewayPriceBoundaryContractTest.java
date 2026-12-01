@@ -302,7 +302,7 @@ class ToolGatewayPriceBoundaryContractTest {
         return new ToolExecutionCommand(
                 "request-1", "correlation-1", "trace-1", "material_stock_summary", "1.0.0",
                 JsonNodeFactory.instance.objectNode(),
-                new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+                new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                         Set.of(role), permissions, Set.of()), source, ToolExecutionMode.EXECUTE,
                 Optional.empty(), Optional.empty(), Optional.empty(), Instant.now().plusSeconds(60));
     }

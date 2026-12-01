@@ -48,8 +48,10 @@ class FactoryChartAnalysisControllerContractTest {
         when(request.getAttribute("factoryId")).thenReturn("F006");
         when(request.getAttribute("userId")).thenReturn("42");
         when(request.getAttribute("role")).thenReturn("factory_super_admin");
-        when(principalFactory.create("F006", 42L, "factory_super_admin"))
-                .thenReturn(new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+        org.mockito.Mockito.lenient().when(request.getAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE))
+                .thenReturn(new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"));
+        when(principalFactory.create(PrincipalType.FACTORY_USER, "F006", 42L, "factory_super_admin"))
+                .thenReturn(new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                         Set.of("factory_super_admin"), Set.of("analytics:read"), Set.of()));
     }
 
