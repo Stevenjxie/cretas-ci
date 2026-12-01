@@ -7128,7 +7128,7 @@ descriptors:
     riskLevel: MEDIUM
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["production:read_write", "rd:read_write"]
     version: "1.0.0"
     domainTags: ["material", "sku", "product"]
     overrideFlags:
@@ -7137,7 +7137,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: true
     governanceStatus: REVIEW_REQUIRED
