@@ -213,6 +213,26 @@ def test_the_gate_refuses_them_even_if_someone_registers_them(monkeypatch, pair,
     assert llm_router._refuse_reason(*good, today=llm_router._REGISTRY_AUDIT_DATE) is None
 
 
+def test_steve_1130_ruling_b_allowed_only_on_allowlist_and_qwen38_flash_banned_everywhere():
+    """Steve 2026-11-30 14:0x: 阿里云 B 可用, 但只许免费额度白名单型号; qwen3.8-flash 任何账号都禁。
+    不打桩 `_DISABLED_ACCOUNTS` / `_PAID_MODEL_DENYLIST`: 用真实配置判, 「B 一律停用」或「放行 qwen3.8-flash」都会红。"""
+    audit = llm_router._REGISTRY_AUDIT_DATE
+    b_allowed = sorted(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_b_vl")
+    assert b_allowed, "白名单里没有 B 的型号 —— 与 11-30 裁定不符"
+    for pair in b_allowed:
+        assert llm_router._refuse_reason(*pair, today=audit) is None, pair
+    # 阴性对照: B + 白名单外型号
+    for model in ("qwen3.8-max-0902", "qwen-plus", "qwen3.5-flash", "some-unlisted-model"):
+        assert llm_router._refuse_reason("aliyun_b_vl", model, today=audit) is not None, model
+    # 阴性对照: 任意阿里云账号 + qwen3.8-flash(含带日期后缀)
+    for account in ("aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl", "aliyun_b"):
+        for model in ("qwen3.8-flash", "qwen3.8-flash-2026-10-01"):
+            assert llm_router._refuse_reason(account, model, today=audit) == "paid_denylist", (account, model)
+    assert llm_router.is_paid_denied("qwen3.8-flash")
+    assert _offenders([("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_b_vl", "some-unlisted-model")] + b_allowed) == [
+        ("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_b_vl", "some-unlisted-model")]
+
+
 def test_startup_builder_rejects_a_retired_cloud_model(monkeypatch):
     monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.CHAT, [("aliyun_a_vl", "qwen4-max")])
     with pytest.raises(ValueError, match="chat.*outside the free-quota allowlist"):

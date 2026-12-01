@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -93,7 +94,7 @@ class TraceSlotExtractionContractTest {
         service = new SlotFillingServiceImpl(slotConfiguration, registry, mock(ConversationService.class),
                 mock(ParameterExtractionLearningService.class));
         llm = mock(PythonLLMClient.class);
-        when(llm.chatLowTemp(anyString(), anyString())).thenAnswer(inv -> obedientModel(inv.getArgument(0), inv.getArgument(1)));
+        when(llm.chatForExtraction(anyString(), anyString(), eq(0.1))).thenAnswer(inv -> obedientModel(inv.getArgument(0), inv.getArgument(1)));
         service.setPythonLLMClient(llm);
     }
 
@@ -252,7 +253,7 @@ class TraceSlotExtractionContractTest {
 
         assertThat(resp).isNull();
         assertThat(req.getContext()).containsEntry("customerName", "某某食品");
-        verify(llm, never()).chatLowTemp(anyString(), anyString());
+        verify(llm, never()).chatForExtraction(anyString(), anyString(), any());
     }
 
     // ── 声明本身 ───────────────────────────────────────────────────────

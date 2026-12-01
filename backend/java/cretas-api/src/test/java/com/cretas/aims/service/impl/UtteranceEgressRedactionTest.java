@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -172,7 +173,7 @@ class UtteranceEgressRedactionTest {
         slots.setPythonLLMClient(llm);
         ReflectionTestUtils.setField(slots, "llmEgressGuard", guard());
         ArgumentCaptor<String> user = ArgumentCaptor.forClass(String.class);
-        when(llm.chatLowTemp(anyString(), user.capture()))
+        when(llm.chatForExtraction(anyString(), user.capture(), eq(0.1)))
                 .thenAnswer(inv -> "{\"inspector\": \"" + personToken(inv.getArgument(1)) + "\"}");
         RequiredSlot inspector = RequiredSlot.builder().name("inspector").label("复检负责人").type("TEXT").build();
 
@@ -185,7 +186,7 @@ class UtteranceEgressRedactionTest {
         PythonLLMClient second = mock(PythonLLMClient.class);
         slots.setPythonLLMClient(second);
         assertThat(slots.extractParameters(SAID, List.of(inspector), null, null)).doesNotContainKey("inspector");
-        verify(second, never()).chatLowTemp(anyString(), anyString());
+        verify(second, never()).chatForExtraction(anyString(), anyString(), any());
     }
 
     // ---------------------------------------------------------------- 长文本摘要
