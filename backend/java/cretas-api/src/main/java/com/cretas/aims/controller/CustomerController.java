@@ -846,6 +846,9 @@ public class CustomerController {
      * {@code @GetMapping} 从头数一遍) 才把它和 {@code /vip} 捞出来。它返回
      * {@code List<CustomerDTO>}: 客户名 + 欠款金额, 比一般名单更敏感 (应收账款)。
      * 消费方普查: web-admin / RN <b>零调用点</b>。</p>
+     *
+     * <p>SEC-AMOUNT-TOTALS2-1201: 名单四码只管「能不能看名单」; {@code creditLimit} / {@code currentBalance}
+     * 与 {@code /{customerId}/statistics} 同一判定 ({@code counterpartyOrDenied(..).wholeFactory()}), 不满足置空。</p>
      */
     @RequirePermission({ROSTER_SALES_RW, ROSTER_SALES_R, ROSTER_FINANCE_RW, ROSTER_FINANCE_R})
     @GetMapping("/outstanding-balance")
@@ -855,7 +858,8 @@ public class CustomerController {
             @PathVariable @NotBlank String factoryId) {
 
         List<CustomerDTO> customers = customerService.getCustomersWithOutstandingBalance(factoryId);
-        return ApiResponse.success(customers);
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.outstandingCustomers(customers, access));
     }
 
     /**

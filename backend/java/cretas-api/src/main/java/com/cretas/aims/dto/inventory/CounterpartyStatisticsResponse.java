@@ -1,5 +1,7 @@
 package com.cretas.aims.dto.inventory;
 
+import com.cretas.aims.dto.customer.CustomerDTO;
+import com.cretas.aims.dto.supplier.SupplierDTO;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.PriceSensitive;
@@ -47,6 +49,32 @@ public final class CounterpartyStatisticsResponse {
             out.put("arApAmountNotice", notice(access));
         }
         return out;
+    }
+
+    /**
+     * SEC-AMOUNT-TOTALS2-1201: {@code GET /customers/outstanding-balance} rows carry the same {@code creditLimit} /
+     * {@code currentBalance} as {@link Customer#from}, so they follow the same {@code access.wholeFactory()}.
+     * Rows are fresh mapper output (not cached); hidden amounts are nulled like the price mask does.
+     */
+    public static List<CustomerDTO> outstandingCustomers(List<CustomerDTO> rows, ArApAmountAccess.Decision access) {
+        if (!access.wholeFactory()) {
+            rows.forEach(row -> {
+                row.setCreditLimit(null);
+                row.setCurrentBalance(null);
+            });
+        }
+        return rows;
+    }
+
+    /** Same as {@link #outstandingCustomers} for {@code GET /suppliers/outstanding-balance} vs {@link Supplier#from}. */
+    public static List<SupplierDTO> outstandingSuppliers(List<SupplierDTO> rows, ArApAmountAccess.Decision access) {
+        if (!access.wholeFactory()) {
+            rows.forEach(row -> {
+                row.setCreditLimit(null);
+                row.setCurrentBalance(null);
+            });
+        }
+        return rows;
     }
 
     public record Customer(
