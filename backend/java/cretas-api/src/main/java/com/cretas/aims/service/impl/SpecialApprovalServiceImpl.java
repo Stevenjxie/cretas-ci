@@ -137,6 +137,8 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 .reason(request.getReason())
                 .confidence(dispositionResult.getConfidence())
                 .executorId(requesterId)
+                // R6: 编号连同类型落库, 平台 900 与工厂用户 900 不是同一个人
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(requesterId))
                 .executorName(requester.getName())
                 .executorRole(requester.getRole())
                 .executionMode(ExecutionMode.MANUAL)
@@ -252,6 +254,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
 
         auditLog.setApprovalStatus(newStatus);
         auditLog.setApproverId(approverId);
+        auditLog.setApproverActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(approverId));
         auditLog.setApproverName(approver.getName());
         auditLog.setApprovedAt(LocalDateTime.now());
         auditLog.setApprovalComment(decision.getComment());
@@ -294,7 +297,8 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         log.info("获取我的申请记录: factoryId={}, requesterId={}", factoryId, requesterId);
 
         List<DecisionAuditLog> myRequests =
-                decisionAuditLogRepository.findMyQualityApprovalRequests(factoryId, requesterId);
+                decisionAuditLogRepository.findMyQualityApprovalRequests(factoryId, requesterId,
+                        com.cretas.aims.security.ActorIdentityGuard.actingActorType(requesterId));
 
         // 使用批量加载方法解决 N+1 查询问题
         return batchEnrichAndConvertToDTOs(myRequests);
@@ -306,7 +310,8 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         log.info("获取我的审批记录: factoryId={}, approverId={}", factoryId, approverId);
 
         List<DecisionAuditLog> myApprovals =
-                decisionAuditLogRepository.findMyQualityApprovalDecisions(factoryId, approverId);
+                decisionAuditLogRepository.findMyQualityApprovalDecisions(factoryId, approverId,
+                        com.cretas.aims.security.ActorIdentityGuard.actingActorType(approverId));
 
         // 使用批量加载方法解决 N+1 查询问题
         return batchEnrichAndConvertToDTOs(myApprovals);
@@ -332,8 +337,13 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         Set<Long> userIds = auditLogs.stream()
                 .flatMap(log -> {
                     List<Long> ids = new ArrayList<>();
-                    if (log.getExecutorId() != null) ids.add(log.getExecutorId());
-                    if (log.getApproverId() != null) ids.add(log.getApproverId());
+                    // R6: 只有工厂账号的编号能回查 users; 平台账号的名字取日志里存的名字
+                    if (log.getExecutorId() != null && isFactoryUser(log.getExecutorActorType())) {
+                        ids.add(log.getExecutorId());
+                    }
+                    if (log.getApproverId() != null && isFactoryUser(log.getApproverActorType())) {
+                        ids.add(log.getApproverId());
+                    }
                     return ids.stream();
                 })
                 .collect(Collectors.toSet());
@@ -369,14 +379,20 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                             ? batchMap.get(inspection.getProductionBatchId())
                             : null;
                     User requester = auditLog.getExecutorId() != null
+                            && isFactoryUser(auditLog.getExecutorActorType())
                             ? userMap.get(auditLog.getExecutorId())
                             : null;
                     User approver = auditLog.getApproverId() != null
+                            && isFactoryUser(auditLog.getApproverActorType())
                             ? userMap.get(auditLog.getApproverId())
                             : null;
                     return convertToDTO(auditLog, inspection, batch, requester, approver);
                 })
                 .collect(Collectors.toList());
+    }
+
+    private static boolean isFactoryUser(com.cretas.aims.security.AuthenticatedActorType type) {
+        return type == null || type == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER;
     }
 
     /**
@@ -395,7 +411,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         boolean platformApprover = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
                 .filter(com.cretas.aims.security.AuthenticatedActor::hasFactoryBypass).isPresent();
         boolean mayApprove = approvalAuthority != null
-                ? approvalAuthority.canApprove(actingUserId,
+                ? approvalAuthority.canApprove(auditLog.getFactoryId(), actingUserId,
                         com.cretas.aims.service.impl.PermissionServiceImpl.APPROVAL_QUALITY_DISPOSITION)
                 : role != null && APPROVER_ROLES.contains(role);
         if (!platformApprover && !mayApprove) {
@@ -404,8 +420,12 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                     .withHint("默认由质量经理或工厂超级管理员审批; 工厂管理员可在权限配置里把「质检处置审批」授给其他岗位");
         }
         // 纪律排查 B3 (Owner 2026-11-10): 工厂开了「允许本人审批」时申请人可自批, 必须写原因并留痕。
-        boolean self = Objects.equals(auditLog.getExecutorId(), actingUserId)
-                || (approverId != null && Objects.equals(auditLog.getExecutorId(), approverId));
+        // R6: 比 (类型, 编号), 平台 900 提交的申请, 工厂用户 900 来批不算本人审批 (反之亦然)
+        com.cretas.aims.security.AuthenticatedActorType actingType = com.cretas.aims.security.ActorIdentityGuard.actingActorType(actingUserId);
+        boolean self = com.cretas.aims.security.ActorIdentityGuard.sameActor(auditLog.getExecutorActorType(), auditLog.getExecutorId(),
+                        actingType, actingUserId)
+                || (approverId != null && com.cretas.aims.security.ActorIdentityGuard.sameActor(auditLog.getExecutorActorType(),
+                        auditLog.getExecutorId(), actingType, approverId));
         com.cretas.aims.service.workflow.FactorySelfApprovalGate.Decision selfDecision =
                 com.cretas.aims.service.workflow.FactorySelfApprovalGate.decide(
                         selfApprovalGate, auditLog.getFactoryId(), self, selfApprovalReason);

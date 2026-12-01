@@ -139,6 +139,7 @@ public class SelfApprovalPolicy {
             if (userRepository == null) {
                 return false;
             }
+            // SEC-APPROVAL-NODE-1201 R3: 按编号查后立即按工厂 + 在职过滤 (下一行), 别厂同号账号得不到角色, 不必改查询
             role = userRepository.findById(actorId)
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive())
                             && factoryId != null && factoryId.equals(user.getFactoryId()))

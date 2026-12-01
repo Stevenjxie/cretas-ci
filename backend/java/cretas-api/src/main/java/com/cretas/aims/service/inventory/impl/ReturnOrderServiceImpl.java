@@ -786,6 +786,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         }
         try {
             if (order.getApprovedBy() != null && userRepository != null) {
+                // SEC-APPROVAL-NODE-1201 R3: 仅回填审批人显示名, 不参与权限判断; 按本厂查(B088 租户隔离)
                 userRepository.findByIdAndFactoryId(order.getApprovedBy(), factoryId)
                         .ifPresent(u -> order.setApprovedByName(
                                 u.getFullName() != null && !u.getFullName().isBlank()
@@ -959,6 +960,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             }
             if (!approverIds.isEmpty() && userRepository != null) {
                 java.util.Map<Long, String> approverById = new java.util.HashMap<>();
+                // SEC-APPROVAL-NODE-1201 R3: 同上, 仅显示名; 按本厂查(B088)
                 userRepository.findByFactoryIdAndIdIn(factoryId, approverIds).forEach(u -> approverById.put(
                         u.getId(),
                         u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername()));

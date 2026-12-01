@@ -135,10 +135,13 @@ public interface WorkflowEngineService {
      */
     static com.cretas.aims.exception.BusinessException actionOnEndedInstance(
             ApprovalWorkflowInstance.InstanceStatus status) {
+        // SEC-APPROVAL-NODE-1201 R4: 状态显示成本地化文字 (「已通过」), 不露英文枚举名; 文案按请求语言取
+        String statusLabel = status == null ? "—"
+                : com.cretas.aims.i18n.ErrorMessages.text("oaWorkflow.status." + status.name());
         return new com.cretas.aims.exception.BusinessException(409,
-                "这张单的审批已结束（当前：" + status + "），本次操作没有执行")
+                com.cretas.aims.i18n.ErrorMessages.text("oaWorkflow.endedAction", "status", statusLabel))
                 .withCode("OA_TASK_ALREADY_ENDED")
-                .withHint("请刷新审批待办查看最新结果；如需改变结果，请在审批中心重新发起。");
+                .withHint(com.cretas.aims.i18n.ErrorMessages.text("oaWorkflow.endedActionHint"));
     }
 
     /** 调用方看到的节点已不是当前节点, 或没说清看到的是哪个节点 (不按当前节点猜)。 */

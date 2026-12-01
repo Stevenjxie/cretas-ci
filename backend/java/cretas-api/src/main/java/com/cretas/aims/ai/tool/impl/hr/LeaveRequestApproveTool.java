@@ -360,6 +360,7 @@ public class LeaveRequestApproveTool extends AbstractBusinessTool {
     private String lookupUserName(Long userId) {
         if (userId == null) return "未知用户";
         try {
+            // SEC-APPROVAL-NODE-1201 R3: 仅取申请人显示名, 不参与权限判断; 编号来自本厂请假单
             return userRepository.findById(userId)
                     .map(u -> {
                         String name = u.getFullName();

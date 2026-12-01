@@ -1104,6 +1104,36 @@ public class TransferServiceImpl implements TransferService {
                                                 String actorRole,
                                                 HistoryAction action,
                                                 String notes) {
+        return applyWorkflowActionInternal(factoryId, transferId, instanceId, actorId, actorRole,
+                null, action, notes);
+    }
+
+    @Override
+    @Transactional
+    public InternalTransfer applyWorkflowActionAtNode(String factoryId,
+                                                      String transferId,
+                                                      String instanceId,
+                                                      Long actorId,
+                                                      String actorRole,
+                                                      String expectedNodeId,
+                                                      HistoryAction action,
+                                                      String notes) {
+        if (expectedNodeId == null || expectedNodeId.isBlank()) {
+            throw WorkflowEngineService.taskNodeChanged();
+        }
+        return applyWorkflowActionInternal(factoryId, transferId, instanceId, actorId, actorRole,
+                expectedNodeId, action, notes);
+    }
+
+    /** {@code expectedNodeId} 非空 = 节点在调拨单锁内由引擎核对 (SEC-APPROVAL-NODE-1201 R1)。 */
+    private InternalTransfer applyWorkflowActionInternal(String factoryId,
+                                                         String transferId,
+                                                         String instanceId,
+                                                         Long actorId,
+                                                         String actorRole,
+                                                         String expectedNodeId,
+                                                         HistoryAction action,
+                                                         String notes) {
         InternalTransfer transfer = loadForStateChange(factoryId, transferId);
         assertSourceFactory(factoryId, transfer, "OA 审批");
         if (workflowEngine == null) {
@@ -1118,6 +1148,9 @@ public class TransferServiceImpl implements TransferService {
                     .withCode("TRANSFER_APPROVAL_IDENTITY_MISMATCH");
         }
         if (instance.getStatus() != InstanceStatus.RUNNING) {
+            if (expectedNodeId != null) {
+                throw WorkflowEngineService.actionOnEndedInstance(instance.getStatus());
+            }
             return transfer;
         }
         if (actorId != null && actorId.equals(instance.getInitiatedBy())
@@ -1137,8 +1170,9 @@ public class TransferServiceImpl implements TransferService {
                     .withCode("TRANSFER_REJECT_REASON_REQUIRED")
                     .withHintTarget("notes");
         }
-        ApprovalWorkflowInstance updated = workflowEngine.transitionNode(
-                instanceId, actorId, actorRole, action, notes);
+        ApprovalWorkflowInstance updated = expectedNodeId != null
+                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         projectWorkflowState(transfer, updated, actorId, notes);
         return transferRepository.save(transfer);
     }

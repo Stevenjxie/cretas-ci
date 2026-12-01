@@ -43,8 +43,8 @@ import java.util.Set;
  *
  * <p>factoryId 隔离豁免说明: doExecute() 通过 factoryId 走全部业务调用 —
  * (1) {@code workflowEngine.findPendingForRole(factoryId, ...)} 严格按 factoryId 过滤.
- * (2) {@code userRepository.findById(userId)} 仅取当前登录 user 的 role (User 是全局表,
- * userId 来自当前 session JWT, 不会跨工厂注入).
+ * (2) {@code userRepository.findByIdAndFactoryId(userId, factoryId)} 仅取当前登录 user 的 role, 只认本厂账号
+ * (SEC-APPROVAL-NODE-1201 R3: 平台 / 别厂同号账号不算).
  * (3) {@code purchaseOrderRepository.findAllById(poIds)} 取 PO businessSummary —
  * poIds 来自 instances (已按 factoryId filter), 不会拉到外厂 PO.
  * Audit 脚本 (tool-factory-isolation-audit.mjs) 见 findById() pattern 默认 HIGH, 此 Tool 实际
@@ -127,7 +127,8 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         if (userRole == null || userRole.isBlank()) {
             // fallback: 从 DB 取
             if (userId != null) {
-                Optional<User> userOpt = userRepository.findById(userId);
+                // SEC-APPROVAL-NODE-1201 R3: 角色决定能看哪些待审, 只认本厂账号 (别厂 / 平台同号账号不算)
+                Optional<User> userOpt = userRepository.findByIdAndFactoryId(userId, factoryId);
                 if (userOpt.isPresent()) {
                     userRole = userOpt.get().getRoleCode();
                 }
@@ -178,6 +179,7 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         Map<Long, String> usernameById = new HashMap<>();
         if (!initiatorIds.isEmpty()) {
             try {
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
                 userRepository.findAllById(initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
