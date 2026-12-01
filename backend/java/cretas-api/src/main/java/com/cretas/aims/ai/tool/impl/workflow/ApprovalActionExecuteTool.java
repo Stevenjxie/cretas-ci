@@ -31,7 +31,7 @@ import java.util.Optional;
  * 否则流程显示「已批准」而业务单没动, 也绕过了各业务服务里的本人审批 (四眼) 判断 (SEC-C)。
  * 触发条件: 用户在 Workdesk path A/B 看到待审清单后, 选择具体 instance 做 APPROVE/REJECT.
  *
- * <p><b>幂等性</b> (fool-proof Rule 4): 实例不在 RUNNING 再调返 409; 业务服务锁业务单后再判一次。
+ * <p><b>幂等性</b> (fool-proof Rule 4): 实例不在 RUNNING 再调返 409; 业务服务锁业务单后再判一次 (已结束 / 节点已变都 409, SEC-XT-FOLLOW F6)。
  *
  * <p><b>用户身份</b>: 只认 context.userId, 角色读本厂账号。
  *
@@ -109,6 +109,12 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         notes.put("type", "string");
         notes.put("description", "审批意见 / 拒绝原因 (R3 dropdown enum or free text)");
         properties.put("notes", notes);
+
+        Map<String, Object> expectedNodeId = new HashMap<>();
+        expectedNodeId.put("type", "string");
+        expectedNodeId.put("description",
+                "用户看到的待审节点编号 (待审批列表里的 currentNodeId). 节点已变化时不会审批下一节点, 会提示刷新.");
+        properties.put("expectedNodeId", expectedNodeId);
 
         schema.put("properties", properties);
         schema.put("required", List.of("instanceId", "action"));
@@ -208,17 +214,22 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
                     .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
         }
 
-        // 5. 走业务服务 (与审批中心接口同一个方法): 业务单状态、四眼 / 本人审批策略、驳回必填原因都在那里
+        // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6): 用户在待审列表看到的节点优先, 没给就取此刻
+        //    本人负责的节点。业务服务锁住业务单后由引擎再核对一次: 并发 / 重试时节点已推进到下一级,
+        //    同一个人对下一级也有权限也只会 409, 不会把多级审批压成一步。
+        String expectedNodeId = resolveExpectedNode(instance, actorRole, getString(params, "expectedNodeId"));
+
+        // 6. 走业务服务 (与审批中心接口同一个方法): 业务单状态、四眼 / 本人审批策略、驳回必填原因都在那里
         if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
-            purchaseService.applyWorkflowAction(factoryId, instance.getBusinessEntityId(), instanceId,
-                    actorId, actorRole, action, notes);
+            purchaseService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
+                    actorId, actorRole, expectedNodeId, action, notes);
         } else {
-            salesService.applyWorkflowAction(factoryId, instance.getBusinessEntityId(), instanceId,
-                    actorId, actorRole, action, notes);
+            salesService.applyWorkflowActionAtNode(factoryId, instance.getBusinessEntityId(), instanceId,
+                    actorId, actorRole, expectedNodeId, action, notes);
         }
         ApprovalWorkflowInstance updated = workflowEngine.getInstance(factoryId, instanceId).orElse(instance);
 
-        // 6. 找下一审批人 / 终态状态 (fool-proof Rule 2 — context 必带)
+        // 7. 找下一审批人 / 终态状态 (fool-proof Rule 2 — context 必带)
         Map<String, Object> result = new HashMap<>();
         result.put("instanceId", updated.getId());
         result.put("moduleCode", updated.getModuleCode());
@@ -280,6 +291,21 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
     }
 
     // ==================== helpers ====================
+
+    private String resolveExpectedNode(ApprovalWorkflowInstance instance, String actorRole, String seenNodeId) {
+        List<String> current = instance.getCurrentNodeIds();
+        if (seenNodeId != null && !seenNodeId.isBlank()) {
+            if (current == null || !current.contains(seenNodeId)) {
+                throw WorkflowEngineService.taskNodeChanged();
+            }
+            return seenNodeId;
+        }
+        String resolved = workflowEngine.resolveActiveNodeForRole(instance, actorRole);
+        if (resolved == null || resolved.isBlank()) {
+            throw WorkflowEngineService.taskNodeChanged();
+        }
+        return resolved;
+    }
 
     private ApprovalWorkflowNode loadNode(String factoryId, String workflowId, String nodeId) {
         try {

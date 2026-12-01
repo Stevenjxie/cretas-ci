@@ -130,6 +130,25 @@ public interface WorkflowEngineService {
                                             String fromNodeId);
 
     /**
+     * SEC-XT-FOLLOW F6: 锁住业务单后才发现实例已结束 —— 本次操作没有执行, 调用方必须报失败,
+     * 不能按实例的终态报「已批准 / 已驳回」(被吞掉的驳回不能报成已批准)。
+     */
+    static com.cretas.aims.exception.BusinessException actionOnEndedInstance(
+            ApprovalWorkflowInstance.InstanceStatus status) {
+        return new com.cretas.aims.exception.BusinessException(409,
+                "这张单的审批已结束（当前：" + status + "），本次操作没有执行")
+                .withCode("OA_TASK_ALREADY_ENDED")
+                .withHint("请刷新审批待办查看最新结果；如需改变结果，请在审批中心重新发起。");
+    }
+
+    /** 调用方看到的节点已不是当前节点, 或没说清看到的是哪个节点 (不按当前节点猜)。 */
+    static com.cretas.aims.exception.BusinessException taskNodeChanged() {
+        return new com.cretas.aims.exception.BusinessException(409, "审批节点已变化，请刷新待办后重试")
+                .withCode("OA_TASK_NODE_CHANGED")
+                .withHint("请刷新审批待办并打开当前审批节点，确认节点仍有效后再提交。");
+    }
+
+    /**
      * 实例当前 active 节点里「该角色负责的那个」(并行网关有多个时); 单节点 / 没有匹配返回第一个节点, 无节点返回 null。
      * 待办列表用它给出正确的 expectedNodeId。
      */

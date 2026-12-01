@@ -138,7 +138,9 @@ public class QualityDispositionRuleServiceImpl implements QualityDispositionRule
         if (dispositionInventoryService == null) {
             throw new IllegalStateException("质检处置库存桥接未注入，不能重新核对放行");
         }
-        User executor = userRepository.findById(userId)
+        // SEC-XT-FOLLOW F3: 按认证主体类型解析, 平台账号不按数值编号查工厂 users (同 executeDisposition)
+        User executor = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                        userRepository, userId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("User", userId));
         var applied = dispositionInventoryService.releaseHeldGoodsOfPassedBatch(factoryId, productionBatchId);
 
@@ -186,7 +188,9 @@ public class QualityDispositionRuleServiceImpl implements QualityDispositionRule
     @Transactional
     public void recordRefusedPlanRelease(String factoryId, Long productionBatchId, Long userId, String code,
                                          String reason) {
-        User executor = userRepository.findById(userId).orElse(null);
+        // SEC-XT-FOLLOW F3: 同上, 平台账号撞号时不记成工厂里的那个人
+        User executor = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                userRepository, userId, factoryId).orElse(null);
         Map<String, Object> context = new HashMap<>();
         context.put("productionBatchId", productionBatchId);
         context.put("executorId", userId);

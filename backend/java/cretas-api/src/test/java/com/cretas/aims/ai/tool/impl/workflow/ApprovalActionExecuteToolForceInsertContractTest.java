@@ -69,6 +69,7 @@ class ApprovalActionExecuteToolForceInsertContractTest {
         when(users.findByIdAndFactoryId(1552L, "F006")).thenReturn(Optional.of(approver));
         when(engine.canTransition(instance, approver)).thenReturn(true);
         when(engine.getInstance("F006", "INST-PURCHASE_ORDER")).thenReturn(Optional.of(instance));
+        when(engine.resolveActiveNodeForRole(instance, "production_manager")).thenReturn("N1");
         PurchaseService purchase = mock(PurchaseService.class);
         ApprovalActionExecuteTool tool = tool(instance, engine);
         ReflectionTestUtils.setField(tool, "userRepository", users);
@@ -77,8 +78,9 @@ class ApprovalActionExecuteToolForceInsertContractTest {
         tool.doExecute("F006", Map.of("instanceId", "INST-PURCHASE_ORDER", "action", "APPROVE"), CONTEXT);
 
         // SEC-C: 由业务服务推进 (它自己再调引擎), 工具不再直接推进流程
-        verify(purchase).applyWorkflowAction("F006", "BIZ", "INST-PURCHASE_ORDER", 1552L, "production_manager",
-                ApprovalHistory.HistoryAction.APPROVE, null);
+        // SEC-XT-FOLLOW F6: 带上本人负责的节点进锁内核对
+        verify(purchase).applyWorkflowActionAtNode("F006", "BIZ", "INST-PURCHASE_ORDER", 1552L, "production_manager",
+                "N1", ApprovalHistory.HistoryAction.APPROVE, null);
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
     }
 }
