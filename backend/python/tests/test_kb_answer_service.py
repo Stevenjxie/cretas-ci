@@ -84,6 +84,28 @@ def test_model_gate_refuses_qwen38_flash_and_unlisted_aliyun_models():
     service.assert_model_allowed("aliyun_b_vl", "qwen4-max")
 
 
+@pytest.mark.parametrize("provider", ["mac-mini", "aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl"])
+@pytest.mark.parametrize("model", ["qwen3.8-flash", "qwen3.8-flash-2026-10-01", "Qwen3.8-Flash-latest"])
+def test_qwen38_flash_and_suffixed_variants_are_refused_by_the_shared_denylist(provider, model):
+    """qwen3.8-flash 任何账号任何写法都禁(Steve 11-25/11-30); 判定必须来自路由同一份禁用名单, 不是本地精确名单。
+    match 钉住拒绝理由: 阿里云账号上就算白名单也会拒, 但理由不同, 本地名单退化时这里会红。"""
+    with pytest.raises(ValueError, match="model not allowed"):
+        service.assert_model_allowed(provider, model)
+
+
+def test_workspace_decision_model_is_not_a_chat_model():
+    """decision-model-preview 在 B/C 白名单里, 但只走工作空间原生决策接口, 知识库问答的聊天调用不得选它。"""
+    from common.llm_router import ALIYUN_DECISION_PAIRS
+    assert ALIYUN_DECISION_PAIRS
+    for provider, model in ALIYUN_DECISION_PAIRS:
+        with pytest.raises(ValueError, match="workspace-only"):
+            service.assert_model_allowed(provider, model)
+    # 阳性对照: 同账号的聊天型号照常放行
+    service.assert_model_allowed("aliyun_b_vl", "kimi-k3.1-pro")
+    service.assert_model_allowed("aliyun_c_vl", "kimi-k3.1-pro")
+    service.assert_model_allowed("aliyun_a_vl", "kimi-k3.1-pro")
+
+
 def test_route_is_internal_only_and_registered():
     from fastapi.testclient import TestClient
     from fastapi import FastAPI

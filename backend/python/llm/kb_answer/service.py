@@ -29,7 +29,6 @@ NO_BASIS_TEXT = "知识库里没有依据，无法回答这个问题。"
 NO_BASIS_MARK = "NO_BASIS"
 TOP_K = 5
 MAX_DOC_CHARS = 1500
-FORBIDDEN_MODELS = frozenset({"qwen3.8-flash"})
 
 SYSTEM_PROMPT = (
     "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
@@ -92,11 +91,13 @@ Chat = Callable[[str, str], Awaitable[LlmReply]]
 
 def assert_model_allowed(provider: str, model: str) -> None:
     """备选模型闸: 本地 27B 之外只放白名单内的阿里云免费型号。"""
-    from common.llm_router import DECISION_ALIYUN_ALLOWLIST
-    if model in FORBIDDEN_MODELS:
+    from common.llm_router import ALIYUN_DECISION_PAIRS, DECISION_ALIYUN_ALLOWLIST, is_paid_denied
+    if is_paid_denied(model):  # 与路由计费闸同一份禁用名单(含 qwen3.8-flash 及其后缀)
         raise ValueError(f"model not allowed: {model}")
     if provider == "mac-mini":
         return
+    if (provider, model) in ALIYUN_DECISION_PAIRS:  # 工作空间决策模型只走原生决策接口, 不能当聊天型号
+        raise ValueError(f"workspace-only decision model, not a chat model: {provider}/{model}")
     if model not in DECISION_ALIYUN_ALLOWLIST.get(provider, frozenset()):
         raise ValueError(f"model not in allowlist: {provider}/{model}")
 
