@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { CompatTable, CompatTableColumn } from '@/components/compat';
+import { CompatAlert, CompatDatePicker, CompatTag, CompatTooltip } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+
 import { QuestionFilled } from '@element-plus/icons-vue'
 import { getRestockHorizon, type RestockHorizonProductRow, type RestockHorizonDayCell } from '@/api/restockBoard'
 import { post } from '@/api/request'
@@ -74,7 +80,7 @@ async function load() {
       rows.value = res.data.rows
       summary.value = res.data.summary
     } else if (res.success === false) {
-      ElMessage({ message: res.message || '加载失败', type: 'error', duration: 0, showClose: true })
+      ElMessage({ message: res.message || t('production.restock_board_index.display_d1d044826a45'), type: 'error', duration: 0, showClose: true })
     }
   } catch {
     // request interceptor shows the business error
@@ -111,9 +117,9 @@ async function createPlan(row: RestockHorizonProductRow) {
   const today = toDateString(new Date())
   try {
     await ElMessageBox.confirm(
-      `产品: ${row.productName}\n建议补产: ${fmt(row.endingShortfallQty)} ${row.unit}\n覆盖区间: ${startDate.value} 至 ${endDate.value}\n计划生产日: ${today}`,
-      '缺口转生产计划',
-      { confirmButtonText: '生成草稿', cancelButtonText: '取消', type: 'warning' },
+      t('production.restock_board_index.display_25cd4bc5fb0e', { product: row.productName, qty: fmt(row.endingShortfallQty), unit: row.unit, start: startDate.value, end: endDate.value, today }),
+      t('production.restock_board_index.message_cdaacaaefd78'),
+      { confirmButtonText: t('production.restock_board_index.confirmbuttontext_b04ba5990f87'), cancelButtonText: t('production.restock_board_index.cancelbuttontext_2cd0f3be8738'), type: 'warning' },
     )
     const clientRequestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -127,10 +133,10 @@ async function createPlan(row: RestockHorizonProductRow) {
       notes: `来自 ${startDate.value} 至 ${endDate.value} 备货看板缺口`,
     }, { headers: { 'Idempotency-Key': clientRequestId } })
     if (res.success) {
-      ElMessage.success('生产计划草稿已生成')
+      ElMessage.success(t('production.restock_board_index.message_69e62394f411'))
       await load()
     } else {
-      ElMessage({ message: res.message || '生成失败', type: 'error', duration: 0, showClose: true })
+      ElMessage({ message: res.message || t('production.restock_board_index.display_470f92db3d64'), type: 'error', duration: 0, showClose: true })
     }
   } catch {
     // user cancelled
@@ -138,28 +144,47 @@ async function createPlan(row: RestockHorizonProductRow) {
 }
 
 onMounted(load)
+
+const tableDisplay = useBusinessTableColumns({
+  storageKey: 'production-restock-board-index-0-columns',
+  columns: () => [
+    { key: 'productName', get label() { return t('production.restock_board_index.label_aea82737cc01'); } },
+    { key: 'demand', get label() { return t('production.restock_board_index.text_b8323acbe6e6'); } },
+    { key: 'inventory', get label() { return t('production.restock_board_index.text_fb159df6cfff'); } },
+    { key: 'coverage', get label() { return t('production.restock_board_index.text_21a64ae4123a'); } },
+    { key: 'inbound', get label() { return t('production.restock_board.shippable_stock'); } },
+    { key: 'available', get label() { return t('production.restock_board_index.text_4216fbdf5cf6'); } },
+    { key: 'confirmed', get label() { return t('production.restock_board_index.text_a4de157f2de2'); } },
+    { key: 'safetyStock', get label() { return t('production.restock_board_index.text_079faf592512'); } },
+    { key: 'shortfall', get label() { return t('production.restock_board_index.label_245cdcd5fad2'); } },
+    { key: 'ending', get label() { return t('production.restock_board_index.label_e852f4d79c2c'); } },
+  ],
+  defaults: ['productName', 'demand', 'inventory', 'coverage', 'inbound', 'available', 'confirmed', 'safetyStock', 'shortfall', 'ending'],
+  max: 10,
+});
+const { visibleKeys: tableDisplayKeys, columns: tableDisplayColumns } = tableDisplay;
 </script>
 
 <template>
   <div class="restock-page">
     <div class="toolbar">
-      <el-space wrap>
-        <span class="label">日期</span>
-        <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" />
-        <span class="label">至</span>
-        <el-date-picker v-model="endDate" type="date" value-format="YYYY-MM-DD" />
-        <el-button type="primary" @click="load">查询</el-button>
-      </el-space>
-      <el-space wrap>
-        <el-tag>产品 {{ summary.totalProducts }}</el-tag>
-        <el-tag type="success">覆盖 {{ summary.fullyCoveredProducts }}</el-tag>
-        <el-tag type="warning">缺口 {{ summary.shortfallProducts }}</el-tag>
-        <el-tag type="info">{{ summary.days }} 天</el-tag>
-      </el-space>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="label">{{ t('production.restock_board_index.text_70d0c1b33626') }}</span>
+        <CompatDatePicker v-model="startDate" type="date" value-format="YYYY-MM-DD" />
+        <span class="label">{{ t('production.restock_board_index.text_65edbf9f1c67') }}</span>
+        <CompatDatePicker v-model="endDate" type="date" value-format="YYYY-MM-DD" />
+        <UButton color="primary" @click="load">{{ t('production.restock_board_index.action_bcd6771e08ec') }}</UButton>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <UBadge variant="soft">{{ t('production.restock_board_index.text_aea82737cc01') }} {{ summary.totalProducts }}</UBadge>
+        <UBadge variant="soft" color="success">{{ t('production.restock_board_index.text_4ce4c98eb27e') }} {{ summary.fullyCoveredProducts }}</UBadge>
+        <UBadge variant="soft" color="warning">{{ t('production.restock_board_index.text_245cdcd5fad2') }} {{ summary.shortfallProducts }}</UBadge>
+        <UBadge variant="soft" color="info">{{ summary.days }} {{ t('production.restock_board_index.text_49da61ceeea2') }}</UBadge>
+      </div>
     </div>
 
     <!-- T134 banner: 计划覆盖充足但可发现货不足 -->
-    <el-alert
+    <CompatAlert
       v-if="hasCoveredButNotShippable"
       type="warning"
       :closable="true"
@@ -172,190 +197,198 @@ onMounted(load)
       <template #default>
         {{ t('production.restock_board.not_shippable_hint') }}
       </template>
-    </el-alert>
+    </CompatAlert>
 
-    <el-table
+    <div class="mb-2 flex justify-end">
+      <ListColumnSelector
+        v-model="tableDisplayKeys"
+        :columns="tableDisplayColumns"
+        :max="10"
+        @reset="tableDisplay.reset"
+      />
+    </div>
+    <CompatTable
       :data="rows"
-      v-loading="loading"
+      :loading="loading"
       border
       stripe
       row-key="productTypeId"
-      empty-text="所选日期没有订单需求"
-      class="horizon-table"
+      :empty-text="t('production.restock_board_index.empty_text_2f9153f70e87')"
+      class="business-list-table horizon-table"
     >
-      <el-table-column type="expand">
+      <CompatTableColumn type="expand" width="44" fixed="left">
         <template #default="{ row }">
           <div class="expand-grid">
             <div>
-              <div class="muted">原料</div>
+              <div class="muted">{{ t('production.restock_board_index.text_e63280c7ebcc') }}</div>
               <div>{{ row.rawMaterialName || '-' }}: {{ fmt(row.rawAvailableQty) }} {{ row.rawUnit || '' }}</div>
               <div>
                 <span class="term">
-                  原料可产
-                  <el-tooltip content="原料库存 × 原料→成品转换率的估算可产盒数；原料需投料生产，非现货。" placement="top">
-                    <el-icon class="head-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  {{ t('production.restock_board_index.text_587b69cb4612') }}
+                  <CompatTooltip :content="t('production.restock_board_index.content_5d7dd1f6d3a4')" placement="top">
+                    <span class="head-help"><QuestionFilled /></span>
+                  </CompatTooltip>
                 </span>
                 : {{ fmt(row.rawEstimatedFgQty) }} {{ row.unit }}
               </div>
             </div>
             <div>
-              <div class="muted">半成品</div>
-              <div>结存: {{ fmt(row.wipAvailableQty) }} kg</div>
+              <div class="muted">{{ t('production.restock_board_index.text_763f1c2543bd') }}</div>
+              <div>{{ t('production.restock_board_index.text_a1442b82bf79') }} {{ fmt(row.wipAvailableQty) }} kg</div>
               <div>
                 <span class="term">
-                  折成品
-                  <el-tooltip content="半成品库存(kg) × 出成率 × 1000 ÷ 克重 = 估算可产成品盒数。" placement="top">
-                    <el-icon class="head-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  {{ t('production.restock_board_index.text_0d11083bb157') }}
+                  <CompatTooltip :content="t('production.restock_board_index.content_bb822d8420f8')" placement="top">
+                    <span class="head-help"><QuestionFilled /></span>
+                  </CompatTooltip>
                 </span>
                 : {{ fmt(row.wipEstimatedQty) }} {{ row.unit }}
               </div>
             </div>
             <div>
-              <div class="muted">出成率</div>
+              <div class="muted">{{ t('production.restock_board_index.text_14026dc5dd7f') }}</div>
               <div>
                 <span class="term">
-                  原料->半成品
-                  <el-tooltip content="原料→成品转换率 ÷ 半成品→成品出成率，推算的理论比例，仅参考。" placement="top">
-                    <el-icon class="head-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  {{ t('production.restock_board_index.text_e61abb8bf8a8') }}
+                  <CompatTooltip :content="t('production.restock_board_index.content_58dc21b58107')" placement="top">
+                    <span class="head-help"><QuestionFilled /></span>
+                  </CompatTooltip>
                 </span>
                 : {{ yieldText(row, 'rawToWipYield') }}
               </div>
               <div>
                 <span class="term">
-                  半成品->成品
-                  <el-tooltip content="半成品加工为成品的出成率，产品字典配置；未配置按 1:1 估算。" placement="top">
-                    <el-icon class="head-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  {{ t('production.restock_board_index.text_7159747f78c4') }}
+                  <CompatTooltip :content="t('production.restock_board_index.content_2ca3774598e4')" placement="top">
+                    <span class="head-help"><QuestionFilled /></span>
+                  </CompatTooltip>
                 </span>
                 : {{ yieldText(row, 'wipToFgYield') }}
               </div>
               <div>
                 <span class="term">
-                  原料->成品
-                  <el-tooltip content="每单位原料可产成品（盒）的转换率，在原料转换率配置维护。" placement="top">
-                    <el-icon class="head-help"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  {{ t('production.restock_board_index.text_f7ca3c97152a') }}
+                  <CompatTooltip :content="t('production.restock_board_index.content_4ecff8e7ec01')" placement="top">
+                    <span class="head-help"><QuestionFilled /></span>
+                  </CompatTooltip>
                 </span>
                 : {{ yieldText(row, 'rawToFgYield') }}
               </div>
             </div>
             <!-- T136: 出成率未配置等告警 + 权限门控「去配置」跳转 (fool-proof Rule 5) -->
             <div v-if="row.conversionWarning" class="warning-icon-line">
-              <el-tooltip :content="row.conversionWarning" placement="top">
-                <span class="warning-text">⚠️ 配置提示</span>
-              </el-tooltip>
-              <el-button
+              <CompatTooltip :content="row.conversionWarning" placement="top">
+                <span class="warning-text">{{ t('production.restock_board_index.text_e98718a14c7b') }}</span>
+              </CompatTooltip>
+              <UButton
                 v-if="canAccessProducts"
-                link
-                type="primary"
-                size="small"
+                variant="link"
+                color="primary"
+                size="sm"
                 style="padding: 0 0 0 4px; font-size: 12px; vertical-align: middle;"
                 @click="goConfigureProduct()"
-              >去配置</el-button>
+              >{{ t('production.restock_board_index.action_c4791f28d54f') }}</UButton>
             </div>
           </div>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
-      <el-table-column prop="productName" label="产品" min-width="160" fixed />
-      <el-table-column width="100">
+      <CompatTableColumn v-if="tableDisplay.isVisible('productName')" key="productName" prop="productName" :label="t('production.restock_board_index.label_aea82737cc01')" min-width="160" fixed />
+      <CompatTableColumn v-if="tableDisplay.isVisible('demand')" key="demand" width="100">
         <template #header>
-          <span>总需求 (盒)</span>
-          <el-tooltip placement="top">
-            <template #content>区间内所有交货日订单需求合计（盒）。<br />仅含已确认/待审/已审/处理中订单；草稿和取消不计。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_b8323acbe6e6') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_aab7154b2daf') }}<br />{{ t('production.restock_board_index.text_e3ba64763fdd') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">{{ fmt(row.totalDemandQty) }}</template>
-      </el-table-column>
-      <el-table-column width="128">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('inventory')" key="inventory" width="128">
         <template #header>
-          <span>可用总量 (盒)</span>
-          <el-tooltip placement="top">
-            <template #content>可保障发货的总量 = 成品库存 + 半成品折算 + 已排产（未开工）。<br />不含原料估算（原料需生产才变成货）。这是判断缺口的基准。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_fb159df6cfff') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_c8b818061e8c') }}<br />{{ t('production.restock_board_index.text_20f6f92523f5') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
           <span class="cover-qty">{{ fmt(row.startingCoverQty) }}</span>
         </template>
-      </el-table-column>
-      <el-table-column width="90">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('coverage')" key="coverage" width="90">
         <template #header>
-          <span>成品 (盒)</span>
-          <el-tooltip placement="top">
+          <span>{{ t('production.restock_board_index.text_21a64ae4123a') }}</span>
+          <CompatTooltip placement="top">
             <template #content>{{ t('production.restock_board.finished_goods_scope') }}</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">{{ fmt(row.fgAvailableQty) }}</template>
-      </el-table-column>
-      <el-table-column width="120">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('inbound')" key="inbound" width="120">
         <template #header>
           <span>{{ t('production.restock_board.shippable_stock') }}</span>
-          <el-tooltip placement="top">
+          <CompatTooltip placement="top">
             <template #content>{{ t('production.restock_board.shippable_stock_scope') }}<br />{{ t('production.restock_board.shippable_stock_compare') }}</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
           <span :class="row.fgShippableQty < row.totalDemandQty && row.endingShortfallQty === 0 ? 'shippable-warning' : ''">
             {{ fmt(row.fgShippableQty) }}
           </span>
         </template>
-      </el-table-column>
-      <el-table-column width="120">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('available')" key="available" width="120">
         <template #header>
-          <span>半成品（折盒）</span>
-          <el-tooltip placement="top">
-            <template #content>半成品 kg × 出成率 × 1000 ÷ 克重 = 估算可产成品盒数。<br />出成率未配置时按 1:1（偏乐观）。"估"标表示非精确值。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_4216fbdf5cf6') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_f0d7b5f24634') }}<br />{{ t('production.restock_board_index.text_768fec15bc5b') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
           <div class="inline-value">
             <span>{{ fmt(row.wipEstimatedQty) }}</span>
-            <el-tag v-if="hasWipEstimate(row)" size="small" type="warning" effect="plain">估</el-tag>
+            <UBadge v-if="hasWipEstimate(row)" size="sm" color="warning" variant="outline">{{ t('production.restock_board_index.text_f438dc8e7a6a') }}</UBadge>
           </div>
         </template>
-      </el-table-column>
-      <el-table-column width="124">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('confirmed')" key="confirmed" width="124">
         <template #header>
-          <span>原料可产（参考）</span>
-          <el-tooltip placement="top">
-            <template #content>原料库存 × 原料→成品转换率的估算值（盒）。<br />仅供参考，不计入缺口 — 原料需安排生产，非现货。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_a4de157f2de2') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_b9eb55f63d6a') }}<br />{{ t('production.restock_board_index.text_7b93068b41f9') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
-          <el-tooltip content="需投料生产，非现货，不参与缺口扣减" placement="top">
-            <el-tag
+          <CompatTooltip :content="t('production.restock_board_index.content_04e0534be0a3')" placement="top">
+            <UBadge
               v-if="row.rawEstimatedFgQty !== null && row.rawEstimatedFgQty !== undefined"
-              type="info"
-              effect="plain"
+              color="info"
+              variant="outline"
               class="raw-tag"
             >
               {{ fmt(row.rawEstimatedFgQty) }}
-            </el-tag>
-            <span v-else class="muted">未配置</span>
-          </el-tooltip>
+            </UBadge>
+            <span v-else class="muted">{{ t('production.restock_board_index.text_80a57e03f071') }}</span>
+          </CompatTooltip>
         </template>
-      </el-table-column>
-      <el-table-column width="90">
+      </CompatTableColumn>
+      <CompatTableColumn v-if="tableDisplay.isVisible('safetyStock')" key="safetyStock" width="90">
         <template #header>
-          <span>已排产 (盒)</span>
-          <el-tooltip placement="top">
-            <template #content>已提交但尚未开工的生产计划总量（盒）= 状态"待计划/待确认"的计划。<br />已开工/完成的不重复计入。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_079faf592512') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_33294f8a3186') }}<br />{{ t('production.restock_board_index.text_8ca9e8e25e58') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">{{ fmt(row.scheduledQty) }}</template>
-      </el-table-column>
+      </CompatTableColumn>
 
-      <el-table-column
+      <CompatTableColumn
         v-for="(date, index) in dates"
         :key="date"
         :label="date.slice(5)"
@@ -365,66 +398,66 @@ onMounted(load)
       >
         <template #header>
           <span>{{ date.slice(5) }}</span>
-          <el-tooltip placement="top">
-            <template #content>需：当日订单需求。<br />余：满足需求后剩余（滚入次日）。<br />缺：当日缺口（超出剩余部分）。<br />各日依次扣减，非独立计算。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_ef6eecd1a1a3') }}<br />{{ t('production.restock_board_index.text_351886235576') }}<br />{{ t('production.restock_board_index.text_39599c79a8f8') }}<br />{{ t('production.restock_board_index.text_8e3d820572c8') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
           <div v-if="dayCell(row, date)" class="day-cell">
-            <div>需 {{ fmt(dayCell(row, date)?.demandQty) }}</div>
-            <div>余 {{ fmt(dayCell(row, date)?.availableAfterDemandQty) }}</div>
+            <div>{{ t('production.restock_board_index.text_0a6df94ac8db') }} {{ fmt(dayCell(row, date)?.demandQty) }}</div>
+            <div>{{ t('production.restock_board_index.text_86b296ab68b6') }} {{ fmt(dayCell(row, date)?.availableAfterDemandQty) }}</div>
             <div v-if="(dayCell(row, date)?.shortfallQty || 0) > 0" class="shortfall">
-              缺 {{ fmt(dayCell(row, date)?.shortfallQty) }}
+              {{ t('production.restock_board_index.text_d08d064a3ca8') }} {{ fmt(dayCell(row, date)?.shortfallQty) }}
             </div>
             <div v-else-if="dayCell(row, date)?.status === 'UNIT_INCONSISTENT'" class="warning-text">
-              单位待核
+              {{ t('production.restock_board_index.text_53aaceb96001') }}
             </div>
           </div>
           <span v-else>-</span>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
-      <el-table-column label="缺口" width="90" fixed="right">
+      <CompatTableColumn v-if="tableDisplay.isVisible('shortfall')" key="shortfall" :label="t('production.restock_board_index.label_245cdcd5fad2')" width="90" fixed="right">
         <template #header>
-          <span>缺口 (盒)</span>
-          <el-tooltip content="区间内累计无法满足的需求（盒）。>0 需补产，点「建计划」。" placement="top">
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_24a3a20b5e19') }}</span>
+          <CompatTooltip :content="t('production.restock_board_index.content_3facdcc90d79')" placement="top">
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
           <span v-if="row.endingShortfallQty > 0" class="shortfall-strong">{{ fmt(row.endingShortfallQty) }}</span>
           <span v-else class="covered-dash">-</span>
         </template>
-      </el-table-column>
+      </CompatTableColumn>
 
-      <el-table-column label="期末" width="120" fixed="right">
+      <CompatTableColumn v-if="tableDisplay.isVisible('ending')" key="ending" :label="t('production.restock_board_index.label_e852f4d79c2c')" width="120" fixed="right">
         <template #header>
-          <span>期末</span>
-          <el-tooltip placement="top">
-            <template #content>绿色"余 X"：全部交货日已覆盖，还剩 X 盒。<br />橙色"缺 X"：区间内累计缺口 X 盒，点「建计划」补产。</template>
-            <el-icon class="head-help"><QuestionFilled /></el-icon>
-          </el-tooltip>
+          <span>{{ t('production.restock_board_index.text_e852f4d79c2c') }}</span>
+          <CompatTooltip placement="top">
+            <template #content>{{ t('production.restock_board_index.text_6cb1dcb58249') }}<br />{{ t('production.restock_board_index.text_05a45474b8d3') }}</template>
+            <span class="head-help"><QuestionFilled /></span>
+          </CompatTooltip>
         </template>
         <template #default="{ row }">
-          <el-tag :type="statusType(row)">
-            {{ row.endingShortfallQty > 0 ? `缺 ${fmt(row.endingShortfallQty)}` : `余 ${fmt(row.endingAvailableQty)}` }}
-          </el-tag>
+          <CompatTag :type="statusType(row)">
+            {{ row.endingShortfallQty > 0 ? t('production.restock_board_index.display_fa545fb34480', { qty: fmt(row.endingShortfallQty) }) : t('production.restock_board_index.display_aed1382a933d', { qty: fmt(row.endingAvailableQty) }) }}
+          </CompatTag>
         </template>
-      </el-table-column>
-      <el-table-column label="操作" width="100" fixed="right">
+      </CompatTableColumn>
+      <CompatTableColumn key="actions" :label="t('production.restock_board_index.label_ed31fbb483ee')" width="100" fixed="right">
         <template #default="{ row }">
-          <el-button
+          <UButton
             v-if="row.endingShortfallQty > 0"
-            size="small"
-            type="warning"
+            size="sm"
+            color="warning"
             @click="createPlan(row)"
           >
-            建计划
-          </el-button>
+            {{ t('production.restock_board_index.action_0e4a5d941354') }}
+          </UButton>
         </template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
   </div>
 </template>
 
@@ -532,5 +565,9 @@ onMounted(load)
   .expand-grid {
     grid-template-columns: 1fr;
   }
+}
+.head-help :deep(svg) {
+  width: 1em;
+  height: 1em;
 }
 </style>

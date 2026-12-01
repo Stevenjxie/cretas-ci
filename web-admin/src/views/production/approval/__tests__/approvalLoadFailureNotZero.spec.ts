@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * LIUSHANMEN 生产事故 (2026-09-01): lsm008 (六膳门质量经理, quality:* 权限) 打开
  * /production/approval, 后端 403, 页面渲染「待审批 0」+「暂无数据」。lsm015 (生产经理)
@@ -55,7 +56,7 @@ import ApprovalList from '../list.vue';
 // (TypeError: Cannot destructure property 'row' of 'undefined')。stub 成 true 让
 // VTU 生成一个不执行插槽内容的占位组件, 绕开这条与本次修复无关的崩溃路径。
 function mountApproval() {
-  return mount(ApprovalList, { global: { stubs: { 'el-table-column': true } } });
+  return mount(ApprovalList, { global: { stubs: nuxtPilotStubs } });
 }
 
 describe('报工审批页 — 加载失败不能长成「暂无待审批」(LIUSHANMEN 403 事故)', () => {
@@ -108,12 +109,9 @@ describe('报工审批页 — 加载失败不能长成「暂无待审批」(LIUS
     const wrapper = mountApproval();
     await flushPromises();
 
-    // el-alert 在这个测试环境里未注册, 退化为原生标签 —— :title 这类 prop
-    // 变成普通 DOM attribute, 不出现在 wrapper.text() 里(那只反映 slot 内容),
-    // 所以标题文案走 attribute 断言, 而 span 内容(硬约束9 的正向信号)走 text 断言。
     const errorPanel = wrapper.find('.load-error');
     expect(errorPanel.exists()).toBe(true);
-    expect(errorPanel.attributes('title')).toContain('报工核对列表加载失败');
+    expect(errorPanel.text()).toContain('报工核对列表加载失败');
     expect(wrapper.text()).toContain('权限不足'); // 硬约束9 ② 正向信号: 具体错误消息渲染出来了
     expect(wrapper.text()).not.toContain('暂无未结单报工');
   });

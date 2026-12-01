@@ -3,11 +3,11 @@ import { h } from 'vue';
 import { expect, it, vi } from 'vitest';
 import ReversalList from '../list.vue';
 import WorkspaceRouteCache from '@/components/layout/WorkspaceRouteCache.vue';
+import { useT } from '@/i18n-pilot/useT';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/api/request', () => api);
 vi.mock('@/utils/errorToast', () => ({ handleCatchError: vi.fn() }));
-vi.mock('@/i18n-pilot/useT', () => ({ useT: () => ({ t: (key: string) => key }) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F001', user: { id: 7 } }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true }) }));
@@ -79,7 +79,7 @@ it.each([false, true])('keeps cancellation and honors allowSelfApproval=%s', asy
   try {
     await flushPromises();
     const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label);
-    expect(button('production.reversals.cancel')).toBeDefined();
+    expect(button(useT().zh('production.reversals.cancel'))).toBeDefined();
     const approve = button('批准');
     expect(Boolean(approve)).toBe(allowSelfApproval);
     if (approve) {

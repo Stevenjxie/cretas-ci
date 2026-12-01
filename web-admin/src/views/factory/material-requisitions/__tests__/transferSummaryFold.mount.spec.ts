@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 缺陷43 (owner 2026-09-02 演示走查, 同一屏「确认领料」): 调拨确认框 11 行里 8 行「× 0kg」
  * 占了 73% 篇幅, 真正要看的 3 行反而要滚动才看得到。
@@ -40,7 +41,7 @@ vi.mock('@/api/request', () => ({
   put: (...args: unknown[]) => harness.put(...args),
   default: { get: (...args: unknown[]) => harness.requestGet(...args) },
 }));
-vi.mock('element-plus', () => ({
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({
   ElMessage: {
     success: (...a: unknown[]) => harness.success(...a),
     warning: (...a: unknown[]) => harness.warning(...a),
@@ -48,7 +49,7 @@ vi.mock('element-plus', () => ({
     info: vi.fn(),
   },
   ElMessageBox: { confirm: (...a: unknown[]) => harness.confirm(...a) },
-}));
+}) }));
 
 import RequisitionList from '../list.vue';
 
@@ -83,22 +84,23 @@ function mountList() {
   return shallowMount(RequisitionList, {
     global: {
       stubs: {
-        ElTable: ElTableStub,
-        ElTableColumn: ElTableColumnStub,
-        ElButton: PassThrough('ElButton'),
-        ElDialog: PassThrough('ElDialog'),
-        ElForm: PassThrough('ElForm'),
-        ElFormItem: PassThrough('ElFormItem'),
+        ...nuxtPilotStubs,
+        CompatTable: ElTableStub,
+        CompatTableColumn: ElTableColumnStub,
+        CompatButton: PassThrough('ElButton'),
+        CompatDialog: PassThrough('ElDialog'),
+        CompatForm: PassThrough('ElForm'),
+        CompatFormItem: PassThrough('ElFormItem'),
         ElDescriptions: PassThrough('ElDescriptions'),
         ElDescriptionsItem: PassThrough('ElDescriptionsItem'),
-        ElInput: PassThrough('ElInput'),
-        ElInputNumber: PassThrough('ElInputNumber'),
-        ElAlert: PassThrough('ElAlert'),
-        ElSelect: PassThrough('ElSelect'),
-        ElOption: PassThrough('ElOption'),
-        ElPagination: PassThrough('ElPagination'),
+        CompatInput: PassThrough('ElInput'),
+        CompatInputNumber: PassThrough('ElInputNumber'),
+        CompatAlert: PassThrough('ElAlert'),
+        CompatSelect: PassThrough('ElSelect'),
+        CompatOption: PassThrough('ElOption'),
+        CompatPagination: PassThrough('ElPagination'),
         ElCard: PassThrough('ElCard'),
-        ElTag: PassThrough('ElTag'),
+        CompatTag: PassThrough('ElTag'),
       },
     },
   });

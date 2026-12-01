@@ -28,12 +28,12 @@ vi.mock('@/store/modules/auth', () => ({
 }));
 vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => apiGet(...args) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('element-plus', () => ({
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({
   ElMessage: Object.assign(
     (...a: unknown[]) => elMessage(...a),
     { error: (...a: unknown[]) => elMessage(...a) },
   ),
-}));
+}) }));
 const elMessage = vi.fn();
 
 import PendingQueue from '../PendingQueue.vue';
@@ -79,23 +79,23 @@ function routeGet(o: { pending?: unknown; inProgress?: unknown } = {}) {
 }
 
 const stubs = {
-  'el-button': { template: '<button><slot /></button>' },
-  'el-input': { template: '<input />' },
-  'el-tag': { template: '<span><slot /></span>' },
-  'el-tooltip': { template: '<span><slot /></span>' },
+  CompatButton: { template: '<button><slot /></button>' },
+  CompatInput: { template: '<input />' },
+  CompatTag: { template: '<span><slot /></span>' },
+  CompatTooltip: { template: '<span><slot /></span>' },
   'el-icon': { template: '<i><slot /></i>' },
-  'el-empty': {
+  CompatEmpty: {
     props: ['description'],
     template: '<div class="empty" :data-desc="description"><slot /></div>',
   },
   // 表格 stub 必须把 :data 的长度暴露出来 —— 断言「点下去看到几条」全靠它。
-  'el-table': {
+  CompatTable: {
     props: ['data'],
     template: '<div class="tbl" :data-row-count="(data || []).length"><slot /></div>',
   },
   // ⛔ 列 stub 不渲染默认插槽: 那是个需要 `row` 作用域的 scoped slot,
   //    空渲染会拿 undefined 去读字段而炸。本闸只关心行数, 不关心单元格内容。
-  'el-table-column': { template: '<div />' },
+  CompatTableColumn: { template: '<div />' },
 };
 
 async function mountQueue() {
