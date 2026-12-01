@@ -159,6 +159,28 @@ class ProductionReceiptCostPostgresContractTest {
     @Autowired private com.cretas.aims.repository.foodsafety.RecallEventRepository recallEvents;
     @Autowired private com.cretas.aims.repository.foodsafety.RecallActionRepository recallActions;
     @Autowired private ProductionBatchRepository productionBatches;
+    @Autowired private com.cretas.aims.repository.inventory.InternalTransferItemRepository transferItems;
+    @Autowired private com.cretas.aims.repository.inventory.WarehouseTransferMovementRepository transferMovements;
+    @Autowired private com.cretas.aims.service.quality.FactoryRecallService recall;
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.cretas.aims.service.TraceabilityService traceability;
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.cretas.aims.service.inventory.ReturnOrderService returnOrderService;
+
+    /** B325 F2: 真走召回冻结所需的 bean (两个读取器是包内可见, 按名字扫进来)。 */
+    @org.springframework.boot.test.context.TestConfiguration
+    @org.springframework.context.annotation.Import({com.cretas.aims.service.impl.LinkArrayServiceImpl.class,
+            com.cretas.aims.service.unit.impl.UnitContractServiceImpl.class})
+    @org.springframework.context.annotation.ComponentScan(basePackages = "com.cretas.aims.service.quality",
+            useDefaultFilters = false, includeFilters = @org.springframework.context.annotation.ComponentScan.Filter(
+                    type = org.springframework.context.annotation.FilterType.REGEX,
+                    pattern = "com\\.cretas\\.aims\\.service\\.quality\\.FactoryRecall(Service|TraceReader|TransferReader)"))
+    static class RecallFreezeBeans {
+        @org.springframework.context.annotation.Bean
+        com.fasterxml.jackson.databind.ObjectMapper objectMapper() {
+            return new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        }
+    }
 
     private ProductionPlanServiceImpl service;
     private ProductionPlanRepository planRepository;
@@ -172,7 +194,10 @@ class ProductionReceiptCostPostgresContractTest {
         entityManager.clear();
         jdbcTemplate.execute("TRUNCATE TABLE production_settlement_output_lines, production_settlements, "
                 + "finished_goods_batches, disposal_records, return_order_items, return_orders, "
-                + "finished_goods_adjustment_log, product_packaging_specs, product_types, factories CASCADE");
+                + "finished_goods_adjustment_log, product_packaging_specs, product_types, factories, "
+                + "production_batches, recall_actions, recall_events, business_links, "
+                + "sales_delivery_item_batch_allocations, sales_delivery_items, sales_delivery_records, "
+                + "sales_order_items, sales_orders, customers CASCADE");
         jdbcTemplate.update("INSERT INTO factories "
                 + "(id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) "
                 + "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -273,7 +298,8 @@ class ProductionReceiptCostPostgresContractTest {
         ReflectionTestUtils.setField(service, "returnedCostSynchronizationService", returnedCosts);
         ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
                 new com.cretas.aims.service.quality.FinishedGoodsRecallGuard(
-                        recallLinks, recallEvents, recallActions, productionBatches));
+                        recallLinks, recallEvents, recallActions, productionBatches,
+                        transferItems, transferMovements, finishedGoodsRepository));
     }
 
     /**
@@ -315,6 +341,44 @@ class ProductionReceiptCostPostgresContractTest {
             assertThat(pools.fefo()).isTrue();
             assertThat(pools.reservable()).isTrue();
         }
+    }
+
+    /**
+     * B325 F2: 真走召回冻结 (FactoryRecallService.create, 同号 legacy 范围) 后再追加实收。
+     * AVAILABLE: 冻结把批改成 DEFECTIVE, 追加后仍 DEFECTIVE; DEPLETED: legacy 冻结不改耗尽批 (仍 DEPLETED),
+     * 追加正是本卡的检查把它送进 DEFECTIVE。两种情况三个可售池都不含它。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {FinishedGoodsBatch.Status.AVAILABLE, FinishedGoodsBatch.Status.DEPLETED})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void receiptAppendedAfterARealRecallFreezeStaysOutOfEverySellablePool(String initialStatus) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        var first = transaction.execute(status -> service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receipt("freeze-first", "0.01"), 11L));
+        String fgId = first.getFinishedGoodsBatchId();
+        boolean depleted = FinishedGoodsBatch.Status.DEPLETED.equals(initialStatus);
+        BigDecimal shipped = depleted ? new BigDecimal("0.01") : new BigDecimal("0.005");
+        jdbcTemplate.update("UPDATE finished_goods_batches SET shipped_quantity = ?, status = ? WHERE id = ?",
+                shipped, initialStatus, fgId);
+        entityManager.clear();
+        long eventId = FinishedGoodsRecallFixture.legacyRecallFreeze(transaction, entityManager, traceability, recall,
+                finishedGoodsRepository.findById(fgId).orElseThrow(), shipped);
+        assertThat(eventId).isPositive();
+        entityManager.clear();
+        assertThat(finishedGoodsRepository.findById(fgId).orElseThrow().getStatus()).as("冻结后状态")
+                .isEqualTo(depleted ? FinishedGoodsBatch.Status.DEPLETED : FinishedGoodsBatch.Status.DEFECTIVE);
+
+        transaction.execute(status -> service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receipt("freeze-second", "0.01"), 11L));
+
+        entityManager.clear();
+        FinishedGoodsBatch after = finishedGoodsRepository.findById(fgId).orElseThrow();
+        assertThat(after.getProducedQuantity()).isEqualByComparingTo("0.02");
+        assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoodsRepository, after);
+        assertThat(pools.available()).isEqualByComparingTo("0");
+        assertThat(pools.fefo()).isFalse();
+        assertThat(pools.reservable()).isFalse();
     }
 
     @ParameterizedTest

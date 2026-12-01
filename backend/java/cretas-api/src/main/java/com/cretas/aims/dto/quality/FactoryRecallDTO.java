@@ -103,9 +103,15 @@ public final class FactoryRecallDTO {
         private String traceWarning;
         private Boolean scopeIncomplete;
         private List<ScopedBatch> scopedBatches;
+        /** B325: 召回范围内成品批被调出的去向 (调拨单据事实; 调入厂已按召回货隔离, 见 FinishedGoodsRecallGuard)。 */
+        private List<TransferredBatch> transferredBatches;
     }
 
     public record ScopedBatch(String id, String batchNumber, String unit) { }
+
+    /** targetBatchId 为空表示仍在途, 调入确认后才建批。只取调拨单据上的事实, 不读调入厂的库存行。 */
+    public record TransferredBatch(String transferNumber, String sourceBatchId, String targetFactoryId,
+                                   String targetBatchId, BigDecimal quantity, String unit, String transferStatus) { }
 
     public enum MatchStatus { MATCHED, PARTIAL, AMBIGUOUS, UNMATCHED }
 

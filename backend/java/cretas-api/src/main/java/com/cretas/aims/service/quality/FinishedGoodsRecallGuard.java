@@ -3,38 +3,102 @@ package com.cretas.aims.service.quality;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.common.BusinessLink;
 import com.cretas.aims.entity.foodsafety.RecallAction;
+import com.cretas.aims.entity.enums.TransferStatus;
 import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.InternalTransferItem;
+import com.cretas.aims.entity.inventory.WarehouseTransferMovement;
 import com.cretas.aims.repository.BusinessLinkRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.foodsafety.RecallActionRepository;
 import com.cretas.aims.repository.foodsafety.RecallEventRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
+import com.cretas.aims.repository.inventory.WarehouseTransferMovementRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 @Component
 @RequiredArgsConstructor
 public class FinishedGoodsRecallGuard {
     private static final JsonMapper JSON = new JsonMapper();
+    /** Same bound as the recall transfer walk (FactoryRecallTransferReader.MAX_DEPTH). */
+    private static final int MAX_TRANSFER_DEPTH = 8;
+    private static final Set<TransferStatus> MOVED = Set.of(
+            TransferStatus.SHIPPED, TransferStatus.RECEIVED, TransferStatus.CONFIRMED, TransferStatus.REVERSED);
 
     private final BusinessLinkRepository links;
     private final RecallEventRepository events;
     private final RecallActionRepository actions;
     private final ProductionBatchRepository productionBatches;
+    private final InternalTransferItemRepository transferItems;
+    private final WarehouseTransferMovementRepository transferMovements;
+    private final FinishedGoodsBatchRepository finishedGoods;
 
     /**
      * Before changing stock, call under the finished-goods row's write lock.
      * Recall creation uses that same lock before recording the association.
      * Read-only reporting can use a repeatable-read snapshot instead.
+     *
+     * <p>B325: a batch created by a transfer-in has no recall link of its own (the event lives in the
+     * source factory and links are factory-scoped). It inherits the judgement of its sources through
+     * the transfer line's targetBatchId, so disposal-to-empty and a later stocktake gain still see it.
      */
     public boolean hasRecallRecord(FinishedGoodsBatch stock) {
+        return hasRecallRecord(stock, new HashSet<>(), 0);
+    }
+
+    private boolean hasRecallRecord(FinishedGoodsBatch stock, Set<String> visited, int depth) {
+        if (stock == null || !visited.add(stock.getFactoryId() + "|" + stock.getId())) {
+            return false;
+        }
+        if (ownRecallRecord(stock)) {
+            return true;
+        }
+        if (stock.getReturnOrderItemId() != null || depth >= MAX_TRANSFER_DEPTH) {
+            return false;
+        }
+        for (FinishedGoodsBatch source : transferSources(stock)) {
+            if (hasRecallRecord(source, visited, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Actual dispatched lots of each transfer line that created this batch; the line's first lot otherwise. */
+    private List<FinishedGoodsBatch> transferSources(FinishedGoodsBatch target) {
+        List<FinishedGoodsBatch> sources = new java.util.ArrayList<>();
+        for (InternalTransferItem line : transferItems.findFinishedGoodsTransferInLines(
+                target.getFactoryId(), target.getId(), MOVED)) {
+            String sourceFactoryId = line.getTransfer().getSourceFactoryId();
+            Set<String> ids = new TreeSet<>();
+            transferMovements.findByTransferIdAndKindOrderByIdAsc(
+                            line.getTransferId(), WarehouseTransferMovement.Kind.DISPATCH).stream()
+                    .filter(movement -> Objects.equals(line.getId(), movement.getTransferItemId())
+                            && Objects.equals(sourceFactoryId, movement.getFactoryId()))
+                    .map(WarehouseTransferMovement::getSourceBatchId).filter(Objects::nonNull).forEach(ids::add);
+            if (ids.isEmpty() && line.getSourceBatchId() != null) {
+                ids.add(line.getSourceBatchId());
+            }
+            if (!ids.isEmpty()) {
+                sources.addAll(finishedGoods.findByFactoryIdAndIdIn(sourceFactoryId, ids));
+            }
+        }
+        return sources;
+    }
+
+    private boolean ownRecallRecord(FinishedGoodsBatch stock) {
         String factoryId = stock.getFactoryId();
         if (!linkedEvents(events, factoryId, links.findByFactoryIdAndTargetTypeAndTargetId(
                 factoryId, FactoryRecallService.FINISHED_BATCH_TARGET, stock.getId())).isEmpty()) {

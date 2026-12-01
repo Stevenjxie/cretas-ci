@@ -2543,8 +2543,13 @@ public class TransferServiceImpl implements TransferService {
             }
             batch.setProductionDate(LocalDate.now());
             // B325: 来源成品在途期间已关联召回 ⇒ 调入数量进不合格 (DEFECTIVE), 不进可售/可预留/FEFO。
-            batch.setStatus(recalledTransferSource(sourceFactoryId, item, sourceAllocations)
-                    ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
+            // 之后报损扣空再盘盈时, 召回判断经调拨明细的 targetBatchId 回到来源批认出它 (见 FinishedGoodsRecallGuard)。
+            boolean recalledSource = recalledTransferSource(sourceFactoryId, item, sourceAllocations);
+            batch.setStatus(recalledSource ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
+            if (recalledSource) {
+                batch.setRemark("来源成品批已关联召回，调入后按召回货隔离（调拨单 "
+                        + (item.getTransfer() != null ? item.getTransfer().getTransferNumber() : item.getTransferId()) + "）");
+            }
             batch.setCreatedBy(userId);
             batch.setWarehouseId(resolvedTargetWarehouseId);  // D1 双仓
             finishedGoodsBatchRepository.save(batch);
