@@ -1730,15 +1730,24 @@ _CHAT_ALIYUN_ORDER = [
 ]
 _EXTRACTION_ALIYUN_ORDER = [("aliyun_c_vl", "qwen3.8-max-0902")]
 
+# 2026-12-01 Q1 (Steve 拍板 A): AI 抽取 / simple_text / 图表 / mapper 四个槽的备用补上阿里云 B 免费白名单型号。
+# ⛔ 这里只是「想用哪几个」, 不是第二份白名单: 真正放不放行只看 `DECISION_ALIYUN_ALLOWLIST`
+#    (`_refuse_reason` 在 call_chain 里每一跳先判; `_validate_free_quota_chain` 在建链时再判一次)。
+#    白名单里删掉某条, 它在链里就被拒, 不会漏到线上。
+_Q1_B_FALLBACK_ORDER = [
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_b_vl", "kimi-k3.1-pro"),
+]
+
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     SLOT.CHAT: _CHAT_ALIYUN_ORDER + _FAST_TEXT_POOL,
-    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _FAST_TEXT_POOL,
+    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
-    SLOT.SIMPLE_TEXT: _FAST_TEXT_POOL,
+    SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
     # CHART — 紧凑 JSON (关思考 + json_object)。与 CHAT 同一批快模型。
-    SLOT.CHART: _STRICT_JSON_POOL,
+    SLOT.CHART: _Q1_B_FALLBACK_ORDER + _STRICT_JSON_POOL,
     # MAPPER — 短 JSON 字段映射。契约是「短 JSON, 快而有界」, 由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 强制:
     # 池内不得含 _THINKING_ONLY / _SLOW_MODELS / Max 档。
@@ -1754,7 +1763,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     #    都没跑过, "快"不是"会输出合契约的 JSON"的证据。要用先测。
     # 池内约束(非 _THINKING_ONLY / 非 _SLOW_MODELS / 非 Max 档)由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 守。
-    SLOT.MAPPER: _STRICT_JSON_POOL,
+    SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
     SLOT.INSIGHTS: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
     SLOT.REVIEW: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
