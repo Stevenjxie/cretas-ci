@@ -22,6 +22,7 @@ from food_kb.services.knowledge_retriever import (
     get_knowledge_retriever,
 )
 from llm.f006_mini_lease import MiniBusy, acquire_host_lease
+from llm.kb_answer import shadow_gate
 
 logger = logging.getLogger(__name__)
 MODEL = "qwen3.8:27b"
@@ -106,6 +107,9 @@ def _with_knowledge_reference(content: str, knowledge: dict[str, str]) -> str:
 async def stream_question(question: str, enable_thinking: bool, *, factory_id: str) -> AsyncIterator[dict]:
     correlation = uuid.uuid4().hex
     if _inflight.locked():
+        # L4 review-fix B1: 占锁的若是通用问答影子任务, 请它让路; 真实请求不因影子返回 MINI_BUSY
+        await shadow_gate.preempt_shadow()
+    if _inflight.locked():
         yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
         return
     # No await between the locked check and the immediate uncontended acquisition.
@@ -127,9 +131,15 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
         try:
             host_lease = acquire_host_lease()
         except MiniBusy:
-            status = 429
-            yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
-            return
+            # L4 review-fix B1: 租约若被通用问答影子任务占着 (可能在别的 worker 进程), 请它让路后重试一次
+            try:
+                if not await shadow_gate.preempt_shadow():
+                    raise MiniBusy()
+                host_lease = acquire_host_lease()
+            except MiniBusy:
+                status = 429
+                yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
+                return
         except (OSError, sqlite3.Error):
             yield {"type": "error", "code": "MINI_UNAVAILABLE", "message": "本地 AI 通道暂时不可用，请稍后重试"}
             return

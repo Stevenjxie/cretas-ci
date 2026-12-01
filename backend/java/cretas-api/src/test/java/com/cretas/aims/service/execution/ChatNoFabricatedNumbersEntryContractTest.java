@@ -205,7 +205,7 @@ class ChatNoFabricatedNumbersEntryContractTest {
 
     // ------------------------------------------------------------------ harness
 
-    private static final class Harness {
+    static final class Harness {
         final Entry entry;
         final AIIntentService recognizer = mock(AIIntentService.class);
         final IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
@@ -223,6 +223,8 @@ class ChatNoFabricatedNumbersEntryContractTest {
         final List<String> executedIntents = new ArrayList<>();
         final List<String> systemPrompts = new ArrayList<>();
         SseStreamingService sse;
+        /** 通用问答新路径 (⑥); 为空 = 不接线, 旧行为。 */
+        Object kbAnswerPath;
 
         Harness(Entry entry) {
             this.entry = entry;
@@ -336,7 +338,9 @@ class ChatNoFabricatedNumbersEntryContractTest {
             try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(
                     new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE))) {
                 if (entry == Entry.ORDINARY) {
-                    return OrdinaryEntryPipeline.execute(ordinary(), FACTORY, request, USER, ROLE);
+                    return kbAnswerPath == null
+                            ? OrdinaryEntryPipeline.execute(ordinary(), FACTORY, request, USER, ROLE)
+                            : OrdinaryEntryPipeline.execute(ordinary(), FACTORY, request, USER, ROLE, kbAnswerPath);
                 }
                 sse = sse();
                 ReflectionTestUtils.invokeMethod(sse, "executeStreamAsync", mock(SseEmitter.class), FACTORY,
@@ -393,6 +397,7 @@ class ChatNoFabricatedNumbersEntryContractTest {
             ReflectionTestUtils.setField(s, "queryPreprocessorService", preprocessor);
             ReflectionTestUtils.setField(s, "chatBusinessFactGuard", guard);
             doAnswer(invocation -> null).when(s).sendSseEvent(any(), anyString(), any());
+            if (kbAnswerPath != null) ReflectionTestUtils.setField(s, "kbAnswerPath", kbAnswerPath);
             return s;
         }
     }

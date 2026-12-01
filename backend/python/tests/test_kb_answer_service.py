@@ -1,0 +1,185 @@
+"""⑥ 通用问答 = 大模型 + 知识库检索: 引用、无依据、数字出处。检索用真实条目文本, 模型是桩。"""
+import asyncio
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+from llm.kb_answer import service
+from llm.kb_answer.service import KbDoc, LlmReply, NO_BASIS_TEXT, answer_question
+
+# 召回条目取自 scripts/food-kb 里 2026-12-01 起施行的新口径文本 (test_food_kb_recall_rules 同一来源)
+RECALL_DOC = KbDoc(
+    id=101, title="食品召回管理办法 - 三级召回制度", source="总局令122号",
+    content="一级召回：食品生产经营者应当在知悉食品安全风险后24小时内启动召回，并在10日内完成召回。"
+            "本办法自2026年12月1日起施行。")
+OTHER_DOC = KbDoc(id=102, title="冷链运输温度要求", content="冷冻食品运输温度应不高于-18℃。")
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def retrieve_returning(*docs):
+    async def retrieve(question):
+        return list(docs)
+    return retrieve
+
+
+def chat_returning(text):
+    calls = []
+
+    async def chat(system, user):
+        calls.append((system, user))
+        return LlmReply(text, "mac-mini", "qwen3.8:27b", 321, 45)
+    chat.calls = calls
+    return chat
+
+
+def test_recall_question_cites_the_right_entry_and_numbers_come_from_it():
+    chat = chat_returning("一级召回应在知悉风险后24小时内启动、10日内完成[101]。")
+    result = run(answer_question("一级召回多久内要启动", retrieve_returning(RECALL_DOC, OTHER_DOC), chat))
+    assert result.grounded and result.hit and result.reason == "ok"
+    assert [c["id"] for c in result.citations] == [101]
+    assert "[101]《食品召回管理办法 - 三级召回制度》" in result.answer
+    assert "24小时" in result.answer and "10日" in result.answer
+    assert result.model == "qwen3.8:27b" and (result.input_tokens, result.output_tokens) == (321, 45)
+    # 条目原文真的送进了模型 (阳性对照: 不是凭记忆答)
+    assert "24小时内启动" in chat.calls[0][1]
+
+
+def test_no_hits_answers_no_basis_and_never_calls_the_model():
+    chat = chat_returning("不应被调用[101]")
+    result = run(answer_question("今天火星天气怎么样", retrieve_returning(), chat))
+    assert result.answer == NO_BASIS_TEXT and not result.hit and not result.grounded
+    assert result.reason == "no_hits" and chat.calls == []
+
+
+def test_model_says_no_basis_is_passed_through_as_no_basis():
+    result = run(answer_question("q", retrieve_returning(OTHER_DOC), chat_returning("NO_BASIS")))
+    assert result.answer == NO_BASIS_TEXT and result.hit and not result.grounded
+    assert result.reason == "model_no_basis"
+
+
+def test_answer_without_a_valid_citation_is_rejected():
+    for text in ("一级召回24小时内启动。", "一级召回24小时内启动[999]。"):
+        result = run(answer_question("q", retrieve_returning(RECALL_DOC), chat_returning(text)))
+        assert result.answer == NO_BASIS_TEXT and result.reason == "no_valid_citation"
+
+
+def test_number_not_in_cited_entry_is_rejected_even_if_it_is_in_another_retrieved_entry():
+    # 48 小时不在 101 里; -18 在 102 里但 102 没被引用 -> 都不能用
+    for text in ("一级召回应在48小时内启动[101]。", "一级召回应在24小时内启动，冷冻-18℃[101]。"):
+        result = run(answer_question("q", retrieve_returning(RECALL_DOC, OTHER_DOC), chat_returning(text)))
+        assert result.answer == NO_BASIS_TEXT and result.reason == "numbers_not_in_sources", text
+
+
+def test_model_gate_refuses_qwen38_flash_and_unlisted_aliyun_models():
+    for provider, model in (("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen-max"),
+                            ("aliyun_c_vl", "qwen3.7-flash"), ("openai", "gpt-5")):
+        with pytest.raises(ValueError):
+            service.assert_model_allowed(provider, model)
+    service.assert_model_allowed("mac-mini", "qwen3.8:27b")
+    service.assert_model_allowed("aliyun_b_vl", "qwen4-max")
+
+
+def test_route_is_internal_only_and_registered():
+    from fastapi.testclient import TestClient
+    from fastapi import FastAPI
+    from llm.api.kb_answer import router
+    import auth_middleware
+    assert "/api/llm/kb-answer" in auth_middleware.INTERNAL_ONLY_PATHS
+    app = FastAPI()
+    app.include_router(router, prefix="/api/llm")
+    assert TestClient(app).post("/api/llm/kb-answer", json={"question": "x"}).status_code == 401
+
+
+# ── N1 / N2: 数字校验 (中文数字、负号、数字+单位、方括号) ──
+
+COLD_DOC = KbDoc(id=103, title="冷链运输温度要求", content="冷冻食品运输温度应不高于-18℃，冷藏食品为0-4℃；保质期三十天。")
+
+
+def grounded(text, *docs):
+    return run(answer_question("q", retrieve_returning(*docs), chat_returning(text)))
+
+
+def test_n1_chinese_numerals_are_accepted_when_the_source_has_the_same_number_and_unit():
+    ok = grounded("应在二十四小时内启动、十日内完成[101]。", RECALL_DOC)
+    assert ok.grounded and ok.reason == "ok"
+    assert grounded("保质期三十天[103]。", COLD_DOC).grounded            # 源里是中文数字, 答里是阿拉伯数字也行
+    assert grounded("保质期30天[103]。", COLD_DOC).grounded
+
+
+def test_n1_chinese_numerals_are_rejected_when_not_in_the_source():
+    for text in ("应在四十八小时内启动[101]。", "应在二十四小时内启动，三十日内完成[101]。"):
+        result = grounded(text, RECALL_DOC)
+        assert result.reason == "numbers_not_in_sources", text
+
+
+def test_n1_minus_sign_is_kept_and_a_range_dash_is_not_a_minus():
+    assert grounded("冷冻运输温度应不高于-18℃[103]。", COLD_DOC).grounded
+    assert grounded("冷藏为0-4℃[103]。", COLD_DOC).grounded            # 0-4 里的横线是范围, 4 不是 -4
+    assert grounded("冷冻运输温度应不高于18℃[103]。", COLD_DOC).reason == "numbers_not_in_sources"  # 丢了负号
+    assert grounded("冷藏为-4℃[103]。", COLD_DOC).reason == "numbers_not_in_sources"                 # 凭空多负号
+
+
+def test_n1_number_and_unit_are_compared_together():
+    assert grounded("应在24小时内启动[101]。", RECALL_DOC).grounded
+    result = grounded("应在24日内启动[101]。", RECALL_DOC)             # 出处里 24 是小时, 不是日
+    assert result.reason == "numbers_not_in_sources"
+    assert grounded("应在10小时内完成[101]。", RECALL_DOC).reason == "numbers_not_in_sources"  # 10 是日
+
+
+def test_n1_chinese_numeral_without_unit_is_not_a_number():
+    assert grounded("一般应在24小时内启动[101]。", RECALL_DOC).grounded
+
+
+def test_n2_bracket_number_is_a_citation_only_if_it_is_a_retrieved_entry_id():
+    assert grounded("24小时内启动[101]，另见[102]。", RECALL_DOC, OTHER_DOC).grounded is True
+    result = grounded("24小时内启动[101]，另见[7]。", RECALL_DOC, OTHER_DOC)   # 7 不是检索到的 id -> 按普通数字, 出处里没有
+    assert result.reason == "numbers_not_in_sources"
+    # 阴性对照: 方括号里的数字若恰好出现在被引用条目里, 按普通数字校验也能过 (24 在 101 原文里)
+    assert grounded("启动[101]，见[24]。", RECALL_DOC).grounded
+
+
+# ── race-fix: 数字校验补全 (大写/千/个/英文单位/万/半/成/[id]+单位/单位归并) ──
+from llm.kb_answer.numbers import first_unsupported  # noqa: E402
+
+_PASS = [  # (回答, 出处, 说明): 同值同单位, 必须放行
+    ("贰拾肆小时内", "24小时", "大写数字"),
+    ("三千元", "3000元", "千"),
+    ("三千元", "3千元", "千(源也是千)"),
+    ("二十四个小时", "24小时", "个隔开数字和单位"),
+    ("24h", "24小时", "h"), ("24H", "24小时", "H"), ("30min", "30分钟", "min"), ("30分", "30分钟", "分"),
+    ("一万二千元", "12000元", "一万二千"), ("2百万元", "2000000元", "2百万"), ("3万元", "30000元", "万"),
+    ("半小时", "0.5小时", "半"), ("一个半月", "1.5个月", "一个半月"), ("九成", "90%", "成"),
+    ("[24]个月", "保质期24个月", "引用id恰好等于数字且后跟单位"),
+    ("30日", "30天", "日=天"), ("-18度", "-18℃", "度=℃"), ("零下18度", "-18℃", "零下"), ("6个月", "6月", "月=个月"),
+    ("3千克", "3公斤", "千克不是千倍数"),
+]
+_BLOCK = [  # 出处撑不住, 必须拦下
+    ("贰拾伍小时内", "24小时", "大写数字错值"),
+    ("三千元", "300元", "千错值"),
+    ("二十四个月", "24小时", "个隔开, 单位不同"),
+    ("24h", "24天", "h 单位不同"), ("25min", "30分钟", "min 错值"), ("30分", "30小时", "分 单位不同"),
+    ("一万二千元", "1200元", "一万二千 错值"), ("2百万元", "200000元", "2百万 错值"),
+    ("半小时", "1小时", "半 错值"), ("一个半月", "1个月", "一个半月 错值"), ("九成", "80%", "成 错值"),
+    ("[24]个月", "保质期12个月", "[24]个月 按数字校验"),
+    ("30日", "30小时", "日=天 但单位不同"), ("18度", "-18℃", "丢了负号"), ("6个月", "6年", "月≠年"),
+]
+
+
+@pytest.mark.parametrize("answer,source,why", _PASS)
+def test_race_fix_number_forms_that_are_supported_pass(answer, source, why):
+    assert first_unsupported(answer, source, {24}) is None, why
+
+
+@pytest.mark.parametrize("answer,source,why", _BLOCK)
+def test_race_fix_number_forms_that_are_unsupported_are_blocked(answer, source, why):
+    assert first_unsupported(answer, source, {24}) is not None, why
+
+
+def test_race_fix_citation_bracket_before_punctuation_is_still_a_citation():
+    assert first_unsupported("见条目[24]。", "保质期12个月", {24}) is None
+    assert first_unsupported("见条目[24]，", "保质期12个月", {24}) is None
