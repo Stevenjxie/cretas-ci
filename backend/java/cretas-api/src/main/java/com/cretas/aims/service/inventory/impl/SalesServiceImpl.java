@@ -1224,8 +1224,16 @@ public class SalesServiceImpl implements SalesService {
     @Transactional(readOnly = true)
     public PageResponse<SalesOrder> getSalesOrdersInExecutionScope(String factoryId, SalesOrderStatus status,
             LocalDate from, LocalDate to, int page, int size, Long userId, String role) {
+        return getSalesOrdersInExecutionScope(factoryId, status, from, to, page, size, userId, role, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<SalesOrder> getSalesOrdersInExecutionScope(String factoryId, SalesOrderStatus status,
+            LocalDate from, LocalDate to, int page, int size, Long userId, String role, boolean factoryWide) {
         if (businessRowScope == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
-        List<Long> creators = businessRowScope.recordAccessForExecution(factoryId, userId, role).creatorIds();
+        List<Long> scoped = businessRowScope.recordAccessForExecution(factoryId, userId, role).creatorIds();
+        List<Long> creators = factoryWide ? null : scoped;
         if (from != null && to != null && from.isAfter(to)) throw new BusinessException(400, "订单日期范围不成立");
         Page<SalesOrder> result = salesOrderRepository.searchFiltered(factoryId, creators, status, from, to,
                 PageRequest.of(page - 1, size));

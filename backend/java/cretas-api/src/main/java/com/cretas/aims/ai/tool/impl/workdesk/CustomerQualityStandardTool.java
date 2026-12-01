@@ -35,6 +35,7 @@ import java.util.Optional;
  * 查范围外客户或不存在的客户时走同一分支, 不读客户行, 只回标准本身: 有登记标准回登记标准 (CUSTOMER_REGISTERED),
  * 否则回工厂默认 (FACTORY_DEFAULT) 并附固定提示 {@link #UNREGISTERED_REQUIREMENT_HINT}; 不回客户名称/类型/行业/
  * notes/customerFound/actionHint, 两种情况回复逐字相同, 不泄露客户是否存在.
+ * 持 {@code customer:name:view_all} (岗位名单或按人授权, SEC-PERSON-GRANT-1202) 的受限调用者不做此投影, 与 ALL 同路径.
  *
  * <p>R5 dead-end (fallback) 路径保留以保证 backwards-compat (Sprint 8 行为不破坏).
  *
@@ -83,6 +84,10 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
     @Autowired
     private BusinessRowScope businessRowScope;
 
+    /** SEC-PERSON-GRANT-1202: 持 customer:name:view_all (岗位或按人授权) 的受限调用者不做 B563 投影。 */
+    @Autowired
+    private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
+
     @Override
     public String getToolName() {
         return "customer_quality_standard";
@@ -127,8 +132,9 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         log.info("customer_quality_standard — factory={} customer={}", factoryId, customerId);
 
         // B563: identity comes only from the trusted execution context; null owners = ALL / bypass.
-        List<Long> owners = businessRowScope
-                .recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        List<Long> owners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants,
+                businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds(),
+                context);
         Optional<Customer> customerOpt = customerRepository
                 .findByIdAndFactoryId(customerId, factoryId);
         if (owners != null && !BusinessRowScope.isCustomerVisible(factoryId, customerOpt.orElse(null), owners)) {

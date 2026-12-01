@@ -69,6 +69,20 @@ public interface PermissionService {
     String AR_AP_AMOUNT_VIEW_PERMISSION = "finance:ar_ap_amount:view";
 
     /**
+     * 非全厂数据范围的账号也能看到范围外客户的客户名 (SEC-PERSON-GRANT-1202, Steve 12-01 Q2)。默认只有厂长,
+     * 岗位名单 ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL, 另可按人授权 (同 key 加 _users)。
+     * ⛔ 只许用带 user 的 {@link #hasPermission} 判定 (按人授权只在那条路径生效); 闸: ConfigurablePermissionProbeGuardContractTest。
+     */
+    String CUSTOMER_NAME_VIEW_ALL_PERMISSION = "customer:name:view_all";
+
+    /**
+     * 非全厂数据范围的账号在「今日待发」里看全厂待发货 (SEC-PERSON-GRANT-1202, Steve 12-01 Q3)。默认只有厂长,
+     * 岗位名单 ThresholdKeys.SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL, 另可按人授权 (同 key 加 _users)。
+     * ⛔ 只许用带 user 的 {@link #hasPermission} 判定; 闸: ConfigurablePermissionProbeGuardContractTest。
+     */
+    String SHIPMENT_PENDING_VIEW_ALL_PERMISSION = "shipment:pending:view_all";
+
+    /**
      * 解除<b>已有消耗</b>(已领用 / 已耗尽 / 生产占用 / 已报废) 原料批次的来源个体挂载 (#1968 M-2 口径 a)。
      * 解除会让该批次及其下游从按个体的谱系/召回里消失, 所以比未消耗批次多一道门槛。
      * 默认仓储主管 + 厂长 (端点本身要求 warehouse/inventory 写权限, 默认岗位必须能走到这个端点),

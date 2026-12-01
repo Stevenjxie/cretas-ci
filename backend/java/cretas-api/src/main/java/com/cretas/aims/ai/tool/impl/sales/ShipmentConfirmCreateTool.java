@@ -49,6 +49,8 @@ import java.util.*;
 public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
     @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
     @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     @Autowired
     private SalesService salesService;
@@ -145,7 +147,8 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
                 ? ((Number) context.get("userId")).longValue() : 0L;
 
         var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
-        return confirmShipment(factoryId, salesOrderId, rawItems, deliveryDate, remark, userId, testRun, owners);
+        return confirmShipment(factoryId, salesOrderId, rawItems, deliveryDate, remark, userId, testRun, owners,
+                com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context));
     }
 
     /** Query 模式 — 列今日待发 SO. */
@@ -153,12 +156,21 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
     @com.cretas.aims.annotation.DataScope("created_by")
     public Map<String, Object> queryTodayPendingShipments(String factoryId, Map<String, Object> context) {
         var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        List<Long> nameOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context);
+        // SEC-PERSON-GRANT-1202 Q3 (B566 A): 非全厂范围默认与 order_list 一样只看自己链上的订单;
+        // 持 shipment:pending:view_all (岗位名单或按人授权) 的人看全厂待发 —— 只放开这张待发列表, 不放开客户身份 (另一个码)。
+        boolean pendingViewAll = owners != null
+                && com.cretas.aims.ai.tool.PersonalViewGrants.seesAllPendingShipments(personalViewGrants, context);
         LocalDate today = LocalDate.now();
         List<SalesOrder> visibleOrders = new ArrayList<>();
         boolean truncated = false;
         // Use the same row-scoped service as order_list; never load other salespeople's orders first.
         for (int page = 1; page <= 100; page++) {
-            var visible = salesService.getSalesOrdersInExecutionScope(factoryId, null, null, null, page, 200, getUserId(context), getUserRole(context));
+            var visible = pendingViewAll
+                    ? salesService.getSalesOrdersInExecutionScope(factoryId, null, null, null, page, 200,
+                            getUserId(context), getUserRole(context), true)
+                    : salesService.getSalesOrdersInExecutionScope(factoryId, null, null, null, page, 200,
+                            getUserId(context), getUserRole(context));
             visibleOrders.addAll(visible.getContent());
             if (visible.getTotalPages() == null || page >= visible.getTotalPages()) break;
             if (page == 100) truncated = true;
@@ -180,7 +192,7 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
             orderInfo.put("orderNumber", so.getOrderNumber());
             orderInfo.put("customerId", so.getCustomerId());
             orderInfo.put("customerName", so.getCustomerName());
-            com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, orderInfo, owners, customerRepository);
+            com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, orderInfo, nameOwners, customerRepository);
             orderInfo.put("requiredDeliveryDate", so.getRequiredDeliveryDate());
             orderInfo.put("status", so.getStatus().name());
             orderInfo.put("statusDisplay", so.getStatus().getDisplayName());
@@ -236,7 +248,8 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
     private Map<String, Object> confirmShipment(String factoryId, String salesOrderId,
                                                 List<Map<String, Object>> rawItems,
                                                 LocalDate deliveryDate, String remark,
-                                                Long userId, Boolean testRun, List<Long> owners) {
+                                                Long userId, Boolean testRun, List<Long> owners,
+                                                List<Long> nameOwners) {
         // 加载 SO + 校验
         SalesOrder so = salesOrderRepository.findById(salesOrderId).orElse(null);
         if (so == null || !factoryId.equals(so.getFactoryId())
@@ -362,7 +375,7 @@ public class ShipmentConfirmCreateTool extends AbstractBusinessTool {
         Map<String, Object> customer = new HashMap<>();
         customer.put("customerId", so.getCustomerId());
         customer.put("customerName", so.getCustomerName());
-        com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, owners, customerRepository);
+        com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, nameOwners, customerRepository);
         String customerName = (String) customer.get("customerName");
         result.put("mode", "CONFIRM");
         result.put("status", "CREATED");

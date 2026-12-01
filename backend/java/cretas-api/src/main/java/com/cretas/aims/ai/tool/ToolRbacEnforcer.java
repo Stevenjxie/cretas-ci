@@ -116,13 +116,17 @@ public class ToolRbacEnforcer {
             //    而不是 CustomerService 的名单方法, 且必须**先有 customerId** 才能反查出一个名字
             //    (⛔ 不能枚举)。它的主载荷是跟进记录, 属另一个域, HTTP 侧也不在本票范围。登记而非豁免。
             //
-            // ⛔ customer_quality_standard —— 登记不挂门。必须先有 customerId (⛔ 不能枚举)。它的使用者是
-            //    quality_inspector (L1 sales='-' finance='-'), 挂四码会**打断质检取标准这条业务链**,
-            //    而没有任何裁定支持那个收紧。B563 (2026-12-01) 起不挂门但做投影: 非 ALL 调用者若该客户
-            //    不在 BusinessRowScope.isCustomerVisible 范围内 (含客户不存在), 只回质检标准本身
-            //    (登记标准, 否则工厂默认), 不回 name/type/industry/notes; 「不存在」与「范围外」走同一
-            //    分支、回复逐字相同 (不泄露存在性)。ALL 与范围内客户行为不变。结果不进会话缓存
-            //    (ToolCallRedundancyServiceImpl 强制新查名单)。钉子: CustomerQualityStandardScopeContractTest。
+            // ⛔ customer_quality_standard —— 不挂销售/财务四码, 只挂工具自身的质检门 + 做投影 (一份口径):
+            //    1) 门: getRequiredPermissions = quality:read | quality:read_write (与 customer-quality NO_APP_PAGE
+            //       裁定同码), gated-data-registrations.tsv 登记 RULED, GatedDataToolAiPathPermissionTest 钉住。
+            //       必须先有 customerId (⛔ 不能枚举)。使用者是 quality_inspector (L1 sales='-' finance='-'),
+            //       挂四码会**打断质检取标准这条业务链**, 没有任何裁定支持那个收紧。
+            //    2) 投影 (B563, Steve 12-01 Q2 按 A): 非 ALL 调用者若该客户不在 BusinessRowScope.isCustomerVisible
+            //       范围内 (含客户不存在), 只回质检标准本身 (登记标准, 否则工厂默认 + 固定提示), 不回
+            //       name/type/industry/notes; 「不存在」与「范围外」走同一分支、回复逐字相同 (不泄露存在性)。
+            //       ALL 与范围内客户行为不变; 持 customer:name:view_all (岗位名单或按人授权,
+            //       SEC-PERSON-GRANT-1202) 的人不做投影。结果不进会话缓存 (ToolCallRedundancyServiceImpl
+            //       强制新查名单)。钉子: CustomerQualityStandardScopeContractTest、CustomerNameViewAllGrantContractTest。
             //
             // ⛔ sku_assemble —— 登记不挂门, 但**泄漏本身已在工具里改掉**:
             //    它原来在「按名字没匹配上」的分支里回 availableCustomers = 全部活跃客户名字,

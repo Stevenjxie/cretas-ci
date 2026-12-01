@@ -46,6 +46,14 @@ public interface SalesService {
             java.time.LocalDate from, java.time.LocalDate to, int page, int size, Long userId, String role);
 
     /**
+     * 同上, 但 {@code factoryWide=true} 时在核对调用者身份 (同一次 recordAccessForExecution, 401/403 照旧) 之后不按创建人收窄。
+     * 只给已判定持有 {@code shipment:pending:view_all} 的「今日待发」用 (SEC-PERSON-GRANT-1202 Q3)。
+     */
+    PageResponse<SalesOrder> getSalesOrdersInExecutionScope(String factoryId, SalesOrderStatus status,
+            java.time.LocalDate from, java.time.LocalDate to, int page, int size, Long userId, String role,
+            boolean factoryWide);
+
+    /**
      * 列表页服务端搜索: 关键词(订单号/客户/销售员/备注) + 状态 + 订单日期, 每项可选, 在分页之前由数据库过滤,
      * 总数随过滤变化, 按 DataScope 收窄。原型统一 DECISIONS 十九。
      */

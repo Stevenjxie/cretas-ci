@@ -256,6 +256,18 @@ public final class ThresholdKeys {
     /** 「取消已批准销售单」的岗位名单 (逗号分隔岗位码) → 默认只有厂长 (空)。 */
     public static final String SALES_PERMISSION_CANCEL_APPROVED_ORDER = "sales.permission.cancel_approved_order";
 
+    /**
+     * 非全厂数据范围的账号也能看到范围外客户的客户名 ({@code customer:name:view_all}, SEC-PERSON-GRANT-1202 / B563 Q2)
+     * 的岗位名单 → 默认只有厂长 (空)。可再按人授权, 见 {@link #personalGrantKey(String)}。
+     */
+    public static final String SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL = "sales.permission.customer_name_view_all";
+
+    /**
+     * 非全厂数据范围的账号在「今日待发」里看全厂待发货 ({@code shipment:pending:view_all}, SEC-PERSON-GRANT-1202 / B566 Q3)
+     * 的岗位名单 → 默认只有厂长 (空)。可再按人授权, 见 {@link #personalGrantKey(String)}。
+     */
+    public static final String SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL = "sales.permission.shipment_pending_view_all";
+
     // ==================== 财务分析 (FINANCE) ====================
 
     /** 账龄 90+ 天占比红色预警阈值 (%). Hard-coded default = 20. */
@@ -440,6 +452,8 @@ public final class ThresholdKeys {
             SALES_ORDER_CANCEL_AFTER_APPROVAL,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
             INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
+            SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
+            SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL,
             PRODUCTION_URGENT_INSERT_ALWAYS_APPROVAL,
             INVENTORY_CUSTOMER_SUPPLIED_ALLOW_OVER_RECEIVE
     );
@@ -456,6 +470,8 @@ public final class ThresholdKeys {
             CREDIT_PERMISSION_OVERRIDE,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
             INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
+            SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
+            SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL,
             PRODUCTION_NOTIFY_SCHEDULE_CREATED,
             PRODUCTION_NOTIFY_SCHEDULE_CONFIRMED,
             PRODUCTION_NOTIFY_SCHEDULE_DELAYED,
@@ -531,6 +547,41 @@ public final class ThresholdKeys {
      * 保守方向是走标准缓存，不会因为一个空 key 把所有读取都打到 DB。
      */
     public static boolean isGating(String thresholdKey) {
-        return thresholdKey != null && GATING_KEYS.contains(thresholdKey);
+        return thresholdKey != null && (GATING_KEYS.contains(thresholdKey) || isPersonalGrantKey(thresholdKey));
+    }
+
+    // ==================== 按人授权名单 (SEC-PERSON-GRANT-1202, Steve 12-01) ====================
+    // 同一个岗位名单 key 加 "_users" 后缀 = 本厂按人授权名单 (逗号分隔 user id)。只对下面这几个「能不能看」的码开放,
+    // 它们的每个判定点都走带 user 的 hasPermission; 审批类码有走岗位探针 (无 id) 的判定点, 名单在那里不生效, 所以不开放。
+    // ⛔ 后缀与名单不是 public static String: ThresholdKeyCatalog 反射收集 public String 常量当「已登记标准」,
+    //    名单 key 不进那张表 ⇒ 建厂 AI (AssemblyThresholdWriter) 写不了它; 写入口只有 PersonalPermissionGrantConfig。
+
+    private static final String PERSONAL_GRANT_SUFFIX = "_users";
+
+    private static final java.util.Set<String> PERSONAL_GRANT_ROLE_LIST_KEYS = java.util.Set.of(
+            FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
+            FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
+            PROCUREMENT_PERMISSION_PRICE_VIEW,
+            SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
+            SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL);
+
+    /** 岗位名单 key → 按人授权名单 key; 该码不开放按人授权时返回 null。 */
+    public static String personalGrantKey(String roleListKey) {
+        return roleListKey != null && PERSONAL_GRANT_ROLE_LIST_KEYS.contains(roleListKey)
+                ? roleListKey + PERSONAL_GRANT_SUFFIX : null;
+    }
+
+    /** 这个 key 是不是按人授权名单 (登记过的岗位名单 key + "_users")。 */
+    public static boolean isPersonalGrantKey(String thresholdKey) {
+        return roleListKeyOfPersonalGrant(thresholdKey) != null;
+    }
+
+    /** 按人授权名单 key → 它所属的岗位名单 key; 不是名单 key 返回 null。 */
+    public static String roleListKeyOfPersonalGrant(String thresholdKey) {
+        if (thresholdKey == null || !thresholdKey.endsWith(PERSONAL_GRANT_SUFFIX)) {
+            return null;
+        }
+        String base = thresholdKey.substring(0, thresholdKey.length() - PERSONAL_GRANT_SUFFIX.length());
+        return PERSONAL_GRANT_ROLE_LIST_KEYS.contains(base) ? base : null;
     }
 }

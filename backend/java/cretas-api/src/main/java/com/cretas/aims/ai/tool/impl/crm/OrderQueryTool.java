@@ -32,6 +32,8 @@ public class OrderQueryTool extends AbstractBusinessTool {
     private com.cretas.aims.security.BusinessRowScope businessRowScope;
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     private final SalesService salesService;
     private final SalesOrderRepository salesOrderRepository;
@@ -105,7 +107,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
             if (owners != null && (order.getCreatedBy() == null || !owners.contains(order.getCreatedBy())))
                 throw new ResourceNotFoundException("销售订单不存在或无权访问");
             var row = OrderListTool.toSummary(order);
-            OrderListTool.projectCustomer(factoryId, row, owners, customerRepository);
+            OrderListTool.projectCustomer(factoryId, row, com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context), customerRepository);
             result.put("order", row);
             result.put("message", orderProgress(factoryId, order));
             return result;
