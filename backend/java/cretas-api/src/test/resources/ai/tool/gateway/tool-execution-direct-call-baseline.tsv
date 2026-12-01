@@ -1,11 +1,3 @@
-# Migration-only baseline after product_create and bom_adjust fixed HTTP entries moved to Gateway.
+# Migration-only baseline. 2026-12-01 AI-LLM-TOOLS-P01 ①: every execute bypass moved behind ToolInvocationEntry.
 # relative source path<TAB>execute expressions<TAB>preview expressions<TAB>code lines
-com/cretas/aims/engine/DynamicSchedulerService.java	1	0	1
-com/cretas/aims/engine/TriggerChainExecutor.java	1	0	1
-com/cretas/aims/mcp/MCPServerAdapter.java	1	0	1
-com/cretas/aims/service/execution/DynamicToolSelectionService.java	1	0	1
-com/cretas/aims/service/execution/ToolDispatchService.java	1	1	2
-com/cretas/aims/service/impl/LlmIntentFallbackClientImpl.java	1	0	1
-com/cretas/aims/service/impl/SopAgentOrchestratorImpl.java	1	0	1
-com/cretas/aims/service/impl/ToolRouterServiceImpl.java	1	0	1
-com/cretas/aims/service/skill/impl/SkillExecutorImpl.java	1	0	1
+com/cretas/aims/service/execution/ToolDispatchService.java	0	1	1
