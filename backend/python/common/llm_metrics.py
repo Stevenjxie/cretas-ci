@@ -282,7 +282,8 @@ def _guess_provider(host: str, authorization_header: Optional[str] = None) -> st
 async def metrics_response_hook(response: httpx.Response) -> None:
     """httpx event hook — called on every response. Non-blocking: parses +
     enqueues. DB write happens in background flusher."""
-    if not _enabled:
+    from common import llm_turn_usage
+    if not _enabled and not llm_turn_usage.active():
         return
     url = str(response.url)
     if "/chat/completions" not in url and "/v1/" not in url:
@@ -305,6 +306,7 @@ async def metrics_response_hook(response: httpx.Response) -> None:
         # Parse usage from response body (OpenAI-compatible schema)
         # In event_hook, body may not yet be read; call .aread() first
         input_tok = output_tok = total_tok = 0
+        input_known = output_known = False
         attempt = _level_attempt.get()
         if attempt is None or not payload.get("stream"):
             try:
@@ -312,6 +314,10 @@ async def metrics_response_hook(response: httpx.Response) -> None:
                     await response.aread()
                 body = response.json()
                 usage = body.get("usage") or {}
+                raw_in = usage.get("prompt_tokens", usage.get("input_tokens"))
+                raw_out = usage.get("completion_tokens", usage.get("output_tokens"))
+                # turn collector: a usage object without the field is "unknown", not 0
+                input_known, output_known = raw_in is not None, raw_out is not None
                 input_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
                 output_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
                 total_tok = int(usage.get("total_tokens") or (input_tok + output_tok))
@@ -326,6 +332,15 @@ async def metrics_response_hook(response: httpx.Response) -> None:
                 latency_ms = int(elapsed.total_seconds() * 1000)
         except Exception:
             pass
+
+        # AI audit (AI-LLM-TOOLS-P01-1130 L2): per-request turn collector for Java's ai_audit_logs.
+        # Streams are recorded by record_stream_usage at end of stream. Missing usage stays None.
+        if not payload.get("stream") and response.status_code < 400:
+            llm_turn_usage.record(provider, model if isinstance(model, str) else str(model),
+                                  input_tok if input_known else None,
+                                  output_tok if output_known else None, latency_ms)
+        if not _enabled:
+            return
 
         error_snippet = None
         if response.status_code >= 400 and attempt is None:
@@ -415,6 +430,9 @@ def record_stream_usage(
     call_chain_stream 在解析到最后的 usage 事件时调本函数, 让流式 token 被真实记账。
     复用 _llm_caller / _llm_factory ContextVar (与非流式同源) + 同一 _usage_queue/flush。
     """
+    from common import llm_turn_usage
+    if status_code < 400:
+        llm_turn_usage.record(provider, model, input_tokens, output_tokens, latency_ms)
     if not _enabled:
         return
     if (attempt := _level_attempt.get()) is not None:

@@ -102,7 +102,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
     @Value("${cretas.ai.service.url:http://localhost:8083}")
     private String aiServiceUrl;
 
-    @Value("${cretas.ai.intent.auto-create.enabled:true}")
+    @Value("${cretas.ai.intent.auto-create.enabled:false}")
     private boolean autoCreateIntentEnabled;
 
     @Value("${cretas.ai.intent.auto-create.min-confidence:0.6}")
@@ -113,7 +113,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
      * 当开启时，工厂级别的 CREATE_INTENT 建议会自动通过并创建意图，无需手动审批
      * 平台级意图（factoryId 为 PLATFORM 或 null）仍需手动审批
      */
-    @Value("${cretas.ai.intent.auto-create.factory-auto-approve:true}")
+    @Value("${cretas.ai.intent.auto-create.factory-auto-approve:false}")
     private boolean factoryAutoApproveEnabled;
 
     // ==================== 多意图识别配置 (模块C) ====================
@@ -3042,28 +3042,15 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                 // 构建执行上下文（包含 userId 和 userRole 用于权限验证）
                 Map<String, Object> context = buildToolExecutionContext(factoryId, userId, userRole);
 
-                // W0 write-guard (intent-w0) — SITE F: this LLM-fallback path calls executor.execute()
-                // directly on an LLM-selected tool, bypassing ToolDispatchService (Site B). The fallback
-                // has NO user confirmation step, so a write tool here is unconfirmed by construction —
-                // block it. isConfirmed(context) is false (buildToolExecutionContext sets no confirm
-                // flag); pass Map.of() defensively so a future confirm flag cannot leak through.
-                if (writeGuardService.isWriteTool(executor)
-                        && !writeGuardService.isConfirmed(java.util.Map.of())) {
-                    log.warn("W0 write-guard (llm-fallback): blocked write tool {} (no confirmation in LLM tool-calling path)", toolName);
-                    throw new IllegalStateException("W0 write-guard: tool '" + toolName + "' 需要显式确认后才能执行");
-                }
-
-                // W9 红线 (AI-RBAC 系统性收口) — SITE F: LLM-fallback path bypasses Site B. Central RBAC
-                // enforce on the LLM-selected tool. context (buildToolExecutionContext) carries userId.
-                // S6 (2026-10-29): the full role chain (frontline gate + role-gated tools + RBAC), not RBAC alone.
-                java.util.Optional<String> denied = toolCallingDenyReason(executor, factoryId, userRole, context);
-                if (denied.isPresent()) {
-                    log.warn("W9 AI-RBAC (llm-fallback): denied tool={}", toolName);
-                    throw new IllegalStateException(denied.get());
-                }
-
-                // 执行工具
-                String result = executor.execute(toolCall, context);
+                // W0 写确认 + 角色链 (SITE F) 统一在 ToolInvocationEntry 里判 (AI-LLM-TOOLS-P01 ①)。
+                // 本路径没有用户确认步骤: 确认证据固定传 Map.of(), 写工具在入口必被拒 (Refused 是
+                // IllegalStateException, 消息与原来相同)。
+                String result = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                        com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                        com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.LLM_FALLBACK_F,
+                                        executor, toolCall, context)
+                                .confirmRequired(writeGuardService, java.util.Map.of())
+                                .role(() -> toolCallingDenyReason(executor, factoryId, userRole, context)));
                 log.info("[Tool Calling] Tool execution result: {}", truncate(result, 200));
 
                 // 返回结果，置信度设为 0.75 以触发自学习机制

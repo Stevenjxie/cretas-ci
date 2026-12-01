@@ -372,7 +372,16 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 if (upload != null && "sop_parse_document".equals(toolName)) {
                     stepContext.put(SopUploadedEvent.class.getName(), upload);
                 }
-                String resultJson = executor.execute(toolCall, stepContext);
+                // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 写口径 = 只放行自动元数据写; 执行人与角色链已在 stepDenied
+                // 解析执行人时用同一条 ToolPermissionChain 判过 (要先拿到执行人才能绑定上下文)。
+                String resultJson = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                        com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                        com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.SOP_CHAIN,
+                                        executor, toolCall, stepContext)
+                                .allowlistedWritesOnly(writeGuardService, AUTOMATIC_SOP_METADATA_WRITES)
+                                .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate
+                                        .checkedWhileResolvingActor(
+                                                com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.SOP_CHAIN)));
 
                 // 解析结果
                 Map<String, Object> result = objectMapper.readValue(resultJson,

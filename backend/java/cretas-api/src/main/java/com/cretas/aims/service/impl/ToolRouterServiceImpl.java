@@ -590,44 +590,11 @@ public class ToolRouterServiceImpl implements ToolRouterService {
 
         ToolExecutor executor = executorOpt.get();
 
-        // W0 write-guard (intent-w0) — SITE E: this path calls executor.execute() directly, bypassing
-        // ToolDispatchService (Site B). Block a write tool unless the chain context carries a
-        // confirmed=true signal. Exception-based (mirrors the tool-not-found throw above); callers
-        // (executeParallel/executeSequential) catch Exception → record per-tool error + stop chain.
-        if (writeGuardService.isWriteTool(executor) && !writeGuardService.isConfirmed(context)) {
-            log.info("W0 write-guard (tool-chain): blocked write tool {} (confirmed=false)", toolName);
-            throw new IllegalStateException("W0 write-guard: tool '" + toolName + "' 需要显式确认后才能执行");
-        }
-
-        // W9 红线 (AI-RBAC 系统性收口) — SITE E: central RBAC enforce. This path calls executor.execute()
-        // directly, bypassing ToolDispatchService (Site B). Exception-based (mirrors W0 above); callers
-        // catch Exception → per-tool error + stop chain.
-        // S6 (2026-10-29): the full role chain (frontline gate + role-gated tools + RBAC), not RBAC alone.
-        if (toolPermissionChain == null) {
-            throw new IllegalStateException("权限校验暂不可用，未执行任何操作。");
-        }
+        // W0 写确认 + 角色链 (SITE E) 统一在 ToolInvocationEntry 里判 (AI-LLM-TOOLS-P01 ①);
+        // 拒绝抛 Refused (IllegalStateException, 消息不变), 调用方 executeParallel/executeSequential 照旧按异常处理。
+        // 进程内确认标记只给入口看, 序列化进 arguments 的这一份先剥掉。
         Object ctxFactory = context == null ? null : context.get("factoryId");
         Object ctxRole = context == null ? null : context.get("userRole");
-        Optional<String> denied = toolPermissionChain.denyReason(executor,
-                ctxFactory == null ? null : ctxFactory.toString(),
-                ctxRole == null ? null : ctxRole.toString(), null, context);
-        if (denied.isPresent()) {
-            log.warn("W9 AI-RBAC (tool-chain): denied tool={}", toolName);
-            throw new IllegalStateException(denied.get());
-        }
-
-        // 🔴 2026-08-27: 与 ToolDispatchService 的 SITE B 对齐 —— W0 与 RBAC 查完之后
-        // **立刻剥掉**进程内确认标记, 不要序列化、也不要转发给工具。
-        //
-        // 此前 SITE E 少了这一步: 上面两道闸看完之后, 带标记的 context 被原样
-        // writeValueAsString 进 ToolCall.arguments, 并原样传给 executor.execute()。
-        //
-        // ⚠️ 定性: 这是**卫生问题, 不是鉴权漏洞**。SERVER_CONFIRMATION_MARKER 是个裸
-        //    `new Object()`, isConfirmed 用 `==` 比对象身份 ⇒ 跨序列化边界不可伪造,
-        //    replay 回来的是另一个对象, `==` 必假。
-        //    真正的问题是: ① 内部 key 会漏进 arguments(进而进日志/存储/上游响应);
-        //    ② 同一条不变式有两个出口, 一个剥一个不剥 —— 那是必漂的形状,
-        //       下一个人只会看到其中一个然后以为那就是全部。
         Map<String, Object> sanitizedContext =
                 com.cretas.aims.ai.tool.WriteGuardService.withoutServerConfirmationMarker(context);
 
@@ -642,7 +609,15 @@ public class ToolRouterServiceImpl implements ToolRouterService {
             .build();
 
         long startTime = System.currentTimeMillis();
-        String result = executor.execute(toolCall, sanitizedContext);
+        String result = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.TOOL_CHAIN_E,
+                                executor, toolCall, sanitizedContext)
+                        .confirmRequired(writeGuardService, context)
+                        .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate.chain(
+                                toolPermissionChain, executor,
+                                ctxFactory == null ? null : ctxFactory.toString(),
+                                ctxRole == null ? null : ctxRole.toString(), null, context)));
         long duration = System.currentTimeMillis() - startTime;
 
         // 更新执行时间统计

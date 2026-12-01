@@ -6,6 +6,7 @@ import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.AIIntentService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +29,16 @@ public class CreateIntentTool extends AbstractTool {
     @Autowired
     @Lazy
     private AIIntentService aiIntentService;
+
+    /**
+     * AI-LLM-TOOLS-P01-1130 L2 (3): the same switch the LLM fallback reads. Off (default, see
+     * application.properties) = this tool refuses and writes nothing to the intent table,
+     * whoever calls it. Spring property only; no AI tool can flip it.
+     */
+    @Value("${cretas.ai.intent.auto-create.enabled:false}")
+    private boolean autoCreateIntentEnabled;
+
+    static final String DISABLED_MESSAGE = "自动新建意图已关闭，未创建任何意图。";
 
     @Override
     public String getToolName() {
@@ -137,6 +148,10 @@ public class CreateIntentTool extends AbstractTool {
     @Override
     public String execute(ToolCall toolCall, Map<String, Object> context) throws Exception {
         logExecutionStart(toolCall, context);
+        if (!autoCreateIntentEnabled) {
+            log.info("create_new_intent refused: cretas.ai.intent.auto-create.enabled=false");
+            return buildErrorResult(DISABLED_MESSAGE);
+        }
         validateContext(context);
 
         try {
