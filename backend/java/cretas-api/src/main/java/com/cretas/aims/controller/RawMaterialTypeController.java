@@ -51,6 +51,10 @@ public class RawMaterialTypeController {
     private final SupplierService supplierService;
     private final MaterialAliasMergeService aliasMergeService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: optional so slice tests without it fail closed (DENIED hides). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
     /**
      * 创建原材料类型
      *
@@ -346,7 +350,9 @@ public class RawMaterialTypeController {
             @PathVariable @Parameter(description = "原材料类型ID", example = "RMT-F001-001") String id) {
         log.info("按 material_type_id 查询供应商列表: factoryId={}, materialTypeId={}", factoryId, id);
         List<SupplierDTO> suppliers = supplierService.getSuppliersByMaterialTypeId(factoryId, id);
-        return ApiResponse.success(suppliers);
+        // SEC-COUNTERPARTY-FIELDS-1202: same supplier projection as /suppliers (credit/amount/bank/tax).
+        return ApiResponse.success(com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(
+                suppliers, com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
     }
 
     // ==================== T159-B-codegen: 编码预览 + 多字段建议 ====================

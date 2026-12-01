@@ -25,6 +25,11 @@ public class SupplierEvaluateTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_evaluate";
@@ -113,7 +118,7 @@ public class SupplierEvaluateTool extends AbstractBusinessTool {
             throw new IllegalArgumentException("评级必须在1-5分之间");
         }
 
-        SupplierDTO updatedSupplier = supplierService.updateSupplierRating(factoryId, supplierId, rating, notes);
+        SupplierDTO updatedSupplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.updateSupplierRating(factoryId, supplierId, rating, notes), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);

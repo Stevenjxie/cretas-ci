@@ -2,6 +2,7 @@ package com.cretas.aims.dto.inventory;
 
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.customer.CustomerDTO;
+import com.cretas.aims.dto.supplier.SupplierBankAccountDTO;
 import com.cretas.aims.dto.supplier.SupplierDTO;
 import com.cretas.aims.dto.supplier.UpdateSupplierRequest;
 import com.cretas.aims.i18n.ErrorMessages;
@@ -70,7 +71,9 @@ public final class CounterpartyStatisticsResponse {
 
     public static List<CustomerDTO> customerRows(List<CustomerDTO> rows, ArApAmountAccess.Decision access) {
         if (rows == null || access.wholeFactory()) return rows;
-        return rows.stream().map(row -> customerRow(row, access)).toList();
+        // mutable: AI tools sort / slice the returned list (CustomerList / ranking-style callers)
+        return rows.stream().map(row -> customerRow(row, access))
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
     }
 
     /** The page object is built per call by the service; only its rows are replaced, never mutated. */
@@ -93,7 +96,24 @@ public final class CounterpartyStatisticsResponse {
 
     public static List<SupplierDTO> supplierRows(List<SupplierDTO> rows, ArApAmountAccess.Decision access) {
         if (rows == null || access.wholeFactory()) return rows;
-        return rows.stream().map(row -> supplierRow(row, access)).toList();
+        // mutable: SupplierRankingTool sorts the list in place
+        return rows.stream().map(row -> supplierRow(row, access))
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+    }
+
+    /**
+     * Supplier sub-ledger bank accounts follow the main-record {@code bankName/bankAccount} rule
+     * (SEC-COUNTERPARTY-FIELDS-1202 follow-up): account holder, bank, branch, number and free-text notes are
+     * nulled for callers without the whole-factory AR/AP view; id / primary flag / order stay so the drawer
+     * still renders and the request does not 403 (the web loads it in one Promise.all with contacts and
+     * addresses). Always a copy.
+     */
+    public static List<SupplierBankAccountDTO> supplierBankAccounts(List<SupplierBankAccountDTO> rows,
+                                                                    ArApAmountAccess.Decision access) {
+        if (rows == null || access.wholeFactory()) return rows;
+        return rows.stream().map(row -> row == null ? null : row.toBuilder().accountName(null).bankName(null)
+                        .branchName(null).accountNumber(null).notes(null).arApAmountNotice(notice(access)).build())
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
     }
 
     public static PageResponse<SupplierDTO> supplierPage(PageResponse<SupplierDTO> page,

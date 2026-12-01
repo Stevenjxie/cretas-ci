@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
 
 /** 供应商银行账户 —— 读写共用 DTO (id 为空即新建)。 */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class SupplierBankAccountDTO {
@@ -53,4 +53,8 @@ public class SupplierBankAccountDTO {
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    /** SEC-COUNTERPARTY-FIELDS-1202: set on reads when account fields were hidden (no permission, not empty); ignored on writes. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String arApAmountNotice;
 }

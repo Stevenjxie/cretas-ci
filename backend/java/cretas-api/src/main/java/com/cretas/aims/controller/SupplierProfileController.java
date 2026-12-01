@@ -2,9 +2,12 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse;
 import com.cretas.aims.dto.supplier.SupplierAddressDTO;
 import com.cretas.aims.dto.supplier.SupplierBankAccountDTO;
 import com.cretas.aims.dto.supplier.SupplierContactDTO;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.service.supplier.SupplierProfileService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -35,6 +38,29 @@ import java.util.List;
 public class SupplierProfileController {
 
     private final SupplierProfileService supplierProfileService;
+
+    /** Optional so slice tests without it fail closed (counterpartyOrDenied(null, ..) = DENIED). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ArApAmountAccess arApAmountAccess;
+
+    private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
+        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+    }
+
+    /**
+     * SEC-COUNTERPARTY-FIELDS-1202 follow-up: saving or deleting a bank account rewrites the supplier's
+     * main-record payment account ({@code syncPrimaryBankMirror}, which the cashier pays to). A caller who
+     * cannot see that account (not whole-factory AR/AP) must not change it blind, and must not get around the
+     * main-record PUT that drops bank fields for them. 403 rather than silent ignore: the account list IS the
+     * write here, ignoring it would report success for a change that never happened.
+     */
+    private ArApAmountAccess.Decision requireBankAccountWrite(String factoryId) {
+        ArApAmountAccess.Decision access = counterpartyAccess(factoryId);
+        if (!access.wholeFactory()) {
+            throw new BusinessException(403, "无权维护供应商银行账户：需要整厂应付可见权限");
+        }
+        return access;
+    }
 
     // ──────────────────────────────── 联系人 ────────────────────────────────
 
@@ -121,7 +147,8 @@ public class SupplierProfileController {
     public ApiResponse<List<SupplierBankAccountDTO>> listBankAccounts(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String supplierId) {
-        return ApiResponse.success(supplierProfileService.listBankAccounts(factoryId, supplierId));
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierBankAccounts(
+                supplierProfileService.listBankAccounts(factoryId, supplierId), counterpartyAccess(factoryId)));
     }
 
     @RequirePermission({"procurement:read_write", "finance:read_write"})
@@ -136,8 +163,9 @@ public class SupplierProfileController {
             @Valid @RequestBody SupplierBankAccountDTO request) {
         log.info("维护供应商银行账户: factoryId={}, supplierId={}, accountId={}",
                 factoryId, supplierId, request.getId());
-        return ApiResponse.success(
-                supplierProfileService.saveBankAccount(factoryId, supplierId, request));
+        ArApAmountAccess.Decision access = requireBankAccountWrite(factoryId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierBankAccounts(
+                supplierProfileService.saveBankAccount(factoryId, supplierId, request), access));
     }
 
     @RequirePermission({"procurement:read_write", "finance:read_write"})
@@ -150,7 +178,8 @@ public class SupplierProfileController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String supplierId,
             @PathVariable @NotBlank String bankAccountId) {
-        return ApiResponse.success(
-                supplierProfileService.deleteBankAccount(factoryId, supplierId, bankAccountId));
+        ArApAmountAccess.Decision access = requireBankAccountWrite(factoryId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierBankAccounts(
+                supplierProfileService.deleteBankAccount(factoryId, supplierId, bankAccountId), access));
     }
 }

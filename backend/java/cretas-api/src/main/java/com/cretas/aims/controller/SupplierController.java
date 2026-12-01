@@ -364,7 +364,9 @@ public class SupplierController {
             @RequestHeader("Authorization") String authorization) {
 
         // RBAC defense-in-depth (P0-C sweep, 2026-05-12): mirror PR #450 pattern.
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        // SEC-COUNTERPARTY-FIELDS-1202: 导出不得比 JSON 宽 —— 看不到整厂应付的人, 信用额度列同样打 '—'.
+        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization)
+                || !counterpartyAccess(factoryId).wholeFactory();
 
         log.info("导出供应商列表: factoryId={}, maskPrice={}", factoryId, maskPrice);
         byte[] excelBytes = supplierService.exportSupplierList(factoryId, maskPrice);
@@ -468,8 +470,13 @@ public class SupplierController {
             @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody com.cretas.aims.dto.supplier.SupplierImportConfirmRequest request) {
         Long userId = mobileService.getUserFromToken(TokenUtils.extractToken(authorization)).getId();
-        return ApiResponse.success("供应商导入完成",
-                supplierImportService.confirm(factoryId, request, userId));
+        var confirmed = supplierImportService.confirm(factoryId, request, userId);
+        // SEC-COUNTERPARTY-FIELDS-1202: 回显的供应商行与列表同一投影 (额度/银行/税号).
+        if (confirmed != null && confirmed.getSuppliers() != null) {
+            confirmed.setSuppliers(CounterpartyStatisticsResponse.supplierRows(
+                    confirmed.getSuppliers(), counterpartyAccess(factoryId)));
+        }
+        return ApiResponse.success("供应商导入完成", confirmed);
     }
 
     @RequirePermission({"procurement:read_write", "finance:read_write"})

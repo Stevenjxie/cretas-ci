@@ -17,6 +17,11 @@ public class CustomerUpdateTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "customer_update";
@@ -158,7 +163,7 @@ public class CustomerUpdateTool extends AbstractBusinessTool {
             request.setDefaultInvoiceType(com.cretas.aims.entity.enums.InvoiceType.valueOf(defaultInvoiceType));
         }
 
-        CustomerDTO customer = customerService.updateCustomer(factoryId, customerId, request);
+        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.updateCustomer(factoryId, customerId, request), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("customer", customer);

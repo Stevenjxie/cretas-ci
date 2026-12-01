@@ -33,6 +33,11 @@ public class CustomerSearchTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Autowired
     private FactoryEntityResolver entityResolver;
 
@@ -119,7 +124,7 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         customers = customers.stream().limit(limit).toList();
 
         log.info("客户搜索完成 - 找到: {} 条记录", customers.size());
-        return Map.of("customers", customers, "count", customers.size(), "keyword", keyword);
+        return Map.of("customers", com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customers, com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)), "count", customers.size(), "keyword", keyword);
     }
 
     /** spec §8.2 只读查询, 无副作用 */

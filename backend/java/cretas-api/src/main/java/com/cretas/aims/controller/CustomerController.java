@@ -702,7 +702,9 @@ public class CustomerController {
         // 只处理 JSON body, 不 walk byte[] Excel — chat2 PR #450 sweep matrix marked this
         // endpoint vulnerable (creditLimit + currentBalance cols 9/10). Mirror PR #450 pattern:
         // resolve user, gate via PermissionService, pass mask flag to service.
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        // SEC-COUNTERPARTY-FIELDS-1202: 导出不得比 JSON 宽 —— 看不到整厂应收的人, 信用额度/当前余额列同样打 '—'.
+        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization)
+                || !counterpartyAccess(factoryId).wholeFactory();
 
         log.info("导出客户列表: factoryId={}, maskPrice={}", factoryId, maskPrice);
         byte[] excelBytes = customerService.exportCustomerList(factoryId, maskPrice);
@@ -786,6 +788,11 @@ public class CustomerController {
         try {
             com.cretas.aims.dto.common.ImportResult<CustomerDTO> result =
                     customerService.importCustomersFromExcel(factoryId, file.getInputStream(), actor.id());
+            // SEC-COUNTERPARTY-FIELDS-1202: 回显的客户行与列表同一投影.
+            if (result != null && result.getSuccessData() != null) {
+                result.setSuccessData(CounterpartyStatisticsResponse.customerRows(
+                        result.getSuccessData(), counterpartyAccess(factoryId)));
+            }
 
             if (result.getIsFullSuccess()) {
                 log.info("客户批量导入完全成功: factoryId={}, count={}", factoryId, result.getSuccessCount());
@@ -825,7 +832,8 @@ public class CustomerController {
 
         log.info("批量导入客户(JSON): factoryId={}, count={}", factoryId, requests.size());
         List<CustomerDTO> customers = customerService.importCustomers(factoryId, requests, userId.longValue());
-        return ApiResponse.success(String.format("成功导入%d个客户", customers.size()), customers);
+        return ApiResponse.success(String.format("成功导入%d个客户", customers.size()),
+                CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
