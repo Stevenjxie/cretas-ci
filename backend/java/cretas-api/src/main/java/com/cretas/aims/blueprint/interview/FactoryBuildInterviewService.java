@@ -1083,6 +1083,10 @@ public class FactoryBuildInterviewService {
         choiceParam("inspectionFailScope", "质检表里次要项不合格怎么判",
                 "动态质检表里只有次要项不合格时，整张表算不合格，还是交质量经理决定？",
                 List.of("任一项不合格整张都算不合格", "次要项不合格交质量经理决定", "只有关键项不合格整张才算不合格", "按系统默认")),
+        // QC-HOLD-SCOPE-CONFIG-1201: 关键控制点偏离分不出工序时扣到哪儿 (quality.ccp_deviation.hold_scope)
+        choiceParam("ccpHoldScope", "关键控制点出偏离又分不出工序时扣多少货",
+                "关键控制点（比如杀菌温度）出了偏离，但这个计划没排工序单、或者说不清是哪道工序时，要把整个计划的货都扣下待检，还是只扣出事那一批和用它做出来的货？",
+                List.of("整个计划的货都扣下待检", "只扣出事那一批和用它做出来的货", "按系统默认")),
         choiceParam("salesCancelAfterApproval", "财务批准后的销售订单还能不能取消",
                 "销售订单财务批准以后，没发货、没收款的情况下还能取消吗？",
                 List.of("能取消，要写原因", "不能取消，只能走驳回或退款", "按系统默认")),

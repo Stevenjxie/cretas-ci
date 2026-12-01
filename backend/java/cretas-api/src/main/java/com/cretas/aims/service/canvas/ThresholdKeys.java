@@ -345,6 +345,16 @@ public final class ThresholdKeys {
     public static final String QUALITY_INSPECTION_FAIL_SCOPE = "quality.inspection.fail_scope";
 
     /**
+     * CCP 偏离在「分不出工序」时扣到哪儿 (QC-HOLD-SCOPE-CONFIG-1201, Steve 2026-12-01: 两种都做成工厂配置,
+     * 建厂 AI 问了再定)。字符串, 只在计划没有工艺单行、或偏离记录没写第几道时起作用; 有工艺单行时照旧按
+     * 「出事这一批 + 工艺图下游」(CcpDeviationScope), 与本开关无关。
+     * WHOLE_PLAN (默认, = 原行为) = 扣整个生产计划的产出; AFFECTED_BATCH_ONLY = 只扣出事这一批及其血缘下游,
+     * 同计划能证明来自别的批次的产出不扣, 来历不明的照扣。认不出 = WHOLE_PLAN (多扣的那一档)。
+     * 读到旧值 = 该扣的没扣 (或反过来) ⇒ 闸门类。唯一读取处: FactoryDisciplinePolicy#ccpDeviationHoldScope。
+     */
+    public static final String QUALITY_CCP_DEVIATION_HOLD_SCOPE = "quality.ccp_deviation.hold_scope";
+
+    /**
      * AI 助手「先问口径」档位 (INTENT-DISTILL-20261111, Steve 2026-11-14 拍板: 按工厂选)。字符串:
      * CONSERVATIVE 保守 = 多问 (史浩禾口径); AGGRESSIVE 激进 = 少问 (Steve 300 题口径, 默认)。
      * 认不出 / 取不到 = AGGRESSIVE 并计数 (IntentAskPolicyResolver)。只改识别层先问还是先办, 写操作照旧逐笔确认
@@ -428,6 +438,7 @@ public final class ThresholdKeys {
             PRODUCTION_BACKDATE_MAX_DAYS,
             PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE,
             QUALITY_INSPECTION_FAIL_SCOPE,
+            QUALITY_CCP_DEVIATION_HOLD_SCOPE,
             CREDIT_CHECK_MODE,
             INVENTORY_PERMISSION_MATERIAL_TYPE_MAINTAIN,
             INVENTORY_PERMISSION_WASTAGE_APPROVE,
@@ -513,6 +524,7 @@ public final class ThresholdKeys {
             SHORTAGE_CASE_CLOSE_MODE, java.util.List.of("MANUAL", "AUTO"),
             PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE, java.util.List.of("NONE", "NET_CONTENT", "FACTORY_UNIT"),
             QUALITY_INSPECTION_FAIL_SCOPE, java.util.List.of("ANY_ITEM", "MINOR_FOR_REVIEW", "CRITICAL_ONLY"),
+            QUALITY_CCP_DEVIATION_HOLD_SCOPE, java.util.List.of("WHOLE_PLAN", "AFFECTED_BATCH_ONLY"),
             PRODUCTION_RECEIPT_OVER_RECEIVE_MODE, java.util.List.of("BLOCK", "WITHIN_RATE", "ALWAYS_WITH_REASON"));
 
     private static String validateEnumValue(String thresholdKey, String value) {

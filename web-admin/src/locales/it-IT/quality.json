@@ -1029,5 +1029,14 @@
   "quality.release_index.text_93f5cd08e5a7": "Il rilascio rende la materia prima utilizzabile in produzione e ricalcola le carenze con le nuove scorte.",
   "quality.release_index.text_bfa9e3860045": "Il rilascio consente l’assegnazione del lotto e la spedizione",
   "quality.release_index.text_f2b775edce89": "La quantità prodotta per prodotti soggetti a controllo o lotti con deviazioni CCP resta in attesa di verifica. Prima del rilascio i semilavorati non sono utilizzabili nella fase successiva e i prodotti finiti non possono essere assegnati o spediti. Le materie prime in controllo dopo il ricevimento vanno rilasciate qui prima dell’uso in produzione.",
-  "quality.release_index.title_5c8740e1ee9b": "Rilascio qualità"
+  "quality.release_index.title_5c8740e1ee9b": "Rilascio qualità",
+  "quality.holdScope.title": "Quanta merce trattenere quando una deviazione CCP non è riconducibile a una fase di produzione",
+  "quality.holdScope.desc": "Si applica solo se il piano non ha un foglio fasi o la deviazione non è riconducibile a una fase di produzione; se la fase di produzione è nota, si trattiene solo quella fase e ciò che ne deriva.",
+  "quality.holdScope.option.WHOLE_PLAN": "Trattenere per il controllo tutta la merce dell'intero piano",
+  "quality.holdScope.option.AFFECTED_BATCH_ONLY": "Trattenere solo il lotto interessato e la merce ottenuta da esso",
+  "quality.holdScope.affectedNote": "La merce di cui non si può risalire all'origine resta comunque trattenuta per il controllo.",
+  "quality.holdScope.defaultTag": "Predefinito di sistema",
+  "quality.holdScope.save": "Salva",
+  "quality.holdScope.saved": "Salvato",
+  "quality.holdScope.readonly": "Solo il super amministratore dello stabilimento o l'amministratore dei permessi può modificarlo"
 }

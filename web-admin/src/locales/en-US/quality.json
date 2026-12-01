@@ -1029,5 +1029,14 @@
   "quality.release_index.text_93f5cd08e5a7": "Release makes the raw material available for production and recalculates shortage cases using the new stock.",
   "quality.release_index.text_bfa9e3860045": "Release allows batch allocation and shipment",
   "quality.release_index.text_f2b775edce89": "Output quantity from products requiring inspection or batches with CCP deviations is held for inspection. Semi-finished items cannot be used in the next step, and finished products cannot be allocated or shipped until released. Raw material batches awaiting inspection at receipt are also released here before use in production.",
-  "quality.release_index.title_5c8740e1ee9b": "Quality release"
+  "quality.release_index.title_5c8740e1ee9b": "Quality release",
+  "quality.holdScope.title": "How much to hold when a CCP deviation cannot be traced to a production step",
+  "quality.holdScope.desc": "Applies only when the plan has no step sheet or the deviation cannot be tied to a production step; when the production step is known, only that step and what follows it are held.",
+  "quality.holdScope.option.WHOLE_PLAN": "Hold all goods of the whole plan for inspection",
+  "quality.holdScope.option.AFFECTED_BATCH_ONLY": "Hold only the affected batch and goods made from it",
+  "quality.holdScope.affectedNote": "Goods whose origin cannot be traced are still held for inspection.",
+  "quality.holdScope.defaultTag": "System default",
+  "quality.holdScope.save": "Save",
+  "quality.holdScope.saved": "Saved",
+  "quality.holdScope.readonly": "Only the factory super admin or permission admin can change this"
 }

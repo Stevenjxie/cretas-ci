@@ -22,6 +22,8 @@
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { thresholdDisplayName } from './thresholdLabel';
+import QualityHoldScopeSettings from './QualityHoldScopeSettings.vue';
+import { DEDICATED_CARD_KEYS } from './dedicatedKeys';
 import { useT } from '@/i18n-pilot/useT';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -98,7 +100,8 @@ async function loadCurrent() {
   loading.value = true;
   try {
     const data = await listThresholds(factoryId.value, activeCategory.value);
-    rows.value = data.map((r) => ({
+    // 有专门卡片的开关不在通用表里出现: 写入口只留卡片那一处 (QC-HOLD-SCOPE-CONFIG-1201)
+    rows.value = data.filter((r) => !DEDICATED_CARD_KEYS.has(r.thresholdKey)).map((r) => ({
       ...r,
       _editValue: r.thresholdValue,
       _editEnabled: r.enabled,
@@ -227,6 +230,12 @@ onMounted(() => {
           </el-button>
           <el-button size="small" :disabled="loading" @click="loadCurrent">刷新</el-button>
         </div>
+
+        <QualityHoldScopeSettings
+          v-if="activeCategory === 'QUALITY'"
+          :factory-id="factoryId"
+          :can-write="canWrite"
+        />
 
         <el-table
           v-loading="loading"

@@ -1029,5 +1029,14 @@
   "quality.release_index.text_93f5cd08e5a7": "放行后原料可以领用投产，缺料单会按新库存重算",
   "quality.release_index.text_bfa9e3860045": "放行后可以分配批次、发货",
   "quality.release_index.text_f2b775edce89": "产品设置为「需检」、或批次有 CCP 偏离时，产出先进入待检：半成品待检时下道不能领用，成品待检时不能分配和发货。 收货时处于「质检中」的原料批次也在这里放行，放行后才能领用投产。",
-  "quality.release_index.title_5c8740e1ee9b": "质检放行"
+  "quality.release_index.title_5c8740e1ee9b": "质检放行",
+  "quality.holdScope.title": "关键控制点出偏离又分不出工序时扣多少货",
+  "quality.holdScope.desc": "只在计划没排工序单、或偏离说不清是哪道工序时生效；知道是哪道工序时，始终只扣这一道和它后面的货。",
+  "quality.holdScope.option.WHOLE_PLAN": "整个计划的货都扣下待检",
+  "quality.holdScope.option.AFFECTED_BATCH_ONLY": "只扣出事那一批和用它做出来的货",
+  "quality.holdScope.affectedNote": "查不清来源的货仍会扣下待检。",
+  "quality.holdScope.defaultTag": "系统默认",
+  "quality.holdScope.save": "保存",
+  "quality.holdScope.saved": "已保存",
+  "quality.holdScope.readonly": "只有工厂超级管理员或权限管理员能修改"
 }

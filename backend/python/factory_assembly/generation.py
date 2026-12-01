@@ -1131,6 +1131,8 @@ _SWITCH_SHORTAGE_CLOSE = re.compile('缺料补齐后缺料处理怎么收尾[：
 
 _SWITCH_INSPECTION = re.compile('质检表里次要项不合格怎么判[：:][ \t]*([^\n]*)')
 
+_SWITCH_CCP_HOLD = re.compile('关键控制点出偏离又分不出工序时扣多少货[：:][ \t]*([^\n]*)')
+
 _SWITCH_SALES_CANCEL = re.compile('财务批准后的销售订单还能不能取消[：:][ \t]*([^\n]*)')
 
 _SWITCH_OVER_RECEIVE = re.compile('成品入库实收比报工多怎么办[：:][ \t]*([^\n]*)')
@@ -1149,6 +1151,7 @@ _FACTORY_SWITCHES = (
     (_SWITCH_PACKAGE, 'production.capacity.package_unit_mode', (('按产品净含量折成公斤核对', 'NET_CONTENT'), ('产线产能按我们自己的包装单位配置', 'FACTORY_UNIT'))),
     (_SWITCH_SHORTAGE_CLOSE, 'shortage.case.close_mode', (('补齐后系统自动关闭并留痕', 'AUTO'), ('补齐后由生产主管手工关闭', 'MANUAL'))),
     (_SWITCH_INSPECTION, 'quality.inspection.fail_scope', (('任一项不合格整张都算不合格', 'ANY_ITEM'), ('次要项不合格交质量经理决定', 'MINOR_FOR_REVIEW'), ('只有关键项不合格整张才算不合格', 'CRITICAL_ONLY'))),
+    (_SWITCH_CCP_HOLD, 'quality.ccp_deviation.hold_scope', (('整个计划的货都扣下待检', 'WHOLE_PLAN'), ('只扣出事那一批和用它做出来的货', 'AFFECTED_BATCH_ONLY'))),
     (_SWITCH_SALES_CANCEL, 'sales.order.cancel_after_approval', (('能取消，要写原因', '1'), ('不能取消，只能走驳回或退款', '0'))),
     (_SWITCH_OVER_RECEIVE, _OVER_RECEIVE_KEY, (('不允许多收', 'BLOCK'), ('多收不超过一定比例可以收', 'WITHIN_RATE'), ('可以多收，但要写原因', 'ALWAYS_WITH_REASON'))),
     (_SWITCH_URGENT, 'production.urgent_insert.always_approval', (('一律审批', '1'), ('只有影响大的才审批', '0'))),

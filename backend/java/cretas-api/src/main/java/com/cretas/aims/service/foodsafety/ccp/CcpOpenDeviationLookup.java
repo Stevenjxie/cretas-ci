@@ -145,17 +145,24 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         }
         Long pbId = parseLong(wipBatch.getSourceDocId());
         ProductionBatch pb = pbId == null ? null : productionBatchRepo.findByIdAndFactoryId(pbId, factoryId).orElse(null);
-        return countForProductionOutput(factoryId, nos, pbId, pb);
+        return countForProductionOutput(factoryId, nos, pbId, pb, wipBatch.getId());
     }
 
-    /** 成品批次是整条链的终点 ⇒ 同计划 / 同批号的偏离都算它的上游, 不分道。 */
+    /**
+     * 成品批次是整条链的终点 ⇒ 同计划 / 同批号的偏离都算它的上游, 不分道 (工序序传 null)。
+     * 只有工厂选了「只扣出事这一批」且偏离分不出工序时, 同一判据按批号 / 血缘排除别的批次的成品
+     * (QC-HOLD-SCOPE-CONFIG-1201); 默认档与原来逐条计数一致。
+     */
     @Override
     public long openDeviationsForFinishedGoods(String factoryId, FinishedGoodsBatch batch) {
-        if (batch == null) {
+        if (batch == null || factoryId == null) {
             return 0L;
         }
-        return countOpen(factoryId, clean(java.util.List.of(nullToEmpty(batch.getBatchNumber()))),
-                batch.getProductionPlanId());
+        Set<String> nos = clean(java.util.List.of(nullToEmpty(batch.getBatchNumber())));
+        String planId = batch.getProductionPlanId();
+        return countCovering(factoryId, candidates(factoryId, nos,
+                        planId == null || planId.isBlank() ? Set.of() : Set.of(planId), false),
+                null, Set.of(), nos, batch.getId());
     }
 
     /**
@@ -167,7 +174,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         if (batch == null) {
             return 0L;
         }
-        return countForProductionOutput(factoryId, new LinkedHashSet<>(), batch.getId(), batch);
+        return countForProductionOutput(factoryId, new LinkedHashSet<>(), batch.getId(), batch, null);
     }
 
     @Override
@@ -181,7 +188,8 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
      * 一个生产批次 (pbId; pb 为本厂查到的行, 可为 null) 的产出有没有归它管的未处理偏离:
      * 候选 = 批号 ∪ 计划, 再按工序序和本批范围过滤 ({@link #countCovering})。在制批次与血缘生产批节点共用。
      */
-    private long countForProductionOutput(String factoryId, Set<String> nos, Long pbId, ProductionBatch pb) {
+    private long countForProductionOutput(String factoryId, Set<String> nos, Long pbId, ProductionBatch pb,
+                                          String stockId) {
         String planId = null;
         if (pb != null) {
             if (pb.getBatchNumber() != null && !pb.getBatchNumber().isBlank()) {
@@ -192,7 +200,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         Integer order = scope == null ? null : scope.orderOfProductionBatch(factoryId, pbId);
         return countCovering(factoryId, candidates(factoryId, nos,
                         planId == null || planId.isBlank() ? Set.of() : Set.of(planId), false),
-                order, pbId == null ? Set.of() : Set.of(pbId), nos);
+                order, pbId == null ? Set.of() : Set.of(pbId), nos, stockId);
     }
 
     /**
@@ -225,9 +233,15 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
     /** 候选里归这笔产出管的条数 (判据唯一: {@link CcpDeviationScope.Scope#covers})。 */
     private long countCovering(String factoryId, java.util.List<HaccpMonitoringRecord> records, Integer itemOrder,
                                Collection<Long> itemBatchIds, Collection<String> itemBatchNos) {
+        return countCovering(factoryId, records, itemOrder, itemBatchIds, itemBatchNos, null);
+    }
+
+    /** 同上, 带库存批 id (成品 / 在制库存批): 「只扣出事这一批」档按血缘认它。 */
+    private long countCovering(String factoryId, java.util.List<HaccpMonitoringRecord> records, Integer itemOrder,
+                               Collection<Long> itemBatchIds, Collection<String> itemBatchNos, String itemStockId) {
         return records.stream()
                 .filter(r -> (scope == null ? CcpDeviationScope.Scope.WHOLE_PLAN : scope.of(factoryId, r))
-                        .covers(itemOrder, itemBatchIds, itemBatchNos))
+                        .covers(itemOrder, itemBatchIds, itemBatchNos, itemStockId))
                 .count();
     }
 

@@ -16,6 +16,7 @@ def test_every_asked_switch_becomes_its_threshold_value():
     d = ("按袋、盒下的计划能不能核对产线产能：按产品净含量折成公斤核对\n"
          "缺料补齐后缺料处理怎么收尾：补齐后系统自动关闭并留痕\n"
          "质检表里次要项不合格怎么判：只有关键项不合格整张才算不合格\n"
+         "关键控制点出偏离又分不出工序时扣多少货：只扣出事那一批和用它做出来的货\n"
          "财务批准后的销售订单还能不能取消：能取消，要写原因\n"
          "成品入库实收比报工多怎么办：可以多收，但要写原因\n"
          "插单要不要一律审批：一律审批\n"
@@ -25,6 +26,7 @@ def test_every_asked_switch_becomes_its_threshold_value():
         "production.capacity.package_unit_mode": "NET_CONTENT",
         "shortage.case.close_mode": "AUTO",
         "quality.inspection.fail_scope": "CRITICAL_ONLY",
+        "quality.ccp_deviation.hold_scope": "AFFECTED_BATCH_ONLY",
         "sales.order.cancel_after_approval": "1",
         "production.receipt.over_receive_mode": "ALWAYS_WITH_REASON",
         "production.urgent_insert.always_approval": "1",
@@ -45,7 +47,7 @@ def test_negative_choices_are_written_as_explicit_values():
 def test_default_or_unasked_answers_write_nothing():
     assert _items("") == ({}, [])
     d = "".join(f"{label}：按系统默认\n" for label in (
-        "按袋、盒下的计划能不能核对产线产能", "缺料补齐后缺料处理怎么收尾", "质检表里次要项不合格怎么判",
+        "按袋、盒下的计划能不能核对产线产能", "缺料补齐后缺料处理怎么收尾", "质检表里次要项不合格怎么判", "关键控制点出偏离又分不出工序时扣多少货",
         "财务批准后的销售订单还能不能取消", "成品入库实收比报工多怎么办", "插单要不要一律审批",
         "客供料收货能不能多收"))
     assert _items(d) == ({}, [])
@@ -106,3 +108,11 @@ def test_the_wiring_uses_the_merge_even_when_no_switch_was_answered():
     import inspect
     src = inspect.getsource(g.generate_configuration)
     assert "_merge_switch_thresholds(parsed['suggestedData'].get('thresholds'), switch_items)" in src
+
+
+def test_ccp_hold_scope_whole_plan_is_an_explicit_value_and_default_writes_nothing():
+    """QC-HOLD-SCOPE-CONFIG-1201: 选「整个计划」写 WHOLE_PLAN; 按系统默认 = 不写 (服务端缺省就是整个计划)。"""
+    assert _items("关键控制点出偏离又分不出工序时扣多少货：整个计划的货都扣下待检\n")[0] == {
+        "quality.ccp_deviation.hold_scope": "WHOLE_PLAN"}
+    assert _items("关键控制点出偏离又分不出工序时扣多少货：按系统默认\n") == ({}, [])
+    assert _items("关键控制点出偏离又分不出工序时扣多少货：看情况吧\n") == ({}, [])

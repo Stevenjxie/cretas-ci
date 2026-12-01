@@ -131,11 +131,16 @@ public class QcDeviationHold {
             }
         }
 
-        // ── 成品批次: 批号命中或同一计划, 只动 AVAILABLE (整条链的终点 ⇒ 一律算下游) ──
+        // ── 成品批次: 批号命中或同一计划, 只动 AVAILABLE (整条链的终点 ⇒ 不分道, 工序序传 null) ──
+        // 归不归管仍问同一个判据: 只有工厂选了「只扣出事这一批」且分不出工序时, 才按批号 / 血缘排除别的批次的成品
         int fgHeld = 0;
         for (FinishedGoodsBatch fg : finishedGoodsRepo.lockForDeviationHold(factoryId,
                 batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers,
                 planId == null || planId.isBlank() ? Set.of("#NO-PLAN#") : Set.of(planId))) {
+            if (!scope.covers(null, Set.of(), fg.getBatchNumber() == null ? Set.of() : Set.of(fg.getBatchNumber()),
+                    fg.getId())) {
+                continue;
+            }
             if (FinishedGoodsBatch.Status.AVAILABLE.equals(fg.getStatus())) {
                 fg.setStatus(FinishedGoodsBatch.Status.PENDING_INSPECTION);
                 finishedGoodsRepo.save(fg);

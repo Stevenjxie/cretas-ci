@@ -240,6 +240,26 @@ public class FactoryDisciplinePolicy {
                 ThresholdKeys.QUALITY_INSPECTION_FAIL_SCOPE);
     }
 
+    // ===================== CCP 偏离分不出工序时扣到哪儿 (QC-HOLD-SCOPE-CONFIG-1201) =====================
+
+    public enum CcpDeviationHoldScope {
+        /** 扣整个生产计划的产出 (默认, = 原行为; 也是认不出时的口径: 多扣不漏扣)。 */
+        WHOLE_PLAN,
+        /** 只扣出事这一批及其血缘下游; 同计划能证明来自别的批次的不扣, 来历不明的照扣。 */
+        AFFECTED_BATCH_ONLY
+    }
+
+    /** 默认 = 原行为 (迁移全局默认行同值), 存量工厂不配置时行为不变。 */
+    public static final CcpDeviationHoldScope DEFAULT_CCP_DEVIATION_HOLD_SCOPE = CcpDeviationHoldScope.WHOLE_PLAN;
+
+    /** 没配 / 空 / 认不出 = WHOLE_PLAN (认不出打 warn, 不静默按宽)。只有 CcpDeviationScope 读它。 */
+    public CcpDeviationHoldScope ccpDeviationHoldScope(String factoryId) {
+        String raw = thresholds.getString(factoryId, ThresholdKeys.QUALITY_CCP_DEVIATION_HOLD_SCOPE,
+                DEFAULT_CCP_DEVIATION_HOLD_SCOPE.name());
+        return parseEnum(CcpDeviationHoldScope.class, raw, CcpDeviationHoldScope.WHOLE_PLAN, factoryId,
+                ThresholdKeys.QUALITY_CCP_DEVIATION_HOLD_SCOPE);
+    }
+
     // ===================== 客供料收货能不能超收 (A15, 2026-11-11) =====================
 
     /**
