@@ -1,0 +1,71 @@
+package com.cretas.aims.ai.tool.gateway.readperm;
+
+import com.cretas.aims.ai.tool.ToolExecutor;
+
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 读工具的权限声明 (AI-LLM-TOOLS-P01 ②)。
+ *
+ * <p>声明来源两层 (与 {@code ToolRbacEnforcer#TOOL_PERMISSION_MAP} 同形, 不逐文件改 590 个工具):
+ * <ol>
+ *   <li>工具自身 {@link ToolExecutor#getRequiredPermissions()} 非空 → 工具级已声明;</li>
+ *   <li>本类 {@link #FIELD_DECLARATIONS}: 工具会返回哪些敏感字段类 (金额/成本/单价/应收)。</li>
+ * </ol>
+ * 两层都没有 = 未声明 → 默认拒绝 (shadow 下只记 would-deny UNDECLARED)。
+ */
+public final class ToolReadPermissionRegistry {
+
+    private ToolReadPermissionRegistry() {
+    }
+
+    /** 读工具权限声明。toolPermissions 任一满足即可调用 (空 = 只声明字段, 工具级不另设门槛)。 */
+    public record ToolReadPermission(Set<String> toolPermissions, Set<SensitiveField> fields) {
+        public ToolReadPermission {
+            toolPermissions = Set.copyOf(toolPermissions);
+            fields = fields.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(fields));
+        }
+    }
+
+    /**
+     * 字段级声明。键 = 工具名。B365: report_finance 含应收/应付/预收、收入、成本 (见 ReportFinanceTool 注释)。
+     */
+    static final Map<String, Set<SensitiveField>> FIELD_DECLARATIONS = Map.ofEntries(
+            Map.entry("report_finance", EnumSet.of(SensitiveField.RECEIVABLE, SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("finance_stats", EnumSet.of(SensitiveField.RECEIVABLE, SensitiveField.AMOUNT)),
+            Map.entry("accounts_receivable_aging", EnumSet.of(SensitiveField.RECEIVABLE)),
+            Map.entry("income_statement_query", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("cashflow_statement_query", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("report_kpi", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("report_sku_gross_margin", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("report_sales_margin_summary", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("report_cost_query", EnumSet.of(SensitiveField.COST)),
+            Map.entry("report_cost_variance", EnumSet.of(SensitiveField.COST)),
+            Map.entry("report_cost_trend_analysis", EnumSet.of(SensitiveField.COST)),
+            Map.entry("report_bom_cost", EnumSet.of(SensitiveField.COST, SensitiveField.UNIT_PRICE)),
+            Map.entry("report_bom_cost_rank", EnumSet.of(SensitiveField.COST)),
+            Map.entry("purchase_order_list", EnumSet.of(SensitiveField.UNIT_PRICE, SensitiveField.AMOUNT)),
+            Map.entry("purchase_order_detail", EnumSet.of(SensitiveField.UNIT_PRICE, SensitiveField.AMOUNT)),
+            Map.entry("price_history_query", EnumSet.of(SensitiveField.UNIT_PRICE)),
+            Map.entry("supplier_price_comparison", EnumSet.of(SensitiveField.UNIT_PRICE)));
+
+    public static Optional<ToolReadPermission> resolve(ToolExecutor tool) {
+        if (tool == null) {
+            return Optional.empty();
+        }
+        Set<String> toolPermissions = new LinkedHashSet<>();
+        Set<String> declared = tool.getRequiredPermissions();
+        if (declared != null) {
+            toolPermissions.addAll(declared);
+        }
+        Set<SensitiveField> fields = FIELD_DECLARATIONS.get(tool.getToolName());
+        if (toolPermissions.isEmpty() && fields == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new ToolReadPermission(toolPermissions, fields == null ? Set.of() : fields));
+    }
+}

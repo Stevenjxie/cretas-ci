@@ -1370,20 +1370,14 @@ public class SkillExecutorImpl implements SkillExecutor {
             return executeThroughGateway(toolName, executorOpt.get(), params, context);
         }
 
-        // W0 write-guard (intent-w0) — SITE D: Skill orchestration calls executor.execute() directly,
-        // bypassing ToolDispatchService (Site B). Block a write tool unless a confirmed=true signal is
-        // present (checked across the immediate tool params AND the SkillContext extractedParams).
-        // Exception-based (mirrors the tool-not-found / tool-disabled throws above); the skill engine's
-        // catch(Exception) blocks surface it. WriteGuardService is stateless → safe on the worker pool.
+        // W0 写确认 (SITE D) 在 ToolInvocationEntry 里判: 确认证据 = 本步参数, 或 SkillContext 的抽取参数。
         com.cretas.aims.ai.tool.ToolExecutor wgTool = executorOpt.get();
         java.util.Map<String, Object> skCtx = params != null ? params
                 : (context != null && context.getExtractedParams() != null ? context.getExtractedParams() : java.util.Map.of());
-        boolean wgConfirmed = writeGuardService.isConfirmed(skCtx)
-                || (context != null && writeGuardService.isConfirmed(context.getExtractedParams()));
-        if (writeGuardService.isWriteTool(wgTool) && !wgConfirmed) {
-            log.info("W0 write-guard (skill): blocked write tool {} (confirmed=false)", toolName);
-            throw new IllegalStateException("W0 write-guard: tool '" + toolName + "' 需要显式确认后才能执行");
-        }
+        java.util.Map<String, Object> confirmationEvidence =
+                writeGuardService != null && !writeGuardService.isConfirmed(skCtx) && context != null
+                        && writeGuardService.isConfirmed(context.getExtractedParams())
+                        ? context.getExtractedParams() : skCtx;
 
         // SITE D: Skill orchestration bypasses Site B. Same role-gate chain as executeWithTool.
         // Identity comes from the SkillContext (server-authenticated), never from params — params
@@ -1395,18 +1389,20 @@ public class SkillExecutorImpl implements SkillExecutor {
                 skCtx != null ? skCtx : java.util.Map.of());
         com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
                 rbacCtx, factoryId, userId, userRole);
-        if (toolPermissionChain == null) {
-            throw new IllegalStateException("权限校验暂不可用，未执行「" + toolName + "」。");
-        }
         // Only this concrete adapter selects the server-owned canonical purchase task. Other
         // Skills retain null intent; context/LLM intent strings never become policy authority.
         var fixedIntent = wgTool instanceof com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool
                 ? com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool.canonicalIntent() : null;
-        Optional<String> denied = toolPermissionChain.denyReason(wgTool, factoryId, userRole, fixedIntent, rbacCtx);
-        if (denied.isPresent()) {
-            log.warn("Skill 工具权限拒绝: tool={}, userRole={}", toolName, userRole);
-            throw new IllegalStateException(denied.get());
-        }
+        final String gateFactoryId = factoryId;
+        final String gateUserRole = userRole;
+        com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate roleGate = () -> {
+            if (toolPermissionChain == null) {
+                return Optional.of("权限校验暂不可用，未执行「" + toolName + "」。");
+            }
+            Optional<String> denied = toolPermissionChain.denyReason(wgTool, gateFactoryId, gateUserRole, fixedIntent, rbacCtx);
+            denied.ifPresent(reason -> log.warn("Skill 工具权限拒绝: tool={}, userRole={}", toolName, gateUserRole));
+            return denied;
+        };
 
         ToolExecutor executor = executorOpt.get();
 
@@ -1437,7 +1433,14 @@ public class SkillExecutorImpl implements SkillExecutor {
         long startTime = System.currentTimeMillis();
         String result;
         try {
-            result = executor.execute(toolCall, execContext);
+            result = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.SKILL_D,
+                                    executor, toolCall, execContext)
+                            .confirmRequired(writeGuardService, confirmationEvidence)
+                            .role(roleGate));
+        } catch (com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Refused refused) {
+            throw refused;
         } catch (Exception e) {
             recordStep(context, toolName, executor, trustedParams, "FAILED", null);
             throw e;

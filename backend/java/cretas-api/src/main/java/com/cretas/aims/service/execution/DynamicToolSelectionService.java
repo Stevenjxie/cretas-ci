@@ -767,27 +767,6 @@ public class DynamicToolSelectionService {
                         userId,
                         userRole);
 
-                // W0 write-guard (intent-w0) — SITE C: Auto-Planner calls tool.execute() directly,
-                // not through Site B. Block any write tool in the plan unless the step context carries
-                // a confirmed=true signal. (Auto-plans have no previewOnly concept — a plan step always
-                // executes; the only allowed bypass is explicit confirm.)
-                if (writeGuardService.isWriteTool(tool) && !writeGuardService.isConfirmed(stepParams)) {
-                    hasError = true;
-                    errorMessages.append(toolName).append(": W0 write-guard 阻止 (需确认); ");
-                    log.info("W0 write-guard (auto-plan): blocked write tool {}", toolName);
-                    continue;
-                }
-
-                // W9 红线 (AI-RBAC 系统性收口) — SITE C: Auto-Planner bypasses Site B. Central RBAC enforce
-                // for sensitive write tools. stepParams inherits userId/userRole from planContext.
-                if (!toolRbacEnforcer.isAllowed(tool, stepParams)) {
-                    hasError = true;
-                    errorMessages.append(toolName).append(": ")
-                            .append(toolRbacEnforcer.denyMessage(tool, stepParams)).append("; ");
-                    log.warn("W9 AI-RBAC (auto-plan): denied tool={}", toolName);
-                    continue;
-                }
-
                 String argsJson;
                 try {
                     argsJson = objectMapper.writeValueAsString(stepParams);
@@ -796,7 +775,28 @@ public class DynamicToolSelectionService {
                 }
                 ToolCall toolCall = ToolCall.of("auto-plan-" + stepId, toolName, argsJson);
 
-                String toolResultStr = tool.execute(toolCall, stepParams);
+                // W0 写确认 + 中央 RBAC (SITE C, Auto-Planner) 统一在 ToolInvocationEntry 里判 (AI-LLM-TOOLS-P01 ①):
+                // 计划步骤没有预览, 唯一放行是服务端确认标记; 拒绝 → 记步骤错误并跳过, 与原来一样。
+                String toolResultStr;
+                try {
+                    toolResultStr = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                            com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                            com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.AUTO_PLAN_C,
+                                            tool, toolCall, stepParams)
+                                    .confirmRequired(writeGuardService, stepParams)
+                                    .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate.rbac(
+                                            toolRbacEnforcer, tool, stepParams)));
+                } catch (com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Refused refused) {
+                    hasError = true;
+                    if (refused.getReason() == com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Reason.WRITE_UNCONFIRMED) {
+                        errorMessages.append(toolName).append(": W0 write-guard 阻止 (需确认); ");
+                        log.info("W0 write-guard (auto-plan): blocked write tool {}", toolName);
+                    } else {
+                        errorMessages.append(toolName).append(": ").append(refused.getMessage()).append("; ");
+                        log.warn("W9 AI-RBAC (auto-plan): denied tool={}", toolName);
+                    }
+                    continue;
+                }
 
                 Map<String, Object> toolResult;
                 try {

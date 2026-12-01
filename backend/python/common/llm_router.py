@@ -4087,8 +4087,11 @@ async def _call_chain_stream_attempts(
                         # 真实记账流式 usage (钩子抓不到, 否则记成 0-token)
                         try:
                             from common.llm_metrics import record_stream_usage
+                            # missing prompt/completion field = unknown (None), not 0 (AI audit L2)
                             record_stream_usage(
-                                account, model, prompt_total, completion,
+                                account, model,
+                                None if usage.get("prompt_tokens") is None else prompt_total,
+                                None if usage.get("completion_tokens") is None else completion,
                                 total or (prompt_total + completion),
                             )
                         except Exception as _e:

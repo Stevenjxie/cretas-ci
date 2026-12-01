@@ -675,6 +675,9 @@ class GeneralAnalysisResponse(BaseModel):
     processing_time_ms: int = 0
     cacheHit: bool = False
     cacheToken: Optional[str] = None
+    # Model calls made for this request (provider/model/inputTokens/outputTokens/latencyMs/calls);
+    # None when no model was called. Unknown token counts stay None, never 0.
+    llmMeta: Optional[Dict[str, Any]] = None
 
 class MultiDimensionRequest(BaseModel):
     """Request for multi-dimensional insight analysis"""
@@ -1606,6 +1609,20 @@ async def _restricted_general_analysis(
 
 @router.post("/general-analysis", response_model=GeneralAnalysisResponse)
 async def general_analysis(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
+    """Opens a per-request model-call collector and returns it as ``llmMeta`` for Java's
+    ai_audit_logs (AI-LLM-TOOLS-P01-1130 L2). Not stored in the answer cache."""
+    from common import llm_turn_usage
+    token = llm_turn_usage.begin_turn()
+    try:
+        response = await _general_analysis_impl(request, http_request)
+        if isinstance(response, GeneralAnalysisResponse):
+            response = response.model_copy(update={"llmMeta": llm_turn_usage.summary()})
+        return response
+    finally:
+        llm_turn_usage.end_turn(token)
+
+
+async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
     if request.has_selected_upload(upload_id):

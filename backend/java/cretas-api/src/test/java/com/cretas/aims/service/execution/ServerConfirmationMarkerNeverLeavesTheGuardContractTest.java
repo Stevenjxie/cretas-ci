@@ -54,6 +54,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>⚠️ 已知盲区：它判不出「剥了但剥错了位置」（例如在 W0 之前就剥掉 —— 那会让写闸永远
  * 判定未确认，属于 fail-closed，不会造成越权）。也判不出有人新开第三个出口。
  * 它的作用是<b>让「新出口忘了剥」这件事必须显式绕过一道写着理由的闸</b>。</p>
+ *
+ * <h2>2026-12-01：SITE E 的 W0 搬进统一工具入口</h2>
+ *
+ * <p>AI-LLM-TOOLS-P01 ① 把 SITE E 的 {@code isConfirmed} / 角色链移进
+ * {@code ToolInvocationEntry}：{@code ToolRouterServiceImpl#executeSingleTool} 调
+ * {@code ToolInvocationEntry.invoke(...confirmRequired(writeGuardService, context))}，入口在
+ * CONFIRM_REQUIRED 分支用这份原 context 调 {@code isConfirmed}，执行前再剥一次标记。
+ * 本闸改为同时钉住这两端；运行时行为由 {@code ToolInvocationEntryWiringTest#siteE_writeGateLivesInEntry}
+ * 用真实 ToolRouterServiceImpl 验证 (未确认 → Refused 且工具未执行；确认后执行一次)。</p>
  */
 @DisplayName("服务端确认标记: 看完就剥 —— 两个出口都要剥")
 class ServerConfirmationMarkerNeverLeavesTheGuardContractTest {
@@ -77,11 +86,32 @@ class ServerConfirmationMarkerNeverLeavesTheGuardContractTest {
 
         // 文件被改名/拆分时这两条会红, 提醒来改本闸 ——
         // 否则 stripComments 之后扫到空串, 下面两条会静默恒绿。
+        String entry = read("ai/tool/gateway/ToolInvocationEntry.java");
         assertThat(dispatch).as("ToolDispatchService 读不到或已改名").isNotEmpty();
         assertThat(router).as("ToolRouterServiceImpl 读不到或已改名").isNotEmpty();
-        assertThat(stripComments(router))
-                .as("SITE E 不再调 isConfirmed —— 本闸失去被测对象, 请来改它")
-                .contains("isConfirmed(");
+        assertThat(entry).as("ToolInvocationEntry 读不到或已改名").isNotEmpty();
+
+        // 2026-12-01 (AI-LLM-TOOLS-P01 ①): SITE E 的 W0 判定从 ToolRouterServiceImpl 搬进统一工具入口。
+        // SITE E 必须把执行交给入口, 并把「剥标记前」的原 context 作为确认证据交过去 ——
+        // 交 sanitizedContext 会让写工具永远判未确认 (fail-closed), 不交则入口按「校验不可用」拒绝。
+        String routerCode = stripComments(router);
+        assertThat(routerCode)
+                .as("SITE E 不再经统一工具入口执行 —— W0 确认校验失去落点, 请来改它")
+                .contains("ToolInvocationEntry.invoke(")
+                .contains("ToolInvocationEntry.Site.TOOL_CHAIN_E")
+                .contains(".confirmRequired(writeGuardService, context)");
+        // 被搬过去的那次 isConfirmed 必须真在入口的 CONFIRM_REQUIRED 分支里 (看的是确认证据, 不是工具上下文)。
+        assertThat(stripComments(entry))
+                .as("统一工具入口不再调 isConfirmed —— SITE E 的 W0 失去被测对象, 请来改它")
+                .contains("case CONFIRM_REQUIRED -> inv.writeGuard.isConfirmed(inv.confirmationEvidence)");
+    }
+
+    @Test
+    @DisplayName("统一工具入口执行前也剥掉标记 (SITE E 交给它的 sanitizedContext 之外的第二道)")
+    void invocationEntryStripsTheMarkerBeforeExecuting() throws IOException {
+        assertThat(stripComments(read("ai/tool/gateway/ToolInvocationEntry.java")))
+                .as("入口执行前不再剥进程内确认标记 —— 它会被转发给工具")
+                .contains("WriteGuardService.withoutServerConfirmationMarker(inv.toolContext)");
     }
 
     @Test

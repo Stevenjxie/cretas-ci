@@ -73,6 +73,14 @@ public class PriceVisibility {
     }
 
     /**
+     * AR/AP amounts on finance ledger / report outlets (incl. AI read tools): the strict branch only.
+     * The counterparty master-data grant stays reachable solely through {@link ArApAmountAccess}.
+     */
+    public boolean canViewFinanceArApAmounts(User user) {
+        return canViewArApAmounts(user, false);
+    }
+
+    /**
      * Shared AR/AP amount permission. The counterparty grant is limited to master-data
      * balance views. Finance ledgers and reports still require current finance read access.
      */
