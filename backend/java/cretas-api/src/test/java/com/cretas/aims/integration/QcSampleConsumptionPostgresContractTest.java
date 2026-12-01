@@ -255,7 +255,7 @@ class QcSampleConsumptionPostgresContractTest {
             outside.execute(migration);
             outside.execute(migration);   // 可重放
             // N3-R2 B-1: 冲销流水的「退样记回隔离」标记列, 同样按真迁移建 (可重放)
-            String marker = new ClassPathResource("db/flyway/V20261202_52__qc_sample_movement_return_quarantined.sql")
+            String marker = new ClassPathResource("db/flyway/V20261202_71__qc_sample_movement_return_quarantined.sql")
                     .getContentAsString(StandardCharsets.UTF_8);
             outside.execute(marker);
             outside.execute(marker);
