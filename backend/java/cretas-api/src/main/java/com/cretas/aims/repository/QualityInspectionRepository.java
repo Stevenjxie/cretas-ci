@@ -156,6 +156,8 @@ public interface QualityInspectionRepository extends JpaRepository<QualityInspec
      */
     Page<QualityInspection> findByFactoryId(String factoryId, Pageable pageable);
 
+    Optional<QualityInspection> findByIdAndFactoryId(String id, String factoryId);
+
     /**
      * 某位质检员在本工厂的质检记录 (排序由 Pageable 带)。AI 对话「登记不良」缺质检记录时,
      * 列出该质检员最近几条让他选 (只读)。⚠️ 必须带 factoryId —— 本方法不是跨厂查询。

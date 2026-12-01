@@ -33,7 +33,8 @@ public class ReturnVoucherPostingGuard {
             assertReturnCredit(order);
             assertAmount(voucher, order.getReceivableAmount());
         } else if ("RETURN_REFUND".equals(voucher.getSourceBusinessType())) {
-            PaymentRequest request = paymentRequestRepository.findById(voucher.getSourceBusinessId())
+            PaymentRequest request = paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull(
+                            voucher.getSourceBusinessId(), voucher.getFactoryId())
                     .orElseThrow(() -> invalid("找不到原退款记录"));
             if (!Objects.equals(voucher.getFactoryId(), request.getFactoryId())
                     || request.getSourceType() != PaymentSourceType.SALES
@@ -57,14 +58,16 @@ public class ReturnVoucherPostingGuard {
                 throw invalid("退款客户或原销售单与退货来源不一致");
             }
             ArApTransaction movement = request.getArapTransactionId() == null ? null
-                    : transactionRepository.findById(request.getArapTransactionId()).orElse(null);
+                    : transactionRepository.findByIdAndFactoryId(
+                            request.getArapTransactionId(), voucher.getFactoryId()).orElse(null);
             ReturnRefundEvidence.requireMatchingLedger(order, request, movement);
             ReturnRefundEvidence.requireMatchingVoucher(voucher.getFactoryId(), request, voucher);
         }
     }
 
     private ReturnOrder loadReturn(String factoryId, String returnId) {
-        ReturnOrder order = returnOrderRepository.findById(returnId).orElseThrow(() -> invalid("找不到原退货单"));
+        ReturnOrder order = returnOrderRepository.findByIdAndFactoryId(returnId, factoryId)
+                .orElseThrow(() -> invalid("找不到原退货单"));
         if (!Objects.equals(factoryId, order.getFactoryId())) throw invalid("退货来源不属于当前工厂");
         return order;
     }

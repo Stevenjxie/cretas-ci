@@ -26,6 +26,8 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
 
     Optional<PaymentRequest> findByFactoryIdAndRequestNumber(String factoryId, String requestNumber);
 
+    Optional<PaymentRequest> findByIdAndFactoryIdAndDeletedAtIsNull(String id, String factoryId);
+
     /**
      * 幂等性检查：同一 PO 是否已有处于活跃状态的付款申请。
      * 活跃状态 = PENDING / FINANCE_REVIEW / APPROVED。

@@ -169,7 +169,7 @@ class StaleDetachedMergeContractTest {
         detached.setFactoryId(FACTORY);
         detached.setVflag(VoucherFlag.UNCREATED);
 
-        when(repo.findById(ID)).thenReturn(Optional.of(detached));
+        when(repo.findByIdAndFactoryId(ID, FACTORY)).thenReturn(Optional.of(detached));
         when(voucherService.createFromBusiness(anyString(), anyString(), anyString()))
                 .thenReturn(new Voucher());
 
@@ -178,6 +178,7 @@ class StaleDetachedMergeContractTest {
 
         verify(entityManager).refresh(detached);
         verify(repo, never()).save(any(ReturnOrder.class));
+        verify(repo, never()).findById(anyString());
         verify(voucherService).createFromBusiness(FACTORY, "RETURN_ORDER", ID);
         assertEquals(VoucherFlag.CREATED, detached.getVflag());
     }
@@ -191,13 +192,17 @@ class StaleDetachedMergeContractTest {
         foreign.setId(ID);
         foreign.setFactoryId("F007");
         foreign.setVflag(VoucherFlag.UNCREATED);
+        // B088: 监听器按「编号 + 事件工厂」取行, 别厂的行在查询层就取不到; 只按编号仍能取到它, 用来证明没退回只按编号取。
         when(repo.findById(ID)).thenReturn(Optional.of(foreign));
+        when(repo.findByIdAndFactoryId(ID, "F007")).thenReturn(Optional.of(foreign));
+        when(repo.findByIdAndFactoryId(ID, FACTORY)).thenReturn(Optional.empty());
 
         ReturnOrderVoucherListener listener = returnOrderListener(repo, entityManager);
         ReflectionTestUtils.invokeMethod(listener, "handleVoucherGeneration", FACTORY, ID);
 
         verify(entityManager, never()).refresh(any());
         verify(repo, never()).save(any(ReturnOrder.class));
+        verify(repo, never()).findById(anyString());
         verify(voucherService, never()).createFromBusiness(anyString(), anyString(), anyString());
         assertEquals(VoucherFlag.UNCREATED, foreign.getVflag());
     }
@@ -211,7 +216,7 @@ class StaleDetachedMergeContractTest {
         order.setId(ID);
         order.setFactoryId(FACTORY);
         order.setVflag(VoucherFlag.UNCREATED);
-        when(repo.findById(ID)).thenReturn(Optional.of(order));
+        when(repo.findByIdAndFactoryId(ID, FACTORY)).thenReturn(Optional.of(order));
         when(voucherService.createFromBusiness(FACTORY, "RETURN_ORDER", ID))
                 .thenThrow(new IllegalStateException("voucher failed"));
 
@@ -220,6 +225,7 @@ class StaleDetachedMergeContractTest {
 
         verify(entityManager, times(2)).refresh(order);
         verify(repo, never()).save(any(ReturnOrder.class));
+        verify(repo, never()).findById(anyString());
         assertEquals(VoucherFlag.FAILED, order.getVflag());
     }
 
@@ -233,7 +239,7 @@ class StaleDetachedMergeContractTest {
         rejected.setFactoryId(FACTORY);
         rejected.setStatus(ReturnOrderStatus.REJECTED);
         rejected.setVflag(VoucherFlag.UNCREATED);
-        when(repo.findById(ID)).thenReturn(Optional.of(rejected));
+        when(repo.findByIdAndFactoryId(ID, FACTORY)).thenReturn(Optional.of(rejected));
 
         ReturnOrderVoucherListener listener = returnOrderListener(repo, entityManager);
         ReflectionTestUtils.invokeMethod(listener, "handleVoucherGeneration", FACTORY, ID);
@@ -241,6 +247,7 @@ class StaleDetachedMergeContractTest {
         verify(entityManager).refresh(rejected);
         verify(voucherService, never()).createFromBusiness(anyString(), anyString(), anyString());
         verify(repo, never()).save(any(ReturnOrder.class));
+        verify(repo, never()).findById(anyString());
         assertEquals(VoucherFlag.UNCREATED, rejected.getVflag());
     }
 

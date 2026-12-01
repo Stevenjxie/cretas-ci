@@ -147,7 +147,7 @@ class DataScopeRecordAccessContractTest {
             ReflectionTestUtils.setField(service,"customerMapper",mock(CustomerMapper.class));service.getCustomerById("F1","R1");
         } else if(type.equals("returns")) {
             var service=mock(ReturnOrderServiceImpl.class,CALLS_REAL_METHODS);var repo=mock(ReturnOrderRepository.class);
-            var row=new ReturnOrder();row.setFactoryId("F1");row.setCreatedBy(100L);when(repo.findById("R1")).thenReturn(Optional.of(row));
+            var row=new ReturnOrder();row.setFactoryId("F1");row.setCreatedBy(100L);when(repo.findByIdAndFactoryId("R1","F1")).thenReturn(Optional.of(row));
             ReflectionTestUtils.setField(service,"returnOrderRepository",repo);ReflectionTestUtils.setField(service,"dataScopeResolver",resolver);
             service.getReturnOrderById("F1","R1");
         } else {

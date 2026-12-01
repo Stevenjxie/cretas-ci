@@ -50,13 +50,13 @@ class ReturnRefundReversalContractTest {
         order=new ReturnOrder();order.setId("RO");order.setFactoryId("F");order.setReturnNumber("退货1");
         order.setReturnType(ReturnType.SALES_RETURN);order.setStatus(ReturnOrderStatus.COMPLETED);order.setWithGoods(true);
         order.setSourceOrderId("SO");order.setCounterpartyId("C");order.setTotalAmount(new BigDecimal("15"));
-        when(returns.findById("RO")).thenReturn(Optional.of(order));
+        when(returns.findByIdAndFactoryId("RO", "F")).thenReturn(Optional.of(order));
         when(returns.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc("F",ReturnType.SALES_RETURN,"SO"))
                 .thenReturn(List.of(order));
         SalesOrder sale=new SalesOrder();sale.setId("SO");sale.setFactoryId("F");sale.setCustomerId("C");
         sale.setTotalAmount(new BigDecimal("15"));sale.setPaidAmount(new BigDecimal("15"));
         when(sales.findByIdAndFactoryIdForUpdate("SO","F")).thenReturn(Optional.of(sale));
-        when(sales.findById("SO")).thenReturn(Optional.of(sale));
+        when(sales.findByIdAndFactoryId("SO", "F")).thenReturn(Optional.of(sale));
         customer=new Customer();customer.setId("C");customer.setFactoryId("F");customer.setName("体验客户");customer.setCurrentBalance(new BigDecimal("540"));
         when(em.find(eq(Customer.class),eq("C"),any(LockModeType.class))).thenAnswer(i->customer);
         refund=new PaymentRequest();refund.setId("PR");refund.setFactoryId("F");refund.setRequestNumber("退款1");
@@ -64,7 +64,7 @@ class ReturnRefundReversalContractTest {
         refund.setAmount(new BigDecimal("15"));refund.setCreatedBy(10L);refund.setApprovedBy(20L);refund.setApprovedAt(LocalDateTime.of(2026,10,16,10,0));
         refund.setPaidBy(20L);refund.setPaidAt(LocalDateTime.of(2026,10,16,11,0));refund.setPaymentMethod("CASH");
         refund.setPaymentReference("付出凭据");refund.setArapTransactionId("PAID");refund.setStatus(PaymentRequestStatus.PAID);refundRequests.add(refund);
-        when(requests.findById("PR")).thenReturn(Optional.of(refund));
+        when(requests.findByIdAndFactoryIdAndDeletedAtIsNull("PR", "F")).thenReturn(Optional.of(refund));
         when(requests.findByFactoryIdAndReturnOrderIdOrderByCreatedAtDesc("F","RO")).thenAnswer(i->List.copyOf(refundRequests));
         when(requests.findSalesRefundsBySalesOrderId(eq("F"),eq("SO"),anyList())).thenAnswer(i->{
             List<PaymentRequestStatus> statuses=i.getArgument(2);return refundRequests.stream().filter(p->statuses.contains(p.getStatus())).toList();});
@@ -77,7 +77,7 @@ class ReturnRefundReversalContractTest {
         paid.setAmount(new BigDecimal("15"));paid.setBalanceAfter(new BigDecimal("540"));paid.setPaymentMethod(PaymentMethod.CASH);paid.setPaymentReference(refund.getPaymentReference());
         paid.setTransactionDate(LocalDate.of(2026,10,16));
         paid.setApprovedBy(20L);paid.setApprovedAt(refund.getApprovedAt());paid.setOperatedBy(20L);paid.setApprovalStatus(ArApApprovalStatus.APPROVED);
-        when(ledger.findById("PAID")).thenReturn(Optional.of(paid));
+        when(ledger.findByIdAndFactoryId("PAID", "F")).thenReturn(Optional.of(paid));
         ArApTransaction credit=new ArApTransaction();credit.setId("CREDIT");credit.setFactoryId("F");credit.setSourceType("RETURN_ORDER");credit.setSourceId("RO");
         credit.setTransactionType(ArApTransactionType.AR_ADJUSTMENT);credit.setCounterpartyType(CounterpartyType.CUSTOMER);credit.setCounterpartyId("C");credit.setAmount(new BigDecimal("-15"));
         credit.setApprovalStatus(ArApApprovalStatus.APPROVED);
@@ -94,8 +94,8 @@ class ReturnRefundReversalContractTest {
                 .totalDebit(new BigDecimal("15")).totalCredit(new BigDecimal("15")).build();
         original.getEntries().add(VoucherEntry.builder().subjectCode("1122").debit(new BigDecimal("15")).credit(BigDecimal.ZERO).auxiliaryType(AuxiliaryType.CUSTOMER).auxiliaryEntityId("C").build());
         original.getEntries().add(VoucherEntry.builder().subjectCode("1001").debit(BigDecimal.ZERO).credit(new BigDecimal("15")).build());
-        when(vouchers.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_REFUND","PR")).thenAnswer(i->Optional.of(original));
-        when(vouchers.findById("MIRROR")).thenAnswer(i->Optional.ofNullable(mirror));
+        when(vouchers.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("F","RETURN_REFUND","PR")).thenAnswer(i->Optional.of(original));
+        when(vouchers.findByIdAndFactoryIdAndDeletedAtIsNull("MIRROR", "F")).thenAnswer(i->Optional.ofNullable(mirror));
         when(accounting.reverseReturnRefund(eq("F"),eq("PR"),anyString(),eq(20L))).thenAnswer(i->reverseVoucher());
     }
 
@@ -174,7 +174,8 @@ class ReturnRefundReversalContractTest {
         service.requestReversal("F","RO",10L,command("收回1"));var d=decision();
         assertThatThrownBy(()->service.approveReversal("F","RO",10L,d)).hasMessageContaining("不能审批自己的");
         d.setReversalTransactionId("OTHER");assertThatThrownBy(()->service.approveReversal("F","RO",20L,d)).hasMessageContaining("流水与原退款不一致");
-        order.setFactoryId("FOREIGN");assertThatThrownBy(()->service.approveReversal("F","RO",20L,d)).hasMessageContaining("不属于当前工厂");
+        when(returns.findByIdAndFactoryId("RO", "F")).thenReturn(Optional.empty());
+        assertThatThrownBy(()->service.approveReversal("F","RO",20L,d)).satisfies(e -> assertThat(httpCode(e)).isEqualTo(404));
         verifyNoInteractions(accounting);verify(customers,never()).save(any());
     }
     @Test void missingRecoveryEvidenceAndDuplicateReferenceFailBeforeWrite() {
@@ -438,7 +439,7 @@ class ReturnRefundReversalContractTest {
 
         when(vouchers.findByIdAndFactoryIdAndDeletedAtIsNull("V-SELF", "F")).thenReturn(Optional.of(draft));
         when(vouchers.save(any(Voucher.class))).thenAnswer(i -> i.getArgument(0));
-        when(ledger.findById(anyString())).thenAnswer(i -> reversals.stream()
+        when(ledger.findByIdAndFactoryId(anyString(), eq("F"))).thenAnswer(i -> reversals.stream()
                 .filter(tx -> tx.getId().equals(i.getArgument(0))).findFirst()
                 .or(() -> "PAID".equals(i.getArgument(0)) ? Optional.of(paid) : Optional.empty()));
         when(em.createNativeQuery(anyString())).thenAnswer(i -> {

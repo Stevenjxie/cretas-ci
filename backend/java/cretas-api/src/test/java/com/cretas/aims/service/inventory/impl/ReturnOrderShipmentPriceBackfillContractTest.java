@@ -107,7 +107,7 @@ class ReturnOrderShipmentPriceBackfillContractTest {
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc(
                 F, ReturnType.SALES_RETURN, SO)).thenReturn(List.of());
         when(returnOrderItemRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
-        when(salesDeliveryRecordRepository.findBySalesOrderId(SO)).thenReturn(deliveries);
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(F, SO)).thenReturn(deliveries);
         FinishedGoodsBatch source = new FinishedGoodsBatch();
         source.setId(BATCH_ID);
         source.setFactoryId(F);

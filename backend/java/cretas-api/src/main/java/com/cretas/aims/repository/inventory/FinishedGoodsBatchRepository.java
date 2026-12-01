@@ -60,6 +60,8 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
 
     Optional<FinishedGoodsBatch> findByFactoryIdAndBatchNumber(String factoryId, String batchNumber);
 
+    Optional<FinishedGoodsBatch> findByIdAndFactoryId(String id, String factoryId);
+
     List<FinishedGoodsBatch> findByFactoryIdAndBatchNumberIn(String factoryId, Collection<String> batchNumbers);
 
     List<FinishedGoodsBatch> findByFactoryIdAndIdIn(String factoryId, Collection<String> ids);

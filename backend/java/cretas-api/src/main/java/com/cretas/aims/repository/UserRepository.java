@@ -417,6 +417,8 @@ public interface UserRepository extends JpaRepository<User, Long>, UserAdministr
      */
     List<User> findByIdIn(Collection<Long> ids);
 
+    List<User> findByFactoryIdAndIdIn(String factoryId, Collection<Long> ids);
+
     /**
      * 统计工厂内指定角色的管理员数量（排除软删除用户）
      *

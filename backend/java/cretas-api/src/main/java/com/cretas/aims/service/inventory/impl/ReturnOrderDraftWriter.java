@@ -34,7 +34,7 @@ final class ReturnOrderDraftWriter {
                 // belongs to the owning business transaction and must keep its original cause.
                 if (!UNIQUE_VIOLATION.equals(failure.getSQLState())
                         || !numberExists(connection, order.getFactoryId(), number)
-                        || idExists(connection, id)) {
+                        || idExists(connection, order.getFactoryId(), id)) {
                     throw failure;
                 }
             }
@@ -103,9 +103,10 @@ final class ReturnOrderDraftWriter {
         }
     }
 
-    private static boolean idExists(Connection connection, String id) throws SQLException {
-        try (var query = connection.prepareStatement("SELECT 1 FROM return_orders WHERE id = ?")) {
-            query.setString(1, id);
+    private static boolean idExists(Connection connection, String factoryId, String id) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM return_orders WHERE factory_id = ? AND id = ?")) {
+            query.setString(1, factoryId);
+            query.setString(2, id);
             try (var results = query.executeQuery()) {
                 return results.next();
             }

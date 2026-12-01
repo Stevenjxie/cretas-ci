@@ -67,7 +67,7 @@ class ReturnRefundPaymentTransactionContractTest {
         ReturnOrder order = new ReturnOrder(); order.setId("RO"); order.setFactoryId("F");
         order.setReturnNumber("RT-1"); order.setReturnType(ReturnType.SALES_RETURN); order.setStatus(ReturnOrderStatus.COMPLETED);
         order.setWithGoods(true); order.setSourceOrderId("SO"); order.setCounterpartyId("C"); order.setTotalAmount(new BigDecimal("150"));
-        when(returns.findById("RO")).thenReturn(Optional.of(order));
+        when(returns.findByIdAndFactoryId("RO", "F")).thenReturn(Optional.of(order));
         when(returns.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc("F",ReturnType.SALES_RETURN,"SO"))
                 .thenReturn(List.of(order));
         SalesOrder sale = new SalesOrder(); sale.setId("SO"); sale.setFactoryId("F"); sale.setCustomerId("C");
@@ -80,7 +80,7 @@ class ReturnRefundPaymentTransactionContractTest {
             p.setApprovedAt(LocalDateTime.of(2026,10,16,10,0)); p.setStatus(PaymentRequestStatus.APPROVED);
             active.set(p); return List.of(p);
         });
-        when(requests.findById("PR")).thenAnswer(inv -> Optional.of(active.get()));
+        when(requests.findByIdAndFactoryIdAndDeletedAtIsNull("PR", "F")).thenAnswer(inv -> Optional.of(active.get()));
         var credit = new ArApTransaction(); credit.setId("credit"); credit.setFactoryId("F");
         credit.setSourceType("RETURN_ORDER"); credit.setSourceId("RO"); credit.setCounterpartyType(CounterpartyType.CUSTOMER);
         credit.setCounterpartyId("C"); credit.setTransactionType(ArApTransactionType.AR_ADJUSTMENT);
@@ -95,7 +95,7 @@ class ReturnRefundPaymentTransactionContractTest {
             ArApTransaction row = inv.getArgument(0); row.setId("movement"); movement.set(row);
             jdbc.update("insert into refund_probe_ledger values(?,?)",row.getId(),row.getAmount()); return row;
         });
-        when(ledger.findById("movement")).thenAnswer(inv -> Optional.of(movement.get()));
+        when(ledger.findByIdAndFactoryId("movement", "F")).thenAnswer(inv -> Optional.of(movement.get()));
         when(customers.save(any(Customer.class))).thenAnswer(inv -> {
             Customer c = inv.getArgument(0); jdbc.update("update refund_probe_customer set balance=?",c.getCurrentBalance()); return c;
         });
@@ -108,7 +108,7 @@ class ReturnRefundPaymentTransactionContractTest {
         existing.getEntries().add(VoucherEntry.builder().subjectCode("1122").debit(new BigDecimal("150")).credit(BigDecimal.ZERO)
                 .auxiliaryType(AuxiliaryType.CUSTOMER).auxiliaryEntityId("C").build());
         existing.getEntries().add(VoucherEntry.builder().subjectCode("1001").debit(BigDecimal.ZERO).credit(new BigDecimal("150")).build());
-        when(vouchers.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_REFUND","PR"))
+        when(vouchers.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("F","RETURN_REFUND","PR"))
                 .thenAnswer(inv -> Optional.of(existing));
         VoucherServiceImpl voucherService = mock(VoucherServiceImpl.class,CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(voucherService,"voucherRepo",vouchers);

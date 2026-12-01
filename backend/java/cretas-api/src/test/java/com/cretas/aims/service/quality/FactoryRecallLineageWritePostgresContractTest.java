@@ -1065,6 +1065,7 @@ class FactoryRecallLineageWritePostgresContractTest {
     }
 
     private SalesOrderItem orderLine(String id, String sku, String unit) {
+        ownCustomer();
         var order = new SalesOrder();
         order.setId("ORDER-" + id);
         order.setFactoryId(FACTORY);
@@ -1081,6 +1082,25 @@ class FactoryRecallLineageWritePostgresContractTest {
         line.setUnitPrice(BigDecimal.ONE);
         em.persist(line);
         return line;
+    }
+
+    /**
+     * 销售订单 / 出货单上的客户在真实数据里是本厂客户档案; B088 起退货按「本厂客户」校验对方,
+     * 夹具缺这行时召回退货会被当成别厂 / 不存在的客户 404。
+     */
+    private void ownCustomer() {
+        if (em.find(com.cretas.aims.entity.Customer.class, "QA-CUSTOMER") != null) {
+            return;
+        }
+        var customer = new com.cretas.aims.entity.Customer();
+        customer.setId("QA-CUSTOMER");
+        customer.setFactoryId(FACTORY);
+        customer.setCode("QA-CUSTOMER");
+        customer.setCustomerCode("QA-CUSTOMER");
+        customer.setName("召回夹具客户");
+        customer.setIsActive(true);
+        customer.setCreatedBy(7L);
+        em.persist(customer);
     }
 
     private SalesDeliveryRecord delivery(String id, SalesOrderItem orderLine, String role) {
