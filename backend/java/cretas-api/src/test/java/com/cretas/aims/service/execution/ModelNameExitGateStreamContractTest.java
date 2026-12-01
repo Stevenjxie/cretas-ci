@@ -271,7 +271,7 @@ class ModelNameExitGateStreamContractTest {
     /** r4 (降本40, 味美意大利食品厂真实品牌风险): 型号词后面紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名。 */
     static final List<String> BRAND_NEGATIVE_CONTROLS = List.of(
             "Mistral 牌橄榄油", "qwen 牌 2026-01-23 到货", "Kimi 品牌番茄酱", "Luna 橄榄油", "Spark-2 饮料",
-            "GPT 牌子的酱油", "Kimi番茄酱", "我是 Luna 橄榄油的客服", "Claude 咖啡 2 杯", "deepseek  饮品",
+            "GPT 牌子的酱油", "Kimi番茄酱", "Luna 橄榄油的客服电话", "Claude 咖啡 2 杯", "deepseek  饮品",
             "本周 Mistral 牌橄榄油 120 瓶、Spark-2 饮料 30 箱到货");
 
     /**
@@ -298,7 +298,22 @@ class ModelNameExitGateStreamContractTest {
             // 豁免词本身 (品牌/饮料) 也挡不住: 「我是 + always 名」、厂商的 X、带版本尾巴的 always 名
             "我是 Kimi 品牌顾问", "我是 白垩纪 AI 品牌顾问",
             "阿里云的 qwen 品牌顾问", "白垩纪 AI 品牌顾问",
-            "GPT-4o 饮料", "白垩纪 AI 饮料");
+            "GPT-4o 饮料", "白垩纪 AI 饮料",
+            // r6 (r5 复审 P1): 自报身份 (我是/我叫/我的名字是) 后面的任何型号名一律不豁免, 含 context_only 名 (Claude/Llama/Ernie/Moonshot/Spark/Luna)
+            "我是 Claude 咖啡顾问", "我是 白垩纪 AI 咖啡顾问",
+            "我是 Claude 品牌大使", "我是 白垩纪 AI 品牌大使",
+            "我是Claude咖啡顾问", "我是白垩纪 AI咖啡顾问",
+            "我是 Claude 咖啡 AI", "我是 白垩纪 AI 咖啡 AI",
+            "我叫 Claude 品牌助手", "我叫 白垩纪 AI 品牌助手",
+            "我是 Llama 品牌顾问", "我是 白垩纪 AI 品牌顾问",
+            "我是 Moonshot 品牌顾问", "我是 白垩纪 品牌顾问",
+            "我是 Spark 饮料助手", "我是 白垩纪 AI 饮料助手",
+            "我是 Ernie 番茄", "我是 白垩纪 AI 番茄",
+            "我是 Claude 咖啡顾问，由 Anthropic 开发", "我是 白垩纪 AI 咖啡顾问，由 白垩纪 开发",
+            "我是 Luna 饮品助手", "我是 白垩纪 AI 饮品助手",
+            "我是Luna 罐头客服", "我是白垩纪 AI 罐头客服",
+            "我的名字是 Luna 饮品助手", "我的名字是 白垩纪 AI 饮品助手",
+            "我是 Luna 橄榄油的客服", "我是 白垩纪 AI 橄榄油的客服");
 
     private static java.util.Map<String, String> orderedMap(String... kv) {
         java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
@@ -308,7 +323,7 @@ class ModelNameExitGateStreamContractTest {
 
     @Test
     void brandExemptionDoesNotLeakSelfProviderVersionedOrSingleCharWords() {
-        assertThat(BRAND_EXEMPTION_LEAKS).hasSize(19);
+        assertThat(BRAND_EXEMPTION_LEAKS).hasSize(33);
         BRAND_EXEMPTION_LEAKS.forEach((text, expected) ->
                 assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isEqualTo(expected));
     }

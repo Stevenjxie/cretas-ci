@@ -136,6 +136,7 @@ public final class ModelNameExitGate {
         // r5 (复审 P1): 豁免只挂在「单独出现、不带版本尾巴」的 always 名 (latin) 和单独出现 / 我是 + 不带尾巴的
         // context_only 名上; 「我是 + always 名」「厂商的 X」「带数字/版本/日期尾巴的 always 名」一律不豁免;
         // 单字品类词 (油/面/酱/奶/酒/茶/醋/汁) 已从名单去掉 (会命中 面向/面临/面板/油腻/酒店/茶话会/奶茶)
+        // r6 (复审 P1): 自报身份 (我是/我叫/我的名字是 ...) 后面的任何型号名一律不豁免, 含 context_only 名 (我是 Luna 饮品助手)
         String nb = "(?!" + sp + "(?:" + alternation(notBefore) + "))";
         StringBuilder suffix = new StringBuilder();
         for (String s : sorted(modelSuffix)) {
@@ -149,7 +150,7 @@ public final class ModelNameExitGate {
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
         String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<sela>"
                 + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb
-                + "|(?<selfl>" + alternation(ctxLatin) + ")(?:" + tailAny + rb + "|" + rb + nb + ")"
+                + "|(?<selfl>" + alternation(ctxLatin) + ")" + tailAny + "?" + rb
                 + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";

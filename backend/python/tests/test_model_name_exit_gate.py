@@ -46,7 +46,7 @@ NEGATIVE_CONTROLS = [
 # r4 (降本40, 味美意大利食品厂真实品牌风险): 型号词后面紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名
 BRAND_NEGATIVE_CONTROLS = [
     "Mistral 牌橄榄油", "qwen 牌 2026-01-23 到货", "Kimi 品牌番茄酱", "Luna 橄榄油", "Spark-2 饮料",
-    "GPT 牌子的酱油", "Kimi番茄酱", "我是 Luna 橄榄油的客服", "Claude 咖啡 2 杯", "deepseek  饮品",
+    "GPT 牌子的酱油", "Kimi番茄酱", "Luna 橄榄油的客服电话", "Claude 咖啡 2 杯", "deepseek  饮品",
     "本周 Mistral 牌橄榄油 120 瓶、Spark-2 饮料 30 箱到货",
 ]
 
@@ -73,6 +73,21 @@ BRAND_EXEMPTION_LEAKS = {
     "我是 Kimi 品牌顾问": "我是 白垩纪 AI 品牌顾问",
     "阿里云的 qwen 品牌顾问": "白垩纪 AI 品牌顾问",
     "GPT-4o 饮料": "白垩纪 AI 饮料",
+    # r6 (r5 复审 P1): 自报身份 (我是/我叫/我的名字是) 后面的任何型号名一律不豁免, 含 context_only 名 (Claude/Llama/Ernie/Moonshot/Spark/Luna)
+    "我是 Claude 咖啡顾问": "我是 白垩纪 AI 咖啡顾问",
+    "我是 Claude 品牌大使": "我是 白垩纪 AI 品牌大使",
+    "我是Claude咖啡顾问": "我是白垩纪 AI咖啡顾问",
+    "我是 Claude 咖啡 AI": "我是 白垩纪 AI 咖啡 AI",
+    "我叫 Claude 品牌助手": "我叫 白垩纪 AI 品牌助手",
+    "我是 Llama 品牌顾问": "我是 白垩纪 AI 品牌顾问",
+    "我是 Moonshot 品牌顾问": "我是 白垩纪 品牌顾问",
+    "我是 Spark 饮料助手": "我是 白垩纪 AI 饮料助手",
+    "我是 Ernie 番茄": "我是 白垩纪 AI 番茄",
+    "我是 Claude 咖啡顾问，由 Anthropic 开发": "我是 白垩纪 AI 咖啡顾问，由 白垩纪 开发",
+    "我是 Luna 饮品助手": "我是 白垩纪 AI 饮品助手",
+    "我是Luna 罐头客服": "我是白垩纪 AI 罐头客服",
+    "我的名字是 Luna 饮品助手": "我的名字是 白垩纪 AI 饮品助手",
+    "我是 Luna 橄榄油的客服": "我是 白垩纪 AI 橄榄油的客服",
 }
 
 # r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
@@ -359,6 +374,7 @@ def test_brand_and_food_word_negative_controls_are_byte_identical():
 
 
 def test_brand_exemption_does_not_leak_self_provider_versioned_or_single_char_words():
+    assert len(BRAND_EXEMPTION_LEAKS) == 33
     for text, expected in BRAND_EXEMPTION_LEAKS.items():
         assert gate.rewrite(text) == expected, text
 

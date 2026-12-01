@@ -113,6 +113,7 @@ _TAIL_WORD = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r")"
 # r5 (复审 P1): 豁免只挂在「单独出现、不带版本尾巴」的 always 名 (_LATIN) 和单独出现 / 我是 + 不带尾巴的
 # context_only 名上; 「我是 + always 名」「厂商的 X」「带数字/版本/日期尾巴的 always 名」一律不豁免;
 # 单字品类词 (油/面/酱/奶/酒/茶/醋/汁) 已从名单去掉 (会命中 面向/面临/面板/油腻/酒店/茶话会/奶茶)
+# r6 (复审 P1): 自报身份 (我是/我叫/我的名字是 ...) 后面的任何型号名一律不豁免, 含 context_only 名 (我是 Luna 饮品助手)
 _NB = r"(?!" + _SP + r"(?:" + _alt(_NOT_BEFORE) + r"))"
 _SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
                       for s in sorted(_SUFFIX, key=len, reverse=True))
@@ -122,7 +123,7 @@ _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
 _SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<sela>"
             + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
-            + r"|(?P<selfl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL_ANY + _RB + r"|" + _RB + _NB + r")"
+            + r"|(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
             + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
