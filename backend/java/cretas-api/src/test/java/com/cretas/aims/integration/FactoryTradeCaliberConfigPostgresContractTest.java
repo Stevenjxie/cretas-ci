@@ -300,7 +300,10 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         when(executor.confirm(anyString(), any(ConfirmationProof.class), any(), anyString())).thenAnswer(call ->
                 orchestrator.confirm(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3)));
         var source = java.util.Objects.requireNonNull(jdbc.getDataSource());
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql")).execute(source);
+        // Apply every import-recon migration the store reads (V20261130_50 added import_recon_recorded_scope,
+        // which ImportReconStore.summary queries), exactly as ImportReconPostgresContractTest does.
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261127_61__import_reconciliation.sql"),
+                new ClassPathResource("db/flyway/V20261130_50__import_recon_recorded_sources.sql")).execute(source);
         var rowScope = mock(BusinessRowScope.class);
         when(rowScope.recordCreatorIds(f.factory())).thenReturn(null);
         mvc = MockMvcBuilders.standaloneSetup(

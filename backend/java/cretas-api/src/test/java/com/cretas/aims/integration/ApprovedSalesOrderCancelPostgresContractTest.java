@@ -135,7 +135,10 @@ class ApprovedSalesOrderCancelPostgresContractTest {
     // 开关和权限不在本测试的验证范围 (单测覆盖); 这里固定为「已开 / 有权限」, 只验事务和锁
     @MockBean FactoryDisciplinePolicy disciplinePolicy;
     @MockBean PermissionService permissionService;
-    @org.springframework.boot.test.mock.mockito.SpyBean UserRepository userRepository;
+    // Real repository + a real users row (see setUp): a @SpyBean here gets a second CGLIB layer from
+    // PersistenceExceptionTranslationPostProcessor, whose generated class name collides with the one an earlier
+    // class's @MockBean UserRepository produced in the same JVM, so the context failed in the CI PG shard.
+    @Autowired UserRepository userRepository;
     // 缺料实例的取消走 ShortageCaseActionService.decide, 本测试不建缺料实例, 不装配它的整条依赖链
     @MockBean com.cretas.aims.service.shortage.ShortageCaseActionService shortageCaseActionService;
 
@@ -159,10 +162,9 @@ class ApprovedSalesOrderCancelPostgresContractTest {
                 + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         when(disciplinePolicy.cancelApprovedSalesOrderAllowed(F)).thenReturn(true);
-        User boss = new User();
-        boss.setId(BOSS);
-        boss.setFactoryId(F);
-        org.mockito.Mockito.doReturn(Optional.of(boss)).when(userRepository).findByIdAndFactoryId(BOSS, F);
+        jdbc.update("INSERT INTO users (id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "VALUES (?, ?, 'asoc_pg_boss', 'unused', true, now(), now()) ON CONFLICT (id) DO NOTHING", BOSS, F);
+        assertThat(userRepository.findByIdAndFactoryId(BOSS, F)).as("boss row visible to the real repository").isPresent();
         when(permissionService.hasPermission(any(User.class), eq(PermissionService.SALES_ORDER_CANCEL_APPROVED_PERMISSION)))
                 .thenReturn(true);
     }

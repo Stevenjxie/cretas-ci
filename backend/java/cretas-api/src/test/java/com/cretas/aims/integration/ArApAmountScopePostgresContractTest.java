@@ -519,8 +519,15 @@ class ArApAmountScopePostgresContractTest {
         ReflectionTestUtils.setField(tool, "businessRowScope", businessRowScope);
         var visibleCustomers = creditCustomers();
         var ownCustomer = new com.cretas.aims.entity.Customer();
-        ownCustomer.setId("ar"); ownCustomer.setCreatedBy(finance.id());
+        // Repository rows always carry their tenant; BusinessRowScope.isCustomerVisible checks it (9bf9f9d8ef).
+        ownCustomer.setId("ar"); ownCustomer.setFactoryId(FACTORY); ownCustomer.setCreatedBy(finance.id());
         when(visibleCustomers.findByIdAndFactoryId("ar", FACTORY)).thenReturn(Optional.of(ownCustomer));
+        // The other row's customer exists in this factory but belongs to another creator, so only the
+        // captured SELF owner list (not a missing customer) can keep 9777.99 out of aging/overdue.
+        var otherOwnerCustomer = new com.cretas.aims.entity.Customer();
+        otherOwnerCustomer.setId("other-owner"); otherOwnerCustomer.setFactoryId(FACTORY);
+        otherOwnerCustomer.setCreatedBy(priceHidden.id());
+        when(visibleCustomers.findByIdAndFactoryId("other-owner", FACTORY)).thenReturn(Optional.of(otherOwnerCustomer));
         ReflectionTestUtils.setField(tool, "customerRepository", visibleCustomers);
         var intent = AIIntentConfig.builder().intentCode("ACCOUNTS_RECEIVABLE_AGING").intentName("Aging")
                 .intentCategory("REPORT").toolName(tool.getToolName()).build();
