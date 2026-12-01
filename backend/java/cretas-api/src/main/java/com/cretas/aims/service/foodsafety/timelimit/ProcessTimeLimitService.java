@@ -415,6 +415,8 @@ public class ProcessTimeLimitService {
             if (block) {
                 ProcessTimeLimitEvent forced = forcedRelease(factoryId, e.source(), e.port().getWorkflowPortId());
                 if (forced != null) {
+                    // B323 审查 H1: 强制放行只豁免「缺起算时间」的那几笔; 同一来源里有起点的笔照常判超时与可投量
+                    assertNoExpiredBeyondForcedRelease(factoryId, e, quantity, userId, label);
                     log.info("[时限] 拦截档缺起算时间, 已强制放行照常投料 factory={} target={}:{} release={} user={}",
                             factoryId, s.targetType(), s.targetId(), forced.getId(), userId);
                     return label + " 算不出「" + e.processName() + "」的投料时限，已于 "
@@ -478,10 +480,34 @@ public class ProcessTimeLimitService {
         return head + "。质检员可在 " + RELEASE_PATH + "复检放行或判不合格";
     }
 
+    /**
+     * 拦截档 START_MISSING 已强制放行时: 有起点、已超时的笔 ({@code expiredQuantity}) 不在放行范围内。
+     * 按笔规则下本次量不超过可投量 (总量 − 超时量 − 已认领) 才放过, 否则与普通超时一样留痕并 409;
+     * 整批规则 / 量折算不了按最严判。
+     */
+    private void assertNoExpiredBeyondForcedRelease(String factoryId, Evaluation e, BigDecimal quantity,
+                                                    Long userId, String label) {
+        SourceStatus s = e.status();
+        BigDecimal expired = s.expiredQuantity();
+        if (expired == null || expired.signum() <= 0) {
+            return;
+        }
+        if (e.config().perLot() && quantity != null && quantity.compareTo(s.drawableQuantity()) <= 0) {
+            return;
+        }
+        recordEvent(factoryId, e, userId, ProcessTimeLimitEvent.RecordKind.BLOCKED);
+        throw exceeded(e, quantity, label);
+    }
+
     private BusinessException exceeded(Evaluation e, BigDecimal quantity, String label) {
         SourceStatus s = e.status();
         String unit = UnitDisplayNames.display(s.unit());
         String message = s.reason();
+        if (State.START_MISSING.equals(s.state())) {
+            // 状态显示的是「缺起点」, 但拦下来的是同一来源里另外几笔已超时的料, 原因要说清楚
+            message = label + " 有 " + plain(s.expiredQuantity()) + unit + " 已超过「" + e.processName()
+                    + "」的投料时限；强制放行只放算不出起点的那部分，超时的料不能投";
+        }
         if (e.config().perLot() && s.drawableQuantity().signum() > 0 && quantity != null) {
             message = label + " 有 " + plain(s.expiredQuantity()) + unit + " 已超时，现在只能领 "
                     + plain(s.drawableQuantity()) + unit + "，本次要领 " + plain(quantity) + unit;

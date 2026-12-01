@@ -335,6 +335,59 @@ describe('ProcessTimeLimitPanel', () => {
     expect(vm.backfillDisabledReason).toBe('开始时间不能晚于现在');
   });
 
+  it('B323 强制放行: 拦截档缺起算时间才有入口; 没填原因不发请求; 填了带原因与端口、计划发出去', async () => {
+    const missing = status({
+      targetType: 'SEMI_FINISHED', targetId: '42', batchNumber: 'RW-1', workflowPortId: 'in-1',
+      state: 'START_MISSING', deadlineAt: null, remainingMinutes: null, blockOnExceed: true,
+      reason: '找不到回料原生产批次的开工时间',
+    });
+    state.get.mockResolvedValue(ok([missing, status({ targetId: 'mb-2', batchNumber: 'RM-2', blockOnExceed: true })]));
+    state.post.mockResolvedValue(ok({ id: 9, recordKind: 'FORCED_START_MISSING' }));
+    const wrapper = mountPanel();
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="time-limit-force-release"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="time-limit-force-release"]').trigger('click');
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+      forceReason: string; forceDisabledReason: string; submitForceRelease: () => Promise<void>;
+    };
+    expect(vm.forceDisabledReason).toBe('请填写强制放行原因');
+    vm.forceReason = '   ';
+    await flushPromises();
+    expect(vm.forceDisabledReason).toBe('请填写强制放行原因');
+    await vm.submitForceRelease();
+    expect(state.post).not.toHaveBeenCalled();
+
+    vm.forceReason = '  原批纸质记录 08:00 开工，班长确认  ';
+    await flushPromises();
+    expect(vm.forceDisabledReason).toBe('');
+    const reloadsBefore = state.get.mock.calls.length;
+    await vm.submitForceRelease();
+    await flushPromises();
+    expect(state.post).toHaveBeenCalledTimes(1);
+    expect(state.post).toHaveBeenCalledWith('/F-1/process-time-limits/start-missing/force-release', {
+      targetType: 'SEMI_FINISHED', targetId: '42', workflowPortId: 'in-1', planId: 'P-1',
+      reason: '原批纸质记录 08:00 开工，班长确认',
+    });
+    expect(state.get.mock.calls.length).toBeGreaterThan(reloadsBefore);
+    wrapper.unmount();
+  });
+
+  it('B323 强制放行阴性对照: 只警告档、没超时的行、缺端口的行都没有入口', async () => {
+    state.get.mockResolvedValue(ok([
+      status({ targetId: 'w-1', batchNumber: 'W-1', state: 'START_MISSING', deadlineAt: null, remainingMinutes: null,
+        blockOnExceed: false }),
+      status({ targetId: 'o-1', batchNumber: 'O-1', state: 'EXPIRED', blockOnExceed: true }),
+      status({ targetId: 'n-1', batchNumber: 'N-1', state: 'START_MISSING', deadlineAt: null, remainingMinutes: null,
+        blockOnExceed: true, workflowPortId: null }),
+    ]));
+    const wrapper = mountPanel();
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="time-limit-row"]')).toHaveLength(3);
+    expect(wrapper.findAll('[data-testid="time-limit-force-release"]')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
   it.each([
     ['开始解冻时忘了当场登记', 0],
     ['交接班漏登', 1],

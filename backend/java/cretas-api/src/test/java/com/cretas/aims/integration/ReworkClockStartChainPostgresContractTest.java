@@ -32,6 +32,7 @@ import com.cretas.aims.service.foodsafety.timelimit.ProcessTimeLimitService;
 import com.cretas.aims.service.lineage.ReworkPoolProducerAttribution;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.quality.release.QcReleaseService;
+import com.cretas.aims.service.yield.PendingInterimFeedService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -106,6 +107,8 @@ class ReworkClockStartChainPostgresContractTest {
     @MockBean QcReleaseService qcRelease;
     @MockBean IntermediateOwnershipGuard ownership;
     @MockBean FactoryDisciplinePolicy discipline;
+    /** 按笔规则要查「已认领未扣」的待扣投料; 这里没有逐道录入待扣行, 给空快照 (不是被测行为)。 */
+    @MockBean PendingInterimFeedService pendingFeeds;
     @Autowired ProcessTimeLimitService limits;
     @Autowired ProductionBatchRepository batches;
     @Autowired ProductionPlanRepository plans;
@@ -162,6 +165,7 @@ class ReworkClockStartChainPostgresContractTest {
         when(ownership.ofPlanId(anyString(), anyString())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(ownership.ofProductionBatch(anyString(), anyLong())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(discipline.timeLimitBlockOnExceed(factory)).thenReturn(true);
+        when(pendingFeeds.pendingSemiFeedSnapshot(anyString())).thenReturn(PendingInterimFeedService.Snapshot.empty());
     }
 
     // ===================== 起点链 =====================
@@ -357,6 +361,72 @@ class ReworkClockStartChainPostgresContractTest {
                         e -> assertThat(e.getErrorCode()).isEqualTo("TIME_LIMIT_EXCEEDED"));
     }
 
+    /**
+     * 审查 H1: 同一回料里 A 笔有起点且已超时、B 笔三级起点都找不到。强制放行只豁免 B,
+     * A 的超时量照常拦 (按笔: 只能投 B 的量)。对照: 只有缺起点的笔时, 放行后整笔可投。
+     */
+    @Test
+    void forceReleaseCoversOnlyTheLotsWithoutAStartAndTheOverdueLotStaysBlocked() {
+        perLotPort();
+        originPlan(null);
+        ProductionBatch overdueOrigin = batch(factory, originPlan, posted.minusHours(5));
+        ProductionBatch unknownOrigin = batch(factory, originPlan, null);
+        var overdueReport = report(factory, overdueOrigin.getId(), posted.minusHours(5),
+                ProductionReport.Status.SUBMITTED);
+        var semi = inventory.saveAndFlush(SemiFinishedInventory.builder().factoryId(factory)
+                .intermediateBatchNo("RW-" + UUID.randomUUID().toString().substring(0, 12))
+                .productTypeId(SKU).unit("kg").isRework(true).batchId(unknownOrigin.getId())
+                .producedQuantity(BigDecimal.valueOf(5)).availableQuantity(BigDecimal.valueOf(5))
+                .consumedQuantity(BigDecimal.ZERO).build());
+        // A 笔 2kg: 报工记在已超时的原批上; B 笔 3kg: 不带报工, 落到半成品行记的原批 (起点全缺)
+        ledger.saveAndFlush(SemiFinishedInventoryTransaction.builder().factoryId(factory)
+                .semiFinishedId(semi.getId()).txnType("IN").sourceType("PRODUCTION_OUTPUT")
+                .sourceRef(semi.getIntermediateBatchNo()).reportId(overdueReport.getId())
+                .quantity(BigDecimal.valueOf(2)).createdAt(posted).build());
+        ledger.saveAndFlush(SemiFinishedInventoryTransaction.builder().factoryId(factory)
+                .semiFinishedId(semi.getId()).txnType("IN").sourceType("PRODUCTION_OUTPUT")
+                .sourceRef(semi.getIntermediateBatchNo()).quantity(BigDecimal.valueOf(3))
+                .createdAt(posted.plusSeconds(1)).build());
+
+        var before = status(semi);
+        assertThat(before.state()).isEqualTo("START_MISSING");
+        assertThat(before.expiredQuantity()).isEqualByComparingTo("2");
+        assertThat(before.drawableQuantity()).isEqualByComparingTo("3");
+        assertThatThrownBy(() -> limits.assertWebFeed(factory, plan, webFeed(semi, BigDecimal.valueOf(3)), null, 7L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("TIME_LIMIT_START_MISSING"));
+
+        limits.forceReleaseStartMissing(factory, command(semi, "B 笔原批纸质记录确认"), 7L, "张三");
+        long trail = eventRows();
+
+        // 只投 B 的量: 放行
+        assertThat(limits.assertWebFeed(factory, plan, webFeed(semi, BigDecimal.valueOf(3)), null, 7L))
+                .singleElement().satisfies(w -> assertThat(w).contains("强制放行"));
+        // 连 A 的超时量一起投: 仍 409 超时, 并像普通超时一样留一条待处置记录
+        assertThatThrownBy(() -> limits.assertWebFeed(factory, plan, webFeed(semi, BigDecimal.valueOf(4)), null, 7L))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("TIME_LIMIT_EXCEEDED");
+                    assertThat(e.getMessage()).contains("已超时");
+                    assertThat(e.getActionHint()).contains("复检放行");
+                });
+        assertThat(limits.listOpen(factory)).singleElement()
+                .satisfies(e -> assertThat(e.getRecordKind()).isEqualTo(ProcessTimeLimitEvent.RecordKind.BLOCKED));
+        assertThat(eventRows()).isEqualTo(trail + 1);
+        // 量折算不了 (null) 按最严判
+        assertThatThrownBy(() -> limits.assertSemiFeedForTask(factory, task, semi, null, 7L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("TIME_LIMIT_EXCEEDED"));
+
+        // 对照: 只有缺起点的笔, 放行后整笔可投
+        var onlyMissing = rework(factory, batch(factory, originPlan, null).getId());
+        assertThat(status(onlyMissing).state()).isEqualTo("START_MISSING");
+        assertThat(status(onlyMissing).expiredQuantity()).isEqualByComparingTo("0");
+        limits.forceReleaseStartMissing(factory, command(onlyMissing, "纸质记录"), 7L, "张三");
+        assertThat(limits.assertWebFeed(factory, plan, webFeed(onlyMissing, ONE), null, 7L))
+                .singleElement().satisfies(w -> assertThat(w).contains("强制放行"));
+    }
+
     @Test
     void warnOnlyFactoryBehavesAsBeforeAndNeedsNoForceRelease() {
         var semi = startMissing();
@@ -421,6 +491,16 @@ class ReworkClockStartChainPostgresContractTest {
         var semi = rework(factory, origin.getId());
         assertThat(status(semi).state()).isEqualTo("START_MISSING");
         return semi;
+    }
+
+    /** 这道投入端口改成按笔 (PER_LOT): 超时量与可投量分开算。 */
+    private void perLotPort() {
+        WorkflowTaskPort port = ports.findAll().stream()
+                .filter(p -> factory.equals(p.getFactoryId()) && IN_PORT.equals(p.getWorkflowPortId()))
+                .findFirst().orElseThrow();
+        port.setTimeLimitConfig(Map.of("maxMinutes", LIMIT, "startEvent", "OUTPUT_POSTED",
+                "reworkRule", "INHERIT_BATCH_START", "mixRule", "PER_LOT"));
+        ports.saveAndFlush(port);
     }
 
     private ProcessTimeLimitService.ForceReleaseCommand command(SemiFinishedInventory semi, String reason) {
@@ -515,13 +595,17 @@ class ReworkClockStartChainPostgresContractTest {
     }
 
     private static ProcessSheetRowRequest webFeed(SemiFinishedInventory semi) {
+        return webFeed(semi, ONE);
+    }
+
+    private static ProcessSheetRowRequest webFeed(SemiFinishedInventory semi, BigDecimal quantity) {
         var req = new ProcessSheetRowRequest();
         req.setProcessOrder(2);
         req.setUnit("kg");
         var ref = new ProcessSheetRowRequest.UpstreamRef();
         ref.setSemiFinished(true);
         ref.setSourceBatchNumber(semi.getIntermediateBatchNo());
-        ref.setFeedQuantityKg(ONE);
+        ref.setFeedQuantityKg(quantity);
         ref.setWorkflowPortId(IN_PORT);
         req.setUpstreamSources(java.util.List.of(ref));
         return req;
