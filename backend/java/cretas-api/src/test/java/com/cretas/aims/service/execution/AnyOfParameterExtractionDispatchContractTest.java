@@ -100,6 +100,9 @@ class AnyOfParameterExtractionDispatchContractTest {
         Customer c = new Customer();
         c.setId("cust-sh");
         c.setName("上海连锁餐饮有限公司");
+        // 9bf9f9d8ef 起工具用 BusinessRowScope.isCustomerVisible 判客户可见, 要求客户属于本厂;
+        // 真实 findByFactoryId 返回的客户必带 factoryId, 桩照此补齐 (不带则工具按「请提供完整客户名」收口)。
+        c.setFactoryId(F);
         when(customers.findByFactoryId(F)).thenReturn(List.of(c));
         ShipmentRecord s = new ShipmentRecord();
         s.setShipmentNumber("SH-1");
