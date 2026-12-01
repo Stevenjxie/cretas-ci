@@ -73,7 +73,7 @@ class TransferWarehouseDeliveryContractTest {
         when(transfers.save(transfer)).thenReturn(transfer);
         when(batches.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(batches.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(materialTypes.findById("M1")).thenReturn(Optional.empty());
+        when(materialTypes.findByIdAndFactoryId("M1", "F1")).thenReturn(Optional.empty());
         source = new MaterialBatch(); source.setId("SB1"); source.setFactoryId("F1"); source.setWarehouseId("W1");
         source.setMaterialTypeId("M1"); source.setQuantityUnit("kg"); source.setOwnership(InventoryOwnership.COMPANY_OWNED);
         source.setStatus(MaterialBatchStatus.AVAILABLE); source.setReceiptQuantity(new BigDecimal("0.10"));

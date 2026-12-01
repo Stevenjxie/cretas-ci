@@ -93,7 +93,7 @@ class TransferCreateDuplicateItemRowsTest {
         RawMaterialType material = new RawMaterialType();
         material.setFactoryId(FACTORY_ID);
         material.setUnit("kg");
-        lenient().when(rawMaterialTypeRepository.findById(any())).thenReturn(Optional.of(material));
+        lenient().when(rawMaterialTypeRepository.findByIdAndFactoryId(any(), org.mockito.ArgumentMatchers.eq(FACTORY_ID))).thenReturn(Optional.of(material));
     }
 
     @Test

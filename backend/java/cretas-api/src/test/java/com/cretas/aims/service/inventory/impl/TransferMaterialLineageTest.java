@@ -266,7 +266,7 @@ class TransferMaterialLineageTest {
         when(transferRepository.save(any(InternalTransfer.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(materialBatchRepository.save(any(MaterialBatch.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
-        when(rawMaterialTypeRepository.findById(anyString())).thenReturn(Optional.empty());
+        when(rawMaterialTypeRepository.findByIdAndFactoryId(anyString(), anyString())).thenReturn(Optional.empty());
 
         service.confirmTransfer("F007", transfer.getId(), 99L);
 
@@ -281,7 +281,7 @@ class TransferMaterialLineageTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(materialBatchRepository.save(any(MaterialBatch.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
-        when(rawMaterialTypeRepository.findById(anyString())).thenReturn(Optional.empty());
+        when(rawMaterialTypeRepository.findByIdAndFactoryId(anyString(), anyString())).thenReturn(Optional.empty());
     }
 
     private static MaterialBatch batch(String id, String supplierId, String receipt) {

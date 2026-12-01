@@ -657,13 +657,28 @@ public class TransferServiceImpl implements TransferService {
         return canonicalTransferUnit(factoryId, snapshot != null ? snapshot : item.getUnit());
     }
 
+    /** 本厂查不到的原料 (含别厂的真实 id) 一律同一个响应, 见 normalizeRawTransferPackaging。 */
+    static BusinessException transferMaterialNotFound() {
+        return new BusinessException(404, "调拨原料不存在或不属于当前工厂")
+                .withCode("TRANSFER_MATERIAL_NOT_FOUND")
+                .withHint("请重新选择本厂的原料或包材")
+                .withHintTarget("materialTypeId");
+    }
+
+    /** 本厂 (调出方) 查不到的批次 (含别厂的真实 id) 一律同一个响应, 见 validateBatchForItem。 */
+    static BusinessException transferBatchNotFound() {
+        return new BusinessException(409, "批次不存在或不属于源工厂")
+                .withCode("TRANSFER_SOURCE_BATCH_NOT_FOUND")
+                .withHint("请刷新可用批次列表");
+    }
+
     private void normalizeRawTransferPackaging(
             String factoryId, CreateTransferRequest.TransferItemDTO item, String materialTypeId) {
-        RawMaterialType material = rawMaterialTypeRepository.findById(materialTypeId)
-                .orElseThrow(() -> new BusinessException(404, "调拨原料不存在: " + materialTypeId));
-        if (!factoryId.equals(material.getFactoryId())) {
-            throw new BusinessException(403, "调拨原料不属于当前工厂");
-        }
+        // TRANSFER-PROBE-1201: 只在本厂里找。原先先裸 findById 再比工厂: 别厂真实 id → 403、
+        // 不存在 → 404, 调用方能借此探测别厂原料 id 是否存在。现在两种情形是同一个 404
+        // (同码、同消息、同提示, 消息里不回显 id), 也不再读别厂的原料行。
+        RawMaterialType material = rawMaterialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(TransferServiceImpl::transferMaterialNotFound);
         String baseUnit = canonicalTransferUnit(factoryId, material.getUnit());
         String transactionUnit = canonicalTransferUnit(factoryId, item.getUnit());
         BigDecimal factor = BigDecimal.ONE;
@@ -2412,15 +2427,9 @@ public class TransferServiceImpl implements TransferService {
         String sourceFactoryId = transfer.getSourceFactoryId();
 
         if (storedAsMaterialBatch(item)) {
-            MaterialBatch b = materialBatchRepository.findById(batchId).orElse(null);
-            if (b == null) {
-                throw new BusinessException(409, "批次不存在: " + batchId)
-                        .withHint("请刷新可用批次列表");
-            }
-            if (!sourceFactoryId.equals(b.getFactoryId())) {
-                throw new BusinessException(409, "批次不属于源工厂")
-                        .withHint("请重新选择批次");
-            }
+            // TRANSFER-PROBE-1201: 只在调出方本厂里找; 不存在与别厂真实 id 同一个 409 (同码同消息同提示)。
+            MaterialBatch b = materialBatchRepository.findByIdAndFactoryId(batchId, sourceFactoryId)
+                    .orElseThrow(TransferServiceImpl::transferBatchNotFound);
             if (sourceWarehouseId != null && !sourceWarehouseId.equals(b.getWarehouseId())) {
                 throw new BusinessException(409, "批次不属于源仓库")
                         .withHint("请重新选择批次");
@@ -2447,15 +2456,11 @@ public class TransferServiceImpl implements TransferService {
                                 : "请选择其他批次或留空走 FEFO");
             }
         } else {
-            FinishedGoodsBatch b = finishedGoodsBatchRepository.findById(batchId).orElse(null);
-            if (b == null) {
-                throw new BusinessException(409, "批次不存在: " + batchId)
-                        .withHint("请刷新可用批次列表");
-            }
-            if (!sourceFactoryId.equals(b.getFactoryId())) {
-                throw new BusinessException(409, "批次不属于源工厂")
-                        .withHint("请重新选择批次");
-            }
+            // TRANSFER-PROBE-1201: 同上。成品仓储没有不加锁的「编号+工厂」查询, 复用已有的
+            // findByIdAndFactoryIdForUpdate; 调用方 updateItemSourceBatch 带 @Transactional,
+            // 行锁随本次选批事务释放, 且正好让下面的可用量校验与并发扣减串行。
+            FinishedGoodsBatch b = finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(batchId, sourceFactoryId)
+                    .orElseThrow(TransferServiceImpl::transferBatchNotFound);
             if (sourceWarehouseId != null && !sourceWarehouseId.equals(b.getWarehouseId())) {
                 throw new BusinessException(409, "批次不属于源仓库")
                         .withHint("请重新选择批次");
@@ -2582,18 +2587,19 @@ public class TransferServiceImpl implements TransferService {
             //
             // Option B (本 PR scope): 仅同工厂场景安全 recalc; 跨工厂场景 warn-log 跳过,
             // 留 follow-up ticket 决定 schema (lookup-or-create / 全局共享 / 业务流程改造)。
+            //
+            // TRANSFER-PROBE-1201: 这次读的用途只有一个 —— 确认 item.materialTypeId 是不是
+            // 【调入方本厂】的原料类型。要重算的是调入方本厂那条 raw_material_types.moving_avg_price,
+            // 数据来源是调入方本厂该类型的批次 (MaterialBatchServiceImpl 按 type.factoryId 取批次)。
+            // 跨工厂调拨明细带的是调出方的类型 id, 调入方本厂查不到 → 跳过, 不需要也不允许读调出方那行。
+            // 原先裸 findById 会把别厂的原料行读进来再比工厂, 现在只按调入方本厂查。
             RawMaterialType materialType = rawMaterialTypeRepository
-                    .findById(item.getMaterialTypeId()).orElse(null);
+                    .findByIdAndFactoryId(item.getMaterialTypeId(), targetFactoryId).orElse(null);
             if (materialType == null) {
-                log.warn("transferIn moving_avg skipped: material_type {} not found, transferId={}",
-                        item.getMaterialTypeId(), item.getTransferId());
-            } else if (!materialType.getFactoryId().equals(targetFactoryId)) {
-                log.warn(
-                        "transferIn moving_avg skipped: source factory {} != target factory {} " +
-                        "(schema follow-up: cross-factory raw_material_type linkage). " +
-                        "transferId={}, materialTypeId={}",
-                        materialType.getFactoryId(), targetFactoryId,
-                        item.getTransferId(), item.getMaterialTypeId());
+                log.warn("transferIn moving_avg skipped: material_type {} is not a type of target factory {} " +
+                                "(cross-factory transfer or missing type; schema follow-up: cross-factory " +
+                                "raw_material_type linkage). transferId={}",
+                        item.getMaterialTypeId(), targetFactoryId, item.getTransferId());
             } else {
                 // 同工厂调入 (e.g. 仓 A→仓 B): 同根因 fix 适用, recalc 安全
                 materialBatchService.recalculateMovingAvgPrice(

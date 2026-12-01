@@ -267,7 +267,7 @@ class TransferShipBatchSelectionTest {
                 new BigDecimal("100"), BigDecimal.ZERO, LocalDate.now().plusDays(30));
 
         when(transferRepository.findByIdAndEitherFactoryId("T_B1_001", "F001")).thenReturn(Optional.of(t));
-        when(materialBatchRepository.findById("B_WRONG_WH")).thenReturn(Optional.of(wrongWh));
+        when(materialBatchRepository.findByIdAndFactoryId("B_WRONG_WH", "F001")).thenReturn(Optional.of(wrongWh));
 
         assertThatThrownBy(() -> service.updateItemSourceBatch("F001", "T_B1_001", 106L, "B_WRONG_WH"))
                 .isInstanceOf(BusinessException.class)
