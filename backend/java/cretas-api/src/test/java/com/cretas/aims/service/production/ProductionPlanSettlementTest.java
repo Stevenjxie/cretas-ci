@@ -196,6 +196,9 @@ class ProductionPlanSettlementTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         ReflectionTestUtils.setField(service, "productionTransitLedgerRepository", productionTransitLedgerRepository);
         ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoodsBatchRepository);
+        // B325: 召回关联判断 (未召回 ⇒ false), 让结单/调入/调整走原有可售路径。
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
         ReflectionTestUtils.setField(service, "warehouseResolver", warehouseResolver);
         ReflectionTestUtils.setField(service, "bomRecipeRepository", bomRecipeRepository);
         ReflectionTestUtils.setField(service, "bomRecipeItemRepository", bomRecipeItemRepository);

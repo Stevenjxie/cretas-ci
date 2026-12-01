@@ -661,6 +661,10 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 String.class, planId);
         String normalStatus = inspectionRequired ? "PENDING_INSPECTION" : "AVAILABLE";
         assertThat(finishedGoods.findById(id).orElseThrow().getStatus()).isEqualTo(normalStatus);
+        // B325: 首次小结后的可售读数 (只有免检的可售批进池, 恰好 90)。
+        String sellableBefore = !inspectionRequired ? "90" : "0";
+        assertThat(FinishedGoodsRecallFixture.sellablePools(finishedGoods, finishedGoods.findById(id).orElseThrow())
+                .available()).isEqualByComparingTo(sellableBefore);
         if (recalled) {
             tx.executeWithoutResult(state -> {
                 finishedGoods.findById(id).orElseThrow().setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
@@ -680,6 +684,12 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         assertThat(restored.getProducedQuantity()).isEqualByComparingTo("90");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM production_interim_settlement "
                 + "WHERE production_plan_id = ? AND deleted_at IS NULL", Integer.class, planId)).isEqualTo(1);
+        // B325: 撤销小结后重建 —— 召回批不进可用合计/FEFO/可预留; 对照 (未召回且免检) 可用量回到恰好 90。
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoods, restored);
+        boolean sellable = !recalled && !inspectionRequired;
+        assertThat(pools.available()).as("重做小结后的可用合计").isEqualByComparingTo(sellable ? "90" : "0");
+        assertThat(pools.fefo()).as("重做小结后是否进 FEFO 出库候选").isEqualTo(sellable);
+        assertThat(pools.reservable()).as("重做小结后是否进销售可预留候选").isEqualTo(sellable);
     }
 
     @ParameterizedTest

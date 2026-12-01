@@ -155,6 +155,10 @@ class ProductionReceiptCostPostgresContractTest {
     @Autowired private com.cretas.aims.repository.inventory.ReturnOrderItemRepository returnItems;
     @Autowired private com.cretas.aims.repository.inventory.ReturnOrderRepository returnOrders;
     @Autowired private com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository adjustmentLogs;
+    @Autowired private com.cretas.aims.repository.BusinessLinkRepository recallLinks;
+    @Autowired private com.cretas.aims.repository.foodsafety.RecallEventRepository recallEvents;
+    @Autowired private com.cretas.aims.repository.foodsafety.RecallActionRepository recallActions;
+    @Autowired private ProductionBatchRepository productionBatches;
 
     private ProductionPlanServiceImpl service;
     private ProductionPlanRepository planRepository;
@@ -267,6 +271,50 @@ class ProductionReceiptCostPostgresContractTest {
                 mock(com.cretas.aims.service.finance.DisposalCostAccountingService.class));
         ReflectionTestUtils.setField(returnedCosts, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "returnedCostSynchronizationService", returnedCosts);
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                new com.cretas.aims.service.quality.FinishedGoodsRecallGuard(
+                        recallLinks, recallEvents, recallActions, productionBatches));
+    }
+
+    /**
+     * B325 结单实收追加: 同批号追加进已关联召回的成品批 ⇒ 批进不合格, 可用合计/FEFO/可预留都不含它;
+     * 对照 (未召回) ⇒ 仍可售, 可用量从 0.01 增加到恰好 0.02。
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void receiptAppendedToARecalledBatchStaysOutOfEverySellablePool(boolean recalled) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        var first = transaction.execute(status -> service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receipt("recall-first", "0.01"), 11L));
+        String fgId = first.getFinishedGoodsBatchId();
+        FinishedGoodsBatch before = finishedGoodsRepository.findById(fgId).orElseThrow();
+        assertThat(before.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+        assertThat(FinishedGoodsRecallFixture.sellablePools(finishedGoodsRepository, before).available())
+                .isEqualByComparingTo("0.01");
+        if (recalled) {
+            transaction.executeWithoutResult(status ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY_ID, fgId));
+        }
+
+        transaction.execute(status -> service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receipt("recall-second", "0.01"), 11L));
+
+        entityManager.clear();
+        FinishedGoodsBatch after = finishedGoodsRepository.findById(fgId).orElseThrow();
+        assertThat(after.getProducedQuantity()).isEqualByComparingTo("0.02");
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoodsRepository, after);
+        if (recalled) {
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+            assertThat(pools.available()).isEqualByComparingTo("0");
+            assertThat(pools.fefo()).isFalse();
+            assertThat(pools.reservable()).isFalse();
+        } else {
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+            assertThat(pools.available()).isEqualByComparingTo("0.02");
+            assertThat(pools.fefo()).isTrue();
+            assertThat(pools.reservable()).isTrue();
+        }
     }
 
     @ParameterizedTest

@@ -90,7 +90,7 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class})
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class})
     static class Runtime {
     }
 

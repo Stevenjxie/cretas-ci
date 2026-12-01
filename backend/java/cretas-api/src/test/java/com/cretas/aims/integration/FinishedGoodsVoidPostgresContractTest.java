@@ -125,6 +125,7 @@ class FinishedGoodsVoidPostgresContractTest {
     @Autowired ProductionInterimSettlementRepository settlements;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired JdbcTemplate jdbc;
+    @Autowired jakarta.persistence.EntityManager entityManager;
 
     @Test
     void activeExactReferenceRejectsVoidWithoutChangingStockCostOrSettlement() {
@@ -297,6 +298,48 @@ class FinishedGoodsVoidPostgresContractTest {
                 BigDecimal.class, fixture.batchId())).isZero();
         assertThat(state(fixture).settlements()).isEmpty();
         assertThat(state(fixture).adjustments()).hasSize(1);
+    }
+
+    /**
+     * B325 手工调整加量: 已关联召回的成品批 (可售或旧口径召回留下的已耗尽) 加量后进不合格,
+     * 可用合计/FEFO/可预留都不含它; 对照 (未召回) ⇒ 可用量从 10 增加到恰好 15。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true,AVAILABLE", "true,DEPLETED", "false,AVAILABLE"})
+    void positiveManualAdjustOfARecalledBatchStaysOutOfEverySellablePool(boolean recalled, String initialStatus) {
+        Fixture fixture = fixture(newFactory(), "FG-ADJ-" + initialStatus);
+        if (FinishedGoodsBatch.Status.DEPLETED.equals(initialStatus)) {
+            jdbc.update("update finished_goods_batches set shipped_quantity = produced_quantity, status = 'DEPLETED' "
+                    + "where id = ?", fixture.batchId());
+        }
+        FinishedGoodsBatch before = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(before.getStatus()).isEqualTo(initialStatus);
+        BigDecimal availableBefore = FinishedGoodsRecallFixture.sellablePools(finishedGoods, before).available();
+        if (recalled) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, fixture.factory(), fixture.batchId()));
+        }
+
+        sales.adjustFinishedGoodsQuantity(fixture.factory(), fixture.batchId(),
+                new com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest(new BigDecimal("5"), "盘点补录",
+                        com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest.ReferenceType.OTHER),
+                fixture.operator());
+
+        FinishedGoodsBatch after = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(after.getProducedQuantity()).isEqualByComparingTo("15");
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoods, after);
+        if (recalled) {
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+            assertThat(pools.available()).isEqualByComparingTo("0");
+            assertThat(pools.fefo()).isFalse();
+            assertThat(pools.reservable()).isFalse();
+        } else {
+            assertThat(availableBefore).isEqualByComparingTo("10");
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+            assertThat(pools.available()).isEqualByComparingTo("15");
+            assertThat(pools.fefo()).isTrue();
+            assertThat(pools.reservable()).isTrue();
+        }
     }
 
     private static void await(CountDownLatch latch) {

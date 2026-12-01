@@ -215,12 +215,23 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.quality.release.QcInspectionPolicy qcInspectionPolicy;
 
+    /** B325: 召回关联批加量后仍可能进可售/可恢复的状态 (作废 REVERSED 与已隔离 DEFECTIVE 不动)。 */
+    private static boolean restorableStatus(String status) {
+        return FinishedGoodsBatch.Status.AVAILABLE.equals(status)
+                || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(status)
+                || FinishedGoodsBatch.Status.DEPLETED.equals(status);
+    }
+
     private String finishedGoodsOutputStatus(String factoryId, String productTypeId, String batchNumber,
                                              String planId, String baseStatus) {
         return qcInspectionPolicy == null ? baseStatus
                 : qcInspectionPolicy.finishedGoodsStatusForOutput(
                         factoryId, productTypeId, planId, baseStatus, batchNumber);
     }
+
+    /** B325: 同批号追加入库时, 已关联召回的成品批保持隔离 (与 #2157 同一份召回关联判断)。 */
+    @Autowired
+    private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     /** SP12 T3: 生产撤回审批流引擎. required=false 兼容无 WorkflowEngine 环境 (e.g. 单测). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -9087,6 +9098,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             // 质检放行: 同批号追加入库 = 一笔新的产出, 需检产品重新待检 (只动 AVAILABLE)。
             batch.setStatus(finishedGoodsOutputStatus(settlement.getFactoryId(), batch.getProductTypeId(),
                     batch.getBatchNumber(), plan.getId(), batch.getStatus()));
+            // B325: 追加的实收进了已关联召回的成品批 ⇒ 数量进不合格 (DEFECTIVE), 不进可售池。
+            //   行受 @Version 保护: 召回发起对该行加锁改状态后, 本次保存乐观锁冲突回滚。
+            if (receiptDelta.signum() > 0 && restorableStatus(batch.getStatus())
+                    && finishedGoodsRecallGuard.hasRecallRecord(batch)) {
+                batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            }
             FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
             if (!sameCost(previousUnitCost, batch.getUnitCost())) {
                 if (returnedCostSynchronizationService != null && batch.getUnitCost() != null) {
