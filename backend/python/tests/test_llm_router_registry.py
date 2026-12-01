@@ -513,18 +513,19 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
         day = llm_router._REGISTRY_AUDIT_DATE
         assert all(llm_router._refuse_reason(*p, day) is None for p in chain), chain
         if slot.value in _MEASURED_LOCAL_COMPETENT:
-            # 2026-12-01 Q1 (Steve 改判): 不再本地优先; 性质 = B 白名单(按配置顺序)在本地之前, 本地按档位降序(14B 在 8B 之前),
-            # 链上只有这些, 8B 垫底
-            assert chain == llm_router._Q1_B_FALLBACK_ORDER + llm_router._Q1_LOCAL_EXTRA + [local], (
-                f"{slot.value}: {chain}")
+            # 2026-12-01 Steve 定: 三槽保持本地优先; 8B 打头, B 白名单按配置顺序在其后降级; 14B 因 Aurora 隔离不在链上
+            # 字面期望(不引用实现常量, 否则打乱顺序自己跟自己比也不红); 14B 因 Aurora 隔离不进链
+            literal_b = [("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+                         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")]
+            assert chain == [local] + literal_b, f"{slot.value}: {chain}"
         elif slot is llm_router.SLOT.EXTRACTION:
             assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
             assert chain[0][0].startswith("aliyun") and chain[-1] == local, f"{slot.value}: {chain}"
         else:
             assert local not in chain, f"{slot.value}: 本地不该进识图 / 读概率槽: {chain}"
-    # 2026-12-01: 这几个槽已移出本地优先(Steve 改判), 本地优先集合现在必须不含它们 —— 旧顺序不许悄悄回来
-    assert not ({s.value for s in llm_router._LOCAL_FIRST_SLOTS} & _MEASURED_LOCAL_COMPETENT)
+    # 2026-12-01 Steve 定: 这几个槽保持本地优先, 本地优先集合必须恰好是它们
+    assert {s.value for s in llm_router._LOCAL_FIRST_SLOTS} == _MEASURED_LOCAL_COMPETENT
 
     monkeypatch.setenv("LLM_EGRESS_PROXY", "socks5h://127.0.0.1:11438")
     monkeypatch.setenv("LLM_OPENAI_API_KEY", "k")

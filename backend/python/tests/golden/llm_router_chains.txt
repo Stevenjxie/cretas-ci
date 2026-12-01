@@ -3,39 +3,39 @@
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2099-01-01  local_canada/qwen3:8b
-== extraction (len=7)
+== extraction (len=6)
    2026-12-01  aliyun_c_vl/qwen3.8-max-0902
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
-   2099-01-01  aurora_chart/qwen3:14b
    2099-01-01  local_canada/qwen3:8b
-== simple_text (len=6)
+== simple_text (len=5)
+   2099-01-01  local_canada/qwen3:8b
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
-   2099-01-01  aurora_chart/qwen3:14b
-   2099-01-01  local_canada/qwen3:8b
-== insights (len=3)
+== insights (len=7)
+   2027-02-14  aliyun_b_vl/qwen4-max
+   2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
+   2027-02-02  aliyun_b_vl/kimi-k3.1-pro
+   2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2099-01-01  local_canada/qwen3:8b
-== chart (len=6)
+== chart (len=5)
+   2099-01-01  local_canada/qwen3:8b
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
-   2099-01-01  aurora_chart/qwen3:14b
+== mapper (len=5)
    2099-01-01  local_canada/qwen3:8b
-== mapper (len=6)
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
-   2099-01-01  aurora_chart/qwen3:14b
-   2099-01-01  local_canada/qwen3:8b
 == reasoning (len=3)
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
@@ -46,7 +46,11 @@
 == warehouse_vl (len=2)
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
-== review (len=3)
+== review (len=7)
+   2027-02-14  aliyun_b_vl/qwen4-max
+   2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
+   2027-02-02  aliyun_b_vl/kimi-k3.1-pro
+   2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2099-01-01  local_canada/qwen3:8b

@@ -46,7 +46,8 @@ def configured_router(monkeypatch):
 
 
 def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHART] == [REX]
+    # 12-01 Steve 定 Q1：chart 本地 8B 优先、B 白名单在其后降级；本条守的是 chart 走 8B 原路线、不上 Aurora。
+    chart = llm_router.SLOT_MODELS[llm_router.SLOT.CHART]; assert chart[0] == REX and AURORA not in chart
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
     assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [*llm_router._CHAT_ALIYUN_ORDER, REX]
     assert f006_mini_provider.PROVIDER == "mac-mini"

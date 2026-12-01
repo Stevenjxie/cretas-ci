@@ -2,8 +2,8 @@
 
   ① B 账号白名单里的全部免费型号(`_Q1_B_FALLBACK_ORDER`), 任一个 403 额度用完 / 熔断 / 空输出就跳下一个
   ② 本地四档 27B → 14B → 8B → 4B(`_Q1_LOCAL_LADDER`): 两台 Mac mini 上的 ollama, 不是 GPU。
-     27B / 4B 路由器没有 provider ⇒ 配置里标跳过并写原因, 不进链; 14B(Aurora 网关)与 8B(Canada 隧道)在链上,
-     推理服务不可用(没配置 / 被 F006 占着 / 429 忙 / 连不上)就跳下一档
+     27B / 4B 路由器没有 provider、14B 因 Aurora 隔离(无人值守流量不上 Aurora, 待 Steve 定) ⇒ 配置里标跳过并写原因,
+     不进链; 链上只有 8B(Canada 隧道)
   ③ qwen3.8-flash 与 A 账号 qwen-max 系列照旧被 `_refuse_reason` / `is_paid_denied` 拦下, 一个请求也不发
 
 全部走真实入口 `call_chain`, 假 HTTP 客户端不联网。
@@ -102,21 +102,36 @@ def test_chain_is_b_whitelist_in_order_then_local_ladder(slot):
     chain = _chain(slot)
     positions = [chain.index(p) for p in B_ORDER]
     assert positions == sorted(positions) and positions[-1] - positions[0] == len(B_ORDER) - 1, chain
-    # 四个槽统一: 14B 在全部 B 之后, 8B 在 14B 之后(8B 垫底); simple_text/chart/mapper 已移出本地优先
-    assert chain.index(AURORA14) > positions[-1], chain
-    assert chain.index(LOCAL8) > chain.index(AURORA14), chain
-    assert chain[-1] == LOCAL8, chain
-    assert slot not in llm_router._LOCAL_FIRST_SLOTS
-    assert chain.count(LOCAL8) == 1 and chain.count(AURORA14) == 1
+    # 14B(Aurora)不在链上; 8B 只出现一次
+    assert chain.count(LOCAL8) == 1
+    if slot is SLOT.EXTRACTION:
+        # extraction 不是本地优先: C 打头, B 全在 8B 之前, 8B 垫底
+        assert chain[0] == ("aliyun_c_vl", "qwen3.8-max-0902"), chain
+        assert chain.index(LOCAL8) > positions[-1] and chain[-1] == LOCAL8, chain
+        assert slot not in llm_router._LOCAL_FIRST_SLOTS
+    else:
+        # simple_text / chart / mapper: Steve 12-01 定保持本地优先 ⇒ 8B 打头, 第二位起是 B 白名单字面顺序
+        assert slot in llm_router._LOCAL_FIRST_SLOTS
+        assert chain[0] == ("local_canada", "qwen3:8b"), chain
+        assert chain[1:1 + len(B_ORDER)] == [
+            ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+            ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")], chain
+
+
+@pytest.mark.parametrize("slot", Q1_SLOTS, ids=lambda s: s.value)
+def test_no_aurora_account_in_any_q1_chain(slot):
+    """阴性对照: Aurora 隔离 —— 四个槽的链里不含任何 aurora_* 账号。"""
+    assert not [p for p in _chain(slot) if p[0].startswith("aurora")], _chain(slot)
 
 
 def test_undeployed_tiers_are_skipped_with_a_reason_and_never_enter_a_chain():
     status = {row["tier"]: row for row in llm_router.local_tier_status()}
     assert list(status) == ["27b", "14b", "8b", "4b"]
-    for tier in ("27b", "4b"):
+    for tier in ("27b", "14b", "4b"):
         assert status[tier]["pair"] is None and status[tier]["state"] == "not_deployed"
         assert status[tier]["where"], "跳过必须写原因"
-    assert status["14b"]["pair"] == AURORA14 and status["8b"]["pair"] == LOCAL8
+    assert "Aurora 隔离" in status["14b"]["where"]
+    assert status["8b"]["pair"] == LOCAL8
     for slot in Q1_SLOTS:
         assert not [p for p in _chain(slot) if "27b" in p[1] or p[1].endswith(":4b")]
 
@@ -156,37 +171,19 @@ def test_circuit_open_tier_is_skipped_without_a_request(wire, slot, idx):
     assert wire["sent"] == [target], f"熔断档不该发请求: {wire['sent']}"
 
 
-def test_local_services_that_are_unavailable_are_skipped_to_the_next_tier(wire, monkeypatch):
-    """推理服务不可用: 14B 没配置(empty_api_key) / 被 F006 占着(priority) / 网关 429 忙, 都落到 8B。"""
-    slot = SLOT.EXTRACTION
-    for pair in B_ORDER:
-        wire["mode"][pair] = "quota403"
-    wire["mode"][LOCAL8] = "ok"
-
-    # a) Aurora 网关没配置
-    real_cfg = llm_router._provider_config
-    monkeypatch.setattr(llm_router, "_provider_config",
-                        lambda account: ("", "") if account == "aurora_chart" else real_cfg(account))
-    assert _call(slot)
-    assert AURORA14 not in wire["sent"] and wire["sent"][-1] == LOCAL8
-    monkeypatch.setattr(llm_router, "_provider_config", real_cfg)
-
-    # b) Aurora 被 F006 占着(白天老板问题/黑湖复核): 不发请求, 落 8B
-    wire["sent"].clear()
-    llm_router._CB_FAILURES.clear()
-    llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
-    monkeypatch.setattr(llm_router, "_f006_lease_is_idle", lambda: False)
-    assert _call(slot)
-    assert AURORA14 not in wire["sent"] and wire["sent"][-1] == LOCAL8
-    monkeypatch.setattr(llm_router, "_f006_lease_is_idle", lambda: True)
-
-    # c) 网关 429 忙: 发了一次, 记 local_busy, 落 8B
-    wire["sent"].clear()
-    llm_router._CB_FAILURES.clear()
-    llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
-    wire["mode"][AURORA14] = "busy429"
-    assert _call(slot)
-    assert wire["sent"][-2:] == [AURORA14, LOCAL8]
+def test_14b_is_skipped_for_aurora_isolation_and_no_request_is_sent(wire):
+    """14B 跳过(Aurora 隔离): B 全败后直接落 8B, aurora 一个请求也不发, 连 Aurora 网关配置/空闲都不影响。"""
+    for slot in Q1_SLOTS:
+        wire["sent"].clear()
+        llm_router._CB_FAILURES.clear()
+        llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
+        for pair in B_ORDER:
+            wire["mode"][pair] = "quota403"
+        wire["mode"][AURORA14] = "ok"  # 就算它会答, 也不该被问
+        wire["mode"][LOCAL8] = "ok"
+        assert _call(slot)
+        assert AURORA14 not in wire["sent"] and not [p for p in wire["sent"] if p[0].startswith("aurora")]
+        assert wire["sent"][-1] == LOCAL8
 
 
 @pytest.mark.parametrize("slot", Q1_SLOTS, ids=lambda s: s.value)
@@ -242,3 +239,52 @@ def test_removing_a_model_from_the_single_allowlist_drops_it_from_the_live_chain
     gone = (B, "deepseek-v4.1-flash-1017")
     assert gone not in wire["sent"], wire["sent"]
     assert (gone, "not_allowlisted") in wire["gate"], wire["gate"]
+
+
+# ── 所有槽位链: 不含 A 收费模型 / qwen3.8-flash ─────────────────────────────────
+
+def test_no_slot_chain_contains_a_paid_model_or_flash():
+    """遍历每个槽(含 DECISION / VL / WAREHOUSE_VL 等派生链)的每个 aliyun 条目, 字面断言。"""
+    seen = 0
+    for slot in SLOT:
+        for account, model in llm_router.SLOT_MODELS[slot]:
+            if not account.startswith("aliyun"):
+                continue
+            seen += 1
+            where = f"{slot.value}: {account}/{model}"
+            assert not llm_router.is_paid_denied(model), where
+            assert "qwen3.8-flash" not in model, where
+            if account == "aliyun_a_vl":
+                assert model == "kimi-k3.1-pro", where  # A 只放 kimi-k3.1-pro
+            assert model in llm_router.DECISION_ALIYUN_ALLOWLIST[account], where
+    assert seen >= 10, f"只看到 {seen} 个 aliyun 条目, 遍历是空转"
+
+
+@pytest.mark.parametrize("slot", [SLOT.INSIGHTS, SLOT.REVIEW], ids=lambda s: s.value)
+def test_insights_and_review_chain_is_b_then_a_c_kimi_then_local8(slot):
+    assert _chain(slot) == [
+        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash"),
+        ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"),
+        ("local_canada", "qwen3:8b"),
+    ]
+    assert not [p for p in _chain(slot) if p[0].startswith("aurora")]
+
+
+def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
+    """正向约束(默认环境, 付费账号都没启用): 每个槽的每一项 = 字面白名单内的 aliyun 条目, 或 local_canada/qwen3:8b。"""
+    literal_allowed = {
+        ("aliyun_a_vl", "kimi-k3.1-pro"),
+        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash"),
+        ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "qwen3.8-max-0902"),
+        ("local_canada", "qwen3:8b"),
+    }
+    seen = 0
+    for slot in SLOT:
+        for pair in llm_router.SLOT_MODELS[slot]:
+            seen += 1
+            assert pair in literal_allowed, f"{slot.value}: {pair}"
+            if pair[0].startswith("aliyun"):
+                assert pair[1] in llm_router.DECISION_ALIYUN_ALLOWLIST[pair[0]], f"{slot.value}: {pair}"
+    assert seen >= 40, f"只遍历到 {seen} 项, 空转"
