@@ -202,10 +202,10 @@ class QcSampleStock {
             }
             BigDecimal before = batch.getPhysicalQuantity();
             if (batch.getStatus() == MaterialBatchStatus.USED_UP || batch.getStatus() == MaterialBatchStatus.DEPLETED) {
-                qcReleaseService.assertMaterialSampleReturnHoldsClear(c.getFactoryId(), batch);
-                MaterialQcRejectionGuard.assertMayBecome(qcReleaseRepository, timeLimitRepository,
-                        batch, MaterialBatchStatus.AVAILABLE);
-                batch.setStatus(MaterialBatchStatus.AVAILABLE);
+                // QC-B290 N3 (Steve 12-01 定 B): 未处理的 CCP 偏离 / 上游扣留 409; 召回或质检不合格恢复为不良品隔离
+                boolean quarantine = qcReleaseService.materialSampleReturnNeedsQuarantine(c.getFactoryId(), batch);
+                batch.setStatus(quarantine ? MaterialBatchStatus.DEFECTIVE
+                        : MaterialQcRejectionGuard.statusWhenRestored(qcReleaseRepository, timeLimitRepository, batch));
             }
             batch.setUsedQuantity(nz(batch.getUsedQuantity()).subtract(quantity));
             materialBatchRepository.saveAndFlush(batch);
@@ -225,13 +225,18 @@ class QcSampleStock {
             if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && disposed(batch)) {
                 throw returnBlocked(locked, "已报损处置完");
             }
-            if (restoringStock) {
-                qcReleaseService.assertFinishedGoodsHoldsClear(c.getFactoryId(), batch);
-            }
+            // QC-B290 N3 (Steve 12-01 定 B): 未处理的 CCP 偏离 / 上游扣留 409 (数量不动);
+            // 召回中或计划质检不合格, 退回量恢复为不良品隔离, 走「成品报损」出口。
+            boolean quarantine = restoringStock
+                    && qcReleaseService.finishedGoodsSampleReturnNeedsQuarantine(c.getFactoryId(), batch);
             batch.setSampleConsumedQuantity(nz(batch.getSampleConsumedQuantity()).subtract(quantity));
             String stockActionHint = null;
             if (recalled) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            } else if (quarantine) {
+                batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                stockActionHint = "该批处于召回或质检不合格，退样已记为不合格隔离。请在「成品报损」选择批次 "
+                        + batch.getBatchNumber() + "，提交处置审批。";
             } else if (restoringStock) {
                 // 旧批次缺计划或计划已经漂移时，计划级隔离扫不到该成品，不能恢复可售。
                 if (sourceInPlan && planId.equals(batch.getProductionPlanId())) {

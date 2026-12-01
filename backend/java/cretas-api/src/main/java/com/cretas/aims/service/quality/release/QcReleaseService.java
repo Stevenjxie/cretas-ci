@@ -438,16 +438,71 @@ public class QcReleaseService {
                 .build());
     }
 
-    /** 成品退样恢复可售和发货共用。调用方须先锁定成品行。 */
+    /** 发货 / 调拨调出共用。调用方须先锁定成品行。 */
     public void assertFinishedGoodsHoldsClear(String factoryId, FinishedGoodsBatch batch) {
-        assertFinishedStockHoldsClear(factoryId, batch);
+        assertFinishedStockHoldsClear(factoryId, batch, null);
         assertPlanQcNotFailed(factoryId, batch);
-        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()));
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()), null);
     }
 
-    /** 已耗尽的原料或在制批次退样时，沿用 CCP 与血缘扣留口径。 */
-    public void assertMaterialSampleReturnHoldsClear(String factoryId, MaterialBatch batch) {
-        assertMaterialBatchHoldsClear(factoryId, batch);
+    /**
+     * 已耗尽成品批次退样时, 退回的量去哪 (QC-B290 N3, Steve 12-01 定 B)。
+     * <ul>
+     *   <li>本批或本厂血缘上游有未处理的 CCP 偏离, 或上游冻结待检 / 待检 / 待处置不良品 ⇒ 409 (原错误码和提示),
+     *       数量不动 —— 扣留还没人处理, 不能先把货记回来;</li>
+     *   <li>召回中 (本批或血缘上的生产批次 / 成品被召回冻结), 或本批计划质检不合格 ⇒ 返回 {@code true}:
+     *       退回量恢复为不合格隔离 (DEFECTIVE), 走既有「成品报损」出口;</li>
+     *   <li>两类同时成立 ⇒ 409 优先 (偏离还没处理)。</li>
+     * </ul>
+     * 调用方须先锁定成品行。
+     */
+    public boolean finishedGoodsSampleReturnNeedsQuarantine(String factoryId, FinishedGoodsBatch batch) {
+        SampleReturnScan scan = new SampleReturnScan(batch.getId(), planSet(batch.getProductionPlanId()));
+        assertFinishedStockHoldsClear(factoryId, batch, scan);
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_FINISHED_BATCH, batch.getId()), scan);
+        try {
+            assertPlanQcNotFailed(factoryId, batch);
+        } catch (BusinessException e) {
+            if (!CODE_BLOCKED_BY_QC_FAILED.equals(e.getErrorCode())
+                    && !CODE_BLOCKED_BY_SCRAPPED_BATCH.equals(e.getErrorCode())
+                    && !CODE_OWNERSHIP_UNCLEAR.equals(e.getErrorCode())) {
+                throw e;
+            }
+            scan.quarantine = true;
+        }
+        return scan.quarantine;
+    }
+
+    /**
+     * 已耗尽的原料或在制批次退样: 与 {@link #finishedGoodsSampleReturnNeedsQuarantine} 同一分法。
+     * 返回 {@code true} = 血缘上有召回或本计划生产批次质检不合格, 退回量恢复为不合格隔离;
+     * 批次自身判过不合格 (放行记录 / 工序超时复检) 由调用方按 {@link MaterialQcRejectionGuard} 另判。
+     */
+    public boolean materialSampleReturnNeedsQuarantine(String factoryId, MaterialBatch batch) {
+        SampleReturnScan scan = new SampleReturnScan(batch.getId(), MaterialQcRejectionGuard.isWipBatch(batch)
+                ? wipPlanIds(factoryId, batch) : java.util.Set.of());
+        assertMaterialStockHoldsClear(factoryId, batch);
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()), scan);
+        return scan.quarantine;
+    }
+
+    /**
+     * 退样分类时的扫描状态 (传 null = 发货 / 调拨: 任何扣留都 409)。
+     * ownPlans: 退样批次自己的计划; 血缘上同计划的批次判了不合格就是「本计划质检失败」, 不是上游扣留。
+     */
+    private static final class SampleReturnScan {
+        private final String rootId;
+        private final java.util.Set<String> ownPlans;
+        private boolean quarantine;
+
+        private SampleReturnScan(String rootId, java.util.Set<String> ownPlans) {
+            this.rootId = rootId;
+            this.ownPlans = ownPlans;
+        }
+    }
+
+    private static java.util.Set<String> planSet(String planId) {
+        return planId == null || planId.isBlank() ? java.util.Set.of() : java.util.Set.of(planId);
     }
 
     /**
@@ -456,10 +511,10 @@ public class QcReleaseService {
      */
     public void assertMaterialBatchHoldsClear(String factoryId, MaterialBatch batch) {
         assertMaterialStockHoldsClear(factoryId, batch);
-        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()));
+        assertAncestorHoldsClear(factoryId, new LineageNode(NODE_MATERIAL_BATCH, batch.getId()), null);
     }
 
-    private void assertAncestorHoldsClear(String factoryId, LineageNode root) {
+    private void assertAncestorHoldsClear(String factoryId, LineageNode root, SampleReturnScan scan) {
         var visited = new HashSet<LineageNode>();
         var pending = new ArrayDeque<LineageNode>();
         pending.add(root);
@@ -469,7 +524,7 @@ public class QcReleaseService {
                 continue;
             }
             if (!node.equals(root)) {
-                assertLineageNodeHoldsClear(factoryId, node);
+                assertLineageNodeHoldsClear(factoryId, node, scan);
             }
             for (var edge : batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(
                     factoryId, node.id(), node.type())) {
@@ -480,35 +535,49 @@ public class QcReleaseService {
 
     private record LineageNode(String type, String id) {}
 
-    private void assertFinishedStockHoldsClear(String factoryId, FinishedGoodsBatch batch) {
+    private void assertFinishedStockHoldsClear(String factoryId, FinishedGoodsBatch batch, SampleReturnScan scan) {
         if (finishedGoodsRecallGuard.hasRecallRecord(batch) || FinishedGoodsBatch.Status.FROZEN.equals(batch.getStatus())) {
-            throw recallHold(batch.getBatchNumber());
+            if (scan == null) {
+                throw recallHold(batch.getBatchNumber());
+            }
+            scan.quarantine = true; // 召回中: 退样记回隔离; 偏离仍要往下查, 有就 409
         }
         assertNoOpenDeviation(openDeviations(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS,
                 null, null, batch), batch.getBatchNumber());
         var releases = recordRepo.findByTarget(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS, batch.getId());
-        if (FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus())
-                || FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus())
-                || (!releases.isEmpty() && QcReleaseRecord.Decision.REJECTED.equals(releases.get(0).getDecision()))) {
+        boolean rejected = FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus())
+                || (!releases.isEmpty() && QcReleaseRecord.Decision.REJECTED.equals(releases.get(0).getDecision()));
+        if (scan != null && rejected && (batch.getId().equals(scan.rootId) || (batch.getProductionPlanId() != null
+                && scan.ownPlans.contains(batch.getProductionPlanId())))) {
+            scan.quarantine = true; // 本批 / 本计划的成品判了不合格 = 质检失败
+        } else if (FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus()) || rejected) {
             throw qualityHold(batch.getBatchNumber());
         }
     }
 
-    private void assertLineageNodeHoldsClear(String factoryId, LineageNode node) {
+    private void assertLineageNodeHoldsClear(String factoryId, LineageNode node, SampleReturnScan scan) {
         switch (node.type()) {
             case NODE_FINISHED_BATCH -> finishedGoodsRepo.findByFactoryIdAndIdIn(factoryId, List.of(node.id()))
-                    .forEach(stock -> assertFinishedStockHoldsClear(factoryId, stock));
+                    .forEach(stock -> assertFinishedStockHoldsClear(factoryId, stock, scan));
             case NODE_PRODUCTION_BATCH -> productionBatchRepo.findByIdAndFactoryId(Long.valueOf(node.id()), factoryId)
                     .ifPresent(production -> {
                         if (finishedGoodsRecallGuard.hasProductionRecall(factoryId, production.getId())) {
-                            throw recallHold(production.getBatchNumber());
+                            if (scan == null) {
+                                throw recallHold(production.getBatchNumber());
+                            }
+                            scan.quarantine = true; // 召回中; 偏离 / 待检仍按下面判
                         }
                         if (releaseBlocker != null) {
                             assertNoOpenDeviation(releaseBlocker.openDeviationsForProduction(factoryId, production),
                                     production.getBatchNumber());
                         }
                         QualityStatus quality = production.getQualityStatus();
-                        if (quality != null && (quality.isDispositionLocked()
+                        boolean ownPlanFailed = scan != null && quality != null && quality.isDispositionLocked()
+                                && production.getProductionPlanId() != null
+                                && scan.ownPlans.contains(production.getProductionPlanId());
+                        if (ownPlanFailed) {
+                            scan.quarantine = true; // 本计划生产批次质检不合格 = 计划质检失败, 不是上游扣留
+                        } else if (quality != null && (quality.isDispositionLocked()
                                 || quality == QualityStatus.PENDING_INSPECTION || quality == QualityStatus.INSPECTING
                                 || quality == QualityStatus.NEEDS_REVIEW)) {
                             throw qualityHold(production.getBatchNumber());
