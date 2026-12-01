@@ -445,7 +445,11 @@ class Orchestrator:
                 }
             trace.setdefault("decisionAttempts", []).append(attempt)
 
-        restricted = purpose_enabled and purpose != RequestPurpose.CURRENT
+        # purpose None = 目的这一步没出结果 (失败/空/超时/坏 JSON), 不是「判成不是当前任务」。
+        # 已选中的业务意图此时不压成澄清, 照常交给后续写前确认; 没选中时保持原来的保守追问。
+        purpose_unavailable = purpose_enabled and purpose is None
+        restricted = (purpose_enabled and purpose != RequestPurpose.CURRENT
+                      and not (purpose_unavailable and selected is not None))
         if restricted:
             # Keep a second purpose classification from authorizing a write on a wide retry.
             state["purposeRestricted"] = True
