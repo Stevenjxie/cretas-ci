@@ -52,6 +52,18 @@ NONE_REPLY = "这句话我没对上系统里的功能，所以先不做任何操
 # 合并理解判为取消 (CANCEL): 不执行, 也不追问。
 CANCEL_REPLY = "好的，这件事先不办了。需要时再告诉我。"
 
+# REPORT-WORK-CLARIFY-1201: 「判断用户目的」这一步不可用 (失败 / 空 / 超时 / 坏 JSON, purpose is None) 时,
+# 只有这些已选中的报工写意图照常交给 Java, 其余意图仍按受限处理 (fail closed: 写意图压成澄清, 读意图只读)。
+# 判断依据是决策层已选定的意图码, 不看原句 (⛔ 不是句子规则, 不加正则 / 关键词)。
+# 出处: Java IntentKnowledgeBase phraseToIntentMapping「我要报工 / 我想报工 / 报工，产量」一组 → WORK_PROCESS_TASK_COMPLETE
+#      (Steve 2026-11-14 一线报工); 一线默认开放写 FrontlineAiWriteGrantService.PRODUCTION_LINE;
+#      权限码 production:read_write (V20261119_88__write_intents_required_permission.sql)。
+# 安全理由: 放行只是把意图交给 Java, 不在这里写入。Java 执行期先过意图权限闸 (无权 ⇒ NO_PERMISSION),
+#      再按 WriteGuardService.isWriteIntent (码含 _COMPLETE) 出显式写确认卡 / 先列可选工序 (ServerConfirmationMarker 只能
+#      由服务端写确认铸出, 调用方上下文里的确认字段被 withoutCallerConfirmation 剥掉), 未确认不调写工具。
+# ⛔ 扩这个集合前先确认新意图同样只能经服务端写确认落库。
+PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS = frozenset({"WORK_PROCESS_TASK_COMPLETE"})
+
 logger = logging.getLogger(__name__)
 
 
@@ -446,10 +458,18 @@ class Orchestrator:
             trace.setdefault("decisionAttempts", []).append(attempt)
 
         # purpose None = 目的这一步没出结果 (失败/空/超时/坏 JSON), 不是「判成不是当前任务」。
-        # 已选中的业务意图此时不压成澄清, 照常交给后续写前确认; 没选中时保持原来的保守追问。
-        purpose_unavailable = purpose_enabled and purpose is None
+        # 只有已选中的报工写意图 (PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS) 不压成澄清, 交给 Java 写确认;
+        # 其余意图 (含读意图) 照旧受限: 读走 purposeReadOnly, 写压成澄清, 没选中时保守追问。
+        unavailable_write_pass = (purpose_enabled and purpose is None
+                                  and selected in PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS
+                                  and _is_write_row(by_code[selected]))
         restricted = (purpose_enabled and purpose != RequestPurpose.CURRENT
-                      and not (purpose_unavailable and selected is not None))
+                      and not unavailable_write_pass)
+        if unavailable_write_pass:
+            # 可观测点: 本轮是「目的不可用 + 报工」放行, 交给 Java 写确认 (不是目的判成现在办)。
+            if result.timingMs is None:
+                result.timingMs = {}
+            result.timingMs["purposeUnavailableWriteToConfirm"] = 1
         if restricted:
             # Keep a second purpose classification from authorizing a write on a wide retry.
             state["purposeRestricted"] = True
