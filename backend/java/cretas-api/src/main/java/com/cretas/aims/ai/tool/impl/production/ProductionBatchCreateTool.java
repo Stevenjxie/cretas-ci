@@ -389,6 +389,9 @@ public class ProductionBatchCreateTool extends AbstractBusinessTool {
                     vc.maxAllowed.stripTrailingZeros().toPlainString(),
                     vc.totalDemand.stripTrailingZeros().toPlainString(),
                     vc.inProgress.stripTrailingZeros().toPlainString()));
+            // B285-N1: a refused create only explains the refusal. Borrowing (this time or by switch) can only
+            // lower maxAllowed, so asking either question here would mislead; the policy line stays.
+            vc.wipQuestions = List.of();
             ProductionWipOverflowPolicy.appendText(text, vc.wipPolicy, vc.wipExcess.signum() > 0, vc.wipQuestions);
             vc.errorResult = buildErr(text.toString(), "QUANTITY_EXCEEDS_MAX");
             vc.errorResult.put("maxAllowed", vc.maxAllowed);

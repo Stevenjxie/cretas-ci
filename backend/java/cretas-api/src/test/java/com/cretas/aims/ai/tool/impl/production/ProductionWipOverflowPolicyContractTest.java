@@ -219,14 +219,23 @@ class ProductionWipOverflowPolicyContractTest {
     }
 
     @Test
-    void refusedOverMaxCreateStillStatesThePolicy() throws Exception {
+    void refusedOverMaxCreateExplainsTheRefusalAndAsksNothing() throws Exception {
         switchState(false);
         Map<String, Object> params = new HashMap<>(Map.of("productTypeId", PRODUCT, "quantity", 90));
-        JsonNode refused = previewRaw(admin, params);
-        assertThat(refused.path("code").asText()).isEqualTo("QUANTITY_EXCEEDS_MAX");
-        assertPolicy(refused, "ownOrderOnly", "default");
-        assertThat(questionIds(refused)).hasSize(2);
-        assertThat(refused.path("message").asText()).contains("只抵本单（默认）");
+        // Borrowing could only lower the 75 cap, so a refusal must not offer it (this time or by switch).
+        for (AuthenticatedActor actor : List.of(admin, allViewer)) {
+            JsonNode refused = previewRaw(actor, params);
+            assertThat(refused.path("code").asText()).isEqualTo("QUANTITY_EXCEEDS_MAX");
+            assertThat(refused.path("maxAllowed").decimalValue()).isEqualByComparingTo("75");
+            assertPolicy(refused, "ownOrderOnly", "default");
+            assertThat(questionIds(refused)).as(refused.toString()).isEmpty();
+            assertThat(refused.path("message").asText())
+                    .contains("超过当前净缺量上限 75", "只抵本单（默认）")
+                    .doesNotContain("本次是否把超出部分挪去抵其他订单", "以后是否自动开启", "需管理员开启");
+        }
+        // Positive control: the same subject below the cap still gets both questions.
+        assertThat(questionIds(preview(admin, Map.of()))).containsExactly(
+                ProductionWipOverflowPolicy.QUESTION_THIS_TIME, ProductionWipOverflowPolicy.QUESTION_ENABLE_DEFAULT);
     }
 
     @Test
