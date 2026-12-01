@@ -330,6 +330,10 @@ class PlatformFactoryAiAnalysisContractTest {
         ReflectionTestUtils.setField(enterprise, "llmCostScope", costScope);
         ReflectionTestUtils.setField(enterprise, "aiAccessAudit", aiAudit);
         ReflectionTestUtils.setField(enterprise, "llmEgressGuard", guard);
+        // Production autowires the real (required) row scope; super_admin bypasses it before the resolver/jdbc.
+        ReflectionTestUtils.setField(enterprise, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(
+                mock(com.cretas.aims.security.DataScopeResolver.class),
+                mock(org.springframework.jdbc.core.JdbcTemplate.class)));
 
         PlatformFactoryControlAuthority authority = new PlatformFactoryControlAuthority(factories, admins,
                 mock(FactoryFeatureMenuWriteLock.class));
