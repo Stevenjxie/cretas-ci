@@ -121,7 +121,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         properties = {
                 "cretas.jwt.secret=embedded-tomcat-test-secret-0123456789-0123456789-0123456789",
                 "cretas.auth.phone-registration-enabled=true",
-                "spring.main.banner-mode=off"
+                "spring.main.banner-mode=off",
+                // @AutoConfigureMockMvc imports SecurityAutoConfiguration. Production excludes it in every profile
+                // (application.properties), but CI runs -Dspring.profiles.active=test, whose exclude list only names
+                // Redis; Boot's default CSRF chain then rejects MockMvc writes with an empty 403 before the app's
+                // interceptors run. Pin the production list so the denials asserted below are the application's own.
+                "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration,"
+                        + "org.springframework.boot.actuate.autoconfigure.security.servlet.ManagementWebSecurityAutoConfiguration"
         })
 @DisplayName("A platform role cannot sit under a factory")
 @AutoConfigureMockMvc
