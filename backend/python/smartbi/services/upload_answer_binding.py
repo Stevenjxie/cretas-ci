@@ -483,8 +483,14 @@ def _as_pie(chart, selection, result):
     if not 2 <= len(values) <= PIE_MAX_SLICES or len(values) != len(labels) or any(
             value is None or float(value) < 0 for value in values):
         return chart
-    if not all(fact.operation == "share" or any(
-            extra.operation == "share" for extra in result.supplemental_facts.get(fact.id, ())) for fact in groups):
+    shares = [fact if fact.operation == "share" else next(
+        (extra for extra in result.supplemental_facts.get(fact.id, ()) if extra.operation == "share"), None)
+        for fact in groups]
+    if any(share is None or share.value is None for share in shares):
+        return chart
+    # A pie claims its slices are the whole. A cut result (top N) or shares over a larger denominator would
+    # redraw the parts as a different whole (50/30 of 100 shown as 62.5/37.5), contradicting the text.
+    if result.group_count != result.group_shown or abs(sum(float(share.value) for share in shares) - 1) > 0.01:
         return chart
     title = chart.get("title")
     return {"type": "pie", "title": title, "option": {

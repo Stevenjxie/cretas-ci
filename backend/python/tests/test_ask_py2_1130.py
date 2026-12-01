@@ -95,6 +95,28 @@ async def test_pie_field_on_a_plan_without_shares_draws_no_pie(monkeypatch):
     assert [chart["type"] for chart in done["charts"]] == ["bar"]
 
 
+THREE = [
+    {"日期": "2026-10-01", "产品": "Alpha", "产量": 50.0},
+    {"日期": "2026-10-02", "产品": "Beta", "产量": 30.0},
+    {"日期": "2026-10-03", "产品": "Gamma", "产量": 20.0},
+]
+TOP2_PIE = {**PIE, "sort_by": "产量", "order": "desc", "limit": 2}
+
+
+@pytest.mark.parametrize("plan,chart", [(TOP2_PIE, "bar"), (PIE, "pie")])
+async def test_pie_only_when_the_slices_are_the_whole(monkeypatch, plan, chart):
+    # Review of ASK-PY-INTEG-1300-FIX-1201: a top-N share result drawn as a pie showed 62.5%/37.5% while the
+    # text said 50%/30%. A cut result keeps the bar; the same table with every group still draws the pie.
+    events, done, prose, _ = await post(monkeypatch, "产量前两名的产品各占多少，用饼图显示", THREE,
+                                        locale="zh-CN", plans=[plan])
+    assert_complete(events, done)
+    assert "50.00%" in done["answer"] and "30.00%" in done["answer"], done["answer"]
+    [drawn] = done["charts"]
+    assert drawn["type"] == drawn["option"]["series"][0]["type"] == chart, drawn
+    if chart == "bar":
+        assert drawn["option"]["xAxis"]["data"] == ["Alpha", "Beta"]
+
+
 def test_chart_field_is_presentation_only_and_kept_only_for_pie():
     kept = validate_plan(dict(PIE), FRAME)
     assert kept["chart"] == "pie"
