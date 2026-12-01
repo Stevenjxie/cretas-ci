@@ -72,6 +72,10 @@ public class CustomerServiceImpl implements CustomerService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
+    /** SEC-CUST-ASSIGN-SALES-1202: 改业务员时校验新业务员属本厂且在职。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.repository.UserRepository userRepository;
+
     // Manual constructor (Lombok @RequiredArgsConstructor not working)
     public CustomerServiceImpl(CustomerRepository customerRepository, CustomerMapper customerMapper,
                               com.cretas.aims.utils.ExcelUtil excelUtil) {
@@ -762,6 +766,16 @@ public class CustomerServiceImpl implements CustomerService {
 
         if (!factoryId.equals(customer.getFactoryId())) {
             throw new BusinessException(403, "无权操作此客户 (跨工厂访问被拒)");
+        }
+        // SEC-CUST-ASSIGN-SALES-1202: SELF/部门范围只能改自己范围内的客户 (与客户详情/PUT 同一措辞 403)。
+        if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer,
+                businessRowScope.recordCreatorIds(factoryId))) {
+            throw new BusinessException(403, "该记录不在当前账号的数据范围内");
+        }
+        // 新业务员必须是本厂、在职 (未删除由 User @Where 保证) 的账号; 跨厂 / 不存在 / 已停用 -> 400 点名。
+        if (newSalesUserId == null || userRepository.findByIdAndFactoryId(newSalesUserId, factoryId)
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive())).isEmpty()) {
+            throw new BusinessException(400, "业务员 id=" + newSalesUserId + " 不是本工厂的在职账号, 请重新选择业务员");
         }
 
         Long previous = customer.getAssignedSalesUserId();
