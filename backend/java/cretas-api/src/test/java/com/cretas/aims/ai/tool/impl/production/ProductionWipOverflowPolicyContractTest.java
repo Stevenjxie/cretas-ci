@@ -138,6 +138,14 @@ class ProductionWipOverflowPolicyContractTest {
                 ProductionWipOverflowPolicy.NOTICE_NEEDS_ADMIN);
         assertThat(lastMessage).contains("需管理员开启").doesNotContain("以后是否自动开启");
 
+        // Negative control with the switch OFF: a narrowed user also carries attributed excess (the other user's
+        // 150 is excess against its own orders), but borrowing can never apply to it, so it is asked nothing.
+        JsonNode own = demandData(first, Map.of());
+        assertPolicy(own, "ownOrderOnly", "default");
+        assertThat(questionIds(own)).as(own.toString()).isEmpty();
+        assertThat(lastMessage).doesNotContain("本次是否把超出部分挪去抵其他订单", "以后是否自动开启", "需管理员开启");
+        assertThat(questionIds(preview(first, Map.of()))).isEmpty();
+
         // Batch-create preview under ALL: the same 125 and the same questions.
         JsonNode preview = preview(admin, Map.of());
         assertThat(preview.path("maxAllowed").decimalValue()).isEqualByComparingTo("75");
