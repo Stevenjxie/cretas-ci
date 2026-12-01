@@ -514,6 +514,10 @@ public class SupplierController {
 
     /**
      * 获取有欠款的供应商
+     *
+     * <p>SEC-AMOUNT-TOTALS2-1201: 本端点没有 {@code @RequirePermission} (供应商名单读对所有角色开放, Bug #318),
+     * {@code creditLimit} / {@code currentBalance} 与 {@code /{supplierId}/statistics} 同一判定
+     * ({@code counterpartyOrDenied(..).wholeFactory()}), 不满足置空。</p>
      */
     @GetMapping("/outstanding-balance")
     @Operation(summary = "获取有欠款的供应商", description = "获取所有存在未结清欠款的供应商列表")
@@ -522,6 +526,7 @@ public class SupplierController {
             @PathVariable @NotBlank String factoryId) {
 
         List<SupplierDTO> suppliers = supplierService.getSuppliersWithOutstandingBalance(factoryId);
-        return ApiResponse.success(suppliers);
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.outstandingSuppliers(suppliers, access));
     }
 }

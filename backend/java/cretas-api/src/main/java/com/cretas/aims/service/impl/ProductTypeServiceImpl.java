@@ -1054,11 +1054,14 @@ public class ProductTypeServiceImpl implements ProductTypeService {
 
     @Override
     public String previewGeneratedCode(String factoryId, String productCategory,
-                                       String customerId, String relatedCustomer) {
+                                       String customerId, String relatedCustomer, List<Long> customerOwners) {
         // 优先用 customerId 解析客户名 (与表单的 entity link 对齐); 解析不到则用传入的 relatedCustomer 名后备
+        // SEC-SKU-WEB-1201: 范围外的客户算「解析不到」(BusinessRowScope.isCustomerVisible), 首字母不外泄
         String customerName = relatedCustomer;
         if (customerId != null && !customerId.trim().isEmpty()) {
             customerName = customerRepository.findByIdAndFactoryId(customerId, factoryId)
+                    .filter(c -> customerOwners == null
+                            || com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, customerOwners))
                     .map(c -> c.getName())
                     .orElse(relatedCustomer);
         }

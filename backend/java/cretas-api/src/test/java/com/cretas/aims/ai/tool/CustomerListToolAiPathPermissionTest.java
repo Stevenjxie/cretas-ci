@@ -490,7 +490,8 @@ class CustomerListToolAiPathPermissionTest {
             "shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。",
             "customer_stats",
             "默认分支是 getOverallCustomerStatistics + 两张分布表 —— 那三个 HTTP 端点按档 C 留开; "
-                    + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式",
+                    + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式; "
+                    + "传 customerId 的分支已按 /{id}/statistics 同一判定+投影隐藏余额/账本金额 (SEC-CUSTSTATS-1201)",
             "customer_tracking_recent_query",
             "必须先有 customerId 才能反查出一个名字 (⛔ 不能枚举); 主载荷是跟进记录, 属另一个域",
             "customer_quality_standard",
@@ -513,7 +514,8 @@ class CustomerListToolAiPathPermissionTest {
             "召回通知: 客户集合来自**该批次的出货记录**而不是客户表枚举, 只回 customerCount + sampleNames; "
                     + "⛔ 挂销售/财务码会打断食安召回这条安全关键链",
             "sku_assemble",
-            "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字 -> 现 activeCustomerCount); "
+            "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字; SEC-CUSTSTATS-SKU-1201 起 "
+                    + "activeCustomerCount 也去掉, 客户只在调用者可见范围内按 id / 唯一精确全名解析); "
                     + "工具按 App SKU 组装接口同门 (production:read_write | rd:read_write, GatedData RULED 钉住), "
                     + "不挂销售/财务码: 那会改变「谁能建 SKU」, 裁定不管那件事");
 

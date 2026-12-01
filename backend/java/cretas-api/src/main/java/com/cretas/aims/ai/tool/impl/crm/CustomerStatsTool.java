@@ -1,11 +1,15 @@
 package com.cretas.aims.ai.tool.impl.crm;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.CustomerService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.lang.reflect.RecordComponent;
 import java.util.*;
 
 /**
@@ -25,6 +29,12 @@ public class CustomerStatsTool extends AbstractBusinessTool {
 
     @Autowired
     private CustomerService customerService;
+
+    @Autowired(required = false)
+    private ArApAmountAccess arApAmountAccess;
+
+    @Autowired(required = false)
+    private BusinessRowScope counterpartyRowScope;
 
     @Override
     public String getToolName() {
@@ -91,16 +101,25 @@ public class CustomerStatsTool extends AbstractBusinessTool {
             if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer, owners))
                 return buildSimpleResult("未找到可访问的客户", Map.of());
             // 查询单个客户统计
+            // SEC-CUSTSTATS-1201: same decision and projection as GET /customers/{id}/statistics
+            // (CustomerController#getCustomerStatistics) — balances only for whole-factory AR/AP scope,
+            // ledger (pendingCollection/receivedAmount) only when canViewCounterpartyLedger. ⛔ never the raw map.
             Map<String, Object> customerStats = customerService.getCustomerStatistics(factoryId, customerId);
+            var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+            var projected = CounterpartyStatisticsResponse.Customer.from(customerStats, access,
+                    ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope));
             result.put("customerId", customerId);
-            result.put("customerStatistics", customerStats);
+            result.put("customerStatistics", withoutHiddenFields(projected));
             result.put("type", "INDIVIDUAL");
             log.info("客户统计查询完成 - 客户ID: {}", customerId);
         } else {
             businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
             // 查询整体统计
+            // SEC-CUSTSTATS-TOTALS-1201: same decision + projection as GET /customers/overall-statistics —
+            // the factory-wide balance totals only for whole-factory AR/AP scope, omitted otherwise.
             Map<String, Object> overallStats = customerService.getOverallCustomerStatistics(factoryId);
-            result.put("overallStatistics", overallStats);
+            result.put("overallStatistics", CounterpartyStatisticsResponse.customerOverall(overallStats,
+                    ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
             result.put("type", "OVERALL");
 
             if (includeRatingDistribution) {
@@ -117,6 +136,23 @@ public class CustomerStatsTool extends AbstractBusinessTool {
         }
 
         return result;
+    }
+
+    /**
+     * The web response omits hidden (null) fields; the AI result must not carry them as keys either,
+     * so the model cannot read "currentBalance: null" as "balance is zero".
+     */
+    private static Map<String, Object> withoutHiddenFields(CounterpartyStatisticsResponse.Customer projected) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (RecordComponent component : CounterpartyStatisticsResponse.Customer.class.getRecordComponents()) {
+            try {
+                Object value = component.getAccessor().invoke(projected);
+                if (value != null) out.put(component.getName(), value);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("customer statistics projection unreadable: " + component.getName(), e);
+            }
+        }
+        return out;
     }
 
     /** spec §8.2 只读查询, 无副作用 */
