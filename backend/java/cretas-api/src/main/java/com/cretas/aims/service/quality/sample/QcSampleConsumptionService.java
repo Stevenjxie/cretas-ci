@@ -228,6 +228,7 @@ public class QcSampleConsumptionService {
                 .movementType(QcSampleStockMovement.REVERSAL)
                 .quantity(original.getQuantity().negate())
                 .reversalOfId(original.getId())
+                .returnQuarantined(posting.returnQuarantined() ? Boolean.TRUE : null)
                 .build());
         c.setStatus(Status.REVERSED);
         c.setClosedBy(operatorId);

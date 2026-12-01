@@ -96,6 +96,13 @@ public class QcSampleStockMovement extends BaseEntity {
     @Column(name = "reversal_of_id")
     private Long reversalOfId;
 
+    /**
+     * 仅冲销: 这次退样把已用完的原料 / 在制批次记回了不良品隔离 (召回或本计划质检不合格) ⇒ true; 其余 null。
+     * 判定当时写下, 之后不改; 报损审批只认带这个标记的冲销 (QC-B290-N3-R2 B-1)。
+     */
+    @Column(name = "return_quarantined")
+    private Boolean returnQuarantined;
+
     @Column(name = "operator_id", nullable = false)
     private Long operatorId;
 

@@ -219,6 +219,45 @@ class TransferOutHoldPostgresContractTest {
         assertThat(fgCount(targetFactory)).isEqualTo(targetBatchesBefore);
     }
 
+    /**
+     * QC-B290-N3-R2 F-2 (Steve 12-01 定 B) 真实调拨入口: 成品血缘上游的在制批次是退样隔离 (DEFECTIVE, 报损前)
+     * ⇒ 跨厂调出 409 带提示、源批次不动、调入方不建批; 退回量全部报损后转为报废 (SCRAPPED) ⇒ 照常调出、调入方 +1。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"DEFECTIVE", "SCRAPPED"})
+    @DisplayName("N3-R2 F-2: 上游在制批次退样隔离未报损 ⇒ 跨厂调出 409; 全部报损转报废 ⇒ 放行")
+    void crossFactoryTransferBlockedByUpstreamWipSampleReturnQuarantineUntilWrittenOff(String wipStatus) {
+        String stockId = fgBatch(sourceFactory, sourceWarehouse, "FG-WIP", "20", 180);
+        long producer = productionBatch("FG-PLAN-" + sourceFactory);
+        String wip = materialBatch(sourceFactory, sourceSecondWarehouse, wipStatus, "2", 30);
+        long wipProducer = productionBatch("WIP-PLAN-" + sourceFactory);
+        assertThat(jdbc.update("UPDATE material_batches SET source_doc_type = 'PRODUCTION_BATCH', source_doc_id = ?,"
+                + " used_quantity = receipt_quantity WHERE id = ?", String.valueOf(wipProducer), wip)).isEqualTo(1);
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        insertRow("batch_lineage_edges", Map.of("id", UUID.randomUUID().toString(), "factory_id", sourceFactory,
+                "edge_type", "WIP_CONSUME", "source_type", "MATERIAL_BATCH", "source_id", wip,
+                "target_type", "PRODUCTION_BATCH", "target_id", String.valueOf(producer)));
+        String transferId = transfer(sourceFactory, targetFactory, TransferItemType.FINISHED_GOODS, "6", stockId);
+        long targetBatchesBefore = fgCount(targetFactory);
+
+        if ("SCRAPPED".equals(wipStatus)) {
+            shipReceiveConfirm(transferId);
+            assertThat(shipped(stockId)).isEqualByComparingTo("6");
+            assertThat(fgCount(targetFactory)).isEqualTo(targetBatchesBefore + 1);
+        } else {
+            assertThatThrownBy(() -> transferService.shipTransfer(sourceFactory, transferId, sourceUser))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo(QcReleaseService.CODE_BLOCKED_BY_QC_FAILED);
+                        assertThat(e.getMessage()).contains(wip);
+                        assertThat(e.getActionHint()).contains("改选其他可用批次");
+                    });
+            assertThat(shipped(stockId)).isEqualByComparingTo("0");
+            assertThat(transferStatus(transferId)).isEqualTo("APPROVED");
+            assertThat(fgCount(targetFactory)).isEqualTo(targetBatchesBefore);
+        }
+    }
+
     // ------------------------------------------------------------------ 阴性对照 + 必然读数
 
     @Test

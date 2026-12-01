@@ -90,9 +90,14 @@ class QcSampleStock {
     private final FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     /** 一次扣减或冲销在账上的结果。 */
-    record Posting(BigDecimal before, BigDecimal after, String materialTypeId, String stockActionHint) {
+    record Posting(BigDecimal before, BigDecimal after, String materialTypeId, String stockActionHint,
+                   boolean returnQuarantined) {
         Posting(BigDecimal before, BigDecimal after, String materialTypeId) {
-            this(before, after, materialTypeId, null);
+            this(before, after, materialTypeId, null, false);
+        }
+
+        Posting(BigDecimal before, BigDecimal after, String materialTypeId, String stockActionHint) {
+            this(before, after, materialTypeId, stockActionHint, false);
         }
     }
 
@@ -201,15 +206,17 @@ class QcSampleStock {
                 throw returnBlocked(locked, "的已用量少于要冲销的数量");
             }
             BigDecimal before = batch.getPhysicalQuantity();
+            boolean quarantine = false;
             if (batch.getStatus() == MaterialBatchStatus.USED_UP || batch.getStatus() == MaterialBatchStatus.DEPLETED) {
                 // QC-B290 N3 (Steve 12-01 定 B): 未处理的 CCP 偏离 / 上游扣留 409; 召回或质检不合格恢复为不良品隔离
-                boolean quarantine = qcReleaseService.materialSampleReturnNeedsQuarantine(c.getFactoryId(), batch);
+                quarantine = qcReleaseService.materialSampleReturnNeedsQuarantine(c.getFactoryId(), batch);
                 batch.setStatus(quarantine ? MaterialBatchStatus.DEFECTIVE
                         : MaterialQcRejectionGuard.statusWhenRestored(qcReleaseRepository, timeLimitRepository, batch));
             }
             batch.setUsedQuantity(nz(batch.getUsedQuantity()).subtract(quantity));
             materialBatchRepository.saveAndFlush(batch);
-            return new Posting(before, before.add(quantity), batch.getMaterialTypeId());
+            // N3-R2 B-1: 「这次退样记回了隔离」在这里一次判定, 记在冲销流水上; 报损审批只认这个标记, 不看之后的状态
+            return new Posting(before, before.add(quantity), batch.getMaterialTypeId(), null, quarantine);
         }
         if (locked.row() instanceof FinishedGoodsBatch batch) {
             if (FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus())) {

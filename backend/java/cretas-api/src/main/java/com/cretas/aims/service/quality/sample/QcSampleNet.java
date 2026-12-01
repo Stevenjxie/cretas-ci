@@ -56,10 +56,11 @@ public final class QcSampleNet {
     }
 
     /**
-     * 原料 / 在制批次现在的库存是不是全部来自「退样记回一个已用完的批次」(QC-B290 N3-R2 F-2, Steve 12-01 定 B)。
-     * 从最新流水往回找最近一笔「冲销前余额 ≤ 0」的冲销 (退样把已用完的批次记回来, 即隔离的起点), 把它及之后
-     * 各笔流水带来的余额变化加总; 找得到且 {@code availableBefore} 不超过这个总数 = 这批现有的量全是退回的样品。
-     * 报损审批据此在退回量全部报损后把批次转为已用完, 放行下游; 别的原因的不良品 (没有这样的冲销) 不受影响。
+     * 原料 / 在制批次现在的库存是不是全部来自「退样记回隔离」(QC-B290 N3-R2 F-2, Steve 12-01 定 B)。
+     * 从最新流水往回找最近一笔「冲销前余额 ≤ 0」的冲销 (退样把已用完的批次记回来, 即隔离的起点), 它必须带
+     * 「退样记回隔离」标记 (退样当时判定, B-1); 把它及之后各笔流水带来的余额变化加总, {@code availableBefore}
+     * 不超过这个总数 = 这批现有的量全是退回隔离的样品。报损审批据此在退回量全部报损后把批次转为报废终态, 放行下游;
+     * 别的原因的不良品 (没有带标记的冲销) 不受影响。
      */
     public static boolean stockIsReturnedSampleOnly(QcSampleStockMovementRepository repository, String factoryId,
                                                     String batchId, BigDecimal availableBefore) {
@@ -75,7 +76,9 @@ public final class QcSampleNet {
             gained = gained.add(m.getBalanceAfter().subtract(m.getBalanceBefore()));
             if (com.cretas.aims.entity.quality.QcSampleStockMovement.REVERSAL.equals(m.getMovementType())
                     && m.getBalanceBefore().signum() <= 0) {
-                return availableBefore.compareTo(gained) <= 0;
+                // N3-R2 B-1: 只认退样当时判成隔离、打了标记的那一笔。没标记 = 那次退样恢复成了可用,
+                // 之后变成不良品是别的原因 (AI 判拒收 / 改状态), 不当退样隔离。
+                return Boolean.TRUE.equals(m.getReturnQuarantined()) && availableBefore.compareTo(gained) <= 0;
             }
         }
         return false;

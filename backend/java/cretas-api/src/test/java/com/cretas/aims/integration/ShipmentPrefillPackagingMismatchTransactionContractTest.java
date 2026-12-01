@@ -462,6 +462,55 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         return id;
     }
 
+    /**
+     * QC-B290-N3-R2 F-2 (Steve 12-01 定 B) 真实发货入口: 上游在制批次是退样隔离 (DEFECTIVE, 报损前) ⇒ 发货 409 带提示、
+     * 库存不动; 退回量全部报损后转为报废 (SCRAPPED) ⇒ 同一张发运单发得出去。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"DEFECTIVE", "SCRAPPED"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("N3-R2 F-2: 上游在制批次退样隔离未报损 ⇒ 发货 409; 全部报损转报废 ⇒ 放行")
+    void upstreamWipSampleReturnQuarantineBlocksShipmentUntilWrittenOff(String wipStatus) {
+        noLedgerReservation();
+        String stockId = batch("FG-UP-WIP", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        String ownPlan = "FG-PLAN-" + factoryId;
+        setPlan(stockId, ownPlan);
+        long producer = productionBatch(ownPlan);
+        String wip = wipMaterial(wipStatus, productionBatch("WIP-PLAN-" + factoryId));
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        insertRow("batch_lineage_edges", Map.of("id", UUID.randomUUID().toString(), "factory_id", factoryId,
+                "edge_type", "WIP_CONSUME", "source_type", "MATERIAL_BATCH", "source_id", wip,
+                "target_type", "PRODUCTION_BATCH", "target_id", String.valueOf(producer)));
+
+        if ("SCRAPPED".equals(wipStatus)) {
+            assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+            assertThat(shipped(stockId)).isEqualByComparingTo("6");
+        } else {
+            assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo("QC_RELEASE_BLOCKED_BY_QC_FAILED");
+                        assertThat(e.getMessage()).contains(wip);
+                        assertThat(e.getActionHint()).contains("其他可发批次");
+                    });
+            assertThat(shipped(stockId)).isEqualByComparingTo("0");
+        }
+    }
+
+    /** 在制批次 (生产批次产出, source_doc_type = PRODUCTION_BATCH, 来源生产批次 = producer)。 */
+    private String wipMaterial(String status, long producer) {
+        String id = "WIP-" + UUID.randomUUID().toString().substring(0, 8);
+        insertRow("material_batches", Map.ofEntries(Map.entry("id", id), Map.entry("factory_id", factoryId),
+                Map.entry("batch_number", id), Map.entry("product_type_id", productTypeId),
+                Map.entry("receipt_quantity", new BigDecimal("2")), Map.entry("used_quantity", new BigDecimal("2")),
+                Map.entry("quantity_unit", "kg"), Map.entry("status", status),
+                Map.entry("source_doc_type", "PRODUCTION_BATCH"), Map.entry("source_doc_id", String.valueOf(producer)),
+                Map.entry("unit_price", 1)));
+        return id;
+    }
+
     private String material(String status) {
         String id = "RAW-" + UUID.randomUUID().toString().substring(0, 8);
         insertRow("material_batches", Map.of("id", id, "factory_id", factoryId, "batch_number", id,

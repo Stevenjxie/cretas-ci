@@ -224,6 +224,8 @@ class QcSampleConsumptionPostgresContractTest {
     @Autowired private com.cretas.aims.repository.MaterialBatchRepository materialBatches;
     @Autowired private com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository semiTransactions;
     @Autowired private com.cretas.aims.service.quality.QualityDispositionInventoryService dispositionInventory;
+    @Autowired private com.cretas.aims.repository.quality.QcReleaseRecordRepository qcReleaseRecords;
+    @Autowired private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository timeLimitEvents;
     @MockBean private com.cretas.aims.service.quality.FactoryRecallService factoryRecallService;
     @MockBean private ProcessSecretAggregateExclusions aggregateExclusions;
     @MockBean private PermissionService permissionService;
@@ -252,6 +254,11 @@ class QcSampleConsumptionPostgresContractTest {
                     .getContentAsString(StandardCharsets.UTF_8);
             outside.execute(migration);
             outside.execute(migration);   // 可重放
+            // N3-R2 B-1: 冲销流水的「退样记回隔离」标记列, 同样按真迁移建 (可重放)
+            String marker = new ClassPathResource("db/flyway/V20261202_52__qc_sample_movement_return_quarantined.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            outside.execute(marker);
+            outside.execute(marker);
             schemaReady = true;
         }
         outside.execute("TRUNCATE qc_sample_stock_movements, qc_sample_consumptions, finished_goods_batches, "
@@ -1043,17 +1050,56 @@ class QcSampleConsumptionPostgresContractTest {
         assertDownstreamBlocked();
 
         disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "1"), 7, "财务", "finance_manager");
-        assertThat(wipState("WIP-F2")).isEqualTo("2|USED_UP");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
         assertDownstreamClear();
     }
 
-    /** N3-R2 F-2 (Steve 12-01 定 B) 报损后: 退回量一次全部报损 ⇒ 批次转为已用完, 下游放行。只这一条期望随裁定变。 */
+    /**
+     * N3-R2 F-2 (Steve 12-01 定 B) 报损后: 退回量一次全部报损 ⇒ 批次转为报废 (真终态), 下游放行。只这一条期望随裁定变。
+     * 报废后 AI 放行工具也不能把它放回可用 (终态拒绝, 状态不动)。
+     */
     @Test
-    void downstreamIsReleasedOnceTheReturnedSampleIsWrittenOff() {
+    void downstreamIsReleasedOnceTheReturnedSampleIsWrittenOff() throws Exception {
         quarantinedWipWithDownstream();
         disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "2"), 7, "财务", "finance_manager");
-        assertThat(wipState("WIP-F2")).isEqualTo("2|USED_UP");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
         assertDownstreamClear();
+
+        assertThatThrownBy(() -> releaseDecision("WIP-F2", "RELEASED"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("终态");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
+    }
+
+    /**
+     * N3-R2 审查 B-1: 退样当时恢复成可用 (冲销流水没有隔离标记), 之后被 AI 放行工具判拒收或经共用翻转改成不良品
+     * (都不留质检放行记录) ⇒ 库存虽然全是退回的样品, 全部报损后仍是不良品, 下游照旧 409。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"AI_RELEASE_DECISION_TOOL", "SHARED_MATERIAL_FLIP"})
+    void batchTurnedDefectiveAfterAPlainSampleReturnStaysDefectiveAfterWriteOff(String path) throws Exception {
+        material("WIP-F2", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("f2-plain", StockType.MATERIAL_BATCH, "WIP-F2", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        assertThat(wipState("WIP-F2")).isEqualTo("2|USED_UP");
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(wipState("WIP-F2")).isEqualTo("0|AVAILABLE");
+        assertThat(returnQuarantinedMarks("WIP-F2")).containsExactly("null");
+
+        if ("AI_RELEASE_DECISION_TOOL".equals(path)) {
+            releaseDecision("WIP-F2", "REJECTED");
+        } else {
+            inTx(() -> com.cretas.aims.service.quality.QualityDispositionInventoryService.applyMaterialFlip(
+                    materialBatches, null, this, materialBatches.findByIdAndFactoryId("WIP-F2", FACTORY).orElseThrow(),
+                    com.cretas.aims.entity.enums.MaterialBatchStatus.DEFECTIVE));
+        }
+        assertThat(wipState("WIP-F2")).isEqualTo("0|DEFECTIVE");
+        assertThat(text("SELECT count(*)::text FROM qc_release_records WHERE target_id = 'WIP-F2'")).isEqualTo("0");
+        downstreamOf("WIP-F2");
+        assertDownstreamBlocked();
+
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "2"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|DEFECTIVE");
+        assertDownstreamBlocked();
     }
 
     /** N3-R2 F-2 对照: 批次自己判了不合格 (不是退样隔离) 的不良品, 退回量全部报损后仍是不良品, 下游照旧拦 (原行为)。 */
@@ -1083,7 +1129,50 @@ class QcSampleConsumptionPostgresContractTest {
         quality(504L, "FAILED");
         assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
         assertThat(wipState("WIP-F2")).isEqualTo("0|DEFECTIVE");
+        assertThat(returnQuarantinedMarks("WIP-F2")).containsExactly("true");
         downstreamOf("WIP-F2");
+    }
+
+    /** 这批的冲销流水上「退样记回隔离」标记 (按流水先后; NULL 记为 "null")。 */
+    private static java.util.List<String> returnQuarantinedMarks(String stockId) {
+        return outside.queryForList("SELECT coalesce(return_quarantined::text, 'null') FROM qc_sample_stock_movements"
+                + " WHERE factory_id = ? AND stock_id = ? AND movement_type = 'QC_SAMPLE_CONSUMPTION_REVERSAL' ORDER BY id",
+                String.class, FACTORY, stockId);
+    }
+
+    /** 真走 AI 放行工具 (release_decision) 的执行路径; 权限闸给通过, 放行台账用桩。 */
+    private void releaseDecision(String batchNumber, String decision) throws Exception {
+        var tool = new com.cretas.aims.ai.tool.impl.workdesk.ReleaseDecisionTool();
+        var rbac = org.mockito.Mockito.mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
+        org.mockito.Mockito.when(rbac.hasAnyPermission(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(String[].class))).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "materialBatchRepository", materialBatches);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "rbacGuard", rbac);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "releaseGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.discipline.MaterialBatchReleaseGuard.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "qcReleaseRecordRepository", qcReleaseRecords);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "processTimeLimitEventRepository", timeLimitEvents);
+        java.lang.reflect.Method execute = tool.getClass().getDeclaredMethod("doExecute", String.class,
+                java.util.Map.class, java.util.Map.class);
+        execute.setAccessible(true);
+        java.util.Map<String, Object> context = new java.util.HashMap<>();
+        context.put("factoryId", FACTORY);
+        context.put("userId", OPERATOR);
+        RuntimeException[] thrown = new RuntimeException[1];
+        new TransactionTemplate(transactionManager).executeWithoutResult(state -> {
+            try {
+                execute.invoke(tool, FACTORY, java.util.Map.of("batchNumber", batchNumber, "decision", decision,
+                        "notes", "感官不合格, 拒收"), context);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                thrown[0] = e.getCause() instanceof RuntimeException re ? re : new IllegalStateException(e.getCause());
+                state.setRollbackOnly();
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        if (thrown[0] != null) {
+            throw thrown[0];
+        }
     }
 
     /** WIP →WIP_CONSUME→ 506 (DOWN) →成品 FG-DOWN / →在制 WIP-DOWN。 */

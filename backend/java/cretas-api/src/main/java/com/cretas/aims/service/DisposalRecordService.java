@@ -466,15 +466,16 @@ public class DisposalRecordService implements IDisposalRecordService {
                 // 交接单 11-11 二.1: 数量用尽不盖掉质量结论 (不良品/质检中/过期/报废保持原状态)
                 MaterialBatchStatus exhausted =
                         MaterialBatchStatus.whenExhausted(batch.getStatus(), MaterialBatchStatus.USED_UP);
-                // QC-B290 N3-R2 F-2 (Steve 12-01 定 B): 退样记回已用完批次而成的不良品隔离, 退回量全部报损后
-                // 转为已用完, 下游放行; 报损前 (含只报了一部分) 仍是不良品, 下游继续拦。
-                // 批次自己判过不合格 (质检放行 / 工序超时) 的不良品不在此列, 报损后仍是不良品 (原行为)。
+                // QC-B290 N3-R2 F-2 (Steve 12-01 定 B): 退样记回已用完批次而成的不良品隔离 (冲销流水带标记, B-1),
+                // 退回量全部报损后转为报废 (SCRAPPED, 真终态: 退料 / 盘盈 / 撤回 / 退样都不会把它翻回可用),
+                // 下游放行; 报损前 (含只报了一部分) 仍是不良品, 下游继续拦。
+                // 批次自己判过不合格 (质检放行 / 工序超时 / AI 判拒收等) 的不良品不在此列, 报损后仍是不良品 (原行为)。
                 if (exhausted == MaterialBatchStatus.DEFECTIVE && QcSampleNet.stockIsReturnedSampleOnly(
                         sampleMovementRepository, batch.getFactoryId(), batch.getId(), available)
                         && qcReleaseRecordRepository != null && processTimeLimitEventRepository != null
                         && !com.cretas.aims.service.quality.release.MaterialQcRejectionGuard.rejected(
                                 qcReleaseRecordRepository, processTimeLimitEventRepository, batch)) {
-                    exhausted = MaterialBatchStatus.USED_UP;
+                    exhausted = MaterialBatchStatus.SCRAPPED;
                 }
                 batch.setStatus(exhausted);
             }
