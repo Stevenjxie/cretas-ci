@@ -90,7 +90,11 @@ class QcSampleStock {
     private final FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     /** 一次扣减或冲销在账上的结果。 */
-    record Posting(BigDecimal before, BigDecimal after, String materialTypeId) {}
+    record Posting(BigDecimal before, BigDecimal after, String materialTypeId, String stockActionHint) {
+        Posting(BigDecimal before, BigDecimal after, String materialTypeId) {
+            this(before, after, materialTypeId, null);
+        }
+    }
 
     /** 锁定的库存批次的身份。 */
     record Locked(String batchNumber, String productTypeId, String unit, int scale, Object row) {}
@@ -197,10 +201,13 @@ class QcSampleStock {
                 throw returnBlocked(locked, "的已用量少于要冲销的数量");
             }
             BigDecimal before = batch.getPhysicalQuantity();
-            batch.setUsedQuantity(nz(batch.getUsedQuantity()).subtract(quantity));
             if (batch.getStatus() == MaterialBatchStatus.USED_UP || batch.getStatus() == MaterialBatchStatus.DEPLETED) {
-                batch.setStatus(MaterialQcRejectionGuard.statusWhenRestored(qcReleaseRepository, timeLimitRepository, batch));
+                qcReleaseService.assertMaterialSampleReturnHoldsClear(c.getFactoryId(), batch);
+                MaterialQcRejectionGuard.assertMayBecome(qcReleaseRepository, timeLimitRepository,
+                        batch, MaterialBatchStatus.AVAILABLE);
+                batch.setStatus(MaterialBatchStatus.AVAILABLE);
             }
+            batch.setUsedQuantity(nz(batch.getUsedQuantity()).subtract(quantity));
             materialBatchRepository.saveAndFlush(batch);
             return new Posting(before, before.add(quantity), batch.getMaterialTypeId());
         }
@@ -208,25 +215,35 @@ class QcSampleStock {
             if (FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus())) {
                 throw returnBlocked(locked, "已撤回作废");
             }
-            boolean recalled = finishedGoodsRecallGuard.hasRecallRecord(batch);
+            BigDecimal before = batch.physicalBalance();
+            boolean restoringStock = FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())
+                    && before.add(quantity).signum() > 0;
+            boolean recalled = !restoringStock && finishedGoodsRecallGuard.hasRecallRecord(batch);
             if (FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus()) && (!recalled || disposed(batch))) {
                 throw returnBlocked(locked, "已隔离为不良品");
             }
             if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && disposed(batch)) {
                 throw returnBlocked(locked, "已报损处置完");
             }
-            BigDecimal before = batch.physicalBalance();
+            if (restoringStock) {
+                qcReleaseService.assertFinishedGoodsHoldsClear(c.getFactoryId(), batch);
+            }
             batch.setSampleConsumedQuantity(nz(batch.getSampleConsumedQuantity()).subtract(quantity));
+            String stockActionHint = null;
             if (recalled) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
-            } else if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && batch.physicalBalance().signum() > 0) {
+            } else if (restoringStock) {
                 // 旧批次缺计划或计划已经漂移时，计划级隔离扫不到该成品，不能恢复可售。
-                batch.setStatus(sourceInPlan && planId.equals(batch.getProductionPlanId())
-                        ? qcReleaseService.finishedGoodsStatusAfterSampleReturn(c.getFactoryId(), batch)
-                        : FinishedGoodsBatch.Status.DEFECTIVE);
+                if (sourceInPlan && planId.equals(batch.getProductionPlanId())) {
+                    batch.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+                } else {
+                    batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                    stockActionHint = "该批缺少可核对的生产计划，退样已隔离。请在「成品报损」选择批次 "
+                            + batch.getBatchNumber() + "，提交处置审批。";
+                }
             }
             finishedGoodsRepository.saveAndFlush(batch);
-            return new Posting(before, batch.physicalBalance(), null);
+            return new Posting(before, batch.physicalBalance(), null, stockActionHint);
         }
         SemiFinishedInventory row = (SemiFinishedInventory) locked.row();
         if (SemiFinishedInventory.Status.RETURNED.equals(row.getStatus())) {

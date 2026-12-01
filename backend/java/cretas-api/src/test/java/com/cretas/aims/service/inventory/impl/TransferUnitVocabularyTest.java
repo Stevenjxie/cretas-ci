@@ -142,7 +142,7 @@ class TransferUnitVocabularyTest {
         material.setId(materialTypeId);
         material.setFactoryId(FACTORY);
         material.setUnit("kg");
-        org.mockito.Mockito.when(materialTypeRepository.findById(materialTypeId))
+        org.mockito.Mockito.when(materialTypeRepository.findByIdAndFactoryId(materialTypeId, FACTORY))
                 .thenReturn(java.util.Optional.of(material));
 
         com.cretas.aims.entity.material.MaterialPackagingSpec spec =
@@ -201,7 +201,7 @@ class TransferUnitVocabularyTest {
         material.setId(materialTypeId);
         material.setFactoryId(FACTORY);
         material.setUnit("盒");                 // ← 主档是中文
-        org.mockito.Mockito.when(materialTypeRepository.findById(materialTypeId))
+        org.mockito.Mockito.when(materialTypeRepository.findByIdAndFactoryId(materialTypeId, FACTORY))
                 .thenReturn(java.util.Optional.of(material));
         // 这三个物料在生产库里一条启用中的包装规格都没有
         org.mockito.Mockito.when(specRepository
@@ -244,7 +244,7 @@ class TransferUnitVocabularyTest {
         material.setId(materialTypeId);
         material.setFactoryId(FACTORY);
         material.setUnit("盒");
-        org.mockito.Mockito.when(materialTypeRepository.findById(materialTypeId))
+        org.mockito.Mockito.when(materialTypeRepository.findByIdAndFactoryId(materialTypeId, FACTORY))
                 .thenReturn(java.util.Optional.of(material));
         org.mockito.Mockito.when(specRepository
                         .findByFactoryIdAndMaterialTypeIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(
@@ -278,7 +278,7 @@ class TransferUnitVocabularyTest {
         material.setId(materialTypeId);
         material.setFactoryId(FACTORY);
         material.setUnit("只");
-        org.mockito.Mockito.when(materialTypeRepository.findById(materialTypeId))
+        org.mockito.Mockito.when(materialTypeRepository.findByIdAndFactoryId(materialTypeId, FACTORY))
                 .thenReturn(java.util.Optional.of(material));
         org.mockito.Mockito.when(specRepository
                         .findByFactoryIdAndMaterialTypeIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(

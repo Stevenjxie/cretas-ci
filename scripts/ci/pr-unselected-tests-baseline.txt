@@ -931,7 +931,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/Tra
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferOaApprovalIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferReceiveActualQuantityTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferSameFactoryLifecycleTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferShipBatchSelectionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferSuperAdminSelfApprovalTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferUnitCanonicalizationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferUnitVocabularyTest.java

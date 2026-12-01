@@ -78,7 +78,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -141,7 +140,8 @@ class QcSampleConsumptionPostgresContractTest {
     private static final long STAGE = 11L;
     private static final String SCHEMA = "qc_sample_" + UUID.randomUUID().toString().replace("-", "");
     private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule());
-    /** 独立连接 (autocommit), 只用于准备数据和读回核对。 */
+    /** 独立连接池 (autocommit), 只用于准备数据和读回核对。 */
+    private static com.zaxxer.hikari.HikariDataSource outsidePool;
     private static JdbcTemplate outside;
     private static boolean schemaReady;
 
@@ -153,6 +153,9 @@ class QcSampleConsumptionPostgresContractTest {
             PrimaryDataSourceConfig.class, QcSampleConsumptionController.class, GlobalExceptionHandler.class,
             UnitContractServiceImpl.class, DisposalRecordService.class, DisposalCostAccountingService.class,
             QcReleaseService.class, SemiQcHoldLots.class,
+            com.cretas.aims.service.impl.MaterialBatchServiceImpl.class,
+            com.cretas.aims.mapper.MaterialBatchMapper.class,
+            com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, QualityInspectionServiceImpl.class,
             WastageReportServiceImpl.class, ReturnOrderServiceImpl.class,
             com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.class})
@@ -169,7 +172,13 @@ class QcSampleConsumptionPostgresContractTest {
                 + "?currentSchema=" + SCHEMA + "&stringtype=unspecified";
         String user = System.getenv("CRETAS_WORKFLOW_PG_USER");
         String password = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
-        outside = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+        var config = new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(user);
+        config.setPassword(password);
+        config.setMaximumPoolSize(3);
+        outsidePool = new com.zaxxer.hikari.HikariDataSource(config);
+        outside = new JdbcTemplate(outsidePool);
         outside.execute("CREATE SCHEMA " + SCHEMA);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> user);
@@ -180,7 +189,13 @@ class QcSampleConsumptionPostgresContractTest {
 
     @AfterAll
     static void dropSchema() {
-        outside.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+        if (outsidePool != null) {
+            try {
+                outside.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+            } finally {
+                outsidePool.close();
+            }
+        }
     }
 
     @Autowired private DataSource dataSource;
@@ -193,6 +208,8 @@ class QcSampleConsumptionPostgresContractTest {
     @Autowired private GlobalExceptionHandler exceptionHandler;
     @Autowired private DisposalRecordService disposals;
     @Autowired private QcReleaseService releases;
+    @Autowired private com.cretas.aims.service.MaterialBatchService materialService;
+    @Autowired private com.cretas.aims.repository.UserRepository users;
     @Autowired private ProcessSheetServiceImpl sheet;
     @Autowired private ClerkProcessEntryServiceImpl clerk;
     @Autowired private QualityInspectionServiceImpl inspections;
@@ -212,6 +229,11 @@ class QcSampleConsumptionPostgresContractTest {
     @MockBean private FinishedGoodsFeedService finishedGoodsFeed;
     @MockBean private WipInventoryService wipInventory;
     @MockBean private InventoryLowStockEventPublisher lowStockPublisher;
+    @MockBean private com.cretas.aims.service.FuturePlanMatchingService futurePlanMatchingService;
+    @MockBean private com.cretas.aims.service.warehouse.WarehouseLocationCatalog locationCatalog;
+    @MockBean private com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
+    @MockBean private com.cretas.aims.service.source.SourceIndividualService sourceIndividualService;
+    @MockBean private com.cretas.aims.utils.ExcelUtil excelUtil;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -235,7 +257,7 @@ class QcSampleConsumptionPostgresContractTest {
                 + "batch_lineage_edges, production_reports, user_module_access, raw_material_types, "
                 + "process_sheet_rows, process_sheet_row_change_log, production_plans, product_types, "
                 + "quality_inspections, production_alerts, wastage_reports, return_orders, return_order_items, "
-                + "recall_events, business_links RESTART IDENTITY");
+                + "recall_events, business_links, haccp_monitoring_records RESTART IDENTITY");
         when(aggregateExclusions.forCurrentCaller(anyString(), anyString()))
                 .thenReturn(ProcessSecretAggregateExclusions.Scope.EMPTY);
         when(permissionService.roleHasConfiguredPermission(any(), any(), any())).thenReturn(true);
@@ -614,9 +636,103 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(goodsState("FG-CONTROL")).endsWith("|" + expected);
         assertThat(goodsState("FG-SAMPLED")).endsWith("|DEPLETED");
 
-        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
-        assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|" + expected);
+        if (failed) {
+            assertConflict("QC_RELEASE_BLOCKED_BY_QC_FAILED",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        } else {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+        }
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).hasSize(failed ? 0 : 2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FG-CCP-SAMPLE", "LOT-503"})
+    void openDeviationOnStockOrLineageAncestorBlocksSampleReturnUntilHandled(String affectedBatch) {
+        String id = "FG-CCP-SAMPLE";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("ccp-sample", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        insert("haccp_monitoring_records", cols("factory_id", FACTORY, "checkpoint_id", 1L,
+                "batch_number", affectedBatch, "monitoring_time", java.time.LocalDateTime.now(),
+                "operator_user_id", OPERATOR, "measured_value", 1, "is_deviation", true));
+
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_CCP,
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+
+        outside.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", FACTORY);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void productionRecallFollowsOnlySameFactoryLineage(boolean sameFactory) {
+        String id = "FG-ANCESTOR-RECALL";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("ancestor-recall", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(sameFactory ? FACTORY : OTHER, 503L, id);
+        new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+        assertThat(outside.update("UPDATE business_links SET target_type = 'PRODUCTION_BATCH', target_id = '503'"
+                + " WHERE factory_id = ? AND target_id = ?", FACTORY, id)).isEqualTo(1);
+        if (sameFactory) {
+            assertConflict("QC_SAMPLE_RETURN_RECALL_HOLD",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState(id)).endsWith("|DEPLETED");
+        } else {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).endsWith("|AVAILABLE");
+        }
+    }
+
+    /** QC-B290 B1: 上游原料报废是已处理的终态, 不扣下游成品退样; 冻结待检 / 不良品待处置才扣。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"SCRAPPED", "INSPECTING", "DEFECTIVE"})
+    void upstreamRawMaterialOnlyBlocksSampleReturnWhileUnhandled(String materialStatus) {
+        String id = "FG-RAW-UP";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("raw-upstream", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        material("RAW-UP", FACTORY, "MANUAL_ADJUST", "10", "kg", materialStatus);
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "RAW_TO_PRODUCTION",
+                "source_type", "MATERIAL_BATCH", "source_id", "RAW-UP", "target_type", "PRODUCTION_BATCH",
+                "target_id", "503"));
+
+        if ("SCRAPPED".equals(materialStatus)) {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+        } else {
+            assertConflict("QC_RELEASE_BLOCKED_BY_QC_FAILED",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+            assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void openDeviationBlocksRestoringDepletedWipUntilHandled() {
+        material("WIP-HOLD", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("wip-hold", StockType.MATERIAL_BATCH, "WIP-HOLD", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        insert("haccp_monitoring_records", cols("factory_id", FACTORY, "checkpoint_id", 1L,
+                "batch_number", "LOT-501", "monitoring_time", java.time.LocalDateTime.now(),
+                "operator_user_id", OPERATOR, "measured_value", 1, "is_deviation", true));
+
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_CCP,
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(materialBatches.findByIdAndFactoryId("WIP-HOLD", FACTORY).orElseThrow().getUsedQuantity())
+                .isEqualByComparingTo("2");
+        outside.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", FACTORY);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(materialBatches.findByIdAndFactoryId("WIP-HOLD", FACTORY).orElseThrow().getStatus().name())
+                .isEqualTo("AVAILABLE");
     }
 
     @ParameterizedTest
@@ -634,6 +750,13 @@ class QcSampleConsumptionPostgresContractTest {
                     .isEqualTo(1);
         }
 
+        if ("DEPLETED".equals(recallState)) {
+            assertConflict("QC_SAMPLE_RETURN_RECALL_HOLD",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+            assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+            return;
+        }
         assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
 
         assertThat(goodsState(id)).as("退样过账后的实物与状态")
@@ -672,10 +795,62 @@ class QcSampleConsumptionPostgresContractTest {
         edge(FACTORY, BATCH, "FG-LEGACY");
         View sample = deductGoods("legacy-goods", "FG-LEGACY", "2");
         assertThat(goodsState("FG-LEGACY")).endsWith("|DEPLETED");
-        inspectPlan(true);
-        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        var returned = service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
+        assertThat(returned.status()).isEqualTo(Status.REVERSED);
+        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
         assertThat(goodsState("FG-LEGACY")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
+        assertThat(disposals.getEligibleFinishedGoods(FACTORY)).extracting(DisposalRecordService.EligibleFinishedGoodsBatch::id)
+                .contains("FG-LEGACY");
+        disposals.approveDisposal(FACTORY, disposal("FG-LEGACY", null, "2"), 7, "财务", "finance_manager");
+        assertThat(goodsState("FG-LEGACY")).endsWith("|DEPLETED");
+    }
+
+    @Test
+    void editReceiptBelowUseReturnsConflictAndAnUnchangedReceiptRemainsEditable() {
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg",
+                "tax_treatment", "TAXABLE"));
+        var creator = new com.cretas.aims.entity.User();
+        creator.setFactoryId(FACTORY);
+        creator.setUsername("qc-receipt-editor");
+        creator.setFullName("收货测试员");
+        creator.setPasswordHash("unused-test-value");
+        creator.setIsActive(true);
+        Long creatorId = users.saveAndFlush(creator).getId();
+        material("RAW-EDIT", FACTORY, "MANUAL_ADJUST", "10", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET created_by = ? WHERE factory_id = ? AND id = ?",
+                creatorId, FACTORY, "RAW-EDIT");
+        materialService.useBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("4"));
+        assertConflict("MATERIAL_RECEIPT_BELOW_USED", () -> editReceipt("3"));
+        assertThat(materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow().getReceiptQuantity())
+                .isEqualByComparingTo("10");
+        assertThat(editReceipt("10").getNotes()).isEqualTo("数量回显，更新备注");
+        materialService.adjustBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("1"), "盘点差异", creatorId);
+        assertThat(materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow().getReceiptQuantity())
+                .isEqualByComparingTo("5");
+    }
+
+    @Test
+    void receiptEditWaitsForConcurrentUseAndChecksCommittedUsedQuantity() throws Exception {
+        material("RAW-EDIT", FACTORY, "MANUAL_ADJUST", "10", "kg", "AVAILABLE");
+        Throwable result = afterWaitingForTransaction(
+                () -> {
+                    materialService.useBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("4"));
+                    entityManager.flush();
+                },
+                () -> editReceipt("3"));
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("MATERIAL_RECEIPT_BELOW_USED"));
+        var stored = materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow();
+        assertThat(stored.getUsedQuantity()).isEqualByComparingTo("4");
+        assertThat(stored.getReceiptQuantity()).isEqualByComparingTo("10");
+    }
+
+    private com.cretas.aims.dto.material.MaterialBatchDTO editReceipt(String receipt) {
+        var request = new com.cretas.aims.dto.material.UpdateMaterialBatchRequest();
+        request.setReceiptQuantity(new BigDecimal(receipt));
+        request.setNotes("数量回显，更新备注");
+        return materialService.updateMaterialBatch(FACTORY, "RAW-EDIT", request);
     }
 
     @ParameterizedTest
@@ -685,9 +860,15 @@ class QcSampleConsumptionPostgresContractTest {
         View sample = deductGoods("racing-goods", "FG-1", "2");
         Runnable refund = () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
         Runnable failInspection = () -> inspectPlan(true);
-        assertThat(afterWaitingForTransaction(refundFirst ? refund : failInspection, refundFirst ? failInspection : refund))
-                .isNull();
-        assertThat(goodsState("FG-1")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+        Throwable result = afterWaitingForTransaction(refundFirst ? refund : failInspection, refundFirst ? failInspection : refund);
+        if (refundFirst) {
+            assertThat(result).isNull();
+            assertThat(goodsState("FG-1")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+        } else {
+            assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo("QC_RELEASE_BLOCKED_BY_QC_FAILED"));
+            assertThat(goodsState("FG-1")).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        }
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
     }
 
@@ -1208,6 +1389,14 @@ class QcSampleConsumptionPostgresContractTest {
 
     private static void assertRejected(String code, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getActionHint()).isNotBlank();
+        });
+    }
+
+    private static void assertConflict(String code, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
             assertThat(e.getErrorCode()).isEqualTo(code);
             assertThat(e.getActionHint()).isNotBlank();
         });

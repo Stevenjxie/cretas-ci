@@ -67,6 +67,14 @@ public class TransferServiceImpl implements TransferService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
 
+    /**
+     * QC-B290-R3: 调出前的扣留检查与发货同一口径 ({@code QcReleaseService})。用 ObjectProvider 在调用时取,
+     * 不在建 bean 时互相依赖; 直接 new 的单测没有它, 跳过检查。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.cretas.aims.service.quality.release.QcReleaseService>
+            qcReleaseServiceProvider;
+
     private static final Logger log = LoggerFactory.getLogger(TransferServiceImpl.class);
 
 
@@ -649,13 +657,28 @@ public class TransferServiceImpl implements TransferService {
         return canonicalTransferUnit(factoryId, snapshot != null ? snapshot : item.getUnit());
     }
 
+    /** 本厂查不到的原料 (含别厂的真实 id) 一律同一个响应, 见 normalizeRawTransferPackaging。 */
+    static BusinessException transferMaterialNotFound() {
+        return new BusinessException(404, "调拨原料不存在或不属于当前工厂")
+                .withCode("TRANSFER_MATERIAL_NOT_FOUND")
+                .withHint("请重新选择本厂的原料或包材")
+                .withHintTarget("materialTypeId");
+    }
+
+    /** 本厂 (调出方) 查不到的批次 (含别厂的真实 id) 一律同一个响应, 见 validateBatchForItem。 */
+    static BusinessException transferBatchNotFound() {
+        return new BusinessException(409, "批次不存在或不属于源工厂")
+                .withCode("TRANSFER_SOURCE_BATCH_NOT_FOUND")
+                .withHint("请刷新可用批次列表");
+    }
+
     private void normalizeRawTransferPackaging(
             String factoryId, CreateTransferRequest.TransferItemDTO item, String materialTypeId) {
-        RawMaterialType material = rawMaterialTypeRepository.findById(materialTypeId)
-                .orElseThrow(() -> new BusinessException(404, "调拨原料不存在: " + materialTypeId));
-        if (!factoryId.equals(material.getFactoryId())) {
-            throw new BusinessException(403, "调拨原料不属于当前工厂");
-        }
+        // TRANSFER-PROBE-1201: 只在本厂里找。原先先裸 findById 再比工厂: 别厂真实 id → 403、
+        // 不存在 → 404, 调用方能借此探测别厂原料 id 是否存在。现在两种情形是同一个 404
+        // (同码、同消息、同提示, 消息里不回显 id), 也不再读别厂的原料行。
+        RawMaterialType material = rawMaterialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(TransferServiceImpl::transferMaterialNotFound);
         String baseUnit = canonicalTransferUnit(factoryId, material.getUnit());
         String transactionUnit = canonicalTransferUnit(factoryId, item.getUnit());
         BigDecimal factor = BigDecimal.ONE;
@@ -1523,6 +1546,11 @@ public class TransferServiceImpl implements TransferService {
                 throw new BusinessException(409, "来源批次不属于指定源仓库或不是公司物权原料")
                         .withHint("请核对源仓、批次物权和单位，选择符合条件的批次，不要修改既有库存事实");
             }
+            // QC-B290-R3: 仓内分段发运都是指定批次; 被扣留就 409, 不搬走。
+            BusinessException hold = transferHold(() -> qcReleaseService().assertMaterialBatchHoldsClear(factoryId, batch));
+            if (hold != null) {
+                throw preselectedBatchHeld(hold);
+            }
             BigDecimal available = Optional.ofNullable(batch.getReceiptQuantity()).orElse(BigDecimal.ZERO)
                     .subtract(Optional.ofNullable(batch.getUsedQuantity()).orElse(BigDecimal.ZERO))
                     .subtract(Optional.ofNullable(batch.getReservedQuantity()).orElse(BigDecimal.ZERO));
@@ -1979,6 +2007,10 @@ public class TransferServiceImpl implements TransferService {
             // B1: 若用户预选, 校验该批次有效 + reorder 到队首
             List<MaterialBatch> batches = reorderMaterialBatchesForPreselection(
                     unitMatchedFefoBatches, preselectedBatchId, factoryId, sourceWarehouseId, item);
+            // QC-B290-R3: 被扣留的批次不能调出 (调入方建的新批次查不到本厂的偏离和血缘)。
+            // 指定批次被扣留 → 409; FEFO 候选被扣留 → 跳过, 缺货时在提示里说明。
+            List<String> heldSkipped = new ArrayList<>();
+            batches = withoutHeldMaterialBatches(factoryId, batches, preselectedBatchId, heldSkipped);
 
             // 🔴 2026-08-15: 扣减判据从「账面可用」改成「货架实物」= 账面 − 未小结报工消耗。
             //
@@ -2014,11 +2046,11 @@ public class TransferServiceImpl implements TransferService {
             if (matchingShelfQuantity.compareTo(item.getQuantity()) < 0) {
                 BigDecimal missing = item.getQuantity().subtract(matchingShelfQuantity);
                 throw new BusinessException(409, String.format(
-                        "原料库存不足: %s, 需要 %s, 缺少 %s",
-                        item.getMaterialTypeId(), item.getQuantity(), missing))
-                        .withHint(unsettledBlocked
+                        "原料库存不足: %s, 需要 %s, 缺少 %s%s",
+                        item.getMaterialTypeId(), item.getQuantity(), missing, heldSkippedNote(heldSkipped)))
+                        .withHint((unsettledBlocked
                                 ? "该批次已有报工消耗但尚未做生产小结，货架实物少于账面。请先完成生产小结，或按货架实物量调整调拨数量"
-                                : "请先采购或从其他工厂调入该原料");
+                                : "请先采购或从其他工厂调入该原料") + heldSkippedHint(heldSkipped));
             }
 
             BigDecimal remaining = item.getQuantity();
@@ -2068,11 +2100,11 @@ public class TransferServiceImpl implements TransferService {
                 // 原因不同, 出路就不同 —— 账面为 0 才该去采购; 被未结报工占住时去采购是白跑一趟,
                 // 正确动作是先做生产小结把消耗落账 (或改调较小的量)。不分清楚就是让人做他做不到的事。
                 throw new BusinessException(409, String.format(
-                    "原料库存不足: %s, 需要 %s, 缺少 %s",
-                    item.getMaterialTypeId(), item.getQuantity(), remaining))
-                        .withHint(unsettledBlocked
+                    "原料库存不足: %s, 需要 %s, 缺少 %s%s",
+                    item.getMaterialTypeId(), item.getQuantity(), remaining, heldSkippedNote(heldSkipped)))
+                        .withHint((unsettledBlocked
                                 ? "该批次已有报工消耗但尚未做生产小结，货架实物少于账面。请先完成生产小结，或按货架实物量调整调拨数量"
-                                : "请先采购或从其他工厂调入该原料");
+                                : "请先采购或从其他工厂调入该原料") + heldSkippedHint(heldSkipped));
             }
             // B1: 记录实际首个消耗的批次 (用户指定的 = preselected; 否则 FEFO 选中的).
             if (preselectedBatchId == null && firstConsumedBatchId != null) {
@@ -2091,13 +2123,27 @@ public class TransferServiceImpl implements TransferService {
 
             BigDecimal remaining = item.getQuantity();
             String firstConsumedBatchId = null;
+            // QC-B290-R3: 与发货同一口径的扣留检查, 在改任何数量之前。指定批次被扣留 → 409;
+            // FEFO 候选被扣留 → 跳过换下一批, 缺货时在提示里说明跳过了哪些批。
+            List<String> heldSkipped = new ArrayList<>();
             for (FinishedGoodsBatch batch : batches) {
                 if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
+                BusinessException hold = transferHold(() -> qcReleaseService()
+                        .assertFinishedGoodsHoldsClear(factoryId, batch));
+                if (hold != null) {
+                    if (batch.getId().equals(preselectedBatchId)) {
+                        throw preselectedBatchHeld(hold);
+                    }
+                    log.info("调拨调出跳过被扣留的成品批次: factoryId={}, batchId={}, batchNumber={}, reason={}",
+                            factoryId, batch.getId(), batch.getBatchNumber(), hold.getMessage());
+                    heldSkipped.add(batch.getBatchNumber());
+                    continue;
+                }
                 BigDecimal available = batch.getAvailableQuantity();
                 BigDecimal deduct = remaining.min(available);
                 String sourceUnit = batch.getUnit();
                 if (!intraFactory && deduct.signum() > 0 && !hasText(sourceUnit)) {
-                    sourceUnit = resolveLegacyFinishedGoodsUnit(batch);
+                    sourceUnit = resolveLegacyFinishedGoodsUnit(factoryId, batch);
                     // Updating shippedQuantity validates the source batch as well as the movement.
                     batch.setUnit(sourceUnit);
                 }
@@ -2124,14 +2170,75 @@ public class TransferServiceImpl implements TransferService {
                 // 接收方据单收货 → 库存对不上, 静默数据丢失)。对齐 RAW_MATERIAL 分支: 不足即 409 拦截,
                 // 禁止降级处理 (符合"禁止假数据/静默失败"核心原则 + 出库可靠性红线)。
                 throw new BusinessException(409, String.format(
-                    "成品库存不足: %s, 需要 %s, 缺少 %s",
-                    item.getProductTypeId(), item.getQuantity(), remaining))
-                        .withHint("请先生产入库或减少调拨数量");
+                    "成品库存不足: %s, 需要 %s, 缺少 %s%s",
+                    item.getProductTypeId(), item.getQuantity(), remaining, heldSkippedNote(heldSkipped)))
+                        .withHint("请先生产入库或减少调拨数量" + heldSkippedHint(heldSkipped));
             }
             if (preselectedBatchId == null && firstConsumedBatchId != null) {
                 item.setSourceBatchId(firstConsumedBatchId);
             }
         }
+    }
+
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService() {
+        return qcReleaseServiceProvider == null ? null : qcReleaseServiceProvider.getIfAvailable();
+    }
+
+    /**
+     * QC-B290-R3: 跑一次扣留检查。没扣留返回 null; 被扣留 (409) 返回那个异常由调用方决定跳过还是拒绝;
+     * 其它异常照常抛出。检查只用调出方 factoryId 查本厂批次和本厂血缘, 不跨租户反查。
+     */
+    private BusinessException transferHold(Runnable check) {
+        if (qcReleaseService() == null) {
+            return null;
+        }
+        try {
+            check.run();
+            return null;
+        } catch (BusinessException hold) {
+            if (!Integer.valueOf(409).equals(hold.getCode())) {
+                throw hold;
+            }
+            return hold;
+        }
+    }
+
+    /** 指定的批次被扣留: 保留扣留原因和处理入口, 补上调拨这边的出路。 */
+    private static BusinessException preselectedBatchHeld(BusinessException hold) {
+        String hint = hold.getActionHint();
+        return hold.withHint((hint == null || hint.isBlank() ? "" : hint + "；")
+                + "也可以在调拨单里改选其他可用批次，或不指定批次按先到期先出调出");
+    }
+
+    /** 原料 FEFO 候选去掉被扣留的批次 (指定批次被扣留直接 409)。在任何扣减之前调用。 */
+    private List<MaterialBatch> withoutHeldMaterialBatches(String factoryId, List<MaterialBatch> batches,
+                                                           String preselectedBatchId, List<String> heldSkipped) {
+        List<MaterialBatch> clear = new ArrayList<>(batches.size());
+        for (MaterialBatch batch : batches) {
+            BusinessException hold = transferHold(() -> qcReleaseService()
+                    .assertMaterialBatchHoldsClear(factoryId, batch));
+            if (hold == null) {
+                clear.add(batch);
+                continue;
+            }
+            if (batch.getId().equals(preselectedBatchId)) {
+                throw preselectedBatchHeld(hold);
+            }
+            log.info("调拨调出跳过被扣留的原料批次: factoryId={}, batchId={}, batchNumber={}, reason={}",
+                    factoryId, batch.getId(), batch.getBatchNumber(), hold.getMessage());
+            heldSkipped.add(batch.getBatchNumber());
+        }
+        return clear;
+    }
+
+    private static String heldSkippedNote(List<String> heldSkipped) {
+        return heldSkipped.isEmpty() ? ""
+                : "（另有 " + heldSkipped.size() + " 个批次因质检、CCP 偏离或召回扣留已跳过："
+                        + String.join("、", heldSkipped) + "）";
+    }
+
+    private static String heldSkippedHint(List<String> heldSkipped) {
+        return heldSkipped.isEmpty() ? "" : "；被扣留的批次需先到「质量管理」处理扣留后才能调拨";
     }
 
     /**
@@ -2354,15 +2461,9 @@ public class TransferServiceImpl implements TransferService {
         String sourceFactoryId = transfer.getSourceFactoryId();
 
         if (storedAsMaterialBatch(item)) {
-            MaterialBatch b = materialBatchRepository.findById(batchId).orElse(null);
-            if (b == null) {
-                throw new BusinessException(409, "批次不存在: " + batchId)
-                        .withHint("请刷新可用批次列表");
-            }
-            if (!sourceFactoryId.equals(b.getFactoryId())) {
-                throw new BusinessException(409, "批次不属于源工厂")
-                        .withHint("请重新选择批次");
-            }
+            // TRANSFER-PROBE-1201: 只在调出方本厂里找; 不存在与别厂真实 id 同一个 409 (同码同消息同提示)。
+            MaterialBatch b = materialBatchRepository.findByIdAndFactoryId(batchId, sourceFactoryId)
+                    .orElseThrow(TransferServiceImpl::transferBatchNotFound);
             if (sourceWarehouseId != null && !sourceWarehouseId.equals(b.getWarehouseId())) {
                 throw new BusinessException(409, "批次不属于源仓库")
                         .withHint("请重新选择批次");
@@ -2389,15 +2490,11 @@ public class TransferServiceImpl implements TransferService {
                                 : "请选择其他批次或留空走 FEFO");
             }
         } else {
-            FinishedGoodsBatch b = finishedGoodsBatchRepository.findById(batchId).orElse(null);
-            if (b == null) {
-                throw new BusinessException(409, "批次不存在: " + batchId)
-                        .withHint("请刷新可用批次列表");
-            }
-            if (!sourceFactoryId.equals(b.getFactoryId())) {
-                throw new BusinessException(409, "批次不属于源工厂")
-                        .withHint("请重新选择批次");
-            }
+            // TRANSFER-PROBE-1201: 同上。成品仓储没有不加锁的「编号+工厂」查询, 复用已有的
+            // findByIdAndFactoryIdForUpdate; 调用方 updateItemSourceBatch 带 @Transactional,
+            // 行锁随本次选批事务释放, 且正好让下面的可用量校验与并发扣减串行。
+            FinishedGoodsBatch b = finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(batchId, sourceFactoryId)
+                    .orElseThrow(TransferServiceImpl::transferBatchNotFound);
             if (sourceWarehouseId != null && !sourceWarehouseId.equals(b.getWarehouseId())) {
                 throw new BusinessException(409, "批次不属于源仓库")
                         .withHint("请重新选择批次");
@@ -2524,18 +2621,19 @@ public class TransferServiceImpl implements TransferService {
             //
             // Option B (本 PR scope): 仅同工厂场景安全 recalc; 跨工厂场景 warn-log 跳过,
             // 留 follow-up ticket 决定 schema (lookup-or-create / 全局共享 / 业务流程改造)。
+            //
+            // TRANSFER-PROBE-1201: 这次读的用途只有一个 —— 确认 item.materialTypeId 是不是
+            // 【调入方本厂】的原料类型。要重算的是调入方本厂那条 raw_material_types.moving_avg_price,
+            // 数据来源是调入方本厂该类型的批次 (MaterialBatchServiceImpl 按 type.factoryId 取批次)。
+            // 跨工厂调拨明细带的是调出方的类型 id, 调入方本厂查不到 → 跳过, 不需要也不允许读调出方那行。
+            // 原先裸 findById 会把别厂的原料行读进来再比工厂, 现在只按调入方本厂查。
             RawMaterialType materialType = rawMaterialTypeRepository
-                    .findById(item.getMaterialTypeId()).orElse(null);
+                    .findByIdAndFactoryId(item.getMaterialTypeId(), targetFactoryId).orElse(null);
             if (materialType == null) {
-                log.warn("transferIn moving_avg skipped: material_type {} not found, transferId={}",
-                        item.getMaterialTypeId(), item.getTransferId());
-            } else if (!materialType.getFactoryId().equals(targetFactoryId)) {
-                log.warn(
-                        "transferIn moving_avg skipped: source factory {} != target factory {} " +
-                        "(schema follow-up: cross-factory raw_material_type linkage). " +
-                        "transferId={}, materialTypeId={}",
-                        materialType.getFactoryId(), targetFactoryId,
-                        item.getTransferId(), item.getMaterialTypeId());
+                log.warn("transferIn moving_avg skipped: material_type {} is not a type of target factory {} " +
+                                "(cross-factory transfer or missing type; schema follow-up: cross-factory " +
+                                "raw_material_type linkage). transferId={}",
+                        item.getMaterialTypeId(), targetFactoryId, item.getTransferId());
             } else {
                 // 同工厂调入 (e.g. 仓 A→仓 B): 同根因 fix 适用, recalc 安全
                 materialBatchService.recalculateMovingAvgPrice(
@@ -2613,8 +2711,13 @@ public class TransferServiceImpl implements TransferService {
         }
     }
 
-    private String resolveLegacyFinishedGoodsUnit(FinishedGoodsBatch batch) {
-        return productTypeRepository.findById(batch.getProductTypeId())
+    /**
+     * TRANSFER-UNIT-FIXTURE-1201: 老成品批次没写单位时, 只从<b>调出方本厂</b>的同 id 产品借单位。
+     * 产品 id 不带工厂前缀, 别的工厂可能有同 id 产品; 用不带工厂条件的 findById 会把别厂产品的
+     * 单位借过来写进本厂批次和发运流水。本厂查不到 → 原 409, 不发运、不改源批次。
+     */
+    private String resolveLegacyFinishedGoodsUnit(String sourceFactoryId, FinishedGoodsBatch batch) {
+        return productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), sourceFactoryId)
                 .map(product -> trimToNull(product.getUnit()))
                 .orElseThrow(() -> new BusinessException(409,
                         "成品批次 " + batch.getBatchNumber() + " 和对应产品均未设置单位，无法发运")

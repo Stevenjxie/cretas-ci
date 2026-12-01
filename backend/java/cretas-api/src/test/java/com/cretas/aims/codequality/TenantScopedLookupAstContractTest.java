@@ -68,6 +68,15 @@ class TenantScopedLookupAstContractTest {
             // 唯一入口, 取到后按全局 / 本厂 / 平台过滤
             "ScaleProtocolController/ScaleProtocolConfigRepository",
             Map.of("ScaleProtocolController#requireVisibleProtocol", 1),
+            // TRANSFER-PROBE-1201: 建单校验原料、调入重算均价、选批校验都改成按本厂取,
+            // 不再「先裸取再比工厂」(别厂 id 与不存在会给出不同响应, 可探测别厂 id)。
+            "TransferServiceImpl/RawMaterialTypeRepository", Map.of(),
+            "TransferServiceImpl/MaterialBatchRepository", Map.of(),
+            "TransferServiceImpl/FinishedGoodsBatchRepository", Map.of(
+                    // 调入方继承成本: sourceBatchId 由发运扣减写入 (或选批时已按调出方本厂校验), 必是调出方批次
+                    "TransferServiceImpl#createTargetInventory", 1,
+                    // 只比较本次发运分配到的调出方批次, 取到后按 source.factoryId 过滤, 不回给调用方
+                    "TransferServiceImpl#hasCommonFinishedGoodsPackaging", 1),
             // B261 ②: 秤设备入口唯一取协议处, 取到后按内置 / 本厂过滤
             "ScaleDeviceController/ScaleProtocolConfigRepository",
             Map.of("ScaleDeviceController#findUsableProtocol", 1),

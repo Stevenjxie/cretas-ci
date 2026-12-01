@@ -1,6 +1,7 @@
 package com.cretas.aims.service.quality.release;
 
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 
@@ -17,4 +18,8 @@ public interface QcReleaseBlocker {
     long openDeviationsForWipBatch(String factoryId, MaterialBatch wipBatch);
 
     long openDeviationsForFinishedGoods(String factoryId, FinishedGoodsBatch batch);
+
+    long openDeviationsForProduction(String factoryId, ProductionBatch batch);
+
+    long openDeviationsForRawMaterial(String factoryId, MaterialBatch batch);
 }

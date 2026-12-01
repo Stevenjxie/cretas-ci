@@ -82,7 +82,7 @@ class TransferMaterialPackagingConversionTest {
         spec.setConversionFactor(new BigDecimal("10"));
         spec.setActive(true);
 
-        when(rawMaterialTypeRepository.findById(MATERIAL_ID)).thenReturn(Optional.of(material));
+        when(rawMaterialTypeRepository.findByIdAndFactoryId(MATERIAL_ID, FACTORY_ID)).thenReturn(Optional.of(material));
         when(materialPackagingSpecRepository
                 .findByIdAndFactoryIdAndMaterialTypeIdAndActiveTrue(
                         PACKAGING_SPEC_ID, FACTORY_ID, MATERIAL_ID))

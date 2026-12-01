@@ -19,6 +19,8 @@ public interface RecallEventRepository extends JpaRepository<RecallEvent, Long> 
     /** factory 召回事件分页查询, 倒序按触发时间. */
     Page<RecallEvent> findByFactoryIdOrderByTriggerTimeDesc(String factoryId, Pageable pageable);
 
+    Optional<RecallEvent> findByIdAndFactoryId(Long id, String factoryId);
+
     /** 按 event_code 全局唯一查找 (e.g. "RECALL-20260801-001"). */
     Optional<RecallEvent> findByEventCode(String eventCode);
 }
