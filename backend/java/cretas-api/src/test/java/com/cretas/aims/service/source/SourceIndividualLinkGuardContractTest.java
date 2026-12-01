@@ -239,7 +239,7 @@ class SourceIndividualLinkGuardContractTest {
         existing.setUsedQuantity(BigDecimal.ZERO);
         existing.setReservedQuantity(BigDecimal.ZERO);
         existing.setCreatedBy(1L);
-        when(batchRepoMock.findById("MB-LINK-UPD")).thenReturn(Optional.of(existing));
+        when(batchRepoMock.findByIdAndFactoryIdForUpdate("MB-LINK-UPD", FACTORY)).thenReturn(Optional.of(existing));
 
         UpdateMaterialBatchRequest req = new UpdateMaterialBatchRequest();
         req.setSourceIndividualId(id);
@@ -262,7 +262,7 @@ class SourceIndividualLinkGuardContractTest {
         existing.setReservedQuantity(BigDecimal.ZERO);
         existing.setCreatedBy(1L);
         existing.setSourceIndividualId(individualId);
-        when(batchRepoMock.findById(batchId)).thenReturn(Optional.of(existing));
+        when(batchRepoMock.findByIdAndFactoryIdForUpdate(batchId, FACTORY)).thenReturn(Optional.of(existing));
         return existing;
     }
 
