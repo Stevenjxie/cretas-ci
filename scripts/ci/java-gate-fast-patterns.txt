@@ -55,3 +55,5 @@ AIEnterpriseServiceProcessSecretPromptTest
 AIIntentServiceImplPythonIntegrationTest
 FoodKBFeedbackControllerC2Test
 EmailSenderTest
+# SEC-TEST-CSRF403-1202: test profile 的 spring.autoconfigure.exclude 必须包含生产全部排除项 (命名已命中 *ContractTest, 此处显式登记)
+TestProfileAutoconfigureExcludeParityContractTest

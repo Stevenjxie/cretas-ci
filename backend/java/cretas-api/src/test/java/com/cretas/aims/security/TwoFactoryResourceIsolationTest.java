@@ -468,6 +468,15 @@ class TwoFactoryResourceIsolationTest {
         return new Reply(response.getStatus(), response.getContentAsString(StandardCharsets.UTF_8));
     }
 
+    /**
+     * A 403 plus text only the guarding controller check writes. A bare status would also accept a framework refusal
+     * with an empty body (Boot's default CSRF chain, SEC-TEST-CSRF403-1202) and would not show who refused.
+     */
+    private static void refused(Reply reply, String marker) {
+        assertThat(reply.status()).as(reply.body()).isEqualTo(403);
+        assertThat(reply.body()).as("the guarding application check must be the one that refused").contains(marker);
+    }
+
     private Reply get(String path, String token) throws Exception {
         return send(HttpMethod.GET, path, token, null);
     }
@@ -740,8 +749,8 @@ class TwoFactoryResourceIsolationTest {
         assertThat(column("scale_protocol_configs", "protocol_name", b.protocol)).isEqualTo("协议-" + b.factory);
         String create = "{\"protocolCode\":\"%s\",\"protocolName\":\"新\",\"connectionType\":\""
                 + ScaleProtocolConfig.ConnectionType.values()[0] + "\",\"frameFormat\":\"{}\"%s}";
-        assertThat(send(HttpMethod.POST, root, a.token, String.format(create, "X-" + a.factory,
-                ",\"factoryId\":\"" + b.factory + "\"")).status()).isEqualTo(403);
+        refused(send(HttpMethod.POST, root, a.token, String.format(create, "X-" + a.factory,
+                ",\"factoryId\":\"" + b.factory + "\"")), "无权为其他工厂创建秤协议");
         Reply created = send(HttpMethod.POST, root, a.token, String.format(create, "Y-" + a.factory, ""));
         assertThat(created.status()).as(created.body()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select factory_id from scale_protocol_configs where protocol_code = ?",
@@ -761,9 +770,9 @@ class TwoFactoryResourceIsolationTest {
         global.setIsBuiltin(false);
         save(global);
         assertThat(get(root + "/" + global.getId(), a.token).status()).isEqualTo(200);
-        assertThat(send(HttpMethod.PUT, root + "/" + global.getId(), a.token, "{\"protocolName\":\"改过\"}").status())
-                .isEqualTo(403);
-        assertThat(send(HttpMethod.DELETE, root + "/" + global.getId(), a.token, null).status()).isEqualTo(403);
+        refused(send(HttpMethod.PUT, root + "/" + global.getId(), a.token, "{\"protocolName\":\"改过\"}"),
+                "全局共享的秤协议仅平台管理员可修改");
+        refused(send(HttpMethod.DELETE, root + "/" + global.getId(), a.token, null), "全局共享的秤协议仅平台管理员可修改");
         assertThat(column("scale_protocol_configs", "protocol_name", global.getId())).isEqualTo("全局协议");
         assertThat(send(HttpMethod.PUT, root + "/" + global.getId(), platformToken, "{\"protocolName\":\"平台改\"}")
                 .status()).isEqualTo(200);
@@ -787,8 +796,8 @@ class TwoFactoryResourceIsolationTest {
         }
         for (String write : writes) {
             for (String target : new String[]{b.factory, a.factory}) {
-                assertThat(send(HttpMethod.POST, root + String.format(write, target), a.token, null).status())
-                        .as(write).isEqualTo(403);
+                refused(send(HttpMethod.POST, root + String.format(write, target), a.token, null),
+                        "合成样本的生成和改写仅平台管理员可操作");
             }
         }
         Mockito.verifyNoInteractions(syntheticDataService, mixedTrainingDataService);

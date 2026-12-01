@@ -292,6 +292,19 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         }
     }
 
+    /** Written only by {@code PlatformRoleBoundary.refuseOnFactoryUser}. */
+    private static final String PLATFORM_ROLE_REFUSED = "平台角色不能分配给工厂账号";
+
+    /**
+     * A 403 together with text only the guarding application check writes. A bare status would also be satisfied by
+     * a framework refusal with an empty body (Boot's default CSRF chain, SEC-TEST-CSRF403-1202), so it would not
+     * show which check refused the request.
+     */
+    private static void refused(Reply reply, String marker) {
+        assertThat(reply.status()).as(reply.body()).isEqualTo(403);
+        assertThat(reply.body()).as("the guarding application check must be the one that refused").contains(marker);
+    }
+
     private int calls(Object mock, String method) {
         return (int) Mockito.mockingDetails(mock).getInvocations().stream()
                 .filter(invocation -> invocation.getMethod().getName().equals(method))
@@ -626,10 +639,10 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
                 .as("INSTRUMENT DEAD: not the real servlet container").isInstanceOf(TomcatWebServer.class);
         String base = "{\"username\":\"new_user\",\"fullName\":\"n\",\"password\":\"Abc12345\",\"phone\":\"13800000000\",";
 
-        assertThat(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":\"platform_admin\"}").status())
-                .isEqualTo(403);
-        assertThat(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":null,\"position\":\"super_admin\"}").status())
-                .isEqualTo(403);
+        refused(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":\"platform_admin\"}"),
+                PLATFORM_ROLE_REFUSED);
+        refused(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":null,\"position\":\"super_admin\"}"),
+                PLATFORM_ROLE_REFUSED);
         assertThat(calls(userRepository, "save")).as("nothing may be stored").isZero();
 
         assertThat(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":\"operator\"}").status())
@@ -640,19 +653,18 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @Test
     @DisplayName("factory HR cannot assign platform roles or edit a legacy platform-role holder")
     void updateCannotGrant() throws IOException {
-        assertThat(send("PUT", "/api/mobile/F001/users/" + TARGET, hrAdmin, "{\"roleCode\":\"platform_admin\"}").status())
-                .isEqualTo(403);
-        assertThat(send("PUT", "/api/mobile/F001/users/" + TARGET, hrAdmin, "{\"position\":\"super_admin\"}").status())
-                .isEqualTo(403);
-        assertThat(send("PUT", "/api/mobile/F001/users/" + TARGET + "/role?newRole=platform_admin", hrAdmin, null).status())
-                .isEqualTo(403);
+        refused(send("PUT", "/api/mobile/F001/users/" + TARGET, hrAdmin, "{\"roleCode\":\"platform_admin\"}"),
+                PLATFORM_ROLE_REFUSED);
+        refused(send("PUT", "/api/mobile/F001/users/" + TARGET, hrAdmin, "{\"position\":\"super_admin\"}"),
+                PLATFORM_ROLE_REFUSED);
+        refused(send("PUT", "/api/mobile/F001/users/" + TARGET + "/role?newRole=platform_admin", hrAdmin, null),
+                PLATFORM_ROLE_REFUSED);
         assertThat(calls(userRepository, "save")).as("nothing may be stored").isZero();
 
         assertThat(send("PUT", "/api/mobile/F001/users/" + TARGET + "/role?newRole=operator", hrAdmin, null).status())
                 .as("positive control: an ordinary role change works").isEqualTo(200);
-        assertThat(send("PUT", "/api/mobile/F001/users/" + LEGACY, hrAdmin,
-                "{\"phone\":\"13800000001\",\"roleCode\":\"platform_admin\"}").status())
-                .isEqualTo(403);
+        refused(send("PUT", "/api/mobile/F001/users/" + LEGACY, hrAdmin,
+                "{\"phone\":\"13800000001\",\"roleCode\":\"platform_admin\"}"), "FACTORY_USER_MANAGEMENT_FORBIDDEN");
         assertThat(send("PUT", "/api/mobile/F001/users/" + LEGACY, factoryAdmin,
                 "{\"phone\":\"13800000001\",\"roleCode\":\"platform_admin\"}").status())
                 .as("an authorized factory administrator can keep the existing role").isEqualTo(200);
@@ -665,8 +677,8 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         for (String role : new String[]{"platform_adm\u0131n", "\u017Fuper_admin", "\u017Fystem_admin", "operat\u0131on_admin", "aud\u0131tor"}) {
             assertThat(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":\"" + role + "\"}").status())
                     .as("roleCode alias %s must be refused by enum binding or the boundary", role).isIn(400, 403);
-            assertThat(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":null,\"position\":\"" + role + "\"}").status())
-                    .as("position alias %s must be refused", role).isEqualTo(403);
+            refused(send("POST", "/api/mobile/F001/users", hrAdmin, base + "\"roleCode\":null,\"position\":\"" + role + "\"}"),
+                    PLATFORM_ROLE_REFUSED);
         }
         assertThat(calls(userRepository, "save")).isZero();
     }
@@ -688,12 +700,14 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @Test
     @DisplayName("reset-password: identity decides, not the role string")
     void resetPasswordFollowsIdentity() throws IOException {
-        assertThat(send("POST", RESET + "F002", factoryHoldingPlatformRole, null).status())
-                .as("a factory token holding platform_admin cannot reach another factory").isEqualTo(403);
-        assertThat(send("POST", RESET + "F001", factoryHoldingPlatformRole, null).status())
-                .as("that role is not a factory admin role either").isEqualTo(403);
-        assertThat(send("POST", RESET + "F002", factoryAdmin, null).status()).isEqualTo(403);
-        assertThat(send("POST", RESET + "F002", null, null).status()).isIn(401, 403);
+        // a factory token holding platform_admin is neither a platform identity nor a factory admin role
+        refused(send("POST", RESET + "F002", factoryHoldingPlatformRole, null), "无权重置密码，需要管理员权限");
+        refused(send("POST", RESET + "F001", factoryHoldingPlatformRole, null), "无权重置密码，需要管理员权限");
+        refused(send("POST", RESET + "F002", factoryAdmin, null), "无权重置其他工厂的用户密码");
+        Reply anonymous = send("POST", RESET + "F002", null, null);
+        assertThat(anonymous.status()).as(anonymous.body()).isIn(401, 403);
+        assertThat(anonymous.body()).as("the application's own refusal, not an empty framework 403")
+                .contains("\"success\":false");
         assertThat(calls(mobileService, "resetPassword")).as("no password may change").isZero();
 
         assertThat(send("POST", RESET + "F001", factoryAdmin, null).status())
