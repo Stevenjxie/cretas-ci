@@ -109,19 +109,25 @@ _SP_WORD_TAIL = r"(?: " + _SEG_NUM + r"(?: " + _SEG_WORD + r")+)"
 _SP_NUM_TAIL = r"(?: " + _SEG_NUM + r")"
 _TAIL_ANY = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r"|" + _SP_NUM_TAIL + r")"
 _TAIL_WORD = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r")"
-# r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名, 任何语境都不改
+# r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或多字食品品类词 = 品牌 / 商品名, 不改。
+# r5 (复审 P1): 豁免只挂在「单独出现、不带版本尾巴」的 always 名 (_LATIN) 和单独出现 / 我是 + 不带尾巴的
+# context_only 名上; 「我是 + always 名」「厂商的 X」「带数字/版本/日期尾巴的 always 名」一律不豁免;
+# 单字品类词 (油/面/酱/奶/酒/茶/醋/汁) 已从名单去掉 (会命中 面向/面临/面板/油腻/酒店/茶话会/奶茶)
 _NB = r"(?!" + _SP + r"(?:" + _alt(_NOT_BEFORE) + r"))"
 _SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
                       for s in sorted(_SUFFIX, key=len, reverse=True))
 
 _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt(_LINKS) + r")" + _SP
-       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB + _NB
+       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
-_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY
-            + r"?" + _RB + _NB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
+_SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<sela>"
+            + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
+            + r"|(?P<selfl>" + _alt(_CTX_LATIN) + r")(?:" + _TAIL_ANY + _RB + r"|" + _RB + _NB + r")"
+            + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
-_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB + _NB
+_LATIN = (_LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")(?:" + _TAIL_WORD + _RB
+          + r"|" + _RB + _NB + r")")
 _CJK = r"(?P<cjk>" + _alt(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r")"
 _SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + r"?|(?:(?<!" + _CJK_LETTER
         + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
@@ -138,7 +144,9 @@ _SPACED_HOLD = re.compile(_LLB + r"(?P<term>" + _alt(_LATIN_TERMS) + r")(?:" + _
 def _build_trigger_prefixes() -> Tuple[set, int]:
     triggers: List[str] = list(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER)
     spaces = ("", " ")
-    triggers += [p + s + t for p in _SELF for s in spaces for t in _CTX_ALL]
+    # r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然后片「Kimi 品牌」单独看会被豁免)
+    triggers += [p + s + t for p in _SELF for s in spaces
+                 for t in _CTX_ALL + _ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER]
     triggers += [t + s + x for t in _CTX_ALL for s in spaces for x in _SUFFIX]
     triggers += ["由" + s1 + t + s2 + co + v for s1 in spaces for t in _CTX_ALL for s2 in spaces
                  for co in ("", "公司") for v in _VERBS]
@@ -182,7 +190,7 @@ def _replacement(m: "re.Match[str]") -> str:
     if g("pvp") is not None:
         return _neutral(g("pvl") or g("pvc"))
     if g("selfp") is not None:
-        return g("selfp") + _neutral(g("selfl") or g("selfc"))
+        return g("selfp") + _neutral(g("sela") or g("selfl") or g("selfc"))
     if g("mkp") is not None:
         return g("mkp") + _neutral(g("mkl") or g("mkc"))
     if g("lat") is not None:

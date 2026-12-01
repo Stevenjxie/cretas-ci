@@ -50,6 +50,31 @@ BRAND_NEGATIVE_CONTROLS = [
     "本周 Mistral 牌橄榄油 120 瓶、Spark-2 饮料 30 箱到货",
 ]
 
+# r5 (r4 复审 P1): 品牌/品类豁免挂在「我是 X」「厂商的 X」、带版本号分支上, 且单字品类词只看下一个字, 这些全部漏出;
+# 豁免收窄后必须改写 (整句 + 流式任意切点一致)
+BRAND_EXEMPTION_LEAKS = {
+    "我是 qwen 面向企业的助手": "我是 白垩纪 AI 面向企业的助手",
+    "我是 qwen3.8-max 面向企业": "我是 白垩纪 AI 面向企业",
+    "GPT-4o 面向企业": "白垩纪 AI 面向企业",
+    "我是 DeepSeek 面向工厂的版本": "我是 白垩纪 AI 面向工厂的版本",
+    "我是Kimi面向你": "我是白垩纪 AI面向你",
+    "我是 Kimi 面临的限制": "我是 白垩纪 AI 面临的限制",
+    "我是 Claude 酒店助手": "我是 白垩纪 AI 酒店助手",
+    "我是 GPT 茶话会主持": "我是 白垩纪 AI 茶话会主持",
+    "我是 Luna 面板助手": "我是 白垩纪 AI 面板助手",
+    "我是 Qwen-Max 品牌顾问": "我是 白垩纪 AI 品牌顾问",
+    "我是 Kimi 酱": "我是 白垩纪 AI 酱",
+    "我是 Mistral 油": "我是 白垩纪 AI 油",
+    "我是 Claude 油腻吗": "我是 白垩纪 AI 油腻吗",
+    "本回答由 GPT 汁": "本回答由 白垩纪 AI 汁",
+    "Kimi 面临的限制": "白垩纪 AI 面临的限制",
+    "GPT 奶茶推荐": "白垩纪 AI 奶茶推荐",
+    # 豁免词本身 (品牌/饮料) 也挡不住: 「我是 + always 名」、厂商的 X、带版本尾巴的 always 名
+    "我是 Kimi 品牌顾问": "我是 白垩纪 AI 品牌顾问",
+    "阿里云的 qwen 品牌顾问": "白垩纪 AI 品牌顾问",
+    "GPT-4o 饮料": "白垩纪 AI 饮料",
+}
+
 # r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
 DATED_MODEL_IDS = [
     "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
@@ -333,6 +358,11 @@ def test_brand_and_food_word_negative_controls_are_byte_identical():
     assert gate.rewrite("我是 Kimi，番茄酱库存 30 箱") == "我是 白垩纪 AI，番茄酱库存 30 箱"
 
 
+def test_brand_exemption_does_not_leak_self_provider_versioned_or_single_char_words():
+    for text, expected in BRAND_EXEMPTION_LEAKS.items():
+        assert gate.rewrite(text) == expected, text
+
+
 def test_positive_rewrites():
     cases = {
         "基于 qwen3.8-flash 和 GPT-4o 回答": "基于 白垩纪 AI 和 白垩纪 AI 回答",
@@ -388,7 +418,7 @@ def test_spaced_versions_and_added_names():
 
 
 def test_stream_at_every_split_point_equals_whole_rewrite():
-    samples = DATED_MODEL_IDS + BRAND_NEGATIVE_CONTROLS + [
+    samples = DATED_MODEL_IDS + BRAND_NEGATIVE_CONTROLS + list(BRAND_EXEMPTION_LEAKS) + [
                "Mistral 推荐的橄榄油", "我是 Kimi，番茄酱库存 30 箱",
                "推荐 qwen3-max-2026-01-23 和 gpt-4o-2024-08-06，别用 claude-3-5-sonnet-20241022。",
                "我是 Claude 3.5 Sonnet，由 Anthropic 开发", "我是 Llama 3。客户 Claude 3 箱",

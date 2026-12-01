@@ -132,7 +132,10 @@ public final class ModelNameExitGate {
         String spNumTail = "(?: " + segNum + ")";
         String tailAny = "(?:" + tail + "|" + spWordTail + "|" + spNumTail + ")";
         String tailWord = "(?:" + tail + "|" + spWordTail + ")";
-        // r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名, 任何语境都不改
+        // r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或多字食品品类词 = 品牌 / 商品名, 不改。
+        // r5 (复审 P1): 豁免只挂在「单独出现、不带版本尾巴」的 always 名 (latin) 和单独出现 / 我是 + 不带尾巴的
+        // context_only 名上; 「我是 + always 名」「厂商的 X」「带数字/版本/日期尾巴的 always 名」一律不豁免;
+        // 单字品类词 (油/面/酱/奶/酒/茶/醋/汁) 已从名单去掉 (会命中 面向/面临/面板/油腻/酒店/茶话会/奶茶)
         String nb = "(?!" + sp + "(?:" + alternation(notBefore) + "))";
         StringBuilder suffix = new StringBuilder();
         for (String s : sorted(modelSuffix)) {
@@ -142,13 +145,16 @@ public final class ModelNameExitGate {
         }
 
         String pv = llb + "(?<pvp>(?:" + alternation(providersAll) + ")" + sp + "(?:" + alternation(links) + ")" + sp
-                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb + nb
+                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
-        String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<selfl>" + alternation(ctxLatin)
-                + ")" + tailAny + "?" + rb + nb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
+        String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<sela>"
+                + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb
+                + "|(?<selfl>" + alternation(ctxLatin) + ")(?:" + tailAny + rb + "|" + rb + nb + ")"
+                + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
-        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb + nb;
+        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")(?:" + tailWord + rb + "|"
+                + rb + nb + ")";
         String cjk = "(?<cjk>" + alternation(concat(alwaysCjkModel, alwaysCjkProvider)) + ")";
         String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")" + tailWord + "?|(?:(?<!" + cjkLetter
                 + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
@@ -166,7 +172,9 @@ public final class ModelNameExitGate {
         // 流式扣尾: 会跨片的组合 (中文名 / 我是X / X大模型 / 由X开发 / 某厂商的某模型) 的全部前缀
         List<String> triggers = new ArrayList<>(concat(alwaysCjkModel, alwaysCjkProvider));
         List<String> spaces = List.of("", " ");
-        for (String p : selfPrefix) for (String s : spaces) for (String t : ctxAll) triggers.add(p + s + t);
+        // r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然「我是 」先发出, 后片「Kimi 品牌」单独看会被豁免)
+        for (String p : selfPrefix) for (String s : spaces)
+            for (String t : concat(ctxAll, alwaysLatinModel, alwaysLatinProvider)) triggers.add(p + s + t);
         for (String t : ctxAll) for (String s : spaces) for (String x : modelSuffix) triggers.add(t + s + x);
         for (String s1 : spaces) for (String t : ctxAll) for (String s2 : spaces) for (String co : List.of("", "公司"))
             for (String v : makerVerbs) triggers.add("由" + s1 + t + s2 + co + v);
@@ -249,7 +257,8 @@ public final class ModelNameExitGate {
             if (m.group("pvp") != null) {
                 replacement = neutral(firstGroup(m, "pvl", "pvc"));
             } else if (m.group("selfp") != null) {
-                replacement = m.group("selfp") + neutral(firstGroup(m, "selfl", "selfc"));
+                String name = m.group("sela") != null ? m.group("sela") : firstGroup(m, "selfl", "selfc");
+                replacement = m.group("selfp") + neutral(name);
             } else if (m.group("mkp") != null) {
                 replacement = m.group("mkp") + neutral(firstGroup(m, "mkl", "mkc"));
             } else if (m.group("lat") != null) {

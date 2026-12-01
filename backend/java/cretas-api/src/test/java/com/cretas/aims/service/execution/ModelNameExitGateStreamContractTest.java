@@ -250,6 +250,7 @@ class ModelNameExitGateStreamContractTest {
         samples = new java.util.ArrayList<>(samples);
         samples.addAll(DATED_MODEL_IDS);
         samples.addAll(BRAND_NEGATIVE_CONTROLS);
+        samples.addAll(BRAND_EXEMPTION_LEAKS.keySet());
         samples.addAll(List.of("Mistral 推荐的橄榄油", "我是 Kimi，番茄酱库存 30 箱"));
         for (String text : samples) {
             String whole = ModelNameExitGate.rewrite(text, "t");
@@ -272,6 +273,45 @@ class ModelNameExitGateStreamContractTest {
             "Mistral 牌橄榄油", "qwen 牌 2026-01-23 到货", "Kimi 品牌番茄酱", "Luna 橄榄油", "Spark-2 饮料",
             "GPT 牌子的酱油", "Kimi番茄酱", "我是 Luna 橄榄油的客服", "Claude 咖啡 2 杯", "deepseek  饮品",
             "本周 Mistral 牌橄榄油 120 瓶、Spark-2 饮料 30 箱到货");
+
+    /**
+     * r5 (r4 复审 P1): 品牌/品类豁免挂在「我是 X」「厂商的 X」、带版本号分支上, 且单字品类词只看下一个字, 这些全部漏出;
+     * 豁免收窄后必须改写 (整句 + 流式任意切点一致)。
+     */
+    static final java.util.Map<String, String> BRAND_EXEMPTION_LEAKS = orderedMap(
+            "我是 qwen 面向企业的助手", "我是 白垩纪 AI 面向企业的助手",
+            "我是 qwen3.8-max 面向企业", "我是 白垩纪 AI 面向企业",
+            "GPT-4o 面向企业", "白垩纪 AI 面向企业",
+            "我是 DeepSeek 面向工厂的版本", "我是 白垩纪 AI 面向工厂的版本",
+            "我是Kimi面向你", "我是白垩纪 AI面向你",
+            "我是 Kimi 面临的限制", "我是 白垩纪 AI 面临的限制",
+            "我是 Claude 酒店助手", "我是 白垩纪 AI 酒店助手",
+            "我是 GPT 茶话会主持", "我是 白垩纪 AI 茶话会主持",
+            "我是 Luna 面板助手", "我是 白垩纪 AI 面板助手",
+            "我是 Qwen-Max 品牌顾问", "我是 白垩纪 AI 品牌顾问",
+            "我是 Kimi 酱", "我是 白垩纪 AI 酱",
+            "我是 Mistral 油", "我是 白垩纪 AI 油",
+            "我是 Claude 油腻吗", "我是 白垩纪 AI 油腻吗",
+            "本回答由 GPT 汁", "本回答由 白垩纪 AI 汁",
+            "Kimi 面临的限制", "白垩纪 AI 面临的限制",
+            "GPT 奶茶推荐", "白垩纪 AI 奶茶推荐",
+            // 豁免词本身 (品牌/饮料) 也挡不住: 「我是 + always 名」、厂商的 X、带版本尾巴的 always 名
+            "我是 Kimi 品牌顾问", "我是 白垩纪 AI 品牌顾问",
+            "阿里云的 qwen 品牌顾问", "白垩纪 AI 品牌顾问",
+            "GPT-4o 饮料", "白垩纪 AI 饮料");
+
+    private static java.util.Map<String, String> orderedMap(String... kv) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put(kv[i], kv[i + 1]);
+        return java.util.Collections.unmodifiableMap(m);
+    }
+
+    @Test
+    void brandExemptionDoesNotLeakSelfProviderVersionedOrSingleCharWords() {
+        assertThat(BRAND_EXEMPTION_LEAKS).hasSize(19);
+        BRAND_EXEMPTION_LEAKS.forEach((text, expected) ->
+                assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isEqualTo(expected));
+    }
 
     @Test
     void brandAndFoodWordNegativeControlsAreByteIdentical() {

@@ -29,8 +29,8 @@
     "provider_links": ["旗下的", "推出的", "开发的", "旗下", "的"],
     "cjk_left_ok": "是用的叫由与和"
   },
-  "_not_before_comment": "r4 (降本40, 味美意大利食品厂真实品牌风险): a latin model name followed (optionally after spaces) by one of not_before is a brand / product word in business text (Mistral 牌橄榄油, Kimi 品牌番茄酱, Luna 橄榄油, Spark-2 饮料) and is never rewritten, in any context.",
-  "not_before": ["品牌", "牌子", "牌", "橄榄", "番茄", "饮料", "饮品", "咖啡", "罐头", "油", "面", "酱", "奶", "酒", "茶", "醋", "汁"],
+  "_not_before_comment": "r4 (降本40, 味美意大利食品厂真实品牌风险): a latin model name followed (optionally after spaces) by one of not_before is a brand / product word in business text (Mistral 牌橄榄油, Kimi 品牌番茄酱, Luna 橄榄油, Spark-2 饮料) and is not rewritten. r5 (review P1): the exemption applies only to a bare latin name with no version/number/date tail (always names), or to a context_only name standing bare (Spark-2 饮料) or untailed after a self_prefix (我是 Luna 橄榄油的客服); never to an always name after a self_prefix (我是 Kimi 品牌顾问), never after provider + link, never to a tailed always name (GPT-4o / Qwen-Max). Single-character food words (油/面/酱/奶/酒/茶/醋/汁) were removed: they start everyday words (面向/面临/面板/油腻/酒店/茶话会/奶茶).",
+  "not_before": ["品牌", "牌子", "牌", "橄榄", "番茄", "饮料", "饮品", "咖啡", "罐头"],
   "version_suffixes": ["seed", "flash", "plus", "pro", "turbo", "max", "mini", "lite", "long", "instruct", "chat", "coder", "vl", "thinking", "preview", "latest", "sonnet", "opus", "haiku", "air", "omni", "vision", "reasoner"],
   "answer_fields": ["answer", "aiAnalysis", "finding", "implication", "suggestion", "recommendation", "executive_summary", "action_items", "content", "message", "fullContent", "text", "insight", "analysis", "narrative"]
 }
