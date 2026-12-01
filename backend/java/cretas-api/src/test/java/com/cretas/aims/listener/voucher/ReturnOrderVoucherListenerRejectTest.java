@@ -45,7 +45,7 @@ class ReturnOrderVoucherListenerRejectTest {
     void rejectedReturn_voidsExistingVoucher() {
         Voucher v = Voucher.builder().id("RV-1").voucherNumber("V-2026-0009")
                 .status(VoucherStatus.DRAFT).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
+        when(voucherService.findBySourceBusiness(FACTORY_ID, "RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
 
         listener.onReturnOrderRejected(new ReturnOrderRejectedEvent(this, FACTORY_ID, RO_ID, ACTOR_ID));
 
@@ -55,7 +55,7 @@ class ReturnOrderVoucherListenerRejectTest {
     @Test
     @DisplayName("驳回退货单但无凭证 → 不作废 (no-op)")
     void rejectedReturn_noVoucher_noOp() {
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", RO_ID)).thenReturn(Optional.empty());
+        when(voucherService.findBySourceBusiness(FACTORY_ID, "RETURN_ORDER", RO_ID)).thenReturn(Optional.empty());
 
         listener.onReturnOrderRejected(new ReturnOrderRejectedEvent(this, FACTORY_ID, RO_ID, ACTOR_ID));
 
@@ -67,7 +67,7 @@ class ReturnOrderVoucherListenerRejectTest {
     void rejectedReturn_alreadyReversed_idempotentSkip() {
         Voucher v = Voucher.builder().id("RV-2").voucherNumber("V-2026-0010")
                 .status(VoucherStatus.REVERSED).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
+        when(voucherService.findBySourceBusiness(FACTORY_ID, "RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
 
         listener.onReturnOrderRejected(new ReturnOrderRejectedEvent(this, FACTORY_ID, RO_ID, ACTOR_ID));
 
@@ -79,7 +79,7 @@ class ReturnOrderVoucherListenerRejectTest {
     void rejectedReturn_voidThrows_failSoft() {
         Voucher v = Voucher.builder().id("RV-3").voucherNumber("V-2026-0011")
                 .status(VoucherStatus.DRAFT).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
+        when(voucherService.findBySourceBusiness(FACTORY_ID, "RETURN_ORDER", RO_ID)).thenReturn(Optional.of(v));
         doThrow(new IllegalStateException("boom")).when(voucherService)
                 .voidVoucher(anyString(), anyString(), anyString(), any());
 

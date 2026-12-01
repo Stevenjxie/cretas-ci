@@ -124,7 +124,8 @@ public class SalesReturnCostService {
             throw conflict("已完成退货单缺少单据ID，无法核对收入凭证");
         }
         Voucher voucher = voucherRepository
-                .findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", order.getId())
+                .findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                        factoryId, "RETURN_ORDER", order.getId())
                 .orElseThrow(() -> conflict("退货单 " + order.getReturnNumber() + " 缺少已过账收入凭证，已阻断成本恢复"));
         if (!factoryId.equals(voucher.getFactoryId())
                 || !Objects.equals(order.getId(), voucher.getSourceBusinessId())
@@ -184,7 +185,7 @@ public class SalesReturnCostService {
 
     private FinishedGoodsBatch locateSource(String factoryId, ReturnOrderItem item) {
         if (!isBlank(item.getSourceFinishedGoodsBatchId())) {
-            return finishedGoodsBatchRepository.findById(item.getSourceFinishedGoodsBatchId())
+            return finishedGoodsBatchRepository.findByIdAndFactoryId(item.getSourceFinishedGoodsBatchId(), factoryId)
                     .orElseThrow(() -> conflict("退货行 " + item.getId() + " 的源成品批次不存在"));
         }
         if (isBlank(item.getBatchNumber())) {

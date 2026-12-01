@@ -59,6 +59,8 @@ public interface VoucherService {
     /** Idempotent 查询. */
     Optional<Voucher> findBySourceBusiness(String businessType, String businessId);
 
+    Optional<Voucher> findBySourceBusiness(String factoryId, String businessType, String businessId);
+
     /** 按状态查 — controller page 用. */
     List<Voucher> findByStatus(String factoryId, VoucherStatus status);
 

@@ -118,6 +118,9 @@ public interface VoucherRepository extends JpaRepository<Voucher, String> {
     Optional<Voucher> findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
             String sourceBusinessType, String sourceBusinessId);
 
+    Optional<Voucher> findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+            String factoryId, String sourceBusinessType, String sourceBusinessId);
+
     /** factory + voucher_number 唯一. */
     Optional<Voucher> findByFactoryIdAndVoucherNumberAndDeletedAtIsNull(String factoryId, String voucherNumber);
 

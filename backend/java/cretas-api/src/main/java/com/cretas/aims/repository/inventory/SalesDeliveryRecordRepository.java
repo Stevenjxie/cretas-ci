@@ -31,6 +31,8 @@ public interface SalesDeliveryRecordRepository extends JpaRepository<SalesDelive
 
     List<SalesDeliveryRecord> findBySalesOrderId(String salesOrderId);
 
+    List<SalesDeliveryRecord> findByFactoryIdAndSalesOrderId(String factoryId, String salesOrderId);
+
     Optional<SalesDeliveryRecord> findByFactoryIdAndDeliveryNumber(String factoryId, String deliveryNumber);
 
     Optional<SalesDeliveryRecord> findByIdAndFactoryId(String id, String factoryId);

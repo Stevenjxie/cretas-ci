@@ -51,7 +51,7 @@ class ReturnFinancialRecoveryTransactionContractTest {
         factoryBean.afterPropertiesSet(); factory = factoryBean.getObject();
         txManager = new JpaTransactionManager(factory); em = SharedEntityManagerCreator.createSharedEntityManager(factory);
         var returns = mock(ReturnOrderRepository.class);
-        when(returns.findById("RO-A")).thenAnswer(inv -> Optional.ofNullable(em.find(ReturnOrder.class, "RO-A")));
+        when(returns.findByIdAndFactoryId("RO-A", "A")).thenAnswer(inv -> Optional.ofNullable(em.find(ReturnOrder.class, "RO-A")));
         var ledger = mock(ArApTransactionRepository.class);
         when(ledger.findByFactoryIdAndSourceTypeAndSourceIdInAndTransactionTypeAndDeletedAtIsNull(
                 eq("A"), eq("RETURN_ORDER"), eq(List.of("RO-A")), eq(ArApTransactionType.AR_ADJUSTMENT)))

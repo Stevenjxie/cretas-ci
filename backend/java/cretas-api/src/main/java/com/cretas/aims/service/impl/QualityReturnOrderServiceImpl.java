@@ -261,8 +261,7 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
             throw new BusinessException(400, ErrorMessages.text("qualityReturn.inspection"))
                     .withHint(ErrorMessages.text("qualityReturn.inspectionHint"));
         }
-        return inspectionRepository.findById(inspectionId.trim())
-                .filter(inspection -> factoryId.equals(inspection.getFactoryId()))
+        return inspectionRepository.findByIdAndFactoryId(inspectionId.trim(), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.text("qualityReturn.inspection")));
     }
 

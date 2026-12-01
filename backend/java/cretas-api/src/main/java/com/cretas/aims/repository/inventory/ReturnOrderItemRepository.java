@@ -13,6 +13,9 @@ public interface ReturnOrderItemRepository extends JpaRepository<ReturnOrderItem
 
     List<ReturnOrderItem> findByReturnOrderId(String returnOrderId);
 
+    java.util.Optional<ReturnOrderItem> findByIdAndReturnOrderIdAndReturnOrderFactoryId(
+            Long id, String returnOrderId, String factoryId);
+
     @Query("SELECT i FROM ReturnOrderItem i JOIN i.returnOrder r WHERE r.factoryId=:factory "
             + "AND r.status=com.cretas.aims.entity.enums.ReturnOrderStatus.COMPLETED "
             + "AND r.returnType=com.cretas.aims.entity.enums.ReturnType.SALES_RETURN AND r.withGoods=true "

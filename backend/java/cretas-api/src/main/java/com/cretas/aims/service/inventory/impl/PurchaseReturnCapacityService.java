@@ -116,7 +116,7 @@ public class PurchaseReturnCapacityService {
         if (hasText(request.getRequestId())) {
             deterministicId = UUID.nameUUIDFromBytes((factoryId + "\n" + actorNamespace + "\n" + request.getRequestId())
                     .getBytes(StandardCharsets.UTF_8)).toString();
-            Optional<ReturnOrder> existing = returnOrderRepository.findById(deterministicId);
+            Optional<ReturnOrder> existing = returnOrderRepository.findByIdAndFactoryId(deterministicId, factoryId);
             if (existing.isPresent()) {
                 if (samePayload(existing.get(), request, source.getId(), factoryId, actorId)) {
                     return new Preparation(deterministicId, existing.get());

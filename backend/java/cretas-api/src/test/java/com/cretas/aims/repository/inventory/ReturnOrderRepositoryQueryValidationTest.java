@@ -55,6 +55,28 @@ class ReturnOrderRepositoryQueryValidationTest {
                 .findByIdAndFactoryId("return-test", "F006"));
     }
 
+    @Autowired private com.cretas.aims.repository.UserRepository users;
+    @Autowired private com.cretas.aims.repository.QualityInspectionRepository inspections;
+    @Autowired private SalesOrderRepository salesOrders;
+    @Autowired private SalesDeliveryRecordRepository deliveries;
+    @Autowired private PaymentRequestRepository paymentRequests;
+    @Autowired private FinishedGoodsBatchRepository finishedGoods;
+    @Autowired private com.cretas.aims.repository.VoucherRepository vouchers;
+
+    @Test
+    void tenantScopedRelatedLookupsExecute() {
+        assertThat(inspections.findByIdAndFactoryId("missing", "F006")).isEmpty();
+        assertThat(returnOrderItemRepository.findByIdAndReturnOrderIdAndReturnOrderFactoryId(
+                -1L, "missing", "F006")).isEmpty();
+        assertThat(users.findByFactoryIdAndIdIn("F006", java.util.List.of(-1L))).isEmpty();
+        assertThat(salesOrders.findByFactoryIdAndIdIn("F006", java.util.List.of("missing"))).isEmpty();
+        assertThat(deliveries.findByFactoryIdAndSalesOrderId("F006", "missing")).isEmpty();
+        assertThat(paymentRequests.findByIdAndFactoryIdAndDeletedAtIsNull("missing", "F006")).isEmpty();
+        assertThat(finishedGoods.findByIdAndFactoryId("missing", "F006")).isEmpty();
+        assertThat(vouchers.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                "F006", "RETURN_ORDER", "missing")).isEmpty();
+    }
+
     @Test
     @DisplayName("completed physical sales-return date query executes and remains factory scoped")
     void completedSalesReturnDateLookupExecutes() {

@@ -41,11 +41,8 @@ public class ReturnOrderFinancialFollowUpService {
         ReturnOrder order = load(factoryId, returnOrderId);
         List<ArApTransaction> rows = adjustments(factoryId, order);
         String state = ReturnAdjustmentEvidence.state(order, rows);
-        Voucher voucher = voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                SOURCE, returnOrderId).orElse(null);
-        if (voucher != null && !Objects.equals(factoryId, voucher.getFactoryId())) {
-            throw new BusinessException(403, "退货凭证不属于当前工厂");
-        }
+        Voucher voucher = voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                factoryId, SOURCE, returnOrderId).orElse(null);
         return ReturnFinancialFollowUpDTO.builder().returnOrderId(order.getId())
                 .returnNumber(order.getReturnNumber()).status(state)
                 .canResubmit(eligible(order) && ("REJECTED".equals(state) || "MISSING".equals(state)))
@@ -99,9 +96,8 @@ public class ReturnOrderFinancialFollowUpService {
         if (factoryId == null || factoryId.isBlank() || id == null || id.isBlank()) {
             throw new BusinessException(400, "工厂和退货单不能为空");
         }
-        ReturnOrder order = returnOrderRepository.findById(id)
+        ReturnOrder order = returnOrderRepository.findByIdAndFactoryId(id, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "退货单不存在"));
-        if (!Objects.equals(factoryId, order.getFactoryId())) throw new BusinessException(403, "退货单不属于当前工厂");
         if (order.getReturnType() != ReturnType.SALES_RETURN) throw new BusinessException(409, "本入口仅处理销售退货应收调整")
                 .withHint("请从销售退货详情的财务跟进入口提交应收调整");
         return order;

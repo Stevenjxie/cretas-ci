@@ -96,13 +96,13 @@ class ReturnOrderVoucherTransactionContractTest {
     @DisplayName("凭证 REQUIRED 失败后，FAILED 在新的真实事务中持久化")
     void voucherFailurePersistsFailedFlagAfterRollback() {
         ReturnOrderRepository repository = mock(ReturnOrderRepository.class);
-        when(repository.findById(ORDER_ID)).thenAnswer(invocation ->
+        when(repository.findByIdAndFactoryId(ORDER_ID, FACTORY)).thenAnswer(invocation ->
                 Optional.ofNullable(entityManager.find(ReturnOrder.class, ORDER_ID)));
 
         VoucherService rawVoucherService = mock(VoucherService.class, Answers.RETURNS_DEFAULTS);
         when(rawVoucherService.createFromBusiness(FACTORY, "RETURN_ORDER", ORDER_ID))
                 .thenThrow(new IllegalStateException("synthetic voucher failure"));
-        when(rawVoucherService.findBySourceBusiness("RETURN_ORDER", ORDER_ID))
+        when(rawVoucherService.findBySourceBusiness(FACTORY, "RETURN_ORDER", ORDER_ID))
                 .thenReturn(Optional.empty());
         VoucherService transactionalVoucherService = requiredTransactionalProxy(rawVoucherService);
 

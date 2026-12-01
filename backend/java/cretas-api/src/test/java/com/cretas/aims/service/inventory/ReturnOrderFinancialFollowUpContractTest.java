@@ -44,7 +44,7 @@ class ReturnOrderFinancialFollowUpContractTest {
         order.setId("return-a"); order.setFactoryId("A"); order.setReturnNumber("RT-A");
         order.setReturnType(ReturnType.SALES_RETURN); order.setStatus(ReturnOrderStatus.COMPLETED);
         order.setWithGoods(true); order.setTotalAmount(new BigDecimal("150.00")); order.setCounterpartyId("customer-a");
-        when(returns.findById("return-a")).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(returns.findByIdAndFactoryId("return-a", "A")).thenReturn(Optional.of(order));
     }
 
     private ArApTransaction row(String id, ArApApprovalStatus status) {
@@ -130,7 +130,7 @@ class ReturnOrderFinancialFollowUpContractTest {
 
     @Test void crossFactoryIsRejectedBeforeAnyLockOrFinancialQuery() {
         assertThatThrownBy(() -> service.get("B", "return-a"))
-                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(403));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(404));
         assertThatThrownBy(() -> service.resubmit("B", "return-a", 7L, "重提")).isInstanceOf(BusinessException.class);
         verifyNoInteractions(entityManager, transactions, vouchers, arAp);
     }
@@ -145,7 +145,7 @@ class ReturnOrderFinancialFollowUpContractTest {
         ledger(row("rejected", ArApApprovalStatus.REJECTED));
         Voucher voucher = new Voucher(); voucher.setId("voucher-a"); voucher.setFactoryId("A");
         voucher.setVoucherNumber("V-A"); voucher.setStatus(VoucherStatus.DRAFT);
-        when(vouchers.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "return-a"))
+        when(vouchers.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("A", "RETURN_ORDER", "return-a"))
                 .thenReturn(Optional.of(voucher));
         var view = service.get("A", "return-a");
         assertThat(view.getStatus()).isEqualTo("REJECTED"); assertThat(view.getCanResubmit()).isTrue();
@@ -154,13 +154,11 @@ class ReturnOrderFinancialFollowUpContractTest {
         verifyNoInteractions(entityManager, arAp);
     }
 
-    @Test void foreignVoucherIsAnErrorRatherThanMissingOrPosted() {
+    @Test void missingScopedVoucherIsNotExposed() {
         ledger();
-        Voucher voucher = new Voucher(); voucher.setFactoryId("B");
-        when(vouchers.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_ORDER", "return-a"))
-                .thenReturn(Optional.of(voucher));
-        assertThatThrownBy(() -> service.get("A", "return-a"))
-                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(403));
+        assertThat(service.get("A", "return-a").getVoucher()).isNull();
+        verify(vouchers).findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                "A", "RETURN_ORDER", "return-a");
         verifyNoInteractions(arAp);
     }
 

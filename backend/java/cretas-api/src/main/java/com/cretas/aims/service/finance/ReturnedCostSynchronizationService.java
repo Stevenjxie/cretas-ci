@@ -119,7 +119,7 @@ public class ReturnedCostSynchronizationService {
         if (!seen.add(source.getId())) throw conflict("退货成本来源存在循环或重复，请先核对追溯记录");
         var lines=items.findCompletedPhysicalReturnsForSource(factory,source.getId(),source.getBatchNumber());
         for (var line:lines) {
-            var order=orders.findById(line.getReturnOrderId()).filter(o->factory.equals(o.getFactoryId()))
+            var order=orders.findByIdAndFactoryId(line.getReturnOrderId(), factory)
                     .orElseThrow(()->conflict("退货来源工厂不匹配"));
             assertOpen(factory,order.getReturnDate());
             if (actor==null || actor<=0) throw new BusinessException(401,"同步退货成本需要已认证操作者");

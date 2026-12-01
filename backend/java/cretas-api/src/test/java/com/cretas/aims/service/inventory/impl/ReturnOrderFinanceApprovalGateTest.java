@@ -102,7 +102,7 @@ class ReturnOrderFinanceApprovalGateTest {
     }
 
     private void stub(ReturnOrder order) {
-        when(returnOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId(order.getId(), FACTORY)).thenReturn(Optional.of(order));
         when(returnOrderRepository.save(order)).thenReturn(order);
         when(rowLockQuery.getResultList()).thenReturn(List.of(order.getId()));
     }
@@ -121,7 +121,7 @@ class ReturnOrderFinanceApprovalGateTest {
         assertThat(order.getStatus()).isEqualTo(ReturnOrderStatus.APPROVED);
         verifyRowLock(order);
         InOrder calls = inOrder(returnOrderRepository, entityManager);
-        calls.verify(returnOrderRepository).findById(order.getId());
+        calls.verify(returnOrderRepository).findByIdAndFactoryId(order.getId(), FACTORY);
         calls.verify(entityManager).createNativeQuery(anyString());
         calls.verify(entityManager).refresh(order);
     }
@@ -250,7 +250,7 @@ class ReturnOrderFinanceApprovalGateTest {
 
         assertThatThrownBy(() -> service.financeApproveReturnOrder("F999", order.getId(), FINANCE_USER))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("无权访问");
+                .hasFieldOrPropertyWithValue("code", 404);
 
         verify(entityManager, never()).createNativeQuery(anyString());
         verify(entityManager, never()).refresh(any());

@@ -35,7 +35,7 @@ class ReturnVoucherPostingGuardContractTest {
         order.setReturnType(ReturnType.SALES_RETURN); order.setStatus(ReturnOrderStatus.COMPLETED);
         order.setWithGoods(true); order.setTotalAmount(new BigDecimal("150.00"));
         order.setCounterpartyId("customer"); order.setSourceOrderId("sale");
-        when(returnOrderRepository.findById("return")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("return", "A")).thenReturn(Optional.of(order));
         return order;
     }
 
@@ -77,7 +77,7 @@ class ReturnVoucherPostingGuardContractTest {
         request.setCreatedBy(93001L); request.setApprovedBy(1L); request.setApprovedAt(LocalDateTime.now());
         request.setPaidBy(1L); request.setPaidAt(LocalDateTime.now()); request.setPaymentReference("本地模拟退款-1");
         request.setPaymentMethod("CASH"); request.setArapTransactionId("movement");
-        when(paymentRequestRepository.findById("refund")).thenReturn(Optional.of(request));
+        when(paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull("refund", "A")).thenReturn(Optional.of(request));
         ArApTransaction movement = new ArApTransaction();
         movement.setFactoryId("A"); movement.setSourceType("RETURN_REFUND"); movement.setSourceId("refund");
         movement.setTransactionType(ArApTransactionType.AR_REFUND); movement.setApprovalStatus(ArApApprovalStatus.APPROVED);
@@ -86,7 +86,7 @@ class ReturnVoucherPostingGuardContractTest {
         movement.setApprovedAt(request.getApprovedAt()); movement.setOperatedBy(1L);
         movement.setBalanceAfter(BigDecimal.ZERO);
         movement.setCounterpartyType(CounterpartyType.CUSTOMER); movement.setCounterpartyId("customer"); movement.setAmount(request.getAmount());
-        when(transactionRepository.findById("movement")).thenReturn(Optional.of(movement));
+        when(transactionRepository.findByIdAndFactoryId("movement", "A")).thenReturn(Optional.of(movement));
         Voucher voucher = voucher("RETURN_REFUND", "refund");
         voucher.getEntries().add(VoucherEntry.builder().subjectCode("1122").debit(request.getAmount())
                 .credit(BigDecimal.ZERO).auxiliaryType(AuxiliaryType.CUSTOMER).auxiliaryEntityId("customer").build());
