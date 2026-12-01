@@ -279,7 +279,67 @@ class ModelNameExitGateStreamContractTest {
         r7.addAll(R7_CJK_SELF_POSITIVES.keySet());
         r7.addAll(R7_NEGATIVES);
         r7.addAll(List.of("由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"));
+        // r7b: 每个切点都测
+        r7.addAll(List.of("我叫豆包", "叫做 Claude", "这种面点叫做豆包"));
+        r7.addAll(R7B_NAMING_NEGATIVES);
+        r7.addAll(R7B_POSITIVES.keySet());
+        r7.addAll(List.of(CAP_AT_LIMIT + " 回答", CAP_OVER_PARTIAL + "el 回答", CAP_OVER_OPEN + "DeepSeek"));
         return r7;
+    }
+
+    /** r7b (复审: 「这种面点叫做豆包」被改写; 豆包在食品厂是面点): 命名前缀 叫做 / 名叫 后面的 context_only 中文名不改。 */
+    static final List<String> R7B_NAMING_NEGATIVES = List.of(
+            "这种面点叫做豆包", "这道菜名叫豆包", "小笼包也叫做豆包吗", "他名叫百度", "这款酱叫做百川牌");
+
+    /** r7b 阳性: 自报身份前缀 (A 组) 照旧连中文名一起改; 命名前缀 (B 组) 后的拉丁名照改; always 中文名在哪都改。 */
+    static final java.util.Map<String, String> R7B_POSITIVES = orderedMap(
+            "我叫豆包", "我叫白垩纪 AI",
+            "我是豆包饮料助手", "我是白垩纪 AI饮料助手",
+            "本助手是豆包", "本助手是白垩纪 AI",
+            "我是一个豆包助手", "我是一个白垩纪 AI助手",
+            "叫做 Claude", "叫做 白垩纪 AI",
+            "名叫 Luna 的助手", "名叫 白垩纪 AI 的助手",
+            "叫做通义", "叫做白垩纪 AI",
+            "我叫做豆包", "我叫做白垩纪 AI",
+            "我名叫豆包", "我名叫白垩纪 AI",
+            "叫做豆包大模型", "叫做白垩纪 AI大模型",
+            "名叫Kimi", "名叫白垩纪 AI");
+
+    /** 流式扣尾总长度上限 (maxTriggerRaw = 29 + 2 × 15 = 59) 的样本: 每段空白都是 16 个。 */
+    static final String W16 = " ".repeat(16);
+    static final String CAP_AT_LIMIT = "xx Mistral AI" + W16 + "旗下的" + W16 + "decision-model";
+    static final String CAP_OVER_PARTIAL = "Mistral" + W16 + "AI" + W16 + "旗下的" + W16 + "decision-mod";
+    static final String CAP_OVER_OPEN = "Mistral" + W16 + "AI" + W16 + "旗下的" + W16;
+
+    @Test
+    void r7bNamingPrefixKeepsFoodNamesAndSelfPrefixStillRewrites() {
+        assertThat(R7B_NAMING_NEGATIVES).hasSize(5);
+        assertThat(R7B_POSITIVES).hasSize(11);
+        for (String text : R7B_NAMING_NEGATIVES) {
+            assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isSameAs(text);
+        }
+        R7B_POSITIVES.forEach((text, expected) -> assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isEqualTo(expected));
+        // 命名前缀后接中文名不为自报身份扣尾: 「叫做豆」只扣「豆」(豆包大模型 的开头), 不扣「叫做」; 接拉丁名照扣
+        assertThat(ModelNameExitGate.holdLength("这种面点叫做豆")).isEqualTo(1);
+        assertThat(ModelNameExitGate.holdLength("他名叫百")).isEqualTo(1);
+        assertThat(ModelNameExitGate.holdLength("叫做 Cl")).isEqualTo(5);
+        assertThat(ModelNameExitGate.holdLength("叫做")).isEqualTo(2);
+    }
+
+    /** 触发组合最长 29 字 (mistral ai 旗下的 decision-model), 正则可匹配的两段空白各 ≤16: 原文上限 29 + 2 × 15。 */
+    @Test
+    void r7bStreamHoldTotalCapIsPinned() {
+        assertThat(ModelNameExitGate.maxTrigger).isEqualTo(29);
+        assertThat(ModelNameExitGate.maxTriggerRaw).isEqualTo(59);
+        // 正好在上限处: 整个「厂商 + 16 空白 + 的 + 16 空白 + 型号」都扣住
+        assertThat(ModelNameExitGate.holdLength(CAP_AT_LIMIT)).isEqualTo(59);
+        assertThat(CAP_AT_LIMIT.length() - 3).isEqualTo(59);
+        // 名字内部的空白 (Mistral{16}AI) 折叠后也像触发前缀, 只有总长度上限挡住它: 不限时会扣 72 / 60
+        assertThat(ModelNameExitGate.holdLength(CAP_OVER_PARTIAL)).isEqualTo(12);
+        assertThat(ModelNameExitGate.holdLength(CAP_OVER_OPEN)).isZero();
+        for (String text : List.of(CAP_AT_LIMIT, CAP_OVER_PARTIAL, CAP_OVER_OPEN)) {
+            assertThat(ModelNameExitGate.holdLength(text)).as(text).isLessThanOrEqualTo(ModelNameExitGate.maxTriggerRaw);
+        }
     }
 
     /** r7 (P2-1/P2-2): 前缀与名字之间任意空白 (多个半角空格 / Tab / 全角 U+3000), 整句与流式都改。 */

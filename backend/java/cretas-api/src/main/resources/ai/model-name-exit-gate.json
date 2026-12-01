@@ -24,11 +24,13 @@
       "provider": ["字节跳动", "火山引擎", "阿里云", "阿里巴巴", "百炼", "百度", "腾讯", "讯飞"]
     },
     "_self_prefix_comment": "r7: whitespace between a self_prefix and the name is any run of up to 16 ASCII spaces / tabs / U+3000 (same bound in whole-text regex and stream hold). After a self_prefix nothing is exempt, a CJK name followed by more CJK included (我是豆包饮料助手). Latin prefixes (I am / I'm / I’m) are case-insensitive and need a non-letter on their left. 作为 is deliberately NOT a self_prefix (作为 Luna 的经销商).",
-    "self_prefix": ["本助手是", "我是一个", "我的名字是", "我是", "我叫", "名叫", "叫做", "I am", "I'm", "I’m"],
+    "self_prefix": ["本助手是", "我是一个", "我的名字是", "我是", "我叫", "我叫做", "我名叫", "I am", "I'm", "I’m"],
+    "_naming_prefix_comment": "r7b (review: 这种面点叫做豆包 / 这道菜名叫豆包 were rewritten; 豆包 is a steamed bun in a food factory): 叫做 / 名叫 also name foods, products and people, so after a naming_prefix only a latin model name is rewritten (叫做 Claude, 名叫 Luna 的助手; same latin rules as self_prefix). A context_only CJK name after it is NOT rewritten (叫做豆包 / 名叫百度 / 叫做百川牌); an always CJK name (通义 / 文心 / 智谱 ...) is still rewritten everywhere by itself (叫做通义). 我叫做 / 我名叫 are self_prefix (first person), so 我叫做豆包 is still rewritten.",
+    "naming_prefix": ["名叫", "叫做"],
     "model_suffix": ["大语言模型", "大模型", "模型", "人工智能", "智能助手", "助手", "AI"],
     "maker_verbs": ["开发", "提供", "训练", "研发", "推出", "打造"],
     "provider_links": ["旗下的", "推出的", "开发的", "旗下", "的"],
-    "cjk_left_ok": "是用的叫由与和"
+    "cjk_left_ok": "是用的叫做由与和"
   },
   "_not_before_comment": "r4 (降本40, 味美意大利食品厂真实品牌风险): a latin model name followed (optionally after spaces) by one of not_before is a brand / product word in business text (Mistral 牌橄榄油, Kimi 品牌番茄酱, Luna 橄榄油, Spark-2 饮料) and is not rewritten. r5 (review P1): the exemption applies only to a bare latin name with no version/number/date tail (always names), or to a context_only name standing bare (Spark-2 饮料) ; never to any name after a self_prefix (r6: 我是 Kimi 品牌顾问 / 我是 Luna 橄榄油的客服 / 我是 Claude 咖啡顾问 are self-introductions and are rewritten), never after provider + link, never to a tailed always name (GPT-4o / Qwen-Max). Single-character food words (油/面/酱/奶/酒/茶/醋/汁) were removed: they start everyday words (面向/面临/面板/油腻/酒店/茶话会/奶茶).",
   "not_before": ["品牌", "牌子", "牌", "橄榄", "番茄", "饮料", "饮品", "咖啡", "罐头"],

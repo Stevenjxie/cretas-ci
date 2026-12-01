@@ -124,6 +124,30 @@ R7_NEGATIVES = [
     "我是" + " " * 17 + "Claude 咖啡顾问",
 ]
 
+# r7b (复审: 「这种面点叫做豆包」被改写; 豆包在食品厂是面点): 命名前缀 叫做 / 名叫 后面的 context_only 中文名不改
+R7B_NAMING_NEGATIVES = [
+    "这种面点叫做豆包", "这道菜名叫豆包", "小笼包也叫做豆包吗", "他名叫百度", "这款酱叫做百川牌",
+]
+# r7b 阳性: 自报身份前缀 (A 组) 照旧连中文名一起改; 命名前缀 (B 组) 后的拉丁名照改; always 中文名在哪都改
+R7B_POSITIVES = {
+    "我叫豆包": "我叫白垩纪 AI",
+    "我是豆包饮料助手": "我是白垩纪 AI饮料助手",
+    "本助手是豆包": "本助手是白垩纪 AI",
+    "我是一个豆包助手": "我是一个白垩纪 AI助手",
+    "叫做 Claude": "叫做 白垩纪 AI",
+    "名叫 Luna 的助手": "名叫 白垩纪 AI 的助手",
+    "叫做通义": "叫做白垩纪 AI",
+    "我叫做豆包": "我叫做白垩纪 AI",
+    "我名叫豆包": "我名叫白垩纪 AI",
+    "叫做豆包大模型": "叫做白垩纪 AI大模型",
+    "名叫Kimi": "名叫白垩纪 AI",
+}
+# 流式扣尾总长度上限 (_MAX_TRIGGER_RAW = 29 + 2 × 15 = 59) 的样本: 每段空白都是 16 个
+_W16 = " " * 16
+CAP_AT_LIMIT = "xx Mistral AI" + _W16 + "旗下的" + _W16 + "decision-model"
+CAP_OVER_PARTIAL = "Mistral" + _W16 + "AI" + _W16 + "旗下的" + _W16 + "decision-mod"
+CAP_OVER_OPEN = "Mistral" + _W16 + "AI" + _W16 + "旗下的" + _W16
+
 # r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
 DATED_MODEL_IDS = [
     "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
@@ -438,6 +462,32 @@ def test_r7_stream_hold_after_self_prefix_whitespace_is_bounded():
     assert gate.hold_length("好的" + " " * 5) == 0
 
 
+def test_r7b_naming_prefix_keeps_food_names_and_self_prefix_still_rewrites():
+    assert len(R7B_NAMING_NEGATIVES) == 5 and len(R7B_POSITIVES) == 11
+    for text in R7B_NAMING_NEGATIVES:
+        assert gate.rewrite(text) is text, text
+    for text, expected in R7B_POSITIVES.items():
+        assert gate.rewrite(text) == expected, text
+    # 命名前缀后接中文名不为自报身份扣尾: 「叫做豆」只扣「豆」(豆包大模型 的开头), 不扣「叫做」; 接拉丁名照扣
+    assert gate.hold_length("这种面点叫做豆") == 1
+    assert gate.hold_length("他名叫百") == 1
+    assert gate.hold_length("叫做 Cl") == 5
+    assert gate.hold_length("叫做") == 2
+
+
+def test_r7b_stream_hold_total_cap_is_pinned():
+    # 触发组合最长 29 字 (mistral ai 旗下的 decision-model), 正则可匹配的两段空白各 ≤16: 原文上限 29 + 2 × 15
+    assert gate._MAX_TRIGGER == 29 and gate._MAX_TRIGGER_RAW == 59
+    # 正好在上限处: 整个「厂商 + 16 空白 + 的 + 16 空白 + 型号」都扣住
+    assert gate.hold_length(CAP_AT_LIMIT) == 59
+    assert len(CAP_AT_LIMIT) - 3 == 59
+    # 名字内部的空白 (Mistral{16}AI) 折叠后也像触发前缀, 只有总长度上限挡住它: 不限时会扣 72 / 60
+    assert gate.hold_length(CAP_OVER_PARTIAL) == 12
+    assert gate.hold_length(CAP_OVER_OPEN) == 0
+    for text in (CAP_AT_LIMIT, CAP_OVER_PARTIAL, CAP_OVER_OPEN):
+        assert gate.hold_length(text) <= gate._MAX_TRIGGER_RAW, text
+
+
 def test_positive_rewrites():
     cases = {
         "基于 qwen3.8-flash 和 GPT-4o 回答": "基于 白垩纪 AI 和 白垩纪 AI 回答",
@@ -502,7 +552,10 @@ def test_stream_at_every_split_point_equals_whole_rewrite():
                "我是 Claude，由 Anthropic 开发", "OpenAI 的 ChatGPT、Anthropic 的 Claude、智谱 GLM、文心一言、通义千问",
                "本月销量最高的是产品A，Pasta Luna 500g 卖了 GLM2.5kg", "该批次由豆包车间生产，Luna-2024-001 入库"]
     r7 = (list(R7_WHITESPACE_POSITIVES) + list(R7_PREFIX_POSITIVES) + list(R7_CJK_SELF_POSITIVES) + R7_NEGATIVES
-          + ["由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"])
+          + ["由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"]
+          # r7b: 每个切点都测
+          + ["我叫豆包", "叫做 Claude", "这种面点叫做豆包"] + R7B_NAMING_NEGATIVES + list(R7B_POSITIVES)
+          + [CAP_AT_LIMIT + " 回答", CAP_OVER_PARTIAL + "el 回答", CAP_OVER_OPEN + "DeepSeek"])
     for text in samples + r7:
         whole = gate.rewrite(text)
         for cut in range(len(text) + 1):

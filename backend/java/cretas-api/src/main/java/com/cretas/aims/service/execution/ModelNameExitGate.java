@@ -60,8 +60,10 @@ public final class ModelNameExitGate {
     private static final List<String> LATIN_TERMS = new ArrayList<>();
     /** 所有「可能跨片」的组合的前缀 (小写, 含完整组合本身): 结尾落在这里就先扣住。 */
     private static final Set<String> TRIGGER_PREFIXES = new HashSet<>();
-    private static int maxTrigger;
-    private static int maxTriggerRaw;
+    /** 触发组合最长字数 (折叠空白后); 包内可见供测试钉住。 */
+    static int maxTrigger;
+    /** 流式扣尾原文总长度上限; 包内可见供测试钉住。 */
+    static int maxTriggerRaw;
     /** r7: 一段空白 (空格 / Tab / U+3000) 最多认几个 (整句正则与流式扣尾同一上限)。 */
     static final int MAX_WS = 16;
     private static final int MAX_LATIN_HOLD = 80;
@@ -95,6 +97,8 @@ public final class ModelNameExitGate {
         List<String> ctxCjkModel = texts(ctx.path("cjk").path("model"), false);
         List<String> ctxCjkProvider = texts(ctx.path("cjk").path("provider"), false);
         List<String> selfPrefix = texts(ctx.path("self_prefix"), false);
+        // r7b: 叫做 / 名叫 (命名前缀) 后面只改拉丁型号名, 不按自报身份改中文名 (这种面点叫做豆包 / 他名叫百度 原样)
+        List<String> namingPrefix = texts(ctx.path("naming_prefix"), false);
         List<String> modelSuffix = texts(ctx.path("model_suffix"), false);
         List<String> makerVerbs = texts(ctx.path("maker_verbs"), false);
         List<String> links = texts(ctx.path("provider_links"), false);
@@ -156,18 +160,22 @@ public final class ModelNameExitGate {
                 + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
         // r7 (P2-3): 英文前缀 (I am / I'm / I’m) 左边不能是字母数字 (Hi am / AIM 不算); 中文前缀不加左边界
-        StringBuilder selfAlt = new StringBuilder();
-        for (String p : sorted(selfPrefix)) {
-            if (selfAlt.length() > 0) selfAlt.append('|');
-            if (isAsciiLetter(p.charAt(0))) selfAlt.append("(?<![A-Za-z0-9_])");
-            selfAlt.append(Pattern.quote(p));
-        }
+        String selfAlt = prefixAlternation(selfPrefix);
         // r7 (P2-4): 自报身份前缀之后一律不豁免, 中文型号名后面紧跟汉字也改 (我是豆包饮料助手); 无前缀的「豆包子」不走这条。
         // selfc 同时列 always 中文名并按长度优先, 免得「我是讯飞星火」只吃到 context_only 的「讯飞」留下「星火」
         String self = "(?<selfp>(?:" + selfAlt + ")" + sp + ")(?:(?<sela>"
                 + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb
                 + "|(?<selfl>" + alternation(ctxLatin) + ")" + tailAny + "?" + rb
                 + "|(?<selfc>" + alternation(concat(ctxCjk, alwaysCjkModel, alwaysCjkProvider)) + "))";
+        // r7b (复审: 「这种面点叫做豆包」「这道菜名叫豆包」被改写): 命名前缀 叫做 / 名叫 也用来给食品、产品、人起名,
+        // 后面只改拉丁型号名 (拉丁规则与自报身份相同: 叫做 Claude / 名叫 Luna 的助手), 没有中文名分支。中文名两类:
+        //   always 中文名 (通义千问 千问 通义 文心一言 文心 智谱清言 腾讯混元 讯飞星火 / 月之暗面 深度求索 智谱 百川智能 阶跃星辰
+        //     零一万物 科大讯飞): 本来就由 cjk 分支在任何位置改, 叫做通义 照样改;
+        //   context_only 中文名 (豆包 混元 星火 百川 / 字节跳动 火山引擎 阿里云 阿里巴巴 百炼 百度 腾讯 讯飞): 只在语境里改,
+        //     命名前缀不算语境 (这种面点叫做豆包 / 他名叫百度 / 这款酱叫做百川牌 原样); 「我叫做」「我名叫」是自报身份前缀, 照改。
+        String naming = "(?<namp>(?:" + prefixAlternation(namingPrefix) + ")" + sp + ")(?:(?<nama>"
+                + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb
+                + "|(?<naml>" + alternation(ctxLatin) + ")" + tailAny + "?" + rb + ")";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
         String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")(?:" + tailWord + rb + "|"
@@ -177,7 +185,7 @@ public final class ModelNameExitGate {
                 + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
                 + suffix + "))";
         String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")" + tailWord + rb + nb;
-        PATTERN = Pattern.compile(String.join("|", pv, self, maker, latin, cjk, sfx, versioned),
+        PATTERN = Pattern.compile(String.join("|", pv, self, naming, maker, latin, cjk, sfx, versioned),
                 Pattern.CASE_INSENSITIVE);
         // 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」或「名字 + 品类词的开头」(「Kimi 品」+「牌番茄酱」) 时先扣住
         List<String> notBeforeHeads = new ArrayList<>();
@@ -193,6 +201,9 @@ public final class ModelNameExitGate {
         // r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然「我是 」先发出, 后片「Kimi 品牌」单独看会被豁免)
         for (String p : selfPrefix) for (String s : spaces)
             for (String t : concat(ctxAll, alwaysLatinModel, alwaysLatinProvider)) triggers.add(p + s + t);
+        // r7b: 命名前缀后面只有拉丁名才改, 所以只为拉丁名扣住 (「叫做豆」不因命名前缀扣)
+        for (String p : namingPrefix) for (String s : spaces)
+            for (String t : concat(ctxLatin, alwaysLatinModel, alwaysLatinProvider)) triggers.add(p + s + t);
         for (String t : ctxAll) for (String s : spaces) for (String x : modelSuffix) triggers.add(t + s + x);
         for (String s1 : spaces) for (String t : ctxAll) for (String s2 : spaces) for (String co : List.of("", "公司"))
             for (String v : makerVerbs) triggers.add("由" + s1 + t + s2 + co + v);
@@ -203,7 +214,9 @@ public final class ModelNameExitGate {
             maxTrigger = Math.max(maxTrigger, low.length());
             for (int i = 1; i <= low.length(); i++) TRIGGER_PREFIXES.add(low.substring(0, i));
         }
-        // 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 MAX_WS 个、折叠后 1 个: 原文扣尾上限
+        // 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 MAX_WS 个、折叠后 1 个: 原文扣尾上限。
+        // r7b: 不是死代码。名字 / 前缀内部的单个空格 (mistral ai / I am) 在整句正则里只认 1 个, 但 collapsedWs 会把
+        // 「Mistral{16 空格}AI」也折成触发前缀, 不设总上限时会多扣 (测试 r7bStreamHoldTotalCapIsPinned 钉 59 / 12 / 0)
         maxTriggerRaw = maxTrigger + 2 * (MAX_WS - 1);
     }
 
@@ -227,6 +240,17 @@ public final class ModelNameExitGate {
         List<String> copy = new ArrayList<>(terms);
         copy.sort(Comparator.comparingInt(String::length).reversed());
         return copy;
+    }
+
+    /** 前缀二选一; 英文前缀 (I am / I'm) 左边不能是字母数字。 */
+    private static String prefixAlternation(List<String> prefixes) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : sorted(prefixes)) {
+            if (sb.length() > 0) sb.append('|');
+            if (isAsciiLetter(p.charAt(0))) sb.append("(?<![A-Za-z0-9_])");
+            sb.append(Pattern.quote(p));
+        }
+        return sb.toString();
     }
 
     private static String alternation(List<String> terms) {
@@ -279,6 +303,8 @@ public final class ModelNameExitGate {
             } else if (m.group("selfp") != null) {
                 String name = m.group("sela") != null ? m.group("sela") : firstGroup(m, "selfl", "selfc");
                 replacement = m.group("selfp") + neutral(name);
+            } else if (m.group("namp") != null) {
+                replacement = m.group("namp") + neutral(firstGroup(m, "nama", "naml"));
             } else if (m.group("mkp") != null) {
                 replacement = m.group("mkp") + neutral(firstGroup(m, "mkl", "mkc"));
             } else if (m.group("lat") != null) {

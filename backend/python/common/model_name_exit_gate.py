@@ -66,6 +66,8 @@ _CTX_LATIN_PROVIDER = _low(_C["latin"]["provider"])
 _CTX_CJK_MODEL = list(_C["cjk"]["model"])
 _CTX_CJK_PROVIDER = list(_C["cjk"]["provider"])
 _SELF = list(_C["self_prefix"])
+# r7b: 叫做 / 名叫 (命名前缀) 后面只改拉丁型号名, 不按自报身份改中文名 (这种面点叫做豆包 / 他名叫百度 原样)
+_NAMING = list(_C["naming_prefix"])
 _SUFFIX = list(_C["model_suffix"])
 _VERBS = list(_C["maker_verbs"])
 _LINKS = list(_C["provider_links"])
@@ -128,14 +130,27 @@ _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt
        + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
 # r7 (P2-3): 英文前缀 (I am / I'm / I’m) 左边不能是字母数字 (Hi am / AIM 不算); 中文前缀不加左边界
-_SELF_ALT = "|".join((r"(?<![A-Za-z0-9_])" if p[0].isascii() and p[0].isalpha() else "") + re.escape(p)
-                     for p in sorted(_SELF, key=len, reverse=True))
+def _prefix_alt(prefixes: List[str]) -> str:
+    return "|".join((r"(?<![A-Za-z0-9_])" if p[0].isascii() and p[0].isalpha() else "") + re.escape(p)
+                    for p in sorted(prefixes, key=len, reverse=True))
+
+
+_SELF_ALT = _prefix_alt(_SELF)
 # r7 (P2-4): 自报身份前缀之后一律不豁免, 中文型号名后面紧跟汉字也改 (我是豆包饮料助手); 无前缀的「豆包子」不走这条。
 # selfc 同时列 always 中文名并按长度优先, 免得「我是讯飞星火」只吃到 context_only 的「讯飞」留下「星火」
 _SELF_RE = (r"(?P<selfp>(?:" + _SELF_ALT + r")" + _SP + r")(?:(?P<sela>"
             + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
             + r"|(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
             + r"|(?P<selfc>" + _alt(_CTX_CJK + _ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r"))")
+# r7b (复审: 「这种面点叫做豆包」「这道菜名叫豆包」被改写): 命名前缀 叫做 / 名叫 也用来给食品、产品、人起名,
+# 后面只改拉丁型号名 (拉丁规则与自报身份相同: 叫做 Claude / 名叫 Luna 的助手), 没有中文名分支。中文名两类:
+#   always 中文名 (通义千问 千问 通义 文心一言 文心 智谱清言 腾讯混元 讯飞星火 / 月之暗面 深度求索 智谱 百川智能 阶跃星辰
+#     零一万物 科大讯飞): 本来就由 _CJK 在任何位置改, 叫做通义 照样改;
+#   context_only 中文名 (豆包 混元 星火 百川 / 字节跳动 火山引擎 阿里云 阿里巴巴 百炼 百度 腾讯 讯飞): 只在语境里改,
+#     命名前缀不算语境 (这种面点叫做豆包 / 他名叫百度 / 这款酱叫做百川牌 原样); 「我叫做」「我名叫」是自报身份前缀, 照改。
+_NAMING_RE = (r"(?P<namp>(?:" + _prefix_alt(_NAMING) + r")" + _SP + r")(?:(?P<nama>"
+              + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
+              + r"|(?P<naml>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY + r"?" + _RB + r")")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
 _LATIN = (_LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")(?:" + _TAIL_WORD + _RB
@@ -145,7 +160,7 @@ _SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + r"
         + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
 _VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + _RB + _NB
 
-_PATTERN = re.compile("|".join([_PV, _SELF_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)
+_PATTERN = re.compile("|".join([_PV, _SELF_RE, _NAMING_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)
 # 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」或「名字 + 品类词的开头」(「Kimi 品」+「牌番茄酱」) 时先扣住
 _NOT_BEFORE_HEADS = [w[:i] for w in _NOT_BEFORE for i in range(1, len(w))]
 _SPACED_HOLD = re.compile(_LLB + r"(?P<term>" + _alt(_LATIN_TERMS) + r")(?:" + _TAIL
@@ -160,6 +175,9 @@ def _build_trigger_prefixes() -> Tuple[set, int]:
     # r5: 「我是 + always 名」不豁免, 所以「我是 」也要扣住等名字 (不然后片「Kimi 品牌」单独看会被豁免)
     triggers += [p + s + t for p in _SELF for s in spaces
                  for t in _CTX_ALL + _ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER]
+    # r7b: 命名前缀后面只有拉丁名才改, 所以只为拉丁名扣住 (「叫做豆」不因命名前缀扣)
+    triggers += [p + s + t for p in _NAMING for s in spaces
+                 for t in _CTX_LATIN + _ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER]
     triggers += [t + s + x for t in _CTX_ALL for s in spaces for x in _SUFFIX]
     triggers += ["由" + s1 + t + s2 + co + v for s1 in spaces for t in _CTX_ALL for s2 in spaces
                  for co in ("", "公司") for v in _VERBS]
@@ -176,7 +194,9 @@ def _build_trigger_prefixes() -> Tuple[set, int]:
 
 
 _TRIGGER_PREFIXES, _MAX_TRIGGER = _build_trigger_prefixes()
-# 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 _MAX_WS 个、折叠后 1 个: 原文扣尾上限
+# 触发组合最多两段空白 (厂商 _ 的 _ 模型 / 由 _ X _ 开发), 每段原文最多 _MAX_WS 个、折叠后 1 个: 原文扣尾上限。
+# r7b: 不是死代码。名字 / 前缀内部的单个空格 (mistral ai / I am) 在整句正则里只认 1 个, 但 _collapsed_ws 会把
+# 「Mistral{16 空格}AI」也折成触发前缀, 不设总上限时会多扣 (测试 test_r7b_stream_hold_total_cap_is_pinned 钉 59 / 12 / 0)
 _MAX_TRIGGER_RAW = _MAX_TRIGGER + 2 * (_MAX_WS - 1)
 
 
@@ -231,6 +251,8 @@ def _replacement(m: "re.Match[str]") -> str:
         return _neutral(g("pvl") or g("pvc"))
     if g("selfp") is not None:
         return g("selfp") + _neutral(g("sela") or g("selfl") or g("selfc"))
+    if g("namp") is not None:
+        return g("namp") + _neutral(g("nama") or g("naml"))
     if g("mkp") is not None:
         return g("mkp") + _neutral(g("mkl") or g("mkc"))
     if g("lat") is not None:
