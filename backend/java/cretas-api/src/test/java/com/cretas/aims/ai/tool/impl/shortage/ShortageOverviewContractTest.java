@@ -36,6 +36,8 @@ class ShortageOverviewContractTest {
 
     private final ShortageAnalysisService analysis = mock(ShortageAnalysisService.class);
     private final PermissionService perms = mock(PermissionService.class);
+    private final com.cretas.aims.security.BusinessRowScope scope = mock(com.cretas.aims.security.BusinessRowScope.class);
+    private final com.cretas.aims.repository.CustomerRepository customers = mock(com.cretas.aims.repository.CustomerRepository.class);
     private final ShortageAnalysisTool tool = new ShortageAnalysisTool();
 
     private SalesOrder order(String id, String no, SalesOrderStatus status, String due) {
@@ -56,8 +58,32 @@ class ShortageOverviewContractTest {
     private void wire() {
         ReflectionTestUtils.setField(tool, "shortageService", analysis);
         ReflectionTestUtils.setField(tool, "permissionService", perms);
+        ReflectionTestUtils.setField(tool, "businessRowScope", scope);
+        ReflectionTestUtils.setField(tool, "customerRepository", customers);
+        ReflectionTestUtils.setField(tool, "objectMapper", new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
+        when(scope.recordAccessForExecution(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales_manager", true));
         when(perms.roleHasPermission("F", "production_manager", "production:read")).thenReturn(true);
         when(perms.roleHasPermission("F", "sales_manager", "sales:read")).thenReturn(true);
+    }
+
+    @Test
+    void entryProjectsOutsideCustomerAndKeepsVisibleCustomer() throws Exception {
+        wire();
+        SalesOrder o = order("a", "SO-A", SalesOrderStatus.CONFIRMED, "2026-11-20");
+        o.setCustomerId("c1");
+        var customer = new com.cretas.aims.entity.Customer(); customer.setFactoryId("F"); customer.setCreatedBy(99L);
+        when(customers.findByIdAndFactoryId("c1", "F")).thenReturn(java.util.Optional.of(customer));
+        when(analysis.listOpenOrdersForOverview("F")).thenReturn(List.of(o));
+        when(analysis.analyzeForSalesOrder("F", "a")).thenReturn(report("a", beef()));
+        when(scope.recordAccessForExecution(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(1L), "sales_manager", true));
+        var call = com.cretas.aims.ai.dto.ToolCall.builder().id("shortage")
+                .function(com.cretas.aims.ai.dto.ToolCall.FunctionCall.builder().name(tool.getToolName()).arguments("{}").build()).build();
+        Map<String, Object> context = Map.of("factoryId", "F", "userId", 1L, "userRole", "sales_manager");
+        assertThat(tool.execute(call, context)).contains("SO-A").doesNotContain("甲客户");
+        customer.setCreatedBy(1L);
+        assertThat(tool.execute(call, context)).contains("SO-A", "甲客户");
     }
 
     private MaterialShortfall beef() {

@@ -81,6 +81,12 @@ public class GatedDataToolAiPathPermissionTest {
     private static Map<String, String[]> registrations;
     private static Map<String, Set<String>> recordedSurfaceDrift;
     private static List<Domain> domains;
+    private static Map<String, Set<String>> scopeChecks;
+    private static Map<String, String> scopeCheckReasons;
+
+    private static boolean isScopeCheck(String tool, GatedDataScan.DataMethod data) {
+        return scopeChecks.getOrDefault(tool, Set.of()).contains(data.toString());
+    }
 
     /**
      * A row of {@code gated-data-domains.tsv}: data owners (repositories / services) whose methods a tool calls
@@ -124,6 +130,23 @@ public class GatedDataToolAiPathPermissionTest {
                         .as("duplicate SURFACE drift for %s", cols[0]).isTrue();
             }
         }
+        // Scope-check reads: one named Repository#method per tool that only decides whether a row's customer is
+        // in the caller's scope (and hides what is not). Only that read leaves the derivation; every other read
+        // of the tool, its SURFACE comparison and the RULED compare stay on. Stale both ways (scopeCheckRows...).
+        scopeChecks = new LinkedHashMap<>();
+        scopeCheckReasons = new LinkedHashMap<>();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                GatedDataToolAiPathPermissionTest.class.getResourceAsStream("/ai/tool/gated-data-scope-checks.tsv"),
+                StandardCharsets.UTF_8))) {
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.isBlank() || line.startsWith("#")) continue;
+                String[] cols = line.split("\t", 3);
+                assertThat(cols).as("scope-check row %s", line).hasSize(3);
+                assertThat(scopeChecks.computeIfAbsent(cols[0], key -> new TreeSet<>()).add(cols[1]))
+                        .as("duplicate scope-check row %s", line).isTrue();
+                scopeCheckReasons.put(cols[0] + "\t" + cols[1], cols[2]);
+            }
+        }
         domains = new ArrayList<>();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
                 GatedDataToolAiPathPermissionTest.class.getResourceAsStream("/ai/tool/gated-data-domains.tsv"),
@@ -157,6 +180,7 @@ public class GatedDataToolAiPathPermissionTest {
     /** Whether some data the tool reads is served by an App endpoint (directly or through a GATE / OPEN row). */
     private static boolean hasAppSurface(String tool) {
         for (GatedDataScan.DataMethod data : scan.toolCalls.getOrDefault(tool, Set.of())) {
+            if (isScopeCheck(tool, data)) continue;
             List<GatedDataScan.Endpoint> served = scan.servedBy.get(data);
             if (served != null && !served.isEmpty()) return true;
             Domain domain = domainOf(data.owner());
@@ -419,6 +443,31 @@ public class GatedDataToolAiPathPermissionTest {
     }
 
     @Test
+    @DisplayName("范围判定读登记: 每行的工具与读真实存在, 去掉这行就会产生一条要求 (仍有用), 每行都有理由, RULED 工具不登记")
+    void scopeCheckRowsAreCurrentAndReasoned() {
+        // Reading that must happen: the table is loaded and non-empty, or this check guards nothing.
+        assertThat(scopeCheckReasons).isNotEmpty();
+        List<String> stale = new ArrayList<>();
+        for (Map.Entry<String, String> row : scopeCheckReasons.entrySet()) {
+            String[] key = row.getKey().split("\t", 2);
+            String tool = key[0];
+            String read = key[1];
+            if (row.getValue().length() <= 20) stale.add(row.getKey() + " (reason too short)");
+            if (!scan.instances.containsKey(tool)) { stale.add(row.getKey() + " (no such tool)"); continue; }
+            String[] registration = registrations.get(tool);
+            if (registration != null && "RULED".equals(registration[0])) {
+                stale.add(row.getKey() + " (RULED already replaces the derivation: row not needed)");
+            }
+            boolean called = scan.toolCalls.getOrDefault(tool, Set.of()).stream().anyMatch(d -> d.toString().equals(read));
+            if (!called) { stale.add(row.getKey() + " (the tool no longer makes this read)"); continue; }
+            boolean needed = requirementsOf(tool, new ArrayList<>(), false).stream()
+                    .anyMatch(r -> r.data().equals(read) || r.data().startsWith(read + " "));
+            if (!needed) stale.add(row.getKey() + " (this read yields no requirement: row not needed)");
+        }
+        assertThat(stale).isEmpty();
+    }
+
+    @Test
     @DisplayName("🔴 内置 Skill 的每个工具 (含 DAG 节点与备选) 都通过同一分类")
     void everyBuiltInSkillToolIsClassified() {
         SkillRegistryImpl registry = defaultSkills();
@@ -578,10 +627,16 @@ public class GatedDataToolAiPathPermissionTest {
 
     /** Requirements of everything the tool reads; data that nothing classifies goes to {@code unclassified}. */
     static List<Requirement> requirementsOf(String tool, List<String> unclassified) {
+        return requirementsOf(tool, unclassified, true);
+    }
+
+    /** @param honourScopeChecks false only for the stale check: what the tool's reads would require without its rows */
+    static List<Requirement> requirementsOf(String tool, List<String> unclassified, boolean honourScopeChecks) {
         List<Requirement> requirements = new ArrayList<>();
 
         boolean write = ToolAccessModes.isWrite(scan.instances.get(tool));
         for (GatedDataScan.DataMethod data : scan.toolCalls.getOrDefault(tool, Set.of())) {
+            if (honourScopeChecks && isScopeCheck(tool, data)) continue;
             List<GatedDataScan.Endpoint> endpoints = new ArrayList<>(scan.servedBy.getOrDefault(data, List.of()));
             List<GatedDataScan.Endpoint> writeEndpoints = scan.writeServedBy.getOrDefault(data, List.of());
             if (write && endpoints.isEmpty() && !writeEndpoints.isEmpty()) {

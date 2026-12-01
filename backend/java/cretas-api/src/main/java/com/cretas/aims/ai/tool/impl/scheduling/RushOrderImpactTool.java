@@ -48,6 +48,7 @@ import java.util.Set;
 @Slf4j
 @Component
 public class RushOrderImpactTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     static final String TOOL_NAME = "scheduling_rush_order_impact";
     /** 最多细算几个候选时段 (每个都要跑一次链式影响分析)。 */
@@ -202,7 +203,8 @@ public class RushOrderImpactTool extends AbstractBusinessTool {
             sections.add(section("MOVED_ORDERS", "UNVERIFIED", "算不出来，缺" + lineGap + "。", null));
         } else {
             sections.add(lineSection(best, evaluated, candidateCount));
-            sections.add(movedSection(best));
+            boolean allCustomers = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds() == null;
+            sections.add(movedSection(best, allCustomers));
         }
         data.put("candidateSlotCount", candidateCount);
         data.put("evaluatedSlots", evaluated.stream().map(SlotOutcome::summary).toList());
@@ -546,6 +548,10 @@ public class RushOrderImpactTool extends AbstractBusinessTool {
 
     @SuppressWarnings("unchecked")
     static Map<String, Object> movedSection(SlotOutcome best) {
+        return movedSection(best, true);
+    }
+
+    static Map<String, Object> movedSection(SlotOutcome best, boolean showCustomer) {
         Map<String, Object> impact = best.impact();
         Object plansRaw = impact.get("impactedPlans");
         Object count = impact.get("affectedPlanCount");
@@ -566,6 +572,10 @@ public class RushOrderImpactTool extends AbstractBusinessTool {
         int i = 0;
         for (Object o : plans) {
             Map<String, Object> p = o instanceof Map<?, ?> m ? (Map<String, Object>) m : beanToMap(o);
+            if (!showCustomer) {
+                p = new LinkedHashMap<>(p);
+                p.remove("customerName");
+            }
             Integer delay = p.get("delayMinutes") instanceof Number n ? n.intValue() : null;
             sb.append("\n  ").append(++i).append(". ").append(nz(p.get("planNumber"), "某张原计划"));
             if (p.get("productName") != null) sb.append("（").append(p.get("productName")).append("）");

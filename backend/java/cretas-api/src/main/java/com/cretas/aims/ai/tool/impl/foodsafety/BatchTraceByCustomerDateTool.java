@@ -183,7 +183,7 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
                     && customerOwners == null;
             if (!canListCustomers) {
                 List<Customer> scoped = customerRepository.findByFactoryId(factoryId).stream()
-                        .filter(c -> customerOwners == null || (c.getCreatedBy() != null && customerOwners.contains(c.getCreatedBy())))
+                        .filter(c -> com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, customerOwners))
                         .toList();
                 var catalog = entityResolver.customerReadCatalog(scoped.stream().map(c ->
                         com.cretas.aims.dto.customer.CustomerDTO.builder().id(c.getId()).name(c.getName())
@@ -205,8 +205,7 @@ public class BatchTraceByCustomerDateTool extends AbstractBusinessTool {
             }
         }
 
-        if (customer != null && customerOwners != null
-                && (customer.getCreatedBy() == null || !customerOwners.contains(customer.getCreatedBy()))) {
+        if (customer != null && !com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer, customerOwners)) {
             return buildSimpleResult("请提供完整客户名或编号", Map.of());
         }
 

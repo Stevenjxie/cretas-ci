@@ -37,6 +37,7 @@ import java.util.TreeMap;
 @Slf4j
 @Component
 public class CustomerRevenueTrendTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     private static final int DEFAULT_PERIOD_MONTHS = 2;
     private static final int MAX_PERIOD_MONTHS = 24;
@@ -96,6 +97,16 @@ public class CustomerRevenueTrendTool extends AbstractBusinessTool {
         int periodMonths = clamp(getInteger(params, "periodMonths", DEFAULT_PERIOD_MONTHS),
                 1, MAX_PERIOD_MONTHS);
         String customerId = getString(params, "customerId", null);
+        Customer visibleCustomer = null;
+        if (customerId == null || customerId.isBlank()) {
+            customerId = null;
+            businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
+        } else {
+            var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            visibleCustomer = customerRepository.findByIdAndFactoryId(customerId, factoryId).orElse(null);
+            if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, visibleCustomer, owners))
+                return buildSimpleResult("未找到可访问的客户", Map.of());
+        }
 
         log.info("customer_revenue_trend — factory={} customer={} months={}",
                 factoryId, customerId, periodMonths);
@@ -155,8 +166,7 @@ public class CustomerRevenueTrendTool extends AbstractBusinessTool {
             prevTotal = e.getValue();
         }
 
-        String customerName = customerId != null
-                ? resolveCustomerName(factoryId, customerId) : null;
+        String customerName = visibleCustomer != null ? visibleCustomer.getName() : null;
 
         Map<String, Object> data = new HashMap<>();
         data.put("customerId", customerId);

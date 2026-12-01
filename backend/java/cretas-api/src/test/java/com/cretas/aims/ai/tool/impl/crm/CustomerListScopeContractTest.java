@@ -49,6 +49,110 @@ class CustomerListScopeContractTest {
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) { return tool.execute(call, context); }
     }
     @Test
+    void individualToolsRejectHiddenAndMissingCustomersIdenticallyAndAllowVisible() throws Exception {
+        var repo = mock(CustomerRepository.class);
+        var own = new Customer(); own.setId("own"); own.setFactoryId("F006"); own.setCreatedBy(42L); own.setName("visible-customer");
+        var other = new Customer(); other.setId("other"); other.setFactoryId("F006"); other.setCreatedBy(99L); other.setName("private-customer");
+        var foreign = new Customer(); foreign.setId("foreign"); foreign.setFactoryId("F-OTHER"); foreign.setCreatedBy(42L); foreign.setName("foreign-customer");
+        when(repo.findByIdAndFactoryId("own", "F006")).thenReturn(Optional.of(own));
+        when(repo.findByIdAndFactoryId("other", "F006")).thenReturn(Optional.of(other));
+        when(repo.findByIdAndFactoryId("foreign", "F006")).thenReturn(Optional.of(foreign));
+        when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(42L));
+        var tracking = new CustomerTrackingRecentQueryTool(); setup(tracking);
+        ReflectionTestUtils.setField(tracking, "customerRepository", repo);
+        ReflectionTestUtils.setField(tracking, "customerTrackingRecordRepository", mock(com.cretas.aims.repository.CustomerTrackingRecordRepository.class));
+        var revenue = new com.cretas.aims.ai.tool.impl.workdesk.CustomerRevenueTrendTool(); setup(revenue);
+        ReflectionTestUtils.setField(revenue, "customerRepository", repo);
+        ReflectionTestUtils.setField(revenue, "salesOrderRepository", mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class));
+        var stats = new CustomerStatsTool(); setup(stats);
+        ReflectionTestUtils.setField(stats, "customerRepository", repo);
+        ReflectionTestUtils.setField(stats, "customerService", customers);
+        when(customers.getCustomerStatistics("F006", "own")).thenReturn(Map.of("customerName", "visible-customer"));
+        for (var tool : List.of(tracking, revenue, stats)) {
+            scope(DataScope.SELF);
+            String denied = call(tool, "{\"customerId\":\"other\"}");
+            assertThat(denied).contains("未找到可访问的客户").doesNotContain("private-customer");
+            assertThat(call(tool, "{\"customerId\":\"missing\"}")).isEqualTo(denied);
+            assertThat(call(tool, "{\"customerId\":\"foreign\"}")).isEqualTo(denied);
+            assertThat(call(tool, "{\"customerId\":\"own\"}")).contains("visible-customer");
+            scope(DataScope.ALL);
+            when(customers.getCustomerStatistics("F006", "other")).thenReturn(Map.of("customerName", "private-customer"));
+            assertThat(call(tool, "{\"customerId\":\"other\"}")).contains("private-customer");
+        }
+        scope(DataScope.SELF);
+        assertThat(call(revenue, "{}")).contains("数据范围");
+        assertThat(call(stats, "{}")).contains("数据范围");
+    }
+    @Test
+    void invoiceAndShipmentEntriesProjectCustomerIdentity() throws Exception {
+        var repo = mock(CustomerRepository.class);
+        var customer = new Customer(); customer.setFactoryId("F006"); customer.setCreatedBy(99L);
+        when(repo.findByIdAndFactoryId("outside", "F006")).thenReturn(Optional.of(customer));
+        when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(42L));
+        var invoice = new com.cretas.aims.ai.tool.impl.finance.InvoiceStatusTool(); setup(invoice);
+        var invoiceService = mock(com.cretas.aims.service.finance.InvoiceService.class);
+        ReflectionTestUtils.setField(invoice, "invoiceService", invoiceService);
+        ReflectionTestUtils.setField(invoice, "customerRepository", repo);
+        var record = new com.cretas.aims.entity.finance.InvoiceRecord();
+        record.setCustomerId("outside"); record.setCustomerName("private-customer");
+        when(invoiceService.getInvoice("F006", "inv")).thenReturn(record);
+        var shipment = new com.cretas.aims.ai.tool.impl.sales.ShipmentConfirmCreateTool(); setup(shipment);
+        ReflectionTestUtils.setField(shipment, "objectMapper", new ObjectMapper().findAndRegisterModules());
+        var pending = new com.cretas.aims.ai.tool.impl.sales.ShipmentPendingTodayTool(); setup(pending);
+        ReflectionTestUtils.setField(pending, "objectMapper", new ObjectMapper().findAndRegisterModules());
+        ReflectionTestUtils.setField(pending, "shipments", shipment);
+        ReflectionTestUtils.setField(shipment, "customerRepository", repo);
+        var sales = mock(com.cretas.aims.service.inventory.SalesService.class);
+        ReflectionTestUtils.setField(shipment, "salesService", sales);
+        var order = new com.cretas.aims.entity.inventory.SalesOrder();
+        order.setId("order"); order.setFactoryId("F006"); order.setOrderNumber("SO-TEST"); order.setCreatedBy(42L);
+        order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.CONFIRMED);
+        order.setCustomerId("outside"); order.setCustomerName("private-customer");
+        var item = new com.cretas.aims.entity.inventory.SalesOrderItem();
+        item.setId(1L);
+        item.setQuantity(java.math.BigDecimal.TEN); item.setDeliveredQuantity(java.math.BigDecimal.ZERO);
+        order.setItems(List.of(item));
+        when(sales.getSalesOrdersInExecutionScope(eq("F006"), isNull(), isNull(), isNull(), eq(1), eq(200), eq(42L), eq("sales")))
+                .thenReturn(com.cretas.aims.dto.common.PageResponse.of(List.of(order), 1, 200, 1L));
+        var orderRepo = mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);
+        var deliveryRepo = mock(com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository.class);
+        ReflectionTestUtils.setField(shipment, "salesOrderRepository", orderRepo);
+        ReflectionTestUtils.setField(shipment, "deliveryRecordRepository", deliveryRepo);
+        when(orderRepo.findById("order")).thenReturn(Optional.of(order));
+        var delivery = new com.cretas.aims.entity.inventory.SalesDeliveryRecord();
+        delivery.setId("delivery"); delivery.setDeliveryNumber("DLV-TEST");
+        var createdDeliveries = new ArrayList<com.cretas.aims.entity.inventory.SalesDeliveryRecord>();
+        when(sales.createDeliveryRecord(eq("F006"), any(), eq(42L))).thenAnswer(inv -> {
+            createdDeliveries.add(delivery); return delivery;
+        });
+        when(deliveryRepo.save(any())).thenReturn(delivery);
+        String confirm = "{\"salesOrderId\":\"order\",\"items\":[{\"salesOrderItemId\":1,\"actualQty\":1}]}";
+        scope(DataScope.SELF);
+        order.setCreatedBy(99L);
+        int before = createdDeliveries.size();
+        String denied = call(shipment, confirm);
+        assertThat(denied).contains("销售订单不存在或无权访问");
+        assertThat(createdDeliveries).hasSize(before);
+        verify(sales, never()).createDeliveryRecord(anyString(), any(), anyLong());
+        assertThat(call(shipment, confirm.replace("order", "missing"))).isEqualTo(denied);
+        order.setCreatedBy(42L);
+        assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("invoices").doesNotContain("private-customer", "outside");
+        assertThat(call(shipment, "{}")).contains("SO-TEST").doesNotContain("private-customer", "outside");
+        assertThat(call(pending, "{}")).contains("SO-TEST").doesNotContain("private-customer", "outside");
+        assertThat(call(shipment, confirm)).contains("DLV-TEST").doesNotContain("private-customer", "outside");
+        assertThat(createdDeliveries).hasSize(before + 1);
+        customer.setCreatedBy(42L);
+        assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("private-customer");
+        assertThat(call(shipment, "{}")).contains("private-customer");
+        assertThat(call(pending, "{}")).contains("private-customer");
+        assertThat(call(shipment, confirm)).contains("private-customer");
+        scope(DataScope.ALL);
+        order.setCreatedBy(99L);
+        assertThat(call(invoice, "{\"invoiceId\":\"inv\"}")).contains("private-customer");
+        assertThat(call(shipment, "{}")).contains("private-customer");
+        assertThat(call(shipment, confirm)).contains("private-customer");
+    }
+    @Test
     void typeAndPriorityDenySelfAndDepartmentButAllReturnsCustomer() throws Exception {
         var type = new CustomerByTypeTool(); setup(type);
         ReflectionTestUtils.setField(type, "customerService", customers);
@@ -85,7 +189,7 @@ class CustomerListScopeContractTest {
         when(customers.getCustomerById("F006", "other")).thenReturn(other);
         scope(DataScope.SELF);
         assertThat(call(tool, "{\"customerId\":\"own\"}")).contains("visible-customer");
-        assertThat(call(tool, "{\"customerId\":\"other\"}")).doesNotContain("private-customer");
+        assertThat(call(tool, "{\"customerId\":\"other\"}")).contains("未找到客户").doesNotContain("private-customer");
         var candidate = new FactoryEntityResolver.Candidate("other", "private-customer", "", Map.of(), true);
         when(resolver.resolve("F006", EntityKind.CUSTOMER, "missing")).thenReturn(
                 new FactoryEntityResolver.Resolution(EntityKind.CUSTOMER, "missing", List.of(), List.of(candidate),
@@ -144,8 +248,8 @@ class CustomerListScopeContractTest {
         when(customers.searchCustomersInActorScope("F006", null)).thenReturn(List.of(own));
         for (DataScope s : List.of(DataScope.SELF, DataScope.DEPT_AND_BELOW)) {
             scope(s);
-            assertThat(call(price, "{\"customerName\":\"missing\",\"productTypeId\":\"p\"}")).doesNotContain("private-customer");
-            assertThat(call(history, "{\"customerId\":\"missing\"}")).doesNotContain("private-customer");
+            assertThat(call(price, "{\"customerName\":\"missing\",\"productTypeId\":\"p\"}")).contains("未找到唯一可访问").doesNotContain("private-customer");
+            assertThat(call(history, "{\"customerId\":\"missing\"}")).contains("数据范围").doesNotContain("private-customer");
         }
         when(customers.getCustomerPurchaseHistory("F006", "own")).thenReturn(List.of());
         assertThat(call(history, "{\"customerId\":\"own\"}")).contains("visible-customer");
@@ -167,7 +271,7 @@ class CustomerListScopeContractTest {
         var repository = mock(CustomerRepository.class);
         var tool = new OrderListTool(sales); setup(tool);
         ReflectionTestUtils.setField(tool, "customerRepository", repository);
-        var own = new Customer(); own.setId("own"); own.setCreatedBy(42L);
+        var own = new Customer(); own.setId("own"); own.setFactoryId("F006"); own.setCreatedBy(42L);
         var other = new Customer(); other.setId("other"); other.setCreatedBy(99L);
         when(repository.findByIdAndFactoryId("own", "F006")).thenReturn(Optional.of(own));
         when(repository.findByIdAndFactoryId("other", "F006")).thenReturn(Optional.of(other));
@@ -191,7 +295,7 @@ class CustomerListScopeContractTest {
         var service = mock(com.cretas.aims.service.finance.ArApService.class);
         ReflectionTestUtils.setField(finance, "customerRepository", repository);
         ReflectionTestUtils.setField(finance, "arApService", service);
-        var own = new Customer(); own.setId("own"); own.setCreatedBy(42L);
+        var own = new Customer(); own.setId("own"); own.setFactoryId("F006"); own.setCreatedBy(42L);
         var other = new Customer(); other.setId("other"); other.setCreatedBy(99L);
         when(repository.findByIdAndFactoryId("own", "F006")).thenReturn(Optional.of(own));
         when(repository.findByIdAndFactoryId("other", "F006")).thenReturn(Optional.of(other));
@@ -227,14 +331,14 @@ class CustomerListScopeContractTest {
         var wechatRepo = mock(com.cretas.aims.repository.WechatRecordRepository.class);
         ReflectionTestUtils.setField(tool, "customerRepository", customersRepo);
         ReflectionTestUtils.setField(tool, "wechatRecordRepository", wechatRepo);
-        var own = new Customer(); own.setId("own"); own.setCreatedBy(42L);
+        var own = new Customer(); own.setId("own"); own.setFactoryId("F006"); own.setCreatedBy(42L);
         var other = new Customer(); other.setId("other"); other.setCreatedBy(99L);
         when(customersRepo.findByIdAndFactoryId("own", "F006")).thenReturn(Optional.of(own));
         when(customersRepo.findByIdAndFactoryId("other", "F006")).thenReturn(Optional.of(other));
         when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(42L));
         scope(DataScope.SELF);
         assertThat(call(tool, "{\"customerId\":\"own\"}")).contains("own");
-        assertThat(call(tool, "{\"customerId\":\"other\"}")).doesNotContain("other");
+        assertThat(call(tool, "{\"customerId\":\"other\"}")).contains("未找到可访问的客户").doesNotContain("other");
     }
     @Test
     void exactOrderUsesOrderOwnerAndHidesOtherCustomer() throws Exception {

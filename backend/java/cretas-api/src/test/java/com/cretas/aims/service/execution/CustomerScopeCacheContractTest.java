@@ -25,7 +25,9 @@ class CustomerScopeCacheContractTest {
     @ParameterizedTest
     @ValueSource(strings = {"customer_active", "customer_list", "customer_priority_query", "customer_by_type",
             "customer_crm_status_query", "customer_price_memory_query", "customer_purchase_history", "batch_trace_by_customer_date", "batch_full_trace",
-            "call_record_followup_pending", "wechat_record_recent_query", "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today", "customer_notify_batch"})
+            "call_record_followup_pending", "wechat_record_recent_query", "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today", "customer_notify_batch",
+            "customer_tracking_recent_query", "customer_revenue_trend", "customer_stats", "production_demand_query", "shortage_analyze",
+            "finance_invoice_status", "shipment_pending_today", "scheduling_rush_order_impact"})
     void scopeChangeCannotReplayOldCustomerList(String name) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ToolCallRecordRepository records = mock(ToolCallRecordRepository.class);
@@ -74,6 +76,15 @@ class CustomerScopeCacheContractTest {
                 .intentCategory("QUERY").toolName(name).build();
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             assertThat(execute(dispatch, tool, intent).getResultData().toString()).contains("old-customer");
+            if ("production_demand_query".equals(name)) {
+                // Row-scoped read tool (ToolDispatchService.ROW_SCOPED_READ_TOOLS): never consults the
+                // session cache at all, so a narrowed scope must re-execute and hide the old customer.
+                verify(redundancy, org.mockito.Mockito.never()).isRedundant(anyString(), anyString(), anyMap());
+                verify(redundancy, org.mockito.Mockito.never()).getCachedResult(anyString(), anyString(), anyMap());
+                scope.set(DataScope.SELF);
+                assertThat(String.valueOf(execute(dispatch, tool, intent).getResultData())).doesNotContain("old-customer");
+                return;
+            }
             // An entry written by the previous version may still exist during its TTL.
             var captured = org.mockito.ArgumentCaptor.forClass(Map.class);
             verify(redundancy).isRedundant(eq("same-session"), eq(name), captured.capture());

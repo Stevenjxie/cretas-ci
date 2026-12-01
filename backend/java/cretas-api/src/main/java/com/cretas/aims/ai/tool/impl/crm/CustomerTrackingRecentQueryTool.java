@@ -34,6 +34,7 @@ import java.util.Optional;
 @Slf4j
 @Component
 public class CustomerTrackingRecentQueryTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
     /** 内容摘要截断长度. */
     private static final int CONTENT_SUMMARY_LEN = 80;
@@ -125,6 +126,10 @@ public class CustomerTrackingRecentQueryTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
         String customerId = getString(params, "customerId");
+        var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        var customer = customerRepository.findByIdAndFactoryId(customerId, factoryId).orElse(null);
+        if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer, owners))
+            return buildSimpleResult("未找到可访问的客户", Map.of());
         int limit = clamp(getInteger(params, "limit", DEFAULT_LIMIT), 1, MAX_LIMIT);
         int daysBack = clamp(getInteger(params, "daysBack", DEFAULT_DAYS_BACK), 1, MAX_DAYS_BACK);
 
@@ -132,7 +137,7 @@ public class CustomerTrackingRecentQueryTool extends AbstractBusinessTool {
                 factoryId, customerId, limit, daysBack);
 
         // 防呆 R2: 先解析客户名, 即使没有记录也能回出明确上下文 "X 客户最近 30 天无跟进"
-        String customerName = resolveCustomerName(factoryId, customerId);
+        String customerName = customer.getName();
         // 防呆 R2 (user-facing display): name 解析失败时 fall back to "该客户" 而非裸 UUID.
         String customerNameForDisplay = (customerName != null && !customerName.isBlank())
                 ? customerName : "该客户";

@@ -486,6 +486,8 @@ class CustomerListToolAiPathPermissionTest {
             Set.of("sales:read_write", "sales:read", "finance:read_write", "finance:read");
 
     private static final Map<String, String> REGISTERED_NOT_GATED = Map.of(
+            "production_demand_query", "生产缺产查询允许生产角色；客户字段按客户创建人范围投影，无法确认时不显示。",
+            "shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。",
             "customer_stats",
             "默认分支是 getOverallCustomerStatistics + 两张分布表 —— 那三个 HTTP 端点按档 C 留开; "
                     + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式",
@@ -501,12 +503,19 @@ class CustomerListToolAiPathPermissionTest {
             "batch_trace_by_customer_date",
             "食安追溯域，非销售/财务只接受客户编号或唯一精确全名，不返回候选名单；"
                     + "使用者是质量角色, 挂销售/财务码会打断追溯链",
+            "batch_full_trace",
+            "食安批次全链追溯: 客户来自该批次的出货记录, 不枚举客户表; 客户仓库只用于按 id 判定出货客户是否在调用者客户范围内 "
+                    + "(B544, OrderListTool.customerVisible; 客户身份按可信创建人范围投影, 无法核实时隐藏), "
+                    + "范围外客户的编号与追溯/出货节点上的客户名置空(节点本身保留), "
+                    + "回复只含可见客户的编号与名称及客户总家数(含范围外家数); "
+                    + "使用者是质量角色, 挂销售/财务码会打断召回追溯链",
             "customer_notify_batch",
             "召回通知: 客户集合来自**该批次的出货记录**而不是客户表枚举, 只回 customerCount + sampleNames; "
                     + "⛔ 挂销售/财务码会打断食安召回这条安全关键链",
             "sku_assemble",
             "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字 -> 现 activeCustomerCount); "
-                    + "给整个工具挂销售/财务码会改变「谁能建 SKU」, 裁定不管那件事");
+                    + "工具按 App SKU 组装接口同门 (production:read_write | rd:read_write, GatedData RULED 钉住), "
+                    + "不挂销售/财务码: 那会改变「谁能建 SKU」, 裁定不管那件事");
 
     /**
      * 🔴🔴 完备性闸 —— <b>两把尺子的并集</b>。

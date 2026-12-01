@@ -968,6 +968,7 @@ public class TraceabilityServiceImpl implements TraceabilityService {
             }
 
             shipments.add(TraceabilityDTO.ShipmentInfo.builder()
+                    .sourceCustomerId(record.getCustomerId())
                     .shipmentNumber(record.getShipmentNumber())
                     .shipmentDate(record.getShipmentDate())
                     .shipmentTimeSource(record.getShipmentDate() == null ? "UNRECORDED" : "LEGACY_DATE_ONLY")
@@ -1064,6 +1065,7 @@ public class TraceabilityServiceImpl implements TraceabilityService {
                 LocalDateTime shippedAt = actualShipmentTime(factoryId, delivery.getId(),
                         finishedGoodsBatch.getId(), shipmentEvents);
                 TraceabilityDTO.ShipmentInfo shipment = TraceabilityDTO.ShipmentInfo.builder()
+                        .sourceCustomerId(delivery.getCustomerId())
                         .shipmentNumber(delivery.getDeliveryNumber())
                         .shipmentDate(shippedAt == null ? null : shippedAt.toLocalDate())
                         .plannedDeliveryDate(delivery.getDeliveryDate())
