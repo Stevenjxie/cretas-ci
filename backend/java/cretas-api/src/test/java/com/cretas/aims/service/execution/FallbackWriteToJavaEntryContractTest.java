@@ -116,9 +116,14 @@ class FallbackWriteToJavaEntryContractTest {
         when(toolRegistry.getExecutor(completeTool.getToolName())).thenReturn(Optional.of(completeTool));
         when(toolRegistry.isToolEnabledForFactory(F, completeTool.getToolName())).thenReturn(true);
 
+        // sec-aitool 会话准入: 生产上 ConversationService / ToolDispatchService / 编排器 / 任务状态共用同一个
+        // WriteConversationAdmission bean (必填注入)。与 beee1f483d 给旧测试的接线一致: 一个 mock, 默认放行
+        // (Optional.empty()); 本测试钉的是退路形状 → 写确认卡 / 权限门 NO_PERMISSION, 不是准入本身。
+        WriteConversationAdmission admission = mock(WriteConversationAdmission.class);
         ConversationSessionRepository repo = inMemorySessions();
         ConversationServiceImpl conversations = new ConversationServiceImpl(repo,
                 mock(AIIntentConfigRepository.class), null, mock(DashScopeClient.class));
+        ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
         ReflectionTestUtils.setField(conversations, "maxRounds", 5);
         ReflectionTestUtils.setField(conversations, "timeoutMinutes", 10);
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
@@ -130,6 +135,7 @@ class FallbackWriteToJavaEntryContractTest {
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class)));
         ReflectionTestUtils.setField(dispatch, "conversationService", (ConversationService) conversations);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+        ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", admission);
         doAnswer(inv -> {
             String input = inv.getArgument(1);
             Map<String, Object> existing = inv.getArgument(3);
@@ -172,12 +178,14 @@ class FallbackWriteToJavaEntryContractTest {
                 mock(ResultValidatorService.class), dispatch,
                 mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
+        ReflectionTestUtils.setField(orchestrator, "writeConversationAdmission", admission);
         BusinessTypeGate businessTypeGate = mock(BusinessTypeGate.class);
         when(businessTypeGate.check(any(), any())).thenReturn(Optional.empty());
         ReflectionTestUtils.setField(orchestrator, "businessTypeGate", businessTypeGate);
         OrchestratorPriceViewTestSupport.callerSeesAllAmounts(orchestrator);
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
         ConversationTaskStateService taskState = new ConversationTaskStateService(repo);
+        ReflectionTestUtils.setField(taskState, "writeConversationAdmission", admission);
         taskState.setEnabled(false);
         taskState.setFactories("F006");
         OrdinaryEntryPipeline.bind(orchestrator, taskState);
@@ -202,8 +210,16 @@ class FallbackWriteToJavaEntryContractTest {
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
+    /**
+     * MockMvc.perform 只在 doFilter 正常返回后才还原 RequestContextHolder; 请求里抛异常时本测试的请求
+     * (actor 1707) 会留在 surefire 共用线程上, 同一 JVM 后面的类 (经 trustedAsyncScope 绑身份) 会被
+     * AuthenticatedActor.fromCurrentExecution() 优先读到这个残留请求 → SESSION_OWNERSHIP_DENIED。
+     * 无论用例成败都清掉线程上的请求与可信身份。
+     */
     @AfterEach
     void closeHttpPipeline() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        AuthenticatedActor.trustedAsyncScope(null).close();
         if (httpPipeline != null) httpPipeline.destroy();
     }
 
