@@ -90,8 +90,14 @@ public class BusinessRowScope {
 
     /** A missing customer or creator is never visible to a restricted caller. */
     public static boolean isCustomerVisible(String factoryId, Customer customer, List<Long> creators) {
-        return customer != null && factoryId.equals(customer.getFactoryId())
-                && (creators == null || (customer.getCreatedBy() != null && creators.contains(customer.getCreatedBy())));
+        return customer != null && isCustomerVisible(factoryId, customer.getFactoryId(), customer.getCreatedBy(), creators);
+    }
+
+    /** Same rule for an already-mapped customer row (its factory and creator), e.g. a {@code CustomerDTO}. */
+    public static boolean isCustomerVisible(String factoryId, String customerFactoryId, Long createdBy,
+                                            List<Long> creators) {
+        return factoryId.equals(customerFactoryId)
+                && (creators == null || (createdBy != null && creators.contains(createdBy)));
     }
 
     private List<Long> recordCreatorsForContext(DataScopeContext context) {

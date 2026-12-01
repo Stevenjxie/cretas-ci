@@ -65,6 +65,11 @@ public class SupplierController {
     @org.springframework.beans.factory.annotation.Autowired
     private BusinessRowScope counterpartyRowScope;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: the AR/AP decision every {@code SupplierDTO} response is projected with. */
+    private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
+        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+    }
+
     /**
      * 创建供应商
      */
@@ -86,7 +91,7 @@ public class SupplierController {
 
         log.info("创建供应商: factoryId={}, name={}", factoryId, request.getName());
         SupplierDTO supplier = supplierService.createSupplier(factoryId, request, userId.longValue());
-        return ApiResponse.success("供应商创建成功", supplier);
+        return ApiResponse.success("供应商创建成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -105,8 +110,9 @@ public class SupplierController {
             @Valid @RequestBody UpdateSupplierRequest request) {
 
         log.info("更新供应商: factoryId={}, supplierId={}", factoryId, supplierId);
-        SupplierDTO supplier = supplierService.updateSupplier(factoryId, supplierId, request);
-        return ApiResponse.success("供应商更新成功", supplier);
+        SupplierDTO supplier = supplierService.updateSupplier(factoryId, supplierId,
+                CounterpartyStatisticsResponse.withoutHiddenSupplierWrites(request, counterpartyAccess(factoryId)));
+        return ApiResponse.success("供应商更新成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -144,7 +150,7 @@ public class SupplierController {
             @PathVariable @NotBlank String supplierId) {
 
         SupplierDTO supplier = supplierService.getSupplierById(factoryId, supplierId);
-        return ApiResponse.success(supplier);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -158,7 +164,7 @@ public class SupplierController {
             @Valid PageRequest pageRequest) {
 
         PageResponse<SupplierDTO> response = supplierService.getSupplierList(factoryId, pageRequest);
-        return ApiResponse.success(response);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierPage(response, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -171,7 +177,7 @@ public class SupplierController {
             @PathVariable @NotBlank String factoryId) {
 
         List<SupplierDTO> suppliers = supplierService.getActiveSuppliers(factoryId);
-        return ApiResponse.success(suppliers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierRows(suppliers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -186,7 +192,7 @@ public class SupplierController {
             @RequestParam @NotBlank String keyword) {
 
         List<SupplierDTO> suppliers = supplierService.searchSuppliersByName(factoryId, keyword);
-        return ApiResponse.success(suppliers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierRows(suppliers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -201,7 +207,7 @@ public class SupplierController {
             @RequestParam @NotBlank String materialType) {
 
         List<SupplierDTO> suppliers = supplierService.getSuppliersByMaterialType(factoryId, materialType);
-        return ApiResponse.success(suppliers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.supplierRows(suppliers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -235,7 +241,7 @@ public class SupplierController {
         log.info("切换供应商状态: factoryId={}, supplierId={}, isActive={}",
                 factoryId, supplierId, activeStatus);
         SupplierDTO supplier = supplierService.toggleSupplierStatus(factoryId, supplierId, activeStatus);
-        return ApiResponse.success("供应商状态更新成功", supplier);
+        return ApiResponse.success("供应商状态更新成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     @RequirePermission({"procurement:read_write", "finance:read_write"})
@@ -249,7 +255,8 @@ public class SupplierController {
             @Valid @RequestBody SupplierStatusChangeRequest request) {
         SupplierDTO supplier = supplierService.changeSupplierStatus(factoryId, supplierId,
                 request.getIsActive(), request.getReason(), request.getVersion());
-        return ApiResponse.success(Boolean.TRUE.equals(request.getIsActive()) ? "供应商已恢复合作" : "供应商已暂停合作", supplier);
+        return ApiResponse.success(Boolean.TRUE.equals(request.getIsActive()) ? "供应商已恢复合作" : "供应商已暂停合作",
+                CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -271,7 +278,7 @@ public class SupplierController {
         log.info("更新供应商评级: factoryId={}, supplierId={}, rating={}",
                 factoryId, supplierId, rating);
         SupplierDTO supplier = supplierService.updateSupplierRating(factoryId, supplierId, rating, notes);
-        return ApiResponse.success("供应商评级更新成功", supplier);
+        return ApiResponse.success("供应商评级更新成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -291,7 +298,7 @@ public class SupplierController {
         log.info("更新供应商信用额度: factoryId={}, supplierId={}, creditLimit={}",
                 factoryId, supplierId, creditLimit);
         SupplierDTO supplier = supplierService.updateCreditLimit(factoryId, supplierId, creditLimit);
-        return ApiResponse.success("信用额度更新成功", supplier);
+        return ApiResponse.success("信用额度更新成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
     /**

@@ -112,6 +112,11 @@ public class CustomerController {
     @org.springframework.beans.factory.annotation.Autowired
     private BusinessRowScope counterpartyRowScope;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: the AR/AP decision every {@code CustomerDTO} response is projected with. */
+    private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
+        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+    }
+
     // ================================================================
     // owner 裁定 (2026-09-06) 的四个权限码 —— 客户名单可见性的**唯一**口径。
     //
@@ -172,7 +177,7 @@ public class CustomerController {
 
         log.info("创建客户: factoryId={}, name={}", factoryId, request.getName());
         CustomerDTO customer = customerService.createCustomer(factoryId, request, userId.longValue());
-        return ApiResponse.success("客户创建成功", customer);
+        return ApiResponse.success("客户创建成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -193,7 +198,7 @@ public class CustomerController {
 
         log.info("更新客户: factoryId={}, customerId={}", factoryId, customerId);
         CustomerDTO customer = customerService.updateCustomer(factoryId, customerId, request);
-        return ApiResponse.success("客户更新成功", customer);
+        return ApiResponse.success("客户更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -236,7 +241,7 @@ public class CustomerController {
             @PathVariable @NotBlank String customerId) {
 
         CustomerDTO customer = customerService.getCustomerById(factoryId, customerId);
-        return ApiResponse.success(customer);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -309,7 +314,7 @@ public class CustomerController {
         String effectiveKeyword = keyword != null && !keyword.isBlank() ? keyword : name;
         PageResponse<CustomerDTO> response = customerService.getCustomerList(
                 factoryId, pageRequest, effectiveKeyword, customerStatus, importance, source);
-        return ApiResponse.success(response);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerPage(response, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -346,7 +351,7 @@ public class CustomerController {
             @PathVariable @NotBlank String factoryId) {
 
         List<CustomerDTO> customers = customerService.getActiveCustomers(factoryId);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -432,7 +437,7 @@ public class CustomerController {
             @RequestParam @NotBlank String keyword) {
 
         List<CustomerDTO> customers = customerService.searchCustomersByName(factoryId, keyword);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -452,7 +457,7 @@ public class CustomerController {
             @RequestParam @NotBlank String type) {
 
         List<CustomerDTO> customers = customerService.getCustomersByType(factoryId, type);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -471,7 +476,7 @@ public class CustomerController {
             @RequestParam @NotBlank String industry) {
 
         List<CustomerDTO> customers = customerService.getCustomersByIndustry(factoryId, industry);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -538,7 +543,7 @@ public class CustomerController {
         log.info("切换客户状态: factoryId={}, customerId={}, isActive={}",
                 factoryId, customerId, activeStatus);
         CustomerDTO customer = customerService.toggleCustomerStatus(factoryId, customerId, activeStatus);
-        return ApiResponse.success("客户状态更新成功", customer);
+        return ApiResponse.success("客户状态更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -560,7 +565,7 @@ public class CustomerController {
         log.info("更新客户评级: factoryId={}, customerId={}, rating={}",
                 factoryId, customerId, rating);
         CustomerDTO customer = customerService.updateCustomerRating(factoryId, customerId, rating, notes);
-        return ApiResponse.success("客户评级更新成功", customer);
+        return ApiResponse.success("客户评级更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -580,7 +585,7 @@ public class CustomerController {
         log.info("更新客户信用额度: factoryId={}, customerId={}, creditLimit={}",
                 factoryId, customerId, creditLimit);
         CustomerDTO customer = customerService.updateCreditLimit(factoryId, customerId, creditLimit);
-        return ApiResponse.success("信用额度更新成功", customer);
+        return ApiResponse.success("信用额度更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -600,7 +605,7 @@ public class CustomerController {
         log.info("更新客户当前余额: factoryId={}, customerId={}, balance={}",
                 factoryId, customerId, balance);
         CustomerDTO customer = customerService.updateCurrentBalance(factoryId, customerId, balance);
-        return ApiResponse.success("客户余额更新成功", customer);
+        return ApiResponse.success("客户余额更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -859,7 +864,8 @@ public class CustomerController {
 
         List<CustomerDTO> customers = customerService.getCustomersWithOutstandingBalance(factoryId);
         var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
-        return ApiResponse.success(CounterpartyStatisticsResponse.outstandingCustomers(customers, access));
+        return ApiResponse.success(CounterpartyStatisticsResponse.outstandingCustomers(factoryId, customers, access,
+                counterpartyRowScope.recordCreatorIds(factoryId)));
     }
 
     /**
@@ -879,7 +885,7 @@ public class CustomerController {
             @RequestParam(defaultValue = "10") Integer limit) {
 
         List<CustomerDTO> customers = customerService.getVIPCustomers(factoryId, limit);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**

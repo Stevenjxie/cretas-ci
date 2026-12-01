@@ -185,6 +185,9 @@ class CustomerControllerRemainingReadPathsPermissionTest {
     private MockMvc buildMockMvc() {
         CustomerController controller = new CustomerController(
                 customerService, mobileService, priceMaskResolver, customerPriceMemoryService);
+        // SEC-COUNTERPARTY-FIELDS-1202: /outstanding-balance now applies the record scope (always autowired in prod).
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "counterpartyRowScope",
+                org.mockito.Mockito.mock(com.cretas.aims.security.BusinessRowScope.class));
         return MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(new PermissionInterceptor(permissionService, userRepository, new ObjectMapper()))
                 .build();

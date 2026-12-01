@@ -105,14 +105,17 @@ class CounterpartyOutstandingBalanceAmountAccessContractTest {
         // Fresh DTOs per call, as the mapper produces them.
         var customers = mock(CustomerService.class);
         when(customers.getCustomersWithOutstandingBalance(FACTORY)).thenAnswer(i -> List.of(CustomerDTO.builder()
-                .id("C1").name("客户甲").creditLimit(new BigDecimal("200")).currentBalance(new BigDecimal("42")).build()));
+                .id("C1").factoryId(FACTORY).name("客户甲").creditLimit(new BigDecimal("200")).currentBalance(new BigDecimal("42")).build()));
         var suppliers = mock(SupplierService.class);
         when(suppliers.getSuppliersWithOutstandingBalance(FACTORY)).thenAnswer(i -> List.of(SupplierDTO.builder()
                 .id("S1").name("供应商乙").creditLimit(new BigDecimal("300")).currentBalance(new BigDecimal("55")).build()));
 
         var customerController = new CustomerController(customers, null, null, null);
         ReflectionTestUtils.setField(customerController, "arApAmountAccess", amounts);
-        ReflectionTestUtils.setField(customerController, "counterpartyRowScope", mock(BusinessRowScope.class));
+        // Unrestricted record scope (ALL): recordCreatorIds == null. SEC-COUNTERPARTY-FIELDS-1202 filters by it.
+        var rowScope = mock(BusinessRowScope.class);
+        when(rowScope.recordCreatorIds(FACTORY)).thenReturn(null);
+        ReflectionTestUtils.setField(customerController, "counterpartyRowScope", rowScope);
         var supplierController = new SupplierController(suppliers, null, null, null, json);
         ReflectionTestUtils.setField(supplierController, "arApAmountAccess", amounts);
         ReflectionTestUtils.setField(supplierController, "counterpartyRowScope", mock(BusinessRowScope.class));
