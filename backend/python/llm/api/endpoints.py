@@ -46,6 +46,8 @@ router = APIRouter(tags=["LLM Router"])
 # retain their existing auth semantics. It never enters the shared cloud chain.
 from llm.api.f006_boss_question import router as f006_boss_question_router
 router.include_router(f006_boss_question_router)
+from llm.api.kb_answer import router as kb_answer_router  # noqa: E402
+router.include_router(kb_answer_router)
 
 # ── Request model ─────────────────────────────────────────────────────────────
 

@@ -98,6 +98,7 @@ ALL_FACTORIES_EGRESS_PREFIXES = (
 # cannot accidentally inherit the internal-service bypass.
 INTERNAL_ONLY_PATHS = frozenset({
     "/api/llm/f006-boss-question-stream",
+    "/api/llm/kb-answer",
     # 2026-10-22 隔离排查: 下面两条没有任何调用方, 却在公开前缀下 —— 匿名即可往服务器任意目录写文件 /
     # 从任意本地路径加载模型。收为仅内部 (需 X-Internal-Secret)。
     "/api/excel/export/batch/save",
