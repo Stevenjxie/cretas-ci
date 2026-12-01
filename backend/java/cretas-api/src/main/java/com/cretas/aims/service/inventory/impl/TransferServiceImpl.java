@@ -2094,7 +2094,7 @@ public class TransferServiceImpl implements TransferService {
                 BigDecimal deduct = remaining.min(available);
                 String sourceUnit = batch.getUnit();
                 if (!intraFactory && deduct.signum() > 0 && !hasText(sourceUnit)) {
-                    sourceUnit = resolveLegacyFinishedGoodsUnit(batch);
+                    sourceUnit = resolveLegacyFinishedGoodsUnit(factoryId, batch);
                     // Updating shippedQuantity validates the source batch as well as the movement.
                     batch.setUnit(sourceUnit);
                 }
@@ -2671,8 +2671,13 @@ public class TransferServiceImpl implements TransferService {
         }
     }
 
-    private String resolveLegacyFinishedGoodsUnit(FinishedGoodsBatch batch) {
-        return productTypeRepository.findById(batch.getProductTypeId())
+    /**
+     * TRANSFER-UNIT-FIXTURE-1201: 老成品批次没写单位时, 只从<b>调出方本厂</b>的同 id 产品借单位。
+     * 产品 id 不带工厂前缀, 别的工厂可能有同 id 产品; 用不带工厂条件的 findById 会把别厂产品的
+     * 单位借过来写进本厂批次和发运流水。本厂查不到 → 原 409, 不发运、不改源批次。
+     */
+    private String resolveLegacyFinishedGoodsUnit(String sourceFactoryId, FinishedGoodsBatch batch) {
+        return productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), sourceFactoryId)
                 .map(product -> trimToNull(product.getUnit()))
                 .orElseThrow(() -> new BusinessException(409,
                         "成品批次 " + batch.getBatchNumber() + " 和对应产品均未设置单位，无法发运")

@@ -2,6 +2,7 @@ package com.cretas.aims.service.inventory.impl;
 
 import com.cretas.aims.dto.inventory.CreateTransferRequest;
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.entity.enums.TransferItemType;
 import com.cretas.aims.entity.enums.TransferStatus;
@@ -11,6 +12,7 @@ import com.cretas.aims.entity.inventory.InternalTransfer;
 import com.cretas.aims.entity.inventory.InternalTransferItem;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
@@ -40,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +74,10 @@ class TransferShipBatchSelectionTest {
     // BusinessException(503, "审批运行时暂不可用") (OA_RUNTIME_UNAVAILABLE), a real guard added
     // alongside the OA-workflow integration, not something to bypass.
     @Mock private WorkflowEngineService workflowEngine;
+    // @Autowired(required=false) 字段注入: 跨厂发运老成品批 (批次没写单位) 时 resolveLegacyFinishedGoodsUnit
+    // 用它从调出方本厂产品借单位。#2264 加了这条路径后, 本类手工 new 出来的 service 没注入它 → 两条跨厂
+    // 成品用例 NPE (TRANSFER-UNIT-FIXTURE-1201)。
+    @Mock private ProductTypeRepository productTypeRepository;
 
     private TransferServiceImpl service;
 
@@ -86,6 +93,15 @@ class TransferShipBatchSelectionTest {
                 rawMaterialTypeRepository);
         ReflectionTestUtils.setField(service, "inventoryLowStockEventPublisher", inventoryLowStockEventPublisher);
         ReflectionTestUtils.setField(service, "workflowEngine", workflowEngine);
+        ReflectionTestUtils.setField(service, "productTypeRepository", productTypeRepository);
+    }
+
+    private static ProductType product(String id, String factoryId, String unit) {
+        ProductType p = new ProductType();
+        p.setId(id);
+        p.setFactoryId(factoryId);
+        p.setUnit(unit);
+        return p;
     }
 
     // ===== helpers =====
@@ -294,8 +310,12 @@ class TransferShipBatchSelectionTest {
         InternalTransfer t = buildTransfer("F001", "WH_FG", TransferStatus.APPROVED, item);
 
         FinishedGoodsBatch only30 = finishedGoodsBatch("FG_1", new BigDecimal("30"));
+        only30.setProductTypeId("PT_001");
 
         when(transferRepository.findByIdAndEitherFactoryId("T_B1_001", "F001")).thenReturn(Optional.of(t));
+        // 批次没写单位 + 跨厂 → 从调出方本厂产品借单位
+        when(productTypeRepository.findByIdAndFactoryId("PT_001", "F001"))
+                .thenReturn(Optional.of(product("PT_001", "F001", "件")));
         when(finishedGoodsBatchRepository.findAvailableBatchesByWarehouse("F001", "PT_001", "WH_FG"))
                 .thenReturn(List.of(only30));
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(i -> i.getArgument(0));
@@ -508,6 +528,9 @@ class TransferShipBatchSelectionTest {
         src.setProductTypeId("PT_001");
 
         when(transferRepository.findByIdAndEitherFactoryId("T_B1_001", "F001")).thenReturn(Optional.of(t));
+        // 批次没写单位 + 跨厂 → 从调出方本厂产品借单位
+        when(productTypeRepository.findByIdAndFactoryId("PT_001", "F001"))
+                .thenReturn(Optional.of(product("PT_001", "F001", "件")));
         when(finishedGoodsBatchRepository.findAvailableBatchesByWarehouse("F001", "PT_001", "WH_FG"))
                 .thenReturn(List.of(src));
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(i -> i.getArgument(0));
@@ -518,5 +541,75 @@ class TransferShipBatchSelectionTest {
         // 跨厂: 成品离厂 → shippedQuantity 记账 (produced 不动)
         assertThat(src.getShippedQuantity()).isEqualByComparingTo("10");
         assertThat(src.getProducedQuantity()).isEqualByComparingTo("100");
+    }
+
+    // ===== TRANSFER-UNIT-FIXTURE-1201: 老成品批借单位只认调出方本厂产品 =====
+
+    @Test
+    @DisplayName("UNIT-SCOPE-NEG: 本厂没有该产品、别厂有同 id 产品 → 不借别厂单位, 原 409, 源批次不动")
+    void crossFactoryShip_legacyBatchWithoutUnit_doesNotBorrowOtherFactoryProductUnit() {
+        InternalTransferItem item = finishedGoodsItem(401L, "PT_001", new BigDecimal("10"));
+        InternalTransfer t = buildTransfer("F001", "WH_FG", TransferStatus.APPROVED, item); // 跨厂 F001→F002
+
+        FinishedGoodsBatch src = finishedGoodsBatch("FG_LEGACY", new BigDecimal("100"));
+        src.setProductTypeId("PT_001");
+        src.setBatchNumber("FG-LEGACY-001");
+        // 批次没写单位 (老数据)
+
+        when(transferRepository.findByIdAndEitherFactoryId("T_B1_001", "F001")).thenReturn(Optional.of(t));
+        when(finishedGoodsBatchRepository.findAvailableBatchesByWarehouse("F001", "PT_001", "WH_FG"))
+                .thenReturn(List.of(src));
+        // 本厂查不到
+        lenient().when(productTypeRepository.findByIdAndFactoryId("PT_001", "F001")).thenReturn(Optional.empty());
+        // 别的工厂 F099 有同 id 产品且有单位: 不带工厂条件的 findById 会把它借过来
+        lenient().when(productTypeRepository.findById("PT_001"))
+                .thenReturn(Optional.of(product("PT_001", "F099", "kg")));
+
+        assertThatThrownBy(() -> service.shipTransfer("F001", "T_B1_001", 99L))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("TRANSFER_FINISHED_GOODS_UNIT_MISSING");
+                    assertThat(e.getMessage()).isEqualTo("成品批次 FG-LEGACY-001 和对应产品均未设置单位，无法发运");
+                    assertThat(e.getActionHint()).isEqualTo("请补齐成品批次或产品的库存单位后再发运");
+                });
+
+        // 源批次不动: 单位没被写成别厂的 kg, shipped/produced 不变, 没保存; 调拨单不变成 SHIPPED
+        assertThat(src.getUnit()).isNull();
+        assertThat(src.getShippedQuantity()).isEqualByComparingTo("0");
+        assertThat(src.getProducedQuantity()).isEqualByComparingTo("100");
+        verify(finishedGoodsBatchRepository, never()).save(any(FinishedGoodsBatch.class));
+        verify(transferRepository, never()).save(any(InternalTransfer.class));
+        assertThat(t.getStatus()).isEqualTo(TransferStatus.APPROVED);
+        verify(productTypeRepository).findByIdAndFactoryId("PT_001", "F001");
+        verify(productTypeRepository, never()).findById(anyString());
+    }
+
+    @Test
+    @DisplayName("UNIT-SCOPE-POS: 本厂产品有单位 → 借本厂单位发运 (别厂同 id 产品的单位不用)")
+    void crossFactoryShip_legacyBatchWithoutUnit_usesSourceFactoryProductUnit() {
+        InternalTransferItem item = finishedGoodsItem(402L, "PT_001", new BigDecimal("10"));
+        InternalTransfer t = buildTransfer("F001", "WH_FG", TransferStatus.APPROVED, item); // 跨厂 F001→F002
+
+        FinishedGoodsBatch src = finishedGoodsBatch("FG_LEGACY2", new BigDecimal("100"));
+        src.setProductTypeId("PT_001");
+
+        when(transferRepository.findByIdAndEitherFactoryId("T_B1_001", "F001")).thenReturn(Optional.of(t));
+        when(finishedGoodsBatchRepository.findAvailableBatchesByWarehouse("F001", "PT_001", "WH_FG"))
+                .thenReturn(List.of(src));
+        when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(i -> i.getArgument(0));
+        when(transferRepository.save(any(InternalTransfer.class))).thenAnswer(i -> i.getArgument(0));
+        lenient().when(productTypeRepository.findByIdAndFactoryId("PT_001", "F001"))
+                .thenReturn(Optional.of(product("PT_001", "F001", "箱")));
+        lenient().when(productTypeRepository.findById("PT_001"))
+                .thenReturn(Optional.of(product("PT_001", "F099", "kg")));
+
+        InternalTransfer shipped = service.shipTransfer("F001", "T_B1_001", 99L);
+
+        assertThat(src.getUnit()).isEqualTo("箱");
+        assertThat(src.getShippedQuantity()).isEqualByComparingTo("10");
+        assertThat(src.getProducedQuantity()).isEqualByComparingTo("100");
+        assertThat(shipped.getStatus()).isEqualTo(TransferStatus.SHIPPED);
+        verify(productTypeRepository).findByIdAndFactoryId("PT_001", "F001");
+        verify(productTypeRepository, never()).findById(anyString());
     }
 }
