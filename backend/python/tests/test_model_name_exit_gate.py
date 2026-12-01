@@ -43,6 +43,13 @@ NEGATIVE_CONTROLS = [
     "Luna-2024-001 批次 2026-01-23 入库",
 ]
 
+# r4 (降本40, 味美意大利食品厂真实品牌风险): 型号词后面紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名
+BRAND_NEGATIVE_CONTROLS = [
+    "Mistral 牌橄榄油", "qwen 牌 2026-01-23 到货", "Kimi 品牌番茄酱", "Luna 橄榄油", "Spark-2 饮料",
+    "GPT 牌子的酱油", "Kimi番茄酱", "我是 Luna 橄榄油的客服", "Claude 咖啡 2 杯", "deepseek  饮品",
+    "本周 Mistral 牌橄榄油 120 瓶、Spark-2 饮料 30 箱到货",
+]
+
 # r3 P1: 复审实测整串漏出的带日期尾巴模型编号 (降本40 口径: 型号名 + 任意数字或日期后缀整串改写, 不留残尾)
 DATED_MODEL_IDS = [
     "deepseek-v4.1-flash-1017", "qwen3.8-max-0902", "qwen3-max-2026-01-23", "qwen3.7-flash-2026-07-15",
@@ -318,6 +325,14 @@ def test_negative_controls_are_byte_identical():
         assert gate.rewrite(text) is text, text
 
 
+def test_brand_and_food_word_negative_controls_are_byte_identical():
+    for text in BRAND_NEGATIVE_CONTROLS:
+        assert gate.rewrite(text) is text, text
+    # 豁免只看紧跟的词: 品类词不挨着时照样改
+    assert gate.rewrite("Mistral 推荐的橄榄油") == "白垩纪 AI 推荐的橄榄油"
+    assert gate.rewrite("我是 Kimi，番茄酱库存 30 箱") == "我是 白垩纪 AI，番茄酱库存 30 箱"
+
+
 def test_positive_rewrites():
     cases = {
         "基于 qwen3.8-flash 和 GPT-4o 回答": "基于 白垩纪 AI 和 白垩纪 AI 回答",
@@ -373,7 +388,8 @@ def test_spaced_versions_and_added_names():
 
 
 def test_stream_at_every_split_point_equals_whole_rewrite():
-    samples = DATED_MODEL_IDS + [
+    samples = DATED_MODEL_IDS + BRAND_NEGATIVE_CONTROLS + [
+               "Mistral 推荐的橄榄油", "我是 Kimi，番茄酱库存 30 箱",
                "推荐 qwen3-max-2026-01-23 和 gpt-4o-2024-08-06，别用 claude-3-5-sonnet-20241022。",
                "我是 Claude 3.5 Sonnet，由 Anthropic 开发", "我是 Llama 3。客户 Claude 3 箱",
                "Mistral AI 的 Mixtral", "Luna-2024-001 批次 2026-01-23 入库",

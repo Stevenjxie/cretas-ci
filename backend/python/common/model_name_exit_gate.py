@@ -71,6 +71,7 @@ _VERBS = list(_C["maker_verbs"])
 _LINKS = list(_C["provider_links"])
 _LEFT_OK = re.sub(r"[\\\[\]^-]", "", _C["cjk_left_ok"])
 _VERSION_SUFFIXES = _low(_CFG["version_suffixes"])
+_NOT_BEFORE = list(_CFG["not_before"])
 ANSWER_FIELDS: Tuple[str, ...] = tuple(_CFG["answer_fields"])
 
 _REPLACEMENT: Dict[str, str] = {}
@@ -108,26 +109,30 @@ _SP_WORD_TAIL = r"(?: " + _SEG_NUM + r"(?: " + _SEG_WORD + r")+)"
 _SP_NUM_TAIL = r"(?: " + _SEG_NUM + r")"
 _TAIL_ANY = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r"|" + _SP_NUM_TAIL + r")"
 _TAIL_WORD = r"(?:" + _TAIL + r"|" + _SP_WORD_TAIL + r")"
+# r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名, 任何语境都不改
+_NB = r"(?!" + _SP + r"(?:" + _alt(_NOT_BEFORE) + r"))"
 _SUFFIX_RE = "|".join(re.escape(s) + (r"(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
                       for s in sorted(_SUFFIX, key=len, reverse=True))
 
 _PV = (_LLB + r"(?P<pvp>(?:" + _alt(_PROVIDERS_ALL) + r")" + _SP + r"(?:" + _alt(_LINKS) + r")" + _SP
-       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB
+       + r")(?:(?P<pvl>" + _alt(_MODELS_LATIN) + r")" + _TAIL_ANY + r"?" + _RB + _NB
        + r"|(?P<pvc>" + _alt(_MODELS_CJK) + r"))")
 _SELF_RE = (r"(?P<selfp>(?:" + _alt(_SELF) + r")" + _SP + r")(?:(?P<selfl>" + _alt(_CTX_LATIN) + r")" + _TAIL_ANY
-            + r"?" + _RB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
+            + r"?" + _RB + _NB + r"|(?P<selfc>" + _alt(_CTX_CJK) + r")(?!" + _CJK_LETTER + r"))")
 _MAKER = (r"(?P<mkp>由" + _SP + r")(?:(?P<mkl>" + _alt(_CTX_LATIN) + r")|(?P<mkc>" + _alt(_CTX_CJK)
           + r"))(?=" + _SP + r"(?:公司)?(?:" + _alt(_VERBS) + r"))")
-_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB
+_LATIN = _LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER) + r")" + _TAIL_WORD + r"?" + _RB + _NB
 _CJK = r"(?P<cjk>" + _alt(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r")"
 _SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + r"?|(?:(?<!" + _CJK_LETTER
         + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
-_VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + _RB
+_VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + _RB + _NB
 
 _PATTERN = re.compile("|".join([_PV, _SELF_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)
-# 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」时先扣住, 空格写法的版本尾巴可能还在路上
+# 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」或「名字 + 品类词的开头」(「Kimi 品」+「牌番茄酱」) 时先扣住
+_NOT_BEFORE_HEADS = [w[:i] for w in _NOT_BEFORE for i in range(1, len(w))]
 _SPACED_HOLD = re.compile(_LLB + r"(?P<term>" + _alt(_LATIN_TERMS) + r")(?:" + _TAIL
-                          + r")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}| )\Z", re.IGNORECASE)
+                          + r")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|[ \t]*(?:" + _alt(_NOT_BEFORE_HEADS)
+                          + r")|[ \t]+)\Z", re.IGNORECASE)
 
 
 def _build_trigger_prefixes() -> Tuple[set, int]:

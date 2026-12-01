@@ -187,6 +187,41 @@ class ModelNameExitGateOutletsTest {
 
     // ---------- r3 P2: 读历史、装配对话回执、AI 布局 ----------
 
+    /** r4: 走真实入口 GET /{sessionId} 与 /active (经 convertToDto), 不直接调静态方法。 */
+    @Test
+    void getSessionAndActiveSessionRewriteAssistantHistoryThroughTheRealEndpoints() {
+        String userText = "你是 qwen3.8-max-0902 吗？Mistral 牌橄榄油还剩多少";
+        String assistantText = "我是 qwen3.8-max-0902，由阿里云提供。Luna-2024-001 还剩 GLM2.5kg";
+        com.cretas.aims.entity.conversation.ConversationSession session =
+                com.cretas.aims.entity.conversation.ConversationSession.builder()
+                        .sessionId("s-hist").factoryId("F006").userId(77L).build();
+        // 实体用无 java.time 模块的 ObjectMapper 存 messages_json, 带 timestamp 的消息会被存成 "[]"; 这里直接给库里的 JSON
+        session.setMessagesJson("[{\"role\":\"user\",\"content\":\"" + userText + "\"},"
+                + "{\"role\":\"assistant\",\"content\":\"" + assistantText + "\"}]");
+        assertThat(session.getMessages()).hasSize(2); // 前提: 历史确实读得出来
+        ConversationService service = mock(ConversationService.class);
+        when(service.getSession("F006", 77L, "s-hist")).thenReturn(java.util.Optional.of(session));
+        when(service.getActiveSession("F006", 77L)).thenReturn(java.util.Optional.of(session));
+        ConversationController controller = new ConversationController(service);
+
+        for (Map<String, Object> body : List.of(
+                controller.getSession("F006", "s-hist", user()).getBody(),
+                controller.getActiveSession("F006", user()).getBody())) {
+            assertThat(body.get("success")).isEqualTo(true);
+            ConversationController.SessionDto data = (ConversationController.SessionDto) body.get("data");
+            assertThat(data.getSessionId()).isEqualTo("s-hist");
+            assertThat(data.getMessages()).hasSize(2);
+            assertThat(data.getMessages().get(0).getRole()).isEqualTo("user");
+            assertThat(data.getMessages().get(0).getContent()).isEqualTo(userText); // 用户原话原样
+            assertThat(data.getMessages().get(1).getRole()).isEqualTo("assistant");
+            assertThat(data.getMessages().get(1).getContent())
+                    .isEqualTo("我是 白垩纪 AI，由白垩纪提供。Luna-2024-001 还剩 GLM2.5kg");
+            assertThat(data.getMessages().get(1).getContent()).doesNotContain("qwen").doesNotContain("阿里云");
+        }
+        // 实体里的历史不被改
+        assertThat(session.getMessages().get(1).getContent()).isEqualTo(assistantText);
+    }
+
     @Test
     void conversationHistoryRewritesAssistantMessagesOnly() {
         List<com.cretas.aims.entity.conversation.ConversationSession.Message> history = List.of(

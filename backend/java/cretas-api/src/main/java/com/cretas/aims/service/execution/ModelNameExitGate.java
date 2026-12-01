@@ -97,6 +97,7 @@ public final class ModelNameExitGate {
         List<String> links = texts(ctx.path("provider_links"), false);
         String leftOk = ctx.path("cjk_left_ok").asText();
         List<String> versionSuffixes = texts(root.path("version_suffixes"), true);
+        List<String> notBefore = texts(root.path("not_before"), false);
         ANSWER_FIELDS = List.copyOf(texts(root.path("answer_fields"), false));
 
         for (String t : concat(alwaysLatinModel, alwaysCjkModel, ctxLatinModel, ctxCjkModel)) {
@@ -131,6 +132,8 @@ public final class ModelNameExitGate {
         String spNumTail = "(?: " + segNum + ")";
         String tailAny = "(?:" + tail + "|" + spWordTail + "|" + spNumTail + ")";
         String tailWord = "(?:" + tail + "|" + spWordTail + ")";
+        // r4: 拉丁型号词后面 (可隔空格) 紧跟「牌 / 品牌 / 牌子」或食品品类词 = 品牌 / 商品名, 任何语境都不改
+        String nb = "(?!" + sp + "(?:" + alternation(notBefore) + "))";
         StringBuilder suffix = new StringBuilder();
         for (String s : sorted(modelSuffix)) {
             if (suffix.length() > 0) suffix.append('|');
@@ -139,23 +142,26 @@ public final class ModelNameExitGate {
         }
 
         String pv = llb + "(?<pvp>(?:" + alternation(providersAll) + ")" + sp + "(?:" + alternation(links) + ")" + sp
-                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb
+                + ")(?:(?<pvl>" + alternation(modelsLatin) + ")" + tailAny + "?" + rb + nb
                 + "|(?<pvc>" + alternation(modelsCjk) + "))";
         String self = "(?<selfp>(?:" + alternation(selfPrefix) + ")" + sp + ")(?:(?<selfl>" + alternation(ctxLatin)
-                + ")" + tailAny + "?" + rb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
+                + ")" + tailAny + "?" + rb + nb + "|(?<selfc>" + alternation(ctxCjk) + ")(?!" + cjkLetter + "))";
         String maker = "(?<mkp>由" + sp + ")(?:(?<mkl>" + alternation(ctxLatin) + ")|(?<mkc>" + alternation(ctxCjk)
                 + "))(?=" + sp + "(?:公司)?(?:" + alternation(makerVerbs) + "))";
-        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb;
+        String latin = llb + "(?<lat>" + alternation(concat(alwaysLatinModel, alwaysLatinProvider)) + ")" + tailWord + "?" + rb + nb;
         String cjk = "(?<cjk>" + alternation(concat(alwaysCjkModel, alwaysCjkProvider)) + ")";
         String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")" + tailWord + "?|(?:(?<!" + cjkLetter
                 + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
                 + suffix + "))";
-        String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")" + tailWord + rb;
+        String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")" + tailWord + rb + nb;
         PATTERN = Pattern.compile(String.join("|", pv, self, maker, latin, cjk, sfx, versioned),
                 Pattern.CASE_INSENSITIVE);
-        // 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」时先扣住, 空格写法的版本尾巴可能还在路上
+        // 流式: 结尾是「名字 + 空格 [+ 数字 [+ 词]]」或「名字 + 品类词的开头」(「Kimi 品」+「牌番茄酱」) 时先扣住
+        List<String> notBeforeHeads = new ArrayList<>();
+        for (String w : notBefore) for (int i = 1; i < w.length(); i++) notBeforeHeads.add(w.substring(0, i));
         SPACED_HOLD = Pattern.compile(llb + "(?<term>" + alternation(LATIN_TERMS) + ")(?:" + tail
-                + ")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}| )\\z", Pattern.CASE_INSENSITIVE);
+                + ")?(?: [0-9][0-9.]*[a-z]?(?: [a-z]*){0,2}|[ \\t]*(?:" + alternation(notBeforeHeads)
+                + ")|[ \\t]+)\\z", Pattern.CASE_INSENSITIVE);
 
         // 流式扣尾: 会跨片的组合 (中文名 / 我是X / X大模型 / 由X开发 / 某厂商的某模型) 的全部前缀
         List<String> triggers = new ArrayList<>(concat(alwaysCjkModel, alwaysCjkProvider));
