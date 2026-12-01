@@ -53,6 +53,11 @@ public class ProcessTimeLimitEvent extends BaseEntity {
         public static final String WARN_EXCEEDED = "WARN_EXCEEDED";
         /** 只警告档: 未登记开始解冻照常投料 (没有起算点, 不参与放行豁免)。 */
         public static final String WARN_START_MISSING = "WARN_START_MISSING";
+        /**
+         * 拦截档: 算不出起算时间的料, 由有生产编辑权限的人填原因强制放行 (B323, V20261202_47)。
+         * 状态直接是 RELEASED, conclusion = 原因, decided_by / decided_at = 谁 / 何时; 不参与超时豁免。
+         */
+        public static final String FORCED_START_MISSING = "FORCED_START_MISSING";
 
         private RecordKind() {
         }

@@ -152,6 +152,42 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
             @Param("id") Long id, @Param("factoryId") String factoryId, @Param("planId") String planId);
 
     /**
+     * B323 (Steve 2026-12-01): 原批没有开工时间时, 回料时限的第二级起点 = 该批最早一次报工的录入时刻。
+     * 报工单 (production_reports) 与逐道录入行 (process_sheet_rows) 都算; 草稿 / 驳回 / 冲销行 / 已删行不算。
+     * 批次必须属于本厂且挂在同一计划下 (planId 为空 = 批次本身也没有计划), 别厂的报工借不过来。
+     */
+    @Query(value = """
+            SELECT MIN(t.at) FROM (
+                SELECT r.created_at AS at FROM production_reports r
+                WHERE r.batch_id = :id AND r.factory_id = :factoryId AND r.deleted_at IS NULL
+                  AND r.reversal_of_id IS NULL
+                  AND COALESCE(r.status, 'SUBMITTED') NOT IN ('DRAFT', 'REJECTED')
+                UNION ALL
+                SELECT s.created_at AS at FROM process_sheet_rows s
+                WHERE s.batch_id = :id AND s.factory_id = :factoryId AND s.deleted_at IS NULL
+                  AND s.submission_status <> 'DRAFT' AND s.row_status <> 'DRAFT'
+            ) t
+            WHERE EXISTS (SELECT 1 FROM production_batches b
+                          WHERE b.id = :id AND b.factory_id = :factoryId
+                            AND b.production_plan_id IS NOT DISTINCT FROM CAST(:planId AS VARCHAR))
+            """, nativeQuery = true)
+    Optional<java.time.LocalDateTime> findFirstReportTime(
+            @Param("id") Long id, @Param("factoryId") String factoryId, @Param("planId") String planId);
+
+    /**
+     * B323 第三级起点: 该批所属生产计划的开工时间 (production_plans.start_time, 计划开工时写入)。
+     * 计划与批次同厂; 不取 planned_date (只有日期, 等于按当日 00:00 起算, Steve 已否)。
+     */
+    @Query(value = """
+            SELECT p.start_time FROM production_batches b
+            JOIN production_plans p ON p.id = b.production_plan_id AND p.factory_id = b.factory_id
+            WHERE b.id = :id AND b.factory_id = :factoryId
+              AND b.production_plan_id IS NOT DISTINCT FROM CAST(:planId AS VARCHAR)
+            """, nativeQuery = true)
+    Optional<java.time.LocalDateTime> findPlanStartTime(
+            @Param("id") Long id, @Param("factoryId") String factoryId, @Param("planId") String planId);
+
+    /**
      * Factory-scoped row lock for terminal-state transitions.
      * Completion and reversal paths must use this method before changing a batch.
      */

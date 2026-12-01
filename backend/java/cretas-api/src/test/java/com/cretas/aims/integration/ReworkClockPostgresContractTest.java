@@ -97,6 +97,7 @@ class ReworkClockPostgresContractTest {
     @Autowired SemiFinishedInventoryRepository inventory;
     @Autowired SemiFinishedInventoryTransactionRepository ledger;
     @Autowired ProcessSheetRowRepository rows;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private LocalDateTime posted;
     private String factory;
@@ -183,13 +184,24 @@ class ReworkClockPostgresContractTest {
         assertThat(limits.listRecent(factory + "-B")).isEmpty();
     }
 
+    /**
+     * B323 (Steve 2026-12-01) 改了期望: 原批没有开工时间时不再一律 START_MISSING, 而是从该批首次报工算
+     * (这一组的产出行本身就是该批的报工)。仍然不能从批次创建 / 入账时刻起算, 也不按当日 00:00;
+     * 起点链各级与「都没有才 START_MISSING」见 ReworkClockStartChainPostgresContractTest。
+     */
     @Test
-    void associatedBatchWithoutAnOpeningTimeCannotStartFromCreationOrPosting() {
+    void associatedBatchWithoutAnOpeningTimeStartsAtItsFirstReportNotCreationOrPosting() {
         var semi = anchor(factory, true, 1);
-        recordGroup(factory, semi, "no-opening", batch(factory, null).getId());
+        var producer = recordGroup(factory, semi, "no-opening", batch(factory, null).getId());
+        LocalDateTime reported = posted.minusHours(3);
+        jdbc.update("UPDATE process_sheet_rows SET created_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(reported), producer.getId());
         var status = status(semi);
-        assertThat(status.state()).isEqualTo("START_MISSING");
-        assertThat(status.startAt()).isNull();
+        assertThat(status.startAt()).isEqualTo(reported);
+        assertThat(status.state()).isEqualTo("EXPIRED");
+        assertThatThrownBy(() -> limits.assertWebFeed(factory, plan, webFeed(semi), null, 7L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("TIME_LIMIT_EXCEEDED"));
     }
 
     @Test

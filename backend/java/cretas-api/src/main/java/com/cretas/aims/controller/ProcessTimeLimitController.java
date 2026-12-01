@@ -83,6 +83,22 @@ public class ProcessTimeLimitController {
         return ApiResponse.success("已结束暂停", service.endMark(factoryId, markId, userId));
     }
 
+    /**
+     * B323: 拦截档工厂里算不出起算时间的料, 填原因强制放行 (照 S4-08 缺料强制开工)。
+     * 权限与批次强制开工 ({@code POST /processing/batches/{batchId}/start}) 一致: production:read_write, 不另放宽。
+     */
+    @Operation(summary = "拦截档缺起算时间的料强制放行 (原因必填, 留痕)")
+    @RequirePermission({"production:read_write"})
+    @PostMapping("/start-missing/force-release")
+    public ApiResponse<ProcessTimeLimitEvent> forceReleaseStartMissing(
+            @PathVariable String factoryId,
+            @RequestBody ProcessTimeLimitService.ForceReleaseCommand body,
+            @RequestAttribute("userId") Long userId,
+            @RequestAttribute(value = "username", required = false) String username) {
+        return ApiResponse.success("已强制放行，原因已留痕",
+                service.forceReleaseStartMissing(factoryId, body, userId, username));
+    }
+
     @Operation(summary = "超时待处置清单")
     @RequirePermission({"quality:read_write", "quality:read", "production:read", "production:read_write"})
     @GetMapping("/events")
