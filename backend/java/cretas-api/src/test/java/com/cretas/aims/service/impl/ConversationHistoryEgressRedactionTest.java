@@ -186,6 +186,93 @@ class ConversationHistoryEgressRedactionTest {
         assertThat(response.getMessage()).isEqualTo("要查 张记食品有限公司 的订单吗?");
     }
 
+    /** 会话按 id 存在内存里的意图澄清服务 (save 时补 id, 按 id + 工厂 + 本人取回)。 */
+    private ConversationServiceImpl storingConversationService(Map<String, ConversationSession> stored) {
+        ConversationSessionRepository sessions = mock(ConversationSessionRepository.class);
+        when(sessions.save(any())).thenAnswer(inv -> {
+            ConversationSession s = inv.getArgument(0);
+            if (s.getSessionId() == null) {
+                s.setSessionId(java.util.UUID.randomUUID().toString());
+            }
+            stored.put(s.getSessionId(), s);
+            return s;
+        });
+        when(sessions.findBySessionIdAndFactoryIdAndUserId(anyString(), anyString(), anyLong()))
+                .thenAnswer(inv -> Optional.ofNullable(stored.get(inv.getArgument(0, String.class))));
+        AIIntentConfigRepository intents = mock(AIIntentConfigRepository.class);
+        when(intents.findActiveByFactoryIdWithPriority(FACTORY)).thenReturn(List.of());
+        ConversationServiceImpl service = new ConversationServiceImpl(sessions, intents, null, llm);
+        ReflectionTestUtils.setField(service, "writeConversationAdmission",
+                mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
+        ReflectionTestUtils.setField(service, "llmEgressGuard", guard);
+        ReflectionTestUtils.setField(service, "maxRounds", 5);
+        ReflectionTestUtils.setField(service, "timeoutMinutes", 10);
+        return service;
+    }
+
+    /**
+     * CONV-HISTORY-EMPTY-1201: 历史真的存下来以后, 第二轮把上一轮的原话和换回真名的回答一起发给模型,
+     * 必须仍是代号; 本句只出现一次。
+     */
+    @Test
+    void secondRoundSendsTheStoredHistoryTokenized() {
+        Map<String, ConversationSession> stored = new LinkedHashMap<>();
+        ConversationServiceImpl service = storingConversationService(stored);
+        List<String> sent = new ArrayList<>();
+        when(llm.chatFast(anyString(), anyString())).thenAnswer(inv -> {
+            String said = inv.getArgument(1);
+            sent.add(inv.getArgument(0) + "\n----\n" + said);
+            String org = said.replaceAll("(?s).*?(\\[单位[A-Z]+]).*", "$1");
+            return "{\"is_confirmed\":false,\"confidence\":0.4,\"message\":\"要查 " + org + " 的订单吗?\"}";
+        });
+
+        var started = service.startConversation(FACTORY, 7L, "张记食品有限公司 的单子, 联系人：王建国 13812345678");
+        service.continueConversation(FACTORY, 7L, started.getSessionId(), "对, 就是上周那批");
+
+        ConversationSession session = stored.get(started.getSessionId());
+        assertThat(session.getMessages()).extracting(ConversationSession.Message::getRole)
+                .containsExactly("user", "assistant", "user", "assistant");
+        assertThat(session.getMessages().get(1).getContent()).isEqualTo("要查 张记食品有限公司 的订单吗?");
+        assertThat(sent).hasSize(2);
+        String second = sent.get(1);
+        assertClean(second);
+        assertThat(second).contains("助手: 要查 [单位", "用户: 对, 就是上周那批");
+        assertThat(second.split("对, 就是上周那批", -1)).as("本句不重复拼").hasSize(2);
+    }
+
+    /** 历史发给模型有条数和字符上限, 超了丢最早的。 */
+    @Test
+    void historySentToTheModelIsCappedDroppingTheOldest() {
+        Map<String, ConversationSession> stored = new LinkedHashMap<>();
+        ConversationServiceImpl service = storingConversationService(stored);
+        ConversationSession byCount = ConversationSession.create(FACTORY, 7L, "turn-start");
+        for (int i = 0; i < 10; i++) {
+            byCount.addAssistantMessage(String.format("a-turn-%02d", i));
+            byCount.addUserMessage(String.format("u-turn-%02d", i));
+        }
+        byCount.setSessionId("cap-count");
+        stored.put("cap-count", byCount);
+        ConversationSession byChars = ConversationSession.create(FACTORY, 7L, "OLDEST " + "x".repeat(900));
+        for (int i = 0; i < 8; i++) {
+            byChars.addAssistantMessage(String.format("A%02d ", i) + "y".repeat(900));
+        }
+        byChars.setSessionId("cap-chars");
+        stored.put("cap-chars", byChars);
+        ArgumentCaptor<String> user = ArgumentCaptor.forClass(String.class);
+        when(llm.chatFast(anyString(), user.capture()))
+                .thenReturn("{\"is_confirmed\":false,\"confidence\":0.4,\"message\":\"还要什么?\"}");
+
+        service.continueConversation(FACTORY, 7L, "cap-count", "NEWEST-COUNT");
+        service.continueConversation(FACTORY, 7L, "cap-chars", "NEWEST-CHARS");
+
+        String countPrompt = user.getAllValues().get(0);
+        assertThat(countPrompt).contains("NEWEST-COUNT", "u-turn-09").doesNotContain("turn-start", "a-turn-04");
+        assertThat(countPrompt.split("\n\n")).hasSize(ConversationSession.PROMPT_HISTORY_MAX_MESSAGES);
+        String charPrompt = user.getAllValues().get(1);
+        assertThat(charPrompt).contains("NEWEST-CHARS", "A07 ").doesNotContain("OLDEST", "A00 ");
+        assertThat(charPrompt.length()).isLessThanOrEqualTo(ConversationSession.PROMPT_HISTORY_MAX_CHARS);
+    }
+
     @Test
     void secretLookupFailureMeansCoreferenceRewriteAndClarificationAreNotSent() {
         when(processSecret.protectedProductNames(FACTORY)).thenThrow(new IllegalStateException("db down"));
