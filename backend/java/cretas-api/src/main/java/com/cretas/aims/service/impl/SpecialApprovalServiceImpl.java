@@ -86,8 +86,9 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         ProductionBatch batch = productionBatchRepository.findById(inspection.getProductionBatchId())
                 .orElseThrow(() -> new com.cretas.aims.exception.ResourceNotFoundException("生产批次", "id", String.valueOf(inspection.getProductionBatchId())));
 
-        // 3. 获取申请人信息
-        User requester = userRepository.findById(requesterId)
+        // 3. 获取申请人信息 (SEC-XT-FOLLOW F3: 按认证主体类型解析, 平台账号不按数值编号查工厂 users)
+        User requester = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                        userRepository, requesterId, factoryId)
                 .orElseThrow(() -> new IllegalArgumentException("申请人不存在"));
 
         // 申请的动作在写申请行之前就核对: 认不出的动作、批不下来的直接放行, 不留一条永远批不成的待审批

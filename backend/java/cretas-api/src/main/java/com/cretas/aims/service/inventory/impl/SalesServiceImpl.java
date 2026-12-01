@@ -1589,6 +1589,42 @@ public class SalesServiceImpl implements SalesService {
                                           String actorRole,
                                           HistoryAction action,
                                           String notes) {
+        return applyWorkflowActionInternal(factoryId, orderId, instanceId, actorId, actorRole,
+                action, notes, null, false);
+    }
+
+    @Override
+    @Transactional
+    @Loggable(module = "SALES_ORDER", action = "OA_ACTION", entityType = "SalesOrder",
+              entityIdParam = "orderId")
+    public SalesOrder applyWorkflowActionAtNode(String factoryId,
+                                                String orderId,
+                                                String instanceId,
+                                                Long actorId,
+                                                String actorRole,
+                                                String expectedNodeId,
+                                                HistoryAction action,
+                                                String notes) {
+        if (expectedNodeId == null || expectedNodeId.isBlank()) {
+            throw WorkflowEngineService.taskNodeChanged();
+        }
+        return applyWorkflowActionInternal(factoryId, orderId, instanceId, actorId, actorRole,
+                action, notes, expectedNodeId, true);
+    }
+
+    /**
+     * @param pinnedToExpectedNode true = AI 审批工具路径 (SEC-XT-FOLLOW F6): 锁内实例已结束返回 409,
+     *                             不当成功原样返回; 引擎在锁内按 {@code expectedNodeId} 核对当前节点。
+     */
+    private SalesOrder applyWorkflowActionInternal(String factoryId,
+                                                   String orderId,
+                                                   String instanceId,
+                                                   Long actorId,
+                                                   String actorRole,
+                                                   HistoryAction action,
+                                                   String notes,
+                                                   String expectedNodeId,
+                                                   boolean pinnedToExpectedNode) {
         SalesOrder order = salesOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在: " + orderId));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, order.getCreatedBy(), "sales_orders");
@@ -1604,6 +1640,9 @@ public class SalesServiceImpl implements SalesService {
                     .withCode("SALES_APPROVAL_IDENTITY_MISMATCH");
         }
         if (instance.getStatus() != InstanceStatus.RUNNING) {
+            if (pinnedToExpectedNode) {
+                throw WorkflowEngineService.actionOnEndedInstance(instance.getStatus());
+            }
             return order;
         }
         if (actorId != null
@@ -1619,8 +1658,9 @@ public class SalesServiceImpl implements SalesService {
                     .withHintTarget("notes");
         }
 
-        ApprovalWorkflowInstance updated = workflowEngine.transitionNode(
-                instanceId, actorId, actorRole, action, notes);
+        ApprovalWorkflowInstance updated = pinnedToExpectedNode
+                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         if (updated.getStatus() == InstanceStatus.RUNNING) {
             if (order.getStatus() != SalesOrderStatus.PENDING_FINANCE_REVIEW) {
                 checkTransitionAllowed(factoryId, order.getStatus().name(), "PENDING_FINANCE_REVIEW");
