@@ -69,7 +69,7 @@ make_environ() {  # 参数 = KEY=VAL...
     : > "$PROC/4242/environ"; local kv
     for kv in "$@"; do printf '%s\0' "$kv" >> "$PROC/4242/environ"; done
 }
-FULL_ENVIRON=(LLM_ALIYUN_A_API_KEY=k LLM_TENCENT_API_KEY=k2 POSTGRES_PASSWORD=p POSTGRES_USER=u POSTGRES_HOST=h PATH=/should/not/leak)
+FULL_ENVIRON=(LLM_ALIYUN_A_API_KEY=k LLM_ALIYUN_C_API_KEY=k2 LLM_TENCENT_API_KEY=unused POSTGRES_PASSWORD=p POSTGRES_USER=u POSTGRES_HOST=h PATH=/should/not/leak)
 cat > "$FAKEBIN/psql" <<'S'
 #!/bin/sh
 echo "psql $*" >> "$STUB/calls.log"
@@ -217,8 +217,13 @@ ok "rerank: python 自报 psql 失败 (exit 2) ⇒ rc=2 psql-failed"
 # 只 export 匹配前缀的: 夹具里的 PATH=/should/not/leak 不许进脚本环境 (进了的话 python 桩就找不到了)。
 reset; run_it "$CANARY"
 [ "$RC" = 0 ] || fail "[k8] 期望 rc=0 实得 $RC: $(cat "$TMP/out")"
-grep -q 'service-env exported=2 match=' "$TMP/out" || fail "[k8] 应只 export 2 个 LLM_*_API_KEY: $(grep service-env "$TMP/out")"
+grep -q 'service-env exported=2 match=' "$TMP/out" || fail "[k8] 应只 export 2 个 A/C API key: $(grep service-env "$TMP/out")"
 ok "canary: 只 export 匹配前缀的 2 个键, environ 里的 PATH 没泄进来"
+reset; make_environ LLM_ALIYUN_B_API_KEY=fixture-b LLM_ALIYUN_B_BASE_URL=http://fake/b LLM_OPENAI_API_KEY=unused; run_it "$CANARY"
+[ "$RC" = 0 ] || fail "[k8b] B-only canary rc=$RC"
+grep -q 'service-env exported=2 match=' "$TMP/out" || fail "[k8b] 应只 export B 的两个配置键"
+grep -qx 'python -' "$STUB/calls.log" || fail "[k8b] B-only canary 没有启动 Python 探针"
+ok "canary: B-only 配置可执行探针，且不会导入 OpenAI 凭证"
 # python 层 (heredoc 里) 的两处改动 —— 全 NO-KEY ⇒ sys.exit(2) / psql returncode ⇒ sys.exit(2) ——
 # 这里只能读代码断言存在, ⛔ 桩 python 跑不到真 heredoc:
 grep -q 'no_key == len(pairs)' "$CANARY" || fail "[k9] canary python 层缺「全部 NO-KEY ⇒ exit 2」"

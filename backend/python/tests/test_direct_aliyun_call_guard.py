@@ -1,4 +1,4 @@
-"""2026-11-25 Steve 定 (B467 终审补): 不经路由器的直连也只许用阿里云 A、C 账号的免费额度模型。
+"""不经路由器的直连也只许用白名单内阿里云账号的免费额度模型。
 
 看图的两条直连(video_analyzer / vl_client)发送前都过 llm_router.require_direct_call_allowed; 启动不发预热请求。
 全部走 MockTransport, 数真正发出去的请求。
@@ -28,7 +28,7 @@ def _accounts(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", A)
     monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", B)
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", C)
-    for account in ("A", "C"):
+    for account in ("A", "B", "C"):
         monkeypatch.setenv(f"LLM_ALIYUN_{account}_BASE_URL", BASE)
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 25))
 
@@ -45,11 +45,13 @@ def wire():
 
 
 @pytest.mark.parametrize("key,model,reason", [
-    (A, "qwen4-max", None),
-    (C, "qwen4-max", None),
+    (A, "kimi-k3.1-pro", None),
+    (C, "kimi-k3.1-pro", None),
     ("unknown-test-key", "qwen4-max", "unknown_api_key"),
-    (A, "deepseek-v4.1-flash-1017", None),
-    (B, "qwen4-max", "provider_disabled"),
+    (A, "deepseek-v4.1-flash-1017", "not_allowlisted"),
+    (B, "qwen4-max", None),
+    (B, "qwen-plus", "not_allowlisted"),
+    (B, "decision-model-preview", "not_allowlisted"),
     ("", "qwen4-max", "empty_api_key"),
     (None, "qwen4-max", "empty_api_key"),
     (A, None, "not_allowlisted"),
@@ -60,12 +62,12 @@ def test_direct_call_verdict(key, model, reason):
 
 
 def test_an_allowed_model_is_refused_from_its_expiry_day_on(monkeypatch):
-    expiry = llm_router._SAFE_MODELS[("aliyun_a_vl", "qwen4-max")]
+    expiry = llm_router._SAFE_MODELS[("aliyun_c_vl", "qwen3.8-max-0902")]
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     monkeypatch.setattr(llm_router, "_today", lambda: expiry - datetime.timedelta(days=1))
-    assert llm_router.direct_call_refusal(A, "qwen4-max", BASE) is None
+    assert llm_router.direct_call_refusal(C, "qwen3.8-max-0902", BASE) is None
     monkeypatch.setattr(llm_router, "_today", lambda: expiry)
-    assert llm_router.direct_call_refusal(A, "qwen4-max", BASE) == "expired"
+    assert llm_router.direct_call_refusal(C, "qwen3.8-max-0902", BASE) == "expired"
 
 
 def test_a_key_shared_with_b_is_still_refused(monkeypatch):
@@ -73,13 +75,13 @@ def test_a_key_shared_with_b_is_still_refused(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", B)
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", B)
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", B)
-    assert llm_router.direct_call_refusal(B, "qwen4-max", BASE) == "provider_disabled"
+    assert llm_router.direct_call_refusal(B, "qwen4-max", BASE) == "ambiguous_api_key"
 
 
 def test_direct_endpoint_must_match_the_key_account(monkeypatch):
     c_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
     monkeypatch.setenv("LLM_ALIYUN_C_BASE_URL", c_url)
-    assert llm_router.direct_call_refusal(C, "qwen4-max", c_url + "/") is None
+    assert llm_router.direct_call_refusal(C, "kimi-k3.1-pro", c_url + "/") is None
     assert llm_router.direct_call_refusal(C, "qwen4-max", BASE) == "base_url_mismatch"
     assert llm_router.direct_call_refusal(A, "qwen4-max", BASE + "?redirect=x") == "base_url_mismatch"
 
@@ -116,7 +118,9 @@ CALLS = {
 
 
 @pytest.mark.parametrize("name", CALLS)
-@pytest.mark.parametrize("key,model", [(A, m) for m in RETIRED] + [(B, "qwen4-max"), ("unknown", "qwen4-max")])
+@pytest.mark.parametrize("key,model", [(A, m) for m in RETIRED] + [
+    (B, "qwen3.8-max-0902"), ("unknown", "qwen4-max"),
+])
 def test_vision_calls_send_nothing_and_raise_when_not_allowed(wire, name, key, model):
     sent, client = wire
     with pytest.raises(llm_router.DirectCallRefused):
@@ -126,12 +130,12 @@ def test_vision_calls_send_nothing_and_raise_when_not_allowed(wire, name, key, m
 
 @pytest.mark.parametrize("name", CALLS)
 def test_vision_defaults_are_sent_with_the_allowed_model(wire, monkeypatch, name):
-    """阳性对照: 同一套仪器下, 缺省型号真的发得出去, 而且就是 qwen4-max。"""
+    """阳性对照: 同一套仪器下, 缺省型号确实发送了在册的 Kimi。"""
     for var in ("LLM_VL_MODEL", "VL_MODEL_REALTIME", "VL_MODEL_HIGH_PRECISION", "VL_MODEL_DEEP_REASONING"):
         monkeypatch.delenv(var, raising=False)
     sent, client = wire
     CALLS[name](client)
-    assert [p["model"] for p in sent] == ["qwen4-max"]
+    assert [p["model"] for p in sent] == ["kimi-k3.1-pro"]
 
 
 @pytest.mark.parametrize("kind,method,args", [

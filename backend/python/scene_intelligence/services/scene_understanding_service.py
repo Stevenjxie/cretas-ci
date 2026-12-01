@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
 import logging
 
+from common.vision_config import vision_model
+
 logger = logging.getLogger(__name__)
 
 
@@ -84,7 +86,7 @@ class SceneUnderstandingService:
         # API 配置
         self.api_key = os.getenv("LLM_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
         self.base_url = os.getenv("LLM_VL_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-        self.model = os.getenv("VL_MODEL_DEEP_REASONING", os.getenv("LLM_VL_MODEL", "qwen4-max"))
+        self.model = os.getenv("VL_MODEL_DEEP_REASONING", vision_model())
 
     async def _call_vl_model(
         self,

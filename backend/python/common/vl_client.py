@@ -2,7 +2,7 @@
 公共 VL 模型客户端封装
 支持多种阿里云视觉语言模型，根据任务类型自动选择最优模型
 
-2026-11-25 Steve 定: 阿里云只用 A、C 账号还有免费额度的模型, 各场景缺省都是 qwen4-max(实测能看图)。
+阿里云 A、C 默认使用当前经过验证且仍有免费额度的视觉型号。
 """
 
 import os
@@ -14,7 +14,7 @@ from typing import Dict, Optional
 from dataclasses import dataclass
 from enum import Enum
 
-from common.vision_config import vision_model
+from common.vision_config import DEFAULT_VISION_MODEL, vision_model
 
 # 这条同步直连不经过 call_chain, 发送前用路由器的同一个判定(2026-11-25 Steve 定: 阿里云只用 A、C 免费额度模型)。
 # 判定导不进来就一律不发, 不留本地副本 —— 副本会漂。
@@ -75,7 +75,7 @@ class ModelConfig:
     DEEP_REASONING = os.getenv("VL_MODEL_DEEP_REASONING", vision_model())
 
     # 文本生成（报告、摘要）
-    TEXT_GENERATION = os.getenv("TEXT_MODEL", "deepseek-v4.1-flash-1017")
+    TEXT_GENERATION = os.getenv("TEXT_MODEL", DEFAULT_VISION_MODEL)
 
     @classmethod
     def get_model_for_task(cls, task_type: str) -> str:
