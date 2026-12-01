@@ -31,16 +31,26 @@ class FactoryCatalogReadWriteBoundaryContractTest {
     @Test
     void pendingShipmentIgnoresWriteParametersAndUsesOnlyScopedReadService() {
         SalesService sales = mock(SalesService.class);
-        when(sales.getSalesOrdersFiltered("A", null, null, null, 1, 200))
+        when(sales.getSalesOrdersInExecutionScope("A", null, null, null, 1, 200, 7L, "sales"))
                 .thenReturn(PageResponse.of(List.of(), 1, 200, 0L));
+        // Production autowires the real row scope; the server-bound identity (never a tool parameter) picks it.
+        var resolver = mock(com.cretas.aims.security.DataScopeResolver.class);
+        var scope = com.cretas.aims.security.DataScopeContext.builder().factoryId("A").userId(7L)
+                .roleCode("sales").scope(com.cretas.aims.entity.enums.DataScope.SELF).build();
+        when(resolver.resolve(7L)).thenReturn(scope);
+        when(resolver.resolveCreatedByChain(scope)).thenReturn(List.of(7L));
         var mixed = new ShipmentConfirmCreateTool();
         ReflectionTestUtils.setField(mixed, "salesService", sales);
+        ReflectionTestUtils.setField(mixed, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(
+                resolver, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
+        ReflectionTestUtils.setField(mixed, "customerRepository", mock(com.cretas.aims.repository.CustomerRepository.class));
         var read = new ShipmentPendingTodayTool();
         ReflectionTestUtils.setField(read, "shipments", mixed);
         Map<String,Object> result = ReflectionTestUtils.invokeMethod(read, "doExecute", "A",
-                Map.of("salesOrderId", "injected", "items", List.of(Map.of("actualQty", 100))), Map.of());
+                Map.of("salesOrderId", "injected", "items", List.of(Map.of("actualQty", 100))),
+                Map.of("factoryId", "A", "userId", 7L, "userRole", "sales"));
         assertThat(result).containsEntry("mode", "QUERY").containsEntry("orderCount", 0);
-        verify(sales).getSalesOrdersFiltered("A", null, null, null, 1, 200);
+        verify(sales).getSalesOrdersInExecutionScope("A", null, null, null, 1, 200, 7L, "sales");
         verifyNoMoreInteractions(sales);
         assertThat(read.getAccessMode()).isEqualTo(ToolExecutor.AccessMode.READ);
         assertThat(read.getRequiredPermissions()).contains("sales:read");

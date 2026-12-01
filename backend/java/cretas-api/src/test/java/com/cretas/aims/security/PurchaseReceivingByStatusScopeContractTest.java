@@ -165,9 +165,12 @@ class PurchaseReceivingByStatusScopeContractTest {
                 });
     }
 
-    /** CUSTOM scope resolves to an empty creator chain: real service returns an empty page and never queries. */
+    /**
+     * CUSTOM scope is unsupported (DataScopeResolver refuses it): BusinessRowScope fails closed with 403 since
+     * 9bf9f9d8ef, before any purchase-order query; it must never be read as "whole factory".
+     */
     @Test
-    void customScopeWithEmptyChainReturnsEmptyPageWithoutAnyFactoryQuery() throws Exception {
+    void customScopeIsRefusedWithoutAnyFactoryQuery() throws Exception {
         var orders = mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
         var service = new com.cretas.aims.service.inventory.impl.PurchaseServiceImpl(orders,
                 mock(com.cretas.aims.repository.inventory.PurchaseOrderItemRepository.class),
@@ -175,6 +178,28 @@ class PurchaseReceivingByStatusScopeContractTest {
                 mock(com.cretas.aims.repository.SupplierRepository.class), null, null, null, null, null, null);
         PurchaseController controller = controller(service);
         scope(DataScope.CUSTOM, List.of());
+        MockHttpServletRequest request = get("purchase/orders/by-status");
+        bind(request);
+
+        assertThatThrownBy(() -> controller.listOrdersByStatus(
+                FACTORY, PurchaseOrderStatus.FINANCE_APPROVED, null, null, null, 1, 20, "Bearer t", request))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(403);
+                    assertThat(e.getMessage()).contains("无有效工厂数据身份");
+                });
+        org.mockito.Mockito.verifyNoInteractions(orders);
+    }
+
+    /** A supported scope whose creator chain is empty: real service returns an empty page and never queries. */
+    @Test
+    void scopedEmptyChainReturnsEmptyPageWithoutAnyFactoryQuery() throws Exception {
+        var orders = mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
+        var service = new com.cretas.aims.service.inventory.impl.PurchaseServiceImpl(orders,
+                mock(com.cretas.aims.repository.inventory.PurchaseOrderItemRepository.class),
+                mock(com.cretas.aims.repository.inventory.PurchaseReceiveRecordRepository.class),
+                mock(com.cretas.aims.repository.SupplierRepository.class), null, null, null, null, null, null);
+        PurchaseController controller = controller(service);
+        scope(DataScope.SELF, List.of());
         MockHttpServletRequest request = get("purchase/orders/by-status");
         bind(request);
 
