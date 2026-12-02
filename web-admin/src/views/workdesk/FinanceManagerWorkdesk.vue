@@ -330,7 +330,7 @@
           :closable="false"
           show-icon
           style="margin-top: 12px;"
-          :title="approvalPreview.message || '请核对要办理的单据和节点'"
+          :title="approvalPreview.message || t('common.financeApproval.previewFallbackTitle')"
           data-testid="approval-preview-panel" />
 
         <el-divider />
@@ -383,7 +383,7 @@
       </div>
 
       <template #footer>
-        <el-button v-if="approvalPreview" :disabled="approvalSubmitting" @click="approvalPreview = null" data-testid="approval-preview-back-btn">返回修改</el-button>
+        <el-button v-if="approvalPreview" :disabled="approvalSubmitting" @click="approvalPreview = null" data-testid="approval-preview-back-btn">{{ t('common.financeApproval.back') }}</el-button>
         <el-button :disabled="approvalSubmitting" @click="approvalDialogVisible = false">取消</el-button>
         <el-button
           :type="approvalForm.action === 'APPROVE' ? 'success' : 'danger'"
@@ -391,7 +391,7 @@
           :disabled="!isApprovalFormValid || !canAct"
           @click="submitApproval"
           data-testid="approval-submit-btn">
-          {{ approvalPreview ? (approvalForm.action === 'APPROVE' ? '确认执行批准' : '确认执行拒绝') : '下一步：预览' }}
+          {{ approvalPreview ? (approvalForm.action === 'APPROVE' ? t('common.financeApproval.confirmApprove') : t('common.financeApproval.confirmReject')) : t('common.financeApproval.next') }}
         </el-button>
       </template>
     </el-dialog>
@@ -409,6 +409,7 @@ import { intentNonAnswerLabel } from '@/utils/intentResponseStatus';
 import DigitalEmployeeFrame from '@/components/workdesk/DigitalEmployeeFrame.vue';
 import DigitalEmployeeConversation from '@/components/workdesk/DigitalEmployeeConversation.vue';
 import { useWorkdeskIntent } from '@/composables/useWorkdeskIntent';
+import { useT } from '@/i18n-pilot/useT';
 import { confirmIntentAction, type IntentExecuteResponse } from '@/api/smartbi/intent-chat';
 import {
   confirmApprovalPreview, requestApprovalPreview,
@@ -425,6 +426,7 @@ interface ExecuteResponse {
   resultData?: Record<string, unknown>;
 }
 
+const { t } = useT();
 const router = useRouter();
 const authStore = useAuthStore();
 const props = withDefaults(defineProps<{ digitalEmployee?: boolean; employeePaths?: readonly string[]; employeeNavigationPending?: boolean; employeeCanWrite?: boolean; wholesaleMode?: boolean }>(), {

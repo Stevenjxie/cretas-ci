@@ -2167,5 +2167,16 @@
   "common.blacklakeCost.ai.question": "分析工单 {code}（{product}，{date}）：总成本 {total}，材料 {material}，人工 {labor}。成本是否正常？主要由哪些领料构成？",
   "common.blacklakeCost.ai.unreliableQuestion": "工单 {code}（{product}，{date}）领料单价为负，黑湖原值总成本 {total}、材料 {material}。请判断是录入错误还是计算错误，并说明应在黑湖核对哪一行。",
   "common.compatTable.collapse": "收起详情",
-  "common.compatTable.expand": "展开详情"
+  "common.compatTable.expand": "展开详情",
+  "common.financeApproval.previewFallbackTitle": "请核对要办理的单据和节点",
+  "common.financeApproval.back": "返回修改",
+  "common.financeApproval.confirmApprove": "确认执行批准",
+  "common.financeApproval.confirmReject": "确认执行拒绝",
+  "common.financeApproval.next": "下一步：预览",
+  "common.financeApproval.checkHint": "请到审批中心核对当前状态。",
+  "common.financeApproval.missingNode": "这张单据缺少当前审批节点信息，无法安全审批。请刷新待办后重试。",
+  "common.financeApproval.noPreview": "未取得审批预览，审批没有执行。",
+  "common.financeApproval.previewMismatch": "预览的单据或动作与所选不一致，审批没有执行。",
+  "common.financeApproval.noResultForDoc": "工作台未收到这张单据的审批结果。",
+  "common.financeApproval.noExecutedResult": "工作台未收到已执行的审批结果。"
 }
