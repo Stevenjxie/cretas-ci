@@ -38,6 +38,8 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
     public static final String INTENT = "FACTORY_CONFIG_AGENT";
     private static final String TOLERANCE_ACTION = "update_import_recon_tolerance";
     static final String WIP_OVERFLOW_ACTION = "update_wip_overflow";
+    /** SEC-PERSON-GRANT-1202: 给本厂某个人单独开 / 关一个可配置的查看权限 (先预览, 确认后写)。 */
+    static final String GRANT_ACTION = "update_personal_permission_grant";
 
     @Autowired
     private WorkflowNodeRegistry workflowNodeRegistry;
@@ -51,6 +53,7 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
 
     @Autowired
     private WipOverflowConfig wipOverflowConfig;
+    private com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig personalGrantConfig;
 
     private static final List<Map<String, Object>> CONFIG_TOPICS = List.of(
             Map.of("id", "industry", "name", "行业与产品", "required", true,
@@ -105,10 +108,19 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
         Map<String, Object> properties = new HashMap<>();
         properties.put("action", Map.of("type", "string",
                 "enum", List.of("start", "analyze", "generate", "modify", "node_schemas", "save_template",
-                        "list_templates", TOLERANCE_ACTION, WIP_OVERFLOW_ACTION),
-                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板/update_import_recon_tolerance-修改本厂导入对账容差/update_wip_overflow-开关「超出来源订单的在产抵其他订单」(用户明确回答以后是否自动开启后才用)"));
+                        "list_templates", TOLERANCE_ACTION, WIP_OVERFLOW_ACTION, GRANT_ACTION),
+                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板/update_import_recon_tolerance-修改本厂导入对账容差/update_wip_overflow-开关「超出来源订单的在产抵其他订单」(用户明确回答以后是否自动开启后才用)/update_personal_permission_grant-给本厂某人单独开或关一个查看权限"));
         properties.put("wipOverflowEnabled", Map.of("type", "boolean",
                 "description", "仅 update_wip_overflow 时填写用户明确给出的选择：开启 true，关闭 false；用户没说就不填，不得替用户选择。"));
+        properties.put("permissionCode", Map.of("type", "string",
+                "enum", List.of("customer:name:view_all", "shipment:pending:view_all",
+                        "finance:statement_amount:view", "finance:ar_ap_amount:view", "procurement:price:view"),
+                "description", "仅按人授权时填写：customer:name:view_all 看范围外客户名，shipment:pending:view_all 看全厂待发货，"
+                        + "finance:statement_amount:view 三表金额，finance:ar_ap_amount:view 应收应付金额，procurement:price:view 采购价。"));
+        properties.put("grantOperation", Map.of("type", "string", "enum", List.of("ADD", "REMOVE", "REPLACE"),
+                "description", "仅按人授权时填写：ADD 开通，REMOVE 关闭，REPLACE 用给出的名单整体替换。"));
+        properties.put("grantUserIds", Map.of("type", "string",
+                "description", "仅按人授权时填写：本厂账号的用户编号，逗号分隔。"));
         properties.put("toleranceMode", Map.of("type", "string", "enum", List.of("ABSOLUTE", "PERCENT"),
                 "description", "仅修改导入对账容差时填写：ABSOLUTE 是 kg，PERCENT 是百分比；未指定单位则不填。"));
         properties.put("toleranceValue", Map.of("type", "string",
@@ -143,6 +155,18 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                     "currentValues", Map.of("settingsId", current.settingsId(), "version", current.version(),
                             "enabled", current.enabled()),
                     "newValues", Map.of(WipOverflowConfig.SETTING, target));
+        }
+        if (GRANT_ACTION.equals(getString(params, "action"))) {
+            String code = getString(params, "permissionCode");
+            var current = personalGrantConfig.preview(factoryId, code);
+            List<Long> target = personalGrantConfig.plan(factoryId, code, getString(params, "grantOperation"),
+                    getString(params, "grantUserIds"));
+            Map<String, Object> currentValues = new LinkedHashMap<>();
+            currentValues.put("permissionCode", current.permissionCode());
+            currentValues.put("users", current.users());
+            return Map.of("canDo", true, "message", "确认后，名单里的人将单独获得该查看权限；名单外的人不受影响。",
+                    "currentValues", currentValues,
+                    "newValues", Map.of("permissionCode", code, "users", target));
         }
         if (!TOLERANCE_ACTION.equals(getString(params, "action"))) {
             return Map.of("canDo", false, "message", "此工厂配置操作没有可确认的预览，请在配置页面操作");
@@ -206,6 +230,16 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                 return Map.of("message", enabled ? "已开启：超出来源订单的在产抵其他订单（可在工厂配置页关闭）"
                                 : "已关闭：超出来源订单的在产只抵本单",
                         WipOverflowConfig.SETTING, enabled);
+            case GRANT_ACTION:
+                if (!(context.get("request") instanceof IntentExecuteRequest grantRequest)
+                        || grantRequest.getClaimedPreviewCurrentValues() == null) {
+                    throw new BusinessException(403, "请先预览并确认按人授权的变更");
+                }
+                String code = getString(params, "permissionCode");
+                List<Long> users = personalGrantConfig.updateConfirmed(factoryId, code,
+                        getString(params, "grantOperation"), getString(params, "grantUserIds"),
+                        personalGrantConfig.confirmedSnapshot(grantRequest.getClaimedPreviewCurrentValues()));
+                return Map.of("message", "已更新按人授权名单", "permissionCode", code, "users", users);
             default:
                 return buildSimpleResult("未知操作: " + action, null);
         }

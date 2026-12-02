@@ -67,6 +67,9 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
     @Autowired
     private CustomerRepository customerRepository;
 
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
+
     @Autowired
     private RecallEventRepository recallEventRepository;
 
@@ -188,14 +191,16 @@ public class CustomerNotifyBatchTool extends AbstractBusinessTool {
         }
 
         // 收集 customer name 样例 (最多 5 个用于 preview 展示)
-        var visibleOwners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        var visibleOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, 
+                businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds(), context);
         List<String> sampleNames = new ArrayList<>();
         int sampleLimit = Math.min(5, affectedCustomerIds.size());
         int collected = 0;
         for (String cid : affectedCustomerIds) {
             if (collected >= sampleLimit) break;
             Optional<Customer> cOpt = customerRepository.findByIdAndFactoryId(cid, factoryId);
-            cOpt.filter(c -> com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, visibleOwners))
+            cOpt.filter(c -> visibleOwners == null
+                            || com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, c, visibleOwners))
                     .map(Customer::getName).ifPresent(sampleNames::add);
             collected++;
         }

@@ -77,7 +77,7 @@ public class ToolCallRedundancyServiceImpl implements ToolCallRedundancyService 
             case "customer_search", "customer_list", "customer_active", "customer_priority_query", "customer_by_type",
                     "customer_crm_status_query", "customer_price_memory_query", "customer_purchase_history",
                     "batch_trace_by_customer_date", "batch_full_trace", "call_record_followup_pending",
-                    "wechat_record_recent_query", "customer_tracking_recent_query", "customer_revenue_trend", "customer_stats",
+                    "wechat_record_recent_query", "customer_tracking_recent_query", "customer_revenue_trend", "customer_stats", "customer_quality_standard",
                     "production_demand_query", "shortage_analyze", "finance_invoice_status", "shipment_pending_today", "shipment_confirm_create", "scheduling_rush_order_impact",
                     "opportunity_stage_alert", "product_sales_ranking", "order_list", "order_query", "order_today", "customer_notify_batch", "purchase_order_list", "purchase_order_period_summary" -> true;
             // The session/parameter cache has no current ledger scope or amount permissions.

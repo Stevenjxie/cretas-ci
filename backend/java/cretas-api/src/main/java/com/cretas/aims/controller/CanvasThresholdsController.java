@@ -93,6 +93,19 @@ public class CanvasThresholdsController {
 
     private final FactoryThresholdRepository repository;
     private final ThresholdResolverService resolver;
+    /**
+     * SEC-PERSON-GRANT-1202: 按人授权名单 (岗位名单 key + _users) 的唯一写入口, 本页与 AI 配置共用。
+     * 字段注入 (不进构造器), 保持既有两参构造; 缺失时名单写入一律 503, 不落库。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig personalGrants;
+
+    private com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig grants() {
+        if (personalGrants == null) {
+            throw new BusinessException(503, "按人授权写入口未就绪, 名单未保存");
+        }
+        return personalGrants;
+    }
 
     // ==================== Read ====================
 
@@ -232,6 +245,17 @@ public class CanvasThresholdsController {
             @PathVariable String factoryId,
             @RequestBody Map<String, Object> body) {
         String thresholdKey = required(body, "thresholdKey");
+        if (ThresholdKeys.isPersonalGrantKey(thresholdKey)) {
+            // 按人授权名单: 校验每个 id 属于本厂 (任一不属于整单 400)、记操作日志, 都在唯一写入口里
+            if (repository.findByFactoryIdAndThresholdKey(factoryId, thresholdKey).isPresent()) {
+                throw new BusinessException(409, "阈值已存在: " + thresholdKey)
+                        .withHint("请使用 PUT 更新现有名单").withSeverity("warning").withHintTarget("thresholdKey");
+            }
+            FactoryThreshold saved = grants().write(factoryId, thresholdKey, grantValue(body),
+                    com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig.Actor.ofCurrentRequest(),
+                    "THRESHOLD_PAGE", null);
+            return ApiResponse.success("阈值已创建", saved);
+        }
         String category = required(body, "category");
         String valueType = required(body, "valueType");
         String thresholdValue = requiredThresholdValue(body, thresholdKey);
@@ -303,6 +327,10 @@ public class CanvasThresholdsController {
                         .withHint("请刷新页面查看最新数据后再编辑")
                         .withSeverity("warning");
             }
+        }
+
+        if (ThresholdKeys.isPersonalGrantKey(t.getThresholdKey())) {
+            return ApiResponse.success("阈值已更新", updatePersonalGrant(factoryId, t, body));
         }
 
         // PATCH semantics: only apply fields present in body.
@@ -377,6 +405,13 @@ public class CanvasThresholdsController {
             throw new BusinessException(403, "无权删除其他工厂的阈值")
                     .withSeverity("warning");
         }
+        if (ThresholdKeys.isPersonalGrantKey(t.getThresholdKey())) {
+            // 删除名单 = 清空名单, 同样经唯一写入口留操作日志
+            grants().write(factoryId, t.getThresholdKey(), "",
+                    com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig.Actor.ofCurrentRequest(),
+                    "THRESHOLD_PAGE", null);
+            return ApiResponse.success("阈值已删除", null);
+        }
         t.softDelete();
         repository.save(t);
         resolver.invalidate(factoryId, t.getThresholdKey());
@@ -399,6 +434,16 @@ public class CanvasThresholdsController {
         int updated = 0;
         List<String> kept = new java.util.ArrayList<>();
         for (FactoryThreshold t : rows) {
+            if (ThresholdKeys.isPersonalGrantKey(t.getThresholdKey())) {
+                // 名单的默认值是空 (没人); 重置同样经唯一写入口留操作日志
+                if (!PersonalGrantValues.isEmpty(t.getThresholdValue())) {
+                    grants().write(factoryId, t.getThresholdKey(), "",
+                            com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig.Actor.ofCurrentRequest(),
+                            "THRESHOLD_PAGE_RESET", null);
+                    updated++;
+                }
+                continue;
+            }
             if (Objects.equals(t.getThresholdValue(), t.getDefaultValue())) {
                 continue;
             }
@@ -430,10 +475,48 @@ public class CanvasThresholdsController {
 
     // ==================== Helpers ====================
 
+    /**
+     * 按人授权名单行的 PUT: 只许改名单本身 (thresholdValue); 停用 / 改默认值会绕过审计静默撤权, 拒绝。
+     */
+    private FactoryThreshold updatePersonalGrant(String factoryId, FactoryThreshold t, Map<String, Object> body) {
+        for (String field : List.of("defaultValue", "enabled", "minValue", "maxValue", "unit")) {
+            if (body.containsKey(field)) {
+                throw new BusinessException(400, "按人授权名单只能修改名单本身 (thresholdValue), 不能改 " + field)
+                        .withSeverity("warning").withHintTarget(field);
+            }
+        }
+        if (!body.containsKey("thresholdValue")) {
+            return t;
+        }
+        return grants().write(factoryId, t.getThresholdKey(), grantValue(body),
+                com.cretas.aims.service.config.aiconfig.PersonalPermissionGrantConfig.Actor.ofCurrentRequest(),
+                "THRESHOLD_PAGE", null);
+    }
+
+    /** 名单值可以是空串 (= 没人); 其余校验在唯一写入口里。 */
+    private static String grantValue(Map<String, Object> body) {
+        Object v = body.get("thresholdValue");
+        if (v == null) {
+            throw new BusinessException(400, "字段不能为空: thresholdValue")
+                    .withHint("名单填本厂用户编号, 逗号分隔; 清空填空串")
+                    .withSeverity("warning")
+                    .withHintTarget("thresholdValue");
+        }
+        return v.toString().trim();
+    }
+
+    private static final class PersonalGrantValues {
+        static boolean isEmpty(String raw) {
+            return com.cretas.aims.service.impl.PermissionServiceImpl.parseUserIds(raw).isEmpty();
+        }
+    }
+
     private static String requiredThresholdValue(Map<String, Object> body, String thresholdKey) {
         if ((ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
                 || ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW.equals(thresholdKey)
-                || ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW.equals(thresholdKey))
+                || ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW.equals(thresholdKey)
+                || ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL.equals(thresholdKey)
+                || ThresholdKeys.SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL.equals(thresholdKey))
                 && body.get("thresholdValue") instanceof String roles) {
             return roles.trim();
         }

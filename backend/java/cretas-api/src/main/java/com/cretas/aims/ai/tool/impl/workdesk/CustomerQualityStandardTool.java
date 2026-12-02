@@ -5,6 +5,7 @@ import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.CustomerQualityStandard;
 import com.cretas.aims.repository.CustomerQualityStandardRepository;
 import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,12 @@ import java.util.Optional;
  *   <li><b>CUSTOMER_NOTES_PLUS_FACTORY_DEFAULT</b>: 客户 notes 含"质量/标准/COA/检测"关键字 → 返 notes + 工厂默认</li>
  *   <li><b>FACTORY_DEFAULT</b>: 无任何客户级数据 → 返工厂默认 + actionHint 引导去 CRM 登记</li>
  * </ol>
+ *
+ * <p><b>B563 数据范围 (2026-12-01)</b>: 上述三档只对 ALL 调用者和范围内客户生效. 受限调用者 (SELF/DEPT 等)
+ * 查范围外客户或不存在的客户时走同一分支, 不读客户行, 只回标准本身: 有登记标准回登记标准 (CUSTOMER_REGISTERED),
+ * 否则回工厂默认 (FACTORY_DEFAULT) 并附固定提示 {@link #UNREGISTERED_REQUIREMENT_HINT}; 不回客户名称/类型/行业/
+ * notes/customerFound/actionHint, 两种情况回复逐字相同, 不泄露客户是否存在.
+ * 持 {@code customer:name:view_all} (岗位名单或按人授权, SEC-PERSON-GRANT-1202) 的受限调用者不做此投影, 与 ALL 同路径.
  *
  * <p>R5 dead-end (fallback) 路径保留以保证 backwards-compat (Sprint 8 行为不破坏).
  *
@@ -61,11 +68,25 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
             standard("中心温度", "煮制 ≥ 75°C", "HACCP CCP-2")
     );
 
+    /**
+     * B563 P2-1: fixed hint for restricted callers who fall back to the factory default. Customer notes may hold
+     * unregistered requirements the caller can no longer see; the same sentence is used whether the customer is
+     * missing or out of scope, so it carries no existence signal.
+     */
+    static final String UNREGISTERED_REQUIREMENT_HINT = "可能另有未登记的客户特殊要求，请向有权限的同事确认后再放行。";
+
     @Autowired
     private CustomerRepository customerRepository;
 
     @Autowired
     private CustomerQualityStandardRepository customerQualityStandardRepository;
+
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
+    /** SEC-PERSON-GRANT-1202: 持 customer:name:view_all (岗位或按人授权) 的受限调用者不做 B563 投影。 */
+    @Autowired
+    private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     @Override
     public String getToolName() {
@@ -77,6 +98,8 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         return "客户质量标准查询 — 查指定 customer 的产品质量要求 / COA / 接收检测项. "
                 + "优先查独立 CustomerQualityStandard entity (Sprint 9 P1.1), "
                 + "若客户暂无登记标准则返回工厂默认标准 + actionHint 引导去 CRM 配置. "
+                + "受限数据范围的调用者查范围外或不存在的客户时只返回标准本身 (登记标准或工厂默认), "
+                + "不返回客户名称/类型/行业/备注, 回工厂默认时提示可能另有未登记的客户特殊要求、需向有权限的同事确认. "
                 + "LLM 触发: 'X 客户的质量标准是什么' / '鲜湘缘要什么 COA' / "
                 + "'客户接收检测项' / '客户质量要求'. read-only.";
     }
@@ -108,11 +131,19 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         String customerId = getString(params, "customerId");
         log.info("customer_quality_standard — factory={} customer={}", factoryId, customerId);
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("customerId", customerId);
-
+        // B563: identity comes only from the trusted execution context; null owners = ALL / bypass.
+        List<Long> owners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants,
+                businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds(),
+                context);
         Optional<Customer> customerOpt = customerRepository
                 .findByIdAndFactoryId(customerId, factoryId);
+        if (owners != null && !BusinessRowScope.isCustomerVisible(factoryId, customerOpt.orElse(null), owners)) {
+            // Missing and out-of-scope customers take the same path: standards only, no customer identity.
+            return standardsOnly(factoryId, customerId);
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("customerId", customerId);
 
         if (customerOpt.isEmpty()) {
             data.put("customerFound", false);
@@ -132,22 +163,9 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
         data.put("industry", customer.getIndustry());
 
         // ===== Sprint 9 P1.1: 优先查独立 CustomerQualityStandard entity =====
-        List<CustomerQualityStandard> registered = customerQualityStandardRepository
-                .findByFactoryIdAndCustomerIdAndActiveTrue(factoryId, customerId);
+        List<Map<String, Object>> registeredStandards = registeredStandards(factoryId, customerId);
 
-        if (!registered.isEmpty()) {
-            List<Map<String, Object>> registeredStandards = new ArrayList<>(registered.size());
-            for (CustomerQualityStandard s : registered) {
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("standardCode", s.getStandardCode());
-                entry.put("name", s.getStandardName());
-                entry.put("category", s.getCategory());
-                entry.put("description", s.getDescription());
-                entry.put("limit", formatLimit(s.getLimitValue(), s.getUnit()));
-                entry.put("limitValue", s.getLimitValue());
-                entry.put("unit", s.getUnit());
-                registeredStandards.add(entry);
-            }
+        if (!registeredStandards.isEmpty()) {
             data.put("standards", registeredStandards);
             data.put("source", "CUSTOMER_REGISTERED");
             data.put("registeredCount", registeredStandards.size());
@@ -192,6 +210,45 @@ public class CustomerQualityStandardTool extends AbstractBusinessTool {
                         "建议去客户详情页登记客户特殊要求",
                         customer.getName(), DEFAULT_STANDARDS.size()),
                 data);
+    }
+
+    /**
+     * B563: reply for a restricted caller whose customer is missing or outside its row scope. It never reads
+     * the customer row, so both cases produce the same reply; only the quality standards themselves are
+     * returned (registered ones if present, else the factory default), so the inspection chain keeps working.
+     */
+    private Map<String, Object> standardsOnly(String factoryId, String customerId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("customerId", customerId);
+        List<Map<String, Object>> registered = registeredStandards(factoryId, customerId);
+        if (!registered.isEmpty()) {
+            data.put("standards", registered);
+            data.put("source", "CUSTOMER_REGISTERED");
+            data.put("registeredCount", registered.size());
+            return buildSimpleResult(String.format("✅ 该客户编号登记标准 %d 项", registered.size()), data);
+        }
+        data.put("standards", DEFAULT_STANDARDS);
+        data.put("source", "FACTORY_DEFAULT");
+        return buildSimpleResult(String.format("ℹ️ 该客户编号无可用的登记标准, 使用工厂默认质量标准 %d 项. %s",
+                DEFAULT_STANDARDS.size(), UNREGISTERED_REQUIREMENT_HINT), data);
+    }
+
+    private List<Map<String, Object>> registeredStandards(String factoryId, String customerId) {
+        List<CustomerQualityStandard> registered = customerQualityStandardRepository
+                .findByFactoryIdAndCustomerIdAndActiveTrue(factoryId, customerId);
+        List<Map<String, Object>> result = new ArrayList<>(registered.size());
+        for (CustomerQualityStandard s : registered) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("standardCode", s.getStandardCode());
+            entry.put("name", s.getStandardName());
+            entry.put("category", s.getCategory());
+            entry.put("description", s.getDescription());
+            entry.put("limit", formatLimit(s.getLimitValue(), s.getUnit()));
+            entry.put("limitValue", s.getLimitValue());
+            entry.put("unit", s.getUnit());
+            result.add(entry);
+        }
+        return result;
     }
 
     /** Format limit_value + unit 为人类可读字符串, e.g. "≤ 10.0000 CFU/g" or "—" if NULL. */

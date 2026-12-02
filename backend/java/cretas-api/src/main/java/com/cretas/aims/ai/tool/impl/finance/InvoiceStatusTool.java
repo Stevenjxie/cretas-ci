@@ -27,6 +27,8 @@ import java.util.Map;
 public class InvoiceStatusTool extends AbstractBusinessTool {
     @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
     @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     @Autowired
     private InvoiceRecordRepository invoiceRecordRepository;
@@ -67,6 +69,8 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         String invoiceId = getString(params, "invoiceId");
         String salesOrderId = getString(params, "salesOrderId");
         var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+        // 行范围仍按 owners; 客户身份投影按 nameOwners (持 customer:name:view_all 不投影)
+        List<Long> nameOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context);
 
         if ((invoiceId == null || invoiceId.isBlank())
                 && (salesOrderId == null || salesOrderId.isBlank())) {
@@ -77,7 +81,7 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         if (invoiceId != null && !invoiceId.isBlank()) {
             InvoiceRecord record = invoiceService.getInvoice(factoryId, invoiceId);
             return buildSimpleResult("开票记录查询完成",
-                    Map.of("invoices", List.of(toSummary(factoryId, record, owners))));
+                    Map.of("invoices", List.of(toSummary(factoryId, record, nameOwners))));
         }
 
         // salesOrderId — 返回该订单下所有 invoice,按 createdAt desc
@@ -90,7 +94,7 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         }
         List<Map<String, Object>> summaries = new ArrayList<>();
         for (InvoiceRecord r : records) {
-            summaries.add(toSummary(factoryId, r, owners));
+            summaries.add(toSummary(factoryId, r, nameOwners));
         }
         summaries.sort(Comparator.comparing(m -> ((String) m.get("createdAt")),
                 Comparator.nullsLast(Comparator.reverseOrder())));

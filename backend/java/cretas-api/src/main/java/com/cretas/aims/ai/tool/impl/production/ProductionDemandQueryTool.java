@@ -60,6 +60,8 @@ import java.util.stream.Collectors;
 @Component
 public class ProductionDemandQueryTool extends AbstractBusinessTool {
     @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     private static final String TOOL_NAME = "production_demand_query";
     private static final String DEFAULT_FACTORY_TIMEZONE = "Asia/Shanghai";
@@ -201,6 +203,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
         var subject = rbac.subjectOf(context)
                 .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
         List<Long> creators = businessRowScope.recordCreatorIdsForSubject(factoryId, subject);
+        List<Long> nameCreators = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, creators, context);
         // 1. Only aggregate lines belonging to orders the subject can read.
         PageRequest firstPage = PageRequest.of(0, 500);
         List<SalesOrder> activeOrders;
@@ -240,7 +243,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 Map<String, Object> customer = new HashMap<>();
                 customer.put("customerId", so.getCustomerId());
                 customer.put("customerName", so.getCustomerName());
-                com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, creators, customerRepository);
+                com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, nameCreators, customerRepository);
                 pd.addOrderLine(so, pending, orderUnit, (String) customer.get("customerName"));
                 pendingByProduct.computeIfAbsent(item.getProductTypeId(), k -> new HashMap<>())
                         .merge(so.getId(), pending, BigDecimal::add);

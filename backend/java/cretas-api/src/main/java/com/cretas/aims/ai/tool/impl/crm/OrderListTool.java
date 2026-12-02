@@ -32,6 +32,8 @@ public class OrderListTool extends AbstractBusinessTool {
 
     @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
     @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     private static final int WIDENED_DAYS = 30;
 
@@ -236,9 +238,10 @@ public class OrderListTool extends AbstractBusinessTool {
     private List<Map<String, Object>> visibleSummaries(String factoryId, List<SalesOrder> orders, Map<String, Object> context) {
         List<Long> owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
         List<Map<String, Object>> rows = toSummaries(orders);
-        if (owners == null) return rows;
+        List<Long> nameOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context);
+        if (nameOwners == null) return rows;
         for (Map<String, Object> row : rows) {
-            projectCustomer(factoryId, row, owners, customerRepository);
+            projectCustomer(factoryId, row, nameOwners, customerRepository);
         }
         return rows;
     }

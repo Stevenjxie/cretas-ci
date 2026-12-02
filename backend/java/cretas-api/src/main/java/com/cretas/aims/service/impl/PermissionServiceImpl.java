@@ -47,6 +47,10 @@ public class PermissionServiceImpl implements PermissionService {
     @Autowired(required = false)
     private com.cretas.aims.service.canvas.ThresholdResolverService thresholdResolver;
 
+    /** 按人授权名单只认本厂账号 (users.factory_id = 本厂); 没有这个 bean (单测直接 new) 时名单一律不生效。 */
+    @Autowired(required = false)
+    private com.cretas.aims.repository.UserRepository userRepository;
+
     // 简易 TTL cache: permissionKey -> [expiresAtMs, Boolean]
     // Key: userId:permissionCode:factoryId
     // TTL: 5 minutes. Cleared on any matrix update via invalidateCache().
@@ -555,8 +559,10 @@ public class PermissionServiceImpl implements PermissionService {
         }
 
         // 可配置默认岗位的权限码 (原料类型维护 / 报损审批 / 信用特批): 厂长恒有, 其余按工厂阈值里的岗位名单。
+        // SEC-PERSON-GRANT-1202: 或者本人在本厂的按人授权名单里 (只在带 user 的路径; 探针账号没有 id, 不看名单)。
         if (CONFIGURABLE_PERMISSIONS.containsKey(permissionCode)) {
-            return roleInConfiguredList(user.getFactoryId(), role, permissionCode);
+            return roleInConfiguredList(user.getFactoryId(), role, permissionCode)
+                    || personallyGranted(user, permissionCode);
         }
 
         // procurement:price:view — 价格字段查看权限 (PR #415 Option B) 已并入上面的 CONFIGURABLE_PERMISSIONS (B382):
@@ -659,35 +665,117 @@ public class PermissionServiceImpl implements PermissionService {
     private record ConfigurablePermission(String thresholdKey, String defaultRoles) {
     }
 
-    private static final Map<String, ConfigurablePermission> CONFIGURABLE_PERMISSIONS = Map.of(
-            MATERIAL_TYPE_MAINTAIN_PERMISSION, new ConfigurablePermission(
+    private static final Map<String, ConfigurablePermission> CONFIGURABLE_PERMISSIONS = Map.ofEntries(
+            Map.entry(MATERIAL_TYPE_MAINTAIN_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_MATERIAL_TYPE_MAINTAIN,
-                    "warehouse_manager"),
-            WASTAGE_APPROVE_PERMISSION, new ConfigurablePermission(
-                    com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_WASTAGE_APPROVE, ""),
-            CREDIT_OVERRIDE_PERMISSION, new ConfigurablePermission(
-                    com.cretas.aims.service.canvas.ThresholdKeys.CREDIT_PERMISSION_OVERRIDE, ""),
-            PAYMENT_DISBURSE_PERMISSION, new ConfigurablePermission(
-                    com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_PAYMENT_DISBURSE, "cashier"),
-            STATEMENT_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
+                    "warehouse_manager")),
+            Map.entry(WASTAGE_APPROVE_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_WASTAGE_APPROVE, "")),
+            Map.entry(CREDIT_OVERRIDE_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.CREDIT_PERMISSION_OVERRIDE, "")),
+            Map.entry(PAYMENT_DISBURSE_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_PAYMENT_DISBURSE, "cashier")),
+            Map.entry(STATEMENT_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
-                    "finance_manager,dispatcher,department_admin"),
-            AR_AP_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
+                    "finance_manager,dispatcher,department_admin")),
+            Map.entry(AR_AP_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
-                    "sales_manager,procurement_manager"),
-            DISPOSAL_APPROVE_PERMISSION, new ConfigurablePermission(
+                    "sales_manager,procurement_manager")),
+            Map.entry(DISPOSAL_APPROVE_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_DISPOSAL_APPROVE,
-                    "finance_manager"),
-            SALES_ORDER_CANCEL_APPROVED_PERMISSION, new ConfigurablePermission(
-                    com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_CANCEL_APPROVED_ORDER, ""),
-            SOURCE_INDIVIDUAL_UNLINK_CONSUMED_PERMISSION, new ConfigurablePermission(
+                    "finance_manager")),
+            Map.entry(SALES_ORDER_CANCEL_APPROVED_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_CANCEL_APPROVED_ORDER, "")),
+            Map.entry(SOURCE_INDIVIDUAL_UNLINK_CONSUMED_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
-                    "warehouse_manager"),
+                    "warehouse_manager")),
             // B382: 采购价可见性以工厂配置为准; 默认名单 = 改动前写死的 PRICE_VIEW_ROLES (同一份, 不另抄)
-            PRICE_VIEW_PERMISSION, new ConfigurablePermission(
+            Map.entry(PRICE_VIEW_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,
                     PRICE_VIEW_ROLES.stream().map(Enum::name).sorted()
-                            .collect(java.util.stream.Collectors.joining(","))));
+                            .collect(java.util.stream.Collectors.joining(",")))),
+            // SEC-PERSON-GRANT-1202 (Steve 12-01 Q2/Q3): 默认只有厂长 (空名单), 可按岗位或按人放开
+            Map.entry(CUSTOMER_NAME_VIEW_ALL_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL, "")),
+            Map.entry(SHIPMENT_PENDING_VIEW_ALL_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL, "")));
+
+    /**
+     * SEC-PERSON-GRANT-1202: 本人是否在本厂该码的按人授权名单里 (阈值 key = 岗位名单 key + "_users", 逗号分隔 user id)。
+     *
+     * <ul>
+     *   <li>只认<b>本厂自己的一行</b>: 解析器会回落全局 '*' 行, 名单不许跨厂继承, 所以行的 factoryId 必须等于本厂。</li>
+     *   <li>只认 users.factory_id = 本厂的 id: 命中名单后再按 (id, 本厂) 查一次账号; 串厂 id 读到也不算。</li>
+     *   <li>名单为空 / 没配置 / 读不到 / 没有 id (探针账号) ⇒ false, 判定与改动前逐字一致。</li>
+     * </ul>
+     */
+    private boolean personallyGranted(User user, String permissionCode) {
+        Long userId = user.getId();
+        String factoryId = user.getFactoryId();
+        if (userId == null || factoryId == null || thresholdResolver == null || userRepository == null) {
+            return false;
+        }
+        String grantKey = com.cretas.aims.service.canvas.ThresholdKeys.personalGrantKey(
+                CONFIGURABLE_PERMISSIONS.get(permissionCode).thresholdKey());
+        if (grantKey == null) {
+            return false;
+        }
+        try {
+            String raw = thresholdResolver.resolve(factoryId, grantKey)
+                    .filter(row -> factoryId.equals(row.getFactoryId()))
+                    .map(com.cretas.aims.entity.canvas.FactoryThreshold::getThresholdValue)
+                    .orElse(null);
+            if (raw == null || !parseUserIds(raw).contains(userId)) {
+                return false;
+            }
+            return userRepository.findByIdAndFactoryId(userId, factoryId)
+                    .filter(found -> userId.equals(found.getId()) && factoryId.equals(found.getFactoryId()))
+                    .isPresent();
+        } catch (RuntimeException unreadable) {
+            log.warn("按人授权名单读取失败, 按未授权处理: factory={}, code={}", factoryId, permissionCode);
+            return false;
+        }
+    }
+
+    /** 名单值 → user id 集合; 非数字的项忽略 (写入口已拒绝, 这里只防手改库)。 */
+    public static Set<Long> parseUserIds(String raw) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (raw == null) {
+            return ids;
+        }
+        for (String token : raw.split(",")) {
+            String t = token.trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            try {
+                ids.add(Long.valueOf(t));
+            } catch (NumberFormatException ignored) {
+                // skip
+            }
+        }
+        return ids;
+    }
+
+    /** 码 → 它的按人授权名单 key; 不可配置或不开放按人授权返回 null。 */
+    public static String personalGrantKeyOf(String permissionCode) {
+        ConfigurablePermission cfg = permissionCode == null ? null : CONFIGURABLE_PERMISSIONS.get(permissionCode);
+        return cfg == null ? null : com.cretas.aims.service.canvas.ThresholdKeys.personalGrantKey(cfg.thresholdKey());
+    }
+
+    /** 按人授权名单 key → 码; 不是名单 key 返回 null。 */
+    public static String permissionCodeOfPersonalGrantKey(String grantKey) {
+        String roleListKey = com.cretas.aims.service.canvas.ThresholdKeys.roleListKeyOfPersonalGrant(grantKey);
+        if (roleListKey == null) {
+            return null;
+        }
+        for (Map.Entry<String, ConfigurablePermission> e : CONFIGURABLE_PERMISSIONS.entrySet()) {
+            if (roleListKey.equals(e.getValue().thresholdKey())) {
+                return e.getKey();
+            }
+        }
+        return null;
+    }
 
     /** 用户路径与角色路径共用的唯一判定: 厂长恒有; 其余角色在配置名单 (或默认名单) 里才有。 */
     private boolean roleInConfiguredList(String factoryId, FactoryUserRole role, String permissionCode) {

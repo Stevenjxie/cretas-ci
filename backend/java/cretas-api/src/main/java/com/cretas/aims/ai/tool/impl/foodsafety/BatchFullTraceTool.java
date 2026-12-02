@@ -63,6 +63,9 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
     @Autowired
     private CustomerRepository customerRepository;
 
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
+
     @Autowired
     private SalesDeliveryRecordRepository salesDeliveryRecordRepository;
 
@@ -117,7 +120,8 @@ public class BatchFullTraceTool extends AbstractBusinessTool {
         com.cretas.aims.security.BusinessRowScope.RecordAccess access =
                 businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context));
         // A missing policy answer is "not visible", not "whole factory".
-        List<Long> owners = access == null ? List.of() : access.creatorIds();
+        // SEC-PERSON-GRANT-1202: owners here only drive customer-identity projection; customer:name:view_all lifts it.
+        List<Long> owners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, access == null ? List.of() : access.creatorIds(), context);
         String batchNumber = getString(params, "batchNumber");
         // 「成品批次 / 这个批次」是泛称不是批次号: 不查, 追问并列最近批次
         if (BatchReferenceClarifier.isGenericReference(batchNumber)) {

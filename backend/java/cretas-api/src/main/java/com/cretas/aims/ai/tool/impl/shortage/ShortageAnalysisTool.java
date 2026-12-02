@@ -39,6 +39,8 @@ import java.util.Map;
 public class ShortageAnalysisTool extends AbstractBusinessTool {
     @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
     @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
+    /** SEC-PERSON-GRANT-1202: customer:name:view_all (岗位或按人授权) 放开客户身份投影。 */
+    @Autowired private com.cretas.aims.ai.tool.PersonalViewGrants personalViewGrants;
 
     @Autowired
     @Lazy
@@ -96,7 +98,8 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
                 return overviewDenied();
             }
             var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
-            return overview(factoryId, canSeeCustomer(factoryId, context), owners);
+            List<Long> nameOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context);
+            return overview(factoryId, canSeeCustomer(factoryId, context), owners, nameOwners);
         }
         log.info("[shortage_analyze] factoryId={}, salesOrderId={}", factoryId, salesOrderId);
 
@@ -172,6 +175,11 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
      * 只列有缺口的订单 + 缺的物料名称与数量。分析失败的订单计数后明说, 不当成「不缺」。
      */
     Map<String, Object> overview(String factoryId, boolean withCustomer, List<Long> owners) {
+        return overview(factoryId, withCustomer, owners, owners);
+    }
+
+    /** @param nameOwners 客户身份投影用的创建人链 (持 customer:name:view_all 时为 null, 不投影); 行范围仍按 owners */
+    Map<String, Object> overview(String factoryId, boolean withCustomer, List<Long> owners, List<Long> nameOwners) {
         List<SalesOrder> open = shortageService.listOpenOrdersForOverview(factoryId);
         List<SalesOrder> checked = open.size() > OVERVIEW_ORDER_LIMIT ? open.subList(0, OVERVIEW_ORDER_LIMIT) : open;
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -195,7 +203,7 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
                 if (withCustomer) {
                     row.put("customerId", order.getCustomerId());
                     row.put("customerName", order.getCustomerName());
-                    com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, row, owners, customerRepository);
+                    com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, row, nameOwners, customerRepository);
                 }
                 row.put("requiredDeliveryDate", order.getRequiredDeliveryDate() == null ? null : order.getRequiredDeliveryDate().toString());
                 row.put("shortages", materials);
