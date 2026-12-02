@@ -137,5 +137,7 @@
   "factory.material_requisitions_list.display_376772095bdc": "确认领料 {number}",
   "factory.material_requisitions_list.display_40709722b9c3": "关单退料 {number}",
   "factory.material_requisitions_list.display_e69ce48f5cf9": "取消领料单 {number}",
-  "factory.material_returns_list.display_0ad21b62e95f": "加载退料记录失败"
+  "factory.material_returns_list.display_0ad21b62e95f": "加载退料记录失败",
+  "factory.settings_panel.wipOverflowLabel": "在产超出部分抵其他订单",
+  "factory.settings_panel.wipOverflowHint": "开启=全厂数据范围的缺产查询和起产预览里，超出来源订单剩余需求的在产会抵其他订单。关闭（默认）=在产只抵自己的来源订单。只看自己数据的账号不受影响。"
 }

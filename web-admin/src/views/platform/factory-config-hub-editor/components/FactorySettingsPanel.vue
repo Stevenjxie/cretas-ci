@@ -116,11 +116,11 @@
           </el-text>
         </div>
       </el-form-item>
-      <el-form-item label="在产超出部分抵其他订单">
+      <el-form-item :label="t('factory.settings_panel.wipOverflowLabel')">
         <div class="reporting-mode-setting">
           <el-switch v-model="form.wipOverflowOffsetsOtherOrders" data-testid="wip-overflow-switch" />
           <el-text type="info" size="small">
-            开启=全厂数据范围的缺产查询和起产预览里，超出来源订单剩余需求的在产会抵其他订单。关闭（默认）=在产只抵自己的来源订单。只看自己数据的账号不受影响。
+            {{ t('factory.settings_panel.wipOverflowHint') }}
           </el-text>
         </div>
       </el-form-item>
@@ -155,8 +155,11 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getSettings, updateSettings, type FactorySettings } from '@/api/factoryConfigHub'
+
+const { t } = useI18n()
 
 interface Props {
   factoryId: string

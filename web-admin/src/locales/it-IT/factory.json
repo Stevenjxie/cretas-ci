@@ -137,5 +137,7 @@
   "factory.material_requisitions_list.display_40709722b9c3": "Chiusura e reso materiali {number}",
   "factory.material_requisitions_list.display_e69ce48f5cf9": "Annulla ordine di prelievo {number}",
   "factory.material_returns_list.display_0ad21b62e95f": "Impossibile caricare i registri di reso",
-  "factory.material_requisitions_list.display_ec0d9bdb00a4": "Stato sconosciuto"
+  "factory.material_requisitions_list.display_ec0d9bdb00a4": "Stato sconosciuto",
+  "factory.settings_panel.wipOverflowLabel": "Compensa il WIP in eccesso con altri ordini",
+  "factory.settings_panel.wipOverflowHint": "Attivo = nelle verifiche di carenza e nelle anteprime di avvio a livello di stabilimento, il WIP oltre la domanda residua dell'ordine di origine compensa altri ordini. Disattivo (predefinito) = il WIP compensa solo il proprio ordine di origine. Gli account limitati ai propri dati non sono interessati."
 }
