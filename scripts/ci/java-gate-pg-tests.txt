@@ -213,3 +213,4 @@ ToolPrincipalTypeGatewayPostgresContractTest
 AIAuditLogTurnFieldsJpaTest
 CounterpartyAmountWritePostgresContractTest
 ApprovalActorRelockPostgresContractTest
+AiTurnAuditRowJpaTest
