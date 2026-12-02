@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { flushPromises, mount } from '@vue/test-utils';
 import { computed, defineComponent, h, inject, provide } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
@@ -46,9 +47,11 @@ const ElDialog = defineComponent({
   },
 });
 const stubs = {
-  ElTable, ElTableColumn, ElButton, ElDialog,
-  'el-table': ElTable, 'el-table-column': ElTableColumn,
-  'el-button': ElButton, 'el-dialog': ElDialog,
+  ...nuxtPilotStubs,
+  CompatTable: ElTable,
+  CompatTableColumn: ElTableColumn,
+  CompatButton: ElButton,
+  CompatDialog: ElDialog,
 };
 
 describe('报工修正阶段边界挂载回归', () => {

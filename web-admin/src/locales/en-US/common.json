@@ -2165,5 +2165,7 @@
   "common.blacklakeCost.ai.question": "Analyse work order {code} ({product}, {date}): total cost {total}, material {material}, labor {labor}. Is the cost normal and which issues drive it?",
   "common.blacklakeCost.ai.unreliableQuestion": "Work order {code} ({product}, {date}) has a negative issue unit price; Blacklake total {total}, material {material}. Is this an entry error or a calculation error, and which line should be checked in Blacklake?",
   "common.blacklakeFixed.drill.col.process": "Production step",
-  "common.blacklakeCost.detail.rowHint": "Click a row to see the work order issue lines and ask AI"
+  "common.blacklakeCost.detail.rowHint": "Click a row to see the work order issue lines and ask AI",
+  "common.compatTable.collapse": "Collapse details",
+  "common.compatTable.expand": "Expand details"
 }

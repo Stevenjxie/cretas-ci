@@ -19,7 +19,7 @@ describe('物料需求单「用量待定」行不能退化成 0 (Sheet 第 45 �
     // 两处展示 (明细表 + 确认领料弹窗) 都必须换成 label
     expect(source.match(/requiredQtyLabel\(row\)/g)).toHaveLength(2);
     expect(source).not.toContain('{{ qty(row.requiredQty) }}');
-    expect(source).not.toContain('<el-table-column prop="requiredQty"');
+    expect(source).not.toMatch(/<CompatTableColumn\b[^>]*\bprop="requiredQty"/);
   });
 
   it('isPendingQty 把 null/undefined/空串 与 0 区分开 —— 0 是真的要 0, null 是还不知道', () => {

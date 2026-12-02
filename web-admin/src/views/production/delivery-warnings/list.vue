@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { ListColumnSelector, useBusinessTableColumns } from '@/components/list';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
-import { ElMessage } from 'element-plus';
+import { useCompatMessages } from '@/components/compat/messages';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import type { TableRow } from '@/types/api';
@@ -14,6 +17,7 @@ import type { TableRow } from '@/types/api';
  * 返回 4 个预警等级 (OVERDUE / URGENT / WARN / NORMAL) 的 list, 按到期日期升序。
  */
 const authStore = useAuthStore();
+const { ElMessage } = useCompatMessages();
 const factoryId = computed(() => authStore.factoryId);
 
 const loading = ref(false);
@@ -82,13 +86,13 @@ async function loadData() {
       // ⛔ 失败时不留着上一窗口的数据 —— 那会把过期读数冒充成当前窗口的。
       tableData.value = [];
       loaded.value = false;
-      ElMessage.error(response.message || '加载交货预警失败');
+      ElMessage.error(response.message || t('production.delivery_warnings_list.display_b929ae5d7cbb'));
     }
   } catch (error) {
     console.error('加载交货预警失败:', error);
     tableData.value = [];
     loaded.value = false;
-    ElMessage.error('加载交货预警失败');
+    ElMessage.error(t('production.delivery_warnings_list.display_b929ae5d7cbb'));
   } finally {
     loading.value = false;
   }
@@ -105,69 +109,81 @@ function getWarnTagType(level: string): 'danger' | 'warning' | 'success' | 'info
 }
 
 const warnColumns: TableColumn<TableRow>[] = [
-  { id: 'level', header: '预警等级' },
-  { accessorKey: 'planNumber', header: '计划编号' },
-  { id: 'product', header: '产品类型' },
-  { id: 'customer', header: '客户' },
-  { accessorKey: 'plannedQuantity', header: '计划数量' },
-  { accessorKey: 'actualQuantity', header: '实际数量' },
-  { accessorKey: 'expectedCompletionDate', header: '预期完工' },
-  { id: 'days', header: '距交期' },
-  { id: 'status', header: '状态' },
+  { id: 'level', get header() { return t('production.delivery_warnings_list.display_27b0f90d648f'); } },
+  { accessorKey: 'planNumber', get header() { return t('production.delivery_warnings_list.display_c68a7f735afe'); } },
+  { id: 'product', get header() { return t('production.delivery_warnings_list.display_0b3894ed2a38'); } },
+  { id: 'customer', get header() { return t('production.delivery_warnings_list.display_ad4af312dbc2'); } },
+  { accessorKey: 'plannedQuantity', get header() { return t('production.delivery_warnings_list.display_19a908ffd1ae'); } },
+  { accessorKey: 'actualQuantity', get header() { return t('production.delivery_warnings_list.display_dbf1981b4fdb'); } },
+  { accessorKey: 'expectedCompletionDate', get header() { return t('production.delivery_warnings_list.display_0ba484c8c64d'); } },
+  { id: 'days', get header() { return t('production.delivery_warnings_list.display_d9ab6c1f1016'); } },
+  { id: 'status', get header() { return t('production.delivery_warnings_list.display_6320b4a8722a'); } },
 ];
+const warnColumnKey = (column: TableColumn<TableRow>) => column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '');
+const defaultWarningColumns = warnColumns.slice(1).map(warnColumnKey);
+const warningDisplay = useBusinessTableColumns({
+  storageKey: 'production-delivery-warning-columns',
+  columns: () => warnColumns.slice(1).map(column => ({ key: warnColumnKey(column), label: String(column.header) })),
+  defaults: defaultWarningColumns,
+  max: defaultWarningColumns.length,
+});
+const { columns: warningChoices, visibleKeys: warningKeys } = warningDisplay;
+const visibleWarningColumns = computed(() => warnColumns.filter((column, index) =>
+  index === 0 || warningDisplay.isVisible(warnColumnKey(column)),
+));
 const windowOptions = [
-  { value: 3, label: '未来 3 天' },
-  { value: 7, label: '未来 7 天' },
-  { value: 14, label: '未来 14 天' },
-  { value: 30, label: '未来 30 天' },
+  { value: 3, get label() { return t('production.delivery_warnings_list.display_cc566d87ec27'); } },
+  { value: 7, get label() { return t('production.delivery_warnings_list.display_76c58c4d611e'); } },
+  { value: 14, get label() { return t('production.delivery_warnings_list.display_66c2715394fb'); } },
+  { value: 30, get label() { return t('production.delivery_warnings_list.display_ebdebf14d930'); } },
 ];
-const emptyText = computed(() => (loaded.value ? '窗口内无交货预警' : '数据未加载 — 请点刷新重试'));
+const emptyText = computed(() => (loaded.value ? t('production.delivery_warnings_list.display_02c26d54b96f') : t('production.delivery_warnings_list.display_93901b4b70de')));
 const CARDS: { key: WarnFilterKey; label: string; cls: string }[] = [
-  { key: 'ALL', label: '全部', cls: 'card-all' },
-  { key: 'OVERDUE', label: '已超期', cls: 'card-danger' },
-  { key: 'URGENT', label: '紧急 (<3d)', cls: 'card-urgent' },
-  { key: 'WARN', label: '预警 (3-7d)', cls: 'card-warn' },
-  { key: 'NORMAL', label: '正常 (≥7d)', cls: 'card-normal' },
+  { key: 'ALL', get label() { return t('production.delivery_warnings_list.display_5c55a67935af'); }, cls: 'card-all' },
+  { key: 'OVERDUE', get label() { return t('production.delivery_warnings_list.display_203fd19b314a'); }, cls: 'card-danger' },
+  { key: 'URGENT', get label() { return t('production.delivery_warnings_list.display_e133c5028ad7'); }, cls: 'card-urgent' },
+  { key: 'WARN', get label() { return t('production.delivery_warnings_list.display_a2d4a57e9f86'); }, cls: 'card-warn' },
+  { key: 'NORMAL', get label() { return t('production.delivery_warnings_list.display_b385e9d7643c'); }, cls: 'card-normal' },
 ];
 
 function getWarnLabel(level: string): string {
   const map: Record<string, string> = {
-    OVERDUE: '已超期',
-    URGENT: '紧急 (<3d)',
-    WARN: '预警 (3-7d)',
-    NORMAL: '正常 (≥7d)'
+    OVERDUE: t('production.delivery_warnings_list.display_203fd19b314a'),
+    URGENT: t('production.delivery_warnings_list.display_e133c5028ad7'),
+    WARN: t('production.delivery_warnings_list.display_a2d4a57e9f86'),
+    NORMAL: t('production.delivery_warnings_list.display_b385e9d7643c')
   };
   return map[level] || level;
 }
 
 function getStatusLabel(status: string): string {
   const map: Record<string, string> = {
-    PLANNED: '待执行',
-    PENDING: '待执行',
-    PREPARED: '草稿',
-    IN_PROGRESS: '进行中',
-    PAUSED: '暂停',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消'
+    PLANNED: t('production.delivery_warnings_list.display_637da5612300'),
+    PENDING: t('production.delivery_warnings_list.display_637da5612300'),
+    PREPARED: t('production.delivery_warnings_list.display_2a2fd29bd27a'),
+    IN_PROGRESS: t('production.delivery_warnings_list.display_dc9591e56d50'),
+    PAUSED: t('production.delivery_warnings_list.display_8d12fc0d4eb2'),
+    COMPLETED: t('production.delivery_warnings_list.display_f28461bb49c8'),
+    CANCELLED: t('production.delivery_warnings_list.display_a37778f17c5f')
   };
   return map[status] || status;
 }
 
 function formatDaysCell(days: number | null | undefined): string {
   if (days === null || days === undefined) return '-';
-  if (days < 0) return `已超 ${Math.abs(days)} 天`;
-  if (days === 0) return '今日到期';
-  return `${days} 天后`;
+  if (days < 0) return t('production.delivery_warnings_list.display_4d78bf6057c1', { days: Math.abs(days) });
+  if (days === 0) return t('production.delivery_warnings_list.display_c25152615a02');
+  return t('production.delivery_warnings_list.display_aa9435b82109', { days });
 }
 </script>
 
 <template>
   <div class="delivery-warnings-page">
     <div class="cs-page-head">
-      <h2>交货预警</h2>
+      <h2>{{ t('production.delivery_warnings_list.display_c05d29dad85c') }}</h2>
       <div class="page-actions">
         <USelect v-model="windowDays" :items="windowOptions" class="w-40" @update:model-value="loadData" />
-        <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">刷新</UButton>
+        <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">{{ t('production.delivery_warnings_list.display_aee887434131') }}</UButton>
       </div>
     </div>
 
@@ -192,7 +208,12 @@ function formatDaysCell(days: number | null | undefined): string {
     </div>
 
     <section class="cs-card">
-      <UTable :data="displayRows" :columns="warnColumns" :loading="loading" :data-empty-text="emptyText" class="cs-table">
+      <div class="mb-2 flex justify-end">
+        <ListColumnSelector v-model="warningKeys" :columns="warningChoices"
+          :max="defaultWarningColumns.length" @reset="warningDisplay.reset" />
+      </div>
+      <UTable :data="displayRows" :columns="visibleWarningColumns" :loading="loading" :data-empty-text="emptyText"
+        class="cs-table business-list-table">
         <template #empty>{{ emptyText }}</template>
         <template #level-cell="{ row }">
           <UBadge :color="badgeColor(getWarnTagType(row.original.warnLevel))" variant="solid">{{ getWarnLabel(row.original.warnLevel) }}</UBadge>

@@ -1,8 +1,9 @@
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8');
+const source = sourceWithChinese(readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8'));
 
 /**
  * 2026-11-10: 后端「按计划生成」调料表读取失败时单据照常生成, 但不追加调料行,
