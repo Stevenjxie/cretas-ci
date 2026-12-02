@@ -868,7 +868,31 @@ class CanvasConfigPlanBindingPostgresContractTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void actualTriggerEnableWithoutTypedActorIsRejectedWithoutWrite() throws Exception {
-        assertTriggerEnableRejected(null);
+        // B397 (SEC-TOOL-PRINCIPAL-B397-1202): a request without a typed JWT actor is refused while the
+        // principal is built (AuthenticatedToolPrincipalFactory.interactiveType), before any token claim or
+        // tool call. Property guarded: refused, nothing written, proof not consumed, tool never executed.
+        transactionTemplate().executeWithoutResult(status -> {
+            FactoryTriggerChain chain = triggers.findByFactoryIdAndChainCode(factoryId, "sample_chain").orElseThrow();
+            chain.setRunAsUserId(99L);
+            chain.setSteps(List.of(new HashMap<>(Map.of("order", 1, "enabled", false))));
+        });
+        IntentPreviewToken token = issueProof("canvas_update_trigger_chain",
+                Map.of("chainCode", "sample_chain", "enabled", true));
+        String tokenStatusBefore = tokenStatus(token.getToken());
+        com.cretas.aims.dto.common.ApiResponse<CanvasAIController.ApplyDiffsResult> response = withActor(null,
+                () -> controller.applyDiffs(factoryId, "Bearer canvas-pg-user", List.of(Map.of(
+                        "tool", "canvas_update_trigger_chain",
+                        "params", Map.of("chainCode", "sample_chain", "enabled", true),
+                        "proof", Map.of("token", token.getToken(),
+                                "commandDigest", token.getCommandDigest(), "descriptorVersion", "2.0.0")))));
+        assertThat(response.getSuccess()).isFalse();
+        assertThat(response.getMessage()).isEqualTo("登录身份无效，本次未执行任何变更");
+        assertThat(response.getData()).isNull();
+        FactoryTriggerChain unchanged = triggers.findByFactoryIdAndChainCode(factoryId, "sample_chain").orElseThrow();
+        assertThat(unchanged.getEnabled()).isFalse();
+        assertThat(unchanged.getRunAsUserId()).isEqualTo(99L);
+        assertThat(tokenStatus(token.getToken())).isEqualTo(tokenStatusBefore);
+        verify(updateTriggerChainTool, never()).execute(any(), any());
     }
 
     @Test
