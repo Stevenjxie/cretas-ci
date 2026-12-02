@@ -108,13 +108,30 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
     List<ProductionPlan> findByFactoryIdAndIdStartingWith(String factoryId, String idPrefix);
 
     /**
-     * 本厂计划 id 前 8 位等于 {@code head8} 的计划数, <b>含已软删</b> (原生 SQL 绕开实体上的 deleted_at 过滤)。
-     * 旧半成品锚 {@code CLK-SEMI-<前8位>-...} 只在这个数 ≤ 1 时才归属唯一 (PLAN-ANCHOR-COLLISION-1202):
+     * 完整计划 id 半成品锚 (PLAN-ANCHOR-COLLISION-1202) 第一次落库的时刻 = 旧锚停止写入的分界。
+     * 新代码只写完整 id 锚, 所以这一刻之后新建的计划不可能写过旧锚 {@code CLK-SEMI-<前8位>-...}。
+     * {@code null} = 还没有任何完整 id 锚 (新代码还没写过, 分界未知)。长度 > 40 只挑完整 UUID 锚
+     * (旧锚连结单序号最长约 30 位), 计划 id 短的新锚不计入, 只会让分界偏晚 (偏保守)。
+     * ⚠ 发布后若回滚到修复前的代码, 旧代码会给分界之后建的计划写旧锚, 这个分界随之失效。
+     */
+    @Query("SELECT MIN(s.createdAt) FROM SemiFinishedInventory s "
+            + "WHERE s.intermediateBatchNo LIKE 'CLK-SEMI-%' AND LENGTH(s.intermediateBatchNo) > 40")
+    LocalDateTime findFullIdClerkAnchorCutover();
+
+    /**
+     * 本厂计划 id 前 8 位等于 {@code head8} 的<b>已软删</b>计划数 (原生 SQL 绕开实体上的 deleted_at 过滤)。
      * 软删掉的同前缀计划当年也可能在旧锚上留过行, 不能因为它删了就把旧锚判给剩下那个。
      */
-    @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8",
-            nativeQuery = true)
-    long countByFactoryIdAndIdHead8IncludingDeleted(@Param("factoryId") String factoryId, @Param("head8") String head8);
+    @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8 "
+            + "AND deleted_at IS NOT NULL", nativeQuery = true)
+    long countDeletedByFactoryIdAndIdHead8(@Param("factoryId") String factoryId, @Param("head8") String head8);
+
+    /** 同 {@link #countDeletedByFactoryIdAndIdHead8}, 只数分界之前建的 (分界之后建的不可能写过旧锚)。 */
+    @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8 "
+            + "AND deleted_at IS NOT NULL AND created_at < :cutover", nativeQuery = true)
+    long countDeletedByFactoryIdAndIdHead8CreatedBefore(@Param("factoryId") String factoryId,
+                                                        @Param("head8") String head8,
+                                                        @Param("cutover") LocalDateTime cutover);
 
     /**
      * 查找工厂的生产计划（分页）

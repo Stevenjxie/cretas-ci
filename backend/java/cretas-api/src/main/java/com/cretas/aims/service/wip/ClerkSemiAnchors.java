@@ -1,11 +1,21 @@
 package com.cretas.aims.service.wip;
 
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 逐道录入半成品锚 {@code CLK-SEMI-<计划>-<产品前8位>} 的唯一造锚 / 认锚处 (PLAN-ANCHOR-COLLISION-1202)。
@@ -15,16 +25,23 @@ import java.util.List;
  *
  * <p><b>现在</b>: 新锚用<b>完整计划 id</b> ({@link #current})。计划 id ≤ 8 位时新旧两种格式本来就一样。
  *
- * <p><b>存量兼容</b>: 已按旧锚 ({@link #legacy}) 建的行, 只有在「本厂内前 8 位只对应本计划一个 (已软删的计划也算在内)」时才算本计划的
- * ({@link #legacyOwnedSolelyBy}), 本计划继续在那一行上入 / 出 / 冲销; 前缀撞了的旧行认不出是谁的, 两个计划都不认,
- * 各自走新锚。
+ * <p><b>存量兼容</b>: 已按旧锚 ({@link #legacy}) 建的行, 只有在「本厂内<b>可能写过旧锚</b>的同前缀计划只有本计划一个」时
+ * 才算本计划的 ({@link #legacyOwnedSolelyBy}), 本计划继续在那一行上入 / 出 / 冲销; 前缀撞了的旧行认不出是谁的, 两个计划
+ * 都不认, 各自走新锚。「可能写过旧锚」= 完整 id 锚第一次落库 (分界) 之前建的计划, 已软删的也算: 分界之后建的计划不可能
+ * 写过旧锚, 不参与判定, 所以归属一旦成立就不会因为后来新建了同前缀计划而翻转 (终审 R-1)。
  */
 public final class ClerkSemiAnchors {
 
     public static final String PREFIX = "CLK-SEMI-";
 
-    /** 批号列 intermediate_batch_no 是 64 位; 结单入库行还要再挂 {@code -<序号>}, 计划段留足余量。 */
-    static final int MAX_PLAN_ID_LENGTH = 44;
+    /**
+     * 计划段上限: 批号列 intermediate_batch_no / process_sheet_rows.batch_number 都是 64 位;
+     * 64 − 前缀 9 − 「-」1 − 产品段 8 − 结单入库行的「-<序号>」预留 4 (序号 ≤ 999) = 42。
+     */
+    static final int MAX_PLAN_ID_LENGTH = 42;
+
+    /** 超长 id 截断时保留的前段长度: 25 + 「~」1 + 16 位十六进制哈希 = 42。 */
+    private static final int TRUNCATED_HEAD_LENGTH = 25;
 
     private static final String NULL_SEGMENT = "00000000";
 
@@ -37,8 +54,8 @@ public final class ClerkSemiAnchors {
     }
 
     /**
-     * 新锚的计划段: 完整计划 id。超过 {@link #MAX_PLAN_ID_LENGTH} 位 (生产是 36 位 UUID, 不会出现) 时取前 35 位 +
-     * {@code ~} + 完整 id 的 8 位十六进制哈希, 仍按完整 id 区分, 且放得进 64 位批号列。
+     * 新锚的计划段: 完整计划 id。超过 {@link #MAX_PLAN_ID_LENGTH} 位 (生产是 36 位 UUID, 不会出现) 时取前 25 位 +
+     * {@code ~} + 完整 id 的 SHA-256 前 16 位十六进制 (64 位), 仍按完整 id 区分, 且连结单序号放得进 64 位批号列。
      */
     static String planSegment(String planId) {
         if (planId == null) {
@@ -47,7 +64,16 @@ public final class ClerkSemiAnchors {
         if (planId.length() <= MAX_PLAN_ID_LENGTH) {
             return planId;
         }
-        return planId.substring(0, 35) + "~" + String.format("%08x", planId.hashCode());
+        return planId.substring(0, TRUNCATED_HEAD_LENGTH) + "~" + sha256Hex16(planId);
+    }
+
+    private static String sha256Hex16(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     /** 旧锚 (2026-12-02 之前写入的行): 计划 id 只取前 8 位。只用于读存量, ⛔ 不再用来建新行。 */
@@ -75,26 +101,73 @@ public final class ClerkSemiAnchors {
         return legacyOwnedSolelyBy(planRepo, factoryId, planId) ? legacy : current;
     }
 
-    /** 本厂内计划 id 前 8 位只命中本计划 ⇒ 旧锚上的行是本计划的。命中多个 = 认不出, 返回 false。 */
+    /**
+     * 扣减 (出库) 前定位本计划的锚: 同 {@link #resolve}, 但新锚上没有行、旧锚上却还有库存且认不出归属
+     * (撞前缀 / 有同前缀的软删计划) 时 ⇒ 409, 不静默切到空的新锚 —— 否则扣减落空、小结却记了出库, 旧行上的量变成
+     * 永远扣不掉的幽灵库存 (终审 R-2)。
+     */
+    public static String resolveForDeduction(SemiFinishedInventoryRepository sfiRepo, ProductionPlanRepository planRepo,
+                                             String factoryId, String planId, String productTypeId) {
+        String anchor = resolve(sfiRepo, planRepo, factoryId, planId, productTypeId);
+        String legacy = legacy(planId, productTypeId);
+        if (anchor.equals(legacy) || sfiRepo == null || planRepo == null || factoryId == null) {
+            return anchor;
+        }
+        if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor).isPresent()) {
+            return anchor;
+        }
+        Optional<SemiFinishedInventory> stranded = sfiRepo
+                .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, legacy);
+        if (stranded.isPresent() && positive(stranded.get().computeBalance())) {
+            throw new BusinessException(409, ErrorMessages.text("semiAnchor.legacyOwnerUnknown", "anchor", legacy))
+                    .withCode("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN")
+                    .withHint(ErrorMessages.text("semiAnchor.legacyOwnerUnknown.hint", "anchor", legacy));
+        }
+        return anchor;
+    }
+
+    /**
+     * 本厂内可能写过旧锚的同前缀计划只有本计划 ⇒ 旧锚上的行是本计划的。多个 / 本计划不在其中 = 认不出, 返回 false。
+     */
     public static boolean legacyOwnedSolelyBy(ProductionPlanRepository planRepo, String factoryId, String planId) {
         if (planRepo == null || factoryId == null || planId == null) {
             return false;
         }
-        List<ProductionPlan> plans = planRepo.findByFactoryIdAndIdStartingWith(factoryId, head8(planId));
-        return plans != null && plans.size() == 1 && planId.equals(plans.get(0).getId())
-                && legacyPrefixUnique(planRepo, factoryId, head8(planId));
+        List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, head8(planId));
+        return writers != null && writers.size() == 1 && planId.equals(writers.get(0).getId());
     }
 
     /**
-     * 旧锚前缀在本厂是否只对应一个计划 —— <b>已软删的计划也算</b>: 它当年也可能在同一个旧锚上留过行, 删了计划不等于
-     * 那一行变成了剩下那个计划的。实体查询带 deleted_at 过滤, 这里用含软删的计数再核一遍。
+     * 本厂前 8 位 = {@code head8} 且可能写过旧锚的<b>在册</b>计划; 有同前缀且可能写过旧锚的<b>已软删</b>计划时返回
+     * {@code null} (那一行可能是它的, 认不出)。分界 = 完整 id 锚第一次落库的时刻, 之后建的计划不可能写过旧锚;
+     * 还没有分界 (null) 或计划没有建档时间 ⇒ 按可能写过算 (偏保守)。
      */
-    static boolean legacyPrefixUnique(ProductionPlanRepository planRepo, String factoryId, String head8) {
-        return planRepo.countByFactoryIdAndIdHead8IncludingDeleted(factoryId, head8) <= 1;
+    private static List<ProductionPlan> legacyWriters(ProductionPlanRepository planRepo, String factoryId, String head8) {
+        LocalDateTime cutover = planRepo.findFullIdClerkAnchorCutover();
+        long deleted = cutover == null
+                ? planRepo.countDeletedByFactoryIdAndIdHead8(factoryId, head8)
+                : planRepo.countDeletedByFactoryIdAndIdHead8CreatedBefore(factoryId, head8, cutover);
+        if (deleted > 0) {
+            return null;
+        }
+        List<ProductionPlan> live = planRepo.findByFactoryIdAndIdStartingWith(factoryId, head8);
+        if (live == null) {
+            return List.of();
+        }
+        List<ProductionPlan> writers = new ArrayList<>();
+        for (ProductionPlan plan : live) {
+            if (plan.getId() == null || !head8.equals(head8(plan.getId()))) {
+                continue;
+            }
+            if (cutover == null || plan.getCreatedAt() == null || plan.getCreatedAt().isBefore(cutover)) {
+                writers.add(plan);
+            }
+        }
+        return writers;
     }
 
     /**
-     * 锚属于本厂哪个计划: 新锚按完整 id 精确认; 旧锚按前 8 位, 本厂只命中一个才认。
+     * 锚属于本厂哪个计划: 新锚按完整 id 精确认; 旧锚按前 8 位, 本厂可能写过旧锚的计划只有一个才认。
      *
      * @return 计划 id; 不是逐道录入锚或计划段是占位 ⇒ {@link Owner#NOT_CLERK}; 认不出 / 不唯一 ⇒ {@link Owner#AMBIGUOUS}
      */
@@ -113,7 +186,7 @@ public final class ClerkSemiAnchors {
             return Owner.AMBIGUOUS;
         }
         ProductionPlan exact = null;
-        List<ProductionPlan> legacyMatches = new ArrayList<>();
+        boolean legacyShaped = false;
         for (ProductionPlan plan : candidates) {
             String id = plan.getId();
             if (id == null) {
@@ -125,19 +198,17 @@ public final class ClerkSemiAnchors {
                     exact = plan;
                 }
             } else if (id.length() > 8 && anchor.startsWith(PREFIX + head8(id) + "-")) {
-                legacyMatches.add(plan);
+                legacyShaped = true;
             }
         }
         if (exact != null) {
             return Owner.of(exact);
         }
-        // 旧锚: 本厂所有前 8 位相同的计划都算候选, 只有一个才认
-        if (legacyMatches.size() == 1) {
-            ProductionPlan only = legacyMatches.get(0);
-            List<ProductionPlan> samePrefix = planRepo.findByFactoryIdAndIdStartingWith(factoryId, head8(only.getId()));
-            if (samePrefix != null && samePrefix.size() == 1
-                    && legacyPrefixUnique(planRepo, factoryId, head8(only.getId()))) {
-                return Owner.of(only);
+        // 旧锚: 本厂可能写过旧锚的同前缀计划 (含软删) 只有一个才认
+        if (legacyShaped) {
+            List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, lookup);
+            if (writers != null && writers.size() == 1 && writers.get(0).getId().length() > 8) {
+                return Owner.of(writers.get(0));
             }
         }
         return Owner.AMBIGUOUS;
@@ -159,6 +230,10 @@ public final class ClerkSemiAnchors {
         public String planId() {
             return plan == null ? null : plan.getId();
         }
+    }
+
+    private static boolean positive(BigDecimal value) {
+        return value != null && value.signum() > 0;
     }
 
     static String head8(String s) {

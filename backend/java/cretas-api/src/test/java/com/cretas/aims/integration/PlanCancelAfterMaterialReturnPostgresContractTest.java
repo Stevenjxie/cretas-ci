@@ -794,6 +794,9 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         String id = "PL" + UUID.randomUUID().toString().substring(0, 6) + "-" + UUID.randomUUID().toString().substring(24);
         Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F, id,
                 com.cretas.aims.service.wip.ClerkSemiAnchors::legacy);
+        // 存量计划: 建档早于分界 (完整 id 锚第一次落库), 才可能写过旧锚 (终审 R-1)
+        assertThat(jdbc.update("UPDATE production_plans SET created_at = ? WHERE id = ?",
+                LocalDateTime.of(2020, 1, 1, 0, 0), id)).isEqualTo(1);
         String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(id, "SFI-1");
         assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
         pendingCostPool(F, legacy);

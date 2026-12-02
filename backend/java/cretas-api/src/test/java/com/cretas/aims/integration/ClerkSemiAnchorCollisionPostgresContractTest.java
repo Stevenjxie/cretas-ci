@@ -222,7 +222,7 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     /** 存量兼容: 修复前按旧锚 (前 8 位) 建的本计划池, 本厂前缀只对应本计划 ⇒ 修复后本计划仍定位到它、能领用。 */
     @Test
     void legacyAnchorOwnedOnlyByThisPlanIsStillClaimedByIt() {
-        String id = plan(F, randomPrefix("L") + "-" + UUID.randomUUID().toString().substring(24));
+        String id = beforeCutover(plan(F, randomPrefix("L") + "-" + UUID.randomUUID().toString().substring(24)));
         String legacy = ClerkSemiAnchors.legacy(id, "SFI-1");
         assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
         pool(F, legacy, "6");
@@ -240,8 +240,8 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @Test
     void legacyAnchorSharedByTwoPlansIsClaimedByNeither() {
         String prefix = randomPrefix("C");
-        String idA = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
-        String idB = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String idA = beforeCutover(plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        String idB = beforeCutover(plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24)));
         String legacy = ClerkSemiAnchors.legacy(idA, "SFI-1");
         pool(F, legacy, "6");
 
@@ -260,8 +260,8 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @Test
     void softDeletedPlanSharingThePrefixStillCountsAgainstLegacyOwnership() {
         String prefix = randomPrefix("R");
-        String idLive = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
-        String idGone = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String idLive = beforeCutover(plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        String idGone = beforeCutover(plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24)));
         String legacy = ClerkSemiAnchors.legacy(idLive, "SFI-1");
         pool(F, legacy, "6");
         assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix)).hasSize(2);
@@ -271,7 +271,7 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         assertThat(deleted).isEqualTo(1);
         assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix)).as("前提: 实体查询已看不到软删计划")
                 .extracting(ProductionPlan::getId).containsExactly(idLive);
-        assertThat(plans.countByFactoryIdAndIdHead8IncludingDeleted(F, prefix)).isEqualTo(2L);
+        assertThat(plans.countDeletedByFactoryIdAndIdHead8(F, prefix)).as("软删的那个仍数得到").isEqualTo(1L);
 
         assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idLive)).isFalse();
         assertThat(resolve(F, idLive)).isEqualTo(WipInventoryService.clerkSemiAnchor(idLive, "SFI-1"));
@@ -285,8 +285,8 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @Test
     void samePrefixInAnotherFactoryDoesNotInterfere() {
         String prefix = randomPrefix("X");
-        String idHere = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
-        String idThere = plan(F2, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String idHere = beforeCutover(plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        String idThere = beforeCutover(plan(F2, prefix + "-2222-" + UUID.randomUUID().toString().substring(24)));
         String legacy = ClerkSemiAnchors.legacy(idHere, "SFI-1");
         assertThat(legacy).isEqualTo(ClerkSemiAnchors.legacy(idThere, "SFI-1"));
         pool(F, legacy, "6");
@@ -309,6 +309,99 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("SFI_NOT_FOUND"));
         assertThat(available(F2, newThere)).isEqualByComparingTo("2");
+    }
+
+    /**
+     * 终审 R-1: A 在旧锚上有行 (分界之前建的, 唯一可能写过旧锚的计划), 分界之后又新建了同前缀的 B ——
+     * A 照旧认领自己的旧锚行, 不因为 B 出现而翻转; B 走自己的新锚。
+     * 阴性对照: 同前缀的 C 若是分界<b>之前</b>建的 (也可能写过旧锚), A 就不再独占。
+     */
+    @Test
+    void legacyOwnershipDoesNotFlipWhenASamePrefixPlanIsCreatedAfterTheCutover() {
+        String prefix = randomPrefix("F");
+        String idA = beforeCutover(plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        String legacy = ClerkSemiAnchors.legacy(idA, "SFI-1");
+        pool(F, legacy, "6");
+        assertThat(resolve(F, idA)).as("前提: B 出现之前 A 认领旧锚").isEqualTo(legacy);
+
+        ensureCutoverExists();
+        String idB = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        assertThat(plans.findFullIdClerkAnchorCutover()).as("前提: 分界已存在").isNotNull();
+        assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix)).as("前提: 同前缀在册计划 2 个").hasSize(2);
+
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idA)).isTrue();
+        assertThat(resolve(F, idA)).isEqualTo(legacy);
+        assertThat(ClerkSemiAnchors.owner(plans, F, legacy).planId()).isEqualTo(idA);
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idB)).isFalse();
+        assertThat(resolve(F, idB)).isEqualTo(WipInventoryService.clerkSemiAnchor(idB, "SFI-1"));
+        String claimed = resolve(F, idA);
+        BigDecimal taken = tx.execute(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, claimed, BigDecimal.ONE));
+        assertThat(taken).isEqualByComparingTo("1");
+        assertThat(available(F, legacy)).isEqualByComparingTo("5");
+
+        // 阴性对照: 分界之前建的同前缀计划 C ⇒ 旧锚认不出, A 不再独占
+        beforeCutover(plan(F, prefix + "-3333-" + UUID.randomUUID().toString().substring(24)));
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idA)).isFalse();
+        assertThat(ClerkSemiAnchors.owner(plans, F, legacy).resolved()).isFalse();
+    }
+
+    /**
+     * 终审 R-2: 扣减时新锚上没有行、旧锚上还有库存却认不出归属 ⇒ 409 + 提示, 不静默扣空锚 (否则旧行上的量变成
+     * 扣不掉的幽灵库存)。对照: 新锚上已有行 ⇒ 扣新锚 (同一计划新旧两行并存时取新锚); 旧锚只属于本计划 ⇒ 扣旧锚;
+     * 认不出但旧行余额 0 ⇒ 不拦。
+     */
+    @Test
+    void deductionWithStockStrandedOnAnUnattributableLegacyAnchorIsRejected() {
+        String prefix = randomPrefix("G");
+        String idA = beforeCutover(plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        beforeCutover(plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24)));
+        String legacy = ClerkSemiAnchors.legacy(idA, "SFI-1");
+        pool(F, legacy, "6");
+
+        try (RequestLocaleContext.Scope ignored = RequestLocaleContext.bind("en-US")) {
+            assertThatThrownBy(() -> deductionAnchor(F, idA))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN");
+                        assertThat(e.getMessage()).contains(legacy).contains("old batch number");
+                        assertThat(e.getActionHint()).contains(legacy).contains("administrator");
+                    });
+        }
+        assertThat(available(F, legacy)).as("旧行不动").isEqualByComparingTo("6");
+        // 对照 1: 本计划新锚上已有行 ⇒ 扣新锚 (新旧两行并存时取新锚)
+        String currentA = WipInventoryService.clerkSemiAnchor(idA, "SFI-1");
+        pool(F, currentA, "2");
+        assertThat(deductionAnchor(F, idA)).isEqualTo(currentA);
+        assertThat(resolve(F, idA)).isEqualTo(currentA);
+        // 对照 2: 旧锚只属于本计划 ⇒ 扣旧锚
+        String idSole = beforeCutover(plan(F, randomPrefix("H") + "-" + UUID.randomUUID().toString().substring(24)));
+        String soleLegacy = ClerkSemiAnchors.legacy(idSole, "SFI-1");
+        pool(F, soleLegacy, "3");
+        assertThat(deductionAnchor(F, idSole)).isEqualTo(soleLegacy);
+        // 对照 3: 认不出但旧行余额 0 ⇒ 不拦, 走新锚
+        String prefix2 = randomPrefix("J");
+        String idC = beforeCutover(plan(F, prefix2 + "-1111-" + UUID.randomUUID().toString().substring(24)));
+        beforeCutover(plan(F, prefix2 + "-2222-" + UUID.randomUUID().toString().substring(24)));
+        pool(F, ClerkSemiAnchors.legacy(idC, "SFI-1"), "0");
+        assertThat(deductionAnchor(F, idC)).isEqualTo(WipInventoryService.clerkSemiAnchor(idC, "SFI-1"));
+    }
+
+    private String deductionAnchor(String factoryId, String planId) {
+        return ClerkSemiAnchors.resolveForDeduction(semiFinished, plans, factoryId, planId, "SFI-1");
+    }
+
+    /** 把计划建档时间挪到 2020 年: 一定早于分界 (完整 id 锚第一次落库), 即「可能写过旧锚」的存量计划。 */
+    private String beforeCutover(String planId) {
+        int n = jdbc.update("UPDATE production_plans SET created_at = ? WHERE id = ?",
+                LocalDateTime.of(2020, 1, 1, 0, 0), planId);
+        assertThat(n).isEqualTo(1);
+        return planId;
+    }
+
+    /** 确保库里已有一行完整 id 锚 (分界): 用 36 位 UUID 计划 id 造锚, 建在另一个厂。 */
+    private void ensureCutoverExists() {
+        pool(F2, WipInventoryService.clerkSemiAnchor(UUID.randomUUID().toString(), "SFI-1"), "1");
     }
 
     private String resolve(String factoryId, String planId) {

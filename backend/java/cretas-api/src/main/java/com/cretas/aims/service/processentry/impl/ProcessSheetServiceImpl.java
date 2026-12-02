@@ -20,6 +20,7 @@ import com.cretas.aims.entity.factory.WarehouseCodes;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.entity.processentry.ProcessSheetRowChangeLog;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.event.WorkflowTaskProgressRequestedEvent;
 import com.cretas.aims.entity.ProductionReport;
 import com.cretas.aims.entity.SemiFinishedInventory;
@@ -3052,7 +3053,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
             //   再按新 req 重新入库 —— 避免重复 SFI IN 造幽灵库存。旧行 DRAFT (无入库) 则无冲销。
             boolean wasSavedSfi = ProcessSheetRow.STATUS_SAVED_SFI.equals(existing.getRowStatus());
             if (wasSavedSfi) {
-                reverseSfiOutput(factoryId, planId, beforeReq);
+                reverseSfiOutput(factoryId, planId, existing.getId(), existing.getBatchNumber(), beforeReq);
             }
             if (!hasOutput) {
                 // 仍是 DRAFT —— 仅更新行 payload, 保持 DRAFT, 不物化。
@@ -3259,7 +3260,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
             }
             reverseMaterialization(factoryId, row.getBatchId(), wipOpt);
         } else if (ProcessSheetRow.STATUS_SAVED_SFI.equals(row.getRowStatus())) {
-            reverseSfiOutput(factoryId, planId, tryDeserialize(row.getRowPayload()));
+            reverseSfiOutput(factoryId, planId, row.getId(), row.getBatchNumber(), tryDeserialize(row.getRowPayload()));
         }
         ProcessSheetRowRequest beforeReq = tryDeserialize(row.getRowPayload());
         logChange(factoryId, planId, beforeReq, "DELETE", beforeReq, null, userId,
@@ -5553,13 +5554,13 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
      * 409 {@code SFI_DOWNSTREAM_CONSUMED} (整事务回滚, 禁止降级不产负库存)。totalCost 按旧 payload 现算的
      * 单位成本 × 产出量 (与保存时 postSfiOutput 同算式) 反冲 accumulatedCost; 成本未知 (null) 则只冲量不冲成本。
      */
-    private void reverseSfiOutput(String factoryId, String planId, ProcessSheetRowRequest beforeReq) {
+    private void reverseSfiOutput(String factoryId, String planId, Object rowId, String recordedAnchor,
+                                  ProcessSheetRowRequest beforeReq) {
         if (beforeReq == null || beforeReq.getOutputQuantity() == null
                 || beforeReq.getOutputQuantity().signum() <= 0) {
             return; // 旧行无产出 (理论上 SAVED_SFI 必有 output>0, 防御性跳过)
         }
-        String anchor = com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(
-                wipRepo, productionPlanRepository, factoryId, planId, beforeReq.getProductTypeId());
+        String anchor = sfiReversalAnchor(factoryId, planId, rowId, recordedAnchor, beforeReq.getProductTypeId());
         BigDecimal qty = beforeReq.getOutputQuantity();
         BigDecimal oldUnitCost = Boolean.TRUE.equals(beforeReq.getMultiOutputMember()) && beforeReq.getCostAllocationBasis() != null
                 ? unitPrice(beforeReq.getAllocatedCost(), qty)
@@ -5567,6 +5568,29 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         BigDecimal totalCost = oldUnitCost == null ? null : oldUnitCost.multiply(qty);
         wipInventoryService.reverseClerkOutput(factoryId, anchor, qty, totalCost, null,
                 WipInventoryService.clerkHoldRef(planId, beforeReq.getProcessCode(), beforeReq.getClientRowId()));   // 缺口 11 质检分笔凭据
+    }
+
+    /**
+     * 冲销 SAVED_SFI 行入库时用的锚: 用行上<b>当时记下的</b> batchNumber (保存时 postSfiOutput 的返回值),
+     * 不按当下重新推算 —— 同一计划可能同时有旧锚 (前 8 位) 行和新锚 (完整 id) 行, 重新推算会冲到另一行
+     * (PLAN-ANCHOR-COLLISION-1202 终审 R-3)。记下的锚必须是本计划的新锚或旧锚, 否则 409 (同
+     * ReportReversalServiceImpl.checkClerkPoolOutput)。没有记下 (极旧数据) 才回退按当下推算。
+     */
+    private String sfiReversalAnchor(String factoryId, String planId, Object rowId, String recordedAnchor,
+                                     String productTypeId) {
+        if (recordedAnchor == null || recordedAnchor.isBlank()) {
+            return com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(
+                    wipRepo, productionPlanRepository, factoryId, planId, productTypeId);
+        }
+        String anchor = recordedAnchor.trim();
+        if (anchor.equals(com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, productTypeId))
+                || anchor.equals(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(planId, productTypeId))) {
+            return anchor;
+        }
+        throw new BusinessException(409, ErrorMessages.text("semiAnchor.rowAnchorMismatch",
+                "anchor", anchor, "row", String.valueOf(rowId)))
+                .withCode("SFI_ROW_ANCHOR_MISMATCH")
+                .withHint(ErrorMessages.text("semiAnchor.rowAnchorMismatch.hint", "anchor", anchor));
     }
 
     /** #1252 调味/熟制道正则 — 与 {@link #buildStepEntry} / InterimSettle isSeasoningRow 同源。 */
