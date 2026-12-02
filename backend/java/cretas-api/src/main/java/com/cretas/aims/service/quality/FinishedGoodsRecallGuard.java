@@ -58,6 +58,22 @@ public class FinishedGoodsRecallGuard {
         return hasRecallRecord(stock, new HashSet<>(), 0);
     }
 
+    /**
+     * F4-RECALL-LINK-1202 F-3: 补量恢复入口 (报损扣空后盘盈、投料还回、同批号追加入库、手工加量) 的判定。
+     * 召回关联批之外, 隔离仓专门通道 (QUARANTINE_CHANNEL) 移入的不合格新批也不能从 DEPLETED 洗回可售:
+     * 它的来源批不一定有召回, B325 的调拨来源回溯认不出它。调用方须已锁行。
+     */
+    public boolean staysDefectiveOnRestore(FinishedGoodsBatch stock) {
+        return hasRecallRecord(stock) || quarantineChannelBatch(stock);
+    }
+
+    private boolean quarantineChannelBatch(FinishedGoodsBatch stock) {
+        return stock != null && stock.getId() != null && transferItems.countQuarantineChannelTransferIns(
+                stock.getFactoryId(), stock.getId(),
+                com.cretas.aims.service.quality.quarantine.QuarantineMoveService.transferRemark(
+                        com.cretas.aims.service.discipline.FactoryDisciplinePolicy.QuarantineMoveMode.QUARANTINE_CHANNEL)) > 0;
+    }
+
     private boolean hasRecallRecord(FinishedGoodsBatch stock, Set<String> visited, int depth) {
         if (stock == null || !visited.add(stock.getFactoryId() + "|" + stock.getId())) {
             return false;

@@ -146,7 +146,7 @@ public class QuarantineMoveService {
         transfer.setReceivedAt(now);
         transfer.setConfirmedAt(now);
         transfer.setProductionPlanId(source.getProductionPlanId());
-        transfer.setRemark("扣留成品移入隔离仓 (" + mode.name() + ")");
+        transfer.setRemark(transferRemark(mode));
         transfer = transfers.saveAndFlush(transfer);
 
         InternalTransferItem item = new InternalTransferItem();
@@ -355,6 +355,15 @@ public class QuarantineMoveService {
         return new BusinessException(409, ErrorMessages.text("quarantine.notQuarantineTarget"))
                 .withCode(CODE_NOT_QUARANTINE_TARGET)
                 .withHint(ErrorMessages.text("quarantine.notQuarantineTargetHint", "warehouse", quarantine));
+    }
+
+    /**
+     * 专门通道建的调拨单备注 (同厂、CONFIRMED、QTN- 单号)。F4-RECALL-LINK-1202 F-3: QUARANTINE_CHANNEL 的这一条
+     * 是「隔离不合格新批」的来源标记, {@link com.cretas.aims.service.quality.FinishedGoodsRecallGuard#staysDefectiveOnRestore}
+     * 据此让补量恢复入口不把它洗回可售。改文案即改判据, 两处同源。
+     */
+    public static String transferRemark(QuarantineMoveMode mode) {
+        return "扣留成品移入隔离仓 (" + mode.name() + ")";
     }
 
     private static String transferNumber() {

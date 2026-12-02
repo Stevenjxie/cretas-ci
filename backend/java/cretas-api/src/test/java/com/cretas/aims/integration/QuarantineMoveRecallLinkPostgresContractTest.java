@@ -16,6 +16,8 @@ import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import com.cretas.aims.entity.enums.TransferItemType;
 import com.cretas.aims.entity.enums.TransferStatus;
 import com.cretas.aims.entity.enums.TransferType;
+import com.cretas.aims.entity.factory.FactoryStocktake;
+import com.cretas.aims.entity.factory.FactoryStocktakeItem;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.InternalTransfer;
@@ -31,6 +33,7 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.DisposalRecordRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.factory.FactoryStocktakeRepository;
 import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
@@ -43,7 +46,9 @@ import com.cretas.aims.service.canvas.FactoryThresholdValueWriter;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.discipline.FactoryDisciplinePolicy;
+import com.cretas.aims.service.factory.FactoryStocktakeService;
 import com.cretas.aims.service.factory.WarehouseResolver;
+import com.cretas.aims.service.factory.impl.FactoryStocktakeServiceImpl;
 import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.DisposalCostAccountingService;
@@ -108,6 +113,9 @@ import static org.mockito.Mockito.when;
  *
  * <p>每次被拒都读回: 各仓数量前后不变、本厂零移库流水、调拨单只有测试自己建的。阴性对照 (召回结案后 / 非退货批)
  * 照常移库且数量守恒、流水成对。
+ *
+ * <p>F-3 (在 B325 恢复入口上): QUARANTINE_CHANNEL 移入建出的不合格新批, 报损扣空后盘盈仍是不合格;
+ * 对照: 普通非召回批同一条链回到可售。
  */
 @SpringBootTest(classes = QuarantineMoveRecallLinkPostgresContractTest.Runtime.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
@@ -142,7 +150,7 @@ class QuarantineMoveRecallLinkPostgresContractTest {
             com.cretas.aims.service.lineage.FinishedBatchProductionAligner.class,
             com.cretas.aims.service.lineage.LineageEdgeOutbox.class,
             ReturnOrderServiceImpl.class, DisposalRecordService.class,
-            LinkArrayServiceImpl.class, UnitContractServiceImpl.class})
+            LinkArrayServiceImpl.class, UnitContractServiceImpl.class, FactoryStocktakeServiceImpl.class})
     // 两个召回读取器是包内可见, 按名字扫进来 (与 TransferInRecallStocktakePostgresContractTest 同一做法)
     @ComponentScan(basePackages = "com.cretas.aims.service.quality", useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
@@ -200,6 +208,8 @@ class QuarantineMoveRecallLinkPostgresContractTest {
     @Autowired QcReleaseService releaseService;
     @Autowired DisposalRecordService disposals;
     @Autowired DisposalRecordRepository disposalRecords;
+    @Autowired FactoryStocktakeService stocktakes;
+    @Autowired FactoryStocktakeRepository stocktakeRecords;
     @Autowired FactoryRepository factories;
     @Autowired ProductTypeRepository productTypes;
     @Autowired FactoryWarehouseRepository warehouses;
@@ -342,6 +352,75 @@ class QuarantineMoveRecallLinkPostgresContractTest {
         disposals.approveDisposal(factory, disposalId, 1, "退回批报废", "platform_super_admin");
         assertThat(produced(returnedBatch)).as("报废扣空").isEqualByComparingTo("0");
         assertThat(lockedRead(returnedBatch, s -> recall.returnDispositionPending(s))).as("处置完后读成已结").isFalse();
+    }
+
+    // ------------------------------------------------------------------ F-3
+
+    @Test
+    @DisplayName("F-3: 专门通道 (QUARANTINE_CHANNEL) 移入的不合格新批, 报损扣空 → 盘盈仍是不合格; "
+            + "对照: 普通非召回批同一条链回到可售")
+    void channelQuarantineBatchStaysDefectiveAfterDisposalToEmptyAndStocktakeGain() {
+        String held = finishedGoods.saveAndFlush(defective(stock("QRL-CH-" + UUID.randomUUID().toString().substring(0, 6),
+                "6", null))).getId();
+        thresholdWriter.upsert(factory, KEY, "QUARANTINE_CHANNEL");
+        MoveResult moved = moveService.moveHeldFinishedGoods(factory, held, new BigDecimal("6"), null, OPERATOR);
+        String channelBatch = moved.targetBatchId();
+        assertThat(column(channelBatch, "status")).as("专门通道新批").isEqualTo("DEFECTIVE");
+        assertThat(lockedRead(channelBatch, s -> recall.hasActiveRecall(factory, s))).as("前提: 与召回无关").isFalse();
+        String plain = finishedGoods.saveAndFlush(stock("QRL-OK-" + UUID.randomUUID().toString().substring(0, 6),
+                "6", null)).getId();
+        assertThat(column(plain, "status")).as("对照批可售").isEqualTo("AVAILABLE");
+
+        // 真实报损审批扣空
+        scrapAll(channelBatch, "6");
+        scrapAll(plain, "6");
+        assertThat(column(channelBatch, "status")).as("报损扣空").isEqualTo("DEPLETED");
+        assertThat(column(plain, "status")).as("报损扣空").isEqualTo("DEPLETED");
+
+        // 真实盘点生效: 各盘盈 3
+        stocktakeGain(quarantineWarehouse, channelBatch, "3");
+        stocktakeGain(fgWarehouse, plain, "3");
+        assertThat(produced(channelBatch)).isEqualByComparingTo("3");
+        assertThat(produced(plain)).isEqualByComparingTo("3");
+        assertThat(column(channelBatch, "status")).as("专门通道新批盘盈后仍不合格").isEqualTo("DEFECTIVE");
+        assertThat(column(plain, "status")).as("对照: 普通非召回批盘盈回到可售").isEqualTo("AVAILABLE");
+    }
+
+    private void scrapAll(String batchId, String qty) {
+        DisposalRecord disposal = new DisposalRecord();
+        disposal.setFactoryId(factory);
+        disposal.setFinishedGoodsBatchId(batchId);
+        disposal.setDisposalQuantity(new BigDecimal(qty));
+        disposal.setDisposalType("SCRAP");
+        disposal.setDisposalDate(LocalDateTime.now());
+        disposal.setQuantityUnit("g");
+        Long disposalId = disposalRecords.saveAndFlush(disposal).getId();
+        disposals.approveDisposal(factory, disposalId, 1, "报废扣空", "platform_super_admin");
+        assertThat(produced(batchId)).as("扣空").isEqualByComparingTo("0");
+    }
+
+    private void stocktakeGain(String warehouseId, String batchId, String actual) {
+        String stocktakeId = new TransactionTemplate(transactionManager).execute(status -> {
+            var stocktake = new FactoryStocktake();
+            stocktake.setFactoryId(factory);
+            stocktake.setStocktakeNo("QRL-ST-" + UUID.randomUUID().toString().substring(0, 6));
+            stocktake.setWarehouseId(warehouseId);
+            stocktake.setPeriodMonth("2026-12");
+            stocktake.setInventoryScope(FactoryStocktake.InventoryScope.FINISHED_GOODS);
+            stocktake.setStatus(FactoryStocktake.Status.APPROVED);
+            stocktake.setInitiatedBy(OPERATOR);
+            stocktake.setInitiatedAt(LocalDateTime.now());
+            var item = new FactoryStocktakeItem();
+            item.setStocktake(stocktake);
+            item.setFinishedGoodsBatchId(batchId);
+            item.setProductTypeId(sku);
+            item.setQuantityUnit("g");
+            item.setSystemQty(BigDecimal.ZERO);
+            item.setActualQty(new BigDecimal(actual));
+            stocktake.setItems(List.of(item));
+            return stocktakeRecords.saveAndFlush(stocktake).getId();
+        });
+        stocktakes.apply(stocktakeId, factory, OPERATOR);
     }
 
     // ------------------------------------------------------------------ 共用断言

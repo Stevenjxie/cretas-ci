@@ -616,7 +616,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         boolean revivable = FinishedGoodsBatch.Status.DEPLETED.equals(fg.getStatus())
                 || (mayReviveReversed && FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus()));
         if (!fg.isDepleted() && revivable) {
-            fg.setStatus(finishedGoodsRecallGuard.hasRecallRecord(fg)
+            fg.setStatus(finishedGoodsRecallGuard.staysDefectiveOnRestore(fg)
                     ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
         }
         finishedGoodsBatchRepository.save(fg);
