@@ -42,7 +42,21 @@ import java.util.Optional;
 @AllArgsConstructor
 public class ConversationSession {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ConversationSession.class);
+
+    /**
+     * 消息 / 候选 / 参数 JSON 的 mapper。Message.timestamp 是 LocalDateTime: 必须认 java.time, 写成 ISO 字符串
+     * (CONV-HISTORY-EMPTY-1201: 原先 new ObjectMapper() 不认 LocalDateTime, 每次序列化都失败, 历史被静默存成 "[]")。
+     */
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper().findAndRegisterModules()
+            .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+    /** 发给模型的历史最多带最近这么多条消息 (更早的丢掉)。 */
+    public static final int PROMPT_HISTORY_MAX_MESSAGES = 12;
+    /** 发给模型的历史最多这么多字符 (从最新往前取, 超了丢掉更早的)。 */
+    public static final int PROMPT_HISTORY_MAX_CHARS = 4000;
+    /** 库里最多存最近这么多条消息, 防止 messages_json 无限增长。 */
+    public static final int STORED_HISTORY_MAX_MESSAGES = 50;
     /** 任务状态里有 LocalDateTime: 认 java.time, 写成 ISO 字符串。 */
     private static final ObjectMapper TASK_STATE_MAPPER = new ObjectMapper().findAndRegisterModules()
             .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
@@ -297,35 +311,55 @@ public class ConversationSession {
      * 获取消息列表
      */
     public List<Message> getMessages() {
+        List<Message> messages = readMessages();
+        return messages != null ? messages : new ArrayList<>();
+    }
+
+    /** 读消息; 读不出 (JSON 坏了) 返回 null 并打日志, 好让写路径别拿空列表覆盖掉旧历史。 */
+    private List<Message> readMessages() {
         if (messagesJson == null || messagesJson.isEmpty()) {
             return new ArrayList<>();
         }
         try {
             return OBJECT_MAPPER.readValue(messagesJson, new TypeReference<List<Message>>() {});
         } catch (JsonProcessingException e) {
-            return new ArrayList<>();
+            logJsonFailure("read", "messages_json", e);
+            return null;
         }
     }
 
     /**
-     * 设置消息列表
+     * 设置消息列表。序列化失败时保留原 messagesJson 不覆盖 (原先会把旧历史覆盖成 "[]"), 并打 warn。
      */
     public void setMessages(List<Message> messages) {
         try {
             this.messagesJson = OBJECT_MAPPER.writeValueAsString(messages);
         } catch (JsonProcessingException e) {
-            this.messagesJson = "[]";
+            logJsonFailure("write", "messages_json", e);
         }
     }
 
     /**
-     * 添加消息
+     * 添加消息 (库里只留最近 {@link #STORED_HISTORY_MAX_MESSAGES} 条)。
+     * 旧历史读不出时不写, 免得把读不出的旧历史覆盖掉。
      */
     public void addMessage(Message message) {
-        List<Message> messages = getMessages();
-        messages.add(message);
-        setMessages(messages);
+        List<Message> messages = readMessages();
+        if (messages != null) {
+            messages.add(message);
+            if (messages.size() > STORED_HISTORY_MAX_MESSAGES) {
+                messages = new ArrayList<>(
+                        messages.subList(messages.size() - STORED_HISTORY_MAX_MESSAGES, messages.size()));
+            }
+            setMessages(messages);
+        }
         this.lastActiveAt = LocalDateTime.now();
+    }
+
+    /** 只记 sessionId / 列名 / 异常类; ⛔ 不记消息原文 (异常 message 可能带原文, 也不记)。 */
+    private void logJsonFailure(String op, String column, Exception e) {
+        LOG.warn("ConversationSession JSON {} failed: sessionId={}, column={}, exception={}",
+                op, sessionId, column, e.getClass().getName());
     }
 
     /**
@@ -352,6 +386,7 @@ public class ConversationSession {
         try {
             return OBJECT_MAPPER.readValue(candidatesJson, new TypeReference<List<CandidateIntent>>() {});
         } catch (JsonProcessingException e) {
+            logJsonFailure("read", "candidates_json", e);
             return new ArrayList<>();
         }
     }
@@ -363,7 +398,7 @@ public class ConversationSession {
         try {
             this.candidatesJson = OBJECT_MAPPER.writeValueAsString(candidates);
         } catch (JsonProcessingException e) {
-            this.candidatesJson = "[]";
+            logJsonFailure("write", "candidates_json", e);
         }
     }
 
@@ -435,19 +470,31 @@ public class ConversationSession {
     }
 
     /**
-     * 构建对话历史字符串 (用于发送给 LLM)
+     * 构建对话历史字符串 (用于发送给 LLM)。只带最近 {@link #PROMPT_HISTORY_MAX_MESSAGES} 条、
+     * 总长不超过 {@link #PROMPT_HISTORY_MAX_CHARS} 字符; 超了丢掉最早的 (最新一条单独超长时只留它的开头部分)。
+     * ⛔ 这里只拼原文, 外发前必须由调用方过 LlmEgressGuard 脱敏。
      */
     public String buildConversationHistory() {
         List<Message> messages = getMessages();
         if (messages.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder();
-        for (Message msg : messages) {
+        java.util.LinkedList<String> kept = new java.util.LinkedList<>();
+        int total = 0;
+        for (int i = messages.size() - 1; i >= 0 && kept.size() < PROMPT_HISTORY_MAX_MESSAGES; i--) {
+            Message msg = messages.get(i);
             String role = "user".equals(msg.getRole()) ? "用户" : "助手";
-            sb.append(role).append(": ").append(msg.getContent()).append("\n\n");
+            String line = role + ": " + (msg.getContent() == null ? "" : msg.getContent()) + "\n\n";
+            if (total + line.length() > PROMPT_HISTORY_MAX_CHARS) {
+                if (kept.isEmpty()) {
+                    kept.addFirst(line.substring(0, PROMPT_HISTORY_MAX_CHARS - 2) + "\n\n");
+                }
+                break;
+            }
+            kept.addFirst(line);
+            total += line.length();
         }
-        return sb.toString();
+        return String.join("", kept);
     }
 
     /**
@@ -556,6 +603,7 @@ public class ConversationSession {
             return OBJECT_MAPPER.readValue(requiredParametersJson,
                     new TypeReference<List<RequiredParameter>>() {});
         } catch (JsonProcessingException e) {
+            logJsonFailure("read", "required_parameters_json", e);
             return new ArrayList<>();
         }
     }
@@ -567,7 +615,7 @@ public class ConversationSession {
         try {
             this.requiredParametersJson = OBJECT_MAPPER.writeValueAsString(parameters);
         } catch (JsonProcessingException e) {
-            this.requiredParametersJson = "[]";
+            logJsonFailure("write", "required_parameters_json", e);
         }
     }
 
@@ -582,6 +630,7 @@ public class ConversationSession {
             return OBJECT_MAPPER.readValue(collectedParametersJson,
                     new TypeReference<Map<String, String>>() {});
         } catch (JsonProcessingException e) {
+            logJsonFailure("read", "collected_parameters_json", e);
             return new HashMap<>();
         }
     }
@@ -593,7 +642,7 @@ public class ConversationSession {
         try {
             this.collectedParametersJson = OBJECT_MAPPER.writeValueAsString(parameters);
         } catch (JsonProcessingException e) {
-            this.collectedParametersJson = "{}";
+            logJsonFailure("write", "collected_parameters_json", e);
         }
     }
 

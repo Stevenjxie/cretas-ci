@@ -726,11 +726,21 @@ public class ConversationServiceImpl implements ConversationService {
             // 构建系统提示词
             String systemPrompt = buildConversationSystemPrompt(relevantIntents, session);
 
-            // 构建对话历史
+            // 构建对话历史 (条数 / 字符数有上限, 见 ConversationSession.buildConversationHistory)。
+            // 调用方已先把本句 addUserMessage 进历史: 历史末条就是本句时不再重复拼一遍。
             String conversationHistory = session.buildConversationHistory();
-            String userMessage = conversationHistory.isEmpty()
-                    ? userInput
-                    : conversationHistory + "用户: " + userInput;
+            List<ConversationSession.Message> stored = session.getMessages();
+            ConversationSession.Message last = stored.isEmpty() ? null : stored.get(stored.size() - 1);
+            boolean historyEndsWithThisInput = last != null && "user".equals(last.getRole())
+                    && java.util.Objects.equals(last.getContent(), userInput);
+            String userMessage;
+            if (conversationHistory.isEmpty()) {
+                userMessage = userInput;
+            } else if (historyEndsWithThisInput) {
+                userMessage = conversationHistory.stripTrailing();
+            } else {
+                userMessage = conversationHistory + "用户: " + userInput;
+            }
 
             // 多轮历史 + 原话: 号码、公司名、岗位 + 人名换代号, 脱敏不了就不发
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(CONVERSATION_EGRESS_SITE,
