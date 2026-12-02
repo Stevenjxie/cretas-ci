@@ -259,9 +259,18 @@ it.each([false, true])('marks an upload as explicit only after user selection (r
   };
   try {
     await flushPromises();
-    await send('结合销售收入和销量分析贡献');
-    expect(executeIntent).not.toHaveBeenCalled();
     if (!restaurant) {
+      vi.mocked(executeIntent).mockResolvedValueOnce({
+        status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null,
+        intentName: null, message: '', formattedText: '',
+      });
+    }
+    await send('结合销售收入和销量分析贡献');
+    if (restaurant) {
+      expect(executeIntent).not.toHaveBeenCalled();
+    } else {
+      // 「全部数据」先走业务决策 (READ), Java 放弃后才自动选表 (ASK-ROOT-1126 #2268)。
+      expect(executeIntent).toHaveBeenCalledOnce();
       expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
     }
     vi.mocked(executeIntent).mockReset();

@@ -2021,7 +2021,8 @@ async function sendMessage(
   isTyping.value = true;
 
   // An unbound factory turn goes through the same business decision as the panel.
-  const sourceBound = explicitlySelected || defaultSelected || automaticSource
+  // 「全部数据」不算绑定来源: 先走业务决策 (READ), Java 放弃后才由后端自动选表 (ASK-ROOT-1126 #2268)。
+  const sourceBound = explicitlySelected || defaultSelected
     || (selectedUploadId.value === null && currentData.value.length > 0);
   const sourceRoute = chooseAiQueryRoute({ tab: activeAiTab.value, hasAnyWrite: hasAnyWrite.value, sourceBound });
   const intentResult = !pageRequest && (templateCode || explicitlySelected || sourceRoute === 'upload-analysis')
@@ -2050,7 +2051,7 @@ async function sendMessage(
   // 统一入口恒为只读模式, 操作页的写类问题会被拦成「请切换到操作页」而死循环。
   // entrySessionId 只来自 pendingTurn (点选 / 打字回复), 用完回到聊天会话。
 
-  const autoSelectUpload = !templateCode && !pageRequest && automaticSource && sourceRoute === 'upload-analysis';
+  const autoSelectUpload = intentResult === 'fall-through' && automaticSource && !templateCode && !pageRequest;
   const requestParams = {
     query,
     templateCode,
@@ -2061,7 +2062,8 @@ async function sendMessage(
     uploadExplicitlySelected: !autoSelectUpload && uploadId !== null ? explicitlySelected : undefined,
     sourceScope: defaultSelected ? 'default_upload' as const : undefined,
     chartContext,
-    ...(intentResult === 'fall-through' && !sourceBound ? { allowTenantDataFallback: false } : {}),
+    // 自动选表需要租户数据读取 (后端否则 422); 其余未绑定来源的放弃轮不读租户数据。
+    ...(intentResult === 'fall-through' && !sourceBound && !autoSelectUpload ? { allowTenantDataFallback: false } : {}),
     ...(autoSelectUpload ? { autoSelectUpload: true } : {}),
     history: historyForContext.length > 0 ? historyForContext : undefined,
     sessionId: entrySessionId ?? getOrCreateChatSessionId(),
