@@ -890,6 +890,8 @@ class ArApAmountScopePostgresContractTest {
         ReflectionTestUtils.setField(enterprise, "analysisResultRepository", store);
         ReflectionTestUtils.setField(enterprise, "operatingProjection", projection);
         ReflectionTestUtils.setField(enterprise, "operatingCodec", codec);
+        // Production autowires the real row scope (required); this context has it backed by PostgreSQL.
+        ReflectionTestUtils.setField(enterprise, "businessRowScope", businessRowScope);
         var controller = new com.cretas.aims.controller.AIController();
         ReflectionTestUtils.setField(controller, "aiEnterpriseService", enterprise);
         ReflectionTestUtils.setField(controller, "operatingReadAccess", reader);
