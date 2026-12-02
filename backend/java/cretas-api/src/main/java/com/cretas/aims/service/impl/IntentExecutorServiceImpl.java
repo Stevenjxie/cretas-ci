@@ -64,19 +64,50 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
     @Autowired(required = false)
     private IntentFlywheelRecorder flywheelRecorder;
 
+    /** AI-TURN-AUDIT-ROW-1202: per-turn ai_audit_logs row; null = 不记 (部分上下文 / 单测直接构造)。 */
+    @Autowired(required = false)
+    private com.cretas.aims.ai.audit.AiTurnAuditRowWriter turnAuditRowWriter;
+
     @Override
     public IntentExecuteResponse execute(String factoryId, IntentExecuteRequest request,
                                          Long userId, String userRole) {
         long startedNanos = System.nanoTime();
-        IntentExecuteResponse response;
-        try (IntentFlywheelTurnContext.Scope flywheel = IntentFlywheelTurnContext.open()) {
-            response = runTurn(factoryId, request, userId, userRole);
-            // 飞轮 entry 仍记 NORMAL (两条路都是普通入口)
-            recordFlywheel(factoryId, userId, request, response, flywheel.turn(), startedNanos);
+        IntentExecuteResponse response = null;
+        try {
+            try (IntentFlywheelTurnContext.Scope flywheel = IntentFlywheelTurnContext.open()) {
+                response = runTurn(factoryId, request, userId, userRole);
+                // 飞轮 entry 仍记 NORMAL (两条路都是普通入口)
+                recordFlywheel(factoryId, userId, request, response, flywheel.turn(), startedNanos);
+            }
+            populateConversationRound(factoryId, userId, request, response);
+            recordFactoryTrace(factoryId, userId, userRole, response, startedNanos);
+            return response;
+        } finally {
+            recordTurnAuditRow(factoryId, userId, request, response, startedNanos);
         }
-        populateConversationRound(factoryId, userId, request, response);
-        recordFactoryTrace(factoryId, userId, userRole, response, startedNanos);
-        return response;
+    }
+
+    /**
+     * AI-TURN-AUDIT-ROW-1202: one ai_audit_logs row (question_type AI_TURN) per /execute turn, also when the
+     * turn threw (then success = false). Only on a thread with an open AI turn; never changes the answer.
+     */
+    private void recordTurnAuditRow(String factoryId, Long userId, IntentExecuteRequest request,
+                                    IntentExecuteResponse response, long startedNanos) {
+        if (turnAuditRowWriter == null) {
+            return;
+        }
+        try {
+            String intentCode = response != null && response.getIntentCode() != null
+                    ? response.getIntentCode() : (request == null ? null : request.getIntentCode());
+            String sessionId = response != null && response.getSessionId() != null
+                    ? response.getSessionId() : (request == null ? null : request.getSessionId());
+            turnAuditRowWriter.record(factoryId, userId, intentCode, sessionId,
+                    com.cretas.aims.ai.audit.AiTurnAuditRowWriter.succeeded(response),
+                    (System.nanoTime() - startedNanos) / 1_000_000L);
+        } catch (RuntimeException e) {
+            log.warn("[ai-turn-audit] /execute 每轮审计行失败 (不影响回答): factory={}, reason={}",
+                    factoryId, e.getClass().getSimpleName());
+        }
     }
 
     /**

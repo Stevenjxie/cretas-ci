@@ -23,6 +23,13 @@ import java.util.List;
 public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
 
     /**
+     * AI-TURN-AUDIT-ROW-1202: the AI main path writes one AI_TURN row per question turn. The usage statistics
+     * below describe AI analysis requests (their meaning before per-turn rows existed), so they exclude it.
+     * Quota queries filter consumedQuota = true and AI_TURN rows never consume quota.
+     */
+    String EXCLUDE_AI_TURN = " AND a.questionType <> 'AI_TURN'";
+
+    /**
      * 分页查询工厂的审计日志
      */
     Page<AIAuditLog> findByFactoryIdOrderByCreatedAtDesc(String factoryId, Pageable pageable);
@@ -52,7 +59,7 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      * 统计工厂的总AI请求次数
      */
     @Query("SELECT COUNT(a) FROM AIAuditLog a WHERE a.factoryId = :factoryId " +
-           "AND a.createdAt >= :startDate")
+           "AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN)
     long countTotalRequests(@Param("factoryId") String factoryId,
                            @Param("startDate") LocalDateTime startDate);
 
@@ -69,7 +76,7 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      */
     @Query("SELECT COUNT(a) * 100.0 / NULLIF(COUNT(*), 0) FROM AIAuditLog a " +
            "WHERE a.factoryId = :factoryId AND a.cacheHit = true " +
-           "AND a.createdAt >= :startDate")
+           "AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN)
     Double calculateCacheHitRate(@Param("factoryId") String factoryId,
                                  @Param("startDate") LocalDateTime startDate);
 
@@ -77,7 +84,7 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      * 统计工厂的平均响应时间
      */
     @Query("SELECT AVG(a.responseTimeMs) FROM AIAuditLog a WHERE a.factoryId = :factoryId " +
-           "AND a.isSuccess = true AND a.createdAt >= :startDate")
+           "AND a.isSuccess = true AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN)
     Double calculateAverageResponseTime(@Param("factoryId") String factoryId,
                                        @Param("startDate") LocalDateTime startDate);
 
@@ -86,7 +93,7 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      */
     @Query("SELECT COUNT(a) * 100.0 / NULLIF(COUNT(*), 0) FROM AIAuditLog a " +
            "WHERE a.factoryId = :factoryId AND a.isSuccess = true " +
-           "AND a.createdAt >= :startDate")
+           "AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN)
     Double calculateSuccessRate(@Param("factoryId") String factoryId,
                                 @Param("startDate") LocalDateTime startDate);
 
@@ -94,8 +101,8 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      * 按问题类型统计请求数量
      */
     @Query("SELECT a.questionType, COUNT(a) FROM AIAuditLog a " +
-           "WHERE a.factoryId = :factoryId AND a.createdAt >= :startDate " +
-           "GROUP BY a.questionType")
+           "WHERE a.factoryId = :factoryId AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN +
+           " GROUP BY a.questionType")
     List<Object[]> countRequestsByType(@Param("factoryId") String factoryId,
                                       @Param("startDate") LocalDateTime startDate);
 
@@ -109,8 +116,8 @@ public interface AIAuditLogRepository extends JpaRepository<AIAuditLog, Long> {
      */
     @Query("SELECT a.userId, COUNT(a) as requestCount FROM AIAuditLog a " +
            "WHERE a.factoryId = :factoryId AND a.userId IS NOT NULL " +
-           "AND a.createdAt >= :startDate " +
-           "GROUP BY a.userId ORDER BY requestCount DESC")
+           "AND a.createdAt >= :startDate" + EXCLUDE_AI_TURN +
+           " GROUP BY a.userId ORDER BY requestCount DESC")
     List<Object[]> findMostActiveUsers(@Param("factoryId") String factoryId,
                                       @Param("startDate") LocalDateTime startDate,
                                       Pageable pageable);
