@@ -142,4 +142,32 @@ public class AIAuditLog extends BaseEntity {
      */
     @Column(name = "user_agent", length = 500)
     private String userAgent;
+
+    // ---- AI-LLM-TOOLS-P01-1130 L2 (4): model / usage / tools / stage timings ----
+    // Every field below is nullable on purpose: null = not known for this turn (no model call, cache hit,
+    // provider sent no usage). Never written as 0. Total time stays in response_time_ms.
+
+    /** Model provider(s) of this turn, comma separated when several (e.g. "dashscope"). */
+    @Column(name = "model_provider", length = 100)
+    private String modelProvider;
+
+    /** Model name(s) of this turn, comma separated when several. */
+    @Column(name = "model_name", length = 200)
+    private String modelName;
+
+    /** Prompt tokens summed over the turn's model calls; null when any call had no usage. */
+    @Column(name = "input_tokens")
+    private Integer inputTokens;
+
+    /** Completion tokens summed over the turn's model calls; null when any call had no usage. */
+    @Column(name = "output_tokens")
+    private Integer outputTokens;
+
+    /** JSON array of the tools called: [{"tool":..,"ms":..,"status":..}]; null when no tool ran. */
+    @Column(name = "tool_calls", columnDefinition = "TEXT")
+    private String toolCalls;
+
+    /** JSON object stage to ms (e.g. aiServiceMs, pythonMs, llmMs, toolsMs); a null value = not measured. */
+    @Column(name = "stage_timings", columnDefinition = "TEXT")
+    private String stageTimings;
 }

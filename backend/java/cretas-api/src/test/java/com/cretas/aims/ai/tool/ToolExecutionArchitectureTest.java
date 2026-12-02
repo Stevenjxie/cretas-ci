@@ -36,6 +36,14 @@ class ToolExecutionArchitectureTest {
             "/ai/tool/gateway/tool-execution-direct-call-baseline.tsv";
     private static final String SANCTIONED_GATEWAY =
             "com/cretas/aims/ai/tool/gateway/DefaultToolExecutionGateway.java";
+    /**
+     * AI-LLM-TOOLS-P01-1130 ①: the single execution point. Every former direct caller (SITE B/C/D/E/F,
+     * SOP chain, MCP) and the governed gateway's execute now go through it; W0 confirmation, role gate,
+     * marker stripping, read-permission hook and turn trace live there. The governed gateway only
+     * reaches it via the package-private {@code invokeGoverned}.
+     */
+    private static final String SANCTIONED_ENTRY =
+            "com/cretas/aims/ai/tool/gateway/ToolInvocationEntry.java";
     private static final Pattern TOOL_EXECUTOR_IDENTIFIER = Pattern.compile(
             "(?:\\bToolExecutor\\b|\\bOptional\\s*<\\s*ToolExecutor\\s*>)"
                     + "\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
@@ -54,15 +62,23 @@ class ToolExecutionArchitectureTest {
         Baseline baseline = loadBaseline();
         Path sourceRoot = Path.of(System.getProperty("user.dir"), "src", "main", "java");
         ScanResult completeScan = scan(sourceRoot);
+        // 2026-12-01 (AI-LLM-TOOLS-P01 ①): the gateway's execute moved into ToolInvocationEntry.invokeGoverned;
+        // the gateway keeps only its own preview call.
         assertThat(completeScan.files().get(SANCTIONED_GATEWAY))
-                .as("the only sanctioned new ToolExecutor caller")
-                .isEqualTo(new Counts(1, 1, 2));
-        ScanResult actual = completeScan.without(SANCTIONED_GATEWAY);
+                .as("the governed gateway keeps only its preview call")
+                .isEqualTo(new Counts(0, 1, 1));
+        assertThat(completeScan.files().get(SANCTIONED_ENTRY))
+                .as("the only sanctioned ToolExecutor#execute call site")
+                .isEqualTo(new Counts(1, 0, 1));
+        ScanResult actual = completeScan.without(SANCTIONED_GATEWAY).without(SANCTIONED_ENTRY);
 
-        assertThat(baseline.files()).hasSize(9);
-        assertThat(baseline.totalLines()).isEqualTo(10);
-        assertThat(baseline.totalExpressions()).isEqualTo(10);
-        assertThat(baseline.totalExecute()).isEqualTo(9);
+        // 2026-12-01: 9 files / 10 expressions -> 1 file / 1 expression. All 9 execute bypasses moved
+        // behind ToolInvocationEntry (ToolInvocationEntrySourceGateTest pins execute to that one file);
+        // only ToolDispatchService's direct preview remains.
+        assertThat(baseline.files()).hasSize(1);
+        assertThat(baseline.totalLines()).isEqualTo(1);
+        assertThat(baseline.totalExpressions()).isEqualTo(1);
+        assertThat(baseline.totalExecute()).isEqualTo(0);
         assertThat(baseline.totalPreview()).isEqualTo(1);
 
         assertNoGrowth(baseline, actual);

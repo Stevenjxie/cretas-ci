@@ -1029,7 +1029,16 @@ public class ToolDispatchService {
                          var readAccess = access == null ? null : access.bind()) {
                         com.cretas.aims.security.PriceSensitiveContext.startRecordingVisible();
                         try {
-                            resultJson = tool.execute(toolCall, context);
+                            // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 上面的一线门 / W0 / 旧角色 / RBAC 是给用户的卡片式
+                            // 早返回; 真正执行前入口按同样口径再判一次 (wgCtx 是剥标记前的那份证据)。
+                            resultJson = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.TOOL_DISPATCH_B,
+                                                    tool, toolCall, context)
+                                            .confirmRequired(writeGuardService, wgCtx)
+                                            .writeIntent(intent != null && writeGuardService.isWriteIntent(intent))
+                                            .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate.rbacDecision(
+                                                    toolRbacEnforcer, tool, wgCtx)));
                         } finally {
                             visiblePriceKeys = com.cretas.aims.security.PriceSensitiveContext.stopRecordingVisible();
                         }
@@ -1161,6 +1170,22 @@ public class ToolDispatchService {
 
                     break;
 
+                } catch (com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Refused refused) {
+                    // 入口拒绝 = 没执行, 不重试、不进纠错 (早返回已按同口径放行, 到这里说明前后判定不一致, 按拒绝收口)。
+                    log.warn("ToolInvocationEntry refused at SITE B: tool={}, reason={}",
+                            tool.getToolName(), refused.getReason());
+                    boolean writeRefused = refused.getReason()
+                            == com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Reason.WRITE_UNCONFIRMED;
+                    return IntentExecuteResponse.builder()
+                            .intentRecognized(true)
+                            .intentCode(intent != null ? intent.getIntentCode() : null)
+                            .status(writeRefused ? "WRITE_CONFIRM_REQUIRED" : "PERMISSION_DENIED")
+                            .message(refused.getMessage())
+                            .formattedText(refused.getMessage())
+                            .requiresApproval(writeRefused ? Boolean.TRUE : null)
+                            .aiMode(writeRefused ? "WRITE" : null)
+                            .executedAt(LocalDateTime.now())
+                            .build();
                 } catch (Exception e) {
                     lastException = e;
                     retryCount = attempt;

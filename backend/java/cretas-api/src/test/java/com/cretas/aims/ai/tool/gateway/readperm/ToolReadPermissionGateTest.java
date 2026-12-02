@@ -1,0 +1,225 @@
+package com.cretas.aims.ai.tool.gateway.readperm;
+
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
+import com.cretas.aims.entity.FactoryFeatureConfig;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * ② 读工具权限: 判定口径 + 模式 + 挂在统一入口上的真实行为。
+ * B365 复现: viewer 有 finance:read + analytics:read (能调 report_finance), 但按 AR/AP 页面判定看不到应收,
+ * 影子日志/记录必须出现 WOULD_STRIP 应收 487004.35 那一项; shadow 不改返回, enforce 剔除。
+ */
+class ToolReadPermissionGateTest {
+
+    private static final String FACTORY = "F006";
+    private static final String B365 = "{\"success\":true,\"data\":{\"totalRevenue\":100.0,"
+            + "\"accountsReceivable\":487004.35,\"rows\":[{\"name\":\"A\",\"receivableBalance\":1.5}]}}";
+
+    private final MockEnvironment env = new MockEnvironment();
+    private final FactoryFeatureConfigRepository features = mock(FactoryFeatureConfigRepository.class);
+    private final PermissionService permissions = mock(PermissionService.class);
+    private final UserRepository users = mock(UserRepository.class);
+    private final PriceVisibility prices = mock(PriceVisibility.class);
+    private final StatementAmountAccess statements = mock(StatementAmountAccess.class);
+    private User viewer;
+    private ToolReadPermissionGate gate;
+
+    @BeforeEach
+    void setUp() {
+        ReadPermShadowLedger.reset();
+        viewer = new User();
+        viewer.setId(7L);
+        viewer.setFactoryId(FACTORY);
+        viewer.setRoleCode("viewer");
+        viewer.setIsActive(true);
+        when(users.findById(7L)).thenReturn(Optional.of(viewer));
+        when(permissions.hasAnyPermission(eq(viewer), any(String[].class))).thenReturn(true);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(false);
+        when(statements.canView(FACTORY, 7L)).thenReturn(true);
+        when(features.findByFactoryIdAndModuleIdAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
+        gate = new ToolReadPermissionGate(new ReadPermModeResolver(env, features), new WriteGuardService(), users,
+                permissions, prices, statements, new ObjectMapper());
+        gate.install();
+    }
+
+    @AfterEach
+    void tearDown() {
+        ToolInvocationEntry.installReadPermissionHook(null);
+        ReadPermShadowLedger.reset();
+    }
+
+    private static ToolExecutor readTool(String name, Set<String> perms, String result) throws Exception {
+        ToolExecutor t = mock(ToolExecutor.class);
+        when(t.getToolName()).thenReturn(name);
+        when(t.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+        when(t.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(t.getRequiredPermissions()).thenReturn(perms);
+        when(t.execute(any(), any())).thenReturn(result);
+        return t;
+    }
+
+    private static Map<String, Object> ctx() {
+        Map<String, Object> c = new HashMap<>();
+        c.put("factoryId", FACTORY);
+        c.put("userId", 7L);
+        c.put("userRole", "viewer");
+        return c;
+    }
+
+    private static String run(ToolExecutor tool) throws Exception {
+        return ToolInvocationEntry.invoke(ToolInvocationEntry.Invocation
+                .of(ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, ToolCall.of("1", tool.getToolName(), "{}"), ctx())
+                .confirmRequired(new WriteGuardService(), Map.of())
+                .role(Optional::empty));
+    }
+
+    @Test
+    @DisplayName("B365 shadow(默认): 经统一入口执行, 记录 WOULD_STRIP 应收, 返回不变")
+    void b365ShadowRecordsWouldStripReceivableAndKeepsResult() throws Exception {
+        ToolExecutor tool = readTool("report_finance", Set.of("finance:read"), B365);
+        String out = run(tool);
+        assertThat(out).isEqualTo(B365);
+        assertThat(ReadPermShadowLedger.evaluations()).as("判定必然跑过").isEqualTo(1);
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(e -> {
+            assertThat(e.decision()).isEqualTo(ToolReadPermissionGate.Decision.WOULD_STRIP);
+            assertThat(e.mode()).isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+            assertThat(e.toolName()).isEqualTo("report_finance");
+            assertThat(e.fields()).containsExactly("$.data.accountsReceivable[RECEIVABLE]",
+                    "$.data.rows[0].receivableBalance[RECEIVABLE]");
+        });
+    }
+
+    @Test
+    @DisplayName("enforce: 应收被剔除, 收入 (有报表金额权限) 保留")
+    void enforceStripsReceivableOnly() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        ToolExecutor tool = readTool("report_finance", Set.of("finance:read"), B365);
+        String out = run(tool);
+        assertThat(out).doesNotContain("487004.35").doesNotContain("receivableBalance").contains("totalRevenue");
+    }
+
+    @Test
+    @DisplayName("阴性对照: 按 AR/AP 页面判定看得到的账号, 不记 would-strip")
+    void visibleReceivableIsNotFlagged() throws Exception {
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        run(readTool("report_finance", Set.of("finance:read"), B365));
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+        assertThat(ReadPermShadowLedger.evaluations()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("未声明读工具: shadow 记 would-deny UNDECLARED 仍执行; enforce 拒绝且不执行")
+    void undeclaredDefaultDeny() throws Exception {
+        ToolExecutor tool = readTool("weather_lookup", Set.of(), "{\"success\":true}");
+        assertThat(run(tool)).isEqualTo("{\"success\":true}");
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(e -> {
+            assertThat(e.decision()).isEqualTo(ToolReadPermissionGate.Decision.WOULD_DENY);
+            assertThat(e.reason()).isEqualTo("UNDECLARED");
+        });
+
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        ToolExecutor other = readTool("weather_lookup2", Set.of(), "{\"success\":true}");
+        assertThatThrownBy(() -> run(other)).isInstanceOf(ToolInvocationEntry.Refused.class);
+        verify(other, never()).execute(any(), any());
+    }
+
+    @Test
+    @DisplayName("字段判定 = 页面判定: 应收跟 AR/AP 页面, 单价跟采购价权限, 报表金额跟报表金额权限")
+    void fieldVisibilityFollowsPageDecisions() {
+        assertThat(gate.canView(SensitiveField.RECEIVABLE, ctx())).isFalse();
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        assertThat(gate.canView(SensitiveField.RECEIVABLE, ctx())).isTrue();
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(false);
+        assertThat(gate.canView(SensitiveField.UNIT_PRICE, ctx())).isFalse();
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        assertThat(gate.canView(SensitiveField.AMOUNT, ctx())).isFalse();
+    }
+
+    @Test
+    @DisplayName("off: 不判、不记")
+    void offSkips() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "off");
+        run(readTool("report_finance", Set.of("finance:read"), B365));
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+        assertThat(ReadPermShadowLedger.evaluations()).isZero();
+    }
+
+    @Test
+    @DisplayName("按工厂覆盖 + 热更新: 改 factory_feature_config 行, 缓存过期后生效, 不发版")
+    void perFactoryOverrideIsHot() {
+        long[] now = {0L};
+        Clock clock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return Instant.ofEpochMilli(now[0]); }
+        };
+        ReadPermModeResolver resolver = new ReadPermModeResolver(env, features, clock);
+        assertThat(resolver.mode(FACTORY)).isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+        FactoryFeatureConfig row = new FactoryFeatureConfig();
+        row.setFactoryId(FACTORY);
+        row.setModuleId(ReadPermModeResolver.FACTORY_MODULE_ID);
+        row.setEnabled(true);
+        row.setConfig(new HashMap<>(Map.of("mode", "enforce")));
+        when(features.findByFactoryIdAndModuleIdAndDeletedAtIsNull(FACTORY, ReadPermModeResolver.FACTORY_MODULE_ID))
+                .thenReturn(Optional.of(row));
+        assertThat(resolver.mode(FACTORY)).as("缓存未过期").isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+        now[0] += ReadPermModeResolver.CACHE_MILLIS;
+        assertThat(resolver.mode(FACTORY)).isEqualTo(ReadPermModeResolver.Mode.ENFORCE);
+        assertThat(resolver.mode("OTHER")).isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+        env.setProperty(ReadPermModeResolver.PROPERTY, "off");
+        assertThat(resolver.mode("OTHER")).as("全局值每次读").isEqualTo(ReadPermModeResolver.Mode.OFF);
+        env.setProperty(ReadPermModeResolver.PROPERTY, "bogus");
+        assertThat(resolver.mode("OTHER")).as("认不出按 shadow").isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+    }
+
+    @Test
+    @DisplayName("执行人认不出 (跨厂) → UNKNOWN_ACTOR, 字段一律按不可见")
+    void unknownActorIsNotVisible() throws Exception {
+        viewer.setFactoryId("OTHER");
+        run(readTool("report_finance", Set.of("finance:read"), B365));
+        assertThat(ReadPermShadowLedger.recent()).extracting(ReadPermShadowLedger.Event::reason)
+                .contains("UNKNOWN_ACTOR");
+    }
+
+    @Test
+    @DisplayName("字段声明里的工具名都是真实存在的工具")
+    void declaredToolNamesExist() throws Exception {
+        Set<String> names = new java.util.HashSet<>();
+        for (ToolExecutor t : ToolReadPermissionShadowProbeTest.readTools()) {
+            names.add(t.getToolName());
+        }
+        assertThat(names).containsAll(ToolReadPermissionRegistry.FIELD_DECLARATIONS.keySet());
+    }
+}

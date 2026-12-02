@@ -397,10 +397,13 @@ public class AIEnterpriseService {
             } else {
                 // 获取成本数据并调用AI（传递思考模式参数）
                 Map<String, Object> costData = processingService.getBatchCostAnalysis(factoryId, request.getBatchId());
+                long aiServiceStart = System.currentTimeMillis();
                 Map<String, Object> aiResult = generateCostAnalysis(
                         factoryId, userId, request.getBatchId(), costData,
                         sessionId, request.getQuestion(),
                         enableThinking, thinkingBudget, creators);
+                com.cretas.aims.ai.audit.AiTurnLlmUsage.recordStage("aiServiceMs",
+                        System.currentTimeMillis() - aiServiceStart);
 
                 if (aiResult != null && Boolean.TRUE.equals(aiResult.get("success"))) {
                     aiAnalysis = (String) aiResult.get("aiAnalysis");
@@ -1296,7 +1299,8 @@ public class AIEnterpriseService {
         // 工艺保密按调用者裁剪: 把请求线程上的调用者带进流式工作线程 (取不到 = 按无权处理)
         AuthenticatedActor streamCaller = (httpRequest == null ? AuthenticatedActor.fromCurrentExecution()
                 : AuthenticatedActor.current(httpRequest)).orElseThrow();
-        sseExecutor.execute(RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
+        // AI-LLM-TOOLS-P01-1130 INT: logAuditRecord runs on this worker; carry the request's turn so it sees tools/model calls
+        sseExecutor.execute(com.cretas.aims.ai.audit.AiTurnContext.propagate(RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
                 levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId), () -> {
           try (com.cretas.aims.security.AuthenticatedActor.ActorScope callerScope =
                        com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(streamCaller);
@@ -1448,7 +1452,7 @@ public class AIEnterpriseService {
                 }
             }
           }
-        })));
+        }))));
 
         // 设置超时和完成回调
         emitter.onTimeout(() -> {
@@ -2446,6 +2450,8 @@ public class AIEnterpriseService {
                 .ipAddress(getClientIP(httpRequest))
                 .userAgent(httpRequest != null ? httpRequest.getHeader("User-Agent") : null)
                 .build();
+        // AI-LLM-TOOLS-P01-1130 L2: model / tokens / tools / stage timings of this turn (null when unknown)
+        com.cretas.aims.ai.audit.AiTurnAuditFields.applyAndClear(log);
 
         auditLogRepository.save(log);
     }
