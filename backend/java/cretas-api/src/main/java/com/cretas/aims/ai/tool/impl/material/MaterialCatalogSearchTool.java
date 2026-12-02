@@ -71,8 +71,7 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
                           match.name(), match.code(), match.category() == null ? "" : match.category(),
                           match.unit() == null ? "" : match.unit())).collect(Collectors.joining("\n"));
         if (strippedFrom != null) {
-            message = "原词「" + strippedFrom + "」没有直接命中，按去掉品类前缀后的「" + keyword + "」查到：
-" + message;
+            message = "原词「" + strippedFrom + "」没有直接命中，按去掉品类前缀后的「" + keyword + "」查到：\n" + message;
         }
         var data = new java.util.LinkedHashMap<String, Object>();
         data.put("total", results.getTotalElements());
