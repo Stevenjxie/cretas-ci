@@ -51,11 +51,6 @@ public final class NamedReadPhrases {
         public boolean canReportMissing() {
             return explicit || (objectFirst && !GROUP_SCOPE.matcher(name).matches());
         }
-
-        /** 语法已把一个具体名字（而非「本厂/全部」这类范围词）圈出来；用来在零命中时如实说「没有」，而不是退回列全表。 */
-        public boolean namesSpecificEntity() {
-            return !name.isBlank() && !GROUP_SCOPE.matcher(name).matches();
-        }
     }
 
     /** A shortcut requires this whole syntax and an exact match of the entire argument. */

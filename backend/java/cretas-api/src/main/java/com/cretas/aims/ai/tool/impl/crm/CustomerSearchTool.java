@@ -101,20 +101,10 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
                 keyword.isBlank() ? null : keyword);
         if (keyword.isBlank() && input != null && !input.isBlank()) {
-            var catalog = entityResolver.customerReadCatalog(customers);
-            var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER, catalog);
+            var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
+                    entityResolver.customerReadCatalog(customers));
             boolean archive = query.archive();
             List<FactoryEntityResolver.Resolution> targets = query.targets();
-            if (targets.isEmpty()) {
-                // 句子里圈出了一个具体客户名、但本厂没有这个客户: 如实说没有, 不能退回列全表。
-                // 只有没圈出任何名字 (列表类问法) 才继续往下返回全表。
-                var named = NamedReadPhrases.archiveTarget(input, NamedReadPhrases.Domain.CUSTOMER)
-                        .filter(NamedReadPhrases.ArchiveTarget::namesSpecificEntity);
-                if (named.isPresent()) {
-                    targets = List.of(catalog.resolveExact(named.get().name()));
-                    archive = true;
-                }
-            }
             if (targets.size() > 1) {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");

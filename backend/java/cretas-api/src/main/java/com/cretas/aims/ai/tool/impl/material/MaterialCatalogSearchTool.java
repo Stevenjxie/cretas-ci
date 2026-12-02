@@ -47,6 +47,8 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
         PageRequest page = new PageRequest();
         page.setPage(Math.max(1, getInteger(params, "page", 1)));
         page.setSize(20);
+        String original = keyword;
+        String strippedFrom = null;
         var results = materials.searchMaterialTypes(factoryId, keyword, page);
         if (results.getTotalElements() == 0) {
             // 原词精确查不到时, 再去掉「物料/原料/原材料」这类品类泛词前缀重查 (「物料演示·鲜牛腱」→「演示·鲜牛腱」)。
@@ -57,6 +59,7 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
                 if (retry.getTotalElements() > 0) {
                     results = retry;
                     keyword = stripped;
+                    strippedFrom = original;
                 }
             }
         }
@@ -67,7 +70,19 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
                   + matches.stream().map(match -> "%s（%s） %s %s".formatted(
                           match.name(), match.code(), match.category() == null ? "" : match.category(),
                           match.unit() == null ? "" : match.unit())).collect(Collectors.joining("\n"));
-        return buildSimpleResult(message, Map.of("total", results.getTotalElements(), "page", page.getPage(), "matches", matches));
+        if (strippedFrom != null) {
+            message = "原词「" + strippedFrom + "」没有直接命中，按去掉品类前缀后的「" + keyword + "」查到：
+" + message;
+        }
+        var data = new java.util.LinkedHashMap<String, Object>();
+        data.put("total", results.getTotalElements());
+        data.put("page", page.getPage());
+        data.put("matches", matches);
+        if (strippedFrom != null) {
+            data.put("searchedKeyword", keyword);
+            data.put("originalKeyword", strippedFrom);
+        }
+        return buildSimpleResult(message, data);
     }
 
     private static final List<String> GENERIC_CATEGORY_PREFIXES = List.of("原材料", "原料", "物料");

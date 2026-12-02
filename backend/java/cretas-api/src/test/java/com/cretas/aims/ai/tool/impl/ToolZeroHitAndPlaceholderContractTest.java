@@ -69,11 +69,30 @@ class ToolZeroHitAndPlaceholderContractTest {
     }
 
     @Test
-    void namedCustomerThatDoesNotExistSaysNoneInsteadOfListingEveryone() throws Exception {
+    void keywordGivenByTheModelForAMissingCustomerSaysNoneInsteadOfListingEveryone() throws Exception {
         var tool = customerTool(customers());
-        String out = execute(tool, "{\"originalUserInput\":\"查一下客户不存在测试客户ZZRET1202的档案\"}").toString();
+        String out = execute(tool, "{\"keyword\":\"不存在测试客户ZZRET1202\","
+                + "\"originalUserInput\":\"查一下客户不存在测试客户ZZRET1202的档案\"}").toString();
         assertThat(out).contains("没有找到", "不存在测试客户ZZRET1202")
                 .doesNotContain("甲客户", "乙客户", "丙客户", "K-1", "K-2", "K-3");
+    }
+
+    @Test
+    void explicitlyMarkedMissingCustomerStillReportsMissing() throws Exception {
+        var tool = customerTool(customers());
+        String out = execute(tool, "{\"originalUserInput\":\"查一下叫冬瓜的客户档案\"}").toString();
+        assertThat(out).contains("没有找到", "冬瓜").doesNotContain("甲客户", "乙客户", "丙客户");
+    }
+
+    /** 普通名词 (信息/订单/列表/清单) 不是客户名: 没有 keyword、也没有显式标记时不得报「没有找到」, 保持原行为列全表。 */
+    @Test
+    void ordinaryNounsAfterTheWordCustomerAreNotTreatedAsAMissingCustomerName() throws Exception {
+        var tool = customerTool(customers());
+        for (String input : List.of("查看客户信息的档案", "查看客户订单的档案", "查看客户列表的档案",
+                "查看客户清单的资料", "列出所有客户", "客户有哪些")) {
+            String out = execute(tool, "{\"originalUserInput\":\"" + input + "\"}").toString();
+            assertThat(out).as(input).doesNotContain("没有找到").contains("甲客户", "乙客户", "丙客户");
+        }
     }
 
     @Test
@@ -115,7 +134,9 @@ class ToolZeroHitAndPlaceholderContractTest {
         when(service.searchMaterialTypes(eq(F), eq("演示·鲜牛腱"), any())).thenReturn(page("演示·鲜牛腱"));
         String out = execute(materialTool(service),
                 "{\"keyword\":\"物料演示·鲜牛腱\",\"originalUserInput\":\"查一下物料演示·鲜牛腱的档案\"}").toString();
-        assertThat(out).contains("演示·鲜牛腱").doesNotContain("没有找到");
+        assertThat(out).contains("演示·鲜牛腱").doesNotContain("没有找到")
+                // 去前缀后才命中: 回答里要说明是按去掉前缀后的词查到的, 不能当成原词精确命中
+                .contains("原词「物料演示·鲜牛腱」没有直接命中", "去掉品类前缀后的「演示·鲜牛腱」");
     }
 
     @Test
@@ -123,7 +144,7 @@ class ToolZeroHitAndPlaceholderContractTest {
         var service = mock(RawMaterialTypeService.class);
         when(service.searchMaterialTypes(eq(F), eq("物料架"), any())).thenReturn(page("物料架"));
         String out = execute(materialTool(service), "{\"keyword\":\"物料架\"}").toString();
-        assertThat(out).contains("物料架");
+        assertThat(out).contains("物料架").doesNotContain("没有直接命中", "去掉品类前缀");
         verify(service, never()).searchMaterialTypes(eq(F), eq("架"), any());
     }
 
