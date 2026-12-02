@@ -422,3 +422,61 @@ describe('经营分析「销售订单」卡', () => {
     expect(factorySalesOverview(summary).summary).toContain('36.61万元');
   });
 });
+
+// LSM-KPI-RANGE-1203: 系统销售订单接口只有「全部历史」口径。用户收窄到自定义区间且该区间
+// 没有上传数据时, KPI 不能拿全部历史的数冒充该区间 (prod 12-01..12-03 曾显示 239.7万/711 单)。
+describe('Dashboard KPI — 自定义区间不套用全部历史的系统销售订单', () => {
+  const allTime = {
+    orderCount: 720, effectiveOrderCount: 711, cancelledCount: 5, draftCount: 2, rejectedCount: 2,
+    inFlightCount: 2, orderAmount: 2396700, ordersWithoutAmount: 0,
+    firstOrderDate: '2026-01-02', lastOrderDate: '2026-11-29', topCustomers: [], topProducts: [],
+  };
+  const rangeKey = (id: string) => `smartbi-dashboard-range:${id}`;
+
+  beforeEach(() => {
+    i18n.global.locale.value = 'zh-CN';
+    auth.factoryId = 'LSMDEMO';
+    localStorage.clear();
+    salesSummaryMock.mockReset().mockResolvedValue(allTime);
+    uploadHistoryMock.mockReset().mockResolvedValue({ success: true, data: [] });
+    overviewMock.mockReset().mockResolvedValue({ success: true, data: null });
+    getGoldDataRangeMock.mockReset().mockResolvedValue({
+      factoryId: 'LSMDEMO', minDate: '2026-01-01', maxDate: '2026-11-29', dayCount: 300,
+    });
+    getMock.mockReset().mockImplementation(async () => ({
+      success: true,
+      data: { code: 200, data: { kpiCards: [], metricCards: [], charts: {}, rankings: {}, aiInsights: [], alerts: [] } },
+    }));
+  });
+  afterEach(() => {
+    localStorage.clear();
+    getGoldDataRangeMock.mockReset().mockResolvedValue({ factoryId: 'LSMDEMO', minDate: null, maxDate: null, dayCount: 0 });
+  });
+
+  it('收窄区间无数据: 不显示全部历史的订单金额/单数, 不出系统来源说明', async () => {
+    localStorage.setItem(rangeKey('LSMDEMO'), JSON.stringify(['2026-12-01', '2026-12-03']));
+    const wrapper = await mountDashboard();
+    // 请求确实带着用户选的区间
+    expect(getMock.mock.calls.map(([u]) => u)).toContain(
+      '/LSMDEMO/smart-bi/dashboard/executive/custom?startDate=2026-12-01&endDate=2026-12-03');
+    expect(salesSummaryMock).not.toHaveBeenCalled();
+    const text = wrapper.text();
+    for (const leaked of ['239.7万', '3,370.9', '711', '在途订单', '有效订单数']) expect(text).not.toContain(leaked);
+    expect(wrapper.find('[data-testid="system-sales-source-note"]').exists()).toBe(false);
+    expect(text).toContain('自定义区间 · 2026-12-01 至 2026-12-03');
+    wrapper.unmount();
+  });
+
+  it('阳性对照: 全部历史 (默认区间) 仍回退系统销售订单并标明全部历史', async () => {
+    const wrapper = await mountDashboard();
+    expect(getMock.mock.calls.map(([u]) => u)).toContain(
+      '/LSMDEMO/smart-bi/dashboard/executive/custom?startDate=2026-01-01&endDate=2026-11-29');
+    expect(salesSummaryMock).toHaveBeenCalledOnce();
+    const kpi = wrapper.get('.kpi-section').text();
+    expect(kpi).toContain('订单金额239.7万');
+    expect(kpi).toContain('有效订单数711');
+    expect(kpi).toContain('在途订单2');
+    expect(wrapper.get('[data-testid="system-sales-source-note"]').text()).toContain('全部历史');
+    wrapper.unmount();
+  });
+});
