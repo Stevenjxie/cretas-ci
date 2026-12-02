@@ -480,6 +480,10 @@ public class ArApController {
             @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody com.cretas.aims.dto.finance.OpeningApCorrectionRequest request) {
         requireAllFactoryScope(factoryId);
+        // SEC-ADJUST review P1: the credit note lowers supplier.currentBalance and posts a voucher for any AP_INVOICE
+        // in the factory, so it is a person changing the balance like approving an adjustment; the amount view is
+        // required on top of finance:approve_adjustment. Checked before any reversal is looked up or written.
+        CounterpartyAmountWriteGate.requireBalanceChange(amountAccess, factoryId);
         Long userId = extractUserId(authorization);
         log.info("期初建账修正(幽灵应付红冲): factoryId={}, apCount={}", factoryId,
                 request.getApTransactionIds() != null ? request.getApTransactionIds().size() : 0);

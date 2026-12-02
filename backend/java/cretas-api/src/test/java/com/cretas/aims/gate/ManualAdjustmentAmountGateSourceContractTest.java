@@ -43,8 +43,17 @@ class ManualAdjustmentAmountGateSourceContractTest {
     private static final String CONTROLLER = "com/cretas/aims/controller/finance/ArApController.java";
     private static final String LEDGER = "com/cretas/aims/service/finance/impl/ArApServiceImpl.java";
     private static final String LEDGER_API = "com/cretas/aims/service/finance/ArApService.java";
-    private static final Set<String> GATED_ENTRIES =
-            Set.of("recordAdjustment", "approveAdjustment", "batchApproveAdjustments");
+    /** gated controller method -> the service call it must reach only after the gate. */
+    private static final Map<String, String> GATED_ENTRIES = Map.of(
+            "recordAdjustment", "arApService.recordAdjustment(",
+            "approveAdjustment", "arApService.approveAdjustment(",
+            "batchApproveAdjustments", "arApService.batchApproveAdjustments(",
+            // SEC-ADJUST review P1: credit-notes supplier AP (lowers supplier.currentBalance + posts a voucher)
+            "correctMisroutedOpeningAp", "openingInventoryService.correctMisroutedOpeningAp(");
+    private static final String OPENING_API = "com/cretas/aims/service/inventory/OpeningInventoryService.java";
+    private static final String OPENING_IMPL = "com/cretas/aims/service/inventory/impl/OpeningInventoryServiceImpl.java";
+    private static final Pattern OPENING_AP_CALL =
+            Pattern.compile("\\b(correctMisroutedOpeningAp|correctSingleOpeningAp|reverseOpeningPayable)\\s*\\(");
     private static final Set<String> UNGATED_ENTRIES = Set.of("rejectAdjustment", "batchRejectAdjustments");
     /** Adjustments raised by a business document with a document-fixed amount (approval stays gated). */
     private static final Set<String> DOCUMENT_POSTINGS = Set.of(
@@ -66,22 +75,24 @@ class ManualAdjustmentAmountGateSourceContractTest {
         Map<String, String> methods = methods(code);
         assertThat(methods).as("controller methods found").containsKeys(
                 "recordAdjustment", "approveAdjustment", "batchApproveAdjustments",
-                "rejectAdjustment", "batchRejectAdjustments");
+                "rejectAdjustment", "batchRejectAdjustments", "correctMisroutedOpeningAp");
         Set<String> gated = new TreeSet<>();
         List<String> violations = new ArrayList<>();
         for (var m : methods.entrySet()) {
             int gate = m.getValue().indexOf(GATE);
             if (gate < 0) continue;
             gated.add(m.getKey());
-            int service = m.getValue().indexOf("arApService.");
+            String call = GATED_ENTRIES.getOrDefault(m.getKey(), "arApService.");
+            int service = m.getValue().indexOf(call);
             if (service >= 0 && service < gate) violations.add(m.getKey() + " reaches the service before the gate");
         }
         assertThat(violations).isEmpty();
-        assertThat(gated).as("ArApController methods carrying requireBalanceChange == submit/approve/batch approve")
-                .isEqualTo(new TreeSet<>(GATED_ENTRIES));
+        assertThat(gated).as("ArApController methods carrying requireBalanceChange == submit/approve/batch approve"
+                        + "/correct misrouted opening AP")
+                .isEqualTo(new TreeSet<>(GATED_ENTRIES.keySet()));
         assertThat(gated).doesNotContainAnyElementsOf(UNGATED_ENTRIES);
-        for (String entry : GATED_ENTRIES) {
-            assertThat(methods.get(entry)).as(entry + " calls the service").contains("arApService." + entry + "(");
+        for (var entry : GATED_ENTRIES.entrySet()) {
+            assertThat(methods.get(entry.getKey())).as(entry.getKey() + " calls the service").contains(entry.getValue());
         }
     }
 
@@ -115,6 +126,30 @@ class ManualAdjustmentAmountGateSourceContractTest {
         assertThat(recordCalls).as("recordAdjustment call sites seen").isGreaterThanOrEqualTo(10);
         assertThat(violations).as("manual adjustment submitted/approved outside the gated controller "
                 + "(gate it with CounterpartyAmountWriteGate.requireBalanceChange or register a document posting)")
+                .isEmpty();
+    }
+
+    @Test
+    void openingApCreditNoteIsReachableOnlyThroughTheGatedController() throws IOException {
+        Map<String, Set<String>> allowed = Map.of(
+                "correctMisroutedOpeningAp", Set.of(CONTROLLER, OPENING_API, OPENING_IMPL),
+                "correctSingleOpeningAp", Set.of(OPENING_IMPL),
+                "reverseOpeningPayable", Set.of(LEDGER, LEDGER_API, OPENING_IMPL));
+        List<String> violations = new ArrayList<>();
+        int calls = 0;
+        for (Path file : javaFiles()) {
+            String rel = MAIN.relativize(file).toString().replace('\\', '/');
+            String code = CounterpartyAmountWriteGateSourceContractTest.blank(
+                    Files.readString(file, StandardCharsets.UTF_8));
+            Matcher m = OPENING_AP_CALL.matcher(code);
+            while (m.find()) {
+                calls++;
+                if (!allowed.get(m.group(1)).contains(rel)) violations.add(rel + ":" + line(code, m.start()) + " " + m.group(1));
+            }
+        }
+        // positive reading: controller call + declarations + orchestrator/self call + ledger call are seen
+        assertThat(calls).as("opening AP correction call sites seen").isGreaterThanOrEqualTo(7);
+        assertThat(violations).as("supplier AP credit note reachable outside the gated correct-misrouted-ap entry")
                 .isEmpty();
     }
 

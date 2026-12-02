@@ -5,6 +5,7 @@ import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.finance.ArApController;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
+import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.FactoryModuleConfig;
 import com.cretas.aims.entity.enums.ArApApprovalStatus;
@@ -36,7 +37,12 @@ import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.finance.FinanceRowScopeQuery;
 import com.cretas.aims.service.finance.impl.ArApServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
-import com.cretas.aims.service.inventory.OpeningInventoryService;
+import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.factory.WarehouseResolver;
+import com.cretas.aims.service.inventory.impl.OpeningInventoryServiceImpl;
+import com.cretas.aims.service.voucher.VoucherService;
+import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -66,9 +72,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -99,10 +107,12 @@ class ManualAdjustmentAmountGateContractTest {
     private final ArApTransactionRepository transactions = mock(ArApTransactionRepository.class);
     private final CustomerRepository customers = mock(CustomerRepository.class);
     private final SupplierRepository suppliers = mock(SupplierRepository.class);
+    private final VoucherService vouchers = mock(VoucherService.class);
     private final ObjectMapper reader = new ObjectMapper();
     private final List<ArApTransaction> saved = new ArrayList<>();
     private MockMvc mvc;
     private Customer customer;
+    private Supplier supplier;
     private AuthenticatedActor submitter;
     private AuthenticatedActor dispatcher;
     private AuthenticatedActor approver;
@@ -142,6 +152,9 @@ class ManualAdjustmentAmountGateContractTest {
         customer = customer();
         when(customers.findByIdAndFactoryId("C1", FACTORY)).thenAnswer(i -> Optional.of(customer));
         when(customers.save(any(Customer.class))).thenAnswer(i -> i.getArgument(0));
+        supplier = supplier();
+        when(suppliers.findByIdAndFactoryId("S1", FACTORY)).thenAnswer(i -> Optional.of(supplier));
+        when(suppliers.save(any(Supplier.class))).thenAnswer(i -> i.getArgument(0));
         when(transactions.save(any(ArApTransaction.class))).thenAnswer(i -> {
             saved.add(i.getArgument(0));
             return i.getArgument(0);
@@ -163,7 +176,13 @@ class ManualAdjustmentAmountGateContractTest {
         }
         var modules = mock(FactoryConfigService.class);
         when(modules.isModuleEnabled(eq(FACTORY), anyString())).thenReturn(true);
-        var controller = new ArApController(service, json, mobile, modules, mock(OpeningInventoryService.class));
+        // real opening-AP correction path (orchestrator -> real ledger reverseOpeningPayable); only the voucher
+        // service and the inventory-side collaborators it never touches on this path are mocked
+        var opening = new OpeningInventoryServiceImpl(mock(MaterialBatchRepository.class),
+                mock(RawMaterialTypeRepository.class), mock(WarehouseResolver.class), vouchers, service,
+                mock(MaterialBatchService.class));
+        ReflectionTestUtils.setField(opening, "self", opening);
+        var controller = new ArApController(service, json, mobile, modules, opening);
         var rowScope = mock(FinanceRowScopeQuery.class);
         when(rowScope.responseTransaction(eq(FACTORY), any())).thenAnswer(i -> i.getArgument(1));
         ReflectionTestUtils.setField(controller, "financeRowScopeQuery", rowScope);
@@ -270,6 +289,51 @@ class ManualAdjustmentAmountGateContractTest {
         verify(customers, never()).save(any());
     }
 
+    // ================================================================== correct-misrouted-ap (review P1)
+
+    @Test
+    void correctMisroutedApWithApprovePermissionButWithoutAmountViewIsRefusedAndNothingMoves() throws Exception {
+        ArApTransaction invoice = apInvoice("AP-1", "200");
+        assertDenied(send(correctAp("AP-1"), dispatcher));
+        assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
+        assertThat(invoice.getAmount()).isEqualByComparingTo("200");
+        assertThat(saved).isEmpty();
+        verify(suppliers, never()).save(any());
+        verify(transactions, never()).save(any());
+        verify(transactions, never()).findById(anyString());
+        verify(vouchers, never()).createManual(anyString(), any(), any(), anyList(), anyString(), anyString(),
+                anyString(), any());
+    }
+
+    @Test
+    void correctMisroutedApTwoIdsWithoutAmountViewIsRefusedWholeAndNoInvoiceIsTouched() throws Exception {
+        apInvoice("AP-1", "200");
+        apInvoice("AP-2", "100");
+        assertDenied(send(correctAp("AP-1", "AP-2"), dispatcher));
+        assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
+        assertThat(saved).isEmpty();
+        verify(transactions, never()).findById(anyString());
+        verify(suppliers, never()).save(any());
+        verify(vouchers, never()).createManual(anyString(), any(), any(), anyList(), anyString(), anyString(),
+                anyString(), any());
+    }
+
+    @Test
+    void correctMisroutedApWithBothPermissionsCreditNotesTheInvoiceAndPostsTheVoucher() throws Exception {
+        apInvoice("AP-1", "200");
+        when(vouchers.createManual(anyString(), any(), any(), anyList(), anyString(), anyString(), anyString(), any()))
+                .thenReturn(com.cretas.aims.entity.finance.Voucher.builder().id("VC-1").voucherNumber("PZ-1").build());
+        JsonNode data = okData(send(correctAp("AP-1"), approver));
+        assertThat(data.path("correctedCount").asInt()).as(data.toString()).isEqualTo(1);
+        assertThat(data.path("skippedCount").asInt()).as(data.toString()).isZero();
+        assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("300");
+        assertThat(saved).hasSize(1);
+        assertThat(saved.get(0).getTransactionType()).isEqualTo(ArApTransactionType.AP_CREDIT_NOTE);
+        assertThat(saved.get(0).getAmount()).isEqualByComparingTo("-200");
+        verify(vouchers, times(1)).createManual(eq(FACTORY), any(), any(), anyList(),
+                eq("OPENING_INVENTORY_AP_CORRECTION"), eq("AP-1"), anyString(), eq(6L));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private MockHttpServletRequestBuilder submit(String amount) {
@@ -292,6 +356,35 @@ class ManualAdjustmentAmountGateContractTest {
         txn.setRemark("SEC-ADJUST 待审");
         when(transactions.findById(id)).thenReturn(Optional.of(txn));
         return txn;
+    }
+
+    private MockHttpServletRequestBuilder correctAp(String... ids) {
+        return post(BASE + "/opening/correct-misrouted-ap").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"apTransactionIds\":[\"" + String.join("\",\"", ids) + "\"],\"reason\":\"期初误挂\"}");
+    }
+
+    private ArApTransaction apInvoice(String id, String amount) {
+        var txn = new ArApTransaction();
+        txn.setId(id);
+        txn.setFactoryId(FACTORY);
+        txn.setCounterpartyType(CounterpartyType.SUPPLIER);
+        txn.setCounterpartyId("S1");
+        txn.setTransactionType(ArApTransactionType.AP_INVOICE);
+        txn.setTransactionNumber("AP-NO-" + id);
+        txn.setAmount(new BigDecimal(amount));
+        txn.setOperatedBy(4L);
+        txn.setTransactionDate(LocalDate.now());
+        when(transactions.findById(id)).thenReturn(Optional.of(txn));
+        return txn;
+    }
+
+    private static Supplier supplier() {
+        var s = new Supplier();
+        s.setId("S1");
+        s.setFactoryId(FACTORY);
+        s.setName("供应商甲");
+        s.setCurrentBalance(new BigDecimal("500"));
+        return s;
     }
 
     private void assertUntouched(ArApTransaction pending) {
