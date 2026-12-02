@@ -39,7 +39,7 @@ class ProductionReportCorrectionFlowContractTest {
         String correction = source("service/impl/ProductionReportCorrectionServiceImpl.java");
         String stocktake = source("service/factory/impl/FactoryStocktakeServiceImpl.java");
         assertThat(controller).contains("PRODUCTION_REPORT_CORRECTION",
-                "productionReportCorrectionService.applyWorkflowAction");
+                "productionReportCorrectionService.applyWorkflowActionAtNode");
         assertThat(correction).contains("请先配置报工修正审批流程");
         assertThat(correction).doesNotContain("factory_super_admin", "production_manager", "finance_manager");
         assertThat(stocktake).contains("本批次存在经审批修正的报工数据，请重点核对实物数量",

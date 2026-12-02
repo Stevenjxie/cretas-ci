@@ -89,7 +89,7 @@ public class IssueDispositionService {
     /** 本厂已关闭 / 已转待办的处置, 只返回操作人有读权限的来源类型。 */
     @Transactional(readOnly = true)
     public List<IssueDisposition> listActive(String factoryId, ActorRef actor) {
-        Set<SourceType> readable = readableTypes(actor);
+        Set<SourceType> readable = readableTypes(factoryId, actor);
         return repository.findByFactoryIdAndStatusInOrderByActedAtDesc(factoryId,
                         EnumSet.of(Status.CLOSED, Status.CONVERTED), PageRequest.of(0, 500))
                 .stream().filter(d -> readable.contains(d.getSourceType())).toList();
@@ -98,7 +98,7 @@ public class IssueDispositionService {
     /** 转给本人的待办 (同样按读权限过滤: 权限被收回后不再显示)。 */
     @Transactional(readOnly = true)
     public List<IssueDisposition> assignedTo(String factoryId, ActorRef actor) {
-        Set<SourceType> readable = readableTypes(actor);
+        Set<SourceType> readable = readableTypes(factoryId, actor);
         return repository.findByFactoryIdAndAssigneeUserIdAndStatusOrderByActedAtDesc(factoryId, actor.id(),
                         Status.CONVERTED, PageRequest.of(0, 200))
                 .stream().filter(d -> readable.contains(d.getSourceType())).toList();
@@ -162,7 +162,7 @@ public class IssueDispositionService {
         SourceType type = parseSourceType(ref.sourceType());
         String sourceId = requireId(ref.sourceId());
         // 先查权限再判状态: 没有处理权限的人一律 403, 不从 404 / 409 里看出处置状态
-        User user = requireWritePermission(actor, type);
+        User user = requireWritePermission(factoryId, actor, type);
         requireSourceInFactory(factoryId, type, sourceId);
         IssueDisposition d = repository.findByFactoryIdAndSourceTypeAndSourceId(factoryId, type, sourceId)
                 .orElseThrow(() -> new BusinessException(404, "这条问题没有处置记录, 不用恢复"));
@@ -193,7 +193,7 @@ public class IssueDispositionService {
         SourceType type = parseSourceType(ref.sourceType());
         String sourceId = requireId(ref.sourceId());
         requireSourceInFactory(factoryId, type, sourceId);
-        User user = requireWritePermission(actor, type);
+        User user = requireWritePermission(factoryId, actor, type);
         String title = clean(ref.title());
         if (title.isEmpty()) throw new BusinessException(400, "缺少问题标题");
         if (title.length() > TITLE_MAX) title = title.substring(0, TITLE_MAX);
@@ -293,11 +293,12 @@ public class IssueDispositionService {
     }
 
     /** 返回操作人 (本厂账号); 平台旁路账号返回 null (控制器已按工厂旁路校验过)。 */
-    private User requireWritePermission(ActorRef actor, SourceType type) {
+    private User requireWritePermission(String factoryId, ActorRef actor, SourceType type) {
         if (actor.type() != AuthenticatedActorType.FACTORY_USER) {
             return null;
         }
-        User user = userRepository.findById(actor.id())
+        // SEC-APPROVAL-NODE-1201 R3: 只认本厂账号; 别厂同号账号的权限不能用来处置本厂问题
+        User user = userRepository.findByIdAndFactoryId(actor.id(), factoryId)
                 .orElseThrow(() -> new BusinessException(401, "无法识别当前操作人"));
         if (!permissionService.hasAnyPermission(user, WRITE_PERMISSIONS.get(type).toArray(String[]::new))) {
             throw new BusinessException(403, "你没有处理这类问题的权限");
@@ -305,11 +306,12 @@ public class IssueDispositionService {
         return user;
     }
 
-    private Set<SourceType> readableTypes(ActorRef actor) {
+    private Set<SourceType> readableTypes(String factoryId, ActorRef actor) {
         if (actor.type() != AuthenticatedActorType.FACTORY_USER) {
             return EnumSet.allOf(SourceType.class);
         }
-        User user = userRepository.findById(actor.id())
+        // SEC-APPROVAL-NODE-1201 R3: 同上, 读权限也只按本厂账号算
+        User user = userRepository.findByIdAndFactoryId(actor.id(), factoryId)
                 .orElseThrow(() -> new BusinessException(401, "无法识别当前操作人"));
         Set<SourceType> out = EnumSet.noneOf(SourceType.class);
         for (SourceType t : SourceType.values()) {

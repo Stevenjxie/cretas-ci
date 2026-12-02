@@ -65,7 +65,9 @@ public class QualityDispositionController {
 
     private String authenticatedUserName(String factoryId, Long authenticatedUserId) {
         String name = userRepository == null ? null
-                : userRepository.findByIdAndFactoryId(authenticatedUserId, factoryId)
+                // R6: 平台账号不按编号回查工厂 users (同号会记成工厂里的另一个人)
+                : com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(
+                                userRepository, authenticatedUserId, factoryId)
                         .map(user -> user.getName() != null && !user.getName().isBlank()
                                 ? user.getName() : user.getUsername())
                         .orElse(null);
@@ -86,7 +88,11 @@ public class QualityDispositionController {
                 ? request.getSelfApprovalReason() : request.getComment();
         com.cretas.aims.service.workflow.FactorySelfApprovalGate.Decision selfDecision =
                 com.cretas.aims.service.workflow.FactorySelfApprovalGate.decide(selfApprovalGate,
-                        auditLog.getFactoryId(), Objects.equals(auditLog.getExecutorId(), authenticatedUserId), reason);
+                        auditLog.getFactoryId(),
+                        // R6: 比 (类型, 编号), 平台 900 的申请不算工厂用户 900 本人的
+                        com.cretas.aims.security.ActorIdentityGuard.sameActor(auditLog.getExecutorActorType(), auditLog.getExecutorId(),
+                                com.cretas.aims.security.ActorIdentityGuard.actingActorType(authenticatedUserId), authenticatedUserId),
+                        reason);
         if (selfDecision.forbidden()) {
             throw new BusinessException(403, "申请人与审批人不能为同一用户")
                     .withHint(com.cretas.aims.service.workflow.FactorySelfApprovalGate.SWITCH_HINT);
@@ -657,6 +663,7 @@ public class QualityDispositionController {
                 .decisionMade(requestedAction.name())
                 .reason(request.getReason())
                 .executorId(authenticatedUserId)
+                .executorActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(authenticatedUserId))
                 .executorName(authenticatedUserName(factoryId, authenticatedUserId))
                 .executionMode(DecisionAuditLog.ExecutionMode.MANUAL)
                 .requiresApproval(true)
@@ -784,6 +791,7 @@ public class QualityDispositionController {
                 ? DecisionAuditLog.ApprovalStatus.APPROVED
                 : DecisionAuditLog.ApprovalStatus.REJECTED);
         auditLog.setApproverId(authenticatedUserId);
+        auditLog.setApproverActorType(com.cretas.aims.security.ActorIdentityGuard.actingActorType(authenticatedUserId));
         auditLog.setApproverName(authenticatedUserName(factoryId, authenticatedUserId));
         auditLog.setApprovalComment(request.getComment());
         auditLog.setApprovedAt(LocalDateTime.now());
@@ -862,7 +870,9 @@ public class QualityDispositionController {
         // 发送审批结果推送通知给申请人
         try {
             Long applicantId = auditLog.getExecutorId();
-            if (applicantId != null) {
+            // R6: 推送按工厂 users 编号发; 平台账号的申请不能推给同号的工厂用户
+            if (applicantId != null && auditLog.getExecutorActorType()
+                    != com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN) {
                 Long entityIdLong = null;
                 try {
                     entityIdLong = Long.parseLong(auditLog.getEntityId());

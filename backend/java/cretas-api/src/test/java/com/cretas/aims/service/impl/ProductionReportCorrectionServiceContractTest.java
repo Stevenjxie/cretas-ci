@@ -662,6 +662,69 @@ class ProductionReportCorrectionServiceContractTest {
         verify(taskRepository, never()).save(any());
     }
 
+    // ===== SEC-APPROVAL-NODE-1201 R1 补: 审批中心带节点的报工修正动作 =====
+
+    private ApprovalWorkflowInstance runningInstance() {
+        ApprovalWorkflowInstance running = new ApprovalWorkflowInstance();
+        running.setStatus(ApprovalWorkflowInstance.InstanceStatus.RUNNING);
+        return running;
+    }
+
+    @Test
+    void atNodeRejectLocksTheReportRowBeforeTheNodeCheckAndPinsTheNode() {
+        // 驳回原来不锁报工行; 带节点时不论批准还是驳回都先锁, 两人并发批同一节点在这把锁上排队
+        ProductionReportCorrection correction = correction();
+        when(correctionRepository.findByIdAndFactoryId("COR-1", "F006")).thenReturn(Optional.of(correction));
+        when(correctionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(reportRepository.findByIdAndFactoryIdForUpdate(10L, "F006")).thenReturn(Optional.of(report()));
+        when(workflowEngine.getInstance("F006", "WF-1")).thenReturn(Optional.of(runningInstance()));
+        ApprovalWorkflowInstance updated = org.mockito.Mockito.mock(ApprovalWorkflowInstance.class);
+        when(updated.getStatus()).thenReturn(ApprovalWorkflowInstance.InstanceStatus.REJECTED);
+        when(workflowEngine.transitionNode("WF-1", 99L, "configured_role", HistoryAction.REJECT, "证据不足", "a1"))
+                .thenReturn(updated);
+
+        var result = service.applyWorkflowActionAtNode("F006", "COR-1", "WF-1", 99L,
+                "configured_role", "a1", HistoryAction.REJECT, "证据不足");
+
+        assertThat(result.getStatus()).isEqualTo("REJECTED");
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(reportRepository, workflowEngine);
+        order.verify(reportRepository).findByIdAndFactoryIdForUpdate(10L, "F006");
+        order.verify(workflowEngine).getInstance("F006", "WF-1");
+        order.verify(workflowEngine).transitionNode("WF-1", 99L, "configured_role", HistoryAction.REJECT, "证据不足", "a1");
+        verify(workflowEngine, never()).transitionNode(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void atNodeOnInstanceEndedWhileWaitingForTheLockIs409WithoutTransition() {
+        ProductionReportCorrection correction = correction();
+        when(correctionRepository.findByIdAndFactoryId("COR-1", "F006")).thenReturn(Optional.of(correction));
+        when(reportRepository.findByIdAndFactoryIdForUpdate(10L, "F006")).thenReturn(Optional.of(report()));
+        ApprovalWorkflowInstance ended = runningInstance();
+        ended.setStatus(ApprovalWorkflowInstance.InstanceStatus.APPROVED);
+        when(workflowEngine.getInstance("F006", "WF-1")).thenReturn(Optional.of(ended));
+
+        assertThatThrownBy(() -> service.applyWorkflowActionAtNode("F006", "COR-1", "WF-1", 99L,
+                "configured_role", "a1", HistoryAction.APPROVE, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(409);
+                    assertThat(((BusinessException) e).getErrorCode()).isEqualTo("OA_TASK_ALREADY_ENDED");
+                });
+        verify(workflowEngine, never()).transitionNode(any(), any(), any(), any(), any(), any());
+        verify(workflowEngine, never()).transitionNode(any(), any(), any(), any(), any());
+        verify(correctionRepository, never()).save(any());
+        verify(reportRepository, never()).save(any());
+    }
+
+    @Test
+    void atNodeWithoutNodeIsRejectedBeforeAnyRead() {
+        assertThatThrownBy(() -> service.applyWorkflowActionAtNode("F006", "COR-1", "WF-1", 99L,
+                "configured_role", null, HistoryAction.APPROVE, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo("OA_TASK_NODE_CHANGED"));
+        verify(correctionRepository, never()).findByIdAndFactoryId(any(), any());
+    }
+
     @Test
     void pendingCorrectionBlocksSettlementWithProcessName() {
         ProductionReportCorrection pending = correction();

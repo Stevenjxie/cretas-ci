@@ -53,6 +53,20 @@ public interface TransferService {
                                          HistoryAction action,
                                          String notes);
 
+    /**
+     * 审批中心专用 (SEC-APPROVAL-NODE-1201 R1, 同 PurchaseService#applyWorkflowActionAtNode): 锁住调拨单后由引擎核对
+     * {@code expectedNodeId} 仍是当前节点, 变了 409 {@code OA_TASK_NODE_CHANGED}; 锁内实例已结束 409
+     * {@code OA_TASK_ALREADY_ENDED}; 节点为空同样 409, 不按当前节点猜。
+     */
+    InternalTransfer applyWorkflowActionAtNode(String factoryId,
+                                               String transferId,
+                                               String instanceId,
+                                               Long actorId,
+                                               String actorRole,
+                                               String expectedNodeId,
+                                               HistoryAction action,
+                                               String notes);
+
     InternalTransfer shipTransfer(String factoryId, String transferId, Long userId);
 
     InternalTransfer receiveTransfer(String factoryId, String transferId, Long userId);

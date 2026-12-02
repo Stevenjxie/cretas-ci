@@ -381,9 +381,11 @@ class FactoryStocktakeM12ContractTest {
         ReflectionTestUtils.setField(permissions, "platformRepo", platformRepo);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryRepo);
         com.cretas.aims.repository.UserRepository users = mock(com.cretas.aims.repository.UserRepository.class);
-        lenient().when(users.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> {
+        // SEC-APPROVAL-NODE-1201 R3: 审批权按「本厂账号」查 (findByIdAndFactoryId), 只有 F006 的账号
+        lenient().when(users.findByIdAndFactoryId(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
             String role = roleById.get(inv.<Long>getArgument(0));
-            if (role == null) return Optional.empty();
+            if (role == null || !"F006".equals(inv.getArgument(1))) return Optional.empty();
             com.cretas.aims.entity.User u = new com.cretas.aims.entity.User();
             u.setId(inv.getArgument(0));
             u.setRoleCode(role);
@@ -401,6 +403,61 @@ class FactoryStocktakeM12ContractTest {
         stocktake.setSubmittedBy(1200L);
         when(stocktakeRepo.findByIdAndFactoryIdForUpdate(stocktake.getId(), "F006")).thenReturn(Optional.of(stocktake));
         return stocktake;
+    }
+
+    // ===== SEC-APPROVAL-NODE-1201 R1 补: 审批中心带节点的盘点动作, 节点在盘点单行锁内由引擎核对 =====
+
+    @Test
+    @DisplayName("R1: 带节点 —— 先锁盘点单, 再按 expectedNodeId 推进 (不走不带节点的 transitionNode)")
+    void atNodeLocksStocktakeThenTransitionsPinnedToTheSeenNode() {
+        FactoryStocktake stocktake = differenceTaskByOtherMaker();
+        com.cretas.aims.service.workflow.WorkflowEngineService engine = engineFor(stocktake);
+        com.cretas.aims.entity.workflow.ApprovalWorkflowInstance running =
+                new com.cretas.aims.entity.workflow.ApprovalWorkflowInstance();
+        running.setStatus(com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus.RUNNING);
+        when(engine.transitionNode(INSTANCE_ID, 1500L, "finance_manager",
+                com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, "核对无误", "a1"))
+                .thenReturn(running);
+        when(stocktakeRepo.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.applyWorkflowActionAtNode("F006", stocktake.getId(), INSTANCE_ID, 1500L, "finance_manager", "a1",
+                com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, "核对无误");
+
+        org.mockito.InOrder order = inOrder(stocktakeRepo, engine);
+        order.verify(stocktakeRepo).findByIdAndFactoryIdForUpdate(stocktake.getId(), "F006");
+        order.verify(engine).transitionNode(INSTANCE_ID, 1500L, "finance_manager",
+                com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, "核对无误", "a1");
+        verify(engine, never()).transitionNode(anyString(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("R1: 带节点 —— 拿到锁时实例已结束 → 409 OA_TASK_ALREADY_ENDED, 不推进不写 (不当成功返回)")
+    void atNodeOnEndedInstanceIs409NotASilentSuccess() {
+        FactoryStocktake stocktake = differenceTaskByOtherMaker();
+        com.cretas.aims.service.workflow.WorkflowEngineService engine = engineFor(stocktake);
+        engine.getInstance("F006", INSTANCE_ID).orElseThrow()
+                .setStatus(com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus.APPROVED);
+
+        assertThatThrownBy(() -> service.applyWorkflowActionAtNode("F006", stocktake.getId(), INSTANCE_ID, 1500L,
+                "finance_manager", "a1", com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, "核对无误"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(409);
+                    assertThat(((BusinessException) e).getErrorCode()).isEqualTo("OA_TASK_ALREADY_ENDED");
+                });
+        verify(engine, never()).transitionNode(anyString(), any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNode(anyString(), any(), any(), any(), any());
+        verify(stocktakeRepo, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("R1: 带节点入口不给节点 → 409 OA_TASK_NODE_CHANGED, 不按当前节点猜, 连盘点单都不锁")
+    void atNodeWithoutNodeIsRejectedBeforeLocking() {
+        assertThatThrownBy(() -> service.applyWorkflowActionAtNode("F006", "stk-x", INSTANCE_ID, 1500L,
+                "finance_manager", " ", com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, "核对无误"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo("OA_TASK_NODE_CHANGED"));
+        verify(stocktakeRepo, never()).findByIdAndFactoryIdForUpdate(any(), any());
     }
 
     @Test

@@ -133,11 +133,43 @@ public class ProductionReportCorrectionServiceImpl implements ProductionReportCo
     public ProductionReportCorrectionDTO applyWorkflowAction(
             String factoryId, String correctionId, String workflowInstanceId, Long actorId,
             String actorRole, HistoryAction action, String notes) {
+        return applyWorkflowActionInternal(factoryId, correctionId, workflowInstanceId, actorId, actorRole,
+                null, action, notes);
+    }
+
+    @Override
+    @Transactional
+    public ProductionReportCorrectionDTO applyWorkflowActionAtNode(
+            String factoryId, String correctionId, String workflowInstanceId, Long actorId,
+            String actorRole, String expectedNodeId, HistoryAction action, String notes) {
+        if (expectedNodeId == null || expectedNodeId.isBlank()) {
+            throw com.cretas.aims.service.workflow.WorkflowEngineService.taskNodeChanged();
+        }
+        return applyWorkflowActionInternal(factoryId, correctionId, workflowInstanceId, actorId, actorRole,
+                expectedNodeId, action, notes);
+    }
+
+    /**
+     * {@code expectedNodeId} 非空 = 审批中心路径 (SEC-APPROVAL-NODE-1201 R1): 不论批准还是驳回, 先锁原报工行
+     * (两人并发批同一节点在这里排队), 锁内再看实例是否已结束, 最后由引擎按 expectedNodeId 推进。
+     */
+    private ProductionReportCorrectionDTO applyWorkflowActionInternal(
+            String factoryId, String correctionId, String workflowInstanceId, Long actorId,
+            String actorRole, String expectedNodeId, HistoryAction action, String notes) {
         ProductionReportCorrection correction = correctionRepository.findByIdAndFactoryId(correctionId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "报工修正记录不存在"));
         if (!Objects.equals(workflowInstanceId, correction.getWorkflowInstanceId())) {
             throw new BusinessException(409, "审批实例与报工修正记录不匹配")
                     .withCode("PRODUCTION_REPORT_CORRECTION_WORKFLOW_MISMATCH");
+        }
+        if (expectedNodeId != null) {
+            reportRepository.findByIdAndFactoryIdForUpdate(correction.getProductionReportId(), factoryId)
+                    .orElseThrow(() -> new BusinessException(404, "原报工记录不存在"));
+            ApprovalWorkflowInstance instance = workflowEngine.getInstance(factoryId, workflowInstanceId)
+                    .orElseThrow(() -> new BusinessException(404, "OA 审批实例不存在"));
+            if (instance.getStatus() != ApprovalWorkflowInstance.InstanceStatus.RUNNING) {
+                throw com.cretas.aims.service.workflow.WorkflowEngineService.actionOnEndedInstance(instance.getStatus());
+            }
         }
         if (action == HistoryAction.APPROVE
                 && correction.getStatus() == ProductionReportCorrection.Status.APPROVED_APPLIED) {
@@ -166,8 +198,9 @@ public class ProductionReportCorrectionServiceImpl implements ProductionReportCo
                     factoryId, report, task, correction.getOriginalOutputQuantity(),
                     correction.getProposedOutputQuantity(), correction.getId());
         }
-        ApprovalWorkflowInstance updated = workflowEngine.transitionNode(
-                workflowInstanceId, actorId, actorRole, action, notes);
+        ApprovalWorkflowInstance updated = expectedNodeId != null
+                ? workflowEngine.transitionNode(workflowInstanceId, actorId, actorRole, action, notes, expectedNodeId)
+                : workflowEngine.transitionNode(workflowInstanceId, actorId, actorRole, action, notes);
         if (updated.getStatus() == ApprovalWorkflowInstance.InstanceStatus.APPROVED) {
             ProductionReport report = reportRepository.findByIdAndFactoryIdForUpdate(
                             correction.getProductionReportId(), factoryId)

@@ -168,7 +168,8 @@ class WorkflowInstanceControllerTest {
         dto.setUsername(username);
         lenient().when(mobileService.getUserFromToken(anyString())).thenReturn(dto);
         User user = buildUser(userId, username, roleCode);
-        lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        // SEC-APPROVAL-NODE-1201 R3: 当前操作人按本厂账号解析
+        lenient().when(userRepository.findByIdAndFactoryId(eq(userId), anyString())).thenReturn(Optional.of(user));
     }
 
     private ApprovalWorkflow buildWorkflow(String id, String label, String approverRole) {
@@ -410,9 +411,9 @@ class WorkflowInstanceControllerTest {
         SalesOrder order = new SalesOrder();
         order.setId("so-1");
         order.setStatus(SalesOrderStatus.FINANCE_APPROVED);
-        when(salesService.applyWorkflowAction(
+        when(salesService.applyWorkflowActionAtNode(
                 eq(FACTORY_ID), eq("so-1"), eq("inst-sales"), eq(108L),
-                eq("finance_manager"), eq(HistoryAction.APPROVE), eq("approved")))
+                eq("finance_manager"), eq("approval_finance"), eq(HistoryAction.APPROVE), eq("approved")))
                 .thenReturn(order);
         ApprovalWorkflowInstance approved = buildInstance(
                 "inst-sales", "wf-sales", "SALES_ORDER", "so-1", List.of(), 200L);
@@ -430,9 +431,12 @@ class WorkflowInstanceControllerTest {
         assertTrue(response.getSuccess());
         assertEquals("APPROVED", response.getData().get("workflowStatus"));
         assertEquals("FINANCE_APPROVED", response.getData().get("businessStatus"));
-        verify(salesService).applyWorkflowAction(
+        // SEC-APPROVAL-NODE-1201 R1: 审批中心把看到的节点带进锁内核对 (同 AI 审批工具)
+        verify(salesService).applyWorkflowActionAtNode(
                 FACTORY_ID, "so-1", "inst-sales", 108L, "finance_manager",
-                HistoryAction.APPROVE, "approved");
+                "approval_finance", HistoryAction.APPROVE, "approved");
+        verify(salesService, org.mockito.Mockito.never()).applyWorkflowAction(
+                any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -489,6 +493,37 @@ class WorkflowInstanceControllerTest {
     }
 
     @Test
+    @DisplayName("SEC-APPROVAL-NODE-1201 R1: 报工修正 OA 动作把看到的节点带进服务 (锁原报工行后核对)")
+    void production_report_correction_action_pins_the_seen_node() {
+        ReflectionTestUtils.setField(controller, "productionReportCorrectionService", productionReportCorrectionService);
+        mockAuth(109L, "f006_finance", "finance_manager");
+        ApprovalWorkflowInstance running = buildInstance(
+                "inst-cor", "wf-cor", "PRODUCTION_REPORT_CORRECTION", "cor-1", List.of("approval_finance"), 200L);
+        when(workflowEngine.getInstance(FACTORY_ID, "inst-cor")).thenReturn(Optional.of(running));
+        when(workflowEngine.canTransition(eq(running), any(User.class))).thenReturn(true);
+        when(productionReportCorrectionService.applyWorkflowActionAtNode(
+                eq(FACTORY_ID), eq("cor-1"), eq("inst-cor"), eq(109L),
+                eq("finance_manager"), eq("approval_finance"), eq(HistoryAction.APPROVE), eq("同意")))
+                .thenReturn(com.cretas.aims.dto.production.ProductionReportCorrectionDTO.builder()
+                        .id("cor-1").status("APPROVED_APPLIED").build());
+        ApprovalWorkflowInstance approved = buildInstance(
+                "inst-cor", "wf-cor", "PRODUCTION_REPORT_CORRECTION", "cor-1", List.of(), 200L);
+        approved.setStatus(InstanceStatus.APPROVED);
+        when(workflowEngine.getLatestInstance(FACTORY_ID, "PRODUCTION_REPORT_CORRECTION", "cor-1"))
+                .thenReturn(Optional.of(approved));
+
+        ApiResponse<Map<String, Object>> response = controller.executeAction(FACTORY_ID, "inst-cor", AUTH_HEADER,
+                new WorkflowInstanceController.WorkflowActionRequest("APPROVE", "同意", "idem-cor-1", "approval_finance"));
+
+        assertEquals("APPROVED_APPLIED", response.getData().get("businessStatus"));
+        verify(productionReportCorrectionService).applyWorkflowActionAtNode(
+                FACTORY_ID, "cor-1", "inst-cor", 109L, "finance_manager", "approval_finance",
+                HistoryAction.APPROVE, "同意");
+        verify(productionReportCorrectionService, never()).applyWorkflowAction(
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("inventory transfer OA action delegates to transfer adapter")
     void inventory_transfer_action_delegates_to_transfer_adapter() {
         mockAuth(109L, "f006_warehouse_manager", "warehouse_manager");
@@ -502,9 +537,9 @@ class WorkflowInstanceControllerTest {
         InternalTransfer transfer = new InternalTransfer();
         transfer.setId("trf-1");
         transfer.setStatus(TransferStatus.APPROVED);
-        when(transferService.applyWorkflowAction(
+        when(transferService.applyWorkflowActionAtNode(
                 eq(FACTORY_ID), eq("trf-1"), eq("inst-transfer"), eq(109L),
-                eq("warehouse_manager"), eq(HistoryAction.APPROVE), eq("同意")))
+                eq("warehouse_manager"), eq("approval_warehouse"), eq(HistoryAction.APPROVE), eq("同意")))
                 .thenReturn(transfer);
         ApprovalWorkflowInstance approved = buildInstance(
                 "inst-transfer", "wf-transfer", "INVENTORY_TRANSFER", "trf-1",
@@ -523,9 +558,11 @@ class WorkflowInstanceControllerTest {
 
         assertEquals("APPROVED", response.getData().get("workflowStatus"));
         assertEquals("APPROVED", response.getData().get("businessStatus"));
-        verify(transferService).applyWorkflowAction(
+        // SEC-APPROVAL-NODE-1201 R1: 节点带进调拨单锁内核对, 不走不带节点的旧方法
+        verify(transferService).applyWorkflowActionAtNode(
                 FACTORY_ID, "trf-1", "inst-transfer", 109L,
-                "warehouse_manager", HistoryAction.APPROVE, "同意");
+                "warehouse_manager", "approval_warehouse", HistoryAction.APPROVE, "同意");
+        verify(transferService, never()).applyWorkflowAction(any(), any(), any(), any(), any(), any(), any());
     }
     @Test
     @DisplayName("1551-11: 强制插单 OA 动作走插单适配器, 审批意见原样传下去")
@@ -576,9 +613,9 @@ class WorkflowInstanceControllerTest {
         com.cretas.aims.entity.factory.FactoryStocktake stocktake = new com.cretas.aims.entity.factory.FactoryStocktake();
         stocktake.setId("stk-1");
         stocktake.setStatus(com.cretas.aims.entity.factory.FactoryStocktake.Status.APPROVED);
-        when(stocktakeService.applyWorkflowAction(
+        when(stocktakeService.applyWorkflowActionAtNode(
                 eq(FACTORY_ID), eq("stk-1"), eq("inst-stk"), eq(109L),
-                eq("factory_super_admin"), eq(HistoryAction.APPROVE), eq("本厂只有我盘点")))
+                eq("factory_super_admin"), eq("approval_finance"), eq(HistoryAction.APPROVE), eq("本厂只有我盘点")))
                 .thenReturn(stocktake);
         ApprovalWorkflowInstance approved = buildInstance(
                 "inst-stk", "wf-stk", "INVENTORY_ADJUSTMENT", "stk-1", List.of(), 109L);
@@ -592,9 +629,11 @@ class WorkflowInstanceControllerTest {
                         "APPROVE", "本厂只有我盘点", "idem-stk-1", "approval_finance"));
 
         assertEquals("APPROVED", response.getData().get("businessStatus"));
-        verify(stocktakeService).applyWorkflowAction(
+        // SEC-APPROVAL-NODE-1201 R1: 节点带进盘点单锁内核对, 不走不带节点的旧方法
+        verify(stocktakeService).applyWorkflowActionAtNode(
                 FACTORY_ID, "stk-1", "inst-stk", 109L,
-                "factory_super_admin", HistoryAction.APPROVE, "本厂只有我盘点");
+                "factory_super_admin", "approval_finance", HistoryAction.APPROVE, "本厂只有我盘点");
+        verify(stocktakeService, never()).applyWorkflowAction(any(), any(), any(), any(), any(), any(), any());
     }
     @Test
     @DisplayName("复核 2: 盘点 OA 动作 —— 不在审批流节点角色里的人 (哪怕授了盘点审批权限) 403 OA_TASK_FORBIDDEN, 不进盘点服务")
@@ -613,6 +652,7 @@ class WorkflowInstanceControllerTest {
         assertEquals("OA_TASK_FORBIDDEN", error.getErrorCode());
         org.junit.jupiter.api.Assertions.assertTrue(error.getActionHint().contains("审批流模板"));
         verify(stocktakeService, never()).applyWorkflowAction(any(), any(), any(), any(), any(), any(), any());
+        verify(stocktakeService, never()).applyWorkflowActionAtNode(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -623,8 +663,8 @@ class WorkflowInstanceControllerTest {
                 "inst-stk3", "wf-stk", "INVENTORY_ADJUSTMENT", "stk-3", List.of("approval_finance"), 109L);
         when(workflowEngine.getInstance(FACTORY_ID, "inst-stk3")).thenReturn(Optional.of(running));
         when(workflowEngine.canTransition(eq(running), any(User.class))).thenReturn(true);
-        when(stocktakeService.applyWorkflowAction(eq(FACTORY_ID), eq("stk-3"), eq("inst-stk3"), eq(111L),
-                eq("finance_manager"), eq(HistoryAction.APPROVE), eq("核对无误")))
+        when(stocktakeService.applyWorkflowActionAtNode(eq(FACTORY_ID), eq("stk-3"), eq("inst-stk3"), eq(111L),
+                eq("finance_manager"), eq("approval_finance"), eq(HistoryAction.APPROVE), eq("核对无误")))
                 .thenThrow(new com.cretas.aims.exception.BusinessException(403, "当前账号没有盘点差异审批权限")
                         .withCode("STOCKTAKE_APPROVAL_PERMISSION_REQUIRED"));
 

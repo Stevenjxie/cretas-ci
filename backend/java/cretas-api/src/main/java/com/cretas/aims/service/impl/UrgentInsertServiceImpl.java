@@ -1136,7 +1136,8 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         validateSelectedEquipment(factoryId, request);
 
         // 获取操作用户信息
-        User operator = userRepository.findById(userId)
+        // SEC-APPROVAL-NODE-1201 R3: 操作人只认本厂账号 (平台主体按认证身份解析)
+        User operator = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(userRepository, userId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("User", userId));
 
         // 构建审批上下文，包含影响分析结果
@@ -1341,7 +1342,8 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
                     .withHintTarget("审批中心");
         }
 
-        User approver = userRepository.findById(approverId)
+        // SEC-APPROVAL-NODE-1201 R3: 审批人只认本厂账号; 别厂 / 平台同号账号不能借来判审批权
+        User approver = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(userRepository, approverId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("User", approverId));
         // 本人不能批自己提交的插单 (与画布路径同一个工厂开关): 开关关 ⇒ 拦; 开 ⇒ 必须写原因, 审批意见带留痕前缀。
         // 只管批准; 驳回自己的插单 = 撤回, 不拦。
@@ -1411,7 +1413,8 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
                     .withCode("OA_TASK_NODE_CHANGED")
                     .withHint("这条审批已经走到下一步; 刷新待办, 如果下一步仍是你处理再重新操作");
         }
-        User actor = userRepository.findById(actorId)
+        // SEC-APPROVAL-NODE-1201 R3: canTransition 按这个账号判权, 只认本厂账号
+        User actor = com.cretas.aims.security.ActorIdentityGuard.resolveActingUser(userRepository, actorId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("User", actorId));
         if (!workflowEngine.canTransition(instance, actor)) {
             throw new BusinessException(403, "您不属于当前审批节点的处理角色")

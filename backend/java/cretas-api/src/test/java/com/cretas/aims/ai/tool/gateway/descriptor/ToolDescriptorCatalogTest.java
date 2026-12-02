@@ -101,18 +101,20 @@ class ToolDescriptorCatalogTest {
         // work_process_task_complete 由「按工具名后缀推断成 READ」改为显式声明 UPDATE (它们改任务状态,
         // 确认卡的影响说明要用「将修改……现有数据」措辞)。同 ToolDescriptorInventoryDriftTest 的
         // override actionType 61 → 63。riskLevel 桶不变 (UPDATE 的默认风险仍是 LOW)。
+        // 2026-12-01 SEC-APPROVAL-NODE-1201 R2: approval_action_execute READ/LOW → UPDATE/HIGH + 只读预览
+        // (READ -1 / UPDATE +1 / LOW -1 / HIGH +1 / previewSupported +1), 同 ToolDescriptorInventoryDriftTest。
         assertThat(statistics.actionTypes()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.ActionType.READ, 371L,
+                ToolExecutor.ActionType.READ, 370L,
                 ToolExecutor.ActionType.WRITE, 63L,
-                ToolExecutor.ActionType.UPDATE, 34L,
+                ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
                 ToolExecutor.ActionType.ANALYZE, 11L,
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(statistics.riskLevels()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 430L,
+                ToolExecutor.RiskLevel.LOW, 429L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
-                ToolExecutor.RiskLevel.HIGH, 8L,
+                ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
         // previewSupported 36 → 37 (+1): RestaurantDishDeleteTool 新增 doPreview() 实现 —— 安全改进
         // (高风险软删除工具现在支持"确认前先看变更预览"), 不是退化。见 ApprovedToolSourceMetadataTest
@@ -124,7 +126,7 @@ class ToolDescriptorCatalogTest {
         // Controlled purchase now requires a real preview and current procurement permission.
         // user_disable v3 adds a zero-write preview; its FACTORY chat intent stays retired.
         // 2026-11-27 RECON-TOL-1127: 59 → 60 (+1): factory_config_agent 改对账容差走「预览 → 确认」, 同 ToolDescriptorInventoryDriftTest。
-        assertThat(statistics.previewSupported()).isEqualTo(60);
+        assertThat(statistics.previewSupported()).isEqualTo(61);
         // 2026-10-06: 44 → 45 (+1): report_sku_gross_margin 现在声明 procurement:price:view
         // (它返回售价/收入/成本/毛利, 门与 App 里同一份数据的入口同口径; 见下方登记)。
         // Supplier comparison v2 declares the existing procurement/finance read permission policy.

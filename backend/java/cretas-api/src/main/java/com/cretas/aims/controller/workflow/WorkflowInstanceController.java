@@ -181,7 +181,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
         // 1. 解析 user
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -242,6 +242,7 @@ public class WorkflowInstanceController {
         }
         if (!initiatorIds.isEmpty()) {
             try {
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
                 userRepository.findAllById(initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
@@ -455,7 +456,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody WorkflowActionRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) throw new BusinessException(401, "未授权 — JWT 解析失败");
         ApprovalWorkflowInstance instance = workflowEngine.getInstance(factoryId, instanceId)
                 .orElseThrow(() -> new BusinessException(404, "OA 审批实例不存在"));
@@ -528,7 +529,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody WorkflowActionRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -652,43 +653,53 @@ public class WorkflowInstanceController {
         String businessEntityId;
         String businessStatus;
         Map<String, Object> extra = null;
+        // SEC-APPROVAL-NODE-1201 R1: 上面 executeAction 里的节点核对在业务单锁外, 只是快速失败。
+        // 两人并发批同一节点 a1 时, 后到的人拿到锁时实例已推进到 a2; 若他对 a2 也有权限, 旧路径会把 a2
+        // 一起批掉。采购/销售/调拨/盘点/报工修正都走 applyWorkflowActionAtNode (采购/销售与 AI 审批工具同一个方法):
+        // 锁住业务单 (报工修正锁原报工行) 后由引擎
+        // transitionNode(…, expectedNodeId) 再核对, 节点已变 409 OA_TASK_NODE_CHANGED, 已结束 409
+        // OA_TASK_ALREADY_ENDED (规则只在业务服务 + 引擎里一份, 这里不另写)。
         if ("PURCHASE_ORDER".equals(instance.getModuleCode())) {
-            PurchaseOrder order = purchaseService.applyWorkflowAction(
+            PurchaseOrder order = purchaseService.applyWorkflowActionAtNode(
                     factoryId,
                     instance.getBusinessEntityId(),
                     instanceId,
                     user.getId(),
                     user.getRoleCode(),
+                    expectedNodeId,
                     action,
                     notes);
             businessEntityId = order.getId();
             businessStatus = order.getStatus().name();
         } else if ("SALES_ORDER".equals(instance.getModuleCode())) {
-            SalesOrder order = salesService.applyWorkflowAction(
+            SalesOrder order = salesService.applyWorkflowActionAtNode(
                     factoryId,
                     instance.getBusinessEntityId(),
                     instanceId,
                     user.getId(),
                     user.getRoleCode(),
+                    expectedNodeId,
                     action,
                     notes);
             businessEntityId = order.getId();
             businessStatus = order.getStatus().name();
         } else if ("INVENTORY_TRANSFER".equals(instance.getModuleCode())) {
             com.cretas.aims.entity.inventory.InternalTransfer transfer =
-                    transferService.applyWorkflowAction(
+                    transferService.applyWorkflowActionAtNode(
                             factoryId,
                             instance.getBusinessEntityId(),
                             instanceId,
                             user.getId(),
                             user.getRoleCode(),
+                            expectedNodeId,
                             action,
                             notes);
             businessEntityId = transfer.getId();
             businessStatus = transfer.getStatus().name();
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())) {
-            com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowAction(
-                    factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(), action, notes);
+            com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowActionAtNode(
+                    factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(),
+                    expectedNodeId, action, notes);
             businessEntityId = stocktake.getId();
             businessStatus = stocktake.getStatus().name();
         } else if ("BUDGET".equals(instance.getModuleCode())) {
@@ -711,9 +722,9 @@ public class WorkflowInstanceController {
                         .withCode("OA_REPORT_CORRECTION_SERVICE_UNAVAILABLE");
             }
             com.cretas.aims.dto.production.ProductionReportCorrectionDTO correction =
-                    productionReportCorrectionService.applyWorkflowAction(
+                    productionReportCorrectionService.applyWorkflowActionAtNode(
                             factoryId, instance.getBusinessEntityId(), instanceId,
-                            user.getId(), user.getRoleCode(), action, notes);
+                            user.getId(), user.getRoleCode(), expectedNodeId, action, notes);
             businessEntityId = correction.getId();
             businessStatus = correction.getStatus();
         } else if ("FORCE_INSERT".equals(instance.getModuleCode())) {
@@ -809,7 +820,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -849,7 +860,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -877,7 +888,7 @@ public class WorkflowInstanceController {
             @RequestParam(required = false) String initiator,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -907,7 +918,7 @@ public class WorkflowInstanceController {
             @RequestParam(required = false) String initiator,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -955,7 +966,7 @@ public class WorkflowInstanceController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
         // resolve user 仅用于审计日志, 不做过滤 (RBAC 在 @RequireRole 拦了非 admin)
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -997,7 +1008,7 @@ public class WorkflowInstanceController {
             @PathVariable @NotBlank String instanceId,
             @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody RestartWorkflowBindingRequest request) {
-        User user = resolveCurrentUser(authorization);
+        User user = resolveCurrentUser(factoryId, authorization);
         if (user == null) {
             throw new BusinessException(401, "未授权 — JWT 解析失败");
         }
@@ -1072,6 +1083,7 @@ public class WorkflowInstanceController {
         Map<Long, String> usernameById = new HashMap<>();
         if (!initiatorIds.isEmpty()) {
             try {
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
                 userRepository.findAllById(initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
@@ -1426,11 +1438,16 @@ public class WorkflowInstanceController {
         return mobileService.getUserFromToken(token).getId();
     }
 
-    private User resolveCurrentUser(String authorization) {
+    /**
+     * SEC-APPROVAL-NODE-1201 R3: 当前操作人只认本厂账号 (平台主体按已认证身份解析)。
+     * 平台账号与工厂账号是两张表、编号可以相同; 按编号全表查会把别厂 / 平台同号账号的角色拿来判审批权。
+     */
+    private User resolveCurrentUser(String factoryId, String authorization) {
         try {
             Long userId = extractUserId(authorization);
             if (userId == null) return null;
-            return userRepository.findById(userId).orElse(null);
+            return com.cretas.aims.security.ActorIdentityGuard
+                    .resolveActingUser(userRepository, userId, factoryId).orElse(null);
         } catch (Exception e) {
             log.debug("resolveCurrentUser failed: {}", e.getMessage());
             return null;

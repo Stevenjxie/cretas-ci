@@ -93,6 +93,16 @@ public class DecisionAuditLog {
     @Column(name = "executor_role", length = 50)
     private String executorRole;
 
+    /**
+     * 执行人编号属于哪张表 (V20261201_31)。平台账号与工厂账号编号可以相同, 按编号匹配人的地方
+     * (我的申请、本人审批判定、显示名回查) 必须同时比类型。写法同 FactoryActivationExecution.*_actor_type。
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "executor_actor_type", nullable = false, length = 32)
+    @Builder.Default
+    private com.cretas.aims.security.AuthenticatedActorType executorActorType =
+            com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER;
+
     @Column(name = "execution_mode", length = 20)
     @Enumerated(EnumType.STRING)
     @Builder.Default
@@ -112,6 +122,13 @@ public class DecisionAuditLog {
 
     @Column(name = "approver_name", length = 100)
     private String approverName;
+
+    /** 审批人编号属于哪张表 (V20261201_31), 见 {@link #executorActorType}。 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approver_actor_type", nullable = false, length = 32)
+    @Builder.Default
+    private com.cretas.aims.security.AuthenticatedActorType approverActorType =
+            com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER;
 
     @Column(name = "approved_at")
     private LocalDateTime approvedAt;

@@ -200,15 +200,16 @@ class ToolDescriptorInventoryDriftTest {
         // getActionType()=UPDATE (原先按工具名后缀推断成 READ, 确认卡影响说明措辞不对); 下面 actions 桶
         // READ 445 → 443 / UPDATE 26 → 28 是同一处改动。
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
-        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(95);
-        assertThat(countOverride(tools, flags -> flags.riskLevel())).isEqualTo(61);
+        // 2026-12-01 SEC-APPROVAL-NODE-1201 R2: approval_action_execute declares UPDATE/HIGH + preview (+1 each).
+        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(96);
+        assertThat(countOverride(tools, flags -> flags.riskLevel())).isEqualTo(62);
         // 2026-10-04: +2 work_process_task_start / work_process_task_complete 只读预览 (报工对话确认) → 44
         // 2026-10-06: 44 → 52 (+8): 一线默认开放的 8 个日常写工具补只读预览 (clock_in / clock_out / material_batch_create /
         // material_batch_use / reusable_container_ship_out / reusable_container_return_in / quality_check_create /
         // quality_defect_record)。此前它们 supportsPreview=false, 一线点了只会看到「预览模式暂不支持此意图类型」。
         // 2026-10-20: canonical purchase_order_create adds preview/permission/version (+1 each).
         // 2026-11-27: factory_config_agent adds the import-reconciliation tolerance preview.
-        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(76);
+        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(77);
         // 2026-10-06: 52 → 53 / 12 → 13 (+1): report_sku_gross_margin 声明 procurement:price:view (售价/收入/成本门)
         // 2026-10-20: supplier_price_comparison declares the existing supplier READ matrix and v2 (+1 each).
         // 2026-10-29 S6 gated-data rule: 107 tools declare the codes / role gate of the direct API serving their data; S5-12 adds purchase_statistics requiresPermission.
@@ -226,17 +227,18 @@ class ToolDescriptorInventoryDriftTest {
 
         assertThat(countActions(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 // 2026-11-18 v3 复核缺口: +2 READ (my_wage_query / employee_work_location_query), +1 WRITE·MEDIUM (ssop_schedule_plan)
-                ToolExecutor.ActionType.READ, 371L,
+                // 2026-12-01 R2: approval_action_execute READ → UPDATE
+                ToolExecutor.ActionType.READ, 370L,
                 ToolExecutor.ActionType.WRITE, 63L,
-                ToolExecutor.ActionType.UPDATE, 34L,
+                ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
                 ToolExecutor.ActionType.ANALYZE, 11L,
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 430L,
+                ToolExecutor.RiskLevel.LOW, 429L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
-                ToolExecutor.RiskLevel.HIGH, 8L,
+                ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
     }
 

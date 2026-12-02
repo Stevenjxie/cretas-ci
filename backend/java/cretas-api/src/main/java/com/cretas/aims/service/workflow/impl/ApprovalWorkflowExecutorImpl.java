@@ -303,7 +303,8 @@ public class ApprovalWorkflowExecutorImpl implements ApprovalWorkflowExecutor {
                 .findByWorkflowIdAndNodeIdAndEnabledTrueOrderByPriorityAsc(ctx.getWorkflowId(), nodeId);
         if (!rules.isEmpty()) {
             User initiator = ctx.getInitiatorUserId() == null ? null
-                    : userRepository.findById(ctx.getInitiatorUserId()).orElse(null);
+                    // SEC-APPROVAL-NODE-1201 R3: 发起人属性参与路由规则 (决定走哪个审批节点), 只认本厂账号
+                    : userRepository.findByIdAndFactoryId(ctx.getInitiatorUserId(), ctx.getFactoryId()).orElse(null);
             Map<String, Object> ruleCtx = RuleContextBuilder.build(ctx, initiator);
             for (WorkflowRule rule : rules) {
                 boolean matched = workflowRuleEvaluator.evaluate(rule, ruleCtx);
