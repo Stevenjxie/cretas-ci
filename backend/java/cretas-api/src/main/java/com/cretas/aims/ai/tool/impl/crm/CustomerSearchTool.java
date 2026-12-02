@@ -101,15 +101,27 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
                 keyword.isBlank() ? null : keyword);
         if (keyword.isBlank() && input != null && !input.isBlank()) {
-            var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
-                    entityResolver.customerReadCatalog(customers));
-            if (query.targets().size() > 1) {
+            var catalog = entityResolver.customerReadCatalog(customers);
+            var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER, catalog);
+            boolean archive = query.archive();
+            List<FactoryEntityResolver.Resolution> targets = query.targets();
+            if (targets.isEmpty()) {
+                // 句子里圈出了一个具体客户名、但本厂没有这个客户: 如实说没有, 不能退回列全表。
+                // 只有没圈出任何名字 (列表类问法) 才继续往下返回全表。
+                var named = NamedReadPhrases.archiveTarget(input, NamedReadPhrases.Domain.CUSTOMER)
+                        .filter(NamedReadPhrases.ArchiveTarget::namesSpecificEntity);
+                if (named.isPresent()) {
+                    targets = List.of(catalog.resolveExact(named.get().name()));
+                    archive = true;
+                }
+            }
+            if (targets.size() > 1) {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
             }
-            if (!query.targets().isEmpty()) {
-                var named = query.targets().get(0);
-                if (query.archive() || named.status() != FactoryEntityResolver.Status.UNIQUE) {
+            if (!targets.isEmpty()) {
+                var named = targets.get(0);
+                if (archive || named.status() != FactoryEntityResolver.Status.UNIQUE) {
                     if (named.status() == FactoryEntityResolver.Status.MULTIPLE || !named.suggestions().isEmpty()) {
                         businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                     }
@@ -124,7 +136,14 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         customers = customers.stream().limit(limit).toList();
 
         log.info("客户搜索完成 - 找到: {} 条记录", customers.size());
-        return Map.of("customers", com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customers, com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)), "count", customers.size(), "keyword", keyword);
+        var rows = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customers,
+                com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        if (customers.isEmpty() && !keyword.isBlank()) {
+            // 按名字搜、零命中: 如实说没有匹配的客户, 结果里不带任何客户; 提示可以去掉条件再列全部。
+            return Map.of("customers", rows, "count", 0, "keyword", keyword,
+                    "message", "本厂没有找到匹配「" + keyword + "」的客户。如需查看全部客户，可以去掉条件后再列出全部。");
+        }
+        return Map.of("customers", rows, "count", customers.size(), "keyword", keyword);
     }
 
     /** spec §8.2 只读查询, 无副作用 */
