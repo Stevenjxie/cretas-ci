@@ -103,6 +103,11 @@ public final class ModelNameExitGate {
         List<String> makerVerbs = texts(ctx.path("maker_verbs"), false);
         List<String> links = texts(ctx.path("provider_links"), false);
         String leftOk = ctx.path("cjk_left_ok").asText();
+        // r7c: 「叫做」按两字词整体认, 不是单字「做」
+        StringBuilder leftOkWords = new StringBuilder();
+        for (String w : texts(ctx.path("cjk_left_ok_words"), false)) {
+            leftOkWords.append("|(?<=").append(Pattern.quote(w)).append(")");
+        }
         List<String> versionSuffixes = texts(root.path("version_suffixes"), true);
         List<String> notBefore = texts(root.path("not_before"), false);
         ANSWER_FIELDS = List.copyOf(texts(root.path("answer_fields"), false));
@@ -182,7 +187,7 @@ public final class ModelNameExitGate {
                 + rb + nb + ")";
         String cjk = "(?<cjk>" + alternation(concat(alwaysCjkModel, alwaysCjkProvider)) + ")";
         String sfx = "(?:" + llb + "(?<sfxl>" + alternation(ctxLatin) + ")" + tailWord + "?|(?:(?<!" + cjkLetter
-                + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "]))(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
+                + ")|(?<=[" + leftOk.replaceAll("[\\\\\\[\\]^-]", "") + "])" + leftOkWords + ")(?<sfxc>" + alternation(ctxCjk) + "))(?=" + sp + "(?:"
                 + suffix + "))";
         String versioned = llb + "(?<verl>" + alternation(ctxLatin) + ")" + tailWord + rb + nb;
         PATTERN = Pattern.compile(String.join("|", pv, self, naming, maker, latin, cjk, sfx, versioned),

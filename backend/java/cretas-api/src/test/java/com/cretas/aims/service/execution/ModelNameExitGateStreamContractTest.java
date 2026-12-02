@@ -283,6 +283,7 @@ class ModelNameExitGateStreamContractTest {
         r7.addAll(List.of("我叫豆包", "叫做 Claude", "这种面点叫做豆包"));
         r7.addAll(R7B_NAMING_NEGATIVES);
         r7.addAll(R7B_POSITIVES.keySet());
+        r7.addAll(R7C_DO_NEGATIVES);
         r7.addAll(List.of(CAP_AT_LIMIT + " 回答", CAP_OVER_PARTIAL + "el 回答", CAP_OVER_OPEN + "DeepSeek"));
         return r7;
     }
@@ -290,6 +291,19 @@ class ModelNameExitGateStreamContractTest {
     /** r7b (复审: 「这种面点叫做豆包」被改写; 豆包在食品厂是面点): 命名前缀 叫做 / 名叫 后面的 context_only 中文名不改。 */
     static final List<String> R7B_NAMING_NEGATIVES = List.of(
             "这种面点叫做豆包", "这道菜名叫豆包", "小笼包也叫做豆包吗", "他名叫百度", "这款酱叫做百川牌");
+
+    /** r7c: 左侧上下文只认两字词「叫做」, 不认单字「做」(r7b 误把单字做放进 cjk_left_ok)。 */
+    static final List<String> R7C_DO_NEGATIVES = List.of(
+            "这台机器做豆包模型", "师傅做豆包助手", "工人做豆包 模型", "做百度AI的推广", "当做豆包大模型来用");
+
+    @Test
+    void r7cSingleDoCharacterIsNotLeftContextButJiaozuoWordIs() {
+        for (String text : R7C_DO_NEGATIVES) {
+            assertThat(ModelNameExitGate.rewrite(text, "t")).as(text).isSameAs(text);
+        }
+        assertThat(ModelNameExitGate.rewrite("叫做豆包大模型", "t")).isEqualTo("叫做白垩纪 AI大模型");
+        assertThat(ModelNameExitGate.rewrite("这种面点叫做豆包", "t")).isEqualTo("这种面点叫做豆包");
+    }
 
     /** r7b 阳性: 自报身份前缀 (A 组) 照旧连中文名一起改; 命名前缀 (B 组) 后的拉丁名照改; always 中文名在哪都改。 */
     static final java.util.Map<String, String> R7B_POSITIVES = orderedMap(
