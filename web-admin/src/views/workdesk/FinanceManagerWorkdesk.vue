@@ -324,11 +324,21 @@
           </el-descriptions-item>
         </el-descriptions>
 
+        <el-alert
+          v-if="approvalPreview"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-top: 12px;"
+          :title="approvalPreview.message || t('common.financeApproval.previewFallbackTitle')"
+          data-testid="approval-preview-panel" />
+
         <el-divider />
 
         <!-- R3: reason dropdown enum + "其他" → textarea -->
         <el-form
           :model="approvalForm"
+          :disabled="!!approvalPreview || approvalSubmitting"
           label-width="90px"
           size="small"
           style="margin-top: 8px;">
@@ -373,14 +383,15 @@
       </div>
 
       <template #footer>
-        <el-button @click="approvalDialogVisible = false">取消</el-button>
+        <el-button v-if="approvalPreview" :disabled="approvalSubmitting" @click="approvalPreview = null" data-testid="approval-preview-back-btn">{{ t('common.financeApproval.back') }}</el-button>
+        <el-button :disabled="approvalSubmitting" @click="approvalDialogVisible = false">取消</el-button>
         <el-button
           :type="approvalForm.action === 'APPROVE' ? 'success' : 'danger'"
           :loading="approvalSubmitting"
           :disabled="!isApprovalFormValid || !canAct"
           @click="submitApproval"
           data-testid="approval-submit-btn">
-          {{ approvalForm.action === 'APPROVE' ? '确认批准' : '确认拒绝' }}
+          {{ approvalPreview ? (approvalForm.action === 'APPROVE' ? t('common.financeApproval.confirmApprove') : t('common.financeApproval.confirmReject')) : t('common.financeApproval.next') }}
         </el-button>
       </template>
     </el-dialog>
@@ -398,6 +409,12 @@ import { intentNonAnswerLabel } from '@/utils/intentResponseStatus';
 import DigitalEmployeeFrame from '@/components/workdesk/DigitalEmployeeFrame.vue';
 import DigitalEmployeeConversation from '@/components/workdesk/DigitalEmployeeConversation.vue';
 import { useWorkdeskIntent } from '@/composables/useWorkdeskIntent';
+import { useT } from '@/i18n-pilot/useT';
+import { confirmIntentAction, type IntentExecuteResponse } from '@/api/smartbi/intent-chat';
+import {
+  confirmApprovalPreview, requestApprovalPreview,
+  type ApprovalFlowDeps, type ApprovalPreview,
+} from './approvalConfirmFlow';
 
 interface ExecuteResponse {
   intentRecognized?: boolean;
@@ -409,6 +426,7 @@ interface ExecuteResponse {
   resultData?: Record<string, unknown>;
 }
 
+const { t } = useT();
 const router = useRouter();
 const authStore = useAuthStore();
 const props = withDefaults(defineProps<{ digitalEmployee?: boolean; employeePaths?: readonly string[]; employeeNavigationPending?: boolean; employeeCanWrite?: boolean; wholesaleMode?: boolean }>(), {
@@ -476,6 +494,10 @@ const approvalPendingItems = ref<ApprovalPendingItem[]>([]);
 const approvalDialogVisible = ref(false);
 const approvalDialogTarget = ref<ApprovalPendingItem | null>(null);
 const approvalSubmitting = ref(false);
+const approvalPreview = ref<ApprovalPreview | null>(null);
+// 每次打开/关闭对话框递增；预览返回时与发起时比对，不一致就丢弃，避免旧单据的预览落进新对话框。
+let approvalDialogSeq = 0;
+watch(approvalDialogVisible, () => { approvalDialogSeq += 1; }, { flush: 'sync' });
 const approvalForm = ref<{
   action: 'APPROVE' | 'REJECT';
   reasonOption: string;
@@ -553,6 +575,7 @@ function resetDigitalConversation() {
   resetMetrics();
   approvalDialogVisible.value = false;
   approvalDialogTarget.value = null;
+  approvalPreview.value = null;
 }
 
 const periodLabel = computed(() => `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}`);
@@ -832,6 +855,8 @@ async function loadPendingApprovals() {
 function openApprovalDialog(target: ApprovalPendingItem, action: 'APPROVE' | 'REJECT') {
   if (!canAct.value) return;
   approvalDialogTarget.value = target;
+  approvalDialogSeq += 1;
+  approvalPreview.value = null;
   approvalForm.value = {
     action,
     reasonOption: '',
@@ -843,6 +868,8 @@ function openApprovalDialog(target: ApprovalPendingItem, action: 'APPROVE' | 'RE
 async function submitApproval() {
   if (!approvalDialogTarget.value) return;
   if (!canAct.value) return;
+  // 防重入：上一次预览/确认还没返回时，同一个点击不能再触发一次（按钮 loading 要等下一次渲染才生效）。
+  if (approvalSubmitting.value) return;
   const guard = captureRequestGuard(true);
   if (!isApprovalFormValid.value) {
     ElMessage({
@@ -861,29 +888,20 @@ async function submitApproval() {
       ? approvalForm.value.notes.trim()
       : approvalForm.value.reasonOption;
 
-    // 直接调 ai-intents/execute 触发 APPROVAL_ACTION_EXECUTE (Tool)
-    // userInput 内含 instanceId + action + notes 让 LLM 提参; 同时 context 也带 fallback.
-    const actionVerb = action === 'APPROVE' ? '批准' : '拒绝';
-    const userMsg = `${actionVerb}审批 instanceId=${instanceId} action=${action} notes=${notesText}`;
-    const response = await callIntentExecuteWithParams(
-      userMsg,
-      'APPROVAL_ACTION_EXECUTE',
-      {
-        instanceId,
-        action,
-        notes: notesText,
-      },
-      guard,
-    );
-    if (!isCurrentRequest(guard)) return;
-
-    if (response?.status !== 'SUCCESS' || response.resultData?.instanceId !== instanceId
-      || response.resultData.action !== action) {
-      const detail = response?.status === 'SUCCESS'
-        ? '工作台未收到这张单据的审批结果。'
-        : response?.message || response?.formattedText || '工作台未收到已执行的审批结果。';
-      throw new Error(`${detail} 请到审批中心核对当前状态。`);
+    // 两阶段 (照 AIQuery/AiOperationCard 的 TCC 做法): 先 previewOnly 预览, 用户再点确认才带令牌执行。
+    const deps = approvalFlowDeps(guard);
+    if (!approvalPreview.value) {
+      const seq = approvalDialogSeq;
+      const preview = await requestApprovalPreview(
+        deps, approvalDialogTarget.value, action, notesText);
+      if (seq !== approvalDialogSeq || !approvalDialogVisible.value
+        || approvalDialogTarget.value?.instanceId !== instanceId
+        || approvalForm.value.action !== action) return;
+      approvalPreview.value = preview;
+      return;
     }
+    const response = await confirmApprovalPreview(deps, approvalPreview.value);
+    if (!isCurrentRequest(guard)) return;
 
     ElMessage({
       message: response.message || (action === 'APPROVE' ? '已批准' : '已拒绝'),
@@ -893,6 +911,7 @@ async function submitApproval() {
     });
 
     approvalDialogVisible.value = false;
+    approvalPreview.value = null;
     // 重新加载列表
     await loadPendingApprovals();
   } catch (err: unknown) {
@@ -910,25 +929,33 @@ async function submitApproval() {
 }
 
 /**
- * 直调指定 intent + 参数 — 用于 dialog 提交场景, bypass LLM 参数提取.
- * IntentExecuteRequest.context 透传给 Tool 的 doExecute params, skipSlotFilling=true 跳过 NEED_MORE_INFO.
+ * 审批预览/确认的两个后端调用。预览直调 APPROVAL_ACTION_EXECUTE 并带 previewOnly (bypass LLM 参数提取),
+ * 确认走 /ai-intents/confirm + 预览返回的令牌。
  */
-async function callIntentExecuteWithParams(
-  input: string,
-  intentCode: string,
-  toolParams: Record<string, unknown>,
-  guard = captureRequestGuard(true),
-): Promise<ExecuteResponse> {
-  const body: Record<string, unknown> = {
-    userInput: input,
-    intentCode,
-    context: toolParams,
-    skipSlotFilling: true,
+function approvalFlowDeps(guard: ReturnType<typeof captureRequestGuard>): ApprovalFlowDeps {
+  return {
+    preview: async (toolParams) => {
+      const body: Record<string, unknown> = {
+        userInput: `预览审批 instanceId=${toolParams.instanceId} action=${toolParams.action}`,
+        intentCode: 'APPROVAL_ACTION_EXECUTE',
+        context: toolParams,
+        skipSlotFilling: true,
+        previewOnly: true,
+      };
+      const res = await request.post<IntentExecuteResponse>(
+        `/${guard.factoryId}/ai-intents/execute`, body);
+      if (!isCurrentRequest(guard)) throw staleRequestError();
+      return (res as { data: IntentExecuteResponse }).data;
+    },
+    confirm: async (action) => {
+      const res = await confirmIntentAction(guard.factoryId, action.confirmToken, {
+        commandDigest: action.commandDigest,
+        expiresAt: action.expiresAt,
+      });
+      if (!isCurrentRequest(guard)) throw staleRequestError();
+      return res;
+    },
   };
-  const res = await request.post<ExecuteResponse>(
-    `/${guard.factoryId}/ai-intents/execute`, body);
-  if (!isCurrentRequest(guard)) throw staleRequestError();
-  return (res as { data: ExecuteResponse }).data;
 }
 
 // Auto-trigger only after route identity and tenant navigation are ready.

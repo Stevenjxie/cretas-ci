@@ -2258,5 +2258,16 @@
   "common.blacklakeCost.ai.question": "Analizza l’ordine di produzione {code} ({product}, {date}): costo totale {total}, materiali {material}, manodopera {labor}. Il costo è normale e quali prelievi lo determinano?",
   "common.blacklakeCost.ai.unreliableQuestion": "L’ordine di produzione {code} ({product}, {date}) ha un prezzo di prelievo negativo; totale Blacklake {total}, materiali {material}. È un errore di inserimento o di calcolo, e quale riga va verificata in Blacklake?",
   "common.compatTable.collapse": "Comprimi dettagli",
-  "common.compatTable.expand": "Espandi dettagli"
+  "common.compatTable.expand": "Espandi dettagli",
+  "common.financeApproval.previewFallbackTitle": "Controlla il documento e il nodo da elaborare",
+  "common.financeApproval.back": "Torna a modificare",
+  "common.financeApproval.confirmApprove": "Conferma l'approvazione",
+  "common.financeApproval.confirmReject": "Conferma il rifiuto",
+  "common.financeApproval.next": "Avanti: anteprima",
+  "common.financeApproval.checkHint": "Controlla lo stato attuale nel centro approvazioni.",
+  "common.financeApproval.missingNode": "Questo documento non ha informazioni sul nodo di approvazione corrente, quindi non può essere approvato in sicurezza. Aggiorna l'elenco delle attività e riprova.",
+  "common.financeApproval.noPreview": "Non è stata ricevuta alcuna anteprima; l'approvazione non è stata eseguita.",
+  "common.financeApproval.previewMismatch": "Il documento o l'azione in anteprima non corrisponde alla selezione; l'approvazione non è stata eseguita.",
+  "common.financeApproval.noResultForDoc": "Il desk non ha ricevuto alcun risultato di approvazione per questo documento.",
+  "common.financeApproval.noExecutedResult": "Il desk non ha ricevuto alcun risultato che confermi l'esecuzione dell'approvazione."
 }
