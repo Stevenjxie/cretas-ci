@@ -18,14 +18,16 @@ public interface WipInventoryService {
     /**
      * SFI 半成品库运行余额行锚 (per-(plan,productType))。
      *
-     * <p>格式 {@code CLK-SEMI-{planId[0..8]}-{productTypeId[0..8]}} (各取前 8 位, 总长 ≤64)。
+     * <p>格式 {@code CLK-SEMI-{完整 planId}-{productTypeId[0..8]}} (总长 ≤64)。2026-12-02 之前计划段只取前 8 位,
+     * 同厂前 8 位相同的两个计划会共用一行 (PLAN-ANCHOR-COLLISION-1202); 旧锚只在 {@link ClerkSemiAnchors} 里读存量。
+     * 定位<b>本计划自己</b>的行 (入库 / 出库 / 冲销) 用 {@link ClerkSemiAnchors#resolve}, 它兼容只属于本计划的旧锚。
      *
      * <p><b>单一真源</b>: 小结入库 ({@link #postClerkOutput} 的 {@code intermediateBatchNo}) 与
      * 逐道保存 (option F: 纯半成品喂的非成品中间道产出定位) 必须使用<b>同一锚</b>, 故提为
      * 共享静态方法, 防两处派生逻辑漂移。null 段以 {@code 00000000} 占位。
      */
     static String clerkSemiAnchor(String planId, String productTypeId) {
-        return "CLK-SEMI-" + head8(planId) + "-" + head8(productTypeId);
+        return ClerkSemiAnchors.current(planId, productTypeId);
     }
 
     /**
@@ -36,13 +38,6 @@ public interface WipInventoryService {
     static String clerkHoldRef(String planId, String processCode, String clientRowId) {
         String ref = "PS:" + planId + ":" + processCode + ":" + clientRowId;
         return ref.length() > 160 ? ref.substring(0, 160) : ref;
-    }
-
-    private static String head8(String s) {
-        if (s == null) {
-            return "00000000";
-        }
-        return s.length() <= 8 ? s : s.substring(0, 8);
     }
 
     /**

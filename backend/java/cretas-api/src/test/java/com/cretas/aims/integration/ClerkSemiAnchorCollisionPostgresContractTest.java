@@ -1,0 +1,323 @@
+package com.cretas.aims.integration;
+
+import com.cretas.aims.dto.common.PageRequest;
+import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.MaterialConsumption;
+import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.ProductionReport;
+import com.cretas.aims.entity.ProductionInterimSettlement;
+import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.processentry.ProcessSheetRow;
+import com.cretas.aims.dto.production.ProductionPlanDTO;
+import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.entity.enums.PlanSourceType;
+import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.mapper.ProductionPlanMapper;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.MaterialConsumptionRepository;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.ProductionReportRepository;
+import com.cretas.aims.repository.ProductionInterimSettlementRepository;
+import com.cretas.aims.repository.ProcessSheetRowRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.service.ProductionPlanService;
+import com.cretas.aims.service.SchedulingService;
+import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
+import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
+import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
+import com.cretas.aims.service.production.SecondaryPlanFeedService;
+import com.cretas.aims.service.production.SettlementSemiStockingService;
+import com.cretas.aims.service.unit.UnitContractService;
+import com.cretas.aims.service.wip.ProductFamilyResolver;
+import com.cretas.aims.service.wip.ClerkSemiAnchors;
+import com.cretas.aims.service.wip.WipInventoryService;
+import com.cretas.aims.service.wip.WipLedgerEntries;
+import com.cretas.aims.service.wip.impl.WipInventoryServiceImpl;
+import com.cretas.aims.utils.ExcelUtil;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 真 PostgreSQL: 半成品锚只取计划 id 前 8 位时, 同厂两个计划会共用一行「成本待补」池 (PLAN-ANCHOR-COLLISION-1202)。
+ *
+ * <p>修法 (甲): 新锚用完整计划 id; 只属于本计划的旧锚存量照常可用; 撞了前缀的旧锚两个计划都不认。
+ * 停产判据 (canStop) 的撞前缀用例在 {@link PlanCancelAfterMaterialReturnPostgresContractTest}。
+ * 开关同该类, 跑在 java-gate-pr 的 PostgreSQL 车道。
+ */
+@SpringBootTest(classes = ClerkSemiAnchorCollisionPostgresContractTest.Runtime.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+        "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.sql.init.mode=never", "spring.jpa.show-sql=false",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
+        "management.endpoint.health.validate-group-membership=false",
+        "spring.datasource.hikari.data-source-properties.stringtype=unspecified",
+        "spring.datasource.hikari.maximum-pool-size=4"
+})
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class ClerkSemiAnchorCollisionPostgresContractTest {
+
+    private static final String F = "SANC-PG";
+    private static final String F2 = "SANC-PG-2";
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
+    @EntityScan("com.cretas.aims.entity")
+    @EnableJpaRepositories("com.cretas.aims.repository")
+    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
+            SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
+            com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl.class,
+            com.cretas.aims.service.scheduling.SchedulingResourceWriteLock.class,
+            // 取消之后收掉名下排程的级联 (#1579), 经切面挂在取消入口上 —— 与生产同一条接线
+            com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class,
+            com.cretas.aims.service.scheduling.CancelledPlanScheduleCascadeAspect.class,
+            // 开工: 与取消级联同一加锁顺序 (日计划 → 排程行)
+            com.cretas.aims.service.scheduling.impl.LineScheduleServiceImpl.class})
+    @org.springframework.context.annotation.EnableAspectJAutoProxy
+    static class Runtime { }
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> System.getenv("CRETAS_WORKFLOW_PG_USER"));
+        registry.add("spring.datasource.password",
+                () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+    }
+
+    @MockBean ProductionPlanMapper planMapper;
+    @MockBean SchedulingService schedulingService;
+    @MockBean ExcelUtil excelUtil;
+    @MockBean InventoryLowStockEventPublisher lowStockEvents;
+    @MockBean ProductFamilyResolver familyResolver;
+    @MockBean UnitContractService unitContractService;
+    @MockBean IntermediateOwnershipGuard ownershipGuard;
+    @MockBean com.cretas.aims.service.workprocess.WorkProcessTaskService workProcessTaskService;
+    @MockBean com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope processSecretLlmCostScope;
+    @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
+    @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
+    // 排程落库 (SchedulingPlanCrudServiceImpl) 的通知 / 懒加载依赖, 与 CancelledDayPlanReopenPostgresContractTest 同
+    @MockBean com.cretas.aims.service.NotificationService notificationService;
+    @MockBean com.cretas.aims.service.PushNotificationService pushNotificationService;
+    @MockBean com.cretas.aims.service.scheduling.core.WorkerAssignmentService workerAssignmentService;
+    @MockBean com.cretas.aims.service.scheduling.core.SchedulingAIService schedulingAIService;
+
+    @Autowired PlatformTransactionManager transactionManager;
+    @Autowired ProductionPlanRepository plans;
+    @Autowired SemiFinishedInventoryRepository semiFinished;
+    @Autowired WipInventoryService wip;
+
+    private TransactionTemplate tx;
+
+    @BeforeEach
+    void setUp() {
+        tx = new TransactionTemplate(transactionManager);
+    }
+
+    /**
+     * 同厂两个计划 id 前 8 位相同: A 留下「成本待补」池 (单位成本空) 后, B 定位到的是自己的锚, 领不到 A 的池、
+     * 读不到 A 的数; A 自己照常认领、核数 (必然发生的读数)。
+     */
+    @Test
+    void samePrefixInOneFactoryCannotClaimTheOtherPlansPendingPool() {
+        String prefix = randomPrefix("A");
+        String idA = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
+        String idB = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        assertThat(ClerkSemiAnchors.legacy(idA, "SFI-1")).as("前提: 旧锚相同")
+                .isEqualTo(ClerkSemiAnchors.legacy(idB, "SFI-1"));
+
+        String anchorA = resolve(F, idA);
+        pool(F, anchorA, "5");
+        String anchorB = resolve(F, idB);
+
+        assertThat(anchorA).isEqualTo(WipInventoryService.clerkSemiAnchor(idA, "SFI-1"));
+        assertThat(anchorB).isEqualTo(WipInventoryService.clerkSemiAnchor(idB, "SFI-1")).isNotEqualTo(anchorA);
+        // B 领不到 A 的池
+        assertThatThrownBy(() -> tx.executeWithoutResult(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, anchorB, BigDecimal.ONE)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("SFI_NOT_FOUND"));
+        // B 的折算 / 成本只看自己 (没有池 ⇒ 未知), 不借 A 的
+        assertThat(wip.resolveSemiFeedQtyInSourceUnit(F, anchorB, BigDecimal.ONE)).isNull();
+        assertThat(available(F, anchorA)).isEqualByComparingTo("5");
+        // 归属: 各认各的
+        assertThat(ClerkSemiAnchors.owner(plans, F, anchorA).planId()).isEqualTo(idA);
+        assertThat(ClerkSemiAnchors.owner(plans, F, anchorB).planId()).isEqualTo(idB);
+
+        // 必然发生: A 自己能领、核数
+        BigDecimal taken = tx.execute(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, anchorA, new BigDecimal("2")));
+        assertThat(taken).isEqualByComparingTo("2");
+        assertThat(available(F, anchorA)).isEqualByComparingTo("3");
+    }
+
+    /** 阴性对照: 前缀不同的计划, 定位到自己的锚、照常领用 (与修复前行为一样)。 */
+    @Test
+    void distinctPrefixesBehaveAsBefore() {
+        String idShort = plan(F, randomPrefix("S"));    // ≤ 8 位: 新旧锚格式本来就一样
+        String idLong = plan(F, randomPrefix("D") + "-" + UUID.randomUUID().toString().substring(24));
+        assertThat(WipInventoryService.clerkSemiAnchor(idShort, "SFI-1"))
+                .isEqualTo(ClerkSemiAnchors.legacy(idShort, "SFI-1"));
+        for (String id : List.of(idShort, idLong)) {
+            String anchor = resolve(F, id);
+            assertThat(anchor).isEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
+            pool(F, anchor, "4");
+            BigDecimal taken = tx.execute(s ->
+                    wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, anchor, BigDecimal.ONE));
+            assertThat(taken).isEqualByComparingTo("1");
+            assertThat(available(F, anchor)).isEqualByComparingTo("3");
+            assertThat(ClerkSemiAnchors.owner(plans, F, anchor).planId()).isEqualTo(id);
+        }
+    }
+
+    /** 存量兼容: 修复前按旧锚 (前 8 位) 建的本计划池, 本厂前缀只对应本计划 ⇒ 修复后本计划仍定位到它、能领用。 */
+    @Test
+    void legacyAnchorOwnedOnlyByThisPlanIsStillClaimedByIt() {
+        String id = plan(F, randomPrefix("L") + "-" + UUID.randomUUID().toString().substring(24));
+        String legacy = ClerkSemiAnchors.legacy(id, "SFI-1");
+        assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
+        pool(F, legacy, "6");
+
+        assertThat(resolve(F, id)).isEqualTo(legacy);
+        assertThat(ClerkSemiAnchors.owner(plans, F, legacy).planId()).isEqualTo(id);
+        String claimed = resolve(F, id);
+        BigDecimal taken = tx.execute(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, claimed, BigDecimal.ONE));
+        assertThat(taken).isEqualByComparingTo("1");
+        assertThat(available(F, legacy)).isEqualByComparingTo("5");
+    }
+
+    /** 旧锚撞了前缀: 认不出是谁的, 两个计划都不认 (各走新锚), 归属判定为「不唯一」。 */
+    @Test
+    void legacyAnchorSharedByTwoPlansIsClaimedByNeither() {
+        String prefix = randomPrefix("C");
+        String idA = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
+        String idB = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String legacy = ClerkSemiAnchors.legacy(idA, "SFI-1");
+        pool(F, legacy, "6");
+
+        assertThat(resolve(F, idA)).isEqualTo(WipInventoryService.clerkSemiAnchor(idA, "SFI-1"));
+        assertThat(resolve(F, idB)).isEqualTo(WipInventoryService.clerkSemiAnchor(idB, "SFI-1"));
+        ClerkSemiAnchors.Owner owner = ClerkSemiAnchors.owner(plans, F, legacy);
+        assertThat(owner.clerkAnchor()).isTrue();
+        assertThat(owner.resolved()).isFalse();
+        assertThat(available(F, legacy)).isEqualByComparingTo("6");
+    }
+
+    /** 跨厂: 别的厂有同前缀的计划和同名旧锚, 不影响本厂的认定, 也领不到对方的行。 */
+    @Test
+    void samePrefixInAnotherFactoryDoesNotInterfere() {
+        String prefix = randomPrefix("X");
+        String idHere = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
+        String idThere = plan(F2, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String legacy = ClerkSemiAnchors.legacy(idHere, "SFI-1");
+        assertThat(legacy).isEqualTo(ClerkSemiAnchors.legacy(idThere, "SFI-1"));
+        pool(F, legacy, "6");
+        pool(F2, legacy, "9");
+
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idHere)).isTrue();
+        assertThat(resolve(F, idHere)).isEqualTo(legacy);
+        assertThat(ClerkSemiAnchors.owner(plans, F, legacy).planId()).isEqualTo(idHere);
+        assertThat(ClerkSemiAnchors.owner(plans, F2, legacy).planId()).isEqualTo(idThere);
+        String claimed = resolve(F, idHere);
+        tx.executeWithoutResult(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, claimed, BigDecimal.ONE));
+        assertThat(available(F, legacy)).isEqualByComparingTo("5");
+        assertThat(available(F2, legacy)).as("对方厂的行不动").isEqualByComparingTo("9");
+        // 对方厂新锚上的行, 在本厂领不到
+        String newThere = WipInventoryService.clerkSemiAnchor(idThere, "SFI-1");
+        pool(F2, newThere, "2");
+        assertThatThrownBy(() -> tx.executeWithoutResult(s ->
+                wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, newThere, BigDecimal.ONE)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("SFI_NOT_FOUND"));
+        assertThat(available(F2, newThere)).isEqualByComparingTo("2");
+    }
+
+    private String resolve(String factoryId, String planId) {
+        return ClerkSemiAnchors.resolve(semiFinished, plans, factoryId, planId, "SFI-1");
+    }
+
+    private static String randomPrefix(String lead) {
+        return lead + UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+    }
+
+    private String plan(String factoryId, String id) {
+        return tx.execute(s -> {
+            ProductionPlan plan = new ProductionPlan();
+            plan.setId(id);
+            plan.setFactoryId(factoryId);
+            plan.setPlanNumber("SANC-" + UUID.randomUUID().toString().substring(0, 8));
+            plan.setProductTypeId("FG-1");
+            plan.setPlannedQuantity(BigDecimal.ONE);
+            plan.setPlannedUnit("kg");
+            plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
+            plan.setCreatedBy(7L);
+            plan.setPlanSourceType("NORMAL");
+            plan.setSourceType(PlanSourceType.SAFETY_STOCK);
+            return plans.save(plan).getId();
+        });
+    }
+
+    /** 一个「成本待补」池: 单位成本空。 */
+    private void pool(String factoryId, String anchor, String qty) {
+        BigDecimal q = new BigDecimal(qty);
+        tx.executeWithoutResult(s -> semiFinished.save(SemiFinishedInventory.builder().factoryId(factoryId)
+                .productTypeId("SFI-1").intermediateBatchNo(anchor).unit("kg")
+                .status(SemiFinishedInventory.Status.AVAILABLE).processOrder(1)
+                .producedQuantity(q).consumedQuantity(BigDecimal.ZERO).availableQuantity(q).build()));
+    }
+
+    private BigDecimal available(String factoryId, String anchor) {
+        return semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor)
+                .orElseThrow().computeBalance();
+    }
+}

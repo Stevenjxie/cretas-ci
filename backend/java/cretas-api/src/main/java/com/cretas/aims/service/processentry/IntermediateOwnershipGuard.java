@@ -169,22 +169,18 @@ public class IntermediateOwnershipGuard {
      * 不是这种锚 (旧调用) ⇒ 公司自有。
      */
     public Owner ofClerkAnchor(String factoryId, String anchor) {
-        if (anchor == null || !anchor.startsWith(CLERK_ANCHOR_PREFIX)) {
-            return Owner.COMPANY;
+        // 新锚按完整计划 id 认, 旧锚 (前 8 位) 本厂只命中一个才认 (PLAN-ANCHOR-COLLISION-1202)
+        com.cretas.aims.service.wip.ClerkSemiAnchors.Owner owner =
+                com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepository, factoryId, anchor);
+        if (!owner.clerkAnchor()) {
+            return Owner.COMPANY;   // 不是逐道录入锚 / 计划 id 为空时造锚的占位段
         }
-        String rest = anchor.substring(CLERK_ANCHOR_PREFIX.length());
-        int dash = rest.indexOf('-');
-        String planPrefix = dash >= 0 ? rest.substring(0, dash) : rest;
-        if (planPrefix.isEmpty() || "00000000".equals(planPrefix)) {
-            return Owner.COMPANY;   // 计划 id 为空时造锚的占位段
-        }
-        java.util.List<ProductionPlan> plans = planRepository.findByFactoryIdAndIdStartingWith(factoryId, planPrefix);
-        if (plans == null || plans.size() != 1) {
+        if (!owner.resolved()) {
             throw new BusinessException(409, "半成品批次 " + anchor + " 对应的计划不唯一, 不能判断归属")
                     .withCode(CODE_CONTEXT_REQUIRED)
                     .withHint("请联系管理员核对该半成品批次属于哪个生产计划");
         }
-        return ofPlan(plans.get(0));
+        return ofPlan(owner.plan());
     }
 
     static final String CLERK_ANCHOR_PREFIX = "CLK-SEMI-";

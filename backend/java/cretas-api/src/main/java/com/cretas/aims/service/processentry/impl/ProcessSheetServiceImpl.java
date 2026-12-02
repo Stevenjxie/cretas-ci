@@ -5534,7 +5534,9 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
     private String postSfiOutput(String factoryId, String planId, ProcessSheetRowRequest req,
                                  BigDecimal outUnitCost) {
-        String anchor = WipInventoryService.clerkSemiAnchor(planId, req.getProductTypeId());
+        // 本计划自己的锚 (完整计划 id; 只属于本计划的旧锚继续用) —— PLAN-ANCHOR-COLLISION-1202
+        String anchor = com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(
+                wipRepo, productionPlanRepository, factoryId, planId, req.getProductTypeId());
         BigDecimal outQty = req.getOutputQuantity();
         // postClerkOutput: inQty≤0 → no-op (saveRow 上游 gate 已保证 output>0)。
         wipInventoryService.postClerkOutput(factoryId, anchor, req.getProductTypeId(),
@@ -5556,7 +5558,8 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                 || beforeReq.getOutputQuantity().signum() <= 0) {
             return; // 旧行无产出 (理论上 SAVED_SFI 必有 output>0, 防御性跳过)
         }
-        String anchor = WipInventoryService.clerkSemiAnchor(planId, beforeReq.getProductTypeId());
+        String anchor = com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(
+                wipRepo, productionPlanRepository, factoryId, planId, beforeReq.getProductTypeId());
         BigDecimal qty = beforeReq.getOutputQuantity();
         BigDecimal oldUnitCost = Boolean.TRUE.equals(beforeReq.getMultiOutputMember()) && beforeReq.getCostAllocationBasis() != null
                 ? unitPrice(beforeReq.getAllocatedCost(), qty)

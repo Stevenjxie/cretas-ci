@@ -214,9 +214,14 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     }
 
     private Fixture startedPlanWithReportConsumptionAndReturns() {
+        return startedPlanWithReportConsumptionAndReturns(null);
+    }
+
+    /** {@code planId} null = 随机 UUID (与生产同形); 给定 = 用这个 id (撞前缀用例)。 */
+    private Fixture startedPlanWithReportConsumptionAndReturns(String planId) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         return tx.execute(state -> {
-            ProductionPlan plan = startedStockPlan(suffix);
+            ProductionPlan plan = startedStockPlan(suffix, planId);
             ProductionBatch batch = startedBatch(plan);
 
             MaterialConsumption used = consumption(plan.getId(), batch.getId(), "1.000", "RAW_MATERIAL", "报工消耗");
@@ -231,11 +236,15 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     }
 
     private ProductionPlan startedStockPlan(String suffix) {
+        return startedStockPlan(suffix, null);
+    }
+
+    private ProductionPlan startedStockPlan(String suffix, String planId) {
         ProductionPlan plan = new ProductionPlan();
-        // 与生产同形 (UUID)。⛔ 不要用 "PLAN-" + 8 位: 半成品锚点 clerkSemiAnchor 只取计划 id 前 8 位,
+        // 与生产同形 (UUID)。⛔ 不要用 "PLAN-" + 8 位: 旧半成品锚点 (ClerkSemiAnchors.legacy) 只取计划 id 前 8 位 (新锚已用完整 id),
         // "PLAN-xxx" 只剩 3 位随机 (4096 种), 本类别的用例留下的「成本待补」半成品池会按同一锚点被别的计划认领,
         // 零成品 + 成本未证实的计划于是 canStop=true (INTEG-1300 pg 分片 1 的 [2] 红, 强制撞前缀可稳定复现)。
-        plan.setId(UUID.randomUUID().toString());
+        plan.setId(planId != null ? planId : UUID.randomUUID().toString());
         plan.setFactoryId(F);
         plan.setPlanNumber("PCMR-" + suffix);
         plan.setProductTypeId("FG-1");
@@ -697,7 +706,13 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     }
 
     private Fixture postedStockPlan(boolean finished, Map<String, Object> summary, String sessionFactory) {
-        Fixture f = startedPlanWithReportConsumptionAndReturns();
+        return postedStockPlan(finished, summary, sessionFactory, null, WipInventoryService::clerkSemiAnchor);
+    }
+
+    /** {@code rowAnchor}: 逐道行上落的锚 (旧数据用旧锚格式)。 */
+    private Fixture postedStockPlan(boolean finished, Map<String, Object> summary, String sessionFactory,
+                                    String planId, java.util.function.BinaryOperator<String> rowAnchor) {
+        Fixture f = startedPlanWithReportConsumptionAndReturns(planId);
         reverseReportConsumption(f);
         assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(
                 F, WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1")))
@@ -710,7 +725,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             row.setPlanId(f.planId());
             row.setProcessCode("SEASON");
             row.setClientRowId("report-1");
-            row.setBatchNumber(WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1"));
+            row.setBatchNumber(rowAnchor.apply(f.planId(), "SFI-1"));
             row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
             row.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
             row.setInterimSettledAt(postedAt);
@@ -726,6 +741,74 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         });
         when(planMapper.toDTO(any(ProductionPlan.class))).thenAnswer(call -> new ProductionPlanDTO());
         return f;
+    }
+
+    /**
+     * PLAN-ANCHOR-COLLISION-1202: 同厂两个计划 id 前 8 位相同。A 留下一个「成本待补」半成品池 (唯一一笔入库, 单位成本空),
+     * B 的停产判据只能看 B 自己 —— 不能把 A 的池当成 B 的产出来下判据。
+     * 必然发生的读数: A 自己的判据指名 A 的锚 (A 能正常认到自己的池)。
+     */
+    @Test
+    void aPlanSharingTheFirstEightCharactersDoesNotJudgeStopByAnotherPlansPendingPool() {
+        String prefix = "PA" + UUID.randomUUID().toString().substring(0, 6);
+        String idA = prefix + "-aaaa-" + UUID.randomUUID().toString().substring(24);
+        String idB = prefix + "-bbbb-" + UUID.randomUUID().toString().substring(24);
+        assertThat(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(idA, "SFI-1"))
+                .as("前提: 两个计划的旧锚 (前 8 位) 相同, 修复前会共用一个池")
+                .isEqualTo(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(idB, "SFI-1"));
+        Fixture a = postedStockPlan(false, Map.of("finishedQuantity", 0), F, idA, WipInventoryService::clerkSemiAnchor);
+        String anchorA = WipInventoryService.clerkSemiAnchor(idA, "SFI-1");
+        pendingCostPool(F, anchorA);
+        Fixture b = postedStockPlan(false, Map.of("finishedQuantity", 0), F, idB, WipInventoryService::clerkSemiAnchor);
+        String anchorB = WipInventoryService.clerkSemiAnchor(idB, "SFI-1");
+
+        assertThat(anchorB).isNotEqualTo(anchorA);
+        // A: 自己的池被认到, 判据指名 A 的锚
+        assertStopBlocked(a, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", anchorA);
+        // B: 只看自己 —— 没有池, 落到「成本是否已完整归集」, 不提 A 的锚
+        assertStopBlocked(b, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
+        assertThat(listedPlan(b).getStopBlockedReason()).doesNotContain(anchorA);
+        // A 的池原样: 一笔入库, 没被 B 动过
+        assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchorA))
+                .get().extracting(SemiFinishedInventory::getAvailableQuantity)
+                .satisfies(q -> assertThat(q).isEqualByComparingTo(BigDecimal.ONE));
+        assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchorB)).isEmpty();
+    }
+
+    /** 阴性对照: 前 8 位不同的计划, 判据照旧指名自己的锚。 */
+    @Test
+    void aPlanWithADistinctPrefixStillJudgesStopByItsOwnPool() {
+        String id = "PD" + UUID.randomUUID().toString().substring(0, 6) + "-" + UUID.randomUUID().toString().substring(24);
+        Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F, id, WipInventoryService::clerkSemiAnchor);
+        String anchor = WipInventoryService.clerkSemiAnchor(id, "SFI-1");
+        pendingCostPool(F, anchor);
+        assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", anchor);
+    }
+
+    /**
+     * 存量兼容: 修复前按旧锚 (计划 id 前 8 位) 建的本计划池, 本厂前 8 位只对应本计划 ⇒ 仍按本计划的池下判据。
+     * 同前缀另有一个计划时旧锚认不出是谁的, 两个都不认 (见 ClerkSemiAnchorCollisionPostgresContractTest)。
+     */
+    @Test
+    void aLegacyEightCharacterAnchorOwnedOnlyByThisPlanStillJudgesStop() {
+        String id = "PL" + UUID.randomUUID().toString().substring(0, 6) + "-" + UUID.randomUUID().toString().substring(24);
+        Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F, id,
+                com.cretas.aims.service.wip.ClerkSemiAnchors::legacy);
+        String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(id, "SFI-1");
+        assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
+        pendingCostPool(F, legacy);
+        assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", legacy);
+    }
+
+    /** 一个「成本待补」池: 唯一一笔逐道入库, 单位成本空。 */
+    private void pendingCostPool(String factoryId, String anchor) {
+        tx.executeWithoutResult(ignored -> {
+            var stock = semiFinished.save(SemiFinishedInventory.builder().factoryId(factoryId)
+                    .productTypeId("SFI-1").intermediateBatchNo(anchor).unit("kg")
+                    .status(SemiFinishedInventory.Status.AVAILABLE)
+                    .producedQuantity(BigDecimal.ONE).availableQuantity(BigDecimal.ONE).build());
+            semiLedger.save(WipLedgerEntries.clerkProductionRow(factoryId, stock, BigDecimal.ONE, null, 7L));
+        });
     }
 
     private void assertStopBlocked(Fixture f, String code, String expectedText) {

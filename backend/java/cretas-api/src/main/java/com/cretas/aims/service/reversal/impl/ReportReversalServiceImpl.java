@@ -2004,7 +2004,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         String anchor = row.getBatchNumber();
         BigDecimal quantity = output.getOutputQuantity();
         if (wipInventoryService == null || anchor == null || output.getProductTypeId() == null
-                    || !anchor.equals(WipInventoryService.clerkSemiAnchor(row.getPlanId(), output.getProductTypeId()))
+                    || !(anchor.equals(WipInventoryService.clerkSemiAnchor(row.getPlanId(), output.getProductTypeId()))
+                        || anchor.equals(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(row.getPlanId(), output.getProductTypeId())))
                     || !positive(quantity) || !Boolean.TRUE.equals(output.getMultiOutputMember())
                     || output.getCostAllocationBasis() == null) {
             throw malformedWipTransaction(ErrorMessages.text("reportReversal.clerkOutputUnverified",

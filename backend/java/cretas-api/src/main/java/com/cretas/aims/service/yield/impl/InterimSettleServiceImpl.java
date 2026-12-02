@@ -100,6 +100,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
 
     @Autowired(required = false)
     private ProductPackagingSpecRepository productPackagingSpecRepository;
+    /** 定位本计划半成品锚时查旧锚存量 (PLAN-ANCHOR-COLLISION-1202); 未接 ⇒ 只用新锚。 */
+    @Autowired(required = false)
+    private com.cretas.aims.repository.SemiFinishedInventoryRepository sfiAnchorRepository;
     private final ProductTypeRepository productTypeRepository;
     private final WipInventoryService wipInventoryService;
     /** ①c 成品作投料来源 — FG 严格扣减 (loud-fail) + 成本传导读取。与 SFI 投料平行。 */
@@ -408,7 +411,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                     srcProductType = ur.req.getProductTypeId(); // 链内单品回退
                 }
                 if (feed.signum() > 0) {
-                    String outAnchor = semiAnchor(planId, srcProductType);
+                    String outAnchor = semiAnchor(factoryId, planId, srcProductType);
                     wipInventoryService.consumeClerkSemi(factoryId, outAnchor, feed);
                     semiOutQuantity = semiOutQuantity.add(feed);
                     sfiOutAnchorDetail.add(qtyDetail("anchor", outAnchor, feed));
@@ -473,7 +476,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             //   net 与 withinFeed 同单价, withinFeed 部分的成本经在制 WIP 消耗边继承给下游道, 不双计)。
             //   诚实 null: 任一 SFI 投料 unitCost 未知 → outputUnitCost 为 null (postClerkOutput 不摊假成本)。
             BigDecimal outputUnitCost = computeOutputUnitCost(factoryId, ur, outQty, laborRate);
-            String inAnchor = semiAnchor(planId, ur.req.getProductTypeId());
+            String inAnchor = semiAnchor(factoryId, planId, ur.req.getProductTypeId());
             // processOrder: 产出此 SFI 的道序 (持久化行 ur.row) → 传给锚, picker 阶段可见性过滤依赖它。
             //   锚跨多道/多次小结 → postClerkOutput 内取 MIN (最早道)。历史行 processOrder 可空, 容忍。
             wipInventoryService.postClerkOutput(factoryId,
@@ -1018,8 +1021,10 @@ public class InterimSettleServiceImpl implements InterimSettleService {
      * <p>委托共享单一真源 {@link WipInventoryService#clerkSemiAnchor} —— 逐道保存 (option F 纯 SFI
      * 中间道产出定位) 与本处小结入库必须用同一锚, 集中派生防漂移。
      */
-    private String semiAnchor(String planId, String productTypeId) {
-        return WipInventoryService.clerkSemiAnchor(planId, productTypeId);
+    private String semiAnchor(String factoryId, String planId, String productTypeId) {
+        // 完整计划 id 的新锚; 只属于本计划的旧锚 (前 8 位) 存量行继续用 —— PLAN-ANCHOR-COLLISION-1202
+        return com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(
+                sfiAnchorRepository, planRepository, factoryId, planId, productTypeId);
     }
 
     /** 前序各次小结 summary.semiInBatchNumbers 并集 (本次之前已入库的半成品 batchNumber). */
