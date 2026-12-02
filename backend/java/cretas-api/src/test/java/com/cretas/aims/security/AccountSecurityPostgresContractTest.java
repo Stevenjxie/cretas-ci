@@ -123,7 +123,10 @@ import static org.mockito.Mockito.when;
         PlatformFactoryControlAuthority.class, ExcelUtil.class, BomRecipeRepository.class,
         BomRecipeItemRepository.class, ProductProcessWorkflowRepository.class, BomVersionRepository.class,
         ProductionBatchRepository.class, ProductionPlanRepository.class, FactoryMaterialRequisitionRepository.class,
-        PurchaseOrderRepository.class, EquipmentAlertRepository.class
+        PurchaseOrderRepository.class, EquipmentAlertRepository.class,
+        // The shared Harness imports RequestAuditInterceptor (658d259f22); keep it in the real HTTP chain and
+        // stub only its log sink, as the sibling AccountSecurityTomcatSupport does.
+        com.cretas.aims.service.datacenter.OperationLogService.class
 })
 class AccountSecurityPostgresContractTest {
     private static final String SCHEMA = "account_security_" + UUID.randomUUID().toString().replace("-", "");
