@@ -41,6 +41,9 @@ import org.hibernate.annotations.Where;
 @Where(clause = "deleted_at IS NULL")
 public class AIAuditLog extends BaseEntity {
 
+    /** question_type of the per-turn row on the AI main path (/execute, /execute/stream); AI-TURN-AUDIT-ROW-1202. */
+    public static final String QUESTION_TYPE_AI_TURN = "AI_TURN";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -73,6 +76,12 @@ public class AIAuditLog extends BaseEntity {
      */
     @Column(name = "question_type", nullable = false, length = 20)
     private String questionType;
+
+    /**
+     * 本轮落到的意图码 (只在 question_type = AI_TURN 的每轮行上填; 没识别出意图为空)。AI-TURN-AUDIT-ROW-1202
+     */
+    @Column(name = "intent_code", length = 100)
+    private String intentCode;
 
     /**
      * 用户问题内容（follow-up时记录）

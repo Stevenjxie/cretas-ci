@@ -2753,6 +2753,7 @@ public class SseStreamingService {
         IntentExecuteResponse streamed = lastStreamedResult.remove(emitter);
         String resolvedIntent = streamedIntentCode.remove(emitter);
         String completeStatus = streamedCompleteStatus.remove(emitter);
+        recordStreamedTurnAuditRow(factoryId, userId, streamed, resolvedIntent, startedNanos);
         if (factoryTraceRecorder == null || streamed == null) {
             return;
         }
@@ -2762,6 +2763,31 @@ public class SseStreamingService {
         }
         factoryTraceRecorder.record(factoryId, userId, userRole, streamed,
                 (System.nanoTime() - startedNanos) / 1_000_000L, resolvedIntent);
+    }
+
+    /** AI-TURN-AUDIT-ROW-1202: per-turn ai_audit_logs row; null = 不记 (部分上下文 / 单测直接构造)。 */
+    @Autowired(required = false)
+    private com.cretas.aims.ai.audit.AiTurnAuditRowWriter turnAuditRowWriter;
+
+    /**
+     * AI-TURN-AUDIT-ROW-1202: one ai_audit_logs row (question_type AI_TURN) per streamed turn, written on the
+     * worker while it still carries the request's turn (tools / model calls). Never throws.
+     */
+    private void recordStreamedTurnAuditRow(String factoryId, Long userId, IntentExecuteResponse streamed,
+                                            String resolvedIntent, long startedNanos) {
+        if (turnAuditRowWriter == null) {
+            return;
+        }
+        try {
+            String intentCode = streamed != null && streamed.getIntentCode() != null
+                    ? streamed.getIntentCode() : resolvedIntent;
+            turnAuditRowWriter.record(factoryId, userId, intentCode, streamed == null ? null : streamed.getSessionId(),
+                    com.cretas.aims.ai.audit.AiTurnAuditRowWriter.succeeded(streamed),
+                    (System.nanoTime() - startedNanos) / 1_000_000L);
+        } catch (RuntimeException e) {
+            log.warn("[ai-turn-audit] 流式每轮审计行失败 (不影响回答): factory={}, reason={}",
+                    factoryId, e.getClass().getSimpleName());
+        }
     }
 
     private IntentExecuteResponse buildValidationFailureResponse(LlmSchemaValidationException e) {
