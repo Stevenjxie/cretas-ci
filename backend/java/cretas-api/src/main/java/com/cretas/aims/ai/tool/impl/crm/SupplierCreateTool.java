@@ -17,6 +17,11 @@ public class SupplierCreateTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_create";
@@ -88,7 +93,7 @@ public class SupplierCreateTool extends AbstractBusinessTool {
         request.setSuppliedMaterials(getString(params, "suppliedMaterials"));
 
         Long userId = getLong(context, "userId");
-        SupplierDTO supplier = supplierService.createSupplier(factoryId, request, userId);
+        SupplierDTO supplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.createSupplier(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("supplier", supplier);

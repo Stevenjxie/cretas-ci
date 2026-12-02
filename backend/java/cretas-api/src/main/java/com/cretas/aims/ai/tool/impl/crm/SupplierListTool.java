@@ -29,6 +29,11 @@ public class SupplierListTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_list";
@@ -98,7 +103,7 @@ public class SupplierListTool extends AbstractBusinessTool {
             pageRequest.setStatus(status);
         }
 
-        PageResponse<SupplierDTO> pageResponse = supplierService.getSupplierList(factoryId, pageRequest);
+        PageResponse<SupplierDTO> pageResponse = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierPage(supplierService.getSupplierList(factoryId, pageRequest), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 

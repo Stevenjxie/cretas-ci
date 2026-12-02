@@ -18,6 +18,11 @@ public class CustomerCreateTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Autowired
     private CustomerRepository customerRepository;
 
@@ -84,7 +89,7 @@ public class CustomerCreateTool extends AbstractBusinessTool {
         request.setType(getString(params, "type"));
 
         Long userId = getLong(context, "userId");
-        CustomerDTO customer = customerService.createCustomer(factoryId, request, userId);
+        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.createCustomer(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("customer", customer);

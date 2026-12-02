@@ -5,6 +5,7 @@ import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.SkuAssemblyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,7 @@ public class SkuAssembleTool extends AbstractBusinessTool {
     @Autowired private SkuAssemblyService skuAssemblyService;
     @Autowired private ProductTypeRepository productTypeRepository;
     @Autowired private CustomerRepository customerRepository;
+    @Autowired private BusinessRowScope businessRowScope;
 
     @Override
     public String getToolName() { return "sku_assemble"; }
@@ -85,32 +87,39 @@ public class SkuAssembleTool extends AbstractBusinessTool {
         }
 
         // 解析客户
+        // 🔴 SEC-CUSTSTATS-SKU-1201: 客户只能在调用者的数据范围内解析 (与其它 AI 工具同一判定
+        //    BusinessRowScope.recordAccessForExecution(...).creatorIds() + BusinessRowScope.isCustomerVisible)。
+        //    原来按名字片段双向 contains 在全厂活跃客户里取第一个, 显式 customerId 也不查范围; 客户名会
+        //    写进 SKU 编码/名称并回给调用者, 等于范围外的账号能绑定并得知它看不见的客户。
+        //    现在: 显式 id 不可见 → 与不存在同一措辞; 名字只认可见范围内的**完整名称且唯一**。
+        //    🔴 SEC-CUSTOMER-ROSTER-REMAINING-PATHS-20260906 仍然成立: 失败分支不回任何客户名单。
+        //    原来的 activeCustomerCount (全厂活跃客户数) 去掉: 对范围受限的账号它是范围外的数据,
+        //    对建 SKU 也没有用处。
         String customerId = getString(params, "customerId");
-        if (customerId == null) {
-            String customerName = getString(params, "customerName");
-            if (customerName != null) {
-                List<Customer> customers = customerRepository.findByFactoryIdAndIsActive(factoryId, true);
-                Optional<Customer> match = customers.stream()
-                        .filter(c -> c.getName().contains(customerName) || customerName.contains(c.getName()))
-                        .findFirst();
-                if (match.isPresent()) {
-                    customerId = match.get().getId();
-                } else {
-                    // 🔴 SEC-CUSTOMER-ROSTER-REMAINING-PATHS-20260906: 这里原本返回
-                    //    availableCustomers = 全部活跃客户的**名字列表** —— 一次
-                    //    customerName="zzz" 的失败匹配就是一份完整客户名录, 而本工具
-                    //    (sku_assemble) 不在任何名单门后面。
-                    //    owner 2026-09-06 裁定「客户名单只有 销售/财务/工厂管理员/运营 能看」。
-                    //    ⛔ 修法**不是**给整个工具挂上销售/财务权限码 —— 那会改变「谁能建 SKU」
-                    //    这件与裁定无关的事 (没有任何裁定支持那个收紧)。
-                    //    最窄的修法是把泄漏本身去掉: 只回一个计数 + 指向已带门的 customer_list。
-                    return buildSimpleResult("未找到客户: " + customerName,
-                        Map.of("activeCustomerCount", customers.size(),
-                               "actionHint", "请提供 customerId; 或先用 customer_list 查客户名单"
-                                       + "(该工具需 销售/财务 读权限 —— owner 2026-09-06 裁定)"));
+        String customerName = getString(params, "customerName");
+        boolean hasId = customerId != null && !customerId.isBlank();
+        boolean hasName = customerName != null && !customerName.isBlank();
+        if (hasId || hasName) {
+            List<Long> owners = businessRowScope.recordAccessForExecution(
+                    factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            if (hasId) {
+                Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId).orElse(null);
+                if (!BusinessRowScope.isCustomerVisible(factoryId, customer, owners)) {
+                    return customerNotResolved();
                 }
+            } else {
+                String wanted = customerName.trim();
+                List<Customer> matches = customerRepository.findByFactoryIdAndIsActive(factoryId, true).stream()
+                        .filter(c -> wanted.equals(c.getName()))
+                        .filter(c -> BusinessRowScope.isCustomerVisible(factoryId, c, owners))
+                        .collect(Collectors.toList());
+                if (matches.size() != 1) {
+                    return customerNotResolved();
+                }
+                customerId = matches.get(0).getId();
             }
-            // customerId can be null (optional for some factories)
+        } else {
+            customerId = null; // customerId can be null (optional for some factories)
         }
 
         String recipeVersion = getString(params, "recipeVersion");
@@ -129,6 +138,15 @@ public class SkuAssembleTool extends AbstractBusinessTool {
 
         return buildSimpleResult("SKU创建成功: " + sku.getCode(), result);
     }
+
+    /** Same reply for "does not exist", "outside your scope", "not an exact unique name": no roster, no count. */
+    private Map<String, Object> customerNotResolved() {
+        return buildSimpleResult(CUSTOMER_NOT_RESOLVED,
+                Map.of("actionHint", "请提供 customerId 或客户完整名称; 或先用 customer_list 查客户名单"
+                        + "(该工具需 销售/财务 读权限 —— owner 2026-09-06 裁定)"));
+    }
+
+    static final String CUSTOMER_NOT_RESOLVED = "未找到可访问的客户";
 
     /**
      * 与 App 的 SKU 组装接口 ProductTypeController#assembleSku 同门 (production:read_write | rd:read_write):

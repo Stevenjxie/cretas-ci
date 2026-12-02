@@ -28,6 +28,11 @@ public class SupplierRankingTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_ranking";
@@ -108,7 +113,7 @@ public class SupplierRankingTool extends AbstractBusinessTool {
         Boolean includeRatingDistribution = getBoolean(params, "includeRatingDistribution", false);
 
         // 获取所有活跃供应商
-        List<SupplierDTO> suppliers = supplierService.getActiveSuppliers(factoryId);
+        List<SupplierDTO> suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         if (suppliers == null) {
             suppliers = Collections.emptyList();

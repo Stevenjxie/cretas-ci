@@ -60,7 +60,9 @@ public class ArApAmountAccess {
     }
 
     private Decision currentCounterparty(String factoryId) {
-        var actor = AuthenticatedActor.fromCurrentRequest().orElse(null);
+        // Inside an HTTP request this is exactly the request actor; on an AI tool worker it is the
+        // gateway's trusted actor (SEC-CUSTSTATS-1201), so customer_stats gets the web's decision.
+        var actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
         return refreshForActor(factoryId, actor, true);
     }
 

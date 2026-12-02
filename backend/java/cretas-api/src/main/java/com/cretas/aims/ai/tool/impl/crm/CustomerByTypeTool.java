@@ -28,6 +28,11 @@ public class CustomerByTypeTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "customer_by_type";
@@ -108,7 +113,7 @@ public class CustomerByTypeTool extends AbstractBusinessTool {
 
         List<CustomerDTO> customers;
         if (type != null && !type.trim().isEmpty()) {
-            customers = customerService.getCustomersByType(factoryId, type);
+            customers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getCustomersByType(factoryId, type), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
         } else {
             // 如果未指定类型，返回客户类型分布
             Map<String, Long> distribution = customerService.getCustomerTypeDistribution(factoryId);

@@ -112,6 +112,11 @@ public class CustomerController {
     @org.springframework.beans.factory.annotation.Autowired
     private BusinessRowScope counterpartyRowScope;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: the AR/AP decision every {@code CustomerDTO} response is projected with. */
+    private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
+        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+    }
+
     // ================================================================
     // owner 裁定 (2026-09-06) 的四个权限码 —— 客户名单可见性的**唯一**口径。
     //
@@ -172,7 +177,7 @@ public class CustomerController {
 
         log.info("创建客户: factoryId={}, name={}", factoryId, request.getName());
         CustomerDTO customer = customerService.createCustomer(factoryId, request, userId.longValue());
-        return ApiResponse.success("客户创建成功", customer);
+        return ApiResponse.success("客户创建成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -193,7 +198,7 @@ public class CustomerController {
 
         log.info("更新客户: factoryId={}, customerId={}", factoryId, customerId);
         CustomerDTO customer = customerService.updateCustomer(factoryId, customerId, request);
-        return ApiResponse.success("客户更新成功", customer);
+        return ApiResponse.success("客户更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -236,7 +241,7 @@ public class CustomerController {
             @PathVariable @NotBlank String customerId) {
 
         CustomerDTO customer = customerService.getCustomerById(factoryId, customerId);
-        return ApiResponse.success(customer);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -309,7 +314,7 @@ public class CustomerController {
         String effectiveKeyword = keyword != null && !keyword.isBlank() ? keyword : name;
         PageResponse<CustomerDTO> response = customerService.getCustomerList(
                 factoryId, pageRequest, effectiveKeyword, customerStatus, importance, source);
-        return ApiResponse.success(response);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerPage(response, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -346,7 +351,7 @@ public class CustomerController {
             @PathVariable @NotBlank String factoryId) {
 
         List<CustomerDTO> customers = customerService.getActiveCustomers(factoryId);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -432,7 +437,7 @@ public class CustomerController {
             @RequestParam @NotBlank String keyword) {
 
         List<CustomerDTO> customers = customerService.searchCustomersByName(factoryId, keyword);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -452,7 +457,7 @@ public class CustomerController {
             @RequestParam @NotBlank String type) {
 
         List<CustomerDTO> customers = customerService.getCustomersByType(factoryId, type);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -471,7 +476,7 @@ public class CustomerController {
             @RequestParam @NotBlank String industry) {
 
         List<CustomerDTO> customers = customerService.getCustomersByIndustry(factoryId, industry);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -538,7 +543,7 @@ public class CustomerController {
         log.info("切换客户状态: factoryId={}, customerId={}, isActive={}",
                 factoryId, customerId, activeStatus);
         CustomerDTO customer = customerService.toggleCustomerStatus(factoryId, customerId, activeStatus);
-        return ApiResponse.success("客户状态更新成功", customer);
+        return ApiResponse.success("客户状态更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -560,7 +565,7 @@ public class CustomerController {
         log.info("更新客户评级: factoryId={}, customerId={}, rating={}",
                 factoryId, customerId, rating);
         CustomerDTO customer = customerService.updateCustomerRating(factoryId, customerId, rating, notes);
-        return ApiResponse.success("客户评级更新成功", customer);
+        return ApiResponse.success("客户评级更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -580,7 +585,7 @@ public class CustomerController {
         log.info("更新客户信用额度: factoryId={}, customerId={}, creditLimit={}",
                 factoryId, customerId, creditLimit);
         CustomerDTO customer = customerService.updateCreditLimit(factoryId, customerId, creditLimit);
-        return ApiResponse.success("信用额度更新成功", customer);
+        return ApiResponse.success("信用额度更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -600,7 +605,7 @@ public class CustomerController {
         log.info("更新客户当前余额: factoryId={}, customerId={}, balance={}",
                 factoryId, customerId, balance);
         CustomerDTO customer = customerService.updateCurrentBalance(factoryId, customerId, balance);
-        return ApiResponse.success("客户余额更新成功", customer);
+        return ApiResponse.success("客户余额更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -697,7 +702,9 @@ public class CustomerController {
         // 只处理 JSON body, 不 walk byte[] Excel — chat2 PR #450 sweep matrix marked this
         // endpoint vulnerable (creditLimit + currentBalance cols 9/10). Mirror PR #450 pattern:
         // resolve user, gate via PermissionService, pass mask flag to service.
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        // SEC-COUNTERPARTY-FIELDS-1202: 导出不得比 JSON 宽 —— 看不到整厂应收的人, 信用额度/当前余额列同样打 '—'.
+        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization)
+                || !counterpartyAccess(factoryId).wholeFactory();
 
         log.info("导出客户列表: factoryId={}, maskPrice={}", factoryId, maskPrice);
         byte[] excelBytes = customerService.exportCustomerList(factoryId, maskPrice);
@@ -781,6 +788,11 @@ public class CustomerController {
         try {
             com.cretas.aims.dto.common.ImportResult<CustomerDTO> result =
                     customerService.importCustomersFromExcel(factoryId, file.getInputStream(), actor.id());
+            // SEC-COUNTERPARTY-FIELDS-1202: 回显的客户行与列表同一投影.
+            if (result != null && result.getSuccessData() != null) {
+                result.setSuccessData(CounterpartyStatisticsResponse.customerRows(
+                        result.getSuccessData(), counterpartyAccess(factoryId)));
+            }
 
             if (result.getIsFullSuccess()) {
                 log.info("客户批量导入完全成功: factoryId={}, count={}", factoryId, result.getSuccessCount());
@@ -820,7 +832,8 @@ public class CustomerController {
 
         log.info("批量导入客户(JSON): factoryId={}, count={}", factoryId, requests.size());
         List<CustomerDTO> customers = customerService.importCustomers(factoryId, requests, userId.longValue());
-        return ApiResponse.success(String.format("成功导入%d个客户", customers.size()), customers);
+        return ApiResponse.success(String.format("成功导入%d个客户", customers.size()),
+                CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -846,6 +859,9 @@ public class CustomerController {
      * {@code @GetMapping} 从头数一遍) 才把它和 {@code /vip} 捞出来。它返回
      * {@code List<CustomerDTO>}: 客户名 + 欠款金额, 比一般名单更敏感 (应收账款)。
      * 消费方普查: web-admin / RN <b>零调用点</b>。</p>
+     *
+     * <p>SEC-AMOUNT-TOTALS2-1201: 名单四码只管「能不能看名单」; {@code creditLimit} / {@code currentBalance}
+     * 与 {@code /{customerId}/statistics} 同一判定 ({@code counterpartyOrDenied(..).wholeFactory()}), 不满足置空。</p>
      */
     @RequirePermission({ROSTER_SALES_RW, ROSTER_SALES_R, ROSTER_FINANCE_RW, ROSTER_FINANCE_R})
     @GetMapping("/outstanding-balance")
@@ -855,7 +871,9 @@ public class CustomerController {
             @PathVariable @NotBlank String factoryId) {
 
         List<CustomerDTO> customers = customerService.getCustomersWithOutstandingBalance(factoryId);
-        return ApiResponse.success(customers);
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        return ApiResponse.success(CounterpartyStatisticsResponse.outstandingCustomers(factoryId, customers, access,
+                counterpartyRowScope.recordCreatorIds(factoryId)));
     }
 
     /**
@@ -875,7 +893,7 @@ public class CustomerController {
             @RequestParam(defaultValue = "10") Integer limit) {
 
         List<CustomerDTO> customers = customerService.getVIPCustomers(factoryId, limit);
-        return ApiResponse.success(customers);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerRows(customers, counterpartyAccess(factoryId)));
     }
 
     /**
@@ -935,6 +953,12 @@ public class CustomerController {
      * 谁加了 {@code topCustomers} / {@code largestCustomerName} 之类的 key，那条会当场红 ——
      * ⛔ 那时请把本端点<b>改判档 A 并挂上裁定四码</b>，而不是把新 key 加进断言。</p>
      *
+     * <p>🔴 SEC-CUSTSTATS-TOTALS-1201: 无客户身份 ≠ 无金额 —— {@code totalOutstandingBalance} /
+     * {@code totalCreditLimit} 是全厂余额合计, 只有一家客户时就等于那家的余额。两个合计现与
+     * {@code /{customerId}/statistics} 的余额走同一判定 ({@code ArApAmountAccess.counterpartyOrDenied(..).wholeFactory()}),
+     * 不可见时省略这两个 key 并带 {@code arApAmountNotice}; 计数与分布不变。AI {@code customer_stats} 无 customerId
+     * 分支用同一投影 {@code CounterpartyStatisticsResponse.customerOverall}。</p>
+     *
      * <p>⚠️ 与 {@code /{customerId}/statistics}(档 B, 已关) 的区别是<b>有没有 customerId 这一维</b>:
      * 有, 就是「这一家客户给我们贡献了多少钱」; 没有, 就是一个总数。</p>
      */
@@ -944,7 +968,10 @@ public class CustomerController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId) {
 
+        // SEC-CUSTSTATS-TOTALS-1201: the two balance totals follow the per-customer balance decision
+        // (/{customerId}/statistics); same projection as customer_stats without customerId.
+        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
         Map<String, Object> statistics = customerService.getOverallCustomerStatistics(factoryId);
-        return ApiResponse.success(statistics);
+        return ApiResponse.success(CounterpartyStatisticsResponse.customerOverall(statistics, access));
     }
 }

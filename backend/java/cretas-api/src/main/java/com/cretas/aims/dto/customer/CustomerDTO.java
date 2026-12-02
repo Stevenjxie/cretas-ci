@@ -17,7 +17,7 @@ import java.time.LocalDateTime;
  * @since 2025-01-09
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class CustomerDTO {
@@ -83,6 +83,10 @@ public class CustomerDTO {
     private LocalDateTime updatedAt;
     private Long createdBy;
     private String createdByName;
+
+    /** SEC-COUNTERPARTY-FIELDS-1202: set when credit/amount fields were hidden (no permission, not empty). */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String arApAmountNotice;
 
     /** Optimistic lock version — FE must send back on PUT to detect concurrent edits (409 Conflict on mismatch) */
     private Long version;

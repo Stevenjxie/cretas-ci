@@ -25,6 +25,11 @@ public class CustomerActiveTool extends AbstractBusinessTool {
     @Autowired
     private CustomerService customerService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Autowired
     private com.cretas.aims.security.BusinessRowScope businessRowScope;
 
@@ -74,7 +79,7 @@ public class CustomerActiveTool extends AbstractBusinessTool {
 
         Integer limit = getInteger(params, "limit", 50);
 
-        List<CustomerDTO> activeCustomers = customerService.getActiveCustomers(factoryId);
+        List<CustomerDTO> activeCustomers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getActiveCustomers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         // 应用数量限制
         if (activeCustomers != null && activeCustomers.size() > limit) {

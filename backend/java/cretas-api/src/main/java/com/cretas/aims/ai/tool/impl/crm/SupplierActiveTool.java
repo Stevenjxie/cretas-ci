@@ -25,6 +25,11 @@ public class SupplierActiveTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_active";
@@ -69,7 +74,7 @@ public class SupplierActiveTool extends AbstractBusinessTool {
 
         Integer limit = getInteger(params, "limit", 50);
 
-        List<SupplierDTO> activeSuppliers = supplierService.getActiveSuppliers(factoryId);
+        List<SupplierDTO> activeSuppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
 
         // 应用数量限制
         if (activeSuppliers != null && activeSuppliers.size() > limit) {

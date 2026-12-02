@@ -1,9 +1,14 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.dto.customer.CustomerDTO;
+import com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse;
 import com.cretas.aims.entity.CustomerSalesUserHistory;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.CustomerSalesUserHistoryRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.CustomerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +42,18 @@ public class CustomerSalesUserHistoryController {
 
     private final CustomerSalesUserHistoryRepository historyRepo;
     private final CustomerService customerService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArApAmountAccess arApAmountAccess;
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessRowScope counterpartyRowScope;
 
+    /**
+     * SEC-CUST-ASSIGN-SALES-1202: 与客户详情 GET 同一读口径 (CustomerController 名册四码)。
+     * 历史行没有金额, 但它暴露「这个客户归谁跟」; 名册外的角色 (如 production) 不该拿到。
+     * 本路径不在 DataScopeRouteInterceptor 的 customers 资源下, 所以 SELF/部门范围在这里显式判。
+     */
+    @RequirePermission({CustomerController.ROSTER_SALES_RW, CustomerController.ROSTER_SALES_R,
+            CustomerController.ROSTER_FINANCE_RW, CustomerController.ROSTER_FINANCE_R})
     @GetMapping("/customer-sales-user-history")
     public ResponseEntity<ApiResponse<Map<String, Object>>> list(
             @PathVariable String factoryId,
@@ -47,6 +63,13 @@ public class CustomerSalesUserHistoryController {
 
         if (page < 1) page = 1;
         if (size < 1 || size > 200) size = 20;
+
+        // 客户不存在 -> 404 (EntityNotFoundException); 不在调用者数据范围 -> 403, 与客户详情同一措辞。
+        CustomerDTO customer = customerService.getCustomerById(factoryId, customerId);
+        if (!BusinessRowScope.isCustomerVisible(factoryId, customer.getFactoryId(), customer.getCreatedBy(),
+                counterpartyRowScope.recordCreatorIds(factoryId))) {
+            throw new BusinessException(403, "该记录不在当前账号的数据范围内");
+        }
 
         Page<CustomerSalesUserHistory> p = historyRepo
             .findByFactoryIdAndCustomerIdOrderByChangedAtDesc(
@@ -63,8 +86,14 @@ public class CustomerSalesUserHistoryController {
         return ResponseEntity.ok(ApiResponse.success("ok", data));
     }
 
+    /**
+     * SEC-CUST-ASSIGN-SALES-1202: 写口径与客户 PUT 一致 ({@code sales:read_write} / {@code finance:read_write});
+     * 回包与客户 PUT 同一投影 ({@code customerRow} + {@code counterpartyOrDenied(..).wholeFactory()})。
+     * SELF/部门范围与新业务员「本厂且在职」的校验在 {@code CustomerService#updateAssignedSalesUser}。
+     */
+    @RequirePermission({"sales:read_write", "finance:read_write"})
     @PostMapping("/customers/{customerId}/assigned-sales-user")
-    public ResponseEntity<ApiResponse<Object>> change(
+    public ResponseEntity<ApiResponse<CustomerDTO>> change(
             @PathVariable String factoryId,
             @PathVariable String customerId,
             @RequestBody Map<String, Object> body,
@@ -92,6 +121,7 @@ public class CustomerSalesUserHistoryController {
             factoryId, customerId, newSalesUserId, reason, userId);
 
         log.info("Customer {} 业务员变更 success: newUserId={}, by={}", customerId, newSalesUserId, userId);
-        return ResponseEntity.ok(ApiResponse.success("业务员变更成功", updated));
+        return ResponseEntity.ok(ApiResponse.success("业务员变更成功", CounterpartyStatisticsResponse.customerRow(
+                updated, ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId))));
     }
 }

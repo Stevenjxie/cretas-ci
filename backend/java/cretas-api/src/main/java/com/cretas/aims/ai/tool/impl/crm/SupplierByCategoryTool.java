@@ -25,6 +25,11 @@ public class SupplierByCategoryTool extends AbstractBusinessTool {
     @Autowired
     private SupplierService supplierService;
 
+    /** SEC-COUNTERPARTY-FIELDS-1202: same field projection as the web roster; null = DENIED (fail closed). */
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
+
+
     @Override
     public String getToolName() {
         return "supplier_by_category";
@@ -107,10 +112,10 @@ public class SupplierByCategoryTool extends AbstractBusinessTool {
 
         List<SupplierDTO> suppliers;
         if (category != null && !category.trim().isEmpty()) {
-            suppliers = supplierService.getSuppliersByMaterialType(factoryId, category);
+            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getSuppliersByMaterialType(factoryId, category), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
         } else {
             // 如果未指定类别，返回所有活跃供应商
-            suppliers = supplierService.getActiveSuppliers(factoryId);
+            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
             Map<String, Object> result = new HashMap<>();
             result.put("suppliers", suppliers != null ? suppliers : Collections.emptyList());
             result.put("count", suppliers != null ? suppliers.size() : 0);
