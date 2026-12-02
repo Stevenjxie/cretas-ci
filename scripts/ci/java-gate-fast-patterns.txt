@@ -66,3 +66,5 @@ TransferShipBatchSelectionTest
 # AI-NAME-EXIT-GATE-1130: 模型名出口闸的控制器 / 出口测试 (流式契约测试已命中 *ContractTest)
 ModelNameExitGateControllerTest
 ModelNameExitGateOutletsTest
+# SEC-TEST-CSRF403-1202: test profile 的 spring.autoconfigure.exclude 必须包含生产全部排除项 (命名已命中 *ContractTest, 此处显式登记)
+TestProfileAutoconfigureExcludeParityContractTest
