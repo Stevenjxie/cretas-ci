@@ -214,3 +214,4 @@ AIAuditLogTurnFieldsJpaTest
 CounterpartyAmountWritePostgresContractTest
 ApprovalActorRelockPostgresContractTest
 AiTurnAuditRowJpaTest
+ManualAdjustmentAmountGatePostgresContractTest

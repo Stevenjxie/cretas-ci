@@ -24,8 +24,9 @@ import java.util.Objects;
  * values never trip the gate, so edit screens may echo back what they were shown. One write by a caller without
  * the amount view rejects the whole request with 403 (口径 3); callers check before any entity is modified.</p>
  *
- * <p>Ledger postings (shipments, receipts, payments, settlements, refunds, approved adjustments) change balances
- * as part of a business process and are deliberately outside this gate (口径 8).</p>
+ * <p>Ledger postings (shipments, receipts, payments, settlements, refunds) change balances as part of a business
+ * process and are deliberately outside this gate (口径 8). Manual balance adjustments are a person changing the
+ * balance: submitting and approving one go through {@link #requireBalanceChange} (SEC-ADJUST-AMOUNT-1202).</p>
  */
 public final class CounterpartyAmountWriteGate {
     /** Machine-readable code on the 403, next to the localized message. */
@@ -103,6 +104,18 @@ public final class CounterpartyAmountWriteGate {
                 .filter(change -> !change.hiddenZeroEcho()).map(Change::field).distinct().toList();
         if (!refused.isEmpty()) throw denied(decision, refused);
         echoes.forEach(change -> change.leaveStored().run());
+    }
+
+    /**
+     * SEC-ADJUST-AMOUNT-1202: the act itself changes the counterparty balance (submitting or approving a manual
+     * balance adjustment), so there is no requested-vs-stored comparison and no "0 / null means unchanged" — the
+     * adjustment amount is validated by the business rules of the entry, never by this gate. Same decision and
+     * same 403 as {@link #require}; always resolves the current actor's whole-factory counterparty amount view.
+     */
+    public static void requireBalanceChange(ArApAmountAccess access, String factoryId) {
+        var decision = ArApAmountAccess.counterpartyOrDenied(access, factoryId);
+        if (decision.wholeFactory()) return;
+        throw denied(decision, List.of(CURRENT_BALANCE));
     }
 
     /** The 403 for {@code fields}; names the missing grant with the same permission codes the read side checks. */
