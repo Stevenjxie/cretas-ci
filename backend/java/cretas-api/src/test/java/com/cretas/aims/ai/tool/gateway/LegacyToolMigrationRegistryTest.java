@@ -24,7 +24,7 @@ class LegacyToolMigrationRegistryTest {
         var registry = new LegacyToolMigrationRegistry(tools, mock(FactoryToolConfigRepository.class),
                 ToolDescriptorCatalog.loadDefault(), manifest, RuntimeToolDescriptorRegistry.loadDefault(), true);
         for (String business : Set.of("FACTORY", "RESTAURANT")) {
-            var principal = new ExecutionPrincipal("A", business, "42", PrincipalType.USER, Set.of("operator"), Set.of(), Set.of());
+            var principal = new ExecutionPrincipal("A", business, "42", PrincipalType.FACTORY_USER, Set.of("operator"), Set.of(), Set.of());
             for (var mode : ToolExecutionMode.values()) {
                 var command = new ToolExecutionCommand("r", "c", "t", "restaurant_dish_list", "1.0.0",
                         JsonNodeFactory.instance.objectNode(), principal, ToolExecutionSource.AI_INTENT_DISPATCH,

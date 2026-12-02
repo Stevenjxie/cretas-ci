@@ -159,7 +159,7 @@ class TradeToolDiscoveryBoundaryContractTest {
     void onlyApprovedHttpPolicyCanResolveDedicatedExecutorByName() {
         var overrides = mock(FactoryToolConfigRepository.class);
         var runtime = new ToolRuntimeRegistry(registry, overrides);
-        var actor = new ExecutionPrincipal(TENANT, "FACTORY", "7", PrincipalType.USER,
+        var actor = new ExecutionPrincipal(TENANT, "FACTORY", "7", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of(), Set.of());
 
         assertThat(registry.getExecutor(NAME)).isEmpty();

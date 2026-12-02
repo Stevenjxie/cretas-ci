@@ -68,6 +68,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.eq;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -266,9 +267,9 @@ class ProductCreateReceiptPostgresContractTest {
     void realControllerGatewayLeaseLedgerReplaysTheCommittedProductWithoutCallingToolTwice()
             throws Exception {
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F006", "FACTORY", "42", PrincipalType.USER,
+                "F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 java.util.Set.of("dispatcher"), java.util.Set.of("production:read_write"), java.util.Set.of());
-        when(principalFactory.create(any(), any(), any())).thenReturn(principal);
+        when(principalFactory.create(eq(PrincipalType.FACTORY_USER), any(), any(), any())).thenReturn(principal);
         when(principalPolicy.rehydrate(any(ExecutionPrincipal.class))).thenReturn(
                 java.util.Optional.of(new RehydratedPrincipal(principal, java.util.Map.of(
                         "factoryId", "F006", "tenantId", "F006", "businessType", "FACTORY",
@@ -296,6 +297,8 @@ class ProductCreateReceiptPostgresContractTest {
         request.setAttribute("userId", "42");
         request.setAttribute("role", "dispatcher");
         request.setAttribute("username", "fixture-user");
+        request.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 42L, "F006", "dispatcher"));
         String binding = "{\"version\":1,\"productName\":\"SKU-REAL\","
                 + "\"productCategory\":\"FINISHED_PRODUCT\",\"defaults\":{},"
                 + "\"sourceName\":null,\"sourceProductId\":null,\"processNames\":[]}";
@@ -440,7 +443,7 @@ class ProductCreateReceiptPostgresContractTest {
                 id, "stale-command-" + suffix, "stale-confirmation-" + suffix)) {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 int updated = repository.attachProductCreateReference(
-                        "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                        "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                         hash("idem-" + id), hash("stale-command-" + suffix), hash("stale-confirmation-" + suffix),
                         ToolExecutionIdempotencyRecord.State.IN_PROGRESS, "PRODUCT_TYPE", "P-STALE-" + suffix,
                         ProductCreateCommandReceiptService.PRODUCT_CREATED);
@@ -496,7 +499,7 @@ class ProductCreateReceiptPostgresContractTest {
             assertThat(verified.getResultReferenceStage()).isEqualTo("READBACK_VERIFIED");
             int wrongLocatorUpdate = new TransactionTemplate(transactionManager).execute(status ->
                     repository.advanceProductCreateReference(
-                            id, "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                            id, "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                             hash("wrong"), hash("command-" + suffix), hash("confirmation-" + suffix),
                             ToolExecutionIdempotencyRecord.State.IN_PROGRESS, "PRODUCT_TYPE", "P-" + suffix,
                             ProductCreateCommandReceiptService.READBACK_VERIFIED, "PRODUCT_CREATED"));
@@ -536,7 +539,7 @@ class ProductCreateReceiptPostgresContractTest {
     private ToolExecutionIdempotencyRecord seedRow(String id, String command, String confirmation) {
         String auditId = "a-" + id;
         ToolExecutionIdempotencyRecord row = ToolExecutionIdempotencyRecord.reserve(
-                id, "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                id, "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-" + id), hash(command), hash(confirmation), auditId, LocalDateTime.now());
         return repository.saveAndFlush(row);
     }
@@ -544,7 +547,7 @@ class ProductCreateReceiptPostgresContractTest {
     private ProductCreateCommandReceiptService.CommandScope scope(
             String id, String command, String confirmation) {
         return ProductCreateCommandReceiptService.openScope(
-                "F006", "FACTORY", PrincipalType.USER, "42", "product_create", "2.0.0",
+                "F006", "FACTORY", PrincipalType.FACTORY_USER, "42", "product_create", "2.0.0",
                 hash("idem-" + id),
                 hash(command), hash(confirmation));
     }

@@ -33,7 +33,7 @@ class InventoryWorkdeskRecognitionContractTest {
     }
 
     private ExecutionPrincipal principal(String tenant, String businessType, Set<String> permissions) {
-        return new ExecutionPrincipal(tenant, businessType, "1709", PrincipalType.USER,
+        return new ExecutionPrincipal(tenant, businessType, "1709", PrincipalType.FACTORY_USER,
                 Set.of("warehouse_keeper"), permissions, Set.of());
     }
 

@@ -135,9 +135,9 @@ class ControlledPurchaseScopeBoundaryContractTest {
     @BeforeEach
     void fixture() {
         seedReferences();
-        var principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.USER,
+        var principal = new ExecutionPrincipal(FACTORY, "FACTORY", Long.toString(USER), PrincipalType.FACTORY_USER,
                 Set.of(ROLE), Set.of("procurement:read_write"), Set.of());
-        when(principalFactory.create(FACTORY, USER, ROLE)).thenReturn(principal);
+        when(principalFactory.create(PrincipalType.FACTORY_USER, FACTORY, USER, ROLE)).thenReturn(principal);
         when(principalPolicy.rehydrate(principal)).thenReturn(Optional.of(
                 new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of("canViewPurchasePrices", true))));
         when(registry.isToolEnabledForFactory(FACTORY, "purchase_order_create")).thenReturn(true);

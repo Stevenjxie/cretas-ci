@@ -53,6 +53,7 @@ public final class InventoryAnalysisWorkflow {
     public InventoryAnalysisWorkflowResult execute(InventoryAnalysisWorkflowInput input) {
         FactoryCapabilityPack pack = requirePublishedWarehousePack();
         ExecutionPrincipal principal = principalFactory.create(
+                AuthenticatedToolPrincipalFactory.interactiveType(input.userId()),
                 input.factoryId(), input.userId(), ASSERTED_ROLE_PLACEHOLDER);
         Instant deadline = Instant.now().plusMillis(input.timeoutMs());
         String correlationId = correlationId(input.sessionId());

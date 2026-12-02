@@ -188,7 +188,7 @@ class ExecutionReconciliationRepositoryQueryValidationTest {
     }
 
     private void record(String id, String state, LocalDateTime updatedAt) {
-        testEntityManager.persist(ToolExecutionIdempotencyRecord.reserve(id, "F-RC", "FACTORY", PrincipalType.USER, "42",
+        testEntityManager.persist(ToolExecutionIdempotencyRecord.reserve(id, "F-RC", "FACTORY", PrincipalType.FACTORY_USER, "42",
                 "material_expired_query", "1.0.0", hash("idem-" + id), hash("command-" + id), hash("token-" + id),
                 "audit-" + id, updatedAt));
         testEntityManager.flush();
@@ -219,7 +219,7 @@ class ExecutionReconciliationRepositoryQueryValidationTest {
 
     private void audit(String id, String state, LocalDateTime startedAt) {
         testEntityManager.persist(ToolExecutionAuditEvent.start(id, hash("request-" + id), hash("correlation-" + id),
-                hash("trace-" + id), "F-RC", "FACTORY", PrincipalType.USER, "42", "material_expired_query", "1.0.0",
+                hash("trace-" + id), "F-RC", "FACTORY", PrincipalType.FACTORY_USER, "42", "material_expired_query", "1.0.0",
                 ToolExecutionSource.SCHEDULER, ToolExecutionMode.EXECUTE, startedAt));
         testEntityManager.flush();
         entityManager.createNativeQuery("UPDATE tool_execution_audit_events SET state = :state WHERE id = :id")

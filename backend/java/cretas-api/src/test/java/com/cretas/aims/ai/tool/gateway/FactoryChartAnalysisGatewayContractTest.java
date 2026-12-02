@@ -62,7 +62,7 @@ class FactoryChartAnalysisGatewayContractTest {
         lenient().when(factoryToolConfigRepository.findByFactoryIdAndToolName(any(), any()))
                 .thenReturn(Optional.empty());
         current = new RehydratedPrincipal(
-                new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+                new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                         Set.of("factory_super_admin"), Set.of("analytics:read"), Set.of()),
                 Map.of("factoryId", "F006", "tenantId", "F006", "businessType", "FACTORY",
                         "userId", 42L, "userRole", "factory_super_admin"));
@@ -95,7 +95,7 @@ class FactoryChartAnalysisGatewayContractTest {
         ReflectionTestUtils.setField(realTool, "objectMapper", mapper);
         when(toolRegistry.getExecutor("smartbi_factory_analysis")).thenReturn(Optional.of(realTool));
         var principalFactory = mock(AuthenticatedToolPrincipalFactory.class);
-        when(principalFactory.create("F006", 42L, "factory_super_admin")).thenReturn(current.principal());
+        when(principalFactory.create(PrincipalType.FACTORY_USER, "F006", 42L, "factory_super_admin")).thenReturn(current.principal());
         var controller = new FactoryChartAnalysisController(gateway, principalFactory, mapper, relay);
 
         MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
@@ -167,7 +167,7 @@ class FactoryChartAnalysisGatewayContractTest {
         verifyNoInteractions(pythonClient);
 
         RehydratedPrincipal restaurant = new RehydratedPrincipal(
-                new ExecutionPrincipal("R001", FactoryType.RESTAURANT.name(), "42", PrincipalType.USER,
+                new ExecutionPrincipal("R001", FactoryType.RESTAURANT.name(), "42", PrincipalType.FACTORY_USER,
                         Set.of("restaurant_manager"), Set.of("analytics:read"), Set.of()),
                 Map.of("factoryId", "R001", "businessType", "RESTAURANT", "userId", 42L));
         when(principalPolicy.rehydrate(any())).thenReturn(Optional.of(restaurant));
@@ -181,7 +181,7 @@ class FactoryChartAnalysisGatewayContractTest {
                 "factory-analysis-test-" + factoryId + "-" + userId,
                 "corr-factory-analysis", "trace-factory-analysis", "smartbi_factory_analysis",
                 "1.0.0", new ObjectMapper().createObjectNode().put("question", "本厂产量趋势"),
-                new ExecutionPrincipal(factoryId, "FACTORY", userId, PrincipalType.USER,
+                new ExecutionPrincipal(factoryId, "FACTORY", userId, PrincipalType.FACTORY_USER,
                         Set.of("factory_super_admin"), Set.of("analytics:read"), Set.of()),
                 ToolExecutionSource.HTTP_CONTROLLER, ToolExecutionMode.EXECUTE,
                 Optional.empty(), Optional.empty(), Optional.empty(), Instant.now().plusSeconds(90));

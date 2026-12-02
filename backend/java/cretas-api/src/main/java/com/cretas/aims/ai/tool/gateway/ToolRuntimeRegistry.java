@@ -50,6 +50,16 @@ public class ToolRuntimeRegistry {
         return toolName != null && descriptorRegistry.findApproved(toolName).isPresent();
     }
 
+    /**
+     * Declared action type of an approved tool, independent of who asks (B397 platform write
+     * refusal needs it before admission). Empty for tools without an approved policy.
+     */
+    public Optional<ToolExecutor.ActionType> approvedActionType(String toolName) {
+        return toolName == null
+                ? Optional.empty()
+                : descriptorRegistry.findApproved(toolName).map(ToolDescriptor::actionType);
+    }
+
     public Optional<ResolvedTool> resolve(
             ToolExecutionCommand command,
             ExecutionPrincipal trustedCurrentPrincipal) {

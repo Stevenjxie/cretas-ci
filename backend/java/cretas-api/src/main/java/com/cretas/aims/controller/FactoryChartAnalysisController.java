@@ -70,7 +70,13 @@ public class FactoryChartAnalysisController {
         } catch (NumberFormatException ex) {
             throw new BusinessException(403, "Authenticated identity is invalid");
         }
-        ExecutionPrincipal principal = principalFactory.create(factoryId, userId, role);
+        ExecutionPrincipal principal;
+        try {
+            principal = principalFactory.create(
+                    AuthenticatedToolPrincipalFactory.interactiveType(httpRequest, userId), factoryId, userId, role);
+        } catch (SecurityException untypedOrUnavailableIdentity) {
+            throw new BusinessException(403, "Authenticated identity is invalid");
+        }
         String requestId = "factory-analysis-" + UUID.randomUUID();
         String correlationId = attribute(httpRequest, "X-Correlation-ID");
         if (correlationId == null) correlationId = requestId;

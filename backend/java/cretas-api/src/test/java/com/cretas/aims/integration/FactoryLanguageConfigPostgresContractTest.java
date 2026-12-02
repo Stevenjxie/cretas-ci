@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -464,7 +466,7 @@ class FactoryLanguageConfigPostgresContractTest {
         Fixture f = fixture("zh-CN");
         assertThat(registry.getExecutor(NAME)).isEmpty();
         assertThat(registry.getGatewayOnlyExecutor(NAME)).isPresent();
-        var actor = principals.create(f.factory(), f.admin().id(), "factory_super_admin");
+        var actor = principals.create(PrincipalType.FACTORY_USER, f.factory(), f.admin().id(), "factory_super_admin");
         for (ToolExecutionSource source : ToolExecutionSource.values()) {
             String id = UUID.randomUUID().toString();
             var call = new ToolExecutionCommand(id, id, id, NAME, VERSION,

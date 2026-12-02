@@ -2463,7 +2463,7 @@ public class ToolDispatchService {
                                     "Legacy migration manifest binding disappeared"));
             String callId = "intent-dispatch-" + java.util.UUID.randomUUID();
             ExecutionPrincipal principal = authenticatedToolPrincipalFactory.create(
-                    factoryId, userId, userRole);
+                    AuthenticatedToolPrincipalFactory.interactiveType(userId), factoryId, userId, userRole);
             ToolExecutionCommand command = new ToolExecutionCommand(
                     callId,
                     callId,

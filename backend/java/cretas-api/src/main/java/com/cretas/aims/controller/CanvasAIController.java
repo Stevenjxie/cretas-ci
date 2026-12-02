@@ -966,11 +966,18 @@ public class CanvasAIController {
         if (!pathFactoryId.equals(authenticated.getFactoryId())) {
             throw new BusinessException(403, "无权访问其他组织的 Canvas 配置");
         }
+        PrincipalType principalType;
+        try {
+            principalType = com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory
+                    .interactiveType(authenticated.getId());
+        } catch (SecurityException untypedIdentity) {
+            throw new BusinessException(401, "登录身份不完整，请重新登录");
+        }
         return new ExecutionPrincipal(
                 authenticated.getFactoryId(),
                 authenticated.getFactoryType(),
                 authenticated.getId().toString(),
-                PrincipalType.USER,
+                principalType,
                 Set.of(authenticated.getRoleCode().name()),
                 Set.of(),
                 Set.of());

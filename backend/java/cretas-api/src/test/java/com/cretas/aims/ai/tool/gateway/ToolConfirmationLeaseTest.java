@@ -107,7 +107,7 @@ class ToolConfirmationLeaseTest {
 
     private static ToolExecutionCommand command(JsonNode parameters, String proofDigest) {
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F-1", "FACTORY", "42", PrincipalType.USER,
+                "F-1", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("hr:read_write"), Set.of());
         return new ToolExecutionCommand(
                 "request-1", "correlation-1", "trace-1", "user_disable", "2.0.0",

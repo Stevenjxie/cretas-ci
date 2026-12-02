@@ -138,8 +138,8 @@ class ConfirmedWriteDispatchContractTest {
         ToolExecutionGateway gateway = mock(ToolExecutionGateway.class);
         ReflectionTestUtils.setField(dispatch, "toolExecutionGateway", gateway);
         AuthenticatedToolPrincipalFactory principal = mock(AuthenticatedToolPrincipalFactory.class);
-        when(principal.create("F006", 42L, "factory_super_admin"))
-                .thenReturn(new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+        when(principal.create(PrincipalType.FACTORY_USER, "F006", 42L, "factory_super_admin"))
+                .thenReturn(new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                         java.util.Set.of("factory_super_admin"), java.util.Set.of(), java.util.Set.of()));
         ReflectionTestUtils.setField(dispatch, "authenticatedToolPrincipalFactory", principal);
         when(gateway.execute(any())).thenAnswer(i -> {

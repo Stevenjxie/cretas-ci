@@ -78,7 +78,7 @@ class AutonomousToolExecutionContractTest {
         when(registry.isToolEnabledForFactory(any(), any())).thenReturn(true);
         when(readTool.getVersion()).thenReturn("1.0.0");
         when(undeclaredTool.getToolName()).thenReturn("legacy_tool");
-        when(principals.create(eq("F001"), any(), any())).thenAnswer(call -> principal(call.getArgument(1)));
+        when(principals.create(eq(PrincipalType.SYSTEM_RUN_AS), eq("F001"), any(), any())).thenAnswer(call -> principal(call.getArgument(2)));
         when(gateway.execute(any())).thenAnswer(call -> result(call.getArgument(0), ToolExecutionStatus.SUCCEEDED));
     }
 
@@ -111,7 +111,7 @@ class AutonomousToolExecutionContractTest {
         ArgumentCaptor<ToolExecutionCommand> command = ArgumentCaptor.forClass(ToolExecutionCommand.class);
         verify(gateway).execute(command.capture());
         assertThat(command.getValue().principal().principalId()).isEqualTo("42");
-        assertThat(command.getValue().principal().principalType()).isEqualTo(PrincipalType.USER);
+        assertThat(command.getValue().principal().principalType()).isEqualTo(PrincipalType.SYSTEM_RUN_AS);
         assertThat(command.getValue().principal().tenantId()).isEqualTo("F001");
         assertThat(command.getValue().source()).isEqualTo(ToolExecutionSource.SCHEDULER);
         assertThat(command.getValue().mode()).isEqualTo(ToolExecutionMode.EXECUTE);
@@ -144,7 +144,7 @@ class AutonomousToolExecutionContractTest {
         runScheduled(unknown);
         assertThat(unknown.getLastExecutionStatus()).isEqualTo("OUTCOME_UNKNOWN");
 
-        doThrow(new SecurityException("tenant unavailable")).when(principals).create(eq("F001"), eq(43L), any());
+        doThrow(new SecurityException("tenant unavailable")).when(principals).create(eq(PrincipalType.SYSTEM_RUN_AS), eq("F001"), eq(43L), any());
         FactorySchedulerConfig inactiveTenant = schedule(77L, "material_expired_query", Map.of(), 43L);
         when(schedulerRepo.findById(77L)).thenReturn(Optional.of(inactiveTenant));
         runScheduled(inactiveTenant);
@@ -216,7 +216,7 @@ class AutonomousToolExecutionContractTest {
         Field ledgerField = AutonomousToolRunner.class.getDeclaredField("ledger");
         ledgerField.setAccessible(true);
         ledgerField.set(runner, ledger);
-        when(principals.create(eq("F001"), any(), any())).thenThrow(new IllegalStateException("factory lookup failed"));
+        when(principals.create(eq(PrincipalType.SYSTEM_RUN_AS), eq("F001"), any(), any())).thenThrow(new IllegalStateException("factory lookup failed"));
         AutonomousWriteSwitch off = mock(AutonomousWriteSwitch.class);
         when(off.suspension("F001")).thenReturn(Optional.of("not switched on"));
         Field switchField = AutonomousToolRunner.class.getDeclaredField("writeSwitch");
@@ -621,7 +621,7 @@ class AutonomousToolExecutionContractTest {
     }
 
     private static ExecutionPrincipal principal(Long userId) {
-        return new ExecutionPrincipal("F001", "FACTORY", String.valueOf(userId), PrincipalType.USER,
+        return new ExecutionPrincipal("F001", "FACTORY", String.valueOf(userId), PrincipalType.SYSTEM_RUN_AS,
                 Set.of(AutonomousToolRunner.ASSERTED_ROLE), Set.of(), Set.of());
     }
 

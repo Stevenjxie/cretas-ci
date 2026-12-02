@@ -54,7 +54,7 @@ class FactoryTradeCaliberConfigToolContractTest {
     @Test
     void approvedGatewayDescriptorAllowsOnlyHttpControllerWithConfirmationAndIdempotency() {
         var resolver = ToolDescriptorPolicyResolver.loadDefault();
-        var actor = new ExecutionPrincipal("TEST-A", "FACTORY", "1", PrincipalType.USER,
+        var actor = new ExecutionPrincipal("TEST-A", "FACTORY", "1", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of(), Set.of());
         for (var source : ToolExecutionSource.values()) {
             var command = new ToolExecutionCommand("test", "test", "test", NAME, VERSION, mapper.createObjectNode(),

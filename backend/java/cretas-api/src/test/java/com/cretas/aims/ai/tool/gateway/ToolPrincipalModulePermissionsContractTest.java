@@ -66,7 +66,7 @@ class ToolPrincipalModulePermissionsContractTest {
     @Test
     void assertedPermissionAndRoleClaimsCannotGrantPriceOrAdmission() {
         ExecutionPrincipal forged = new ExecutionPrincipal(
-                "F006", "FACTORY", "42", PrincipalType.USER,
+                "F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("inventory:read", "procurement:price:view"), Set.of());
         ToolPrincipalPolicy.RehydratedPrincipal result = policy.rehydrate(forged).orElseThrow();
         assertThat(result.executionContext()).containsEntry("canViewPrices", false);
@@ -169,7 +169,7 @@ class ToolPrincipalModulePermissionsContractTest {
         assertThat(f.runtime.resolve(command, trusted)).isPresent();
         User foreign = f.actors.get(103L);
         assertThat(f.canonical.hasPermission(foreign, "inventory:read")).isFalse();
-        var foreignPrincipal = new ExecutionPrincipal("F007", "FACTORY", "103", PrincipalType.USER,
+        var foreignPrincipal = new ExecutionPrincipal("F007", "FACTORY", "103", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of("inventory:read"), Set.of());
         var foreignCommand = new ToolExecutionCommand(command.requestId(), command.correlationId(),
                 command.traceId(), command.toolName(), command.expectedDescriptorVersion(), command.parameters(),
@@ -292,7 +292,7 @@ class ToolPrincipalModulePermissionsContractTest {
     }
 
     private ExecutionPrincipal principal() {
-        return new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.USER,
+        return new ExecutionPrincipal("F006", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("fabricated_role"), Set.of("*:admin"), Set.of());
     }
 }

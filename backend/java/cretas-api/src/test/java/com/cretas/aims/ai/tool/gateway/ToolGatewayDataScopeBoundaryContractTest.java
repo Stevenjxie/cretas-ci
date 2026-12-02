@@ -85,7 +85,7 @@ public class ToolGatewayDataScopeBoundaryContractTest {
         gateway = new DefaultToolExecutionGateway(
                 principalPolicy, runtimeRegistry, confirmationLease, ledgerService, new ObjectMapper());
         ExecutionPrincipal principal = new ExecutionPrincipal(
-                "F006", "FACTORY", "42", PrincipalType.USER, Set.of("warehouse_manager"),
+                "F006", "FACTORY", "42", PrincipalType.FACTORY_USER, Set.of("warehouse_manager"),
                 Set.of("inventory:read"), Set.of());
         current = new RehydratedPrincipal(principal, Map.of(
                 "factoryId", "F006", "tenantId", "F006", "businessType", "FACTORY", "userId", 42L));
@@ -348,7 +348,7 @@ public class ToolGatewayDataScopeBoundaryContractTest {
             return new ToolExecutionCommand("offline-" + actor, "offline-correlation", "offline-trace",
                     "material_stock_summary", "1.0.0", JsonNodeFactory.instance.objectNode()
                             .put("factoryId", "F007").put("userId", 150L).put("userRole", "factory_super_admin"),
-                    new ExecutionPrincipal("F006", "FACTORY", Long.toString(actor), PrincipalType.USER,
+                    new ExecutionPrincipal("F006", "FACTORY", Long.toString(actor), PrincipalType.FACTORY_USER,
                             Set.of("factory_super_admin"), Set.of("inventory:read", "procurement:price:view"), Set.of()),
                     ToolExecutionSource.SKILL_WORKFLOW, mode, Optional.empty(), Optional.empty(),
                     Optional.empty(), Instant.now().plusSeconds(60));

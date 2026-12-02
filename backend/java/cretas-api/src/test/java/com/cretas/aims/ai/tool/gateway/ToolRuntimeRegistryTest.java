@@ -300,7 +300,7 @@ class ToolRuntimeRegistryTest {
             String role,
             Set<String> permissions) {
         return new ExecutionPrincipal(
-                "F-1", businessType, "42", PrincipalType.USER,
+                "F-1", businessType, "42", PrincipalType.FACTORY_USER,
                 Set.of(role), permissions, Set.of());
     }
 
@@ -319,7 +319,7 @@ class ToolRuntimeRegistryTest {
             String descriptorVersion,
             ToolExecutionSource source) {
         ExecutionPrincipal asserted = new ExecutionPrincipal(
-                "F-1", "FACTORY", "42", PrincipalType.USER,
+                "F-1", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("ADMIN"), Set.of("*:admin"), Set.of());
         return new ToolExecutionCommand(
                 "request-1", "correlation-1", "trace-1", "user_disable", descriptorVersion,
@@ -331,7 +331,7 @@ class ToolRuntimeRegistryTest {
 
     private static ToolExecutionCommand egressCommand() {
         ExecutionPrincipal asserted = new ExecutionPrincipal(
-                "F-1", "FACTORY", "42", PrincipalType.USER,
+                "F-1", "FACTORY", "42", PrincipalType.FACTORY_USER,
                 Set.of("ADMIN"), Set.of("hr:read_write"), Set.of());
         return new ToolExecutionCommand(
                 "request-egress", "correlation-egress", "trace-egress",

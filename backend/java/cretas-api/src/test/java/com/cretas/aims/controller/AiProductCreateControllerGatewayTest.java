@@ -81,7 +81,7 @@ class AiProductCreateControllerGatewayTest {
                 FACTORY_ID,
                 "FACTORY",
                 Long.toString(USER_ID),
-                PrincipalType.USER,
+                PrincipalType.FACTORY_USER,
                 Set.of("dispatcher"),
                 Set.of(),
                 Set.of());
@@ -183,7 +183,7 @@ class AiProductCreateControllerGatewayTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(error -> ((BusinessException) error).getCode())
                 .isEqualTo(403);
-        verify(principalFactory, never()).create(any(), any(), any());
+        verify(principalFactory, never()).create(eq(PrincipalType.FACTORY_USER), any(), any(), any());
         verify(gateway, never()).execute(any());
     }
 
@@ -365,7 +365,9 @@ class AiProductCreateControllerGatewayTest {
         lenient().when(request.getAttribute("userId")).thenReturn(userId);
         lenient().when(request.getAttribute("role")).thenReturn(role);
         lenient().when(request.getAttribute("username")).thenReturn("trusted-user");
-        lenient().when(principalFactory.create(eq(factoryId), eq(userId), eq(role)))
+        lenient().when(request.getAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE))
+                .thenReturn(new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, factoryId, role));
+        lenient().when(principalFactory.create(eq(PrincipalType.FACTORY_USER), eq(factoryId), eq(userId), eq(role)))
                 .thenReturn(principal);
     }
 

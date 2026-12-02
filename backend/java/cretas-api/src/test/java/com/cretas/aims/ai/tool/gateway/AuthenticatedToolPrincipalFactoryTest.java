@@ -23,11 +23,11 @@ class AuthenticatedToolPrincipalFactoryTest {
         Factory tenant = tenant("BR-1", FactoryType.BRANCH, true);
         when(factoryRepository.findById("BR-1")).thenReturn(Optional.of(tenant));
 
-        ExecutionPrincipal principal = factory.create("BR-1", 42L, "restaurant_owner");
+        ExecutionPrincipal principal = factory.create(PrincipalType.FACTORY_USER, "BR-1", 42L, "restaurant_owner");
 
         assertThat(principal.tenantId()).isEqualTo("BR-1");
         assertThat(principal.businessType()).isEqualTo("BRANCH");
-        assertThat(principal.principalType()).isEqualTo(PrincipalType.USER);
+        assertThat(principal.principalType()).isEqualTo(PrincipalType.FACTORY_USER);
         assertThat(principal.principalId()).isEqualTo("42");
         assertThat(principal.roles()).containsExactly("restaurant_owner");
         assertThat(principal.permissions()).isEmpty();
@@ -39,15 +39,15 @@ class AuthenticatedToolPrincipalFactoryTest {
         when(factoryRepository.findById("inactive"))
                 .thenReturn(Optional.of(tenant("inactive", FactoryType.RESTAURANT, false)));
 
-        assertThatThrownBy(() -> factory.create("missing", 42L, "owner"))
+        assertThatThrownBy(() -> factory.create(PrincipalType.FACTORY_USER, "missing", 42L, "owner"))
                 .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> factory.create("inactive", 42L, "owner"))
+        assertThatThrownBy(() -> factory.create(PrincipalType.FACTORY_USER, "inactive", 42L, "owner"))
                 .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> factory.create("BR-1", null, "owner"))
+        assertThatThrownBy(() -> factory.create(PrincipalType.FACTORY_USER, "BR-1", null, "owner"))
                 .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> factory.create("BR-1", 0L, "owner"))
+        assertThatThrownBy(() -> factory.create(PrincipalType.FACTORY_USER, "BR-1", 0L, "owner"))
                 .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> factory.create("BR-1", 42L, " "))
+        assertThatThrownBy(() -> factory.create(PrincipalType.FACTORY_USER, "BR-1", 42L, " "))
                 .isInstanceOf(SecurityException.class);
     }
 

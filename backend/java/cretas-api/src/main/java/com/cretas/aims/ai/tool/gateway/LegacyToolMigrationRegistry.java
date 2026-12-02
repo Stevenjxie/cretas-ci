@@ -141,8 +141,8 @@ public class LegacyToolMigrationRegistry {
         ExecutionPrincipal asserted = command.principal();
         return command.source() == ToolExecutionSource.AI_INTENT_DISPATCH
                 && command.mode() == ToolExecutionMode.EXECUTE
-                && asserted.principalType() == PrincipalType.USER
-                && current.principalType() == PrincipalType.USER
+                && asserted.principalType() == PrincipalType.FACTORY_USER
+                && current.principalType() == PrincipalType.FACTORY_USER
                 && asserted.tenantId().equals(current.tenantId())
                 && asserted.principalId().equals(current.principalId())
                 && asserted.businessType().trim().equalsIgnoreCase(

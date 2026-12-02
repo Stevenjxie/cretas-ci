@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.gateway.PrincipalType;
+
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
@@ -384,8 +386,8 @@ class ClarificationToolRbacParityContractTest {
         var runtime = mock(com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry.class);
         var viewerPrincipal = mock(com.cretas.aims.ai.tool.gateway.ExecutionPrincipal.class);
         var keeperPrincipal = mock(com.cretas.aims.ai.tool.gateway.ExecutionPrincipal.class);
-        when(principals.create(eq(FACTORY), any(), eq("viewer"))).thenReturn(viewerPrincipal);
-        when(principals.create(eq(FACTORY), any(), eq("warehouse_manager"))).thenReturn(keeperPrincipal);
+        when(principals.create(eq(PrincipalType.FACTORY_USER), eq(FACTORY), any(), eq("viewer"))).thenReturn(viewerPrincipal);
+        when(principals.create(eq(PrincipalType.FACTORY_USER), eq(FACTORY), any(), eq("warehouse_manager"))).thenReturn(keeperPrincipal);
         when(policy.rehydrate(any())).thenAnswer(inv -> Optional.of(
                 new com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy.RehydratedPrincipal(inv.getArgument(0), Map.of())));
         when(runtime.resolve(any(), any())).thenAnswer(inv ->

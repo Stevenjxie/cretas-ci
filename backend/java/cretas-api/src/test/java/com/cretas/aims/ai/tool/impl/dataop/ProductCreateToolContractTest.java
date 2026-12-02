@@ -345,7 +345,7 @@ class ProductCreateToolContractTest {
         params.put(ProductCreateTool.SERVER_BINDING_KEY, bindingJson);
         try (ProductCreateCommandReceiptService.CommandScope ignored =
                      ProductCreateCommandReceiptService.openScope(
-                             FACTORY_ID, "FACTORY", PrincipalType.USER, "42",
+                             FACTORY_ID, "FACTORY", PrincipalType.FACTORY_USER, "42",
                              ProductCreateCommandReceiptService.TOOL_NAME,
                              ProductCreateCommandReceiptService.DESCRIPTOR_VERSION,
                              "idem-hash", "command-hash", "confirmation-hash")) {

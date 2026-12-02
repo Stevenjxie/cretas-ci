@@ -145,7 +145,7 @@ class CanvasAIGatewayApplyContractTest {
                 eq(h.token), eq("claim-1"), eq(true), anyString());
         verify(h.idempotencyRepository, times(2)).saveAndFlush(any());
         verify(h.idempotencyRepository, times(1)).findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
-                eq(FACTORY), eq(PrincipalType.USER), eq("7"), eq(TOOL), eq("2.0.0"), anyString());
+                eq(FACTORY), eq(PrincipalType.FACTORY_USER), eq("7"), eq(TOOL), eq("2.0.0"), anyString());
     }
 
     @Test
@@ -284,7 +284,7 @@ class CanvasAIGatewayApplyContractTest {
 
         IntegrationHarness gatewayTenant = integrationHarness(LocalDateTime.now().plusMinutes(5));
         ExecutionPrincipal wrongTenant = new ExecutionPrincipal(
-                "OTHER_FACTORY", "FACTORY", "7", PrincipalType.USER,
+                "OTHER_FACTORY", "FACTORY", "7", PrincipalType.FACTORY_USER,
                 Set.of("permission_admin"), Set.of(), Set.of());
         when(gatewayTenant.principalPolicy.rehydrate(any())).thenReturn(Optional.of(
                 new RehydratedPrincipal(wrongTenant, Map.of(
@@ -340,7 +340,7 @@ class CanvasAIGatewayApplyContractTest {
 
         private IntegrationHarness(LocalDateTime expiresAt) {
             ExecutionPrincipal principal = new ExecutionPrincipal(
-                    FACTORY, "FACTORY", "7", PrincipalType.USER,
+                    FACTORY, "FACTORY", "7", PrincipalType.FACTORY_USER,
                     Set.of("permission_admin"), Set.of(), Set.of());
             when(principalPolicy.rehydrate(any())).thenReturn(Optional.of(
                     new RehydratedPrincipal(principal, Map.of(
@@ -371,7 +371,7 @@ class CanvasAIGatewayApplyContractTest {
                 return record;
             });
             when(idempotencyRepository.findByTenantIdAndPrincipalTypeAndPrincipalIdAndToolNameAndDescriptorVersionAndIdempotencyKeyHash(
-                    anyString(), any(), anyString(), anyString(), anyString(), anyString()))
+                    anyString(), eq(PrincipalType.FACTORY_USER), anyString(), anyString(), anyString(), anyString()))
                     .thenAnswer(invocation -> Optional.ofNullable(existing.get()));
             when(idempotencyRepository.completeFromState(anyString(), any(), any(), any(), anyString(), any()))
                     .thenAnswer(invocation -> {

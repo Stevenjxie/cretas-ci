@@ -36,5 +36,10 @@ public enum GatewayResultCode {
      * Pre-execution business-state check could not compare the object's state (the token recorded no
      * prior state and the Tool cannot supply one). Not retryable by re-previewing; nothing was written.
      */
-    CONFIRM_NOT_SUPPORTED
+    CONFIRM_NOT_SUPPORTED,
+    /**
+     * B397: a platform account asked for a factory tool that writes or has side effects. Refused
+     * before admission until platform tool access is migrated; read-only tools are unaffected.
+     */
+    PLATFORM_WRITE_DENIED
 }

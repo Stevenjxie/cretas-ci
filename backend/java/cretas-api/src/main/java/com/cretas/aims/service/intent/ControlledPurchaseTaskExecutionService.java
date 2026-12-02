@@ -382,7 +382,7 @@ public class ControlledPurchaseTaskExecutionService {
         if (!Boolean.TRUE.equals(user.getIsActive()) || !Boolean.TRUE.equals(factory.getIsActive())
                 || !factoryId.equals(user.getFactoryId())) throw denied("登录主体或工厂已失效");
         try {
-            return new Authorized(actor, principalPolicy.rehydrate(principalFactory.create(factoryId, actor.id(), actor.role())).orElse(null));
+            return new Authorized(actor, principalPolicy.rehydrate(principalFactory.create(PrincipalType.fromActor(actor.type()), factoryId, actor.id(), actor.role())).orElse(null));
         } catch (RuntimeException unavailablePermissionConfiguration) {
             // Identity is independently verified. Recovery may return ids/state with money redacted;
             // write admission above still fails closed when current authorization is unavailable.
