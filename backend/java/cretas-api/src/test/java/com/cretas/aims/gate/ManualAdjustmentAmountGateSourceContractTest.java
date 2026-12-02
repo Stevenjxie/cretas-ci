@@ -53,8 +53,8 @@ class ManualAdjustmentAmountGateSourceContractTest {
             "com/cretas/aims/service/outsource/OutsourceService.java");
     private static final Pattern APPROVE_CALL = Pattern.compile("\\b(approveAdjustment|batchApproveAdjustments)\\s*\\(");
     private static final Pattern RECORD_CALL = Pattern.compile("\\brecordAdjustment\\s*\\(");
-    private static final Pattern METHOD = Pattern.compile(
-            "(?:public|protected|private)\\s+(?:static\\s+)?(?:final\\s+)?[\\w<>\\[\\], .?]+?\\s+(\\w+)\\s*\\(([^;{)]*)\\)\\s*(?:throws[^{;]+)?\\{");
+    private static final Pattern METHOD_HEAD = Pattern.compile(
+            "(?:public|protected|private)\\s+(?:static\\s+)?(?:final\\s+)?[\\w<>\\[\\], .?]+?\\s+(\\w+)\\s*\\(");
     static final Pattern SQL_AMOUNT_UPDATE = Pattern.compile(
             "(?is)\\bupdate\\s+(?:customers?|suppliers?)\\b[^;]{0,40}?\\bset\\b[^;]{0,400}?"
                     + "\\b(?:current_balance|currentBalance|credit_limit|creditLimit|credit_status|creditStatus)\\b");
@@ -147,12 +147,26 @@ class ManualAdjustmentAmountGateSourceContractTest {
 
     // ------------------------------------------------------------------ helpers
 
+    /**
+     * method name -> body. Parameter lists are skipped by paren matching (controller parameters carry annotations
+     * with their own parentheses, e.g. {@code @RequestParam(required = false)}).
+     */
     private static Map<String, String> methods(String code) {
         Map<String, String> out = new LinkedHashMap<>();
-        Matcher m = METHOD.matcher(code);
+        Matcher m = METHOD_HEAD.matcher(code);
         int from = 0;
         while (m.find(from)) {
-            int open = m.end() - 1;
+            int paren = 0;
+            int close = -1;
+            for (int i = m.end() - 1; i < code.length(); i++) {
+                char c = code.charAt(i);
+                if (c == '(') paren++;
+                else if (c == ')' && --paren == 0) { close = i; break; }
+            }
+            if (close < 0) break;
+            int open = close + 1;
+            while (open < code.length() && code.charAt(open) != '{' && code.charAt(open) != ';') open++;
+            if (open >= code.length() || code.charAt(open) == ';') { from = open + 1; continue; }
             int depth = 0;
             int end = open;
             for (int i = open; i < code.length(); i++) {
