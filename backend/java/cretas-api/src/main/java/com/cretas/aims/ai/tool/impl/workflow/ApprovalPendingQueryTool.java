@@ -45,6 +45,7 @@ import java.util.Set;
  * (1) {@code workflowEngine.findPendingForRole(factoryId, ...)} 严格按 factoryId 过滤.
  * (2) {@code userRepository.findByIdAndFactoryId(userId, factoryId)} 仅取当前登录 user 的 role, 只认本厂账号
  * (SEC-APPROVAL-NODE-1201 R3: 平台 / 别厂同号账号不算).
+ * 发起人姓名走 {@code findByFactoryIdAndIdIn(factoryId, ...)} (B555-FOLLOWUP-1202: 别厂同号账号查不到, 显示 user#id).
  * (3) {@code purchaseOrderRepository.findAllById(poIds)} 取 PO businessSummary —
  * poIds 来自 instances (已按 factoryId filter), 不会拉到外厂 PO.
  * Audit 脚本 (tool-factory-isolation-audit.mjs) 见 findById() pattern 默认 HIGH, 此 Tool 实际
@@ -179,8 +180,9 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         Map<Long, String> usernameById = new HashMap<>();
         if (!initiatorIds.isEmpty()) {
             try {
-                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
-                userRepository.findAllById(initiatorIds).forEach(
+                // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断
+                // B555-FOLLOWUP-1202: 只从本厂 users 取, 实例上记着的别厂同号编号查不到 (显示 user#id)
+                userRepository.findByFactoryIdAndIdIn(factoryId, initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
                 log.warn("批量加载 initiator username 失败: {}", e.getMessage());
