@@ -104,7 +104,10 @@ public interface WorkflowEngineService {
      *
      * @param instanceId workflow 实例 id
      * @param actorId 操作人 (AUTO_TRANSITION / TIMEOUT 时 NULL)
-     * @param actorRole 操作人 role (同上)
+     * @param actorRole 操作人 role (同上)。B273c: 有工厂操作人时只作参考 —— 实现在写审批记录之前立即
+     *                  按 (actorId, 实例工厂) 重读账号 (多数入口此时已持有业务单行锁, 采购 approveOrder /
+     *                  付款 financeApprove 等入口没有), 停用 / 不在本厂 403 {@code OA_TASK_FORBIDDEN},
+     *                  角色以重读结果为准。
      * @param action APPROVE / REJECT / SKIP / DELEGATE / TIMEOUT / AUTO_TRANSITION
      * @param notes 自由文本备注
      * @return 推进后的实例 (可能仍 RUNNING, 或已到终态)

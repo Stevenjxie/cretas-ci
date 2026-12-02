@@ -10,7 +10,9 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.InterimSettleReversalRequestRepository;
 import com.cretas.aims.repository.ProductionInterimSettlementRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.service.workflow.ApprovalActorReload;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
 import com.cretas.aims.service.yield.InterimSettleReversalRequestService;
 import com.cretas.aims.service.yield.InterimSettleReversalService;
@@ -58,6 +60,14 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
      */
     @Autowired(required = false)
     private WorkflowEngineService workflowEngine;
+
+    /**
+     * B273c review: approve / reject 开头按 (approverId, factoryId) 重读审批人 (在职 / 角色)。
+     * 逆转与保存都在推进审批流之前, 且工厂可能没有生效的审批流 —— 不能指望引擎那一处重读兜住。
+     * 字段注入保持既有 4 参构造器; required 默认 true, 容器里缺了启动即失败; 只有手工 new 的单测为 null 时跳过。
+     */
+    @Autowired
+    private UserRepository userRepository;
 
     /** Optional row scope; absent in existing internal jobs/tests, which retain the legacy contract. */
     @Autowired(required = false)
@@ -162,7 +172,8 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
     @Transactional
     public InterimSettleReversalRequestDTO approve(String requestId, String factoryId,
                                                    Long approverId, String requestRole) {
-        assertApprovalRole(requestRole);
+        final String approverRole = reloadApproverRole(factoryId, approverId, requestRole);
+        assertApprovalRole(approverRole);
         InterimSettleReversalRequest req = loadPending(requestId, factoryId);
 
         // ⏰ 1天时间窗 (审批端再校验): 锚点仍是小结 postedAt (非申请时间) —— 审批拖过 24h 则不再允许执行。
@@ -187,7 +198,7 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
 
         // 驱动统一审批中心实例到终态 (APPROVE) → 离开待审列表 (镜像 PurchaseServiceImpl 业务端点驱动 workflow)。
         // 逆转已成功执行在前; 此推进与 approve 同事务原子 (transition 抛 → 全回滚, 自愈于重试)。
-        advanceWorkflow(saved, approverId, requestRole, HistoryAction.APPROVE, "撤销小结审批通过");
+        advanceWorkflow(saved, approverId, approverRole, HistoryAction.APPROVE, "撤销小结审批通过");
         return InterimSettleReversalRequestDTO.from(saved);
     }
 
@@ -199,7 +210,8 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
     @Transactional
     public InterimSettleReversalRequestDTO reject(String requestId, String factoryId, String reason,
                                                   Long approverId, String requestRole) {
-        assertApprovalRole(requestRole);
+        final String approverRole = reloadApproverRole(factoryId, approverId, requestRole);
+        assertApprovalRole(approverRole);
         InterimSettleReversalRequest req = loadPending(requestId, factoryId);
         req.setStatus(InterimSettleReversalRequest.Status.REJECTED);
         req.setRejectReason(reason);
@@ -210,7 +222,7 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
                 requestId, factoryId, approverId, reason);
 
         // 驱动统一审批中心实例到终态 (REJECT) → 离开待审列表。零库存副作用不变。
-        advanceWorkflow(saved, approverId, requestRole, HistoryAction.REJECT, "撤销小结驳回");
+        advanceWorkflow(saved, approverId, approverRole, HistoryAction.REJECT, "撤销小结驳回");
         return InterimSettleReversalRequestDTO.from(saved);
     }
 
@@ -289,6 +301,17 @@ public class InterimSettleReversalRequestServiceImpl implements InterimSettleRev
             log.info("[interim-reverse] 审批中心实例已推进: requestId={}, instanceId={}, action={}",
                     req.getId(), req.getWorkflowInstanceId(), action);
         }
+    }
+
+    /**
+     * B273c review: 任何写入之前按 (approverId, factoryId) 重读审批人; 停用 / 不存在 / 别厂 → 403 OA_TASK_FORBIDDEN,
+     * 角色以重读为准 (判定同审批引擎, 见 {@link ApprovalActorReload})。
+     */
+    private String reloadApproverRole(String factoryId, Long approverId, String requestRole) {
+        if (userRepository == null) {
+            return requestRole;
+        }
+        return ApprovalActorReload.reloadActiveRole(userRepository, factoryId, approverId, requestRole);
     }
 
     private void assertApprovalRole(String requestRole) {

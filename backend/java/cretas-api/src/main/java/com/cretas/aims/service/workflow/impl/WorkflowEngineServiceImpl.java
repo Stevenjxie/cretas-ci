@@ -16,6 +16,7 @@ import com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.notify.NotifyLogRepository;
 import com.cretas.aims.repository.workflow.ApprovalHistoryRepository;
 import com.cretas.aims.repository.workflow.ApprovalWorkflowInstanceRepository;
@@ -24,6 +25,7 @@ import com.cretas.aims.service.ApprovalChainService;
 import com.cretas.aims.service.notify.NotifyRequest;
 import com.cretas.aims.service.notify.NotifyResult;
 import com.cretas.aims.service.notify.NotifySenderRegistry;
+import com.cretas.aims.service.workflow.ApprovalActorReload;
 import com.cretas.aims.service.workflow.DecisionTypeMetadataRegistry;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator.SpelEvaluationFailure;
@@ -145,6 +147,13 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
 
     @Autowired
     private ApprovalChainService approvalChainService;
+
+    /**
+     * B273c: transitionNode 在写入前立即重读操作人 (在职 / 角色)。字段注入保持既有构造器签名;
+     * required 默认 true —— 生产容器里缺了启动即失败, 不会静默跳过重读。
+     */
+    @Autowired
+    private UserRepository userRepository;
 
     @Autowired
     public WorkflowEngineServiceImpl(
@@ -495,7 +504,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
     @Transactional
     public ApprovalWorkflowInstance transitionNode(String instanceId,
                                                    Long actorId,
-                                                   String actorRole,
+                                                   String callerActorRole,
                                                    HistoryAction action,
                                                    String notes,
                                                    String requestedFromNodeId) {
@@ -509,6 +518,11 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
             throw new BusinessException(409,
                     "工作流实例已结束, 不可再 transition. 当前 status=" + instance.getStatus());
         }
+
+        // B273c: 引擎写入前立即按 (actorId, 实例所属工厂) 重读操作人 (多数入口此时已持有业务单行锁, 见 reloadActorRoleBeforeWrite)。
+        // 调用方传进来的角色 / 在职状态是更早读的 —— 其间账号被停用或改了角色, 不能再按旧身份批。
+        // 停用 / 不在本厂 → 403 零写入; 角色以重读为准, 下面的节点处理人核对、并行节点挑选、审批记录都用它。
+        final String actorRole = reloadActorRoleBeforeWrite(instance.getFactoryId(), actorId, callerActorRole);
 
         // 2. Identify the "from" node — 当前 active 节点中能匹配 action 的第一个 approval 节点.
         //    Phase 1 简化: 默认取 currentNodeIds[0] 作为 fromNodeId (caller 应只在 active node 调 transition).
@@ -1602,6 +1616,30 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
         Object users = node.getConfig().get("approverUserIds");
         return actorId != null && users instanceof List<?> userList
                 && userList.stream().anyMatch(u -> u != null && String.valueOf(actorId).equals(String.valueOf(u)));
+    }
+
+    /**
+     * B273c: 引擎写入前立即按 (actorId, factoryId) 重读操作人, 返回此刻生效的角色 (判定在 {@link ApprovalActorReload})。
+     * 没有操作人 (系统动作: 自动 / 超时) → 原样返回调用方的角色。
+     *
+     * <p>「写入前立即」不等于「在业务单锁内」: 多数审批入口 (采购 / 销售 / 调拨 / 盘点 / 报工修正的
+     * applyWorkflowActionInternal) 此时已持有业务单行锁; 采购 approveOrder、付款 financeApprove、小结撤销等入口
+     * 没有业务单行锁, 这里只保证在写审批记录之前读到的是最新提交的身份。
+     */
+    private String reloadActorRoleBeforeWrite(String factoryId, Long actorId, String callerActorRole) {
+        if (actorId == null) {
+            return callerActorRole;
+        }
+        if (userRepository == null) {
+            // 仅手工 new 的单测会走到这里; Spring 容器里该字段是必需注入 (@Autowired required), 缺了启动即失败。
+            return callerActorRole;
+        }
+        String reloaded = ApprovalActorReload.reloadActiveRole(userRepository, factoryId, actorId, callerActorRole);
+        if (!Objects.equals(reloaded, callerActorRole)) {
+            log.warn("审批人角色在写入前重读后与调用方传入不同, 以重读为准 - factoryId={}, actorId={}, caller={}, reloaded={}",
+                    factoryId, actorId, callerActorRole, reloaded);
+        }
+        return reloaded;
     }
 
     @Override
