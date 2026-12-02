@@ -787,6 +787,81 @@ class TwoFactoryResourceIsolationTest {
     }
 
     @Test
+    @DisplayName("B261-RETNUM-SCALE-1202 N2: 秤品牌型号库只有平台能新建/修改, 工厂账号 403 且不落库")
+    void scaleBrandModelLibraryIsPlatformWriteOnly() throws Exception {
+        String root = "/api/mobile/scale-protocols/brand-models";
+        String brand = "BR" + a.factory;
+        String create = "{\"brandCode\":\"%s\",\"brandName\":\"品牌\",\"modelCode\":\"%s\",\"modelName\":\"型号\"}";
+
+        refused(send(HttpMethod.POST, root, a.token, String.format(create, brand, "M-FACTORY")),
+                "秤品牌型号库仅平台管理员可修改");
+        assertThat(jdbc.queryForObject("select count(*) from scale_brand_models where brand_code = ?",
+                Integer.class, brand)).as("工厂账号新建被拒时不落库").isZero();
+
+        Reply created = send(HttpMethod.POST, root, platformToken, String.format(create, brand, "M-PLATFORM"));
+        assertThat(created.status()).as(created.body()).isEqualTo(200);
+        String modelId = jdbc.queryForObject("select id from scale_brand_models where brand_code = ? and model_code = ?",
+                String.class, brand, "M-PLATFORM");
+
+        refused(send(HttpMethod.PUT, root + "/" + modelId, a.token, "{\"modelName\":\"工厂改\"}"),
+                "秤品牌型号库仅平台管理员可修改");
+        assertThat(column("scale_brand_models", "model_name", modelId)).as("工厂账号修改被拒时不改库").isEqualTo("型号");
+
+        Reply platformEdit = send(HttpMethod.PUT, root + "/" + modelId, platformToken, "{\"modelName\":\"平台改\"}");
+        assertThat(platformEdit.status()).as(platformEdit.body()).isEqualTo(200);
+        assertThat(column("scale_brand_models", "model_name", modelId)).isEqualTo("平台改");
+        assertThat(get(root + "/" + modelId, a.token).status()).as("工厂账号照旧可读型号库").isEqualTo(200);
+    }
+
+    @Autowired com.cretas.aims.repository.ScaleProtocolConfigRepository scaleProtocolRepository;
+    @Autowired com.cretas.aims.repository.ScaleBrandModelRepository scaleBrandModelRepository;
+    @Autowired com.cretas.aims.repository.ScaleProtocolTestCaseRepository scaleTestCaseRepository;
+
+    @Test
+    @DisplayName("B261-RETNUM-SCALE-1202 N2: 解析/自动识别 (AI 工具入口) 只用本厂与全局协议, 别厂私有协议当作不存在")
+    void scaleAdapterParsesOnlyOwnOrGlobalProtocols() {
+        String frame = com.cretas.aims.service.scale.sim.ScaleSimSupport.seedFrameFormat("proto-keli-d2008-ascii");
+        String hex = "2B303031323430206B6720530D0A"; // 柯力 D2008 稳定帧 +001240 kg
+        String foreign = scaleProtocol("KB-" + b.factory, b.factory, frame);
+        String global = scaleProtocol("KG-" + a.factory, null, frame);
+        com.cretas.aims.service.impl.ScaleProtocolAdapterServiceImpl adapter =
+                new com.cretas.aims.service.impl.ScaleProtocolAdapterServiceImpl(scaleProtocolRepository,
+                        scaleBrandModelRepository, scaleTestCaseRepository, new com.fasterxml.jackson.databind.ObjectMapper());
+
+        // 阳性前提: 这条帧确实能被乙厂协议解析, 否则下面的「甲厂用不了」没有意义
+        assertThat(adapter.dryRunParse(b.factory, foreign, hex).getSuccess()).as("乙厂用自己的协议能解析").isTrue();
+        assertThat(adapter.autoDetectProtocolHex(hex)).extracting(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId)
+                .as("不分厂的识别能匹配到乙厂协议").contains(foreign);
+
+        com.cretas.aims.dto.scale.ScaleDataParseResult crossParse = adapter.dryRunParse(a.factory, foreign, hex);
+        com.cretas.aims.dto.scale.ScaleDataParseResult missingParse = adapter.dryRunParse(a.factory, "SP-NO-SUCH", hex);
+        assertThat(crossParse.getSuccess()).as("甲厂不能用乙厂协议解析").isFalse();
+        assertThat(crossParse.getErrorCode()).isEqualTo("PROTOCOL_NOT_FOUND").isEqualTo(missingParse.getErrorCode());
+        assertThat(adapter.dryRunParse(a.factory, global, hex).getSuccess()).as("全局协议照旧可用").isTrue();
+
+        List<String> detected = adapter.autoDetectProtocolHex(a.factory, hex).stream()
+                .map(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId).toList();
+        assertThat(detected).as("甲厂识别不返回乙厂协议").doesNotContain(foreign).contains(global);
+        assertThat(adapter.autoDetectProtocolHex(b.factory, hex).stream()
+                .map(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId).toList())
+                .as("乙厂识别含本厂协议").contains(foreign, global);
+    }
+
+    private String scaleProtocol(String code, String factoryId, String frameFormat) {
+        ScaleProtocolConfig protocol = new ScaleProtocolConfig();
+        protocol.setId("SP-" + code);
+        protocol.setProtocolCode(code);
+        protocol.setProtocolName("柯力-" + code);
+        protocol.setFrameFormat(frameFormat);
+        protocol.setConnectionType(ScaleProtocolConfig.ConnectionType.values()[0]);
+        protocol.setFactoryId(factoryId);
+        protocol.setIsActive(true);
+        protocol.setIsVerified(true);
+        protocol.setIsBuiltin(factoryId == null);
+        return save(protocol).getId();
+    }
+
+    @Test
     @DisplayName("合成样本: 读只限本厂, 写只限平台; 平台读写任意厂照旧")
     void syntheticData() throws Exception {
         String root = "/api/admin/synthetic";

@@ -98,6 +98,19 @@ class ScaleDeviceProtocolFactoryScopeTest {
                         .content("{\"protocolId\":\"P_B\",\"rawDataHex\":\"0102\"}"))
                 .andExpect(status().isNotFound());
         verify(adapter, never()).dryRunParse(anyString(), anyString());
+        verify(adapter, never()).dryRunParse(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("negative control: own protocol test-parse reaches the factory-scoped adapter entry")
+    void testParseOwnProtocolUsesScopedAdapter() throws Exception {
+        when(adapter.dryRunParse("F_A", "P_A", "0102"))
+                .thenReturn(com.cretas.aims.dto.scale.ScaleDataParseResult.error("PARSE_ERROR", "x"));
+        mvc.perform(post(BASE + "/test-parse").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"protocolId\":\"P_A\",\"rawDataHex\":\"0102\"}"))
+                .andExpect(status().isOk());
+        verify(adapter).dryRunParse("F_A", "P_A", "0102");
+        verify(adapter, never()).dryRunParse(anyString(), anyString());
     }
 
     @Test

@@ -342,6 +342,7 @@ public class ScaleDeviceController {
 
             // 调用协议适配器的 dryRunParse 方法进行测试解析
             ScaleDataParseResult result = protocolAdapterService.dryRunParse(
+                    factoryId,
                     request.getProtocolId(),
                     request.getRawDataHex()
             );

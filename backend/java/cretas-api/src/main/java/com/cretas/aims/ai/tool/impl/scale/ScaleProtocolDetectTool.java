@@ -98,7 +98,7 @@ public class ScaleProtocolDetectTool extends AbstractBusinessTool {
         // Clean hex data
         hexData = hexData.replaceAll("\\s+", "");
 
-        List<ProtocolMatchResult> matchResults = scaleProtocolAdapterService.autoDetectProtocolHex(hexData);
+        List<ProtocolMatchResult> matchResults = scaleProtocolAdapterService.autoDetectProtocolHex(factoryId, hexData);
 
         if (matchResults == null || matchResults.isEmpty()) {
             return buildSimpleResult(
