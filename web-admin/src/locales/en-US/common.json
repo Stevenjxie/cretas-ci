@@ -2258,5 +2258,16 @@
   "common.blacklakeFixed.drill.col.process": "Production step",
   "common.blacklakeCost.detail.rowHint": "Click a row to see the work order issue lines and ask AI",
   "common.compatTable.collapse": "Collapse details",
-  "common.compatTable.expand": "Expand details"
+  "common.compatTable.expand": "Expand details",
+  "common.financeApproval.previewFallbackTitle": "Please check the document and node to be processed",
+  "common.financeApproval.back": "Back to edit",
+  "common.financeApproval.confirmApprove": "Confirm approval",
+  "common.financeApproval.confirmReject": "Confirm rejection",
+  "common.financeApproval.next": "Next: preview",
+  "common.financeApproval.checkHint": "Please check the current status in the approval center.",
+  "common.financeApproval.missingNode": "This document has no current approval node information, so it cannot be approved safely. Refresh the to-do list and try again.",
+  "common.financeApproval.noPreview": "No approval preview was received; the approval was not executed.",
+  "common.financeApproval.previewMismatch": "The previewed document or action does not match your selection; the approval was not executed.",
+  "common.financeApproval.noResultForDoc": "The workdesk did not receive an approval result for this document.",
+  "common.financeApproval.noExecutedResult": "The workdesk did not receive a result confirming the approval was executed."
 }
