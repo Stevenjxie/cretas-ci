@@ -82,6 +82,9 @@ class PurchaseReturnConcurrencyPostgresContractTest {
     @Autowired private ReturnOrderServiceImpl returnOrderService;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private com.cretas.aims.repository.inventory.SalesOrderRepository salesOrders;
+    @Autowired private com.cretas.aims.repository.inventory.PaymentRequestRepository paymentRequests;
+    @Autowired private com.cretas.aims.service.inventory.ReturnRefundService refunds;
 
     @DynamicPropertySource
     static void postgresProperties(DynamicPropertyRegistry registry) {
@@ -154,12 +157,220 @@ class PurchaseReturnConcurrencyPostgresContractTest {
         }
 
         @Bean
+        @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(com.cretas.aims.repository.CustomerRepository.class)
+        com.cretas.aims.repository.CustomerRepository returnCustomers(EntityManager entityManager) {
+            return new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(entityManager)
+                    .getRepository(com.cretas.aims.repository.CustomerRepository.class);
+        }
+
+        @Bean
+        com.cretas.aims.service.finance.FinancePaymentReferenceLock financePaymentReferenceLock(
+                EntityManager entityManager) {
+            return new com.cretas.aims.service.finance.FinancePaymentReferenceLock(entityManager);
+        }
+
+        @Bean
+        com.cretas.aims.service.inventory.ReturnRefundService refundService(ReturnOrderRepository returns,
+                com.cretas.aims.repository.inventory.SalesOrderRepository sales,
+                com.cretas.aims.repository.inventory.PaymentRequestRepository payments) {
+            return new com.cretas.aims.service.inventory.ReturnRefundService(
+                    returns, sales, payments, null, null, null, null, null, null);
+        }
+
+        @Bean
         ArApService arApService() { return org.mockito.Mockito.mock(ArApService.class); }
 
         @Bean
         ApplicationEventPublisher applicationEventPublisher() {
             return event -> { };
         }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void returnEntryPointsTreatOutOfScopeRowsAsMissingAndPreserveBothFactories() {
+        var local = new TransactionTemplate(transactionManager).execute(status -> tenantReturn("TENANT-A", "LOCAL"));
+        var other = new TransactionTemplate(transactionManager).execute(status -> tenantReturn("TENANT-B", "OTHER"));
+        String localId = java.util.Objects.requireNonNull(local);
+        String otherId = java.util.Objects.requireNonNull(other);
+        String factoryId = "TENANT-A";
+
+        var orderPage = returnOrderService.getReturnOrders(
+                factoryId, ReturnType.SALES_RETURN, null, 1, 20);
+        assertThat(orderPage.getContent()).extracting(ReturnOrder::getId).containsExactly(localId);
+        String refundId = trialRefund("TENANT-B", otherId);
+        var newRefund = new com.cretas.aims.dto.inventory.ReturnRefundDTO.CreateRequest();
+        newRefund.setAmount(BigDecimal.ONE);
+        newRefund.setRemark("本地夹具");
+        var payment = new com.cretas.aims.dto.inventory.ReturnRefundDTO.MarkPaidRequest();
+        payment.setPaymentMethod("CASH");
+        payment.setPaymentReference("TEST-REF");
+        payment.setRemark("本地夹具");
+        var reversal = new com.cretas.aims.dto.inventory.ReturnRefundDTO.ReversalRequest();
+        reversal.setRequestId(refundId);
+        reversal.setPaymentReference("TEST-REV");
+        reversal.setReason("本地夹具");
+        var decision = new com.cretas.aims.dto.inventory.ReturnRefundDTO.ReversalDecision();
+        decision.setRequestId(refundId);
+        decision.setReversalTransactionId("TEST-REVERSAL");
+        decision.setReason("本地夹具");
+
+        var before = returnState();
+        assertRestDetailNotFound(factoryId, otherId);
+        assertAiDetailNotFound(factoryId, otherId);
+        assertThat(returnState()).isEqualTo(before);
+
+        List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> denied = List.of(
+                () -> returnOrderService.getReturnOrderDetail(factoryId, otherId),
+                () -> returnOrderService.submitReturnOrder(factoryId, otherId),
+                () -> returnOrderService.approveReturnOrder(factoryId, otherId, 12L),
+                () -> returnOrderService.financeApproveReturnOrder(factoryId, otherId, 13L),
+                () -> returnOrderService.financeRejectReturnOrder(factoryId, otherId, 13L),
+                () -> returnOrderService.rejectReturnOrder(factoryId, otherId, 12L),
+                () -> returnOrderService.completeReturnOrder(factoryId, otherId),
+                () -> refunds.get(factoryId, otherId),
+                () -> refunds.getByRequest(factoryId, refundId),
+                () -> refunds.create(factoryId, otherId, newRefund, 11L),
+                () -> refunds.submit(factoryId, otherId, 11L),
+                () -> refunds.approve(factoryId, otherId, 12L, "本地夹具"),
+                () -> refunds.markPaid(factoryId, otherId, 12L, payment),
+                () -> refunds.reject(factoryId, otherId, 12L, "本地夹具"),
+                () -> refunds.requestReversal(factoryId, otherId, 11L, reversal),
+                () -> refunds.approveReversal(factoryId, otherId, 12L, decision),
+                () -> refunds.rejectReversal(factoryId, otherId, 12L, decision));
+        for (var entry : denied) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(entry)
+                    .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(404));
+            assertThat(returnState()).isEqualTo(before);
+        }
+
+        assertThat(returnOrderService.getReturnOrderDetail(factoryId, localId).getId()).isEqualTo(localId);
+        assertThat(refunds.get(factoryId, localId).getReturnOrderId()).isEqualTo(localId);
+        assertThat(returnOrderService.submitReturnOrder(factoryId, localId).getStatus())
+                .isEqualTo(ReturnOrderStatus.SUBMITTED);
+        assertThat(returnOrderService.approveReturnOrder(factoryId, localId, 12L).getStatus())
+                .isEqualTo(ReturnOrderStatus.APPROVED);
+        assertThat(returnOrderService.financeApproveReturnOrder(factoryId, localId, 13L).getStatus())
+                .isEqualTo(ReturnOrderStatus.FINANCE_APPROVED);
+        assertThat(returnOrderService.completeReturnOrder(factoryId, localId).getStatus())
+                .isEqualTo(ReturnOrderStatus.COMPLETED);
+        assertThat(returnState()).isNotEqualTo(before);
+        assertThat(returnOrderRepository.findByIdAndFactoryId(otherId, "TENANT-B"))
+                .get().extracting(ReturnOrder::getStatus).isEqualTo(ReturnOrderStatus.DRAFT);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void salesReturnCreationRequiresTheSourceToBeInTheCurrentFactory() {
+        var source = new com.cretas.aims.entity.inventory.SalesOrder();
+        source.setFactoryId("SOURCE-FACTORY");
+        source.setOrderNumber("SO-SEC-B088");
+        source.setCustomerId("TEST-CUSTOMER");
+        source.setOrderDate(LocalDate.of(2026, 1, 3));
+        source.setCreatedBy(11L);
+        String sourceId = new TransactionTemplate(transactionManager).execute(status -> {
+            jdbcTemplate.update("INSERT INTO factories (id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) "
+                    + "VALUES ('SOURCE-FACTORY','Source factory','FACTORY',1,TRUE,FALSE,0,NOW(),NOW())");
+            jdbcTemplate.update("INSERT INTO users (id,username,password_hash,is_active,factory_id,created_at,updated_at) "
+                    + "VALUES (11,'pg-sales-source','test',TRUE,'SOURCE-FACTORY',NOW(),NOW())");
+            jdbcTemplate.update("INSERT INTO factories (id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) "
+                    + "VALUES ('SECOND-SOURCE-FACTORY','Other factory','FACTORY',1,TRUE,FALSE,0,NOW(),NOW())");
+            jdbcTemplate.update("INSERT INTO customers (id,name,code,customer_code,factory_id,is_active,created_by,version,created_at,updated_at) "
+                    + "VALUES ('TEST-CUSTOMER','Local customer','B088-LOCAL','B088-LOCAL','SOURCE-FACTORY',TRUE,11,0,NOW(),NOW()), "
+                    + "('OTHER-CUSTOMER','Other customer','B088-OTHER','B088-OTHER','SECOND-SOURCE-FACTORY',TRUE,11,0,NOW(),NOW())");
+            return salesOrders.saveAndFlush(source).getId();
+        });
+
+        var line = new CreateReturnOrderRequest.ReturnOrderItemDTO();
+        line.setItemName("隔离测试商品");
+        line.setQuantity(BigDecimal.ONE);
+        line.setUnitPrice(BigDecimal.TEN);
+        var request = new CreateReturnOrderRequest();
+        request.setReturnType(ReturnType.SALES_RETURN.name());
+        request.setCounterpartyId("TEST-CUSTOMER");
+        request.setSourceOrderId(sourceId);
+        request.setReturnDate(LocalDate.of(2026, 1, 3));
+        request.setWithGoods(false);
+        request.setItems(List.of(line));
+
+        var before = returnState();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> returnOrderService.createReturnOrder("OTHER-FACTORY", request, 11L))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(404));
+        assertThat(returnState()).isEqualTo(before);
+        request.setCounterpartyId("OTHER-CUSTOMER");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> returnOrderService.createReturnOrder("SOURCE-FACTORY", request, 11L))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(404));
+        assertThat(returnState()).isEqualTo(before);
+        request.setCounterpartyId("TEST-CUSTOMER");
+        var created = returnOrderService.createReturnOrder("SOURCE-FACTORY", request, 11L);
+        assertThat(created.getFactoryId()).isEqualTo("SOURCE-FACTORY");
+        assertThat(created.getSourceOrderId()).isEqualTo(sourceId);
+        assertThat(returnOrderRepository.findByIdAndFactoryId(created.getId(), "SOURCE-FACTORY")).isPresent();
+    }
+
+    private String trialRefund(String factoryId, String returnId) {
+        var request = new com.cretas.aims.entity.inventory.PaymentRequest();
+        request.setFactoryId(factoryId);
+        request.setReturnOrderId(returnId);
+        request.setRequestNumber("SEC-B088-REFUND");
+        request.setSourceType(com.cretas.aims.entity.enums.PaymentSourceType.SALES);
+        request.setAmount(BigDecimal.ONE);
+        request.setCreatedBy(11L);
+        return paymentRequests.saveAndFlush(request).getId();
+    }
+
+    private void assertAiDetailNotFound(String factoryId, String returnOrderId) {
+        var tool = new com.cretas.aims.ai.tool.impl.returnorder.ReturnOrderDetailTool();
+        ReflectionTestUtils.setField(tool, "returnOrderService", returnOrderService);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        try {
+            var call = com.cretas.aims.ai.dto.ToolCall.of("return-detail-test", tool.getToolName(),
+                    mapper.writeValueAsString(java.util.Map.of("returnOrderId", returnOrderId)));
+            var result = mapper.readTree(tool.execute(call, java.util.Map.of("factoryId", factoryId, "userId", 11L)));
+            assertThat(result.path("success").asBoolean()).isFalse();
+            assertThat(result.path("errorCode").asInt()).isEqualTo(404);
+        } catch (Exception error) {
+            throw new AssertionError("Unable to verify return detail AI tool status", error);
+        }
+    }
+
+    private void assertRestDetailNotFound(String factoryId, String returnOrderId) {
+        var controller = new com.cretas.aims.controller.inventory.ReturnOrderController(
+                returnOrderService, null, returnOrderRepository);
+        var api = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.cretas.aims.exception.GlobalExceptionHandler()).build();
+        try {
+            api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .get("/api/mobile/{factoryId}/return-orders/{returnOrderId}", factoryId, returnOrderId))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+        } catch (Exception error) {
+            throw new AssertionError("Unable to verify return detail HTTP status", error);
+        }
+    }
+
+    private java.util.Map<String, List<java.util.Map<String, Object>>> returnState() {
+        var snapshot = new java.util.LinkedHashMap<String, List<java.util.Map<String, Object>>>();
+        for (String table : List.of("return_orders", "return_order_items", "payment_requests",
+                "payment_records", "ar_ap_transactions", "vouchers", "finished_goods_batches")) {
+            snapshot.put(table, jdbcTemplate.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+        }
+        return snapshot;
+    }
+
+    private String tenantReturn(String factoryId, String uniqueSuffix) {
+        ReturnOrder order = new ReturnOrder();
+        order.setFactoryId(factoryId);
+        order.setReturnNumber("SEC-B088-" + uniqueSuffix);
+        order.setReturnType(ReturnType.SALES_RETURN);
+        order.setStatus(ReturnOrderStatus.DRAFT);
+        order.setCounterpartyId("TEST-CUSTOMER");
+        order.setReturnDate(LocalDate.of(2026, 1, 3));
+        order.setCreatedBy(11L);
+        order.setWithGoods(false);
+        return returnOrderRepository.saveAndFlush(order).getId();
     }
 
     @Test

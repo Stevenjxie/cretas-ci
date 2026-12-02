@@ -61,10 +61,10 @@ class TenantScopedLookupAstContractTest {
 
     /** 「类/仓储」→ 例外「类#方法」及次数。 */
     private static final Map<String, Map<String, Integer>> CLEAN_PAIRS = Map.of(
-            // 列表按退货单自己的工厂和关联编号取展示字段。
-            "ReturnOrderServiceImpl/SalesOrderRepository", Map.of("ReturnOrderServiceImpl#enrichForDisplay", 1),
+            // B088: 列表展示字段改为按当前工厂批量取 (findByFactoryIdAndIdIn / findByIdInAndFactoryId), 不再留例外。
+            "ReturnOrderServiceImpl/SalesOrderRepository", Map.of(),
             "ReturnOrderServiceImpl/CustomerRepository", Map.of(),
-            "ReturnOrderServiceImpl/SupplierRepository", Map.of("ReturnOrderServiceImpl#enrichForDisplay", 1),
+            "ReturnOrderServiceImpl/SupplierRepository", Map.of(),
             // 唯一入口, 取到后按全局 / 本厂 / 平台过滤
             "ScaleProtocolController/ScaleProtocolConfigRepository",
             Map.of("ScaleProtocolController#requireVisibleProtocol", 1),

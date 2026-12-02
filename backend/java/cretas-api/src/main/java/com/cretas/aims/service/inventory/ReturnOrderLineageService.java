@@ -4,7 +4,6 @@ import com.cretas.aims.dto.inventory.ReturnOrderLineageDTO;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.ReturnOrderItem;
-import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.ReturnOrderRepository;
@@ -35,12 +34,8 @@ public class ReturnOrderLineageService {
 
     @Transactional(readOnly = true)
     public ReturnOrderLineageDTO get(String factoryId, String returnOrderId) {
-        ReturnOrder order = returnOrderRepository.findById(returnOrderId)
+        ReturnOrder order = returnOrderRepository.findByIdAndFactoryId(returnOrderId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("退货单不存在"));
-        if (!Objects.equals(factoryId, order.getFactoryId())) {
-            throw new BusinessException(403, "无权访问该退货单")
-                    .withHint("当前退货单不属于该工厂, 无法访问");
-        }
 
         List<ReturnOrderItem> items = order.getItems() == null ? List.of() : order.getItems();
         List<ReturnOrderLineageDTO.Line> lines = new ArrayList<>();
@@ -74,7 +69,7 @@ public class ReturnOrderLineageService {
         boolean stable = item.getSourceFinishedGoodsBatchId() != null
                 && !item.getSourceFinishedGoodsBatchId().isBlank();
         if (stable) {
-            source = finishedGoodsBatchRepository.findById(item.getSourceFinishedGoodsBatchId()).orElse(null);
+            source = finishedGoodsBatchRepository.findByIdAndFactoryId(item.getSourceFinishedGoodsBatchId(), factoryId).orElse(null);
         } else if (item.getBatchNumber() != null && !item.getBatchNumber().isBlank()) {
             source = finishedGoodsBatchRepository
                     .findByFactoryIdAndBatchNumber(factoryId, item.getBatchNumber().trim())

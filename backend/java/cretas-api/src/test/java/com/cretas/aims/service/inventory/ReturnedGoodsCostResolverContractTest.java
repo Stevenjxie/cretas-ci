@@ -161,8 +161,8 @@ class ReturnedGoodsCostResolverContractTest {
         returned.setReturnOrderItemId(12L);
         when(returnOrderRepository.findByFactoryIdAndReturnNumber(FACTORY, RETURN_NUMBER))
                 .thenReturn(Optional.of(order));
-        when(returnOrderItemRepository.findById(12L)).thenReturn(Optional.of(second));
-        when(finishedGoodsBatchRepository.findById("source-PB-B")).thenReturn(Optional.of(source));
+        when(returnOrderItemRepository.findByIdAndReturnOrderIdAndReturnOrderFactoryId(12L, order.getId(), FACTORY)).thenReturn(Optional.of(second));
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId("source-PB-B", FACTORY)).thenReturn(Optional.of(source));
 
         Optional<ReturnedGoodsCostResolver.ResolvedCost> result = resolver.resolve(FACTORY, returned);
 

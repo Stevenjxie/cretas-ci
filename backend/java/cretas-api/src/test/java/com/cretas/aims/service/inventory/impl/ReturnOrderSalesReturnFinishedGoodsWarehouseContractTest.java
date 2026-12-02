@@ -54,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -159,8 +160,8 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
             }
             throw new AssertionError("draft writer lambda no longer captures the ReturnOrder");
         });
-        org.mockito.Mockito.lenient().when(entityManager.find(org.mockito.ArgumentMatchers.eq(ReturnOrder.class), anyString()))
-                .thenAnswer(invocation -> drafted.get());
+        org.mockito.Mockito.lenient().when(returnOrderRepository.findByIdAndFactoryId(anyString(), eq(FACTORY)))
+                .thenAnswer(invocation -> Optional.ofNullable(drafted.get()));
     }
 
     /** 真实形状: prod 的 SALES_RETURN 行带 productTypeId + 正数量 (materialTypeId 恒为空)。 */
@@ -190,7 +191,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         o.setReason("质量问题");
         o.setApprovedBy(APPROVER);
         o.setItems(items);
-        when(returnOrderRepository.findById(o.getId())).thenReturn(Optional.of(o));
+        when(returnOrderRepository.findByIdAndFactoryId(o.getId(), FACTORY)).thenReturn(Optional.of(o));
         when(returnOrderRepository.save(o)).thenReturn(o);
         when(rowLockQuery.getResultList()).thenReturn(List.of(o.getId()));
         for (ReturnOrderItem item : items) {
@@ -248,7 +249,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         delivery.setSalesOrderId("SO-001");
         delivery.setStatus(SalesDeliveryStatus.SHIPPED);
         delivery.setItems(deliveryItems);
-        when(salesDeliveryRecordRepository.findBySalesOrderId("SO-001"))
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
                 .thenReturn(orderLines.isEmpty() ? Collections.emptyList() : List.of(delivery));
         when(returnOrderRepository.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc(
                 FACTORY, ReturnType.SALES_RETURN, "SO-001"))
@@ -304,7 +305,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         delivery.setSalesOrderId("SO-001");
         delivery.setStatus(SalesDeliveryStatus.SHIPPED);
         delivery.setItems(List.of(deliveryItem));
-        when(salesDeliveryRecordRepository.findBySalesOrderId("SO-001"))
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
                 .thenReturn(List.of(delivery));
 
         SalesDeliveryItemBatchAllocation allocation = new SalesDeliveryItemBatchAllocation();
@@ -465,7 +466,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         SalesDeliveryItem second = deliveryItem(22L, "DEL-B", 11L);
         SalesDeliveryRecord firstDelivery = delivery("DEL-A", first);
         SalesDeliveryRecord secondDelivery = delivery("DEL-B", second);
-        when(salesDeliveryRecordRepository.findBySalesOrderId("SO-001"))
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
                 .thenReturn(List.of(firstDelivery, secondDelivery));
         SalesDeliveryItemBatchAllocation firstAllocation = allocation("FG-001", "SRC-001", "kg", "3");
         firstAllocation.setDeliveryItemId("21");
@@ -549,7 +550,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         delivery.setSalesOrderId("SO-001");
         delivery.setStatus(SalesDeliveryStatus.SHIPPED);
         delivery.setItems(List.of(firstDeliveryItem, secondDeliveryItem));
-        when(salesDeliveryRecordRepository.findBySalesOrderId("SO-001"))
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
                 .thenReturn(List.of(delivery));
 
         SalesDeliveryItemBatchAllocation firstAllocation = allocation("FG-002", "SRC-A", "kg", "2");
@@ -704,7 +705,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         orderLine.setUnit("kg");
         when(salesOrderItemRepository.findBySalesOrderIdAndSalesOrderFactoryId("SO-001", FACTORY))
                 .thenReturn(List.of(orderLine));
-        when(salesDeliveryRecordRepository.findBySalesOrderId("SO-001"))
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
                 .thenReturn(List.of());
 
         assertThatThrownBy(() -> service.completeReturnOrder(FACTORY, order.getId()))
@@ -957,7 +958,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         Voucher draftVoucher = Voucher.builder().id("V-DRAFT").factoryId(FACTORY)
                 .sourceBusinessType("RETURN_ORDER").sourceBusinessId(draft.getId())
                 .status(VoucherStatus.DRAFT).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", draft.getId()))
+        when(voucherService.findBySourceBusiness(FACTORY, "RETURN_ORDER", draft.getId()))
                 .thenReturn(Optional.of(draftVoucher));
 
         service.rejectReturnOrder(FACTORY, draft.getId(), APPROVER);
@@ -970,7 +971,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         Voucher postedVoucher = Voucher.builder().id("V-POSTED").factoryId(FACTORY)
                 .sourceBusinessType("RETURN_ORDER").sourceBusinessId(posted.getId())
                 .status(VoucherStatus.POSTED).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", posted.getId()))
+        when(voucherService.findBySourceBusiness(FACTORY, "RETURN_ORDER", posted.getId()))
                 .thenReturn(Optional.of(postedVoucher));
 
         service.rejectReturnOrder(FACTORY, posted.getId(), APPROVER);
@@ -992,7 +993,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         Voucher voucher = Voucher.builder().id("V-FAIL").factoryId(FACTORY)
                 .sourceBusinessType("RETURN_ORDER").sourceBusinessId(order.getId())
                 .status(VoucherStatus.POSTED).build();
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", order.getId()))
+        when(voucherService.findBySourceBusiness(FACTORY, "RETURN_ORDER", order.getId()))
                 .thenReturn(Optional.of(voucher));
         org.mockito.Mockito.doThrow(new IllegalStateException("period locked"))
                 .when(voucherService).voidVoucher(FACTORY, "V-FAIL", "退货单驳回自动作废", APPROVER);
@@ -1011,16 +1012,17 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         assertThatThrownBy(() -> service.rejectReturnOrder(FACTORY, order.getId(), null))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("工厂账号登录");
-        verify(voucherService, never()).findBySourceBusiness(anyString(), anyString());
+        verify(voucherService, never()).findBySourceBusiness(anyString(), anyString(), anyString());
         verify(returnOrderRepository, never()).save(any(ReturnOrder.class));
 
         ReturnOrder foreign = salesReturn(List.of());
         foreign.setFactoryId("F007");
         foreign.setStatus(ReturnOrderStatus.SUBMITTED);
+        when(returnOrderRepository.findByIdAndFactoryId(foreign.getId(), FACTORY)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.rejectReturnOrder(FACTORY, foreign.getId(), APPROVER))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("无权访问");
-        verify(voucherService, never()).findBySourceBusiness(anyString(), anyString());
+                .hasFieldOrPropertyWithValue("code", 404);
+        verify(voucherService, never()).findBySourceBusiness(anyString(), anyString(), anyString());
     }
 
     @Test
@@ -1028,7 +1030,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
     void financeRejectionCancelsPendingAdjustment() {
         ReturnOrder order = salesReturn(List.of());
         order.setStatus(ReturnOrderStatus.APPROVED);
-        when(voucherService.findBySourceBusiness("RETURN_ORDER", order.getId()))
+        when(voucherService.findBySourceBusiness(FACTORY, "RETURN_ORDER", order.getId()))
                 .thenReturn(Optional.empty());
         when(arApService.cancelPendingAdjustmentsBySource(
                 FACTORY, "RETURN_ORDER", order.getId(), APPROVER,
@@ -1105,6 +1107,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         line.setTaxRate(new BigDecimal("13.00"));
         com.cretas.aims.entity.inventory.SalesOrder so = new com.cretas.aims.entity.inventory.SalesOrder();
         so.setId("SO-001");
+        so.setCustomerId("CUST-001");
         so.setItems(List.of(line));
         com.cretas.aims.repository.inventory.SalesOrderRepository salesOrderRepository =
                 org.mockito.Mockito.mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);

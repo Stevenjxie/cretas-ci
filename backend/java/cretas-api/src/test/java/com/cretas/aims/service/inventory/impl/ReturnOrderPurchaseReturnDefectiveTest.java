@@ -166,7 +166,7 @@ class ReturnOrderPurchaseReturnDefectiveTest {
     }
 
     private void stubFindAndSave(ReturnOrder order) {
-        when(returnOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId(order.getId(), FACTORY)).thenReturn(Optional.of(order));
         when(returnOrderRepository.save(order)).thenReturn(order);
         when(rowLockQuery.getResultList()).thenReturn(List.of(order.getId()));
     }

@@ -114,12 +114,8 @@ public class ReturnRefundService {
 
     @Transactional(readOnly = true)
     public ReturnRefundDTO getByRequest(String factoryId, String requestId) {
-        PaymentRequest request = paymentRequestRepository.findById(requestId)
-                .filter(row -> row.getDeletedAt() == null)
+        PaymentRequest request = paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull(requestId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "退款申请不存在"));
-        if (!Objects.equals(factoryId, request.getFactoryId())) {
-            throw new BusinessException(403, "退款申请不属于当前工厂");
-        }
         if (request.getSourceType() != PaymentSourceType.SALES
                 || request.getReturnOrderId() == null || request.getReturnOrderId().isBlank()) {
             throw conflict("该付款申请缺少明确的销售退货来源，不能猜测资金归属")
@@ -484,11 +480,11 @@ public class ReturnRefundService {
         if (request.getArapTransactionId() == null || request.getArapTransactionId().isBlank()) {
             throw reversalEvidenceInvalid("已付款退款缺少应收流水证据");
         }
-        ArApTransaction ledger = arApTransactionRepository.findById(request.getArapTransactionId())
+        ArApTransaction ledger = arApTransactionRepository.findByIdAndFactoryId(request.getArapTransactionId(), order.getFactoryId())
                 .orElseThrow(() -> reversalEvidenceInvalid("已付款退款的应收流水不存在"));
         ReturnRefundEvidence.requireMatchingLedger(order, request, ledger);
-        Voucher voucher = voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                RETURN_SOURCE, request.getId()).orElse(null);
+        Voucher voucher = voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                order.getFactoryId(), RETURN_SOURCE, request.getId()).orElse(null);
         ReturnRefundEvidence.requireMatchingVoucher(order.getFactoryId(), request, voucher);
         requireMatchingAccountingDate(ledger, voucher);
         return new OriginalRefund(ledger, voucher, ledger.getTransactionDate());
@@ -661,20 +657,17 @@ public class ReturnRefundService {
         ReturnRefundDTO.VoucherView voucherView = null;
         ReturnRefundDTO.ReversalView reversalView = null;
         if (request != null) {
-            var voucher = voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                    RETURN_SOURCE, request.getId()).orElse(null);
-            if (voucher != null && !Objects.equals(order.getFactoryId(), voucher.getFactoryId())) {
-                throw new BusinessException(403, "退款凭证不属于当前工厂")
-                        .withCode("RETURN_REFUND_VOUCHER_SCOPE_MISMATCH");
-            }
+            var voucher = voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                    order.getFactoryId(), RETURN_SOURCE, request.getId()).orElse(null);
             if (request.getStatus() == PaymentRequestStatus.PAID
                     || request.getStatus() == PaymentRequestStatus.CANCELLED) {
                 ledgerView = ledgerView(order, request);
                 ArApTransaction reversal = reversalFor(order, request);
                 Voucher mirror = voucher == null || voucher.getReversalVoucherId() == null ? null
-                        : voucherRepository.findById(voucher.getReversalVoucherId()).orElse(null);
+                        : voucherRepository.findByIdAndFactoryIdAndDeletedAtIsNull(
+                                voucher.getReversalVoucherId(), order.getFactoryId()).orElse(null);
                 if (request.getStatus() == PaymentRequestStatus.CANCELLED) {
-                    ArApTransaction original = arApTransactionRepository.findById(request.getArapTransactionId()).orElse(null);
+                    ArApTransaction original = arApTransactionRepository.findByIdAndFactoryId(request.getArapTransactionId(), order.getFactoryId()).orElse(null);
                     ReturnRefundReversalEvidence.requireCompletedReversal(order, request, original, reversal, voucher, mirror);
                 } else {
                     ReturnRefundEvidence.requireMatchingVoucher(order.getFactoryId(), request, voucher);
@@ -713,7 +706,7 @@ public class ReturnRefundService {
             throw conflict("已付款退款缺少应收流水证据，不能展示为已结清")
                     .withCode("RETURN_REFUND_LEDGER_EVIDENCE_MISSING");
         }
-        ArApTransaction tx = arApTransactionRepository.findById(request.getArapTransactionId())
+        ArApTransaction tx = arApTransactionRepository.findByIdAndFactoryId(request.getArapTransactionId(), order.getFactoryId())
                 .orElseThrow(() -> conflict("已付款退款的应收流水不存在，不能展示为已结清")
                         .withCode("RETURN_REFUND_LEDGER_EVIDENCE_MISSING"));
         if (request.getStatus() == PaymentRequestStatus.CANCELLED) {
@@ -752,7 +745,7 @@ public class ReturnRefundService {
         if (operatedBy != null) ids.add(operatedBy);
         Map<Long, String> names = new java.util.HashMap<>();
         if (ids.isEmpty()) return names;
-        for (var user : userRepository.findAllById(ids)) {
+        for (var user : userRepository.findByFactoryIdAndIdIn(factoryId, ids)) {
             if (!Objects.equals(factoryId, user.getFactoryId())) continue;
             String name = user.getFullName();
             if (name == null || name.isBlank()) name = user.getUsername();
@@ -822,9 +815,8 @@ public class ReturnRefundService {
     }
 
     private ReturnOrder loadOrder(String factoryId, String id) {
-        ReturnOrder order = returnOrderRepository.findById(id)
+        ReturnOrder order = returnOrderRepository.findByIdAndFactoryId(id, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "退货单不存在"));
-        if (!Objects.equals(factoryId, order.getFactoryId())) throw new BusinessException(403, "退货单不属于当前工厂");
         return order;
     }
 
@@ -835,7 +827,7 @@ public class ReturnRefundService {
                     .orElseThrow(() -> new BusinessException(409, "源销售单不存在或不属于当前工厂")
                             .withHint("请停止退款并联系管理员核对退货单与源销售单归属，确认来源完整后再重试"));
         }
-        return salesOrderRepository.findById(id).filter(row -> Objects.equals(factoryId, row.getFactoryId()))
+        return salesOrderRepository.findByIdAndFactoryId(id, factoryId)
                 .orElseThrow(() -> new BusinessException(409, "源销售单不存在或不属于当前工厂")
                         .withHint("请停止退款并联系管理员核对退货单与源销售单归属，确认来源完整后再重试"));
     }

@@ -186,7 +186,7 @@ class PurchaseReturnCapacityContractTest {
         existing.setWithGoods(true);
         existing.setCreatedBy(7L);
         existing.setTotalAmount(new BigDecimal("50.00"));
-        when(returnOrderRepository.findById(id)).thenReturn(Optional.of(existing));
+        when(returnOrderRepository.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(existing));
         when(returnOrderItemRepository.findByReturnOrderId(id)).thenReturn(List.of(returnItem("10.00")));
 
         assertThat(service.prepare(FACTORY, request, 7L).existingOrder()).isSameAs(existing);

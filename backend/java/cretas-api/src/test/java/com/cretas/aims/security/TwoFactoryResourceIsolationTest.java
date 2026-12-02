@@ -663,6 +663,9 @@ class TwoFactoryResourceIsolationTest {
     @Test
     @DisplayName("退货单: 源单号和客户名只取本厂的; 销项税不取别厂订单的税率")
     void returnOrders() throws Exception {
+        Reply foreign = get(a.path("/return-orders/" + b.returnOrder), a.token);
+        assertThat(foreign.status()).as(foreign.body()).isEqualTo(404);
+
         String pointing = returnOrder(a, b.salesOrder, b.customer);
         Reply detail = get(a.path("/return-orders/" + pointing), a.token);
         assertThat(detail.status()).isEqualTo(200);

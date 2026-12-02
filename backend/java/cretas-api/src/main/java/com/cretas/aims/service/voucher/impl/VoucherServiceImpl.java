@@ -108,8 +108,9 @@ public class VoucherServiceImpl implements VoucherService {
     public Voucher createFromBusiness(String factoryId, String businessType, String businessId) {
         ProductionCostConsistency.lockFactory(entityManager, factoryId);
         // 1. Idempotent: 同业务单已有凭证 → 直接返回
-        Optional<Voucher> existing = voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                businessType, businessId);
+        Optional<Voucher> existing = ("RETURN_ORDER".equals(businessType) || "RETURN_REFUND".equals(businessType))
+                ? findBySourceBusiness(factoryId, businessType, businessId)
+                : findBySourceBusiness(businessType, businessId);
         if (existing.isPresent()) {
             assertExistingFactory(existing.get(), factoryId);
             log.debug("Voucher 已存在 (idempotent hit): {}/{} → {}", businessType, businessId, existing.get().getId());
@@ -117,7 +118,7 @@ public class VoucherServiceImpl implements VoucherService {
         }
 
         // 2. Load source entity
-        Object entity = loadEntity(businessType, businessId);
+        Object entity = loadEntity(factoryId, businessType, businessId);
         if (entity == null) {
             throw new EntityNotFoundException(
                     "源业务单不存在: " + businessType + "/" + businessId);
@@ -227,7 +228,7 @@ public class VoucherServiceImpl implements VoucherService {
             try {
                 tt.execute(status -> {
                     createFromBusiness(factoryId, businessType, id);
-                    updateVflag(businessType, id, VoucherFlag.CREATED);
+                    updateVflag(factoryId, businessType, id, VoucherFlag.CREATED);
                     return null;
                 });
                 count++;
@@ -237,7 +238,7 @@ public class VoucherServiceImpl implements VoucherService {
                 // 沿用它写不进去 (这正是旧实现连 FAILED 都标不上的原因)。
                 try {
                     tt.execute(status -> {
-                        updateVflag(businessType, id, VoucherFlag.FAILED);
+                        updateVflag(factoryId, businessType, id, VoucherFlag.FAILED);
                         return null;
                     });
                 } catch (Exception ignored) {
@@ -437,12 +438,8 @@ public class VoucherServiceImpl implements VoucherService {
         }
 
         ProductionCostConsistency.lockFactory(entityManager, factoryId);
-        PaymentRequest request = paymentRequestRepo.findById(requestId)
-                .orElseThrow(() -> reversalEvidenceInvalid("找不到原退款申请"));
-        if (!Objects.equals(factoryId, request.getFactoryId())) {
-            throw new BusinessException(403, "退款申请不属于当前工厂")
-                    .withCode("RETURN_REFUND_REVERSAL_SCOPE_MISMATCH");
-        }
+        PaymentRequest request = paymentRequestRepo.findByIdAndFactoryIdAndDeletedAtIsNull(requestId, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "退款申请不存在"));
         if (request.getStatus() != PaymentRequestStatus.PAID) {
             throw new BusinessException(409, "仅已付款退款申请可以撤销")
                     .withCode("RETURN_REFUND_REVERSAL_STATUS_INVALID")
@@ -452,7 +449,7 @@ public class VoucherServiceImpl implements VoucherService {
             throw reversalEvidenceInvalid("原退款申请缺少退货和退款流水来源");
         }
 
-        ReturnOrder order = returnOrderRepo.findById(request.getReturnOrderId())
+        ReturnOrder order = returnOrderRepo.findByIdAndFactoryId(request.getReturnOrderId(), factoryId)
                 .orElseThrow(() -> reversalEvidenceInvalid("找不到原退款退货单"));
         if (!Objects.equals(factoryId, order.getFactoryId())) {
             throw new BusinessException(403, "退货单不属于当前工厂")
@@ -460,14 +457,15 @@ public class VoucherServiceImpl implements VoucherService {
         }
 
         Voucher original = voucherRepo
-                .findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull("RETURN_REFUND", requestId)
+                .findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                        factoryId, "RETURN_REFUND", requestId)
                 .orElseThrow(() -> reversalEvidenceInvalid("找不到原退款凭证"));
         if (!Objects.equals(factoryId, original.getFactoryId())) {
             throw new BusinessException(403, "原退款凭证不属于当前工厂")
                     .withCode("RETURN_REFUND_REVERSAL_SCOPE_MISMATCH");
         }
 
-        ArApTransaction refundLedger = arApTransactionRepo.findById(request.getArapTransactionId())
+        ArApTransaction refundLedger = arApTransactionRepo.findByIdAndFactoryId(request.getArapTransactionId(), factoryId)
                 .orElseThrow(() -> reversalEvidenceInvalid("找不到原退款流水"));
         ReturnRefundEvidence.requireMatchingLedger(order, request, refundLedger);
 
@@ -642,6 +640,12 @@ public class VoucherServiceImpl implements VoucherService {
     }
 
     @Override
+    public Optional<Voucher> findBySourceBusiness(String factoryId, String businessType, String businessId) {
+        return voucherRepo.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                factoryId, businessType, businessId);
+    }
+
+    @Override
     public List<Voucher> findByStatus(String factoryId, VoucherStatus status) {
         return voucherRepo.findByFactoryIdAndStatusAndDeletedAtIsNull(factoryId, status,
                 org.springframework.data.domain.Pageable.unpaged()).getContent();
@@ -719,8 +723,9 @@ public class VoucherServiceImpl implements VoucherService {
         }
         // 幂等: (sourceBusinessType, sourceBusinessId) 唯一标识该笔现金流水的凭证
         // (uk_voucher_source_business)。防 AFTER_COMMIT 监听器重投 / 同笔重复确认导致重复生成。
-        Optional<Voucher> existing = voucherRepo.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                sourceBusinessType, sourceBusinessId);
+        Optional<Voucher> existing = "RETURN_REFUND".equals(sourceBusinessType)
+                ? findBySourceBusiness(factoryId, sourceBusinessType, sourceBusinessId)
+                : findBySourceBusiness(sourceBusinessType, sourceBusinessId);
         if (existing.isPresent()) {
             assertExistingFactory(existing.get(), factoryId);
             if ("RETURN_REFUND".equals(sourceBusinessType)) {
@@ -786,7 +791,7 @@ public class VoucherServiceImpl implements VoucherService {
                     .withCode("RETURN_REFUND_EVIDENCE_UNAVAILABLE")
                     .withHint("请联系管理员恢复退款凭证校验服务后，再从退款详情重试");
         }
-        PaymentRequest request = paymentRequestRepo.findById(voucher.getSourceBusinessId())
+        PaymentRequest request = paymentRequestRepo.findByIdAndFactoryIdAndDeletedAtIsNull(voucher.getSourceBusinessId(), factoryId)
                 .orElseThrow(() -> new BusinessException(409, "找不到原退款记录")
                         .withCode("RETURN_REFUND_EVIDENCE_INVALID")
                         .withHint("请打开退款详情核对原退款申请是否仍存在，再重试"));
@@ -795,11 +800,11 @@ public class VoucherServiceImpl implements VoucherService {
                     .withCode("RETURN_REFUND_EVIDENCE_INVALID")
                     .withHint("请停止过账并联系财务管理员核对退款申请、退货单和应收流水来源，不要手工补录已入账事实");
         }
-        ReturnOrder order = returnOrderRepo.findById(request.getReturnOrderId())
+        ReturnOrder order = returnOrderRepo.findByIdAndFactoryId(request.getReturnOrderId(), factoryId)
                 .orElseThrow(() -> new BusinessException(409, "找不到退款原退货单")
                         .withCode("RETURN_REFUND_EVIDENCE_INVALID")
                         .withHint("请停止过账并联系财务管理员核对原退款申请与销售退货单来源，确认关联完整后再重试"));
-        ArApTransaction tx = arApTransactionRepo.findById(request.getArapTransactionId())
+        ArApTransaction tx = arApTransactionRepo.findByIdAndFactoryId(request.getArapTransactionId(), factoryId)
                 .orElseThrow(() -> new BusinessException(409, "找不到退款结清流水")
                         .withCode("RETURN_REFUND_EVIDENCE_INVALID")
                         .withHint("请停止过账并联系财务管理员核对原退款应收流水，确认来源完整后再重试"));
@@ -810,7 +815,7 @@ public class VoucherServiceImpl implements VoucherService {
     private void assertReturnRefundEvidence(String factoryId, Voucher voucher, VoucherType expectedType,
                                             List<VoucherEntry> expectedEntries) {
         assertReturnRefundEvidence(factoryId, voucher);
-        PaymentRequest request = paymentRequestRepo.findById(voucher.getSourceBusinessId())
+        PaymentRequest request = paymentRequestRepo.findByIdAndFactoryIdAndDeletedAtIsNull(voucher.getSourceBusinessId(), factoryId)
                 .orElseThrow(() -> new BusinessException(409, "找不到原退款记录")
                         .withCode("RETURN_REFUND_EVIDENCE_INVALID")
                         .withHint("请打开退款详情核对原退款申请是否仍存在，再重试"));
@@ -848,14 +853,14 @@ public class VoucherServiceImpl implements VoucherService {
         }
     }
 
-    private Object loadEntity(String businessType, String businessId) {
+    private Object loadEntity(String factoryId, String businessType, String businessId) {
         switch (businessType) {
             case "SALES_ORDER":
                 return salesOrderRepo.findById(businessId).orElse(null);
             case "PURCHASE_ORDER":
                 return purchaseOrderRepo.findById(businessId).orElse(null);
             case "RETURN_ORDER":
-                return returnOrderRepo.findById(businessId).orElse(null);
+                return returnOrderRepo.findByIdAndFactoryId(businessId, factoryId).orElse(null);
             case "INTERNAL_TRANSFER":
                 return internalTransferRepo.findById(businessId).orElse(null);
             case "WASTAGE_RECORD":
@@ -940,7 +945,8 @@ public class VoucherServiceImpl implements VoucherService {
                 // listener 是【创建即生成】, 所以这一支不加"必须审批过"的门槛 —— 那会与已上线
                 // 行为不一致。只排除 REJECTED (被驳回的退货由 ReturnOrderRejectedEvent 作废凭证,
                 // 补一张回来等于跟那条 listener 对着干)。
-                return returnOrderRepo.findAll().stream()
+                return returnOrderRepo.findByFactoryIdOrderByCreatedAtDesc(
+                        factoryId, org.springframework.data.domain.Pageable.unpaged()).stream()
                         .filter(o -> factoryId.equals(o.getFactoryId())
                                 && isRetryableFlag(o.getVflag())
                                 && o.getStatus() != com.cretas.aims.entity.enums.ReturnOrderStatus.REJECTED)
@@ -1022,7 +1028,7 @@ public class VoucherServiceImpl implements VoucherService {
         };
     }
 
-    private void updateVflag(String businessType, String businessId, VoucherFlag newFlag) {
+    private void updateVflag(String factoryId, String businessType, String businessId, VoucherFlag newFlag) {
         switch (businessType) {
             case "SALES_ORDER":
                 salesOrderRepo.findById(businessId).ifPresent(o -> {
@@ -1037,7 +1043,7 @@ public class VoucherServiceImpl implements VoucherService {
                 });
                 break;
             case "RETURN_ORDER":
-                returnOrderRepo.findById(businessId).ifPresent(o -> {
+                returnOrderRepo.findByIdAndFactoryId(businessId, factoryId).ifPresent(o -> {
                     o.setVflag(newFlag);
                     returnOrderRepo.save(o);
                 });

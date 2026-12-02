@@ -114,7 +114,7 @@ class ReturnRefundServiceContractTest {
         when(entityManager.find(eq(Customer.class), eq("C1"), any(LockModeType.class))).thenReturn(customer);
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate("SO-1", "F1"))
                 .thenReturn(Optional.of(salesOrder));
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
     }
 
     private void stubEligibilityEvidence() {
@@ -291,33 +291,29 @@ class ReturnRefundServiceContractTest {
     }
 
     @Test
-    void getFailsClosedWhenVoucherBelongsToAnotherFactory() {
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+    void getOnlyLooksForCurrentFactoryVoucher() {
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
         PaymentRequest request = new PaymentRequest();
         request.setId("PR-1");
         request.setFactoryId("F1");
         request.setReturnOrderId("RO-1");
         request.setSourceType(PaymentSourceType.SALES);
         request.setSalesOrderId("SO-1"); request.setCustomerId("C1"); request.setAmount(new BigDecimal("150"));
-        request.setStatus(PaymentRequestStatus.PAID);
+        request.setStatus(PaymentRequestStatus.FINANCE_REVIEW);
         when(paymentRequestRepository.findByFactoryIdAndReturnOrderIdOrderByCreatedAtDesc("F1", "RO-1"))
                 .thenReturn(List.of(request));
-        Voucher foreign = new Voucher();
-        foreign.setFactoryId("F2");
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                "RETURN_REFUND", "PR-1")).thenReturn(Optional.of(foreign));
-
-        assertThatThrownBy(() -> service.get("F1", "RO-1"))
-                .hasMessageContaining("不属于当前工厂");
+        assertThat(service.get("F1", "RO-1").getRequest().getVoucher()).isNull();
+        verify(voucherRepository).findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                "F1", "RETURN_REFUND", "PR-1");
     }
 
     @Test
     void paidViewFailsClosedWhenLedgerEvidenceIsMissing() {
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
         PaymentRequest request = paidRequest();
         when(paymentRequestRepository.findByFactoryIdAndReturnOrderIdOrderByCreatedAtDesc("F1", "RO-1"))
                 .thenReturn(List.of(request));
-        when(arApTransactionRepository.findById("AR-RF-1")).thenReturn(Optional.empty());
+        when(arApTransactionRepository.findByIdAndFactoryId("AR-RF-1", "F1")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.get("F1", "RO-1"))
                 .hasMessageContaining("应收流水不存在");
@@ -325,7 +321,7 @@ class ReturnRefundServiceContractTest {
 
     @Test
     void paidViewExposesOnlyExactRefundLedgerEvidence() {
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
         PaymentRequest request = paidRequest();
         when(paymentRequestRepository.findByFactoryIdAndReturnOrderIdOrderByCreatedAtDesc("F1", "RO-1"))
                 .thenReturn(List.of(request));
@@ -347,13 +343,13 @@ class ReturnRefundServiceContractTest {
         tx.setApprovedBy(30L);
         tx.setApprovedAt(request.getApprovedAt());
         tx.setOperatedBy(20L);
-        when(arApTransactionRepository.findById("AR-RF-1")).thenReturn(Optional.of(tx));
+        when(arApTransactionRepository.findByIdAndFactoryId("AR-RF-1", "F1")).thenReturn(Optional.of(tx));
         Voucher voucher = refundVoucher();
-        when(voucherRepository.findBySourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
-                "RETURN_REFUND", "PR-1")).thenReturn(Optional.of(voucher));
+        when(voucherRepository.findByFactoryIdAndSourceBusinessTypeAndSourceBusinessIdAndDeletedAtIsNull(
+                "F1", "RETURN_REFUND", "PR-1")).thenReturn(Optional.of(voucher));
         User approver = new User(); approver.setId(30L); approver.setFactoryId("F1"); approver.setFullName("财务甲");
         User foreignOperator = new User(); foreignOperator.setId(20L); foreignOperator.setFactoryId("F2"); foreignOperator.setFullName("外厂姓名");
-        when(userRepository.findAllById(anySet())).thenReturn(List.of(approver, foreignOperator));
+        when(userRepository.findByFactoryIdAndIdIn(eq("F1"), anySet())).thenReturn(List.of(approver, foreignOperator));
 
         ReturnRefundDTO result = service.get("F1", "RO-1");
 
@@ -393,8 +389,9 @@ class ReturnRefundServiceContractTest {
 
     @Test void requestLookupRejectsDifferentFactoryAndMissingPhysicalSource() {
         PaymentRequest request = paidRequest();
-        when(paymentRequestRepository.findById("PR-1")).thenReturn(Optional.of(request));
-        assertThatThrownBy(() -> service.getByRequest("F2", "PR-1")).hasMessageContaining("不属于当前工厂");
+        when(paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull("PR-1", "F1")).thenReturn(Optional.of(request));
+        when(paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull("PR-1", "F2")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getByRequest("F2", "PR-1")).hasMessageContaining("退款申请不存在");
         request.setReturnOrderId(null);
         assertThatThrownBy(() -> service.getByRequest("F1", "PR-1")).hasMessageContaining("缺少明确");
         verifyNoInteractions(returnOrderRepository, voucherRepository, arApTransactionRepository);
@@ -402,8 +399,8 @@ class ReturnRefundServiceContractTest {
 
     @Test void requestLookupResolvesExactHistoricalRequestWithoutSubstitutingLatest() {
         PaymentRequest request = paidRequest(); request.setStatus(PaymentRequestStatus.PENDING);
-        when(paymentRequestRepository.findById("PR-1")).thenReturn(Optional.of(request));
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+        when(paymentRequestRepository.findByIdAndFactoryIdAndDeletedAtIsNull("PR-1", "F1")).thenReturn(Optional.of(request));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
         assertThat(service.getByRequest("F1", "PR-1").getReturnOrderId()).isEqualTo("RO-1");
         assertThat(service.getByRequest("F1", "PR-1").getRequest().getId()).isEqualTo("PR-1");
         verify(paymentRequestRepository, never()).findByFactoryIdAndReturnOrderIdOrderByCreatedAtDesc(anyString(), anyString());
@@ -458,7 +455,7 @@ class ReturnRefundServiceContractTest {
     }
 
     @Test void getRejectsRequestWithDifferentCustomerBeforeReusingPaidEvidence() {
-        when(returnOrderRepository.findById("RO-1")).thenReturn(Optional.of(order));
+        when(returnOrderRepository.findByIdAndFactoryId("RO-1", "F1")).thenReturn(Optional.of(order));
         PaymentRequest request = new PaymentRequest();
         request.setId("PR-1"); request.setFactoryId("F1"); request.setReturnOrderId("RO-1");
         request.setSourceType(PaymentSourceType.SALES); request.setSalesOrderId("SO-1");
