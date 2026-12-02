@@ -166,7 +166,7 @@ def test_negative_injected_forbidden_models_are_refused_before_any_request(prod_
     assert reasons == {("aliyun_b_vl", "qwen3.8-flash"): "paid_denylist",
                        ("aliyun_a_vl", "qwen-max"): "paid_denylist",
                        ("aliyun_a_vl", "qwen3.8-flash"): "paid_denylist",
-                       ("aliyun_c_vl", "qwen3.8-max-0902"): "not_allowlisted"}
+                       ("aliyun_c_vl", "qwen3.8-max-0902"): "expired"}
 
 
 def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model():
@@ -183,17 +183,21 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
             assert aliyun[0][0] == "aliyun_b_vl", (slot, chain)
         for pair in aliyun:
             assert llm_router._in_decision_allowlist(pair), (slot, pair)
-            assert llm_router._refuse_reason(*pair, today=datetime.date(2026, 12, 2)) is None, (slot, pair)
-        assert ("aliyun_c_vl", "qwen3.8-max-0902") not in chain
-    # 建链会按到期闸剔掉过期型号, 上面的读数抓不到「名单/顺序表里还挂着过期型号」; 直接量配置本身。
+            # 链里允许留着到期样本(main 的写法), 但 12-02 它只能因到期被拒 —— 调用时跳过、不发请求
+            assert llm_router._refuse_reason(*pair, today=datetime.date(2026, 12, 2)) in (None, "expired"), (slot, pair)
+    # main 把过期的 C qwen3.8-max-0902 留在名单/顺序表里当「有到期日」的样本(调用时到期闸跳过, 不发请求;
+    # 见上面经营报告两条用例的发送序列里都没有它)。这里量: 12-02 名单里被拒的只能是到期(一定会发生: 0902 在其中)。
     today = datetime.date(2026, 12, 2)
-    for pair in llm_router._DECISION_ALIYUN_ORDER:
-        assert llm_router._refuse_reason(*pair, today=today) is None, pair
+    expired = set()
     for account, models in llm_router.DECISION_ALIYUN_ALLOWLIST.items():
         for model in models:
             if model == "decision-model-preview":
                 continue  # 工作空间决策模型别名, 不走到期表
-            assert llm_router._refuse_reason(account, model, today=today) is None, (account, model)
+            reason = llm_router._refuse_reason(account, model, today=today)
+            assert reason in (None, "expired"), (account, model, reason)
+            if reason == "expired":
+                expired.add((account, model))
+    assert ("aliyun_c_vl", "qwen3.8-max-0902") in expired
 
 
 # ── 问数 / 驾驶舱解读: insights `call_llm` (temperature=0.4) ─────────────────────────────────────

@@ -1,4 +1,5 @@
-== chat (len=7)
+== chat (len=8)
+   2026-12-01  aliyun_c_vl/qwen3.8-max-0902
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2027-02-14  aliyun_b_vl/qwen4-max
@@ -6,7 +7,8 @@
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2026-12-13  aliyun_b_vl/deepseek-v4.1-flash
    2099-01-01  local_canada/qwen3:8b
-== extraction (len=5)
+== extraction (len=6)
+   2026-12-01  aliyun_c_vl/qwen3.8-max-0902
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
@@ -56,9 +58,10 @@
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2099-01-01  local_canada/qwen3:8b
-== decision (len=5)
+== decision (len=6)
    2027-02-14  aliyun_b_vl/qwen4-max
    2027-01-17  aliyun_b_vl/deepseek-v4.1-flash-1017
    2027-02-02  aliyun_b_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
+   2026-12-01  aliyun_c_vl/qwen3.8-max-0902

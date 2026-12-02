@@ -50,7 +50,8 @@ def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
     # 12-01 Steve 定 Q1：chart 本地 8B 优先、B 白名单在其后降级；本条守的是 chart 走 8B 原路线、不上 Aurora。
     chart = llm_router.SLOT_MODELS[llm_router.SLOT.CHART]; assert chart[0] == REX and AURORA not in chart
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [*llm_router._CHAT_ALIYUN_ORDER, REX]
+    # AI-REPORT-MODEL-UNAVAIL-1202: chat 在 A/C 之后接 B 白名单(同 Q1 表), 再到本地 8B
+    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [*llm_router._CHAT_ALIYUN_ORDER, *llm_router._Q1_B_FALLBACK_ORDER, REX]
     assert f006_mini_provider.PROVIDER == "mac-mini"
     assert f006_mini_provider.MODEL == "qwen3.8:27b"
     assert f006_mini_provider.OLLAMA_URL == "http://127.0.0.1:11435/api/chat"
@@ -376,8 +377,8 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
 
     assert calls == [
         ("Bearer canada-test", "qwen3:8b", 8.0),
-        ("Bearer a-test", "kimi-k3.1-pro", 30.0),
-        ("Bearer c-test", "kimi-k3.1-pro", 30.0),
+        ("Bearer a-test", ALIYUN_A[1], 30.0),
+        ("Bearer c-test", ALIYUN_A[1], 30.0),
     ]
     assert outer_timeouts == ([12] if consumer == "ranking" else [])
     assert result == {

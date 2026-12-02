@@ -398,22 +398,22 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
     },
     "aliyun_c_vl": {
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
-        # AI-REPORT-MODEL-UNAVAIL-1202: qwen3.8-max-0902 免费到 12-01, 已过期(到期闸硬拒), 从名单与各条链里清掉。
+        "qwen3.8-max-0902": ("compatible", _d(2026, 12, 1)),
         "decision-model-preview": ("workspace", None),
     },
 }
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
-#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A。
-#   (原 ⑥ C qwen3.8-max-0902 免费到 12-01, AI-REPORT-MODEL-UNAVAIL-1202 已清掉。)
+#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
 # 形状: ③④ 在 `_LOGPROB_VERIFIED` 里, 读首 token logprobs 的调用(qwen_act / choose_qwen)只用它们;
-#       ⑤ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
+#       ⑤⑥ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
 _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
     ("aliyun_b_vl", "qwen4-max"),
     ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_b_vl", "kimi-k3.1-pro"),
     ("aliyun_c_vl", "kimi-k3.1-pro"),
     ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "qwen3.8-max-0902"),
 ]
 
 
@@ -1722,15 +1722,14 @@ _STRICT_JSON_POOL: List[Tuple[str, str]] = [
 ]
 
 
-# 11-30 c2: C Qwen(qwen3.8-max-0902) led the chat latency probe and extracted all six tool
-# payloads correctly. Its free grant expired on 12-01 ⇒ AI-REPORT-MODEL-UNAVAIL-1202 removed it here;
-# chat keeps the c2 order after it (A kimi → C kimi) and then falls back to the B allowlist
-# (`_Q1_B_FALLBACK_ORDER`, see `_SLOT_POOLS`). 12-02 47 实测: A/C kimi 200, A/C 其余型号 403 额度用完。
+# 11-30 c2: C Qwen led the chat latency probe and extracted all six tool
+# payloads correctly. Its free grant expires on 12-01.
 _CHAT_ALIYUN_ORDER = [
+    ("aliyun_c_vl", "qwen3.8-max-0902"),
     ("aliyun_a_vl", "kimi-k3.1-pro"),
     ("aliyun_c_vl", "kimi-k3.1-pro"),
 ]
-_EXTRACTION_ALIYUN_ORDER: List[Tuple[str, str]] = []
+_EXTRACTION_ALIYUN_ORDER = [("aliyun_c_vl", "qwen3.8-max-0902")]
 
 # 2026-12-01 Q1 (Steve 改判): AI 抽取 / simple_text / 图表 / mapper 四个槽的备用 = 有序降级链:
 #   ① B 账号白名单里的全部免费型号(下面 `_Q1_B_FALLBACK_ORDER`, 任一个 403 额度用完/熔断就跳下一个)
@@ -1779,9 +1778,9 @@ def local_tier_status() -> List[Dict[str, object]]:
 
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
-    # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。11-30 20:00 起 C qwen3.8-max-0902 过期、A/C 其余型号 403,
-    # 链里只剩 A/C kimi(当时 temperature=0.4 又被 kimi 400) + 本地 8B(超时) ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。
-    # 现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
+    # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。12-01 起 C qwen3.8-max-0902 到期(到期闸建链时剔掉)、
+    # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
+    # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
     SLOT.CHAT: _CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
     SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.

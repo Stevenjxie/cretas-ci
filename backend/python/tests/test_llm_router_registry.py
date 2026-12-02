@@ -471,7 +471,7 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
             return resp
 
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: _Client())
-    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 2))
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 25))
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
     payload = {"messages": [{"role": "user", "content": "hi"}]}

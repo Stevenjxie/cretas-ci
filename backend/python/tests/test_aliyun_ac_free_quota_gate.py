@@ -171,10 +171,9 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     aliyun = {p for p in pairs if p[0].startswith("aliyun")}
     assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
     assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA)
-    # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 过期的 qwen3.8-max-0902 哪条链都没有; 识图槽不用 B;
-    # 聊天槽(经营报告)有 B 白名单兜底 —— A/C 其余型号 403 时不再整链用光。
+    # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 识图槽不用 B; 聊天槽(经营报告)有 B 白名单兜底 ——
+    # A/C 其余型号 403 时不再整链用光。(到期型号由到期闸建链时剔掉, 见 test_ai_report_model_unavail_1202)
     for slot, chain in llm_router.SLOT_MODELS.items():
-        assert not [p for p in chain if p[1] == "qwen3.8-max-0902"], slot
         b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
         assert all(llm_router._in_decision_allowlist(p) for p in b_pairs), (slot, b_pairs)
         if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):

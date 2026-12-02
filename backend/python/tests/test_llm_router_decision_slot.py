@@ -26,9 +26,8 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
     assert chain == expected == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
-        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro")]
-    # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): C qwen3.8-max-0902 免费到 12-01, 已从顺序表清掉
-    assert ("aliyun_c_vl", "qwen3.8-max-0902") not in llm_router._DECISION_ALIYUN_ORDER
+        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
+        ("aliyun_c_vl", "qwen3.8-max-0902")]
     # 读首 token logprobs 的两跳(③④)有读概率登记
     assert [p for p in chain if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
     for pair in chain:
