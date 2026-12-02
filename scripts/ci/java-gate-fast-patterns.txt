@@ -69,3 +69,13 @@ ModelNameExitGateOutletsTest
 # SEC-TEST-CSRF403-1202: test profile 的 spring.autoconfigure.exclude 必须包含生产全部排除项 (命名已命中 *ContractTest, 此处显式登记)
 TestProfileAutoconfigureExcludeParityContractTest
 ToolPrincipalTypeSourceGuardTest
+# INTEG-1202-1300: 本批新测试类进 PR 快检 (pr-test-selection 棘轮 unselected 1250 > 基线 1240)
+AiTurnAuditWiringTest
+AiTurnContextTest
+KbAnswerSwitchTest
+ToolInvocationEntryTest
+ToolReadPermissionShadowProbeTest
+PriceVisibilityFinanceArApTest
+AiTurnStreamWorkerTraceTest
+ToolInvocationEntryWiringTest
+IntentAutoCreateFrozenTest
