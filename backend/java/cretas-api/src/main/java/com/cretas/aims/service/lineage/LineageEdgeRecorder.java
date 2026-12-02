@@ -89,6 +89,12 @@ public class LineageEdgeRecorder {
      */
     public static final String EDGE_WIP_CONSUME = "WIP_CONSUME";
 
+    /**
+     * QC-F4-QUARANTINE-WH-1202: 同厂把扣着的成品挪进隔离仓 —— 原成品批 → 隔离仓里新建的成品批。
+     * 扣留判据沿这条边追回原批次 (及其上游), 新批读回仍是扣着的。edge_type 列 VARCHAR(30) 无 CHECK, 不需要迁移。
+     */
+    public static final String EDGE_FINISHED_TRANSFER = "FINISHED_TRANSFER";
+
     /** meta 里存幂等键的字段名。 */
     public static final String META_REF_KEY = "refKey";
 
@@ -520,6 +526,23 @@ public class LineageEdgeRecorder {
         meta.put(META_SHIPMENT_CARRIER,SHIPMENT_CARRIER_SALES_DELIVERY);
         return preview(factoryId,EDGE_FINISHED_TO_SHIPMENT,NODE_FINISHED_BATCH,finishedBatchId,
                 NODE_SHIPMENT_RECORD,shipmentId,quantity,unit,null,refKey,meta);
+    }
+
+    /**
+     * QC-F4-QUARANTINE-WH-1202: 原成品批 → 隔离仓新批, <b>与移库同一个事务</b>写入, 失败即抛、整次移库回滚。
+     * 见 {@link LineageEdgeWriter#writeInCurrentTransaction}。⛔ 不走 outbox / afterCommit: 那条路是 fail-soft 的。
+     */
+    public void recordFinishedTransferStrict(String factoryId, String sourceFinishedBatchId,
+                                             String targetFinishedBatchId, BigDecimal quantity, String unit,
+                                             Long operatorId, String refKey) {
+        BatchLineageEdge edge = buildEdge(factoryId, EDGE_FINISHED_TRANSFER,
+                NODE_FINISHED_BATCH, sourceFinishedBatchId, NODE_FINISHED_BATCH, targetFinishedBatchId,
+                quantity, unit, operatorId, refKey, Map.of("origin", "QUARANTINE_MOVE"));
+        if (edge == null) {
+            throw new IllegalStateException("隔离仓移库的血缘边缺 id 或数量: " + sourceFinishedBatchId
+                    + " -> " + targetFinishedBatchId + " qty=" + quantity);
+        }
+        edgeWriter.writeInCurrentTransaction(edge);
     }
 
     /**

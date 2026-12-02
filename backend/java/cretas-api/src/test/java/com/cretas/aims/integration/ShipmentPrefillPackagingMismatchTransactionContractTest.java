@@ -101,7 +101,10 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
-            ThresholdResolverServiceImpl.class})
+            ThresholdResolverServiceImpl.class, com.cretas.aims.service.quality.release.QcReleaseService.class,
+            com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class,
+            com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup.class,
+            com.cretas.aims.service.foodsafety.ccp.CcpDeviationScope.class})
     static class Runtime {
     }
 
@@ -242,6 +245,322 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         Long lineId = shipment.getItems().get(0).getId();
         assertThat(jdbc.queryForObject("select finished_goods_batch_id from sales_delivery_item_batch_allocations "
                 + "where delivery_item_id = ?", String.class, String.valueOf(lineId))).isEqualTo(matching);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void selectedShipmentBatchWithOwnPlanDeviationCannotBeDeducted() {
+        org.mockito.Mockito.when(reservationLedgerService.activeReservedForLine(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(BigDecimal.ZERO);
+        String stockId = batch("FG-Q3-CCP", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        jdbc.update("UPDATE sales_delivery_records SET delivery_date = current_date WHERE factory_id = ? AND id = ?",
+                factoryId, shipment.getId());
+        jdbc.update("UPDATE finished_goods_batches SET production_plan_id = ? WHERE factory_id = ? AND id = ?",
+                "CCP-PLAN", factoryId, stockId);
+        jdbc.update("INSERT INTO haccp_monitoring_records (factory_id, checkpoint_id, batch_number, monitoring_time,"
+                        + " measured_value, operator_user_id, is_deviation, production_plan_id, created_at, updated_at)"
+                        + " VALUES (?, 1, 'UPSTREAM-LOT', now(), 1, ?, true, 'CCP-PLAN', now(), now())",
+                factoryId, userId);
+        assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo(
+                            com.cretas.aims.service.quality.release.QcReleaseService.CODE_BLOCKED_BY_CCP);
+                    assertThat(e.getActionHint()).contains("CCP");
+                });
+        assertThat(finishedGoods.findByFactoryIdAndIdIn(factoryId, List.of(stockId)).getFirst().getShippedQuantity())
+                .isEqualByComparingTo("0");
+        jdbc.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", factoryId);
+        assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+        assertThat(finishedGoods.findByFactoryIdAndIdIn(factoryId, List.of(stockId)).getFirst().getShippedQuantity())
+                .isEqualByComparingTo("6");
+    }
+
+    // ------------------------------------------------------------------ QC-B290 R2: 血缘上游扣留
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("偏离只挂在血缘上游的生产批 (另一个计划), 成品计划干净: 指定批次发货 409; 断开那条血缘边后照常发货")
+    void selectedShipmentBatchWithDeviationOnlyOnUpstreamLineageCannotBeDeducted() {
+        noLedgerReservation();
+        String stockId = batch("FG-UP-CCP", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        assertThat(allocatedBatchIds(shipment)).containsExactly(stockId);
+        String ownPlan = "FG-PLAN-" + factoryId;
+        setPlan(stockId, ownPlan);
+        long producer = productionBatch(ownPlan);
+        long upstream = productionBatch("UP-PLAN-" + factoryId);
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        edge("PRODUCTION_BATCH", String.valueOf(upstream), "PRODUCTION_BATCH", String.valueOf(producer));
+        deviation("UP-PLAN-" + factoryId, null, upstream, "LOT-" + upstream);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM haccp_monitoring_records WHERE factory_id = ? "
+                + "AND (production_plan_id = ? OR batch_number = ?)", Long.class, factoryId, ownPlan,
+                "FG-UP-CCP-" + factoryId)).as("成品自己的计划和批号上没有偏离").isZero();
+
+        assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo(
+                            com.cretas.aims.service.quality.release.QcReleaseService.CODE_BLOCKED_BY_CCP);
+                    assertThat(e.getActionHint()).contains("CCP").contains("其他可发批次");
+                });
+        assertThat(shipped(stockId)).isEqualByComparingTo("0");
+
+        assertThat(jdbc.update("DELETE FROM batch_lineage_edges WHERE factory_id = ? AND source_id = ? "
+                + "AND target_id = ?", factoryId, String.valueOf(upstream), String.valueOf(producer))).isEqualTo(1);
+        assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                .isEqualTo(SalesDeliveryStatus.SHIPPED);
+        assertThat(shipped(stockId)).isEqualByComparingTo("6");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SCRAPPED", "INSPECTING", "DEFECTIVE"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("B1: 上游原料已报废 (终态) 不扣下游成品发货; 冻结待检 / 不良品待处置 409")
+    void upstreamRawMaterialOnlyBlocksShipmentWhileUnhandled(String materialStatus) {
+        noLedgerReservation();
+        String stockId = batch("FG-UP-RAW", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        String ownPlan = "FG-PLAN-" + factoryId;
+        setPlan(stockId, ownPlan);
+        long producer = productionBatch(ownPlan);
+        String raw = material(materialStatus);
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        edge("MATERIAL_BATCH", raw, "PRODUCTION_BATCH", String.valueOf(producer));
+
+        if ("SCRAPPED".equals(materialStatus)) {
+            assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+            assertThat(shipped(stockId)).isEqualByComparingTo("6");
+        } else {
+            assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo("QC_RELEASE_BLOCKED_BY_QC_FAILED");
+                        assertThat(e.getMessage()).contains(raw);
+                        assertThat(e.getActionHint()).contains("其他可发批次");
+                    });
+            assertThat(shipped(stockId)).isEqualByComparingTo("0");
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("B2: 跨计划血缘 —— 上游计划里别的批次在同一道偏离不扣本批下游成品; 本批偏离才扣 (#1371)")
+    void upstreamProductionBatchIsHeldOnlyByDeviationsCoveringItself(boolean deviationOnLineageBatch) {
+        noLedgerReservation();
+        String stockId = batch("FG-UP-PLAN", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        String ownPlan = "FG-PLAN-" + factoryId;
+        String upstreamPlan = "Q-PLAN-" + factoryId;
+        setPlan(stockId, ownPlan);
+        long producer = productionBatch(ownPlan);
+        long lineageBatch = productionBatch(upstreamPlan);
+        long siblingBatch = productionBatch(upstreamPlan);
+        sheetRow(upstreamPlan, lineageBatch, 2);
+        sheetRow(upstreamPlan, siblingBatch, 2);
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        edge("PRODUCTION_BATCH", String.valueOf(lineageBatch), "PRODUCTION_BATCH", String.valueOf(producer));
+        long deviated = deviationOnLineageBatch ? lineageBatch : siblingBatch;
+        deviation(upstreamPlan, 2, deviated, "LOT-" + deviated);
+
+        if (deviationOnLineageBatch) {
+            assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo(
+                                com.cretas.aims.service.quality.release.QcReleaseService.CODE_BLOCKED_BY_CCP);
+                    });
+            assertThat(shipped(stockId)).isEqualByComparingTo("0");
+        } else {
+            assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+            assertThat(shipped(stockId)).isEqualByComparingTo("6");
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("N1: 自动 FEFO 排在最前的批次被上游扣留 —— 跳过它从后面的批次发; 后面不够时报缺货并说明跳过了哪批")
+    void automaticFefoSkipsHeldBatchAndExplainsShortfall(boolean laterBatchIsEnough) {
+        noLedgerReservation();
+        String heldStock = batch("FG-FEFO-HELD", "20", "12");
+        String laterStock = batch("FG-FEFO-LATER", laterBatchIsEnough ? "20" : "4", "12");
+        jdbc.update("UPDATE finished_goods_batches SET expire_date = current_date + 30 WHERE factory_id = ? AND id = ?",
+                factoryId, heldStock);
+        jdbc.update("UPDATE finished_goods_batches SET expire_date = current_date + 90 WHERE factory_id = ? AND id = ?",
+                factoryId, laterStock);
+        long producer = productionBatch("FG-PLAN-" + factoryId);
+        String raw = material("INSPECTING");
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", heldStock);
+        edge("MATERIAL_BATCH", raw, "PRODUCTION_BATCH", String.valueOf(producer));
+        // 阳性对照: 自动分配的 FEFO 候选 (recommend 用的同一条查询) 里这一批排第一 (到期更早), 不跳过就会先挑它。
+        // (recommendFifo 不带发货行时按箱规换算不了袋装批次, 返回空, 不能当对照)
+        assertThat(finishedGoods.findAvailableBatchesFefoAllWarehousesExcluding(
+                        factoryId, productTypeId, com.cretas.aims.entity.factory.WarehouseCodes.WH_RD))
+                .extracting(FinishedGoodsBatch::getId).containsExactly(heldStock, laterStock);
+
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+
+        if (laterBatchIsEnough) {
+            assertThat(shipment.getAllocationNotices()).isNullOrEmpty();
+            assertThat(allocatedBatchIds(shipment)).containsExactly(laterStock);
+            assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+            assertThat(shipped(laterStock)).isEqualByComparingTo("6");
+        } else {
+            assertThat(allocatedBatchIds(shipment)).isEmpty();
+            assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getMessage()).contains("扣留已跳过").contains("FG-FEFO-HELD-" + factoryId);
+                        assertThat(e.getActionHint()).contains("质量管理");
+                    });
+            assertThat(shipped(laterStock)).isEqualByComparingTo("0");
+        }
+        assertThat(shipped(heldStock)).as("被扣留的批次数量不动").isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT produced_quantity - shipped_quantity FROM finished_goods_batches "
+                + "WHERE factory_id = ? AND id = ?", BigDecimal.class, factoryId, heldStock)).isEqualByComparingTo("20");
+    }
+
+    private void noLedgerReservation() {
+        org.mockito.Mockito.when(reservationLedgerService.activeReservedForLine(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(BigDecimal.ZERO);
+        // 这些表只为血缘夹具写入: 去掉外键, 夹具只写与断言有关的行
+        jdbc.execute("DO $$ DECLARE r record; BEGIN FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
+                + "WHERE contype = 'f' AND conrelid::regclass::text IN ('production_batches', 'material_batches', "
+                + "'batch_lineage_edges', 'process_sheet_rows', 'haccp_monitoring_records') LOOP "
+                + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
+    }
+
+    private List<String> allocatedBatchIds(SalesDeliveryRecord shipment) {
+        return jdbc.queryForList("SELECT finished_goods_batch_id FROM sales_delivery_item_batch_allocations "
+                + "WHERE delivery_item_id = ?", String.class, String.valueOf(shipment.getItems().get(0).getId()));
+    }
+
+    private BigDecimal shipped(String stockId) {
+        return jdbc.queryForObject("SELECT shipped_quantity FROM finished_goods_batches WHERE factory_id = ? AND id = ?",
+                BigDecimal.class, factoryId, stockId);
+    }
+
+    private void setPlan(String stockId, String plan) {
+        assertThat(jdbc.update("UPDATE finished_goods_batches SET production_plan_id = ? WHERE factory_id = ? AND id = ?",
+                plan, factoryId, stockId)).isEqualTo(1);
+    }
+
+    private long productionBatch(String plan) {
+        long id = jdbc.queryForObject("SELECT COALESCE(max(id), 800000) + 1 FROM production_batches", Long.class);
+        insertRow("production_batches", Map.of("id", id, "factory_id", factoryId, "batch_number", "LOT-" + id,
+                "product_type_id", productTypeId, "product_name", "卤猪蹄", "production_plan_id", plan,
+                "status", "COMPLETED", "quantity", 10, "unit", "kg"));
+        return id;
+    }
+
+    /**
+     * QC-B290-N3-R2 F-2 (Steve 12-01 定 B) 真实发货入口: 上游在制批次是退样隔离 (DEFECTIVE, 报损前) ⇒ 发货 409 带提示、
+     * 库存不动; 退回量全部报损后转为报废 (SCRAPPED) ⇒ 同一张发运单发得出去。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"DEFECTIVE", "SCRAPPED"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    @DisplayName("N3-R2 F-2: 上游在制批次退样隔离未报损 ⇒ 发货 409; 全部报损转报废 ⇒ 放行")
+    void upstreamWipSampleReturnQuarantineBlocksShipmentUntilWrittenOff(String wipStatus) {
+        noLedgerReservation();
+        String stockId = batch("FG-UP-WIP", "20", "12");
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        String ownPlan = "FG-PLAN-" + factoryId;
+        setPlan(stockId, ownPlan);
+        long producer = productionBatch(ownPlan);
+        String wip = wipMaterial(wipStatus, productionBatch("WIP-PLAN-" + factoryId));
+        edge("PRODUCTION_BATCH", String.valueOf(producer), "FINISHED_BATCH", stockId);
+        insertRow("batch_lineage_edges", Map.of("id", UUID.randomUUID().toString(), "factory_id", factoryId,
+                "edge_type", "WIP_CONSUME", "source_type", "MATERIAL_BATCH", "source_id", wip,
+                "target_type", "PRODUCTION_BATCH", "target_id", String.valueOf(producer)));
+
+        if ("SCRAPPED".equals(wipStatus)) {
+            assertThat(salesService.shipDelivery(factoryId, shipment.getId(), userId).getStatus())
+                    .isEqualTo(SalesDeliveryStatus.SHIPPED);
+            assertThat(shipped(stockId)).isEqualByComparingTo("6");
+        } else {
+            assertThatThrownBy(() -> salesService.shipDelivery(factoryId, shipment.getId(), userId))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo("QC_RELEASE_BLOCKED_BY_QC_FAILED");
+                        assertThat(e.getMessage()).contains(wip);
+                        assertThat(e.getActionHint()).contains("其他可发批次");
+                    });
+            assertThat(shipped(stockId)).isEqualByComparingTo("0");
+        }
+    }
+
+    /** 在制批次 (生产批次产出, source_doc_type = PRODUCTION_BATCH, 来源生产批次 = producer)。 */
+    private String wipMaterial(String status, long producer) {
+        String id = "WIP-" + UUID.randomUUID().toString().substring(0, 8);
+        insertRow("material_batches", Map.ofEntries(Map.entry("id", id), Map.entry("factory_id", factoryId),
+                Map.entry("batch_number", id), Map.entry("product_type_id", productTypeId),
+                Map.entry("receipt_quantity", new BigDecimal("2")), Map.entry("used_quantity", new BigDecimal("2")),
+                Map.entry("quantity_unit", "kg"), Map.entry("status", status),
+                Map.entry("source_doc_type", "PRODUCTION_BATCH"), Map.entry("source_doc_id", String.valueOf(producer)),
+                Map.entry("unit_price", 1)));
+        return id;
+    }
+
+    private String material(String status) {
+        String id = "RAW-" + UUID.randomUUID().toString().substring(0, 8);
+        insertRow("material_batches", Map.of("id", id, "factory_id", factoryId, "batch_number", id,
+                "material_type_id", "M1", "receipt_quantity", new BigDecimal("10"), "quantity_unit", "kg",
+                "status", status, "source_doc_type", "MANUAL_ADJUST", "unit_price", 1));
+        return id;
+    }
+
+    private void edge(String sourceType, String sourceId, String targetType, String targetId) {
+        insertRow("batch_lineage_edges", Map.of("id", UUID.randomUUID().toString(), "factory_id", factoryId,
+                "edge_type", "TEST_LINEAGE", "source_type", sourceType, "source_id", sourceId,
+                "target_type", targetType, "target_id", targetId));
+    }
+
+    private void sheetRow(String plan, long batchId, int processOrder) {
+        insertRow("process_sheet_rows", Map.of("factory_id", factoryId, "plan_id", plan, "process_code", "luzhu",
+                "process_order", processOrder, "client_row_id", UUID.randomUUID().toString(), "batch_id", batchId,
+                "batch_number", "LOT-" + batchId, "row_payload", "{}", "row_status", "SAVED",
+                "submission_status", "LEGACY"));
+    }
+
+    private void deviation(String plan, Integer processOrder, long productionBatchId, String batchNumber) {
+        Map<String, Object> row = new java.util.LinkedHashMap<>(Map.of("factory_id", factoryId, "checkpoint_id", 1,
+                "batch_number", batchNumber, "monitoring_time", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now()),
+                "measured_value", 1, "operator_user_id", userId, "is_deviation", true,
+                "production_plan_id", plan, "production_batch_id", productionBatchId));
+        if (processOrder != null) {
+            row.put("process_order", processOrder);
+        }
+        insertRow("haccp_monitoring_records", row);
+    }
+
+    /** 其余 NOT NULL 且没有默认值的列按类型补中性值: 夹具只写与断言有关的列。 */
+    private void insertRow(String table, Map<String, Object> values) {
+        Map<String, Object> row = new java.util.LinkedHashMap<>(values);
+        for (Map<String, Object> column : jdbc.queryForList("SELECT column_name, data_type FROM information_schema.columns "
+                + "WHERE table_schema = current_schema() AND table_name = ? AND is_nullable = 'NO' "
+                + "AND column_default IS NULL AND is_identity = 'NO'", table)) {
+            row.computeIfAbsent((String) column.get("column_name"), name -> switch ((String) column.get("data_type")) {
+                case "numeric", "bigint", "integer", "double precision", "real", "smallint" -> 0;
+                case "boolean" -> false;
+                case "date" -> java.sql.Date.valueOf(LocalDate.now());
+                case "timestamp without time zone", "timestamp with time zone" ->
+                        java.sql.Timestamp.valueOf(java.time.LocalDateTime.now());
+                case "jsonb", "json" -> "{}";
+                default -> "X";
+            });
+        }
+        jdbc.update("INSERT INTO " + table + " (" + String.join(", ", row.keySet()) + ") VALUES ("
+                + String.join(", ", java.util.Collections.nCopies(row.size(), "?")) + ")", row.values().toArray());
     }
 
     @Test

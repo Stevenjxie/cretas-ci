@@ -27,6 +27,8 @@ class BuildSwitchThresholdsContractTest {
             "packageUnitCheck", "production.capacity.package_unit_mode",
             "shortageClose", "shortage.case.close_mode",
             "inspectionFailScope", "quality.inspection.fail_scope",
+            "ccpHoldScope", "quality.ccp_deviation.hold_scope",
+            "quarantineMove", "quality.hold.quarantine_move_mode",
             "salesCancelAfterApproval", "sales.order.cancel_after_approval",
             "overReceive", "production.receipt.over_receive_mode",
             "urgentInsertApproval", "production.urgent_insert.always_approval",
@@ -63,6 +65,10 @@ class BuildSwitchThresholdsContractTest {
         var rate = params().stream().filter(x -> x.getName().equals("overReceiveRate")).findFirst().orElseThrow();
         assertTrue(rate.isAllowNone());
         assertTrue(guidance.containsKey("overReceiveRate"));
+        // QC-F4-QUARANTINE-WH-1202: 隔离仓是跟问的可选题, 可以说没有
+        var quarantine = params().stream().filter(x -> x.getName().equals("quarantineWarehouse")).findFirst().orElseThrow();
+        assertTrue(quarantine.isAllowNone());
+        assertTrue(guidance.containsKey("quarantineWarehouse"));
     }
 
     // ------------------------------------------------------------------ 写进去的值读得出来 / 打错字写不进去
@@ -73,6 +79,8 @@ class BuildSwitchThresholdsContractTest {
                 "production.capacity.package_unit_mode", new String[]{"NET_CONTENT", "FACTORY_UNIT"},
                 "shortage.case.close_mode", new String[]{"AUTO", "MANUAL"},
                 "quality.inspection.fail_scope", new String[]{"ANY_ITEM", "MINOR_FOR_REVIEW", "CRITICAL_ONLY"},
+                "quality.ccp_deviation.hold_scope", new String[]{"WHOLE_PLAN", "AFFECTED_BATCH_ONLY"},
+                "quality.hold.quarantine_move_mode", new String[]{"BLOCK", "INHERIT_AND_ALLOW", "QUARANTINE_CHANNEL"},
                 "production.receipt.over_receive_mode", new String[]{"BLOCK", "WITHIN_RATE", "ALWAYS_WITH_REASON"});
         good.forEach((key, values) -> {
             registerType(key, ThresholdValueType.STRING);
@@ -95,6 +103,8 @@ class BuildSwitchThresholdsContractTest {
         // 阴性: 之前建厂这条路只校验数字类型, 字符串开关写错字读取方会静默按默认/最严
         for (var bad : Map.of(
                 "quality.inspection.fail_scope", "MINOR",
+                "quality.ccp_deviation.hold_scope", "AFFECTED",
+                "quality.hold.quarantine_move_mode", "INHERIT",
                 "production.receipt.over_receive_mode", "ALLOW",
                 "shortage.case.close_mode", "AUTOMATIC",
                 "production.capacity.package_unit_mode", "KG").entrySet()) {

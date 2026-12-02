@@ -345,6 +345,27 @@ public final class ThresholdKeys {
     public static final String QUALITY_INSPECTION_FAIL_SCOPE = "quality.inspection.fail_scope";
 
     /**
+     * CCP 偏离在「分不出工序」时扣到哪儿 (QC-HOLD-SCOPE-CONFIG-1201, Steve 2026-12-01: 两种都做成工厂配置,
+     * 建厂 AI 问了再定)。字符串, 只在计划没有工艺单行、或偏离记录没写第几道时起作用; 有工艺单行时照旧按
+     * 「出事这一批 + 工艺图下游」(CcpDeviationScope), 与本开关无关。
+     * WHOLE_PLAN (默认, = 原行为) = 扣整个生产计划的产出; AFFECTED_BATCH_ONLY = 只扣出事这一批及其血缘下游,
+     * 同计划能证明来自别的批次的产出不扣, 来历不明的照扣。认不出 = WHOLE_PLAN (多扣的那一档)。
+     * 读到旧值 = 该扣的没扣 (或反过来) ⇒ 闸门类。唯一读取处: FactoryDisciplinePolicy#ccpDeviationHoldScope。
+     */
+    public static final String QUALITY_CCP_DEVIATION_HOLD_SCOPE = "quality.ccp_deviation.hold_scope";
+
+    /**
+     * 被扣留 (待检 / 不合格 / 偏离 / 召回) 的成品能不能挪进本厂隔离仓 (QC-F4-QUARANTINE-WH-1202, Steve 2026-12-02 定乙方案:
+     * 隔离仓 = 仓库默认用途 QUARANTINE_DEFAULT, 各厂自己指定)。字符串:
+     * BLOCK (默认, = 原行为) = 扣着的成品一律不能移库;
+     * INHERIT_AND_ALLOW = 允许整批 (单一来源) 调进隔离仓, 新批继承计划与血缘, 读回仍是扣着的;
+     * QUARANTINE_CHANNEL = 只能走专门的「移入隔离仓」通道, 目标批写成不合格 (DEFECTIVE)。
+     * 三种档位下挪进非隔离仓一律 409; 没指定隔离仓 = 不移库, 只按状态挡。认不出 = BLOCK。
+     * 读到旧值 = 该挡的放了 (或反过来) ⇒ 闸门类。唯一读取处: FactoryDisciplinePolicy#quarantineMoveMode。
+     */
+    public static final String QUALITY_HOLD_QUARANTINE_MOVE_MODE = "quality.hold.quarantine_move_mode";
+
+    /**
      * AI 助手「先问口径」档位 (INTENT-DISTILL-20261111, Steve 2026-11-14 拍板: 按工厂选)。字符串:
      * CONSERVATIVE 保守 = 多问 (史浩禾口径); AGGRESSIVE 激进 = 少问 (Steve 300 题口径, 默认)。
      * 认不出 / 取不到 = AGGRESSIVE 并计数 (IntentAskPolicyResolver)。只改识别层先问还是先办, 写操作照旧逐笔确认
@@ -428,6 +449,8 @@ public final class ThresholdKeys {
             PRODUCTION_BACKDATE_MAX_DAYS,
             PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE,
             QUALITY_INSPECTION_FAIL_SCOPE,
+            QUALITY_CCP_DEVIATION_HOLD_SCOPE,
+            QUALITY_HOLD_QUARANTINE_MOVE_MODE,
             CREDIT_CHECK_MODE,
             INVENTORY_PERMISSION_MATERIAL_TYPE_MAINTAIN,
             INVENTORY_PERMISSION_WASTAGE_APPROVE,
@@ -513,7 +536,18 @@ public final class ThresholdKeys {
             SHORTAGE_CASE_CLOSE_MODE, java.util.List.of("MANUAL", "AUTO"),
             PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE, java.util.List.of("NONE", "NET_CONTENT", "FACTORY_UNIT"),
             QUALITY_INSPECTION_FAIL_SCOPE, java.util.List.of("ANY_ITEM", "MINOR_FOR_REVIEW", "CRITICAL_ONLY"),
+            QUALITY_CCP_DEVIATION_HOLD_SCOPE, java.util.List.of("WHOLE_PLAN", "AFFECTED_BATCH_ONLY"),
+            QUALITY_HOLD_QUARANTINE_MOVE_MODE, java.util.List.of("BLOCK", "INHERIT_AND_ALLOW", "QUARANTINE_CHANNEL"),
             PRODUCTION_RECEIPT_OVER_RECEIVE_MODE, java.util.List.of("BLOCK", "WITHIN_RATE", "ALWAYS_WITH_REASON"));
+
+    /**
+     * 「按类别重置到默认值」<b>不动</b>的 key: 这些是工厂自己 (配置页 / 建厂 AI) 做的业务选择, 不是调参的数,
+     * 重置不能把它们静默改回全局默认 (F1 审查 F-4: 以前会把 AFFECTED_BATCH_ONLY 悄悄改回 WHOLE_PLAN)。
+     * 重置的回执里逐个列出没动的 key, 要改回默认去对应设置卡片改。
+     */
+    public static final java.util.Set<String> RESET_PRESERVED_KEYS = java.util.Set.of(
+            QUALITY_CCP_DEVIATION_HOLD_SCOPE,
+            QUALITY_HOLD_QUARANTINE_MOVE_MODE);
 
     private static String validateEnumValue(String thresholdKey, String value) {
         java.util.List<String> allowed = ENUM_VALUES.get(thresholdKey);

@@ -276,6 +276,20 @@ public class WarehouseResolver {
     }
 
     /**
+     * 本厂指定的隔离仓 id (QC-F4-QUARANTINE-WH-1202)。⛔ <b>不回退</b>: 没指定 / 指向已删、已停用、别厂的仓 → empty,
+     * 调用方按「未设置隔离仓，未移库」处理, 绝不替工厂挑一个仓。
+     */
+    public Optional<String> resolveQuarantineWarehouseId(String factoryId) {
+        return factoryWarehouseDefaultRepository
+                .findByFactoryIdAndPurposeAndDeletedAtIsNull(factoryId, WarehouseDefaultPurpose.QUARANTINE_DEFAULT)
+                .map(FactoryWarehouseDefault::getWarehouseId)
+                .filter(warehouseId -> factoryWarehouseRepository
+                        .findByIdAndFactoryIdAndDeletedAtIsNull(warehouseId, factoryId)
+                        .filter(w -> !Boolean.FALSE.equals(w.getIsActive()))
+                        .isPresent());
+    }
+
+    /**
      * 查 {@link FactoryWarehouseDefault} 覆盖配置, 并校验它仍指向同工厂有效 (未软删) 的
      * factory_warehouses 记录。
      *

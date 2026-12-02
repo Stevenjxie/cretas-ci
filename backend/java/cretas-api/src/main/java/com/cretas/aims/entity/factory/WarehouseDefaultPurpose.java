@@ -45,5 +45,15 @@ public enum WarehouseDefaultPurpose {
      * ({@code resolveProductionRawWh}, 对应 {@code ProcessSheetServiceImpl.ensureRawMaterialWarehouse})。
      * 未配置回退 WH-LOG。
      */
-    PRODUCTION_RAW_DEFAULT
+    PRODUCTION_RAW_DEFAULT,
+
+    /**
+     * 隔离仓 — 被扣留 (待检 / 不合格 / 偏离 / 召回) 的成品挪去的地方 (QC-F4-QUARANTINE-WH-1202,
+     * Steve 2026-12-02 定乙方案: 不加仓库类型、不改仓库表约束, 由各厂在这里指定哪个仓是隔离仓)。
+     *
+     * <p>⛔ <b>没有回退</b>: 与上面几个用途不同, 未配置 = 本厂没有隔离仓, 扣着的货不移库、只按状态挡;
+     * 绝不替工厂挑一个仓 ({@code WarehouseResolver#resolveQuarantineWarehouseId})。
+     * 唯一写入口: {@code QuarantineSettingsService#designateQuarantineWarehouse}。
+     */
+    QUARANTINE_DEFAULT
 }

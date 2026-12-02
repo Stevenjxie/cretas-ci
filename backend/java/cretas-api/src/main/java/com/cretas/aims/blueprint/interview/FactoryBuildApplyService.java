@@ -119,6 +119,10 @@ public class FactoryBuildApplyService {
     @Autowired
     private BlueprintWarehouseDefaultsWriter warehouseDefaultsWriter;
 
+    /** QC-F4-QUARANTINE-WH-1202: 只在客户回答了「哪个仓是隔离仓」时才用。 */
+    @Autowired(required = false)
+    private FactoryBuildQuarantineStep quarantineStep;
+
     @Autowired
     private com.cretas.aims.repository.ProductionLineRepository productionLineRepository;
 
@@ -656,6 +660,9 @@ public class FactoryBuildApplyService {
             // 9. warehouses → factory_warehouses(经 service, 有撞号防呆)
             applyWarehouses(factoryId, request, result);
 
+            // 9b. 隔离仓 (QC-F4-QUARANTINE-WH-1202): 存放区落库之后, 与配置页同一个写方法
+            applyQuarantineWarehouse(factoryId, request, result);
+
             // 10. productProcesses → product_work_processes(每个产品自己的工序链)
             applyProductProcesses(factoryId, request, result);
 
@@ -1175,6 +1182,21 @@ public class FactoryBuildApplyService {
                     w.getPackMaterials(),
                     wp.getOutputUnit() == null ? wp.getUnit() : wp.getOutputUnit());
         }
+    }
+
+    /**
+     * QC-F4-QUARANTINE-WH-1202: 客户回答了「哪个仓是隔离仓」才写; 必须在 {@link #applyWarehouses} 之后
+     * (指定的可能是本次新建的存放区)。写入只经 {@link FactoryBuildQuarantineStep#apply} →
+     * {@code QuarantineSettingsService#designateQuarantineWarehouse}, 与配置页同一个方法。没回答 = 不写。
+     */
+    void applyQuarantineWarehouse(String factoryId, ApplyAIInitRequest request, ApplyAIInitResult result) {
+        if (FactoryBuildQuarantineStep.answer(request.getSuggestedData()) == null) {
+            return;
+        }
+        if (quarantineStep == null) {
+            throw new IllegalStateException("隔离仓设置组件未装配, 不能写隔离仓");
+        }
+        quarantineStep.apply(factoryId, request.getSuggestedData(), result);
     }
 
     /**

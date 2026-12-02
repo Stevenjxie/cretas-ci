@@ -87,6 +87,9 @@ class QualityDispositionInventoryPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({QualityDispositionInventoryService.class, QcInspectionPolicy.class,
+            // N3-R2 F-3: 计划级放行逐个成品做血缘召回扫描 (真 bean, 不桩)
+            com.cretas.aims.service.quality.release.QcReleaseService.class,
+            com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class,
             QualityDispositionDecisionGuard.class, QualityDispositionRuleServiceImpl.class,
             DecisionAuditServiceImpl.class, SpecialApprovalServiceImpl.class,
             // 纪律排查 A3: 处置放行原料必须写放行台账 (缺了 fail-closed), 上下文里要有真守卫

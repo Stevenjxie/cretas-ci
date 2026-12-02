@@ -78,7 +78,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -141,7 +140,8 @@ class QcSampleConsumptionPostgresContractTest {
     private static final long STAGE = 11L;
     private static final String SCHEMA = "qc_sample_" + UUID.randomUUID().toString().replace("-", "");
     private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule());
-    /** 独立连接 (autocommit), 只用于准备数据和读回核对。 */
+    /** 独立连接池 (autocommit), 只用于准备数据和读回核对。 */
+    private static com.zaxxer.hikari.HikariDataSource outsidePool;
     private static JdbcTemplate outside;
     private static boolean schemaReady;
 
@@ -153,6 +153,11 @@ class QcSampleConsumptionPostgresContractTest {
             PrimaryDataSourceConfig.class, QcSampleConsumptionController.class, GlobalExceptionHandler.class,
             UnitContractServiceImpl.class, DisposalRecordService.class, DisposalCostAccountingService.class,
             QcReleaseService.class, SemiQcHoldLots.class,
+            // N3-R2 F-3: 计划级放行 (真 bean; 召回记录查询桩成「无」, 只靠血缘召回扫描挡住)
+            com.cretas.aims.service.quality.QualityDispositionInventoryService.class,
+            com.cretas.aims.service.impl.MaterialBatchServiceImpl.class,
+            com.cretas.aims.mapper.MaterialBatchMapper.class,
+            com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, QualityInspectionServiceImpl.class,
             WastageReportServiceImpl.class, ReturnOrderServiceImpl.class,
             com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.class})
@@ -169,7 +174,13 @@ class QcSampleConsumptionPostgresContractTest {
                 + "?currentSchema=" + SCHEMA + "&stringtype=unspecified";
         String user = System.getenv("CRETAS_WORKFLOW_PG_USER");
         String password = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
-        outside = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+        var config = new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(user);
+        config.setPassword(password);
+        config.setMaximumPoolSize(3);
+        outsidePool = new com.zaxxer.hikari.HikariDataSource(config);
+        outside = new JdbcTemplate(outsidePool);
         outside.execute("CREATE SCHEMA " + SCHEMA);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> user);
@@ -180,7 +191,13 @@ class QcSampleConsumptionPostgresContractTest {
 
     @AfterAll
     static void dropSchema() {
-        outside.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+        if (outsidePool != null) {
+            try {
+                outside.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+            } finally {
+                outsidePool.close();
+            }
+        }
     }
 
     @Autowired private DataSource dataSource;
@@ -193,6 +210,8 @@ class QcSampleConsumptionPostgresContractTest {
     @Autowired private GlobalExceptionHandler exceptionHandler;
     @Autowired private DisposalRecordService disposals;
     @Autowired private QcReleaseService releases;
+    @Autowired private com.cretas.aims.service.MaterialBatchService materialService;
+    @Autowired private com.cretas.aims.repository.UserRepository users;
     @Autowired private ProcessSheetServiceImpl sheet;
     @Autowired private ClerkProcessEntryServiceImpl clerk;
     @Autowired private QualityInspectionServiceImpl inspections;
@@ -204,6 +223,10 @@ class QcSampleConsumptionPostgresContractTest {
     @Autowired private com.cretas.aims.repository.MaterialConsumptionRepository consumptions;
     @Autowired private com.cretas.aims.repository.MaterialBatchRepository materialBatches;
     @Autowired private com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository semiTransactions;
+    @Autowired private com.cretas.aims.service.quality.QualityDispositionInventoryService dispositionInventory;
+    @Autowired private com.cretas.aims.repository.quality.QcReleaseRecordRepository qcReleaseRecords;
+    @Autowired private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository timeLimitEvents;
+    @MockBean private com.cretas.aims.service.quality.FactoryRecallService factoryRecallService;
     @MockBean private ProcessSecretAggregateExclusions aggregateExclusions;
     @MockBean private PermissionService permissionService;
     @MockBean private VoucherService voucherService;
@@ -212,6 +235,11 @@ class QcSampleConsumptionPostgresContractTest {
     @MockBean private FinishedGoodsFeedService finishedGoodsFeed;
     @MockBean private WipInventoryService wipInventory;
     @MockBean private InventoryLowStockEventPublisher lowStockPublisher;
+    @MockBean private com.cretas.aims.service.FuturePlanMatchingService futurePlanMatchingService;
+    @MockBean private com.cretas.aims.service.warehouse.WarehouseLocationCatalog locationCatalog;
+    @MockBean private com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
+    @MockBean private com.cretas.aims.service.source.SourceIndividualService sourceIndividualService;
+    @MockBean private com.cretas.aims.utils.ExcelUtil excelUtil;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -226,6 +254,11 @@ class QcSampleConsumptionPostgresContractTest {
                     .getContentAsString(StandardCharsets.UTF_8);
             outside.execute(migration);
             outside.execute(migration);   // 可重放
+            // N3-R2 B-1: 冲销流水的「退样记回隔离」标记列, 同样按真迁移建 (可重放)
+            String marker = new ClassPathResource("db/flyway/V20261202_71__qc_sample_movement_return_quarantined.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            outside.execute(marker);
+            outside.execute(marker);
             schemaReady = true;
         }
         outside.execute("TRUNCATE qc_sample_stock_movements, qc_sample_consumptions, finished_goods_batches, "
@@ -235,7 +268,7 @@ class QcSampleConsumptionPostgresContractTest {
                 + "batch_lineage_edges, production_reports, user_module_access, raw_material_types, "
                 + "process_sheet_rows, process_sheet_row_change_log, production_plans, product_types, "
                 + "quality_inspections, production_alerts, wastage_reports, return_orders, return_order_items, "
-                + "recall_events, business_links RESTART IDENTITY");
+                + "recall_events, business_links, haccp_monitoring_records RESTART IDENTITY");
         when(aggregateExclusions.forCurrentCaller(anyString(), anyString()))
                 .thenReturn(ProcessSecretAggregateExclusions.Scope.EMPTY);
         when(permissionService.roleHasConfiguredPermission(any(), any(), any())).thenReturn(true);
@@ -614,9 +647,115 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(goodsState("FG-CONTROL")).endsWith("|" + expected);
         assertThat(goodsState("FG-SAMPLED")).endsWith("|DEPLETED");
 
-        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
-        assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|" + expected);
+        if (failed) {
+            // QC-B290 N3 (Steve 12-01 定 B): 计划质检不合格 → 退回量记回不合格隔离 (旧: 409 QC_FAILED、数量不动),
+            // 不进可售, 走「成品报损」核销并读回。
+            var returned = service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
+            assertThat(returned.status()).isEqualTo(Status.REVERSED);
+            assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
+            assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+            assertThat(disposals.getEligibleFinishedGoods(FACTORY))
+                    .extracting(DisposalRecordService.EligibleFinishedGoodsBatch::id).contains("FG-SAMPLED");
+            long logs = count("finished_goods_adjustment_log");
+            disposals.approveDisposal(FACTORY, disposal("FG-SAMPLED", null, "2"), 7, "财务", "finance_manager");
+            assertThat(goodsState("FG-SAMPLED")).isEqualTo("0.0000|0.0000|0.0000|DEPLETED");
+            assertThat(count("finished_goods_adjustment_log")).isEqualTo(logs + 1);
+            assertThat(text("SELECT reference_type FROM finished_goods_adjustment_log WHERE batch_id='FG-SAMPLED'"))
+                    .isEqualTo("SCRAP");
+        } else {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+        }
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).hasSize(failed ? 0 : 2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FG-CCP-SAMPLE", "LOT-503"})
+    void openDeviationOnStockOrLineageAncestorBlocksSampleReturnUntilHandled(String affectedBatch) {
+        String id = "FG-CCP-SAMPLE";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("ccp-sample", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        insert("haccp_monitoring_records", cols("factory_id", FACTORY, "checkpoint_id", 1L,
+                "batch_number", affectedBatch, "monitoring_time", java.time.LocalDateTime.now(),
+                "operator_user_id", OPERATOR, "measured_value", 1, "is_deviation", true));
+
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_CCP,
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+
+        outside.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", FACTORY);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void productionRecallFollowsOnlySameFactoryLineage(boolean sameFactory) {
+        String id = "FG-ANCESTOR-RECALL";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("ancestor-recall", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(sameFactory ? FACTORY : OTHER, 503L, id);
+        new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+        assertThat(outside.update("UPDATE business_links SET target_type = 'PRODUCTION_BATCH', target_id = '503'"
+                + " WHERE factory_id = ? AND target_id = ?", FACTORY, id)).isEqualTo(1);
+        if (sameFactory) {
+            // QC-B290 N3 (Steve 12-01 定 B): 本厂血缘上游召回中 → 退回量记回不合格隔离 (旧: 409 RECALL_HOLD), 不可售
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+            assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
+        } else {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).endsWith("|AVAILABLE");
+        }
+    }
+
+    /** QC-B290 B1: 上游原料报废是已处理的终态, 不扣下游成品退样; 冻结待检 / 不良品待处置才扣。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"SCRAPPED", "INSPECTING", "DEFECTIVE"})
+    void upstreamRawMaterialOnlyBlocksSampleReturnWhileUnhandled(String materialStatus) {
+        String id = "FG-RAW-UP";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("raw-upstream", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        material("RAW-UP", FACTORY, "MANUAL_ADJUST", "10", "kg", materialStatus);
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "RAW_TO_PRODUCTION",
+                "source_type", "MATERIAL_BATCH", "source_id", "RAW-UP", "target_type", "PRODUCTION_BATCH",
+                "target_id", "503"));
+
+        if ("SCRAPPED".equals(materialStatus)) {
+            assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
+        } else {
+            assertConflict("QC_RELEASE_BLOCKED_BY_QC_FAILED",
+                    () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+            assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+            assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void openDeviationBlocksRestoringDepletedWipUntilHandled() {
+        material("WIP-HOLD", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("wip-hold", StockType.MATERIAL_BATCH, "WIP-HOLD", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        insert("haccp_monitoring_records", cols("factory_id", FACTORY, "checkpoint_id", 1L,
+                "batch_number", "LOT-501", "monitoring_time", java.time.LocalDateTime.now(),
+                "operator_user_id", OPERATOR, "measured_value", 1, "is_deviation", true));
+
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_CCP,
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(materialBatches.findByIdAndFactoryId("WIP-HOLD", FACTORY).orElseThrow().getUsedQuantity())
+                .isEqualByComparingTo("2");
+        outside.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", FACTORY);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(materialBatches.findByIdAndFactoryId("WIP-HOLD", FACTORY).orElseThrow().getStatus().name())
+                .isEqualTo("AVAILABLE");
     }
 
     @ParameterizedTest
@@ -634,6 +773,8 @@ class QcSampleConsumptionPostgresContractTest {
                     .isEqualTo(1);
         }
 
+        // QC-B290 N3 (Steve 12-01 定 B): 召回中且已耗尽 (DEPLETED) 的批次退样不再 409 RECALL_HOLD,
+        // 退回量记回不合格隔离 (DEFECTIVE), 与召回中未耗尽 (DEFECTIVE) 的结果一致。
         assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
 
         assertThat(goodsState(id)).as("退样过账后的实物与状态")
@@ -641,6 +782,480 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(outside.queryForList("SELECT movement_type FROM qc_sample_stock_movements ORDER BY id", String.class))
                 .containsExactly("QC_SAMPLE_CONSUMPTION", "QC_SAMPLE_CONSUMPTION_REVERSAL");
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).hasSize(recalled ? 0 : 1);
+    }
+
+    /** QC-B290 N3: 召回中的已耗尽成品退样 → 不合格隔离 → 走成品报损核销, 读回扣空与 SCRAP 留痕。 */
+    @Test
+    void recalledDepletedGoodsSampleReturnBecomesQuarantineThatCanBeWrittenOff() {
+        String id = "FG-N3-RECALL";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("n3-recall", id, "2");
+        new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+        assertThat(outside.update("UPDATE finished_goods_batches SET status = 'DEPLETED' WHERE id = ?", id)).isEqualTo(1);
+
+        var returned = service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
+        assertThat(returned.status()).isEqualTo(Status.REVERSED);
+        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
+        assertThat(disposals.getEligibleFinishedGoods(FACTORY))
+                .extracting(DisposalRecordService.EligibleFinishedGoodsBatch::id).contains(id);
+
+        Long disposal = disposal(id, null, "2");
+        disposals.approveDisposal(FACTORY, disposal, 7, "财务", "finance_manager");
+        assertThat(text("SELECT approval_status FROM disposal_records WHERE id=" + disposal)).isEqualTo("APPROVED");
+        assertThat(goodsState(id)).isEqualTo("0.0000|0.0000|0.0000|DEPLETED");
+        assertThat(outside.queryForList("SELECT reference_type || '|' || trim_scale(before_produced) || '|' "
+                + "|| trim_scale(after_produced) FROM finished_goods_adjustment_log WHERE batch_id = ?", String.class, id))
+                .containsExactly("SCRAP|2|0");
+    }
+
+    /** QC-B290 N3: 召回中同时有未处理 CCP 偏离 → 409 优先 (CCP 原提示), 数量不动; 偏离处理后才记回隔离。 */
+    @Test
+    void openDeviationWinsOverRecallQuarantineOnSampleReturn() {
+        String id = "FG-N3-BOTH";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("n3-both", id, "2");
+        new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+        outside.update("UPDATE finished_goods_batches SET status = 'DEPLETED' WHERE id = ?", id);
+        insert("haccp_monitoring_records", cols("factory_id", FACTORY, "checkpoint_id", 1L,
+                "batch_number", id, "monitoring_time", java.time.LocalDateTime.now(),
+                "operator_user_id", OPERATOR, "measured_value", 1, "is_deviation", true));
+
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_CCP,
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+
+        outside.update("UPDATE haccp_monitoring_records SET deviation_handled_at = now() WHERE factory_id = ?", FACTORY);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+    }
+
+    /** QC-B290 N3: 计划质检不合格但上游原料仍冻结待检 → 上游扣留 409 优先, 数量不动。 */
+    @Test
+    void upstreamHoldWinsOverPlanQcFailureOnSampleReturn() {
+        String id = "FG-N3-UPHOLD";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("n3-uphold", id, "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, id);
+        material("RAW-UP", FACTORY, "MANUAL_ADJUST", "10", "kg", "INSPECTING");
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "RAW_TO_PRODUCTION",
+                "source_type", "MATERIAL_BATCH", "source_id", "RAW-UP", "target_type", "PRODUCTION_BATCH",
+                "target_id", "503"));
+        inspectPlan(true);
+
+        assertConflict("QC_RELEASE_BLOCKED_BY_QC_FAILED",
+                () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR));
+        assertThat(goodsState(id)).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ QC-B290 N3-R2 (审查跟进)
+
+    /**
+     * N3-R2 F-1: 已用完的在制批次退样, 与成品同一份计划级判据。血缘上的生产批次召回 (别的计划 / 本计划),
+     * 或本计划有批次判 FAILED (在不在这批在制的血缘上都算) ⇒ 退回量记回不合格隔离; 都没有 ⇒ 照常可用 (对照)。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"NONE", "RECALL-UPSTREAM", "RECALL-OWN", "FAILED-ON-LINEAGE", "FAILED-OFF-LINEAGE"})
+    void depletedWipSampleReturnIsQuarantinedOnLineageRecallOrPlanQcFailure(String cause) {
+        material("WIP-F1", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("wip-f1", StockType.MATERIAL_BATCH, "WIP-F1", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        assertThat(wipState("WIP-F1")).isEqualTo("2|USED_UP");
+        switch (cause) {
+            case "RECALL-UPSTREAM" -> {
+                productionBatch(503L, FACTORY, "UPSTREAM");
+                wipEdge(503L, "WIP-F1");
+                recallProduction(503L);
+            }
+            case "RECALL-OWN" -> {
+                wipEdge(BATCH, "WIP-F1");
+                recallProduction(BATCH);
+            }
+            case "FAILED-ON-LINEAGE" -> {
+                productionBatch(504L, FACTORY, "PLAN-1");
+                quality(504L, "FAILED");
+                wipEdge(504L, "WIP-F1");
+            }
+            case "FAILED-OFF-LINEAGE" -> {
+                productionBatch(504L, FACTORY, "PLAN-1");   // 兄弟批次, 不在 WIP-F1 的血缘上
+                quality(504L, "FAILED");
+            }
+            default -> { }
+        }
+
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(wipState("WIP-F1")).isEqualTo("0|" + ("NONE".equals(cause) ? "AVAILABLE" : "DEFECTIVE"));
+    }
+
+    /**
+     * N3-R2 F-4: 本计划有批次在返工 (需返工 / 返工中 / 返工完成待复检) = 还没最终结论 = 未处理 ⇒ 409 带提示, 数量不动。
+     * 成品走血缘 (返工批次就是它的来源), 在制走计划级 (不在血缘上); 复检判 FAILED 之后两者都记回隔离 (对照)。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"REWORK_REQUIRED", "REWORKING", "REWORK_COMPLETED"})
+    void reworkInTheOwnPlanIsUnhandledAndBlocksSampleReturn(String rework) {
+        goods("FG-RW", FACTORY, "2", "kg");
+        edge(FACTORY, BATCH, "FG-RW");
+        View goodsSample = deductGoods("rw-goods", "FG-RW", "2");
+        material("WIP-RW", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View wipSample = register("rw-wip", StockType.MATERIAL_BATCH, "WIP-RW", "2", "kg");
+        service.confirm(FACTORY, wipSample.id(), Disposition.DESTROYED, OPERATOR);
+        quality(BATCH, rework);
+
+        assertConflict(QcReleaseService.CODE_SAMPLE_RETURN_PLAN_REWORK,
+                () -> service.reverse(FACTORY, goodsSample.id(), "样品退回", OPERATOR));
+        assertConflict(QcReleaseService.CODE_SAMPLE_RETURN_PLAN_REWORK,
+                () -> service.reverse(FACTORY, wipSample.id(), "样品退回", OPERATOR));
+        assertThat(goodsState("FG-RW")).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(wipState("WIP-RW")).isEqualTo("2|USED_UP");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(2);
+
+        quality(BATCH, "FAILED");
+        assertThat(service.reverse(FACTORY, goodsSample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(service.reverse(FACTORY, wipSample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState("FG-RW")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+        assertThat(wipState("WIP-RW")).isEqualTo("0|DEFECTIVE");
+    }
+
+    /**
+     * N3-R2 F-5: 计划质检不合格 (无召回) 的成品, 第一笔退样后已是隔离; 第二笔退样同样记回隔离 (不再拒绝),
+     * 隔离量 = 两笔之和, 每笔一条流水。
+     */
+    @Test
+    void secondSampleReturnIntoAPlanQuarantineAddsToTheQuarantine() {
+        goods("FG-F5", FACTORY, "2", "kg");
+        View first = deductGoods("f5-a", "FG-F5", "1");
+        consuming(FACTORY, "WEIGHT_CHECK", "METAL_DETECTION");   // 同一成品第二笔要挂另一条质检记录
+        View second = service.register(FACTORY, request("f5-b", SampleType.METAL_DETECTION, "12",
+                StockType.FINISHED_GOODS, "FG-F5", null, null, "1", "kg", Disposition.DESTROYED), OPERATOR);
+        assertThat(goodsState("FG-F5")).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        inspectPlan(true);
+
+        assertThat(service.reverse(FACTORY, first.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState("FG-F5")).isEqualTo("2.0000|0.0000|1.0000|DEFECTIVE");
+        var returned = service.reverse(FACTORY, second.id(), "样品退回", OPERATOR);
+        assertThat(returned.status()).isEqualTo(Status.REVERSED);
+        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
+        assertThat(goodsState("FG-F5")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+        assertThat(outside.queryForList("SELECT movement_type || '|' || trim_scale(quantity) FROM qc_sample_stock_movements "
+                + "ORDER BY id", String.class)).containsExactly("QC_SAMPLE_CONSUMPTION|-1", "QC_SAMPLE_CONSUMPTION|-1",
+                "QC_SAMPLE_CONSUMPTION_REVERSAL|1", "QC_SAMPLE_CONSUMPTION_REVERSAL|1");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
+        disposals.approveDisposal(FACTORY, disposal("FG-F5", null, "2"), 7, "财务", "finance_manager");
+        assertThat(goodsState("FG-F5")).isEqualTo("0.0000|0.0000|0.0000|DEPLETED");
+    }
+
+    /**
+     * N3-R2 F-6: 上游扣留 (别的计划的生产批次待检 / 判不合格, 上游原料冻结待检) 一律 409, 错误码和提示固定,
+     * 不会因为与计划不合格共用错误码而被洗成隔离。成品和在制同一口径。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING_INSPECTION", "FAILED", "RAW-INSPECTING"})
+    void upstreamHoldIsAlwaysAConflictWithItsOwnCodeAndHint(String hold) {
+        goods("FG-F6", FACTORY, "2", "kg");
+        View goodsSample = deductGoods("f6-goods", "FG-F6", "2");
+        material("WIP-F6", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View wipSample = register("f6-wip", StockType.MATERIAL_BATCH, "WIP-F6", "2", "kg");
+        service.confirm(FACTORY, wipSample.id(), Disposition.DESTROYED, OPERATOR);
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        edge(FACTORY, 503L, "FG-F6");
+        wipEdge(503L, "WIP-F6");
+        if ("RAW-INSPECTING".equals(hold)) {
+            material("RAW-F6", FACTORY, "MANUAL_ADJUST", "10", "kg", "INSPECTING");
+            insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "RAW_TO_PRODUCTION",
+                    "source_type", "MATERIAL_BATCH", "source_id", "RAW-F6", "target_type", "PRODUCTION_BATCH",
+                    "target_id", "503"));
+        } else {
+            quality(503L, hold);
+        }
+
+        for (Long id : List.of(goodsSample.id(), wipSample.id())) {
+            assertThatThrownBy(() -> service.reverse(FACTORY, id, "样品退回", OPERATOR))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getErrorCode()).isEqualTo(QcReleaseService.CODE_BLOCKED_BY_QC_FAILED);
+                        assertThat(e.getMessage()).contains("处于质检扣留");
+                        assertThat(e.getActionHint()).isEqualTo("请到「质量管理」核对该批次的质检放行或不合格处置记录");
+                    });
+        }
+        assertThat(goodsState("FG-F6")).isEqualTo("2.0000|0.0000|2.0000|DEPLETED");
+        assertThat(wipState("WIP-F6")).isEqualTo("2|USED_UP");
+        assertThat(count("qc_sample_stock_movements")).isEqualTo(2);
+    }
+
+    /**
+     * N3-R2 F-3: 别的计划上游召回 → 退样记回隔离的成品, 本计划级放行不能把它放回可售 (仍隔离, 可用 / 可预留 / FEFO 都看不到);
+     * 同计划普通隔离的成品照常放行 (对照)。
+     */
+    @Test
+    void planReleaseKeepsGoodsQuarantinedByAnUpstreamRecallInAnotherPlan() {
+        goods("FG-F3", FACTORY, "2", "kg");
+        edge(FACTORY, BATCH, "FG-F3");
+        View sample = deductGoods("f3", "FG-F3", "2");
+        productionBatch(503L, FACTORY, "UPSTREAM");
+        material("WIP-UP", FACTORY, "PRODUCTION_BATCH", "1", "kg", "USED_UP");
+        outside.update("UPDATE material_batches SET source_doc_id = '503' WHERE id = 'WIP-UP'");
+        wipEdge(503L, "WIP-UP");
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "WIP_CONSUME",
+                "source_type", "MATERIAL_BATCH", "source_id", "WIP-UP", "target_type", "PRODUCTION_BATCH",
+                "target_id", String.valueOf(BATCH)));
+        recallProduction(503L);
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(goodsState("FG-F3")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
+
+        // 对照: 同计划另一个已放行批次 505 的普通隔离成品 (不在召回的血缘下)
+        productionBatch(505L, FACTORY, "PLAN-1");
+        quality(505L, "PASSED");
+        goods("FG-F3-CONTROL", FACTORY, "2", "kg");
+        edge(FACTORY, 505L, "FG-F3-CONTROL");
+        outside.update("UPDATE finished_goods_batches SET status = 'DEFECTIVE' WHERE id = 'FG-F3-CONTROL'");
+        quality(BATCH, "PASSED");
+        outside.update("DELETE FROM factory_warehouses WHERE factory_id = ?", FACTORY);
+        insert("factory_warehouses", cols("id", "WH-1", "factory_id", FACTORY, "code", "WH-1", "name", "成品库",
+                "type", "FINISHED", "is_active", true));
+
+        var result = dispositionInventory.releaseHeldGoodsOfPassedBatch(FACTORY, BATCH);
+        assertThat(result.getFinishedGoodsReleased()).isEqualTo(1);
+        assertThat(result.getFinishedGoodsHeld()).isEqualTo(1);
+        assertThat(goodsState("FG-F3")).endsWith("|DEFECTIVE");
+        assertThat(goodsState("FG-F3-CONTROL")).endsWith("|AVAILABLE");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1"))
+                .extracting(com.cretas.aims.entity.inventory.FinishedGoodsBatch::getId).containsExactly("FG-F3-CONTROL");
+        assertThat(finishedGoods.findAvailableBatchesFifo(FACTORY, "P1"))
+                .extracting(com.cretas.aims.entity.inventory.FinishedGoodsBatch::getId).containsExactly("FG-F3-CONTROL");
+        assertThat(finishedGoods.findReservationCandidates(FACTORY, List.of("P1"), List.of("WH-1"), false, null,
+                "COMPANY", null, null))
+                .extracting(com.cretas.aims.entity.inventory.FinishedGoodsBatch::getId).containsExactly("FG-F3-CONTROL");
+        assertThat(finishedGoods.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY, "P1", "WH-RD"))
+                .extracting(com.cretas.aims.entity.inventory.FinishedGoodsBatch::getId).containsExactly("FG-F3-CONTROL");
+    }
+
+    /**
+     * N3-R2 F-2 (Steve 12-01 定 B) 报损前: 退样隔离 (本计划兄弟批次判不合格) 的在制批次, 下游成品发货和调拨、
+     * 下游在制调拨一律 409 带提示; 只报损一部分仍 409、批次仍是不良品; 全部报损后才放行。
+     */
+    @Test
+    void sampleReturnQuarantineBlocksDownstreamUntilTheWholeReturnIsWrittenOff() {
+        quarantinedWipWithDownstream();
+        assertDownstreamBlocked();
+
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "1"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("1|DEFECTIVE");
+        assertDownstreamBlocked();
+
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "1"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
+        assertDownstreamClear();
+    }
+
+    /**
+     * N3-R2 F-2 (Steve 12-01 定 B) 报损后: 退回量一次全部报损 ⇒ 批次转为报废 (真终态), 下游放行。只这一条期望随裁定变。
+     * 报废后 AI 放行工具也不能把它放回可用 (终态拒绝, 状态不动)。
+     */
+    @Test
+    void downstreamIsReleasedOnceTheReturnedSampleIsWrittenOff() throws Exception {
+        quarantinedWipWithDownstream();
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "2"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
+        assertDownstreamClear();
+
+        assertThatThrownBy(() -> releaseDecision("WIP-F2", "RELEASED"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("终态");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|SCRAPPED");
+    }
+
+    /**
+     * N3-R2 审查 B-1: 退样当时恢复成可用 (冲销流水没有隔离标记), 之后被 AI 放行工具判拒收或经共用翻转改成不良品
+     * (都不留质检放行记录) ⇒ 库存虽然全是退回的样品, 全部报损后仍是不良品, 下游照旧 409。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"AI_RELEASE_DECISION_TOOL", "SHARED_MATERIAL_FLIP"})
+    void batchTurnedDefectiveAfterAPlainSampleReturnStaysDefectiveAfterWriteOff(String path) throws Exception {
+        material("WIP-F2", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("f2-plain", StockType.MATERIAL_BATCH, "WIP-F2", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        assertThat(wipState("WIP-F2")).isEqualTo("2|USED_UP");
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(wipState("WIP-F2")).isEqualTo("0|AVAILABLE");
+        assertThat(returnQuarantinedMarks("WIP-F2")).containsExactly("null");
+
+        if ("AI_RELEASE_DECISION_TOOL".equals(path)) {
+            releaseDecision("WIP-F2", "REJECTED");
+        } else {
+            inTx(() -> com.cretas.aims.service.quality.QualityDispositionInventoryService.applyMaterialFlip(
+                    materialBatches, null, this, materialBatches.findByIdAndFactoryId("WIP-F2", FACTORY).orElseThrow(),
+                    com.cretas.aims.entity.enums.MaterialBatchStatus.DEFECTIVE));
+        }
+        assertThat(wipState("WIP-F2")).isEqualTo("0|DEFECTIVE");
+        assertThat(text("SELECT count(*)::text FROM qc_release_records WHERE target_id = 'WIP-F2'")).isEqualTo("0");
+        downstreamOf("WIP-F2");
+        assertDownstreamBlocked();
+
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "2"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|DEFECTIVE");
+        assertDownstreamBlocked();
+    }
+
+    /** N3-R2 F-2 对照: 批次自己判了不合格 (不是退样隔离) 的不良品, 退回量全部报损后仍是不良品, 下游照旧拦 (原行为)。 */
+    @Test
+    void batchRejectedOnItsOwnStaysDefectiveAfterWriteOff() {
+        material("WIP-F2", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("f2-rejected", StockType.MATERIAL_BATCH, "WIP-F2", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        insert("qc_release_records", cols("factory_id", FACTORY, "target_type", "WIP_MATERIAL_BATCH",
+                "target_id", "WIP-F2", "decision", "REJECTED", "conclusion", "感官不合格",
+                "released_by", OPERATOR, "released_at", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now())));
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(wipState("WIP-F2")).isEqualTo("0|DEFECTIVE");
+        downstreamOf("WIP-F2");
+
+        disposals.approveDisposal(FACTORY, disposal(null, "WIP-F2", "2"), 7, "财务", "finance_manager");
+        assertThat(wipState("WIP-F2")).isEqualTo("2|DEFECTIVE");
+        assertDownstreamBlocked();
+    }
+
+    /** 在制 WIP-F2 (PLAN-1) 已用完 → 本计划兄弟批次 504 判不合格 (不在血缘上) → 退样记回隔离; 下游接到 DOWN 计划。 */
+    private void quarantinedWipWithDownstream() {
+        material("WIP-F2", FACTORY, "PRODUCTION_BATCH", "2", "kg", "AVAILABLE");
+        View sample = register("f2", StockType.MATERIAL_BATCH, "WIP-F2", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        productionBatch(504L, FACTORY, "PLAN-1");
+        quality(504L, "FAILED");
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(wipState("WIP-F2")).isEqualTo("0|DEFECTIVE");
+        assertThat(returnQuarantinedMarks("WIP-F2")).containsExactly("true");
+        downstreamOf("WIP-F2");
+    }
+
+    /** 这批的冲销流水上「退样记回隔离」标记 (按流水先后; NULL 记为 "null")。 */
+    private static java.util.List<String> returnQuarantinedMarks(String stockId) {
+        return outside.queryForList("SELECT coalesce(return_quarantined::text, 'null') FROM qc_sample_stock_movements"
+                + " WHERE factory_id = ? AND stock_id = ? AND movement_type = 'QC_SAMPLE_CONSUMPTION_REVERSAL' ORDER BY id",
+                String.class, FACTORY, stockId);
+    }
+
+    /** 真走 AI 放行工具 (release_decision) 的执行路径; 权限闸给通过, 放行台账用桩。 */
+    private void releaseDecision(String batchNumber, String decision) throws Exception {
+        var tool = new com.cretas.aims.ai.tool.impl.workdesk.ReleaseDecisionTool();
+        var rbac = org.mockito.Mockito.mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
+        org.mockito.Mockito.when(rbac.hasAnyPermission(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(String[].class))).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "materialBatchRepository", materialBatches);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "rbacGuard", rbac);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "releaseGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.discipline.MaterialBatchReleaseGuard.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "qcReleaseRecordRepository", qcReleaseRecords);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "processTimeLimitEventRepository", timeLimitEvents);
+        java.lang.reflect.Method execute = tool.getClass().getDeclaredMethod("doExecute", String.class,
+                java.util.Map.class, java.util.Map.class);
+        execute.setAccessible(true);
+        java.util.Map<String, Object> context = new java.util.HashMap<>();
+        context.put("factoryId", FACTORY);
+        context.put("userId", OPERATOR);
+        RuntimeException[] thrown = new RuntimeException[1];
+        new TransactionTemplate(transactionManager).executeWithoutResult(state -> {
+            try {
+                execute.invoke(tool, FACTORY, java.util.Map.of("batchNumber", batchNumber, "decision", decision,
+                        "notes", "感官不合格, 拒收"), context);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                thrown[0] = e.getCause() instanceof RuntimeException re ? re : new IllegalStateException(e.getCause());
+                state.setRollbackOnly();
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        if (thrown[0] != null) {
+            throw thrown[0];
+        }
+    }
+
+    /** WIP →WIP_CONSUME→ 506 (DOWN) →成品 FG-DOWN / →在制 WIP-DOWN。 */
+    private static void downstreamOf(String wip) {
+        productionBatch(506L, FACTORY, "DOWN");
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "WIP_CONSUME",
+                "source_type", "MATERIAL_BATCH", "source_id", wip, "target_type", "PRODUCTION_BATCH", "target_id", "506"));
+        goods("FG-DOWN", FACTORY, "5", "kg", "DOWN");
+        edge(FACTORY, 506L, "FG-DOWN");
+        material("WIP-DOWN", FACTORY, "PRODUCTION_BATCH", "3", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET source_doc_id = '506' WHERE id = 'WIP-DOWN'");
+        wipEdge(506L, "WIP-DOWN");
+    }
+
+    private void assertDownstreamBlocked() {
+        // 成品发货 / 调拨调出共用 assertFinishedGoodsHoldsClear; 在制调拨调出用 assertMaterialBatchHoldsClear
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_QC_FAILED, () -> inTx(() ->
+                releases.assertFinishedGoodsHoldsClear(FACTORY, finishedGoods.findById("FG-DOWN").orElseThrow())));
+        assertConflict(QcReleaseService.CODE_BLOCKED_BY_QC_FAILED, () -> inTx(() ->
+                releases.assertMaterialBatchHoldsClear(FACTORY,
+                        materialBatches.findByIdAndFactoryId("WIP-DOWN", FACTORY).orElseThrow())));
+    }
+
+    private void assertDownstreamClear() {
+        inTx(() -> releases.assertFinishedGoodsHoldsClear(FACTORY, finishedGoods.findById("FG-DOWN").orElseThrow()));
+        inTx(() -> releases.assertMaterialBatchHoldsClear(FACTORY,
+                materialBatches.findByIdAndFactoryId("WIP-DOWN", FACTORY).orElseThrow()));
+    }
+
+    private void inTx(Runnable action) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(state -> action.run());
+    }
+
+    /** 召回事件挂到生产批次上 (与血缘召回写入的关联同形)。 */
+    private void recallProduction(long productionBatch) {
+        String anchor = "RECALL-ANCHOR-" + productionBatch;
+        new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, anchor));
+        assertThat(outside.update("UPDATE business_links SET target_type = 'PRODUCTION_BATCH', target_id = ?"
+                + " WHERE factory_id = ? AND target_id = ?", String.valueOf(productionBatch), FACTORY, anchor)).isEqualTo(1);
+    }
+
+    private static void wipEdge(long productionBatch, String wip) {
+        insert("batch_lineage_edges", cols("factory_id", FACTORY, "edge_type", "PRODUCTION_TO_WIP",
+                "source_type", "PRODUCTION_BATCH", "source_id", String.valueOf(productionBatch),
+                "target_type", "MATERIAL_BATCH", "target_id", wip));
+    }
+
+    private static void quality(long productionBatch, String status) {
+        assertThat(outside.update("UPDATE production_batches SET quality_status = ? WHERE id = ?", status, productionBatch))
+                .isEqualTo(1);
+    }
+
+    private static String wipState(String id) {
+        return text("SELECT trim_scale(used_quantity) || '|' || status FROM material_batches WHERE id='" + id + "'");
+    }
+
+    /** QC-B290 N3: 原料判过不合格后退样 → 用完的批次记回不合格 (DEFECTIVE) → 原料报损核销读回。正常原料仍回可用。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void depletedMaterialSampleReturnFollowsItsQcConclusionAndCanBeWrittenOff(boolean rejected) {
+        material("RAW-N3", FACTORY, "MANUAL_ADJUST", "2", "kg", "AVAILABLE");
+        consumption(FACTORY, BATCH, "RAW-N3", "0.5");
+        View sample = register("n3-raw", StockType.MATERIAL_BATCH, "RAW-N3", "2", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        assertThat(text("SELECT status FROM material_batches WHERE id='RAW-N3'")).isEqualTo("USED_UP");
+        if (rejected) {
+            insert("qc_release_records", cols("factory_id", FACTORY, "target_type", "RAW_MATERIAL_BATCH",
+                    "target_id", "RAW-N3", "decision", "REJECTED", "conclusion", "微生物超标",
+                    "released_by", OPERATOR, "released_at", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now())));
+        }
+
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        assertThat(decimal("SELECT used_quantity FROM material_batches WHERE id='RAW-N3'")).isEqualByComparingTo("0");
+        assertThat(text("SELECT status FROM material_batches WHERE id='RAW-N3'"))
+                .isEqualTo(rejected ? "DEFECTIVE" : "AVAILABLE");
+        if (rejected) {
+            disposals.approveDisposal(FACTORY, disposal(null, "RAW-N3", "2"), 7, "财务", "finance_manager");
+            assertThat(decimal("SELECT used_quantity FROM material_batches WHERE id='RAW-N3'")).isEqualByComparingTo("2");
+            assertThat(text("SELECT status FROM material_batches WHERE id='RAW-N3'")).isEqualTo("DEFECTIVE");
+            assertThat(outside.queryForList("SELECT adjustment_type FROM material_batch_adjustments "
+                    + "WHERE material_batch_id = 'RAW-N3'", String.class)).containsExactly("DISPOSAL");
+        }
     }
 
     @ParameterizedTest
@@ -672,10 +1287,62 @@ class QcSampleConsumptionPostgresContractTest {
         edge(FACTORY, BATCH, "FG-LEGACY");
         View sample = deductGoods("legacy-goods", "FG-LEGACY", "2");
         assertThat(goodsState("FG-LEGACY")).endsWith("|DEPLETED");
-        inspectPlan(true);
-        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+        var returned = service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
+        assertThat(returned.status()).isEqualTo(Status.REVERSED);
+        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
         assertThat(goodsState("FG-LEGACY")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
+        assertThat(disposals.getEligibleFinishedGoods(FACTORY)).extracting(DisposalRecordService.EligibleFinishedGoodsBatch::id)
+                .contains("FG-LEGACY");
+        disposals.approveDisposal(FACTORY, disposal("FG-LEGACY", null, "2"), 7, "财务", "finance_manager");
+        assertThat(goodsState("FG-LEGACY")).endsWith("|DEPLETED");
+    }
+
+    @Test
+    void editReceiptBelowUseReturnsConflictAndAnUnchangedReceiptRemainsEditable() {
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg",
+                "tax_treatment", "TAXABLE"));
+        var creator = new com.cretas.aims.entity.User();
+        creator.setFactoryId(FACTORY);
+        creator.setUsername("qc-receipt-editor");
+        creator.setFullName("收货测试员");
+        creator.setPasswordHash("unused-test-value");
+        creator.setIsActive(true);
+        Long creatorId = users.saveAndFlush(creator).getId();
+        material("RAW-EDIT", FACTORY, "MANUAL_ADJUST", "10", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET created_by = ? WHERE factory_id = ? AND id = ?",
+                creatorId, FACTORY, "RAW-EDIT");
+        materialService.useBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("4"));
+        assertConflict("MATERIAL_RECEIPT_BELOW_USED", () -> editReceipt("3"));
+        assertThat(materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow().getReceiptQuantity())
+                .isEqualByComparingTo("10");
+        assertThat(editReceipt("10").getNotes()).isEqualTo("数量回显，更新备注");
+        materialService.adjustBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("1"), "盘点差异", creatorId);
+        assertThat(materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow().getReceiptQuantity())
+                .isEqualByComparingTo("5");
+    }
+
+    @Test
+    void receiptEditWaitsForConcurrentUseAndChecksCommittedUsedQuantity() throws Exception {
+        material("RAW-EDIT", FACTORY, "MANUAL_ADJUST", "10", "kg", "AVAILABLE");
+        Throwable result = afterWaitingForTransaction(
+                () -> {
+                    materialService.useBatchQuantity(FACTORY, "RAW-EDIT", new BigDecimal("4"));
+                    entityManager.flush();
+                },
+                () -> editReceipt("3"));
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("MATERIAL_RECEIPT_BELOW_USED"));
+        var stored = materialBatches.findByIdAndFactoryId("RAW-EDIT", FACTORY).orElseThrow();
+        assertThat(stored.getUsedQuantity()).isEqualByComparingTo("4");
+        assertThat(stored.getReceiptQuantity()).isEqualByComparingTo("10");
+    }
+
+    private com.cretas.aims.dto.material.MaterialBatchDTO editReceipt(String receipt) {
+        var request = new com.cretas.aims.dto.material.UpdateMaterialBatchRequest();
+        request.setReceiptQuantity(new BigDecimal(receipt));
+        request.setNotes("数量回显，更新备注");
+        return materialService.updateMaterialBatch(FACTORY, "RAW-EDIT", request);
     }
 
     @ParameterizedTest
@@ -685,8 +1352,9 @@ class QcSampleConsumptionPostgresContractTest {
         View sample = deductGoods("racing-goods", "FG-1", "2");
         Runnable refund = () -> service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
         Runnable failInspection = () -> inspectPlan(true);
-        assertThat(afterWaitingForTransaction(refundFirst ? refund : failInspection, refundFirst ? failInspection : refund))
-                .isNull();
+        Throwable result = afterWaitingForTransaction(refundFirst ? refund : failInspection, refundFirst ? failInspection : refund);
+        // QC-B290 N3 (Steve 12-01 定 B): 判不合格在先时退样不再 409 QC_FAILED, 两种顺序结果一致 = 不合格隔离
+        assertThat(result).isNull();
         assertThat(goodsState("FG-1")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
     }
@@ -1208,6 +1876,14 @@ class QcSampleConsumptionPostgresContractTest {
 
     private static void assertRejected(String code, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getActionHint()).isNotBlank();
+        });
+    }
+
+    private static void assertConflict(String code, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
             assertThat(e.getErrorCode()).isEqualTo(code);
             assertThat(e.getActionHint()).isNotBlank();
         });

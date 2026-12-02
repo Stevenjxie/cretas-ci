@@ -109,6 +109,8 @@ class MaterialBatchServiceImplApiRoleGateTest {
         b.setUnitPrice(BigDecimal.valueOf(10));
         b.setWeightPerUnit(BigDecimal.ONE);
         when(materialBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(b));
+        when(materialBatchRepository.findByIdAndFactoryIdForUpdate(BATCH_ID, FACTORY))
+                .thenReturn(Optional.of(b));
         return b;
     }
 

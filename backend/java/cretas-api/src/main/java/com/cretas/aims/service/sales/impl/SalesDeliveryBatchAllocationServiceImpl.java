@@ -53,6 +53,10 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
 
+    /** QC-B290 N1: 自动分配跳过被扣留的批次。required=false: 不注入 (旧单测) = 不跳过, 扣减前的锁内检查照样兜底。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService;
+
     private final SalesDeliveryItemBatchAllocationRepository allocationRepository;
     private final SalesDeliveryItemRepository deliveryItemRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
@@ -415,6 +419,18 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     private List<Map<String, Object>> recommend(
             String factoryId, String deliveryItemId, String productTypeId, BigDecimal requiredQty,
             String unit, String sourceWarehouseCode, boolean skipPackagingMismatch, boolean includeUnavailable) {
+        return recommend(factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode,
+                skipPackagingMismatch, includeUnavailable, null);
+    }
+
+    /**
+     * @param heldSkipped 非 null = 自动分配用: 被质检 / CCP 偏离 / 召回扣留的批次不推荐, 批号收进这里
+     *                    (同 {@code SalesServiceImpl} 扣减前的检查); null = 人工分配对话框, 照旧全列。
+     */
+    private List<Map<String, Object>> recommend(
+            String factoryId, String deliveryItemId, String productTypeId, BigDecimal requiredQty,
+            String unit, String sourceWarehouseCode, boolean skipPackagingMismatch, boolean includeUnavailable,
+            Set<String> heldSkipped) {
         if (factoryId == null || factoryId.isBlank()) {
             throw new BusinessException(400, "factoryId 不能为空")
                     .withHint("请重新登录获取有效的工厂上下文").withHintTarget("factoryId");
@@ -530,6 +546,10 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                 continue;
             }
             if (!includeUnavailable && availableInTargetUnit.signum() <= 0) continue;
+            if (heldSkipped != null && held(factoryId, batch)) {
+                heldSkipped.add(batch.getBatchNumber());
+                continue;
+            }
 
             BigDecimal allocate = remaining.min(availableInTargetUnit.max(BigDecimal.ZERO));
             Map<String, Object> rec = new LinkedHashMap<>();
@@ -562,6 +582,27 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                 expiredSkipped, remaining.compareTo(BigDecimal.ZERO) <= 0);
 
         return result;
+    }
+
+    /**
+     * 自动分配的扣留判定: 与发货扣减前的检查同一口径 ({@code QcReleaseService#assertFinishedGoodsHoldsClear})。
+     * 这里不加锁, 只决定推荐谁; 真正扣减时 {@code SalesServiceImpl} 在锁内再查一次, 期间新出现的扣留照样 409。
+     */
+    private boolean held(String factoryId, FinishedGoodsBatch batch) {
+        if (qcReleaseService == null) {
+            return false;
+        }
+        try {
+            qcReleaseService.assertFinishedGoodsHoldsClear(factoryId, batch);
+            return false;
+        } catch (BusinessException hold) {
+            if (!Integer.valueOf(409).equals(hold.getCode())) {
+                throw hold;
+            }
+            log.info("自动分配跳过被扣留的成品批次: factoryId={}, batchId={}, batchNumber={}, reason={}",
+                    factoryId, batch.getId(), batch.getBatchNumber(), hold.getMessage());
+            return true;
+        }
     }
 
     /**
@@ -937,14 +978,22 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         }
         BigDecimal missing = item.getDeliveredQuantity();
         List<String> batches = new ArrayList<>();
+        Set<String> heldSkipped = new java.util.LinkedHashSet<>();
         for (Map<String, Object> row : recommend(factoryId, String.valueOf(item.getId()), item.getProductTypeId(),
-                item.getDeliveredQuantity(), unit, item.getSourceWarehouseCode(), true, true)) {
+                item.getDeliveredQuantity(), unit, item.getSourceWarehouseCode(), true, true, heldSkipped)) {
             batches.add((String) row.get("batchNumber"));
             missing = missing.subtract((BigDecimal) row.get("recommendedQuantity"));
         }
-        return new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
-                order, delivery, item, batches, missing, unit, product == null ? null : product.getGramsPerUnit()))
-                .withHint(ErrorMessages.text("inventory.shipmentFifoShortfallHint")).withHintTarget("库存");
+        String message = ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+                order, delivery, item, batches, missing, unit, product == null ? null : product.getGramsPerUnit());
+        String hint = ErrorMessages.text("inventory.shipmentFifoShortfallHint");
+        if (!heldSkipped.isEmpty()) {
+            message += ErrorMessages.text("inventory.shipmentHeldBatchesSkipped",
+                    "count", String.valueOf(heldSkipped.size()), "batches", String.join(", ", heldSkipped));
+            hint += ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint");
+        }
+        return new BusinessException(409, message)
+                .withHint(hint).withHintTarget("库存");
     }
 
     @Override
@@ -994,7 +1043,8 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                                                BigDecimal requiredQty, String unit, String sourceWarehouseCode) {
         // O-309-1: 自动分配没有人确认换算, 所以只挑规格一致 (或没有规格信息) 的批次
         List<Map<String, Object>> candidates = recommend(
-                factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode, true);
+                factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode, true, false,
+                new java.util.LinkedHashSet<>());
 
         List<BatchAllocationDTO> picks = new ArrayList<>();
         BigDecimal remaining = requiredQty;

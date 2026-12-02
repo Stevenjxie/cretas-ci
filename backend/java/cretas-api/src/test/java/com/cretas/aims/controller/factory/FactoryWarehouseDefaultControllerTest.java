@@ -175,4 +175,19 @@ class FactoryWarehouseDefaultControllerTest {
         assertEquals(1, resp.getData().size());
         assertEquals(WarehouseDefaultPurpose.RD_DEFAULT, resp.getData().get(0).getPurpose());
     }
+
+    @Test
+    @DisplayName("QC-F4: 隔离仓用途不在默认仓路由里写/删 (唯一写入口是质量扣留设置), 带提示, 不碰库")
+    void quarantinePurposeIsRejectedHereWithAHint() {
+        BusinessException up = assertThrows(BusinessException.class,
+                () -> controller.upsert(FACTORY_ID, singleReq(WarehouseDefaultPurpose.QUARANTINE_DEFAULT, WH_ID)));
+        assertEquals(400, up.getCode());
+        assertEquals("WAREHOUSE_DEFAULT_QUARANTINE_ELSEWHERE", up.getErrorCode());
+        assertNotNull(up.getActionHint());
+        assertEquals("purpose", up.getHintTarget());
+        BusinessException del = assertThrows(BusinessException.class,
+                () -> controller.clear(FACTORY_ID, WarehouseDefaultPurpose.QUARANTINE_DEFAULT));
+        assertEquals(400, del.getCode());
+        verifyNoInteractions(defaultRepository, warehouseRepository);
+    }
 }

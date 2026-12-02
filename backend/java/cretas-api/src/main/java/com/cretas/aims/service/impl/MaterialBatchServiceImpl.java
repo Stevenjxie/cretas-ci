@@ -960,15 +960,19 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
             "batchId", batchId,
             "quantity", request.getReceiptQuantity() != null ? request.getReceiptQuantity() : java.math.BigDecimal.ZERO,
             "materialTypeId", request.getMaterialTypeId() != null ? request.getMaterialTypeId() : ""));
-        MaterialBatch batch = materialBatchRepository.findById(batchId)
+        MaterialBatch batch = materialBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("原材料批次", "id", batchId));
 
-        // 验证工厂ID
-        if (!batch.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该批次")
-                    .withHint("请联系管理员确认批次归属或切换工厂账号");
-        }
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, batch.getCreatedBy(), "material_batches");
+
+        BigDecimal requestedReceipt = request.getReceiptQuantity();
+        BigDecimal used = batch.getUsedQuantity() == null ? BigDecimal.ZERO : batch.getUsedQuantity();
+        if (requestedReceipt != null && requestedReceipt.compareTo(used) < 0) {
+            throw new BusinessException(409, "收货量不能低于已用量 " + used.stripTrailingZeros().toPlainString())
+                    .withCode("MATERIAL_RECEIPT_BELOW_USED")
+                    .withHint("请刷新批次核对已用量。库存差异请通过盘点或库存调整处理")
+                    .withHintTarget("receiptQuantity");
+        }
 
         // 账实红线 (2026-08-20 owner 裁定): 任何角色都不能经"编辑批次"直接改账实数量/成本/溯源归属/入库日期。
         // ⚠️ 这里刻意**不看 callerRole** —— 仓管主管/工厂总监/财务/平台管理员一律拦。

@@ -50,6 +50,16 @@ public class FinishedGoodsRecallGuard {
                 .orElse(false);
     }
 
+    /** A production ancestor is an explicit lineage node, independent of any legacy batch-number match. */
+    public boolean hasProductionRecall(String factoryId, Long productionId) {
+        return links.findByFactoryIdAndTargetTypeAndTargetId(
+                        factoryId, FactoryRecallService.BATCH_TARGET, productionId.toString()).stream()
+                .filter(link -> FactoryRecallService.EVENT_OWNER.equals(link.getOwnerType()))
+                .map(BusinessLink::getOwnerId).map(FactoryRecallService::parseLong)
+                .filter(Objects::nonNull)
+                .anyMatch(id -> events.findByIdAndFactoryId(id, factoryId).isPresent());
+    }
+
     private boolean includesSameNumberStock(RecallEvent event, ProductionBatch production, FinishedGoodsBatch stock) {
         for (RecallAction action : actions.findByRecallEventIdOrderByCreatedAtAsc(event.getId())) {
             if (!FactoryRecallService.FREEZE_ACTION.equals(action.getActionType())

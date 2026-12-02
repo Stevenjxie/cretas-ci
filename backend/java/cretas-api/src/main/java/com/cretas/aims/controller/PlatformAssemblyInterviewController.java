@@ -518,6 +518,11 @@ public class PlatformAssemblyInterviewController {
             /** 存放区(仓库/库位) —— 没有它就无法入库出库 */
             private List<WarehouseItem> warehouses;
             /**
+             * QC-F4-QUARANTINE-WH-1202: 客户说的隔离仓 (存放区编号或名字原文)。null = 没问到 / 没有, 不写。
+             * 只按编号/名字精确对照, 对不上在校验阶段报出来 (见 FactoryBuildQuarantineStep), ⛔ 不替工厂挑仓。
+             */
+            private String quarantineWarehouse;
+            /**
              * S4 产线与每小时产能 (访谈「产线产能」)。单位由客户说出, 只认 PIECE / KG / BATCH;
              * 插单可行性只读这些配置, 不换算、不套默认。按产线名字幂等: 同名产线复用, 产能按线+产品替换。
              */

@@ -79,6 +79,16 @@ public class DisposalRecordService implements IDisposalRecordService {
     @Autowired(required = false)
     private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepository;
 
+    /**
+     * N3-R2 F-2: 认出「退样隔离」与「批次自己判了不合格」两种不良品 (后者报损后保持不良品, 原行为)。
+     * required=false 仅为手工构造的单测; 没注入时一律按原行为 (保持不良品), 不放行下游。
+     */
+    @Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcReleaseRecordRepository qcReleaseRecordRepository;
+
+    @Autowired(required = false)
+    private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository processTimeLimitEventRepository;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -454,7 +464,20 @@ public class DisposalRecordService implements IDisposalRecordService {
             batch.setLastUsedAt(LocalDateTime.now());
             if (availableAfter.compareTo(BigDecimal.ZERO) <= 0) {
                 // 交接单 11-11 二.1: 数量用尽不盖掉质量结论 (不良品/质检中/过期/报废保持原状态)
-                batch.setStatus(MaterialBatchStatus.whenExhausted(batch.getStatus(), MaterialBatchStatus.USED_UP));
+                MaterialBatchStatus exhausted =
+                        MaterialBatchStatus.whenExhausted(batch.getStatus(), MaterialBatchStatus.USED_UP);
+                // QC-B290 N3-R2 F-2 (Steve 12-01 定 B): 退样记回已用完批次而成的不良品隔离 (冲销流水带标记, B-1),
+                // 退回量全部报损后转为报废 (SCRAPPED, 真终态: 退料 / 盘盈 / 撤回 / 退样都不会把它翻回可用),
+                // 下游放行; 报损前 (含只报了一部分) 仍是不良品, 下游继续拦。
+                // 批次自己判过不合格 (质检放行 / 工序超时 / AI 判拒收等) 的不良品不在此列, 报损后仍是不良品 (原行为)。
+                if (exhausted == MaterialBatchStatus.DEFECTIVE && QcSampleNet.stockIsReturnedSampleOnly(
+                        sampleMovementRepository, batch.getFactoryId(), batch.getId(), available)
+                        && qcReleaseRecordRepository != null && processTimeLimitEventRepository != null
+                        && !com.cretas.aims.service.quality.release.MaterialQcRejectionGuard.rejected(
+                                qcReleaseRecordRepository, processTimeLimitEventRepository, batch)) {
+                    exhausted = MaterialBatchStatus.SCRAPPED;
+                }
+                batch.setStatus(exhausted);
             }
             materialBatchRepository.save(batch);
 

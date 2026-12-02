@@ -62,12 +62,16 @@ class QualityDispositionInventoryServiceTest {
     private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository processTimeLimitEventRepository;
     @Mock
     private com.cretas.aims.repository.lineage.BatchLineageEdgeRepository batchLineageEdgeRepository;
+    /** N3-R2 F-3: 计划级放行的血缘召回扫描 (mock 默认「无召回」)。 */
+    @Mock
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService;
 
     private QualityInspection inspection;
 
     @BeforeEach
     void setUp() {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "factoryRecallService", factoryRecallService);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "qcReleaseService", qcReleaseService);
         inspection = new QualityInspection();
         inspection.setId("qi-1");
         inspection.setFactoryId(FACTORY_ID);

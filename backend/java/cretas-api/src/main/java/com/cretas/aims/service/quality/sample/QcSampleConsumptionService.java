@@ -228,6 +228,7 @@ public class QcSampleConsumptionService {
                 .movementType(QcSampleStockMovement.REVERSAL)
                 .quantity(original.getQuantity().negate())
                 .reversalOfId(original.getId())
+                .returnQuarantined(posting.returnQuarantined() ? Boolean.TRUE : null)
                 .build());
         c.setStatus(Status.REVERSED);
         c.setClosedBy(operatorId);
@@ -235,7 +236,7 @@ public class QcSampleConsumptionService {
         c.setCloseReason(reason.trim());
         log.info("[抽样冲销] factory={} id={} {}:{} {}{}", factoryId, id, c.getStockType(), c.getStockId(),
                 c.getStockQuantity(), c.getStockUnit());
-        return View.of(repository.saveAndFlush(c));
+        return View.of(repository.saveAndFlush(c), posting.stockActionHint());
     }
 
     /** 还没扣减的登记作废 (填错批次 / 数量)。 */

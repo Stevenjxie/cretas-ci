@@ -72,6 +72,10 @@ public class FactoryBuildPlanService {
     @Autowired
     private FactoryWarehouseService factoryWarehouseService;
 
+    /** QC-F4-QUARANTINE-WH-1202: 只在客户回答了「哪个仓是隔离仓」时才用。 */
+    @Autowired(required = false)
+    private FactoryBuildQuarantineStep quarantineStep;
+
     @Autowired
     private ProductWorkProcessRepository productWorkProcessRepository;
 
@@ -277,6 +281,9 @@ public class FactoryBuildPlanService {
                 PlannedChange c = change("存放区", code, w.getName(), exists, false);
                 out.add(c);
             }
+        }
+        if (quarantineStep != null && FactoryBuildQuarantineStep.answer(sd) != null) {
+            quarantineStep.preview(factoryId, sd).ifPresent(out::add);
         }
         if (sd.getProductionLines() != null) {
             // S4: 产线按名字幂等 (同名复用 ⇒ 跳过); 产能按线+产品替换 (在用的有 ⇒ 覆盖), 与落库同一口径。

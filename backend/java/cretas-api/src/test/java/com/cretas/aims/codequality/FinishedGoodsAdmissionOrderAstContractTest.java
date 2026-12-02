@@ -79,6 +79,7 @@ class FinishedGoodsAdmissionOrderAstContractTest {
             "SalesServiceImpl#warehouseConfirmDelivery/4",
             "TransferServiceImpl#shipTransfer/3",
             "TransferServiceImpl#confirmTransfer/3",
+            "QuarantineMoveService#moveHeldFinishedGoods/5",
             "SupplyChainOrchestrator#onSalesOrderFinanceApproved/1",
             "SupplyChainOrchestrator#generateSuggestionsIsolated/6",
             "FactoryRecallService#create/4",
