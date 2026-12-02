@@ -133,7 +133,7 @@ describe('FinanceManager digital specialist', () => {
     preview: Record<string, unknown> | (() => Promise<{ data: Record<string, unknown> }>),
     confirm: Record<string, unknown> | null,
     clicks = 2,
-    opts: { items?: Record<string, unknown>[]; reject?: boolean } = {},
+    opts: { items?: Record<string, unknown>[]; reject?: boolean; settle?: boolean } = {},
   ) {
     api.post.mockImplementation((path: string, body: Record<string, unknown>) => {
       if (path.endsWith('/ai-intents/confirm')) return Promise.resolve({ data: confirm });
@@ -158,6 +158,11 @@ describe('FinanceManager digital specialist', () => {
     for (let i = 0; i < clicks; i += 1) {
       await wrapper.get('[data-testid="approval-submit-btn"]').trigger('click');
       await flushPromises();
+      // confirmIntentAction 先 await crypto.subtle.digest（真异步，不在微任务队列里），
+      // flushPromises 等不到；不等它落地，确认请求会晚到、被记进下一个用例的 mock 调用里。
+      if (opts.settle !== false) {
+        await vi.waitFor(() => expect((vm as unknown as { approvalSubmitting: boolean }).approvalSubmitting).toBe(false), { timeout: 20000 });
+      }
     }
     const calls = api.post.mock.calls.filter(([path, body]) => path.endsWith('/ai-intents/confirm') || body.intentCode === 'APPROVAL_ACTION_EXECUTE');
     return { wrapper, calls, vm };
@@ -240,7 +245,7 @@ describe('FinanceManager digital specialist', () => {
     api.post.mockReset(); vi.mocked(ElMessage).mockClear();
     let resolveA: (v: { data: Record<string, unknown> }) => void = () => {};
     const { wrapper, calls, vm } = await approveFlow(
-      () => new Promise(resolve => { resolveA = resolve; }), CONFIRM_OK, 1, { items: [ITEM_1, ITEM_2] });
+      () => new Promise(resolve => { resolveA = resolve; }), CONFIRM_OK, 1, { items: [ITEM_1, ITEM_2], settle: false });
     expect(calls).toHaveLength(1);
     const state = vm as unknown as { approvalDialogVisible: boolean; approvalPreview: unknown };
     state.approvalDialogVisible = false;

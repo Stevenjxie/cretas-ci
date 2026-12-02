@@ -868,6 +868,8 @@ function openApprovalDialog(target: ApprovalPendingItem, action: 'APPROVE' | 'RE
 async function submitApproval() {
   if (!approvalDialogTarget.value) return;
   if (!canAct.value) return;
+  // 防重入：上一次预览/确认还没返回时，同一个点击不能再触发一次（按钮 loading 要等下一次渲染才生效）。
+  if (approvalSubmitting.value) return;
   const guard = captureRequestGuard(true);
   if (!isApprovalFormValid.value) {
     ElMessage({
