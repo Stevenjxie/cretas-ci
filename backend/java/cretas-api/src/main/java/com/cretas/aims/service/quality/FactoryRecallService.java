@@ -504,7 +504,24 @@ public class FactoryRecallService {
 
     /** Callers releasing a finished-goods row directly must hold its write lock. */
     public void assertReleaseAllowed(String factoryId, FinishedGoodsBatch stock) {
-        if (activeFinishedGoodsRecall(factoryId, stock, null)) throw releaseBlocked();
+        if (hasActiveRecall(factoryId, stock)) throw releaseBlocked();
+    }
+
+    /**
+     * F4-RECALL-LINK-1202: 这批成品此刻有没有在办 (未结案) 的召回关联 —— 与放行拦截 {@link #assertReleaseAllowed}
+     * 同一份判定 (直接成品关联, 或同号生产批的在办召回)。召回结案后返回 false。调用方须已锁住该成品行。
+     */
+    public boolean hasActiveRecall(String factoryId, FinishedGoodsBatch stock) {
+        return activeFinishedGoodsRecall(factoryId, stock, null);
+    }
+
+    /**
+     * F4-RECALL-LINK-1202: 退货回库批 (returnOrderItemId 不为空) 的处置是否还没结 —— 与召回跟进
+     * {@code INVENTORY_DISPOSAL_PENDING} 同一口径: 退回批上仍有实物余量 (报废 / 退还客户还没把它处置完)。
+     * 不是退货回库批返回 false。
+     */
+    public boolean returnDispositionPending(FinishedGoodsBatch stock) {
+        return stock.getReturnOrderItemId() != null && physicalQuantity(stock).signum() > 0;
     }
 
     private boolean activeFinishedGoodsRecall(String factoryId, FinishedGoodsBatch stock, Long excludedProductionId) {

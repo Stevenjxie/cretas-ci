@@ -19,6 +19,7 @@ import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
 import com.cretas.aims.service.inventory.FinishedGoodsReservationLock;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
+import com.cretas.aims.service.quality.FactoryRecallService;
 import com.cretas.aims.service.quality.release.QcReleaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +55,12 @@ import java.util.UUID;
  * 每次移库建一张 {@code WAREHOUSE_TO_WAREHOUSE} 调拨单 (CONFIRMED) + 一行明细, 写一对等量的
  * DISPATCH / RECEIPT 移库流水; 源批 producedQuantity 减、隔离仓新批 producedQuantity 加,
  * 本厂成品总量守恒 (与同厂调拨同一口径)。准入锁在先、行锁在后。
+ *
+ * <h2>召回 / 退货处置中的批次不移 (F4-RECALL-LINK-1202, 保守方案)</h2>
+ * 源批有在办 (未结案) 的召回关联 ({@link FactoryRecallService#hasActiveRecall}, 与召回放行拦截同一份判定),
+ * 或是处置未结的退货回库批 ({@link FactoryRecallService#returnDispositionPending}) 时, 两种允许移库的做法、
+ * 两个入口 (专门通道 / 普通调拨确认) 一律 409 {@link #CODE_IN_RECALL_OR_RETURN}: 不移库、不写流水。
+ * 召回和退货的处置与结案按关联的那一批核数, 新批没有这些关联, 挪走了就对不上。召回结案、退货处置完后照常可移。
  */
 @Slf4j
 @Service
@@ -68,6 +75,7 @@ public class QuarantineMoveService {
     public static final String CODE_ALREADY_IN_QUARANTINE = "QUARANTINE_ALREADY_IN_QUARANTINE";
     public static final String CODE_INHERIT_PARTIAL = "QUARANTINE_INHERIT_PARTIAL_LINE";
     public static final String CODE_BATCH_NOT_FOUND = "QUARANTINE_BATCH_NOT_FOUND";
+    public static final String CODE_IN_RECALL_OR_RETURN = "QUARANTINE_IN_RECALL_OR_RETURN";
 
     private final FinishedGoodsBatchRepository finishedGoods;
     private final InternalTransferRepository transfers;
@@ -79,6 +87,7 @@ public class QuarantineMoveService {
     private final WarehouseResolver warehouseResolver;
     private final LineageEdgeRecorder lineageEdgeRecorder;
     private final ApplicationEventPublisher eventPublisher;
+    private final FactoryRecallService factoryRecallService;
 
     /** 一次移入隔离仓的结果。 */
     public record MoveResult(String transferId, String transferNumber, String sourceBatchId, String targetBatchId,
@@ -93,7 +102,15 @@ public class QuarantineMoveService {
     @Transactional
     public MoveResult moveHeldFinishedGoods(String factoryId, String batchId, BigDecimal quantity,
                                             String targetWarehouseId, Long userId) {
-        // 判断都在准入锁之前且不加锁: 没指定隔离仓 / 开关不让 / 目标不对, 一笔都不动
+        if (quantity == null || quantity.signum() <= 0) {
+            throw new BusinessException(400, "移入隔离仓的数量必须大于 0")
+                    .withCode("QUARANTINE_QUANTITY_INVALID")
+                    .withHint("请填写要移入隔离仓的数量")
+                    .withHintTarget("quantity");
+        }
+        reservationLock.beforeMultiBatchWrite(factoryId);
+        // F4-RECALL-LINK-1202 (审查 F-4): 隔离仓指定和移库方式在准入锁之后读, 判定与使用之间不留时间窗。
+        // 没指定隔离仓 / 开关不让 / 目标不对, 一笔都不动 (此前没有任何写入, 抛出即整体回滚)。
         String quarantine = designatedOrRefuse(factoryId);
         QuarantineMoveMode mode = policy.quarantineMoveMode(factoryId);
         if (mode == QuarantineMoveMode.BLOCK) {
@@ -105,13 +122,6 @@ public class QuarantineMoveService {
                 && !quarantine.equals(targetWarehouseId.trim())) {
             throw notQuarantineTarget(quarantine);
         }
-        if (quantity == null || quantity.signum() <= 0) {
-            throw new BusinessException(400, "移入隔离仓的数量必须大于 0")
-                    .withCode("QUARANTINE_QUANTITY_INVALID")
-                    .withHint("请填写要移入隔离仓的数量")
-                    .withHintTarget("quantity");
-        }
-        reservationLock.beforeMultiBatchWrite(factoryId);
         FinishedGoodsBatch source = finishedGoods.findByIdAndFactoryIdForUpdate(batchId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "成品批次不存在")
                         .withCode(CODE_BATCH_NOT_FOUND)
@@ -186,6 +196,7 @@ public class QuarantineMoveService {
                 || holdOf(factoryId, source) == null) {
             return false;
         }
+        assertNotInRecallOrReturn(factoryId, source);
         if (item.getQuantity() == null || item.getQuantity().compareTo(source.getAvailableQuantity()) > 0) {
             throw new BusinessException(409, ErrorMessages.text("quarantine.inheritPartial"))
                     .withCode(CODE_INHERIT_PARTIAL)
@@ -218,6 +229,7 @@ public class QuarantineMoveService {
                     .withCode(CODE_NOT_HELD)
                     .withHint(ErrorMessages.text("quarantine.notHeldHint"));
         }
+        assertNotInRecallOrReturn(factoryId, source);
         BigDecimal available = source.getAvailableQuantity();
         if (quantity.compareTo(available) > 0) {
             throw new BusinessException(409, ErrorMessages.text("quarantine.insufficient",
@@ -225,6 +237,20 @@ public class QuarantineMoveService {
                     "requested", quantity.stripTrailingZeros().toPlainString()))
                     .withCode(CODE_INSUFFICIENT)
                     .withHint(ErrorMessages.text("quarantine.insufficientHint"));
+        }
+    }
+
+    /**
+     * F4-RECALL-LINK-1202 (审查 F-2, 保守方案「拒绝」): 在办召回关联 / 处置未结的退货回库批不移入隔离仓。
+     * 召回的处置与结案、退货的处置都按关联的那一批核数; 新批不带这些关联, 挪走了就对不上。调用方须已锁行。
+     */
+    private void assertNotInRecallOrReturn(String factoryId, FinishedGoodsBatch source) {
+        if (factoryRecallService.hasActiveRecall(factoryId, source)
+                || factoryRecallService.returnDispositionPending(source)) {
+            throw new BusinessException(409, ErrorMessages.text("quarantine.inRecallOrReturn",
+                    "batch", source.getBatchNumber()))
+                    .withCode(CODE_IN_RECALL_OR_RETURN)
+                    .withHint(ErrorMessages.text("quarantine.inRecallOrReturnHint"));
         }
     }
 
