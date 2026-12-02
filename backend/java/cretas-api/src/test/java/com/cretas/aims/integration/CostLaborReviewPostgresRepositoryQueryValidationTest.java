@@ -190,7 +190,8 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
             }))
     @Import({CostLaborReviewService.class, CostLaborRateRuleService.class, CostLaborReviewExport.class, CostLaborImportService.class,
             CostLaborImportWorkbook.class, CostLaborImportToken.class, ProductionCostConsistency.class,
-            FinishedGoodsReservationLock.class, LoggableAspect.class, OperationLogServiceImpl.class})
+            FinishedGoodsReservationLock.class, LoggableAspect.class, OperationLogServiceImpl.class,
+            com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class})
     @EnableAspectJAutoProxy(proxyTargetClass = true)
     @EnableAsync
     static class JpaConfig {
