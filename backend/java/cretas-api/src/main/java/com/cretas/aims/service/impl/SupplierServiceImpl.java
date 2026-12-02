@@ -135,8 +135,10 @@ public class SupplierServiceImpl implements SupplierService {
                 .orElseThrow(() -> new EntityNotFoundException("Supplier", supplierId));
         // SEC-CREDIT-WRITE-AMOUNT-1202: a changed credit limit without the amount view rejects the whole request
         // (it used to be dropped silently while the rest saved).
-        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
-                CounterpartyAmountWriteGate.CREDIT_LIMIT, request.getCreditLimit(), supplier.getCreditLimit()));
+        // P2-3: a 0 from a caller without the view (old App echo of the hidden limit) is dropped, stored value stays.
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.savedAmount(
+                CounterpartyAmountWriteGate.CREDIT_LIMIT, request.getCreditLimit(), supplier.getCreditLimit(),
+                () -> request.setCreditLimit(null)));
         normalizeUpdateRequest(request);
         String mergedName = request.getName() != null ? request.getName() : supplier.getName();
         String mergedContact = request.getContactPerson() != null

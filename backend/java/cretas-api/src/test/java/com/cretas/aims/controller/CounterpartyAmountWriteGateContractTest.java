@@ -210,6 +210,37 @@ class CounterpartyAmountWriteGateContractTest {
         assertThat(storedCustomer.getCreditLimit()).isEqualByComparingTo("777");
     }
 
+    // P2-3: an App installed before the OTA sends the hidden credit limit back as 0 on every profile save.
+
+    @Test
+    void customerPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
+        storedCustomer.setCreditLimit(new BigDecimal("5000"));
+        okData(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App改名\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales));
+        assertThat(storedCustomer.getName()).isEqualTo("老App改名");
+        assertThat(storedCustomer.getPhone()).isEqualTo("13911113333");
+        assertThat(storedCustomer.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
+                .isEqualByComparingTo("5000");
+        verify(customerRepo, times(1)).save(any(Customer.class));
+    }
+
+    @Test
+    void customerPutZeroLimitDoesNotCoverACreditStatusChangeWithoutAmountView() throws Exception {
+        MockHttpServletResponse response = send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改了名\",\"creditLimit\":0,\"creditStatus\":\"SUSPENDED\"}"), sales);
+        assertDenied(response, "信用状态");
+        assertThat(body(response)).doesNotContain("信用额度");
+        assertCustomerUntouched();
+    }
+
+    @Test
+    void customerPutZeroLimitByFinanceWritesZero() throws Exception {
+        storedCustomer.setCreditLimit(new BigDecimal("5000"));
+        okData(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"creditLimit\":0}"), finance));
+        assertThat(storedCustomer.getCreditLimit()).isEqualByComparingTo("0");
+    }
+
     @Test
     void ownersScopedAmountViewIsNotEnoughAndTheMessageSaysWhy() throws Exception {
         // sales gets the AR/AP grant back but only a SELF ledger scope: reads stay hidden, so writes are refused
@@ -309,9 +340,35 @@ class CounterpartyAmountWriteGateContractTest {
     @Test
     void supplierPutChangingCreditLimitWithoutAmountViewIsRefusedInsteadOfSilentlyDropped() throws Exception {
         MockHttpServletResponse response = send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"供应商改名\",\"creditLimit\":0}"), procurement);
+                .content("{\"name\":\"供应商改名\",\"creditLimit\":12345}"), procurement);
         assertDenied(response, "信用额度");
         assertSupplierUntouched();
+    }
+
+    @Test
+    void supplierPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
+        storedSupplier.setCreditLimit(new BigDecimal("5000"));
+        okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App供应商\",\"phone\":\"13700003333\",\"creditLimit\":0}"), procurement));
+        assertThat(storedSupplier.getName()).isEqualTo("老App供应商");
+        assertThat(storedSupplier.getPhone()).isEqualTo("13700003333");
+        assertThat(storedSupplier.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
+                .isEqualByComparingTo("5000");
+        // the exact P2-3 case: a row created without a limit (null) stays null, not 0
+        storedSupplier.setCreditLimit(null);
+        okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"phone\":\"13700004444\",\"creditLimit\":0.00}"), procurement));
+        assertThat(storedSupplier.getPhone()).isEqualTo("13700004444");
+        assertThat(storedSupplier.getCreditLimit()).isNull();
+        verify(supplierRepo, times(2)).save(any(Supplier.class));
+    }
+
+    @Test
+    void supplierPutZeroLimitByFinanceWritesZero() throws Exception {
+        storedSupplier.setCreditLimit(new BigDecimal("5000"));
+        okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"creditLimit\":0}"), finance));
+        assertThat(storedSupplier.getCreditLimit()).isEqualByComparingTo("0");
     }
 
     @Test
