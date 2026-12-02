@@ -35,6 +35,7 @@ def configured_router(monkeypatch):
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 20))
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "a-test")
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "c-test")
+    monkeypatch.delenv("LLM_ALIYUN_B_API_KEY", raising=False)  # 下面的回落读数只量 A/C 两跳; B 没 key 按空 key 跳过
     monkeypatch.setenv("LLM_CHART_ALIYUN_A_FREE_ONLY_CONFIRMED", "1")
     monkeypatch.delenv("SMARTBI_CHART_PLANNER_BACKGROUND", raising=False)
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", REX_URL)
@@ -375,8 +376,8 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
 
     assert calls == [
         ("Bearer canada-test", "qwen3:8b", 8.0),
-        ("Bearer a-test", ALIYUN_A[1], 30.0),
-        ("Bearer c-test", ALIYUN_A[1], 30.0),
+        ("Bearer a-test", "kimi-k3.1-pro", 30.0),
+        ("Bearer c-test", "kimi-k3.1-pro", 30.0),
     ]
     assert outer_timeouts == ([12] if consumer == "ranking" else [])
     assert result == {

@@ -377,6 +377,7 @@ def test_removed_channel_cannot_be_revived_by_env_alone(monkeypatch, account, ke
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
     got = asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_a_vl"]))
+    # 2026-12-02: A 在文本槽只剩仍有免费额度的 kimi (1017/flash/qwen4-max 403)
     assert calls and calls[0][1] == "kimi-k3.1-pro", f"阳性对照没发出请求: {calls}"
     assert got["choices"][0]["message"]["content"] == "在册账号正常返回"
 
@@ -439,7 +440,11 @@ def test_registry_audit_date_is_not_stale():
 
 
 def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
-    """B 恢复，账号映射和链均受白名单约束。点名 C 时检查到期与缺 key 跳过。"""
+    """B 恢复，账号映射和链均受白名单约束。点名 C 时检查到期与缺 key 跳过。
+
+    2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 聊天槽(经营报告)在 A/C kimi 之后接 B 白名单; 识图槽不用 B。
+    阴性: 有人把 B 的 qwen3.8-flash / qwen-max 塞进聊天链, 计费闸在发请求前拒, 一次都不发。
+    """
     def _b(pairs):
         return [p for p in pairs if str(p[0]).startswith("aliyun_b")]
 
@@ -450,6 +455,9 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
         assert all(p in llm_router._ALIYUN_FREE_QUOTA for p in _b(chain)), slot
         expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review"}
         assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
+        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+            assert _b(chain) == [], slot
+    assert _b(llm_router.SLOT_MODELS[llm_router.SLOT.CHAT]), "聊天槽没有 B —— A/C 额度用完时报告会整链 403"
     for name in ("LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_A_API_KEY", "LLM_ALIYUN_C_API_KEY"):
         monkeypatch.setenv(name, "key_fake_" + name)
     assert llm_router._provider_config("aliyun_b_vl")[1] == "key_fake_LLM_ALIYUN_B_API_KEY"
@@ -463,12 +471,25 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
             return resp
 
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: _Client())
-    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 25))
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 2))
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
     payload = {"messages": [{"role": "user", "content": "hi"}]}
     asyncio.run(llm_router.call_chain(llm_router.SLOT.DECISION, payload, chain=["aliyun_b_vl"]))
     assert sent == [("Bearer key_fake_LLM_ALIYUN_B_API_KEY", "qwen4-max")]
+    sent.clear()
+    # 阴性: B 的停用 / 付费型号塞进聊天链, 发请求前就拒
+    with monkeypatch.context() as m:
+        m.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHAT,
+                  [("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_b_vl", "qwen-max")])
+        with pytest.raises(llm_router.LLMChainExhausted):
+            asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_b_vl"]))
+    assert sent == [], sent
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen3.8-flash") is not None
+    assert llm_router._refuse_reason("aliyun_b_vl", "qwen-max") is not None
+    # 阳性: 聊天槽点名 B, 发白名单里的第一个 B 型号
+    asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_b_vl"]))
+    assert sent == [("Bearer key_fake_LLM_ALIYUN_B_API_KEY", llm_router._Q1_B_FALLBACK_ORDER[0][1])]
     sent.clear()
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 1))
     asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_c_vl"]))
