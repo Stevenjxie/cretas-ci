@@ -27,9 +27,15 @@ META = [
     ("zh-CN", "按产品看记录笔数占产量占比。"),
     ("en-US", "Share of row count over production by product"),
 ])
-def test_row_count_over_one_measure_goes_to_the_planner(locale, question):
+def test_row_count_over_one_measure_is_refused_like_main(locale, question):
+    # 降本40 12-01: a compound share handed to the planner would give whole-table shares whenever the model
+    # fails to flag a condition, which cannot be evaluated offline. Until the structural guard lands, the
+    # upload entry keeps main's honest refusal with no number.
     assert upload_rollup_intent(question) == "share"  # otherwise the rollup is never asked
-    assert _prepare_upload_rollup(question, FRAME, META, locale) is None
+    prepared = _prepare_upload_rollup(question, FRAME, META, locale)
+    assert getattr(prepared, "func", None) is upload_daily_ask.upload_rollup_refusal
+    text = prepared().text
+    assert text and "%" not in text, text
 
 
 @pytest.mark.parametrize("locale,question,condition", [

@@ -101,6 +101,10 @@ def bind_upload_product_share(question, frame, locale, source_id, field_meta=Non
     if not is_product_revenue_share(question):
         return None
     summary = summary_rows(frame, field_meta)
+    if summary.ambiguous:
+        # a total-like first / last row equal to the sum of the others may be a slice or the total: no pie;
+        # the question goes on to the planned path, which refuses by row when it would add that row in
+        return None
     chart = build_question_chart(question, summary.details(frame), locale=locale)
     if not chart:
         return None

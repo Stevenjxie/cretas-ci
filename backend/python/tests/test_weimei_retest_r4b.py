@@ -708,7 +708,10 @@ async def test_p1_5_zero_row_answer_is_the_same_the_second_time_it_is_asked(monk
 
 @pytest.mark.parametrize("change", ["upload_id", "column", "field_role", "filter_values"])
 async def test_p1_5_valid_plan_is_reused_only_for_a_compatible_upload(monkeypatch, change):
-    q = "10月计划vs实产里哪些是计划外生产？"
+    # ASK-PY-F1-POSTCHECK-1201 r4 (coordinator-approved): the question no longer spells the table value 计划外生产,
+    # so the re-planned Outside filter on the new upload is not a silent value swap the post-check refuses.
+    # The swap shape itself is pinned in test_ask_py_f1_postcheck_1201::test_p1_5_swap_shape_refuses_by_name.
+    q = "10月计划vs实产里哪些是计划外的生产？"
     plan_a = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "计划外生产"}]}
     rows = plan_rows()
     events, before, outcomes, calls1 = await ask_facts(
