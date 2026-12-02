@@ -242,6 +242,57 @@ it.each([true, false])('sends askChartContext to the Java entry only after a ren
   }
 });
 
+it('sends askChartContext after a Java-rendered chart when 全部数据 has uploads', async () => {
+  // 有上传表、停在「全部数据」: Java 画的图也要作为上一张图带回 Java, 不能掉进自动选表。
+  h.authState.user = { id: 1, factoryType: 'FACTORY' };
+  vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
+    { id: 5246, fileName: '八款产品.xlsx', rowCount: 8, status: 'COMPLETED', createdAt: '2026-11-01' } as UploadHistoryItem,
+  ] });
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const chartConfig = {
+    type: 'bar',
+    title: '十月销售额',
+    option: {
+      xAxis: { type: 'category', name: '渠道', data: ['门店', '网店'] },
+      yAxis: { type: 'value' },
+      series: [{ name: '销售额', type: 'bar', data: [1200, 1234] }],
+    },
+  };
+  vi.mocked(executeIntent).mockReset();
+  vi.mocked(executeIntent).mockResolvedValue({
+    status: 'COMPLETED', intentRecognized: true, intentCode: 'REPORT_SALES_MARGIN_SUMMARY',
+    intentName: '销售汇总', message: '十月销售额如下。', formattedText: '十月销售额如下。',
+    resultData: { chartConfig },
+  } as never);
+  chatAnalysisStreamMock.mockClear();
+  h.setOption.mockClear();
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
+  const vm = wrapper.vm as unknown as Vm;
+  try {
+    await flushPromises();
+    // 阳性前提: 确实有上传表可供自动选表, 否则这条测不到要守的分支。
+    expect(wrapper.get<HTMLSelectElement>('select.data-source-select').element.options.length).toBeGreaterThan(1);
+    vm.inputQuery = '画一张十月销售额的渠道图';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(executeIntent).toHaveBeenCalledTimes(1);
+    expect(h.setOption.mock.calls.length).toBeGreaterThan(0);
+    vm.inputQuery = '上张图里渠道指的是什么？';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(executeIntent).toHaveBeenCalledTimes(2);
+    const options = vi.mocked(executeIntent).mock.lastCall?.[2] as { sessionId: string; context?: Record<string, unknown> };
+    expect(options.context?.askChartContext).toEqual({
+      session_id: options.sessionId, upload_id: null,
+      chart: { dimension: '渠道', categories: ['门店', '网店'], series: [{ name: '销售额', values: [1200, 1234] }] },
+    });
+    expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+    vi.mocked(executeIntent).mockReset();
+  }
+});
+
 it.each([false, true])('marks an upload as explicit only after user selection (restaurant default: %s)', async restaurant => {
   h.authState.user = { id: 1, factoryType: restaurant ? 'RESTAURANT' : 'FACTORY' };
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [

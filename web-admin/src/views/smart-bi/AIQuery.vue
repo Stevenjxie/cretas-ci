@@ -1770,8 +1770,12 @@ function lastAssistantAnswer(): ChatMessage | undefined {
 
 function precedingChartContext(uploadId: number | null, sessionId: string, automaticSource: boolean) {
   const previous = lastAssistantAnswer();
-  if (!previous || previous.id === 'welcome' || (previous.sourceUploadId ?? null) !== uploadId
-      || Boolean(previous.analysisRequest?.autoSelectUpload) !== automaticSource) return undefined;
+  if (!previous || previous.id === 'welcome' || (previous.sourceUploadId ?? null) !== uploadId) return undefined;
+  // 「全部数据」有上传表时, 上一轮可能是自动选表 (Python, 带 analysisRequest) 或 Java 直接答 (无 analysisRequest);
+  // 两种的图都算上一张图。非自动来源时, 自动选表那轮的图不跨过来。
+  const previousAutomatic = Boolean(previous.analysisRequest?.autoSelectUpload);
+  const answeredWithoutAnalysisStream = !previous.analysisRequest;
+  if (previousAutomatic !== automaticSource && !(automaticSource && answeredWithoutAnalysisStream)) return undefined;
   const config = previous.chartConfig;
   const context: import('@/api/smartbi/analysis').AskChartContext = {
     session_id: sessionId, upload_id: previous.autoSourceUploadId ?? uploadId,
