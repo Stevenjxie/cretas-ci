@@ -9145,7 +9145,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             // B325: 追加的实收进了已关联召回的成品批 ⇒ 数量进不合格 (DEFECTIVE), 不进可售池。
             //   行受 @Version 保护: 召回发起对该行加锁改状态后, 本次保存乐观锁冲突回滚。
             if (receiptDelta.signum() > 0 && restorableStatus(batch.getStatus())
-                    && finishedGoodsRecallGuard.hasRecallRecord(batch)) {
+                    && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
             }
             FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);

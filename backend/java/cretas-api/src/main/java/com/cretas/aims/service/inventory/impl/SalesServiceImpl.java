@@ -4930,7 +4930,7 @@ public class SalesServiceImpl implements SalesService {
                 && (FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())
                     || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus())
                     || FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()))
-                && finishedGoodsRecallGuard.hasRecallRecord(batch)) {
+                && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
             batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
         }
         batch = finishedGoodsBatchRepository.save(batch);

@@ -508,7 +508,33 @@ public class FactoryRecallService {
 
     /** Callers releasing a finished-goods row directly must hold its write lock. */
     public void assertReleaseAllowed(String factoryId, FinishedGoodsBatch stock) {
-        if (activeFinishedGoodsRecall(factoryId, stock, null)) throw releaseBlocked();
+        if (hasActiveRecall(factoryId, stock)) throw releaseBlocked();
+    }
+
+    /**
+     * F4-RECALL-LINK-1202: 这批成品此刻有没有在办 (未结案) 的召回关联 —— 与放行拦截 {@link #assertReleaseAllowed}
+     * 同一份判定 (直接成品关联, 或同号生产批的在办召回)。召回结案后返回 false。调用方须已锁住该成品行。
+     */
+    public boolean hasActiveRecall(String factoryId, FinishedGoodsBatch stock) {
+        return activeFinishedGoodsRecall(factoryId, stock, null);
+    }
+
+    /**
+     * F4-RECALL-LINK-1202: 退货回库批的处置是否还没结 —— 与召回跟进
+     * {@code INVENTORY_DISPOSAL_PENDING} 同一口径: 退回批上仍有实物余量 (报废 / 退还客户还没把它处置完)。
+     * 不是退货回库批返回 false。
+     *
+     * <p>退货回库批的认定与 QualityDispositionInventoryService.isReturnChild 相同: returnOrderItemId 不为空,
+     * 或批号以 {@code RTN-} 开头。后者兜住 V20261103_66 之前建出、return_order_item_id 未回填的存量退回批
+     * (召回跟进同样按 RTN- 批号认它们, 见 stableLineLink=false 分支)。
+     */
+    public boolean returnDispositionPending(FinishedGoodsBatch stock) {
+        return isReturnStock(stock) && physicalQuantity(stock).signum() > 0;
+    }
+
+    private static boolean isReturnStock(FinishedGoodsBatch stock) {
+        return stock.getReturnOrderItemId() != null
+                || (stock.getBatchNumber() != null && stock.getBatchNumber().startsWith("RTN-"));
     }
 
     private boolean activeFinishedGoodsRecall(String factoryId, FinishedGoodsBatch stock, Long excludedProductionId) {

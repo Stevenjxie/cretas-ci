@@ -1075,7 +1075,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             if (physicalAfter.signum() == 0 && FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEPLETED);
             } else if (physicalAfter.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())) {
-                batch.setStatus(finishedGoodsRecallGuard.hasRecallRecord(batch)
+                batch.setStatus(finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)
                         ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
             }
             finishedGoodsBatchRepo.save(batch);

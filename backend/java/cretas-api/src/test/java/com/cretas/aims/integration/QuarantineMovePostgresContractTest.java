@@ -34,6 +34,7 @@ import com.cretas.aims.service.discipline.FactoryDisciplinePolicy.QuarantineMove
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.TransferService;
 import com.cretas.aims.service.inventory.impl.TransferServiceImpl;
+import com.cretas.aims.service.quality.FactoryRecallService;
 import com.cretas.aims.service.quality.quarantine.QuarantineMoveService;
 import com.cretas.aims.service.quality.quarantine.QuarantineMoveService.MoveResult;
 import com.cretas.aims.service.quality.quarantine.QuarantineSettingsService;
@@ -134,6 +135,8 @@ class QuarantineMovePostgresContractTest {
 
     @MockBean MaterialBatchService materialBatchService;
     @MockBean InventoryLowStockEventPublisher lowStockEventPublisher;
+    /** F4-RECALL-LINK-1202: 召回/退货判定由 QuarantineMoveRecallLinkPostgresContractTest 走真实召回服务覆盖; 本类批次无召回 */
+    @MockBean FactoryRecallService factoryRecallService;
 
     @Autowired TransferService transferService;
     @Autowired QuarantineMoveService moveService;
