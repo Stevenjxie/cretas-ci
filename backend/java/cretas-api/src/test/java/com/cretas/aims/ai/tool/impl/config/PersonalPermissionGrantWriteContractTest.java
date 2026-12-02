@@ -100,9 +100,9 @@ class PersonalPermissionGrantWriteContractTest {
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 9L, F, "factory_super_admin"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
-        ExecutionPrincipal principal = new ExecutionPrincipal(F, "FACTORY", "9", PrincipalType.USER,
+        ExecutionPrincipal principal = new ExecutionPrincipal(F, "FACTORY", "9", PrincipalType.FACTORY_USER,
                 Set.of("factory_super_admin"), Set.of(), Set.of());
-        when(principals.create(F, 9L, "factory_super_admin")).thenReturn(principal);
+        when(principals.create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(F), org.mockito.ArgumentMatchers.eq(9L), org.mockito.ArgumentMatchers.eq("factory_super_admin"))).thenReturn(principal);
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(principal, Map.of())));
     }
 

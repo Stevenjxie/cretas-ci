@@ -76,9 +76,9 @@ class FactoryWipOverflowConfigJpaContractTest {
         factory = "F-WIPOV-" + UUID.randomUUID().toString().substring(0, 8);
         saveFactory(factory);
         settings.saveAndFlush(FactorySettings.builder().factoryId(factory).build());
-        when(principals.create(anyString(), anyLong(), anyString())).thenAnswer(call -> new ExecutionPrincipal(
-                call.getArgument(0), "FACTORY", String.valueOf((Long) call.getArgument(1)), PrincipalType.USER,
-                Set.of((String) call.getArgument(2)), Set.of(), Set.of()));
+        when(principals.create(any(), anyString(), anyLong(), anyString())).thenAnswer(call -> new ExecutionPrincipal(
+                call.getArgument(1), "FACTORY", String.valueOf((Long) call.getArgument(2)), PrincipalType.FACTORY_USER,
+                Set.of((String) call.getArgument(3)), Set.of(), Set.of()));
         when(policy.rehydrate(any())).thenAnswer(call -> Optional.of(
                 new ToolPrincipalPolicy.RehydratedPrincipal(call.getArgument(0), Map.of())));
         tool = new FactoryConfigAgentTool();
