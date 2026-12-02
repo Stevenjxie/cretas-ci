@@ -26,6 +26,12 @@ vi.mock('vue-router', () => ({
 }));
 
 const pass = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()); } });
+const tabs = defineComponent({
+  props: { items: { type: Array<{ value: string; label: string }>, default: () => [] } },
+  setup(props, { slots }) {
+    return () => h('div', props.items.map(item => h('span', { key: item.value }, slots.default?.({ item }))));
+  },
+});
 const footer = defineComponent({
   props: ['stats'],
   setup(props) { return () => h('output', { 'data-testid': 'fixture-summary-count' }, String(props.stats?.[0]?.value ?? '')); },
@@ -49,7 +55,7 @@ function mountPage(component: Component) {
     global: {
       directives: { loading: () => undefined },
       stubs: {
-        UCard: pass, CanvasAwareWrapper: pass, TableFooter: footer, ElTable: true, ElTableColumn: true,
+        UCard: pass, UTabs: tabs, CanvasAwareWrapper: pass, TableFooter: footer, ElTable: true, ElTableColumn: true,
         ...(component === MaterialTypes ? { CompatTable: pass, CompatTableColumn: dictionaryColumn } : {}),
       },
     },

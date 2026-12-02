@@ -9,6 +9,8 @@ import '@/utils/echarts';
 import { formatBiValue, type FixedChart } from './blacklakeFixedBi';
 import { askAiKey, drillEvidence, verifyPoints, zoomRange, type ChartFocus, type ZoomRange } from './chartFocus';
 import { useT } from '@/i18n-pilot/useT';
+import { isTourFrame } from '@/demo/tour/frame';
+import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
 
 const props = defineProps<{ chart: FixedChart; compact?: boolean }>();
 const { t } = useT();
@@ -19,12 +21,13 @@ const focusLabel = ref<string | null>(null);
 const zoom = ref<ZoomRange>(initialZoom());
 const drawerOpen = ref(false);
 watch(() => props.chart.points, () => { focusLabel.value = null; zoom.value = initialZoom(); });
-
+const plot = ref<InstanceType<typeof VChart>>();
 const option = computed(() => {
   const { title, kind, points, unit } = props.chart;
   return {
     animation: false,
-    tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
+    tooltip: { trigger: 'axis', confine: true, renderMode: isTourFrame() ? 'html' : 'richText',
+      className: isTourFrame() ? 'tour-chart-tooltip' : undefined },
     grid: { top: 22, left: 20, right: 25, bottom: points.length > INITIAL_WINDOW ? 62 : 34, containLabel: true },
     xAxis: { type: 'category', data: points.map(point => point.label), axisLabel: { width: 130, overflow: 'truncate', hideOverlap: true },
       triggerEvent: true },
@@ -83,8 +86,11 @@ defineExpose({ selectPoint, clearFocus, onZoom });
 <template>
   <article class="blacklake-fixed-chart" data-testid="blacklake-fixed-chart">
     <h3>{{ chart.title }} <span>· {{ chart.unit }}</span></h3>
-    <VChart :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
-      @click="onClick" @datazoom="onZoom" />
+    <div class="relative" data-tour="dashboard.chart">
+      <VChart ref="plot" :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
+        @click="onClick" @datazoom="onZoom" />
+      <TourChartPoint v-if="isTourFrame()" :chart="plot?.chart" />
+    </div>
     <p class="drill-hint">{{ t('common.blacklakeFixed.drill.hint') }}</p>
     <section class="chart-analysis" data-testid="blacklake-chart-analysis" :aria-label="t('common.blacklakeFixed.chart.analysis')">
       <strong>{{ t('common.blacklakeFixed.chart.analysis') }}</strong>
@@ -92,7 +98,7 @@ defineExpose({ selectPoint, clearFocus, onZoom });
       <p class="basis">{{ chart.basis }}</p>
     </section>
     <details :open="focusPoint !== null || undefined">
-      <summary data-testid="blacklake-chart-verify-title">{{ verifyTitle }}</summary>
+      <summary data-tour="dashboard.analysis" data-tour-action="click" data-testid="blacklake-chart-verify-title">{{ verifyTitle }}</summary>
       <el-button v-if="focusPoint" link type="primary" data-testid="blacklake-chart-clear-focus" @click="clearFocus">
         {{ t('common.blacklakeFixed.drill.clear') }}
       </el-button>

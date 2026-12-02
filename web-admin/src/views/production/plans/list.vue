@@ -12,6 +12,7 @@ const { t } = useT();
 
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { isTourFrame } from '@/demo/tour/frame';
 import { pickSettlementEligibleWarehouses, summarizeStockByWarehouse } from './rawWarehousePicker';
 import { applyPickedMaterialBatchToLine, rawConsumptionDisplayLabel } from './settlementRawBatchDisplay';
 import UpstreamMissingHint from '@/components/common/UpstreamMissingHint.vue';
@@ -4490,15 +4491,16 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :title="t('production.plans_list.title_7968cac02ecd')">
               {{ t('production.plans_list.action_e975f9f0b213') }}
             </UButton>
-            <CompatButton data-testid="production-plan-open-create" v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate" style="margin-left: 8px;">
+            <CompatButton data-tour="production.create" data-tour-action="click" data-testid="production-plan-open-create" v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate" style="margin-left: 8px;">
               {{ t('production.plans_list.action_87bb612bfa59') }}
             </CompatButton>
           </div>
         </div>
       </template>
 
-      <div class="search-bar">
+      <div class="search-bar" data-tour="production.plans">
         <CompatInput
+          data-tour="production.plan-search"
           v-model="searchForm.keyword"
           :placeholder="t('production.plans_list.placeholder_83692df06975')"
           :prefix-icon="Search"
@@ -5500,8 +5502,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <!-- 以销定产 (2026-06-24): 来源=销售订单时, 产品/数量按所选产品行各自取, 不再手选单产品 → 隐藏 -->
         <!-- 完全匹配优先；无完全匹配时接受覆盖所选成品的最小联产超集。 -->
         <CompatFormItem v-if="planForm.sourceType !== 'CUSTOMER_ORDER'" :label="t('production.plans_list.label_f6469fb8876c')" required>
+          <template #label><span id="plan-product-label" data-tour="production.product-label">{{ t('production.plans_list.label_f6469fb8876c') }}</span></template>
           <CompatSelect
             v-model="planForm.targetFinishedGoodIds"
+            data-tour="production.product-picker"
+            data-tour-action="click"
+            :search-input-attrs="{ 'data-tour': 'production.product-search', 'data-tour-control': 'input', 'data-tour-action': 'type', 'aria-labelledby': 'plan-product-label' }"
+            :teleported="isTourFrame()"
+            :menu-placement="isTourFrame() ? { side: 'right', align: 'start', sideOffset: 16 } : undefined"
             multiple
             filterable
             :placeholder="t('production.plans_list.placeholder_1ae0db7d32a2')"
@@ -5512,7 +5520,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :key="item.id"
               :label="item.name"
               :value="item.id"
-            />
+            ><span data-tour="production.product-name">{{ item.name }}</span></CompatOption>
           </CompatSelect>
           <div v-if="resolvingWorkflow" style="font-size: 12px; color: var(--text-color-secondary, var(--cs-muted)); margin-top: 4px;">
             {{ t('production.plans_list.text_2846aba140b8') }}
@@ -5800,7 +5808,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_972e6a485642')" required>
-          <div data-testid="production-plan-planned-date" style="width:100%">
+          <div data-tour="production.date" data-tour-control="input" data-tour-action="select" data-testid="production-plan-planned-date" style="width:100%">
           <CompatDatePicker
             v-model="planForm.plannedDate"
             type="date"
@@ -5825,8 +5833,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <CanvasDynamicFields v-model="planForm.customFields" module-code="production_plan" />
       </CompatForm>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="handleDialogClose">{{ t('production.plans_list.action_2cd0f3be8738') }}</UButton>
-        <UButton data-testid="production-plan-submit" color="primary" :loading="dialogLoading" :disabled="nonSoSubmitBlocked" @click="submitPlan">{{ t('production.plans_list.action_fac2a67ad878') }}</UButton>
+        <UButton data-tour="production.cancel" data-tour-action="click" color="neutral" variant="outline" @click="handleDialogClose">{{ t('production.plans_list.action_2cd0f3be8738') }}</UButton>
+        <UButton data-tour="production.save" data-testid="production-plan-submit" color="primary" :loading="dialogLoading" :disabled="nonSoSubmitBlocked" @click="submitPlan">{{ t('production.plans_list.action_fac2a67ad878') }}</UButton>
       </template>
     </CompatDialog>
 

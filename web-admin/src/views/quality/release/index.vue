@@ -183,10 +183,11 @@ onMounted(() => {
       <CompatButton :icon="Refresh" :loading="loading || recordsLoading" @click="loadPending(); loadRecords(); timeoutTabRef?.reload()">{{ t('quality.release_index.action_aee887434131') }}</CompatButton>
     </div>
 
-    <CompatTabs v-model="activeTab">
+    <CompatTabs data-tour="quality.release" v-model="activeTab">
       <CompatTabPane :label="`待检 (${pending.length})`" name="pending">
         <CompatAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb" />
-        <CompatTable class="cs-table" v-loading="loading" :data="pending" stripe data-testid="qc-pending-table">
+        <CompatTable class="cs-table" v-loading="loading" :data="pending" stripe data-testid="qc-pending-table"
+          data-tour="quality.pending-data" :data-tour-data="loading || loadError ? 'loading' : pending.length ? 'ready' : 'empty'">
           <template #empty><ListEmptyExplain empty-title="没有待检批次" empty-hint="批次入库或完工后需要质检放行的会出现在这里；没有待检批次说明都已处理。" /></template>
           <CompatTableColumn :label="t('quality.release_index.label_b81375e09f24')" width="110">
             <template #default="{ row }">
@@ -216,7 +217,7 @@ onMounted(() => {
           <CompatTableColumn prop="producedAt" :label="t('quality.release_index.label_9e8b6ff85ff5')" min-width="160" />
           <CompatTableColumn :label="t('quality.release_index.label_ed31fbb483ee')" width="120" align="center" fixed="right">
             <template #default="{ row }">
-              <UButton color="primary" size="sm" :data-testid="`qc-decide-${row.targetId}`" @click="openDecision(row)">
+              <UButton data-tour="quality.open-record" data-tour-action="click" color="primary" size="sm" :data-testid="`qc-decide-${row.targetId}`" @click="openDecision(row)">
                 {{ t('quality.release_index.action_83aa2db6d043') }}
               </UButton>
             </template>
@@ -224,7 +225,8 @@ onMounted(() => {
         </CompatTable>
       </CompatTabPane>
 
-      <CompatTabPane :label="t('quality.release_index.label_749b6929ce12')" name="records">
+      <CompatTabPane name="records">
+        <template #label><span data-tour="quality.release-records" data-tour-action="read-only-tab">{{ t('quality.release_index.label_749b6929ce12') }}</span></template>
         <CompatTable class="cs-table" v-loading="recordsLoading" :data="records" stripe>
           <template #empty><ListEmptyExplain empty-title="还没有放行记录" empty-hint="批次质检放行或拒绝后会在这里留下记录。" /></template>
           <CompatTableColumn :label="t('quality.release_index.label_14163a5df29f')" width="100">
@@ -313,7 +315,7 @@ onMounted(() => {
       </template>
       <template #footer>
         <span v-if="submitDisabledReason" class="disabled-reason">{{ submitDisabledReason }}</span>
-        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.release_index.action_2cd0f3be8738') }}</UButton>
+        <UButton data-tour="quality.cancel-record" data-tour-action="click" color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.release_index.action_2cd0f3be8738') }}</UButton>
         <UButton
           color="primary"
           :loading="submitting"

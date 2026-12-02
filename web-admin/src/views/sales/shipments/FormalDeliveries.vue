@@ -89,7 +89,8 @@ watch(factoryId, () => { page.value = 1; total.value = 0; void load(); }, { imme
 onBeforeUnmount(() => { ++requestVersion; });
 </script>
 <template>
-  <section class="cs-card">
+  <section class="cs-card" data-tour="sales.orders-data"
+    :data-tour-data="loading || error ? 'loading' : rows.some(row => row.salesOrderId) ? 'ready' : 'empty'">
     <header class="cs-card-head">
       <h2>{{ warehouse ? t('print-documents.warehouse-history') : '正式发货记录' }}</h2>
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" @click="load">刷新</UButton>
@@ -109,7 +110,9 @@ onBeforeUnmount(() => { ++requestVersion; });
         </template>
         <template #status-cell="{ row }">{{ statuses[row.original.status] || row.original.status || '未提供' }}</template>
         <template #actions-cell="{ row }">
-          <UButton v-if="!warehouse" color="primary" variant="link" size="xs" :disabled="!row.original.salesOrderId" @click="viewOrder(row.original)">查看销售订单</UButton>
+          <UButton v-if="!warehouse" color="primary" variant="link" size="xs" :disabled="!row.original.salesOrderId" @click="viewOrder(row.original)">
+            <span data-tour="sales.open-order" data-tour-action="click">查看销售订单</span>
+          </UButton>
           <PrintDocumentButton v-if="isPrintable(row.original)" :kind="warehouse ? 'outbound' : 'delivery'" :load-document="() => loadPrintDocument(row.original)" />
         </template>
       </UTable>

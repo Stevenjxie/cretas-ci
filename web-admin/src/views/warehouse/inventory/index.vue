@@ -481,12 +481,21 @@ function getStatusText(status: string) {
             <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" aria-label="清空" @click="searchKeyword = ''" />
           </template>
         </UInput>
-        <USelectMenu v-model="statusModel" value-key="value" :items="statusItems" :search-input="false" class="w-40" data-testid="inventory-status" />
+        <USelectMenu v-model="statusModel" value-key="value" :items="statusItems" :search-input="false" class="w-40" data-tour="inventory.status-menu" data-tour-action="click" data-testid="inventory-status">
+          <template #item-label="{ item }">
+            <span v-if="item.value === 'AVAILABLE'" data-tour="inventory.available" data-tour-action="select">{{ item.label }}</span>
+            <span v-else>{{ item.label }}</span>
+          </template>
+        </USelectMenu>
         <UButton icon="i-lucide-search" @click="handleSearch">搜索</UButton>
         <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="handleRefresh">重置</UButton>
       </div>
 
-      <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table" data-testid="inventory-table">
+      <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table" data-testid="inventory-table"
+        data-tour="inventory.results" :data-tour-data="loading ? 'loading' : tableData.length ? 'ready' : 'empty'">
+        <template #batchNumber-header="{ column }">
+          <span data-tour="inventory.sort" data-tour-action="click">{{ column.columnDef.header }}</span>
+        </template>
         <template #empty>暂无数据</template>
         <template #batchNumber-cell="{ row }">{{ row.original.batchNumber }}</template>
         <!-- Bug 2 fix: MaterialBatchDTO 返回字段是 materialName, 不是 materialTypeName (后者在
@@ -533,7 +542,7 @@ function getStatusText(status: string) {
         </template>
         <template #actions-cell="{ row }">
           <div class="row-actions">
-            <UButton size="xs" variant="link" icon="i-lucide-eye" @click="handleViewDetail(row.original)">查看</UButton>
+            <UButton data-tour="inventory.detail" data-tour-action="click" size="xs" variant="link" icon="i-lucide-eye" @click="handleViewDetail(row.original)">查看</UButton>
             <UButton
               v-if="canWrite && (row.original.status === 'AVAILABLE' || row.original.status === 'IN_STOCK' || row.original.status === 'FRESH' || row.original.status === 'FROZEN')"
               size="xs"
@@ -616,7 +625,7 @@ function getStatusText(status: string) {
         <div v-if="detailData" class="detail-grid">
           <div class="detail-item">
             <span class="detail-label">批次号</span>
-            <span class="detail-value">{{ detailData.batchNumber }}</span>
+            <span data-tour="inventory.detail-heading" class="detail-value">{{ detailData.batchNumber }}</span>
           </div>
           <div class="detail-item">
             <span class="detail-label">材料类型</span>

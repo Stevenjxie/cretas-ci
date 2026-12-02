@@ -330,8 +330,9 @@ onBeforeUnmount(() => {
       </template>
 
       <!-- Search bar -->
-      <div class="search-bar">
+      <div class="search-bar" data-tour="supply.price">
         <CompatInput
+          data-tour="supply.price-filter"
           v-model="searchKeyword"
           :placeholder="t('warehouse.materialpricetrendview.placeholder_8b475ed78923')"
           :prefix-icon="Search"

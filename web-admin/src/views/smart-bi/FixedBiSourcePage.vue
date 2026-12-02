@@ -72,8 +72,14 @@ function selectKpi(sub: string | number) {
     </div>
     <template v-if="!nativeSelected">
       <template v-if="page === 'business'">
-        <el-tabs :model-value="businessTab" @tab-change="selectTab">
-          <el-tab-pane v-for="tab in businessTabs" :key="tab.key" :name="tab.key" :label="t(tab.labelKey)" />
+        <el-tabs data-tour="business.tabs" :model-value="businessTab" @tab-change="selectTab">
+          <el-tab-pane v-for="tab in businessTabs" :key="tab.key" :name="tab.key">
+            <template #label>
+              <span v-if="tab.key === 'trend'" data-tour="business.trend">{{ t(tab.labelKey) }}</span>
+              <span v-else-if="tab.key === 'kpi'" data-tour="business.kpi">{{ t(tab.labelKey) }}</span>
+              <span v-else>{{ t(tab.labelKey) }}</span>
+            </template>
+          </el-tab-pane>
         </el-tabs>
         <el-radio-group v-if="businessTab === 'kpi'" class="bi-source-control"
           :model-value="route.query.sub === 'indicator' ? 'indicator' : 'kpi'" :aria-label="t('common.blacklakeFixed.source.kpiGroup')" @change="selectKpi">

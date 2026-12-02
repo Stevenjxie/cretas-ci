@@ -33,9 +33,9 @@ const levelTone = (l: string) => (l === 'rw' ? 'success' : l === 'r' ? 'info' : 
         <h1>数字班组</h1>
         <p class="why">五位数字员工各管一摊：查询直接回答；要办的事先整理成预览，交给有权限的人确认后才执行。只有确认执行、回读核实办成的事才扣额度。</p>
       </div>
-      <div class="jumps">
+      <div class="jumps" data-tour="crew.links">
         <UButton to="/todo?tab=confirm" variant="outline" color="neutral">等我确认</UButton>
-        <UButton to="/crew/ledger" variant="outline" color="neutral">工作记录与额度</UButton>
+        <UButton data-tour="crew.ledger-link" to="/crew/ledger" variant="outline" color="neutral">工作记录与额度</UButton>
         <UButton to="/issues" variant="outline" color="neutral">发现的问题</UButton>
         <UButton to="/crew/settings" variant="ghost" color="neutral">数字班组配置</UButton>
       </div>
@@ -44,11 +44,11 @@ const levelTone = (l: string) => (l === 'rw' ? 'success' : l === 'r' ? 'info' : 
       <template #actions><UButton color="error" variant="outline" @click="load">再试一次</UButton></template>
     </UAlert>
     <p v-else-if="loading" class="muted">读取中…</p>
-    <div class="grid">
+    <div class="grid" data-tour="crew.members" :data-tour-data="loading ? 'loading' : members.length ? 'ready' : 'empty'">
       <article v-for="m in members" :key="m.key" class="card" :data-testid="`crew-member-${m.key}`" :data-enabled="m.enabled">
         <header>
           <ClayIllustration :name="`crew-${m.key}`" :width="48" :height="48" />
-          <div class="who"><h2>{{ m.name }}</h2><small>{{ m.duty }}</small></div>
+          <div class="who"><h2>{{ m.name }}</h2><small data-tour="crew.member-duty">{{ m.duty }}</small></div>
           <UBadge v-if="!m.enabled" label="本厂未启用" color="neutral" variant="soft" />
           <UBadge v-else :label="LEVEL_CN[m.level]" :color="levelTone(m.level)" variant="soft" />
         </header>

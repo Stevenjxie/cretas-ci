@@ -3,12 +3,13 @@
  * SmartBI 经营驾驶舱
  * 展示企业经营核心 KPI、排行榜、趋势图表和 AI 洞察
  */
-import { ref, computed, onMounted, watch, nextTick } from 'vue';
+import { ref, shallowRef, computed, onMounted, watch, nextTick } from 'vue';
 import { useChartResize } from '@/composables/useChartResize';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
+import { isTourFrame } from '@/demo/tour/frame';
 import { i18n } from '@/i18n';
 import { Translation } from 'vue-i18n';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
@@ -34,6 +35,7 @@ import {
   Loading
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
+import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
 import { formatNumber, formatCount, formatAxisValue } from '@/utils/format-number';
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
@@ -544,6 +546,7 @@ const pieChartRef = ref<HTMLDivElement | null>(null);
 
 // 图表实例
 let trendChart: echarts.ECharts | null = null;
+const tourTrendChart = shallowRef<echarts.ECharts>();
 let pieChart: echarts.ECharts | null = null;
 const hasTrendData = ref(false);
 const hasPieData = ref(false);
@@ -797,7 +800,9 @@ function fmtYmd(d: Date): string {
 function onDateRangeChange(range: [string, string] | null) {
   if (!factoryId.value) return;
   if (range) {
-    try { localStorage.setItem(savedRangeKey(factoryId.value), JSON.stringify(range)); } catch {}
+    if (!isTourFrame()) {
+      try { localStorage.setItem(savedRangeKey(factoryId.value), JSON.stringify(range)); } catch {}
+    }
   } else {
     // WS2: cleared range → revert to all-history gold default (re-probe min/max).
     try { localStorage.removeItem(savedRangeKey(factoryId.value)); } catch {}
@@ -806,6 +811,13 @@ function onDateRangeChange(range: [string, string] | null) {
   }
   // Always gold-backed (data-source picker removed) — the range drives /executive/custom.
   loadDashboardData();
+}
+
+function showTourMonth() {
+  const [start, end] = dateRangeShortcuts[0].value();
+  tourTrendChart.value = undefined;
+  dateRange.value = [start, end];
+  onDateRangeChange(dateRange.value);
 }
 
 // WS follow-up (2026-06-03): 收窄后一键回到全部历史 — 清掉持久化的收窄区间 +
@@ -1215,7 +1227,7 @@ async function loadDashboardData() {
 }
 
 async function loadLLMInsights() {
-  if (!factoryId.value || !dashboardData.value) return;
+  if (isTourFrame() || !factoryId.value || !dashboardData.value) return;
   const signal = abortController?.signal;
   insightsLoading.value = true;
   insightsTookLong.value = false;
@@ -1415,6 +1427,7 @@ function initCharts(charts?: Record<string, AnyChartConfig>) {
 
 function initTrendChart(chartConfig?: ChartConfig) {
   if (!trendChartRef.value) return;
+  tourTrendChart.value = undefined;
 
   if (trendChart) {
     trendChart.dispose();
@@ -1465,6 +1478,11 @@ function initTrendChart(chartConfig?: ChartConfig) {
       tooltip: {
         trigger: 'axis',
         confine: true,
+        ...(isTourFrame() ? {
+          renderMode: 'html',
+          className: 'tour-chart-tooltip',
+          valueFormatter: (value: unknown) => typeof value === 'number' ? value.toLocaleString() : String(value),
+        } : {}),
         axisPointer: { type: 'cross' }
       },
       legend: {
@@ -1522,6 +1540,7 @@ function initTrendChart(chartConfig?: ChartConfig) {
     };
     enhanceChartDefaults(option as Record<string, unknown>);
     trendChart.setOption(option);
+    if (isTourFrame()) tourTrendChart.value = trendChart;
   }
 }
 
@@ -1828,6 +1847,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             clearable
             @change="onDateRangeChange"
           />
+          <el-button v-if="isTourFrame()" data-tour="dashboard.period" data-tour-action="click"
+            :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourMonth">
+            {{ t('common.dashboard.thisMonth') }}
+          </el-button>
           <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">全部历史 · {{ dateRange[0] }} 至 {{ dateRange[1] }}</span>
           <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">自定义区间 · {{ dateRange[0] }} 至 {{ dateRange[1] }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">查看全部历史</el-button></span>
           <span v-else-if="fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px; color: #E6A23C;">本月无数据 · 显示 {{ fallbackRangeLabel }}</span>
@@ -1912,10 +1935,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
         <el-card class="kpi-card"><ChartSkeleton type="kpi" /></el-card>
       </el-col>
     </el-row>
-    <el-row v-else-if="!showSalesEmptyNotice" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
+    <el-row v-else-if="!showSalesEmptyNotice" data-tour="dashboard.kpi" :data-tour-data="!dashboardData || loading ? 'loading' : kpiData.totalRevenue != null && showAmounts ? 'ready' : 'empty'" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
       <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_revenue_month" :requires="['date', 'net_amount']" :force="isGoldMode">
-        <el-card class="kpi-card revenue">
+        <el-card class="kpi-card revenue" data-tour="dashboard.revenue">
           <div class="kpi-icon">
             <el-icon><DataLine /></el-icon>
           </div>
@@ -2120,9 +2143,12 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             </div>
           </template>
           <ChartSkeleton v-if="loading && !hasTrendData" type="chart" />
-          <div ref="trendChartRef" class="chart-container" v-show="hasTrendData"></div>
+          <div class="relative" data-tour="dashboard.chart">
+            <div ref="trendChartRef" class="chart-container" v-show="hasTrendData"></div>
+            <TourChartPoint v-if="isTourFrame()" :chart="tourTrendChart" />
+          </div>
           <!-- U6: useChartInsight — Tier1 instant, Tier2 auto on null (飞轮接通) -->
-          <ChartInsightProvider :chart="trendInsightChart" :perms="dashboardInsightPermissions"
+          <ChartInsightProvider v-if="!isTourFrame()" :chart="trendInsightChart" :perms="dashboardInsightPermissions"
             :factory-id="factoryId ?? ''" hide-permission-denied depth="detailed" />
         </el-card>
         </CapabilityGate>
@@ -2139,7 +2165,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           <ChartSkeleton v-if="loading && !hasPieData" type="chart" />
           <div ref="pieChartRef" class="chart-container" v-show="hasPieData"></div>
           <!-- U6: useChartInsight — PIE→BAR归一已在 source getter 中保留 -->
-          <ChartInsightProvider :chart="categoryInsightChart" :perms="dashboardInsightPermissions"
+          <ChartInsightProvider v-if="!isTourFrame()" :chart="categoryInsightChart" :perms="dashboardInsightPermissions"
             :factory-id="factoryId ?? ''" hide-permission-denied depth="detailed" />
         </el-card>
         </CapabilityGate>
@@ -2147,7 +2173,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
     </el-row>
 
     <!-- AI 洞察区 -->
-    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
+    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :data-tour-data="!dashboardData || loading || insightsLoading ? 'loading' : aiInsights.length > INSIGHT_COLLAPSE_LIMIT ? 'ready' : 'empty'" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
       <el-col :span="24">
         <el-card class="insight-card" v-loading="loading">
           <template #header>
@@ -2188,15 +2214,17 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
                 {{ insight.title }}
               </el-tag>
               <span class="insight-content">
-                <template v-for="(seg, si) in parseInsightCitations(insight.content)" :key="si">
-                  <span
-                    v-if="seg.chartIndex != null"
-                    class="insight-citation"
-                    :title="'来源: ' + seg.chartTitle"
-                    @click="scrollToChart(seg.chartIndex)"
-                  >{{ seg.text }}<sup>[{{ seg.chartIndex + 1 }}]</sup></span>
-                  <span v-else>{{ seg.text }}</span>
-                </template>
+                <span data-tour="dashboard.finding">
+                  <template v-for="(seg, si) in parseInsightCitations(insight.content)" :key="si">
+                    <span
+                      v-if="seg.chartIndex != null"
+                      class="insight-citation"
+                      :title="'来源: ' + seg.chartTitle"
+                      @click="scrollToChart(seg.chartIndex)"
+                    >{{ seg.text }}<sup>[{{ seg.chartIndex + 1 }}]</sup></span>
+                    <span v-else>{{ seg.text }}</span>
+                  </template>
+                </span>
               </span>
               <span v-if="insight.suggestion" class="insight-suggestion">
                 <el-icon aria-label="建议" role="img"><InfoFilled /></el-icon> {{ insight.suggestion }}
@@ -2212,7 +2240,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               </span>
             </div>
             <div v-if="aiInsights.length > INSIGHT_COLLAPSE_LIMIT" class="insight-toggle">
-              <el-button text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
+              <el-button data-tour="dashboard.analysis" data-tour-action="click" text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
                 {{ insightsExpanded ? '收起' : `展开更多 (${aiInsights.length - INSIGHT_COLLAPSE_LIMIT} 条)` }}
                 <el-icon class="toggle-icon" :class="{ expanded: insightsExpanded }"><ArrowDown /></el-icon>
               </el-button>

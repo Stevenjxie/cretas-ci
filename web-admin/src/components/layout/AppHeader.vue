@@ -12,6 +12,7 @@ import { usePlatformFactoryContextStore } from '@/store/modules/platformFactoryC
 import { useNavigationVisibilityStore } from '@/store/modules/navigationVisibility';
 import { factoryMenuForType, groupedMenuConfig, menuTrail } from './menuConfig';
 import { usePinnedMenu } from './pinnedMenu';
+import { rememberTourOrigin } from '@/demo/tour/storage';
 import { Star, StarFilled } from '@element-plus/icons-vue';
 import { ElMessageBox, ElMessage } from 'element-plus';
 import { Fold, Expand, User, SwitchButton, Refresh, Moon, Sunny, Box, ArrowLeft, VideoPlay } from '@element-plus/icons-vue';
@@ -101,6 +102,11 @@ const userInfo = computed(() => ({
 const showF006Demo = computed(() => canStartDemo(authStore.factoryId, authStore.user?.id, authStore.currentRole));
 
 // 切换侧边栏（桌面折叠 / 移动端打开抽屉）
+function openModulePreview(): void {
+  rememberTourOrigin(route.fullPath, document.querySelector('main.app-content')?.scrollTop ?? 0);
+  void router.push('/demo-tour');
+}
+
 function toggleSidebar() {
   if (appStore.isMobile) {
     appStore.openMobileMenu();
@@ -184,6 +190,10 @@ async function handleLogout() {
           <el-icon><VideoPlay /></el-icon><span>{{ t('common.header.demo') }}</span>
         </el-button>
       </el-tooltip>
+      <el-button v-if="authStore.currentRole === 'factory_super_admin' && !authStore.isPlatform"
+        type="primary" plain size="small" @click="openModulePreview">
+        <el-icon><VideoPlay /></el-icon><span>{{ t('common.demoTour.entry') }}</span>
+      </el-button>
       <!-- 暗色模式切换 -->
       <el-tooltip :content="t(appStore.theme === 'light' ? 'common.header.dark' : 'common.header.light')" placement="bottom">
         <el-icon class="header-action" @click="appStore.toggleTheme()">
