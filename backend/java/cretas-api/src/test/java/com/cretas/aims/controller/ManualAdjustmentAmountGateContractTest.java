@@ -1,0 +1,359 @@
+package com.cretas.aims.controller;
+
+import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.controller.finance.ArApController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.entity.Customer;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
+import com.cretas.aims.entity.enums.ArApApprovalStatus;
+import com.cretas.aims.entity.enums.ArApTransactionType;
+import com.cretas.aims.entity.enums.CounterpartyType;
+import com.cretas.aims.entity.finance.ArApTransaction;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.RoleDefinitionRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.repository.finance.ArApTransactionRepository;
+import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.CounterpartyAmountWriteGate;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitiveSerializerModifier;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.config.FactoryConfigService;
+import com.cretas.aims.service.finance.AccountingPeriodService;
+import com.cretas.aims.service.finance.FinanceRowScopeQuery;
+import com.cretas.aims.service.finance.impl.ArApServiceImpl;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.inventory.OpeningInventoryService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/**
+ * SEC-ADJUST-AMOUNT-1202: submitting and approving a manual AR/AP balance adjustment need the same whole-factory
+ * counterparty amount view as reading the balance ({@link CounterpartyAmountWriteGate#requireBalanceChange}, which
+ * decides through {@code ArApAmountAccess.counterpartyOrDenied(..).wholeFactory()} like the read side and
+ * SEC-CREDIT-WRITE). Rejecting does not change the balance and keeps its existing permission only.
+ *
+ * <p>Real {@link ArApController}, real {@link PermissionInterceptor} + {@link PermissionServiceImpl} (factory role
+ * overrides and the configurable price-view list), real {@link ArApAmountAccess}, real {@link ArApServiceImpl}; only
+ * repositories, the entity manager locks and the period service are mocked. The repositories hand back the same
+ * entity instances, so "nothing written" is checked on the instances and on {@code save} never being called.</p>
+ *
+ * <p>Actors: {@code finance_manager} (id 4 submits, id 6 approves) has finance rw and the amount view; the
+ * {@code dispatcher} (id 5) is given finance rw by the factory override (so it passes
+ * {@code finance:read_write} and {@code finance:approve_adjustment}) but is removed from the configured
+ * {@code procurement:price:view} list, so it lacks the amount view.</p>
+ */
+class ManualAdjustmentAmountGateContractTest {
+    private static final String FACTORY = "ADJ-1202-LOCAL";
+    private static final String BASE = "/api/mobile/" + FACTORY + "/finance";
+
+    private final UserRepository users = mock(UserRepository.class);
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
+    private final ArApTransactionRepository transactions = mock(ArApTransactionRepository.class);
+    private final CustomerRepository customers = mock(CustomerRepository.class);
+    private final SupplierRepository suppliers = mock(SupplierRepository.class);
+    private final ObjectMapper reader = new ObjectMapper();
+    private final List<ArApTransaction> saved = new ArrayList<>();
+    private MockMvc mvc;
+    private Customer customer;
+    private AuthenticatedActor submitter;
+    private AuthenticatedActor dispatcher;
+    private AuthenticatedActor approver;
+    private AuthenticatedActor platform;
+
+    @BeforeEach
+    void setUp() {
+        submitter = actor(4L, "finance_manager");
+        dispatcher = actor(5L, "dispatcher");
+        approver = actor(6L, "finance_manager");
+        platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 900L, null, "platform_admin");
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(FACTORY), anyString())).thenReturn("ALL");
+
+        var permissions = new PermissionServiceImpl();
+        var factoryConfig = new FactoryModuleConfig();
+        factoryConfig.setFactoryId(FACTORY);
+        factoryConfig.setRoleModuleOverride(Map.of(
+                "finance_manager", Map.of("finance", "rw"),
+                "dispatcher", Map.of("finance", "rw")));
+        var factoryPermissions = mock(FactoryModuleConfigRepository.class);
+        when(factoryPermissions.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of(factoryConfig));
+        ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryPermissions);
+        ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        when(thresholds.getString(FACTORY, ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null)).thenReturn("");
+        // the dispatcher keeps finance rw but is outside the configured price-view list -> no amount view
+        when(thresholds.getString(FACTORY, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn("finance_manager");
+        var scopes = new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc);
+        var amounts = new ArApAmountAccess(new PriceVisibility(permissions), users, scopes);
+        var json = new ObjectMapper().registerModule(new JavaTimeModule()).registerModule(new SimpleModule("price-sensitive")
+                .setSerializerModifier(new PriceSensitiveSerializerModifier()));
+        var priceAdvice = new PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(priceAdvice, "permissionService", permissions);
+        ReflectionTestUtils.setField(priceAdvice, "userRepository", users);
+
+        customer = customer();
+        when(customers.findByIdAndFactoryId("C1", FACTORY)).thenAnswer(i -> Optional.of(customer));
+        when(customers.save(any(Customer.class))).thenAnswer(i -> i.getArgument(0));
+        when(transactions.save(any(ArApTransaction.class))).thenAnswer(i -> {
+            saved.add(i.getArgument(0));
+            return i.getArgument(0);
+        });
+
+        var service = new ArApServiceImpl(transactions, customers, suppliers);
+        EntityManager entityManager = mock(EntityManager.class);
+        Query query = mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(query);
+        when(query.setParameter(anyString(), any())).thenReturn(query);
+        when(query.getResultList()).thenReturn(List.of("locked"));
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
+        ReflectionTestUtils.setField(service, "accountingPeriodService", mock(AccountingPeriodService.class));
+        ReflectionTestUtils.setField(service, "transactionManager", mock(PlatformTransactionManager.class));
+
+        var mobile = mock(MobileService.class);
+        for (long id : new long[]{4L, 5L, 6L, 900L}) {
+            when(mobile.getUserFromToken("u" + id)).thenReturn(UserDTO.builder().id(id).build());
+        }
+        var modules = mock(FactoryConfigService.class);
+        when(modules.isModuleEnabled(eq(FACTORY), anyString())).thenReturn(true);
+        var controller = new ArApController(service, json, mobile, modules, mock(OpeningInventoryService.class));
+        var rowScope = mock(FinanceRowScopeQuery.class);
+        when(rowScope.responseTransaction(eq(FACTORY), any())).thenAnswer(i -> i.getArgument(1));
+        ReflectionTestUtils.setField(controller, "financeRowScopeQuery", rowScope);
+        ReflectionTestUtils.setField(controller, "amountAccess", amounts);
+
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(priceAdvice, new GlobalExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(json))
+                .addFilters(new PriceSensitiveContextFilter())
+                .addInterceptors(new PermissionInterceptor(permissions, users, json))
+                .build();
+    }
+
+    // ================================================================== submit POST /finance/adjustment
+
+    @Test
+    void submitWithoutAmountViewIsRefusedNamingTheMissingGrantAndWritesNoRow() throws Exception {
+        assertDenied(send(submit("30"), dispatcher));
+        verify(transactions, never()).save(any());
+        assertThat(saved).isEmpty();
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void submitWithAmountViewCreatesOnePendingRowAndLeavesTheBalance() throws Exception {
+        okData(send(submit("30"), submitter));
+        assertThat(saved).hasSize(1);
+        ArApTransaction row = saved.get(0);
+        assertThat(row.getApprovalStatus()).isEqualTo(ArApApprovalStatus.PENDING);
+        assertThat(row.getTransactionType()).isEqualTo(ArApTransactionType.AR_ADJUSTMENT);
+        assertThat(row.getAmount()).isEqualByComparingTo("30");
+        assertThat(row.getOperatedBy()).isEqualTo(4L);
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void platformAccountWithFactoryBypassMaySubmitLikeTheReadSide() throws Exception {
+        okData(send(submit("30"), platform));
+        assertThat(saved).hasSize(1);
+    }
+
+    @Test
+    void zeroAmountIsAValidationErrorNotAnUnchangedPassForEitherAccount() throws Exception {
+        // the adjustment amount itself is the change: 0 is rejected by the entry's own rule (@Positive -> 400),
+        // never let through as "nothing written" (coordinator 12-02 item 2)
+        for (AuthenticatedActor who : List.of(dispatcher, submitter)) {
+            MockHttpServletResponse response = send(submit("0"), who);
+            assertThat(response.getStatus()).as(who.role() + " " + body(response)).isEqualTo(400);
+        }
+        assertThat(saved).isEmpty();
+    }
+
+    // ================================================================== approve (single and batch)
+
+    @Test
+    void approveWithApprovePermissionButWithoutAmountViewIsRefusedAndNothingMoves() throws Exception {
+        ArApTransaction pending = pending("TX-1");
+        assertDenied(send(post(BASE + "/adjustment/TX-1/approve"), dispatcher));
+        assertUntouched(pending);
+    }
+
+    @Test
+    void batchApproveWithoutAmountViewIsRefusedWholeAndNothingMoves() throws Exception {
+        ArApTransaction pending = pending("TX-B1");
+        assertDenied(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[\"TX-B1\"]}"), dispatcher));
+        assertUntouched(pending);
+    }
+
+    @Test
+    void approveWithBothPermissionsAppliesTheDelta() throws Exception {
+        ArApTransaction pending = pending("TX-2");
+        okData(send(post(BASE + "/adjustment/TX-2/approve"), approver));
+        assertThat(pending.getApprovalStatus()).isEqualTo(ArApApprovalStatus.APPROVED);
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("72");
+        assertThat(pending.getApprovedBy()).isEqualTo(6L);
+    }
+
+    @Test
+    void batchApproveWithBothPermissionsAppliesTheDelta() throws Exception {
+        ArApTransaction pending = pending("TX-B2");
+        JsonNode data = okData(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[\"TX-B2\"]}"), approver));
+        assertThat(data.path("approvedCount").asInt()).as(data.toString()).isEqualTo(1);
+        assertThat(pending.getApprovalStatus()).isEqualTo(ArApApprovalStatus.APPROVED);
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("72");
+    }
+
+    // ================================================================== reject (negative control: no amount gate)
+
+    @Test
+    void rejectStaysAvailableWithoutAmountViewAndLeavesTheBalance() throws Exception {
+        ArApTransaction pending = pending("TX-3");
+        okData(send(post(BASE + "/adjustment/TX-3/reject").param("reason", "录错了"), dispatcher));
+        assertThat(pending.getApprovalStatus()).isEqualTo(ArApApprovalStatus.REJECTED);
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+
+        ArApTransaction batch = pending("TX-B3");
+        JsonNode data = okData(send(post(BASE + "/adjustments/batch-reject").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[\"TX-B3\"],\"reason\":\"录错了\"}"), dispatcher));
+        assertThat(data.path("rejectedCount").asInt()).as(data.toString()).isEqualTo(1);
+        assertThat(batch.getApprovalStatus()).isEqualTo(ArApApprovalStatus.REJECTED);
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+        verify(customers, never()).save(any());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private MockHttpServletRequestBuilder submit(String amount) {
+        return post(BASE + "/adjustment").param("counterpartyType", "CUSTOMER")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"counterpartyId\":\"C1\",\"amount\":" + amount + ",\"remark\":\"SEC-ADJUST 调整\"}");
+    }
+
+    private ArApTransaction pending(String id) {
+        var txn = new ArApTransaction();
+        txn.setId(id);
+        txn.setFactoryId(FACTORY);
+        txn.setCounterpartyType(CounterpartyType.CUSTOMER);
+        txn.setCounterpartyId("C1");
+        txn.setTransactionType(ArApTransactionType.AR_ADJUSTMENT);
+        txn.setApprovalStatus(ArApApprovalStatus.PENDING);
+        txn.setAmount(new BigDecimal("30.00"));
+        txn.setOperatedBy(4L);
+        txn.setTransactionDate(LocalDate.now());
+        txn.setRemark("SEC-ADJUST 待审");
+        when(transactions.findById(id)).thenReturn(Optional.of(txn));
+        return txn;
+    }
+
+    private void assertUntouched(ArApTransaction pending) {
+        assertThat(pending.getApprovalStatus()).isEqualTo(ArApApprovalStatus.PENDING);
+        assertThat(pending.getApprovedBy()).isNull();
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+        verify(customers, never()).save(any());
+        verify(transactions, never()).save(any());
+    }
+
+    private void assertDenied(MockHttpServletResponse response) throws Exception {
+        String body = body(response);
+        assertThat(response.getStatus()).as(body).isEqualTo(403);
+        JsonNode node = reader.readTree(body);
+        assertThat(node.path("success").asBoolean(true)).as(body).isFalse();
+        // names the balance and the missing grants, from the same constants the read side checks
+        assertThat(node.path("message").asText()).as(body).contains("当前余额")
+                .contains(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)
+                .contains(PermissionService.FINANCE_READ_PERMISSION)
+                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
+        assertThat(body).contains(CounterpartyAmountWriteGate.ERROR_CODE);
+    }
+
+    private MockHttpServletResponse send(MockHttpServletRequestBuilder request, AuthenticatedActor actor)
+            throws Exception {
+        MockHttpServletResponse response = mvc.perform(request.header("Authorization", "Bearer u" + actor.id())
+                .requestAttr("userId", actor.id())
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+        System.out.println("ADJUST-AMOUNT|" + actor.role() + "#" + actor.id() + "|" + response.getStatus() + "|"
+                + body(response));
+        return response;
+    }
+
+    private JsonNode okData(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).as(body(response)).isEqualTo(200);
+        JsonNode node = reader.readTree(body(response));
+        assertThat(node.path("success").asBoolean()).as(node.toString()).isTrue();
+        return node.path("data");
+    }
+
+    private static String body(MockHttpServletResponse response) throws Exception {
+        return response.getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private static Customer customer() {
+        var c = new Customer();
+        c.setId("C1");
+        c.setFactoryId(FACTORY);
+        c.setName("客户甲");
+        c.setCreatedBy(4L);
+        c.setCurrentBalance(new BigDecimal("42"));
+        return c;
+    }
+
+    private AuthenticatedActor actor(long id, String role) {
+        var user = new User();
+        user.setId(id);
+        user.setRoleCode(role);
+        user.setFactoryId(FACTORY);
+        user.setIsActive(true);
+        when(users.findById(id)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(user));
+        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, FACTORY, role);
+    }
+}

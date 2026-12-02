@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.cretas.aims.annotation.RequireModule;
+import com.cretas.aims.security.CounterpartyAmountWriteGate;
 import com.cretas.aims.security.RowScopeSupported;
 import com.cretas.aims.security.PriceScope;
 import com.cretas.aims.security.PriceSensitive;
@@ -164,6 +165,9 @@ public class ArApController {
             @Valid @RequestBody RecordTransactionRequest request) {
         // AUD-5 B-A3 sister sweep batch 3 (Rule 16: entry-point matrix — adjustment path).
         validateRequestLengths(request);
+        // SEC-ADJUST-AMOUNT-1202: submitting a manual adjustment is a person changing the balance; the submitter
+        // needs the same whole-factory counterparty amount view as reading it. Checked before anything is written.
+        CounterpartyAmountWriteGate.requireBalanceChange(amountAccess, factoryId);
         Long userId = extractUserId(authorization);
         // R23 audit C4 conditional module check: AR adjustment needs finance_ar; AP needs finance_ap.
         String requiredModule = counterpartyType == CounterpartyType.CUSTOMER ? "finance_ar" : "finance_ap";
@@ -191,6 +195,9 @@ public class ArApController {
             @PathVariable @NotBlank String transactionId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody(required = false) Map<String, Object> body) {
+        // SEC-ADJUST-AMOUNT-1202: approving applies the delta to the balance; finance:approve_adjustment (above)
+        // and the amount view are both required. Checked before the service touches the row or the balance.
+        CounterpartyAmountWriteGate.requireBalanceChange(amountAccess, factoryId);
         Long approverId = extractUserId(authorization);
         // 红线 4: 提交人本人审批时的原因; 不是本人时不传, 无 body 与改动前一致
         String selfApprovalReason = selfApprovalReasonFrom(body);
@@ -325,6 +332,8 @@ public class ArApController {
             @PathVariable @NotBlank String factoryId,
             @RequestHeader("Authorization") String authorization,
             @RequestBody Map<String, Object> body) {
+        // SEC-ADJUST-AMOUNT-1202: whole batch refused up front (no per-item partial approvals) without the amount view.
+        CounterpartyAmountWriteGate.requireBalanceChange(amountAccess, factoryId);
         Long approverId = extractUserId(authorization);
         @SuppressWarnings("unchecked")
         java.util.List<String> ids = (java.util.List<String>) body.get("ids");

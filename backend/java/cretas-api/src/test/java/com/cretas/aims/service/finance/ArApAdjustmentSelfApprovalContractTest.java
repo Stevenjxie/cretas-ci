@@ -194,10 +194,30 @@ class ArApAdjustmentSelfApprovalContractTest {
         com.cretas.aims.service.MobileService mobile = mock(com.cretas.aims.service.MobileService.class);
         when(mobile.getUserFromToken(any()))
                 .thenReturn(com.cretas.aims.dto.user.UserDTO.builder().id(MAKER).build());
-        return new com.cretas.aims.controller.finance.ArApController(service,
+        var controller = new com.cretas.aims.controller.finance.ArApController(service,
                 new com.fasterxml.jackson.databind.ObjectMapper(), mobile,
                 mock(com.cretas.aims.service.config.FactoryConfigService.class),
                 mock(com.cretas.aims.service.inventory.OpeningInventoryService.class));
+        // SEC-ADJUST-AMOUNT-1202: approving now also needs the counterparty amount view (covered by
+        // ManualAdjustmentAmountGateContractTest); this class tests the self-approval switch, so the caller is a
+        // platform account with factory bypass, which the shared decision grants whole-factory scope.
+        ReflectionTestUtils.setField(controller, "amountAccess",
+                new com.cretas.aims.security.ArApAmountAccess(null, null, null));
+        return controller;
+    }
+
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope amountViewer;
+
+    @BeforeEach
+    void bindAmountViewer() {
+        amountViewer = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 900L, null, "platform_admin"));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void unbindAmountViewer() {
+        amountViewer.close();
     }
 
     @Test
