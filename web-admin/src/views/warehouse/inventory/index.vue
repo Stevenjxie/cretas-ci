@@ -494,11 +494,7 @@ function getStatusText(status: string) {
       <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table" data-testid="inventory-table"
         data-tour="inventory.results" :data-tour-data="loading ? 'loading' : tableData.length ? 'ready' : 'empty'">
         <template #batchNumber-header="{ column }">
-          <button type="button" data-tour="inventory.sort" data-tour-action="click"
-            @click="column.toggleSorting(column.getIsSorted() === 'asc')">
-            {{ column.columnDef.header }}
-            <span aria-hidden="true">{{ column.getIsSorted() === 'asc' ? '↑' : column.getIsSorted() === 'desc' ? '↓' : '↕' }}</span>
-          </button>
+          <span data-tour="inventory.sort" data-tour-action="click">{{ column.columnDef.header }}</span>
         </template>
         <template #empty>暂无数据</template>
         <template #batchNumber-cell="{ row }">{{ row.original.batchNumber }}</template>

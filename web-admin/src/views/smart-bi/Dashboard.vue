@@ -1849,7 +1849,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           />
           <el-button v-if="isTourFrame()" data-tour="dashboard.period" data-tour-action="click"
             :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourMonth">
-            {{ dateRangeShortcuts[0].text }}
+            {{ t('common.dashboard.thisMonth') }}
           </el-button>
           <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">全部历史 · {{ dateRange[0] }} 至 {{ dateRange[1] }}</span>
           <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">自定义区间 · {{ dateRange[0] }} 至 {{ dateRange[1] }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">查看全部历史</el-button></span>

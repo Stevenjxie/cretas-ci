@@ -50,6 +50,7 @@ async function bootstrapSandbox(retryRecovery = false): Promise<void> {
   restoreNativeDemo(null);
   sandboxBootstrapError.value = '';
   if (tourFrame) {
+    selectSandboxActor(authStore.user?.id, authStore.factoryId);
     sandboxRecoveryPending.value = !!sandboxSession.value;
     if (sandboxRecoveryPending.value) document.documentElement.dataset.tourRouteError = 'true';
     return;
@@ -101,6 +102,7 @@ const customerServiceUrl = (import.meta.env.VITE_CUSTOMER_SERVICE_URL as string 
 onMounted(() => appStore.initResponsive());
 
 const isReferenceFrame = computed(() => tourFrame || String(route.query._workspaceReference || '') === '1');
+const isDemoTourRoute = computed(() => route.name === 'DemoTour');
 const workspaceCacheKeys = computed(() => workspace.tabs.map(tab => workspace.cacheKeyFor(tab.key)));
 
 watch(
@@ -196,13 +198,13 @@ function pinDraggedReference(event: DragEvent): void {
               cacheKeyFor 保留原有的刷新代次；工厂变化清空整个缓存边界。
               参考 iframe 没有任务标签，直接渲染自己的只读路由。
             -->
-            <component v-if="isReferenceFrame || route.name === 'DemoTour'" :is="Component" />
+            <component v-if="isReferenceFrame || isDemoTourRoute" :is="Component" />
             <WorkspaceRouteCache
-              v-if="!isReferenceFrame && route.name !== 'DemoTour'"
+              v-if="!isReferenceFrame"
               :key="workspaceScope"
               :component="Component"
               :cache-keys="workspaceCacheKeys"
-              :active-key="workspace.cacheKeyFor(workspaceRouteKey({ path: route.path, query: route.query }))"
+              :active-key="isDemoTourRoute ? '' : workspace.cacheKeyFor(workspaceRouteKey({ path: route.path, query: route.query }))"
             />
           </router-view>
         </main>

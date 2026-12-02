@@ -621,6 +621,7 @@
   "common.dashboard.blacklake.weekOrders": "Work orders this week (by cost date)",
   "common.dashboard.blacklake.weekOutput": "This week’s output · {start} to {end}",
   "common.dashboard.qualityNoInspection": "No inspections this month",
+  "common.dashboard.thisMonth": "This month",
   "common.blacklakeCost.detail.avgUnitCost": "Average unit cost",
   "common.blacklakeCost.detail.missingUnitOrders": "Missing unit cost for {count} work orders",
   "common.blacklakeCost.detail.missingCostOrders": "Missing for {count} work orders",

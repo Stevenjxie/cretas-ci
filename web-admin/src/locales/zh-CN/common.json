@@ -621,6 +621,7 @@
   "common.dashboard.blacklake.weekOrders": "本周工单数（按工单成本日期）",
   "common.dashboard.blacklake.weekOutput": "本周产量 · {start} 至 {end}",
   "common.dashboard.qualityNoInspection": "本月暂无检验",
+  "common.dashboard.thisMonth": "本月",
   "common.blacklakeCost.detail.avgUnitCost": "平均单位成本",
   "common.blacklakeCost.detail.missingUnitOrders": "单位成本缺失 {count} 单",
   "common.blacklakeCost.detail.missingCostOrders": "该项成本缺失 {count} 单",
