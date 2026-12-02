@@ -30,7 +30,9 @@
     "model_suffix": ["大语言模型", "大模型", "模型", "人工智能", "智能助手", "助手", "AI"],
     "maker_verbs": ["开发", "提供", "训练", "研发", "推出", "打造"],
     "provider_links": ["旗下的", "推出的", "开发的", "旗下", "的"],
-    "cjk_left_ok": "是用的叫做由与和"
+    "cjk_left_ok": "是用的叫由与和",
+    "_cjk_left_ok_words_comment": "r7c: single characters in cjk_left_ok are exact; the two-character word 叫做 is allowed on the left as a WORD, not as the single character 做 (这台机器做豆包模型 / 师傅做豆包助手 / 当做豆包大模型来用 stay untouched; 叫做豆包大模型 is rewritten).",
+    "cjk_left_ok_words": ["叫做"]
   },
   "_not_before_comment": "r4 (降本40, 味美意大利食品厂真实品牌风险): a latin model name followed (optionally after spaces) by one of not_before is a brand / product word in business text (Mistral 牌橄榄油, Kimi 品牌番茄酱, Luna 橄榄油, Spark-2 饮料) and is not rewritten. r5 (review P1): the exemption applies only to a bare latin name with no version/number/date tail (always names), or to a context_only name standing bare (Spark-2 饮料) ; never to any name after a self_prefix (r6: 我是 Kimi 品牌顾问 / 我是 Luna 橄榄油的客服 / 我是 Claude 咖啡顾问 are self-introductions and are rewritten), never after provider + link, never to a tailed always name (GPT-4o / Qwen-Max). Single-character food words (油/面/酱/奶/酒/茶/醋/汁) were removed: they start everyday words (面向/面临/面板/油腻/酒店/茶话会/奶茶).",
   "not_before": ["品牌", "牌子", "牌", "橄榄", "番茄", "饮料", "饮品", "咖啡", "罐头"],
