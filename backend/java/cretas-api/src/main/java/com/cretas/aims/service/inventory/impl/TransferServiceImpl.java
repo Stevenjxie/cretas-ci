@@ -75,6 +75,15 @@ public class TransferServiceImpl implements TransferService {
     private org.springframework.beans.factory.ObjectProvider<com.cretas.aims.service.quality.release.QcReleaseService>
             qcReleaseServiceProvider;
 
+    /**
+     * QC-F4-QUARANTINE-WH-1202: 工厂开关为 INHERIT_AND_ALLOW 时, 同厂调拨指定一个扣着的成品批、目标是本厂隔离仓,
+     * 这一行交给隔离仓移库 (继承计划与血缘, 读回仍扣着)。其余情况 (含没指定隔离仓 / 其它档位) 走原流程, 扣着的批次照旧 409。
+     * ObjectProvider: 调用时取, 不在建 bean 时互相依赖; 没有它 (直接 new 的单测 / 未装配) = 原行为。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.cretas.aims.service.quality.quarantine.QuarantineMoveService>
+            quarantineMoveServiceProvider;
+
     private static final Logger log = LoggerFactory.getLogger(TransferServiceImpl.class);
 
 
@@ -1398,11 +1407,19 @@ public class TransferServiceImpl implements TransferService {
 
         LocalDateTime now = LocalDateTime.now();
         Map<InternalTransferItem, List<TransferSourceAllocation>> sourceAllocationsByItem = new IdentityHashMap<>();
+        java.util.Set<InternalTransferItem> movedIntoQuarantine =
+                java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         if (intraFactory) {
             // Same-factory warehouse moves have one responsible warehouse role.  Do
             // not manufacture a sales-like ship/receive lifecycle: confirmation
             // atomically moves the source quantity and creates the target batch.
+            com.cretas.aims.service.quality.quarantine.QuarantineMoveService quarantineMove =
+                    quarantineMoveServiceProvider == null ? null : quarantineMoveServiceProvider.getIfAvailable();
             for (InternalTransferItem item : transfer.getItems()) {
+                if (quarantineMove != null && quarantineMove.inheritIntoQuarantine(transfer, item, userId)) {
+                    movedIntoQuarantine.add(item);
+                    continue;
+                }
                 List<TransferSourceAllocation> allocations = new ArrayList<>();
                 deductSourceInventory(transfer.getSourceFactoryId(), transfer.getSourceWarehouseId(), item, true,
                         userId, transfer.getTransferNumber(), allocations);
@@ -1435,6 +1452,9 @@ public class TransferServiceImpl implements TransferService {
         // D1: warehouse strategy per PR #310 §5 — 调拨确认在 target warehouse 创建批次.
         String targetWarehouseId = transfer.getTargetWarehouseId();
         for (InternalTransferItem item : transfer.getItems()) {
+            if (movedIntoQuarantine.contains(item)) {
+                continue;   // 隔离仓新批已在 inheritIntoQuarantine 里建好 (同一事务)
+            }
             List<TransferSourceAllocation> allocations = sourceAllocationsByItem.get(item);
             createTargetInventory(transfer.getTargetFactoryId(), targetWarehouseId, item, userId, allocations);
             if (intraFactory && storedAsMaterialBatch(item) && !allocations.isEmpty()) {

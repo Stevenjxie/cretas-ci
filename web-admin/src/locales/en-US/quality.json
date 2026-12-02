@@ -1038,5 +1038,17 @@
   "quality.holdScope.defaultTag": "System default",
   "quality.holdScope.save": "Save",
   "quality.holdScope.saved": "Saved",
-  "quality.holdScope.readonly": "Only the factory super admin or permission admin can change this"
+  "quality.holdScope.readonly": "Only the factory super admin or permission admin can change this",
+  "quality.quarantine.title": "Whether held finished goods are moved into a quarantine warehouse",
+  "quality.quarantine.desc": "Applies only to finished goods already on hold (awaiting inspection, rejected, deviation, recall). Goods moved into quarantine stay on hold: they cannot be shipped or transferred again.",
+  "quality.quarantine.option.BLOCK": "Do not move; keep them on hold where they are",
+  "quality.quarantine.option.INHERIT_AND_ALLOW": "Allow moving into quarantine; they keep their original hold",
+  "quality.quarantine.option.QUARANTINE_CHANNEL": "Only through the dedicated \"Move to quarantine\" action; moved goods are recorded as rejected",
+  "quality.quarantine.defaultTag": "System default",
+  "quality.quarantine.warehouseLabel": "Quarantine warehouse",
+  "quality.quarantine.warehousePlaceholder": "Not set",
+  "quality.quarantine.notSetNote": "No quarantine warehouse is set; nothing was moved. Held goods stay where they are, and the system never picks a warehouse for you.",
+  "quality.quarantine.save": "Save",
+  "quality.quarantine.saved": "Saved",
+  "quality.quarantine.readonly": "Only the factory super admin or permission admin can change this"
 }

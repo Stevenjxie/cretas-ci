@@ -88,6 +88,19 @@ public class LineageEdgeWriter {
     }
 
     /**
+     * QC-F4-QUARANTINE-WH-1202: 在<b>调用方的事务里</b>落一条边, 失败照抛 (不 fail-soft)。
+     *
+     * <p>只给「这条边就是业务正确性的一部分」的写入用: 扣着的成品挪进隔离仓后, 新批次还算扣着,
+     * 靠的就是这条 FINISHED_TRANSFER 边把它接回原批次的血缘。边丢了等于把扣留洗掉, 所以
+     * 边写不进去时整次移库一起回滚, ⛔ 不能像别的边那样先提交业务、再在 afterCommit 里补。
+     * {@code MANDATORY}: 没有外层事务直接报错, 不会悄悄自己开一个提交掉。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void writeInCurrentTransaction(BatchLineageEdge edge) {
+        edgeRepository.saveAndFlush(edge);
+    }
+
+    /**
      * 只判定、不写 —— 回填 dry-run 用。
      *
      * <p>⚠️ 判据必须与 {@link #writeInNewTransaction} 用<b>同一个</b> {@code alreadyRecorded}：

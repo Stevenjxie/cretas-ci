@@ -208,7 +208,7 @@ class CcpDeviationHoldScopeConfigContractTest {
     @Test
     void configPageAndFactoryBuildAiCallTheSameWriterMethod() throws Exception {
         FactoryThresholdValueWriter writer = mock(FactoryThresholdValueWriter.class);
-        QualityHoldSettingsController page = new QualityHoldSettingsController(policyReturning(null), writer);
+        QualityHoldSettingsController page = page(policyReturning(null), writer);
         AssemblyThresholdWriter ai = new AssemblyThresholdWriter(writer);
 
         page.update(F, Map.of("ccpDeviationHoldScope", "affected_batch_only"));
@@ -221,6 +221,14 @@ class CcpDeviationHoldScopeConfigContractTest {
                 .contains(FactoryThresholdValueWriter.class)
                 .doesNotContain(FactoryThresholdRepository.class, AssemblyThresholdWriter.class);
         assertThat(fieldTypes(AssemblyThresholdWriter.class)).containsExactly(FactoryThresholdValueWriter.class);
+    }
+
+    /** QC-F4-QUARANTINE-WH-1202 起卡片同一个 controller 还管隔离仓; 这里只测扣留范围, 隔离仓两个依赖用 mock。 */
+    private static QualityHoldSettingsController page(com.cretas.aims.service.discipline.FactoryDisciplinePolicy policy,
+                                                      FactoryThresholdValueWriter writer) {
+        return new QualityHoldSettingsController(policy, writer,
+                mock(com.cretas.aims.service.quality.quarantine.QuarantineSettingsService.class),
+                mock(com.cretas.aims.service.quality.quarantine.QuarantineMoveService.class));
     }
 
     private static List<Class<?>> fieldTypes(Class<?> c) {
@@ -237,7 +245,7 @@ class CcpDeviationHoldScopeConfigContractTest {
     void configPageRejectsMissingOrUnknownCodesAndNeverWritesTheGlobalRow() {
         FactoryThresholdRepository rows = rowsWithGlobalStringRow();
         ThresholdResolverService resolver = mock(ThresholdResolverService.class);
-        QualityHoldSettingsController page = new QualityHoldSettingsController(policyReturning(null),
+        QualityHoldSettingsController page = page(policyReturning(null),
                 new FactoryThresholdValueWriter(rows, resolver));
         assertEquals(400, assertThrows(BusinessException.class, () -> page.update(F, Map.of())).getCode());
         assertEquals(400, assertThrows(BusinessException.class,
@@ -257,12 +265,12 @@ class CcpDeviationHoldScopeConfigContractTest {
 
     @Test
     void getShowsTheEffectiveValueFromThePolicy() {
-        QualityHoldSettingsController page = new QualityHoldSettingsController(
+        QualityHoldSettingsController page = page(
                 policyReturning("AFFECTED_BATCH_ONLY"), mock(FactoryThresholdValueWriter.class));
         Map<String, Object> data = page.get(F).getData();
         assertEquals("AFFECTED_BATCH_ONLY", data.get("ccpDeviationHoldScope"));
         assertEquals("WHOLE_PLAN", data.get("ccpDeviationHoldScopeDefault"));
-        assertEquals("WHOLE_PLAN", new QualityHoldSettingsController(policyReturning(null),
+        assertEquals("WHOLE_PLAN", page(policyReturning(null),
                 mock(FactoryThresholdValueWriter.class)).get(F).getData().get("ccpDeviationHoldScope"));
     }
 

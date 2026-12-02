@@ -23,6 +23,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { thresholdDisplayName } from './thresholdLabel';
 import QualityHoldScopeSettings from './QualityHoldScopeSettings.vue';
+import QuarantineSettings from './QuarantineSettings.vue';
 import { DEDICATED_CARD_KEYS } from './dedicatedKeys';
 import { useT } from '@/i18n-pilot/useT';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -232,6 +233,11 @@ onMounted(() => {
         </div>
 
         <QualityHoldScopeSettings
+          v-if="activeCategory === 'QUALITY'"
+          :factory-id="factoryId"
+          :can-write="canWrite"
+        />
+        <QuarantineSettings
           v-if="activeCategory === 'QUALITY'"
           :factory-id="factoryId"
           :can-write="canWrite"

@@ -95,9 +95,18 @@ public class QcDeviationHold {
                         batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers, anchorPrefix)
                 .forEach(s -> semiIds.add(s.getId()));
         semiIds.remove(null);
-        // App 半成品行按产品码跨批次累加, 行上 batchId 只是建行批次 ⇒ 出事批次入过账的行也算「这一批」的
-        Set<Long> postedByOwnBatch = productionBatchId == null ? Set.of()
-                : new java.util.HashSet<>(semiRepo.findSemiIdsPostedByProductionBatches(factoryId, Set.of(productionBatchId)));
+        // App 半成品行按产品码跨批次累加, 行上 batchId 只是建行批次 ⇒ 出事批次入过账的行也算「这一批」的。
+        // 「只扣出事这一批」档下出事批次可能只靠批号认出 (偏离没写生产批次 id): 用 Affected 认出的本批 (+血缘下游) 生产批次去查
+        // (QC-F4-QUARANTINE-WH-1202 / F1 审查 F-1: 以前只拿 productionBatchId 查, 只有批号时别的批次建、出事批也入过账的行漏扣)
+        Set<Long> ownBatchIds = new LinkedHashSet<>();
+        if (productionBatchId != null) {
+            ownBatchIds.add(productionBatchId);
+        }
+        if (scope.affected() != null) {
+            ownBatchIds.addAll(scope.affected().productionBatchIds());
+        }
+        Set<Long> postedByOwnBatch = ownBatchIds.isEmpty() ? Set.of()
+                : new java.util.HashSet<>(semiRepo.findSemiIdsPostedByProductionBatches(factoryId, ownBatchIds));
         int semiHeld = 0;
         for (SemiFinishedInventory s : semiIds.isEmpty() ? List.<SemiFinishedInventory>of()
                 : semiRepo.lockForDeviationHold(factoryId, semiIds)) {
@@ -106,7 +115,7 @@ public class QcDeviationHold {
                 rowBatchIds.add(s.getBatchId());
             }
             if (postedByOwnBatch.contains(s.getId())) {
-                rowBatchIds.add(productionBatchId);
+                rowBatchIds.addAll(ownBatchIds);
             }
             Set<String> rowNos = s.getIntermediateBatchNo() == null ? Set.of() : Set.of(s.getIntermediateBatchNo());
             if (!scope.covers(s.getProcessOrder(), rowBatchIds, rowNos)) {

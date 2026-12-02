@@ -1038,5 +1038,17 @@
   "quality.holdScope.defaultTag": "Predefinito di sistema",
   "quality.holdScope.save": "Salva",
   "quality.holdScope.saved": "Salvato",
-  "quality.holdScope.readonly": "Solo il super amministratore dello stabilimento o l'amministratore dei permessi può modificarlo"
+  "quality.holdScope.readonly": "Solo il super amministratore dello stabilimento o l'amministratore dei permessi può modificarlo",
+  "quality.quarantine.title": "Spostare o no i prodotti finiti trattenuti in un magazzino di quarantena",
+  "quality.quarantine.desc": "Riguarda solo i prodotti finiti già trattenuti (in attesa di controllo, non conformi, deviazione, richiamo). Dopo lo spostamento in quarantena restano trattenuti: non si possono spedire né trasferire di nuovo.",
+  "quality.quarantine.option.BLOCK": "Non spostare; restano trattenuti dove sono",
+  "quality.quarantine.option.INHERIT_AND_ALLOW": "Consentire lo spostamento in quarantena; mantengono il blocco originale",
+  "quality.quarantine.option.QUARANTINE_CHANNEL": "Solo con l'operazione dedicata «Sposta in quarantena»; la merce spostata viene registrata come non conforme",
+  "quality.quarantine.defaultTag": "Predefinito di sistema",
+  "quality.quarantine.warehouseLabel": "Magazzino di quarantena",
+  "quality.quarantine.warehousePlaceholder": "Non impostato",
+  "quality.quarantine.notSetNote": "Nessun magazzino di quarantena impostato; nessuno spostamento eseguito. La merce trattenuta resta dove si trova e il sistema non sceglie mai un magazzino al posto vostro.",
+  "quality.quarantine.save": "Salva",
+  "quality.quarantine.saved": "Salvato",
+  "quality.quarantine.readonly": "Solo il super amministratore dello stabilimento o l'amministratore dei permessi può modificarlo"
 }

@@ -127,7 +127,8 @@ class CcpDeviationHoldScopePostgresContractTest {
     void seed() {
         jdbc.execute("DO $$ DECLARE r record; BEGIN FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
                 + "WHERE contype = 'f' AND conrelid::regclass::text IN ('production_batches', 'batch_lineage_edges', "
-                + "'haccp_monitoring_records') LOOP "
+                + "'haccp_monitoring_records', 'production_reports', 'semi_finished_inventory', "
+                + "'semi_finished_inventory_transactions') LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         // 与迁移 V20261202_31 同一行: 全局默认 WHOLE_PLAN (STRING)
         if (jdbc.queryForObject("SELECT count(*) FROM factory_thresholds WHERE factory_id = '*' AND threshold_key = ?",
@@ -237,6 +238,24 @@ class CcpDeviationHoldScopePostgresContractTest {
     }
 
     @Test
+    @DisplayName("F-1: 只扣出事这一批 + 偏离只有批号没有生产批次 id: 别的批次建行、出事批也入过账的半成品行要扣; 只被别的批次入账的不扣")
+    void affectedBatchOnlyWithOnlyABatchNumberHoldsSemiRowsTheIncidentBatchPostedInto() {
+        thresholdWriter.upsert(factory, KEY, "AFFECTED_BATCH_ONLY");
+        long shared = semiRow("SEMI-SHARED-" + factory, pbOther);
+        long otherOnly = semiRow("SEMI-OTHER-" + factory, pbOther);
+        post(shared, pbOther);
+        post(shared, pbAffected);
+        post(otherOnly, pbOther);
+
+        QcDeviationHold.HoldResult r = hold(lot(pbAffected), null, plan, null);
+
+        assertThat(semiInspection(shared)).as("出事批入过账的行 (建行批次是别的批) 要扣").isEqualTo("PENDING");
+        assertThat(semiInspection(otherOnly)).as("阴性对照: 只被别的批次入账的行不扣").isNull();
+        assertThat(r.semiRows()).isEqualTo(1);
+        assertThat(fgStatus(fgOther)).as("同一次扣留: 别的批次的成品仍不扣 (档位确实生效)").isEqualTo("AVAILABLE");
+    }
+
+    @Test
     @DisplayName("写错的开关值写不进去 (400), 本厂不留行")
     void anUnknownCodeIsRefusedAndNothingIsWritten() {
         assertThatThrownBy(() -> thresholdWriter.upsert(factory, KEY, "AFFECTED"))
@@ -302,6 +321,34 @@ class CcpDeviationHoldScopePostgresContractTest {
         insertRow("batch_lineage_edges", Map.of("id", UUID.randomUUID().toString(), "factory_id", factory,
                 "edge_type", "TEST_LINEAGE", "source_type", "PRODUCTION_BATCH", "source_id", pbId,
                 "target_type", "FINISHED_BATCH", "target_id", fgId));
+    }
+
+    private long semiRow(String no, long createdBy) {
+        insertRow("semi_finished_inventory", Map.of("factory_id", factory, "batch_id", createdBy,
+                "intermediate_batch_no", no, "product_type_id", productTypeId, "is_rework", false,
+                "produced_quantity", 10, "consumed_quantity", 0, "available_quantity", 10, "unit", "kg",
+                "status", "AVAILABLE"));
+        // @Version 列可空: 不给就是 null, 扣留更新这一行时 Hibernate 递增版本会 NPE
+        jdbc.update("UPDATE semi_finished_inventory SET version = 0 WHERE factory_id = ? AND intermediate_batch_no = ?",
+                factory, no);
+        return jdbc.queryForObject("SELECT id FROM semi_finished_inventory WHERE factory_id = ? AND intermediate_batch_no = ?",
+                Long.class, factory, no);
+    }
+
+    /** 生产批次 pb 的一条报工入了 semiId 这一行 (IN 流水挂报工 id): 跨批次累加的 App 半成品行就是这样被别的批次入账的。 */
+    private void post(long semiId, long pb) {
+        String marker = "RPT-" + UUID.randomUUID();
+        insertRow("production_reports", Map.of("factory_id", factory, "batch_id", pb, "report_type", "YIELD",
+                "report_mode", "MODE_1", "notes", marker));
+        Long reportId = jdbc.queryForObject("SELECT id FROM production_reports WHERE factory_id = ? AND notes = ?",
+                Long.class, factory, marker);
+        insertRow("semi_finished_inventory_transactions", Map.of("factory_id", factory, "semi_finished_id", semiId,
+                "txn_type", "IN", "source_type", "PRODUCTION_REPORT", "quantity", 5, "report_id", reportId,
+                "created_at", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now())));
+    }
+
+    private String semiInspection(long id) {
+        return jdbc.queryForObject("SELECT inspection_status FROM semi_finished_inventory WHERE id = ?", String.class, id);
     }
 
     private String fgStatus(String id) {

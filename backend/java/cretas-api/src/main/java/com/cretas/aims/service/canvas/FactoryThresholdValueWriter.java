@@ -36,22 +36,47 @@ public class FactoryThresholdValueWriter {
         }
         ThresholdKeyCatalog.validateAndCategorize(key);
         if (value == null || value.isBlank() || value.length() > 100) {
-            throw new BusinessException(400, "阈值必须填写，且不能超过100字");
+            throw new BusinessException(400, "阈值必须填写，且不能超过100字")
+                    .withHint("请填写一个不超过 100 字的值后再保存")
+                    .withSeverity("warning")
+                    .withHintTarget(key);
         }
-        // 与业务阈值页保存走同一道语义校验: 开关类 key 只认登记的代码 (打错字读取方会静默按默认/最严)
+        validateValue(key, value, valueType(factoryId, key), key);
+    }
+
+    /**
+     * 一个值能不能写进 key 这一行: 开关类只认登记的代码 ({@link ThresholdKeys#validateSemantics}), 数字类要能按登记类型解析。
+     * <b>所有</b>改阈值值的入口共用这一道 (配置页开关卡片 / 建厂 AI 经 {@link #upsert}; 通用阈值页的新建、改值、改默认值、
+     * 按类别重置直接调本方法 —— F1 审查 F-4: 以前通用页改默认值不校验, 重置会把非法默认值写回)。
+     * 400 带 hint 与 hintTarget (F-3)。
+     *
+     * @param field 前端要高亮的字段名
+     */
+    public static void validateValue(String key, String value, ThresholdValueType type, String field) {
+        if (value == null) {
+            return;
+        }
         String semantic = ThresholdKeys.validateSemantics(key, value.trim());
         if (semantic != null) {
-            throw new BusinessException(400, semantic);
+            throw new BusinessException(400, semantic)
+                    .withHint("请从可选值里选一个再保存")
+                    .withSeverity("warning")
+                    .withHintTarget(field);
         }
-        ThresholdValueType type = valueType(factoryId, key);
+        if (type == null) {
+            return;
+        }
         try {
             switch (type) {
-                case INTEGER -> Integer.parseInt(value);
-                case DECIMAL, DOUBLE -> new BigDecimal(value);
+                case INTEGER -> Integer.parseInt(value.trim());
+                case DECIMAL, DOUBLE -> new BigDecimal(value.trim());
                 case STRING -> { }
             }
         } catch (NumberFormatException failure) {
-            throw new BusinessException(400, "阈值“" + key + "”不符合已登记的数字类型");
+            throw new BusinessException(400, "阈值“" + key + "”的 " + field + " (" + value + ") 不符合已登记的数字类型 (" + type + ")")
+                    .withHint("请填写数字后再保存")
+                    .withSeverity("warning")
+                    .withHintTarget(field);
         }
     }
 

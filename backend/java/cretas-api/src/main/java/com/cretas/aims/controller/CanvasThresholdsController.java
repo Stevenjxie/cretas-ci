@@ -6,6 +6,7 @@ import com.cretas.aims.entity.canvas.FactoryThreshold;
 import com.cretas.aims.entity.canvas.ThresholdCategory;
 import com.cretas.aims.entity.canvas.ThresholdValueType;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.canvas.FactoryThresholdValueWriter;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.repository.canvas.FactoryThresholdRepository;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
@@ -16,7 +17,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -251,10 +251,8 @@ public class CanvasThresholdsController {
 
         ThresholdCategory cat = parseCategory(category);
         ThresholdValueType type = parseValueType(valueType);
-        validateValueAgainstType(thresholdValue, type, "thresholdValue");
-        validateValueAgainstType(defaultValue, type, "defaultValue");
-        validateKeySemantics(thresholdKey, thresholdValue, "thresholdValue");
-        validateKeySemantics(thresholdKey, defaultValue, "defaultValue");
+        FactoryThresholdValueWriter.validateValue(thresholdKey, thresholdValue, type, "thresholdValue");
+        FactoryThresholdValueWriter.validateValue(thresholdKey, defaultValue, type, "defaultValue");
 
         FactoryThreshold t = FactoryThreshold.builder()
                 .factoryId(factoryId)
@@ -317,13 +315,13 @@ public class CanvasThresholdsController {
                         .withSeverity("warning")
                         .withHintTarget("thresholdValue");
             }
-            validateValueAgainstType(newValue, t.getValueType(), "thresholdValue");
-            validateKeySemantics(t.getThresholdKey(), newValue, "thresholdValue");
+            FactoryThresholdValueWriter.validateValue(t.getThresholdKey(), newValue, t.getValueType(), "thresholdValue");
             t.setThresholdValue(newValue);
         }
         if (body.containsKey("defaultValue")) {
             String newDefault = required(body, "defaultValue");
-            validateValueAgainstType(newDefault, t.getValueType(), "defaultValue");
+            // F1 审查 F-4: 默认值也走同一道校验 (以前只查类型, 开关类可写进打错的代码, 按类别重置时再被写回值)
+            FactoryThresholdValueWriter.validateValue(t.getThresholdKey(), newDefault, t.getValueType(), "defaultValue");
             t.setDefaultValue(newDefault);
         }
         if (body.containsKey("description")) {
@@ -399,17 +397,35 @@ public class CanvasThresholdsController {
         List<FactoryThreshold> rows = repository
                 .findByFactoryIdAndCategoryOrderByThresholdKey(factoryId, cat);
         int updated = 0;
+        List<String> kept = new java.util.ArrayList<>();
         for (FactoryThreshold t : rows) {
-            if (!Objects.equals(t.getThresholdValue(), t.getDefaultValue())) {
-                t.setThresholdValue(t.getDefaultValue());
-                repository.save(t);
-                resolver.invalidate(factoryId, t.getThresholdKey());
-                updated++;
+            if (Objects.equals(t.getThresholdValue(), t.getDefaultValue())) {
+                continue;
             }
+            // F1 审查 F-4: 工厂自己做的业务选择 (扣留范围 / 隔离仓移库方式) 不随「按类别重置」静默改回默认, 回执里列出来
+            if (ThresholdKeys.RESET_PRESERVED_KEYS.contains(t.getThresholdKey())) {
+                kept.add(t.getThresholdKey());
+                continue;
+            }
+            // 写回的默认值同样过写入口的校验; 不合法 (历史脏数据) 不写, 列出来让人去改
+            try {
+                FactoryThresholdValueWriter.validateValue(t.getThresholdKey(), t.getDefaultValue(), t.getValueType(),
+                        "defaultValue");
+            } catch (BusinessException invalidDefault) {
+                kept.add(t.getThresholdKey());
+                continue;
+            }
+            t.setThresholdValue(t.getDefaultValue());
+            repository.save(t);
+            resolver.invalidate(factoryId, t.getThresholdKey());
+            updated++;
         }
-        log.info("reset-to-default: factoryId={}, category={}, updated={}", factoryId, category, updated);
-        return ApiResponse.success(
-                "已重置 " + updated + " 个阈值到默认值 (category=" + category + ")", updated);
+        log.info("reset-to-default: factoryId={}, category={}, updated={}, kept={}", factoryId, category, updated, kept);
+        String message = "已重置 " + updated + " 个阈值到默认值 (category=" + category + ")";
+        if (!kept.isEmpty()) {
+            message += "; 以下工厂选择未重置, 如需改回默认请到对应设置里改: " + String.join(", ", kept);
+        }
+        return ApiResponse.success(message, updated);
     }
 
     // ==================== Helpers ====================
@@ -516,36 +532,5 @@ public class CanvasThresholdsController {
         }
     }
 
-    /**
-     * 值类型预校验: thresholdValue 必须可被 valueType 解析, 否则抛 400.
-     * 防止存入"NaN" / "abc" 这类 service 层 parse 时崩溃的值。
-     */
-    /** 岗位名单 / 信用模式这类带语义的 key: 打错岗位码或模式名当场拒绝, 不让它静默变成「只有厂长」。 */
-    private static void validateKeySemantics(String thresholdKey, String value, String fieldName) {
-        String error = ThresholdKeys.validateSemantics(thresholdKey, value);
-        if (error != null) {
-            throw new BusinessException(400, error)
-                    .withHint("请改正后再保存")
-                    .withSeverity("warning")
-                    .withHintTarget(fieldName);
-        }
-    }
-
-    private static void validateValueAgainstType(String value, ThresholdValueType type, String fieldName) {
-        if (value == null) return;
-        try {
-            switch (type) {
-                case INTEGER -> Integer.parseInt(value);
-                case DECIMAL -> new BigDecimal(value);
-                case DOUBLE -> Double.parseDouble(value);
-                case STRING -> { /* 任意字符串都合法 */ }
-            }
-        } catch (NumberFormatException e) {
-            throw new BusinessException(400,
-                    fieldName + " (" + value + ") 不能解析为 " + type)
-                    .withHint("请检查值的格式")
-                    .withSeverity("warning")
-                    .withHintTarget(fieldName);
-        }
-    }
+    // 值类型 + 带语义 key (岗位名单 / 信用模式 / 开关代码) 的校验统一在 FactoryThresholdValueWriter.validateValue (F1 审查 F-4)
 }

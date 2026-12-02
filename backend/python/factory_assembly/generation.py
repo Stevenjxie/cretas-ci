@@ -1133,6 +1133,10 @@ _SWITCH_INSPECTION = re.compile('质检表里次要项不合格怎么判[：:][ 
 
 _SWITCH_CCP_HOLD = re.compile('关键控制点出偏离又分不出工序时扣多少货[：:][ \t]*([^\n]*)')
 
+_SWITCH_QUARANTINE_MOVE = re.compile('出了问题被扣着的成品挪不挪进隔离仓[：:][ \t]*([^\n]*)')
+
+_QUARANTINE_WAREHOUSE = re.compile('哪个仓是隔离仓[：:][ \t]*([^\n]*)')
+
 _SWITCH_SALES_CANCEL = re.compile('财务批准后的销售订单还能不能取消[：:][ \t]*([^\n]*)')
 
 _SWITCH_OVER_RECEIVE = re.compile('成品入库实收比报工多怎么办[：:][ \t]*([^\n]*)')
@@ -1152,6 +1156,7 @@ _FACTORY_SWITCHES = (
     (_SWITCH_SHORTAGE_CLOSE, 'shortage.case.close_mode', (('补齐后系统自动关闭并留痕', 'AUTO'), ('补齐后由生产主管手工关闭', 'MANUAL'))),
     (_SWITCH_INSPECTION, 'quality.inspection.fail_scope', (('任一项不合格整张都算不合格', 'ANY_ITEM'), ('次要项不合格交质量经理决定', 'MINOR_FOR_REVIEW'), ('只有关键项不合格整张才算不合格', 'CRITICAL_ONLY'))),
     (_SWITCH_CCP_HOLD, 'quality.ccp_deviation.hold_scope', (('整个计划的货都扣下待检', 'WHOLE_PLAN'), ('只扣出事那一批和用它做出来的货', 'AFFECTED_BATCH_ONLY'))),
+    (_SWITCH_QUARANTINE_MOVE, 'quality.hold.quarantine_move_mode', (('不挪，原地扣着等处理', 'BLOCK'), ('可以挪进隔离仓，挪过去仍按原来的扣留记着', 'INHERIT_AND_ALLOW'), ('只能走「移入隔离仓」专门操作，挪进去就记成不合格', 'QUARANTINE_CHANNEL'))),
     (_SWITCH_SALES_CANCEL, 'sales.order.cancel_after_approval', (('能取消，要写原因', '1'), ('不能取消，只能走驳回或退款', '0'))),
     (_SWITCH_OVER_RECEIVE, _OVER_RECEIVE_KEY, (('不允许多收', 'BLOCK'), ('多收不超过一定比例可以收', 'WITHIN_RATE'), ('可以多收，但要写原因', 'ALWAYS_WITH_REASON'))),
     (_SWITCH_URGENT, 'production.urgent_insert.always_approval', (('一律审批', '1'), ('只有影响大的才审批', '0'))),
@@ -1188,6 +1193,17 @@ def _factory_switch_thresholds(description: str):
             else:
                 skipped.append('允许多收的比例:' + ans)
     return (out, skipped)
+
+def _quarantine_warehouse(description: str):
+    """QC-F4-QUARANTINE-WH-1202「哪个仓是隔离仓」: 原样透传客户说的存放区名字/编号, 不理解句意;
+    由 Java 侧按编号/名字精确对照, 对不上在校验阶段报出来 (⛔ 不替工厂挑仓)。没说/没有/按系统默认 = None。"""
+    m = _QUARANTINE_WAREHOUSE.search(description or '')
+    if not m:
+        return None
+    ans = m.group(1).strip()
+    if not ans or ans in ('没有', '不用', '不说', '暂不设', '按系统默认'):
+        return None
+    return ans
 
 def _merge_switch_thresholds(model_thresholds, switch_items):
     """模型输出的阈值 + 用户回答解析出的开关。开关 key 一律先从模型输出里剔掉, 再写入用户回答的值:
@@ -1430,6 +1446,12 @@ async def generate_configuration(request: FactoryInitRequest):
         if _merged or 'thresholds' in parsed['suggestedData']:
             parsed['suggestedData']['thresholds'] = _merged
         logger.info('Factory init: 厂规开关(问到的)=%s', switch_items)
+        _quarantine = _quarantine_warehouse(request.factory_description)
+        if _quarantine:
+            parsed['suggestedData']['quarantineWarehouse'] = _quarantine
+        else:
+            parsed['suggestedData'].pop('quarantineWarehouse', None)
+        logger.info('Factory init: 隔离仓(问到的)=%s', _quarantine)
         if switch_skipped:
             parsed['notBuilt'] = (parsed.get('notBuilt') or []) + _not_built('模块开关', switch_skipped, '这条多收比例没对上「已选按比例多收」或不是一个 0-100 的百分数', '先在上一题选「多收不超过一定比例可以收」，再说像「5%」这样的比例；也可以建完厂在业务阈值里补')
         policy_skipped = _product_policy(request.factory_description, parsed['suggestedData'].get('productTypes'))

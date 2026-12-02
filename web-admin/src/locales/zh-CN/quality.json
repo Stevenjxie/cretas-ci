@@ -1038,5 +1038,17 @@
   "quality.holdScope.defaultTag": "系统默认",
   "quality.holdScope.save": "保存",
   "quality.holdScope.saved": "已保存",
-  "quality.holdScope.readonly": "只有工厂超级管理员或权限管理员能修改"
+  "quality.holdScope.readonly": "只有工厂超级管理员或权限管理员能修改",
+  "quality.quarantine.title": "出了问题被扣着的成品挪不挪进隔离仓",
+  "quality.quarantine.desc": "只管已经被扣下的成品（待检、不合格、偏离、召回）。挪进隔离仓后货仍然扣着，不能发货也不能再调拨。",
+  "quality.quarantine.option.BLOCK": "不挪，原地扣着等处理",
+  "quality.quarantine.option.INHERIT_AND_ALLOW": "可以挪进隔离仓，挪过去仍按原来的扣留记着",
+  "quality.quarantine.option.QUARANTINE_CHANNEL": "只能走「移入隔离仓」专门操作，挪进去就记成不合格",
+  "quality.quarantine.defaultTag": "系统默认",
+  "quality.quarantine.warehouseLabel": "哪个仓是隔离仓",
+  "quality.quarantine.warehousePlaceholder": "还没指定",
+  "quality.quarantine.notSetNote": "未设置隔离仓，未移库：扣着的货只能原地扣着，系统不会替你挑仓库。",
+  "quality.quarantine.save": "保存",
+  "quality.quarantine.saved": "已保存",
+  "quality.quarantine.readonly": "只有工厂超级管理员或权限管理员能修改"
 }

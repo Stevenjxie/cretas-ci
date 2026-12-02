@@ -87,6 +87,7 @@ public class FactoryWarehouseDefaultController {
             if (spec.getPurpose() == null) {
                 throw new BusinessException(400, "purpose 不能为空").withCode("WAREHOUSE_DEFAULT_INVALID");
             }
+            rejectQuarantine(spec.getPurpose());
             if (spec.getWarehouseId() == null || spec.getWarehouseId().isBlank()) {
                 throw new BusinessException(400, "warehouseId 不能为空").withCode("WAREHOUSE_DEFAULT_INVALID");
             }
@@ -140,6 +141,7 @@ public class FactoryWarehouseDefaultController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable WarehouseDefaultPurpose purpose) {
 
+        rejectQuarantine(purpose);
         defaultRepository.findByFactoryIdAndPurposeAndDeletedAtIsNull(factoryId, purpose)
                 .ifPresent(entity -> {
                     entity.setDeletedAt(LocalDateTime.now());
@@ -150,6 +152,19 @@ public class FactoryWarehouseDefaultController {
     }
 
     // ==================== helpers ====================
+
+    /**
+     * QC-F4-QUARANTINE-WH-1202: 隔离仓只有一个写入口 ({@code QuarantineSettingsService#designateQuarantineWarehouse},
+     * 配置页「质量扣留设置」与建厂 AI 共用); 这里只读, 不另开一条写路。
+     */
+    private static void rejectQuarantine(WarehouseDefaultPurpose purpose) {
+        if (purpose == WarehouseDefaultPurpose.QUARANTINE_DEFAULT) {
+            throw new BusinessException(400, "隔离仓不在默认仓路由里设置")
+                    .withCode("WAREHOUSE_DEFAULT_QUARANTINE_ELSEWHERE")
+                    .withHint("请到「业务阈值 → 质量扣留设置」指定或取消隔离仓")
+                    .withHintTarget("purpose");
+        }
+    }
 
     private List<DefaultSpec> resolveSpecs(UpsertRequest req) {
         if (req == null) {

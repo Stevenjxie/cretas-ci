@@ -72,6 +72,10 @@ public class FactoryBuildApplyValidator {
     @Autowired
     private AssemblyThresholdWriter assemblyThresholdWriter;
 
+    /** QC-F4-QUARANTINE-WH-1202: 只在客户回答了「哪个仓是隔离仓」时才用。 */
+    @Autowired(required = false)
+    private FactoryBuildQuarantineStep quarantineStep;
+
     private static final Map<String, String> STORAGE_LABELS = Map.of(
             "fresh", "新鲜", "frozen", "冻货", "dry", "干货", "normal", "常温");
 
@@ -139,6 +143,14 @@ public class FactoryBuildApplyValidator {
             checkPolicy(problems, factoryId, req.getSuggestedData().getPolicy());
             checkThresholds(problems, factoryId, req.getSuggestedData().getThresholds());
             checkWarehouses(problems, req.getSuggestedData().getWarehouses());
+            if (FactoryBuildQuarantineStep.answer(req.getSuggestedData()) != null) {
+                String quarantineProblem = quarantineStep == null
+                        ? "隔离仓设置当前不可用, 请建完厂到「业务阈值 → 质量扣留设置」里指定"
+                        : quarantineStep.problem(factoryId, req.getSuggestedData());
+                if (quarantineProblem != null) {
+                    problems.add(quarantineProblem);
+                }
+            }
             checkCodeSegments(problems, req.getSuggestedData().getCodeSegments());
             checkAlerts(problems, req.getSuggestedData().getAlerts());
             checkMetricWatches(problems, req.getSuggestedData().getMetricWatches());
