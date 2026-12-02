@@ -312,6 +312,9 @@ class LocalePostgresRepositoryQueryValidationTest {
         settings.save(FactorySettings.builder().factoryId(WEIMEI).language("zh-CN").currency("EUR").build());
         settings.save(FactorySettings.builder().factoryId(OTHER).language("zh-CN").build());
         jdbc.execute("ALTER TABLE users DROP COLUMN preferred_language");
+        // Hibernate-built schema has no DB defaults; prod gets this one from V20261201_40 (B285-N1). The locale
+        // migration inserts settings rows for factories that have none, so mirror the production default here.
+        jdbc.execute("ALTER TABLE factory_settings ALTER COLUMN wip_overflow_offsets_other_orders SET DEFAULT FALSE");
         String localeMigrationVersion = "20261122.01";
         var result = Flyway.configure().dataSource(dataSource).schemas(SCHEMA)
                 .locations("classpath:db/flyway").baselineOnMigrate(true).baselineVersion("20261121.02")

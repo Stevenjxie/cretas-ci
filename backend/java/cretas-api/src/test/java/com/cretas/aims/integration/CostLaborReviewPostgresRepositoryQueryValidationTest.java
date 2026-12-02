@@ -190,8 +190,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
             }))
     @Import({CostLaborReviewService.class, CostLaborRateRuleService.class, CostLaborReviewExport.class, CostLaborImportService.class,
             CostLaborImportWorkbook.class, CostLaborImportToken.class, ProductionCostConsistency.class,
-            FinishedGoodsReservationLock.class, LoggableAspect.class, OperationLogServiceImpl.class,
-            com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class})
+            FinishedGoodsReservationLock.class, LoggableAspect.class, OperationLogServiceImpl.class})
     @EnableAspectJAutoProxy(proxyTargetClass = true)
     @EnableAsync
     static class JpaConfig {
@@ -209,6 +208,12 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
         @Bean
         org.springframework.core.task.SimpleAsyncTaskExecutor operationAuditExecutor() {
             return new org.springframework.core.task.SimpleAsyncTaskExecutor("labor-audit-test-");
+        }
+
+        // B325: ProductionPlanServiceImpl field-injects the recall guard; this labor-cost context never touches recall paths.
+        @Bean
+        com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard() {
+            return mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class);
         }
 
         @Bean
