@@ -248,8 +248,9 @@ class ApprovalActionExecuteToolIdentityContractTest {
         JsonNode result = run(BUYER_MANAGER, "procurement_manager", approve(",\"notes\":\"同意\",\"userId\":11"));
 
         assertThat(result.path("success").asBoolean()).as(result.toString()).isTrue();
-        verify(sales).applyWorkflowAction(FACTORY, "po-1", "inst-1", BUYER_MANAGER, "procurement_manager",
-                ApprovalHistory.HistoryAction.APPROVE, "同意");
+        // SEC-XT-FOLLOW F6: 带上看到的节点进锁内核对
+        verify(sales).applyWorkflowActionAtNode(FACTORY, "po-1", "inst-1", BUYER_MANAGER, "procurement_manager",
+                "a1", ApprovalHistory.HistoryAction.APPROVE, "同意");
         verify(orders, never()).save(any());
     }
 
