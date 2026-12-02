@@ -40,6 +40,9 @@ ALLOWED = {
     ("common/llm_router.py", "_REGISTRY_AUDIT_PROBE"),
     ("common/llm_router.py", "_B_ACCOUNT_NAMES"),  # 计费闸据此把 B 限在白名单
     ("common/llm_router.py", "_Q1_B_FALLBACK_ORDER"),  # 12-01 Q1: 4 槽备用, 放不放行仍只看白名单
+    # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 阿里云参数表(关思考、去 json_object、kimi 温度)要登记 B,
+    # 否则 B 的请求从不下发 enable_thinking=false。型号仍只能来自 DECISION_ALIYUN_ALLOWLIST。
+    ("common/llm_router.py", "_ALIYUN_ACCOUNTS"),
 }
 
 
@@ -168,6 +171,14 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     aliyun = {p for p in pairs if p[0].startswith("aliyun")}
     assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
     assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA)
+    # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 识图槽不用 B; 聊天槽(经营报告)有 B 白名单兜底 ——
+    # A/C 其余型号 403 时不再整链用光。(到期型号由到期闸建链时剔掉, 见 test_ai_report_model_unavail_1202)
+    for slot, chain in llm_router.SLOT_MODELS.items():
+        b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
+        assert all(llm_router._in_decision_allowlist(p) for p in b_pairs), (slot, b_pairs)
+        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+            assert b_pairs == [], slot
+    assert [p for p in llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] if p[0] == "aliyun_b_vl"]
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     # 阳性对照
     assert _offenders([("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_b_vl", "x"), ("aliyun_a_vl", "qwen4-max")]) == [

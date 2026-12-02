@@ -1778,7 +1778,10 @@ def local_tier_status() -> List[Dict[str, object]]:
 
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
-    SLOT.CHAT: _CHAT_ALIYUN_ORDER + _FAST_TEXT_POOL,
+    # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。12-01 起 C qwen3.8-max-0902 到期(到期闸建链时剔掉)、
+    # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
+    # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
+    SLOT.CHAT: _CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
     SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
@@ -1985,6 +1988,8 @@ SLOT_MODELS: Dict[SLOT, List[Tuple[str, str]]] = {s: _build_chain(s) for s in SL
 # toggle (skipped). json_object (CHART/MAPPER) needs enable_thinking=false + "json"
 # in the prompt + no max_tokens (truncation = parse fail).
 # ═══════════════════════════════════════════════════════════════════════════
+_ALIYUN_KIMI_K3_TEMPERATURES: frozenset = frozenset({0, 0.0, 1, 1.0})
+
 _ALIYUN_ACCOUNTS: frozenset = frozenset({
     "aliyun_a", "aliyun_a_deepseek",
     # 🔴 2026-09-15: VL 三账号(#793 新增)漏登 ⇒ `_apply_slot_params` 对 SLOT.VL
@@ -1992,6 +1997,8 @@ _ALIYUN_ACCOUNTS: frozenset = frozenset({
     #    实测 389–1048 个 reasoning token, 6–14s, 尾部 >30s 撞三次超时 → 502。
     #    同图关思考 2.6–4.2s。形态 B: 槽 profile 写了「关」, 账号表没接上。
     "aliyun_a_vl", "aliyun_c_vl",
+    # AI-REPORT-MODEL-UNAVAIL-1202: B(11-30 恢复)漏登 ⇒ B 的请求从不下发 enable_thinking=false / 不去 json_object。
+    "aliyun_b_vl",
 })
 
 # 2026-11-25 (B467) 47 实测: DeepSeek V4.1 在 temperature=0 时返回的 top_logprobs 是「首选 0.0, 其余 -9999」,
@@ -2189,6 +2196,11 @@ def _apply_slot_params(slot: SLOT, account: str, model: str,
         p.pop("response_format", None)
     if is_aliyun and p.get("logprobs") and model in _LOGPROB_UNIT_TEMPERATURE_MODELS:
         p["temperature"] = 1
+    # AI-REPORT-MODEL-UNAVAIL-1202 (12-02 47 实测): 阿里云 kimi-k3 只收 temperature 0 / 1.0(不传也 200);
+    # 0.4 直接 400 ⇒ 问数解读等传 0.4 的调用每次都白走一跳。其它值不传, 用模型默认。
+    if (is_aliyun and model.startswith("kimi-k3") and "temperature" in p
+            and p["temperature"] not in _ALIYUN_KIMI_K3_TEMPERATURES):
+        p.pop("temperature")
     if "seed" in prof and is_aliyun:
         p.setdefault("seed", prof["seed"])
     # Ark: translate the slot's thinking intent into Ark's own field. Only when the

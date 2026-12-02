@@ -412,17 +412,31 @@ def _write_request(value: dict, write_options: Optional[Dict[str, str]]) -> Opti
     return WriteRequest(code if isinstance(code, str) and code in write_options else None)
 
 
+_JSON_FENCE = re.compile(r"\A\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*\Z", re.DOTALL | re.IGNORECASE)
+
+
+def _unfenced(content: str) -> str:
+    """输出格式容错, 不碰句意: 整段被一层 markdown 代码围栏包住时取里面的 JSON。
+    AI-REPORT-MODEL-UNAVAIL-1202 47 实测: B qwen4-max 带写操作目录时回 '```json\\n{"purpose": "CURRENT"}\\n```'。"""
+    match = _JSON_FENCE.match(content or "")
+    return match.group(1) if match else content
+
+
 def parse_request_purpose(content: str, write_options: Optional[Dict[str, str]] = None
                           ) -> Optional[Union[RequestPurpose, WriteRequest]]:
     try:
-        value = json.loads(content)
+        value = json.loads(_unfenced(content))
         if not isinstance(value, dict):
             return None
         if set(value) <= {"purpose", "write_intent_code"}:
             write = _write_request(value, write_options)
             if write is not None:
                 return write
-        return RequestPurpose(value["purpose"]) if set(value) == {"purpose"} else None
+        keys = set(value)
+        if write_options is not None and value.get("write_intent_code", "absent") is None:
+            # 带写操作目录的轮次, 非写请求附带 "write_intent_code": null 与只有 purpose 等价; 其余多余字段照旧无效。
+            keys.discard("write_intent_code")
+        return RequestPurpose(value["purpose"]) if keys == {"purpose"} else None
     except (ValueError, TypeError):
         return None
 
