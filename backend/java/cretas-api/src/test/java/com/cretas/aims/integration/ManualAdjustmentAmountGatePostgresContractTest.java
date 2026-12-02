@@ -151,6 +151,10 @@ class ManualAdjustmentAmountGatePostgresContractTest {
         @Bean com.cretas.aims.repository.inventory.PaymentRequestRepository requests() {
             return mock(com.cretas.aims.repository.inventory.PaymentRequestRepository.class);
         }
+        /** Manual adjustments check the accounting period (lazy dependency of ArApServiceImpl); every period is open. */
+        @Bean com.cretas.aims.service.finance.AccountingPeriodService accountingPeriods() {
+            return mock(com.cretas.aims.service.finance.AccountingPeriodService.class);
+        }
     }
 
     @DynamicPropertySource
