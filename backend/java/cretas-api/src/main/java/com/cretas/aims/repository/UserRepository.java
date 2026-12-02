@@ -417,6 +417,10 @@ public interface UserRepository extends JpaRepository<User, Long>, UserAdministr
      */
     List<User> findByIdIn(Collection<Long> ids);
 
+    /**
+     * 批量查询本厂用户 (SEC-APPROVER-MODEL-1201): 审批/申请人姓名回读只认本厂 users,
+     * 别厂或平台账号的同号编号查不到。
+     */
     List<User> findByFactoryIdAndIdIn(String factoryId, Collection<Long> ids);
 
     /**

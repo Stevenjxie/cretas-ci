@@ -163,7 +163,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 decisionAuditLogRepository.findQualityPendingApprovals(factoryId);
 
         // 使用批量加载方法解决 N+1 查询问题
-        return batchEnrichAndConvertToDTOs(pendingApprovals);
+        return batchEnrichAndConvertToDTOs(factoryId, pendingApprovals);
     }
 
     @Override
@@ -301,7 +301,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                         com.cretas.aims.security.ActorIdentityGuard.actingActorType(requesterId));
 
         // 使用批量加载方法解决 N+1 查询问题
-        return batchEnrichAndConvertToDTOs(myRequests);
+        return batchEnrichAndConvertToDTOs(factoryId, myRequests);
     }
 
     @Override
@@ -314,7 +314,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                         com.cretas.aims.security.ActorIdentityGuard.actingActorType(approverId));
 
         // 使用批量加载方法解决 N+1 查询问题
-        return batchEnrichAndConvertToDTOs(myApprovals);
+        return batchEnrichAndConvertToDTOs(factoryId, myApprovals);
     }
 
     // ==================== 私有辅助方法 ====================
@@ -323,7 +323,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
      * 批量转换审计日志为DTO - 解决 N+1 查询问题
      * 预先批量加载所有关联实体，避免在循环中逐条查询
      */
-    private List<SpecialApprovalDTO> batchEnrichAndConvertToDTOs(List<DecisionAuditLog> auditLogs) {
+    private List<SpecialApprovalDTO> batchEnrichAndConvertToDTOs(String factoryId, List<DecisionAuditLog> auditLogs) {
         if (auditLogs.isEmpty()) {
             return Collections.emptyList();
         }
@@ -334,14 +334,19 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
+        // SEC-APPROVER-MODEL-1201: 只有没存姓名的行才回查 users 补名字。存了姓名的 (含平台账号审批,
+        // 写入时一律存「平台管理员#编号」) 不按编号查 users —— approver_id 不带主体类型, 平台编号可能与工厂用户撞号。
         Set<Long> userIds = auditLogs.stream()
                 .flatMap(log -> {
                     List<Long> ids = new ArrayList<>();
-                    // R6: 只有工厂账号的编号能回查 users; 平台账号的名字取日志里存的名字
-                    if (log.getExecutorId() != null && isFactoryUser(log.getExecutorActorType())) {
+                    // R6 (main): 只有工厂账号的编号能回查 users; 平台账号的名字取日志里存的名字。
+                    // SEC-APPROVER-MODEL-1201: 存了姓名的行也不回查 (写入时已存), 只给没存姓名的旧行补名字。
+                    if (log.getExecutorId() != null && isFactoryUser(log.getExecutorActorType())
+                            && isBlank(log.getExecutorName())) {
                         ids.add(log.getExecutorId());
                     }
-                    if (log.getApproverId() != null && isFactoryUser(log.getApproverActorType())) {
+                    if (log.getApproverId() != null && isFactoryUser(log.getApproverActorType())
+                            && isBlank(log.getApproverName())) {
                         ids.add(log.getApproverId());
                     }
                     return ids.stream();
@@ -365,10 +370,10 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 : productionBatchRepository.findByIdIn(batchIds).stream()
                     .collect(Collectors.toMap(ProductionBatch::getId, b -> b));
 
-        // 4. 批量查询用户
+        // 4. 批量查询用户: 只查本厂 (SEC-APPROVER-MODEL-1201), 别厂同号用户不会被读出来当审批人显示
         Map<Long, User> userMap = userIds.isEmpty()
                 ? Collections.emptyMap()
-                : userRepository.findByIdIn(userIds).stream()
+                : userRepository.findByFactoryIdAndIdIn(factoryId, userIds).stream()
                     .collect(Collectors.toMap(User::getId, u -> u));
 
         // 5. 转换为DTO
@@ -438,6 +443,24 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
         return selfDecision;
     }
 
+    /**
+     * 审批行上显示的姓名 (SEC-APPROVER-MODEL-1201): 优先用写入时存下的姓名 (平台账号审批存「平台管理员#编号」);
+     * 只有没存姓名的旧行才用本厂 users 里的同号用户补, 查不到就留空, 不拿别厂或平台撞号的人顶替。
+     */
+    private static String displayName(String storedName, User factoryUser) {
+        if (!isBlank(storedName)) {
+            return storedName;
+        }
+        if (factoryUser == null) {
+            return null;
+        }
+        return !isBlank(factoryUser.getName()) ? factoryUser.getName() : factoryUser.getUsername();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private static String firstNonBlank(String preferred, String fallback) {
         return preferred != null && !preferred.isBlank() ? preferred : fallback;
     }
@@ -458,7 +481,8 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
      */
     private SpecialApprovalDTO enrichAndConvertToDTO(DecisionAuditLog auditLog) {
         // 复用批量方法，避免重复的查询逻辑
-        List<SpecialApprovalDTO> result = batchEnrichAndConvertToDTOs(Collections.singletonList(auditLog));
+        List<SpecialApprovalDTO> result = batchEnrichAndConvertToDTOs(
+                auditLog.getFactoryId(), Collections.singletonList(auditLog));
         return result.isEmpty() ? null : result.get(0);
     }
 
@@ -502,7 +526,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 .requestedActionDescription(actionDescription)
                 .reason(auditLog.getReason())
                 .requesterId(auditLog.getExecutorId())
-                .requesterName(auditLog.getExecutorName())
+                .requesterName(displayName(auditLog.getExecutorName(), requester))
                 .requesterRole(auditLog.getExecutorRole())
                 .requestTime(auditLog.getCreatedAt())
                 .status(auditLog.getApprovalStatus() != null ? auditLog.getApprovalStatus().name() : null)
@@ -511,7 +535,7 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
                 .triggeredRuleName(auditLog.getRuleConfigName())
                 .ruleConfigId(auditLog.getRuleConfigId())
                 .approverId(auditLog.getApproverId())
-                .approverName(auditLog.getApproverName())
+                .approverName(displayName(auditLog.getApproverName(), approver))
                 .approvalTime(auditLog.getApprovedAt())
                 .approvalComment(auditLog.getApprovalComment())
                 .build();
