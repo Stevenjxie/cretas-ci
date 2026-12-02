@@ -8,6 +8,7 @@ import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.common.BusinessLink;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.ReturnOrderStatus;
@@ -17,6 +18,7 @@ import com.cretas.aims.entity.enums.TransferItemType;
 import com.cretas.aims.entity.enums.TransferStatus;
 import com.cretas.aims.entity.enums.TransferType;
 import com.cretas.aims.entity.factory.FactoryStocktake;
+import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.factory.FactoryStocktakeItem;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
@@ -46,6 +48,7 @@ import com.cretas.aims.service.canvas.FactoryThresholdValueWriter;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.discipline.FactoryDisciplinePolicy;
+import com.cretas.aims.service.discipline.FactoryDisciplinePolicy.QuarantineMoveMode;
 import com.cretas.aims.service.factory.FactoryStocktakeService;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.factory.impl.FactoryStocktakeServiceImpl;
@@ -421,6 +424,80 @@ class QuarantineMoveRecallLinkPostgresContractTest {
             return stocktakeRecords.saveAndFlush(stocktake).getId();
         });
         stocktakes.apply(stocktakeId, factory, OPERATOR);
+    }
+
+    // ------------------------------------------------------------------ 审查返修 (R-1 / F-2a / F-3a)
+
+    @Test
+    @DisplayName("R-1: 存量退回批 (RTN- 批号、return_order_item_id 为空, V20261103_66 之前建出) 同样 409, 零写入")
+    void legacyReturnBatchWithoutLineItemIsRefusedToo() {
+        String legacy = finishedGoods.saveAndFlush(defective(stock("RTN-QRL-OLD-" + UUID.randomUUID().toString()
+                .substring(0, 6) + "-1", "6", null))).getId();
+        assertThat(jdbc.queryForObject("SELECT return_order_item_id FROM finished_goods_batches WHERE id = ?",
+                Long.class, legacy)).as("夹具前提: 存量退回批没有退货明细关联").isNull();
+        assertThat(lockedRead(legacy, s -> recall.hasActiveRecall(factory, s))).as("夹具前提: 与召回无关").isFalse();
+        refuseEveryMove(legacy, "6", false);
+    }
+
+    @Test
+    @DisplayName("F-2a: 非 legacy 召回 (FINISHED_GOODS_BATCH 直接关联, 无同号生产批) 在办时两种做法 × 两个入口都 409, "
+            + "零写入; 召回结案 (COMPLETED) 后照常可移")
+    void directFinishedBatchRecallLinkRefusesUntilTheEventCompletes() {
+        String linked = finishedGoods.saveAndFlush(defective(stock("QRL-NL-" + UUID.randomUUID().toString().substring(0, 6),
+                "8", null))).getId();
+        Long eventId = new TransactionTemplate(transactionManager).execute(status -> {
+            RecallEvent event = RecallEvent.builder().factoryId(factory).eventCode("QRL-RC-" + UUID.randomUUID()
+                            .toString().substring(0, 6)).triggerReason("成品召回 (血缘范围)")
+                    .affectedProductCategory("召回移库测试成品").triggerTime(LocalDateTime.now())
+                    .triggeredByUserId(OPERATOR).status("FROZEN").build();
+            entityManager.persist(event);
+            // 与 FactoryRecallService.create 非 legacy 分支写下的关联同形: 事件 → 已确认成品批
+            BusinessLink link = new BusinessLink();
+            link.setFactoryId(factory);
+            link.setOwnerType("RECALL_EVENT");
+            link.setOwnerId(event.getId().toString());
+            link.setLinkType("produce");
+            link.setTargetType("FINISHED_GOODS_BATCH");
+            link.setTargetId(linked);
+            entityManager.persist(link);
+            return event.getId();
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM production_batches WHERE factory_id = ?", Long.class, factory))
+                .as("夹具前提: 没有同号生产批, 只能经直接关联认出").isZero();
+        assertThat(lockedRead(linked, s -> recall.hasActiveRecall(factory, s))).as("夹具前提: 在办召回").isTrue();
+
+        refuseEveryMove(linked, "8", true);
+
+        jdbc.update("UPDATE recall_events SET status = 'COMPLETED' WHERE id = ?", eventId);
+        assertThat(lockedRead(linked, s -> recall.hasActiveRecall(factory, s))).as("结案后不再在办").isFalse();
+        BigDecimal total = totalStock();
+        thresholdWriter.upsert(factory, KEY, "QUARANTINE_CHANNEL");
+        MoveResult moved = moveService.moveHeldFinishedGoods(factory, linked, new BigDecimal("3"), null, OPERATOR);
+        assertMoved(total, moved.transferId(), linked, moved.targetBatchId(), "3", "5");
+    }
+
+    @Test
+    @DisplayName("F-3a: 普通同厂调拨的备注逐字照抄专门通道标记, 调入批报损扣空 → 盘盈仍回到可售 (只认系统 QTN- 单号)")
+    void ordinaryTransferCopyingTheChannelRemarkIsNotTreatedAsQuarantine() {
+        String otherWarehouse = warehouse("WH-B", "成品二库");
+        String source = finishedGoods.saveAndFlush(stock("QRL-CP-" + UUID.randomUUID().toString().substring(0, 6),
+                "6", null)).getId();
+        String ordinary = transfer(source, otherWarehouse, "6");
+        String copied = QuarantineMoveService.transferRemark(QuarantineMoveMode.QUARANTINE_CHANNEL);
+        jdbc.update("UPDATE internal_transfers SET remark = ? WHERE id = ?", copied, ordinary);
+        transferService.confirmTransfer(factory, ordinary, OPERATOR);
+        String target = targetBatch(ordinary);
+        assertThat(jdbc.queryForObject("SELECT remark FROM internal_transfers WHERE id = ?", String.class, ordinary))
+                .as("夹具前提: 备注逐字等于专门通道标记").isEqualTo(copied);
+        assertThat(jdbc.queryForObject("SELECT transfer_number FROM internal_transfers WHERE id = ?", String.class,
+                ordinary)).as("普通调拨单号不是系统 QTN-").doesNotStartWith("QTN-");
+        assertThat(column(target, "status")).isEqualTo("AVAILABLE");
+
+        scrapAll(target, "6");
+        assertThat(column(target, "status")).as("报损扣空").isEqualTo("DEPLETED");
+        stocktakeGain(otherWarehouse, target, "3");
+        assertThat(produced(target)).isEqualByComparingTo("3");
+        assertThat(column(target, "status")).as("照抄备注的普通调入批盘盈回到可售").isEqualTo("AVAILABLE");
     }
 
     // ------------------------------------------------------------------ 共用断言

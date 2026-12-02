@@ -53,13 +53,15 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
 
     /**
      * F4-RECALL-LINK-1202 F-3: 该成品批是否由隔离仓专门通道 (QUARANTINE_CHANNEL) 同厂移入建出。
-     * 判据 = 同厂、已确认、备注为专门通道标记的调拨单, 明细行 targetBatchId 指向它。
+     * 判据 = 同厂、已确认、系统生成的 QTN- 单号 (用户不能指定单号) 且备注为专门通道标记的调拨单, 明细行
+     * targetBatchId 指向它。只看备注会把用户逐字照抄这串备注的普通调拨误判成隔离新批。
      */
     @Query("SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t "
             + "WHERE i.targetBatchId = :targetId AND t.targetFactoryId = :factoryId "
             + "AND t.sourceFactoryId = :factoryId "
             + "AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
-            + "AND t.status = com.cretas.aims.entity.enums.TransferStatus.CONFIRMED AND t.remark = :remark")
+            + "AND t.status = com.cretas.aims.entity.enums.TransferStatus.CONFIRMED "
+            + "AND t.transferNumber LIKE 'QTN-%' AND t.remark = :remark")
     long countQuarantineChannelTransferIns(@Param("factoryId") String factoryId, @Param("targetId") String targetId,
                                            @Param("remark") String remark);
 

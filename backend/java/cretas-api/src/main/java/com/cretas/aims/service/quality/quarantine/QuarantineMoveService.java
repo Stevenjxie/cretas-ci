@@ -109,7 +109,8 @@ public class QuarantineMoveService {
                     .withHintTarget("quantity");
         }
         reservationLock.beforeMultiBatchWrite(factoryId);
-        // F4-RECALL-LINK-1202 (审查 F-4): 隔离仓指定和移库方式在准入锁之后读, 判定与使用之间不留时间窗。
+        // F4-RECALL-LINK-1202 (审查 F-4): 隔离仓指定和移库方式在准入锁之后读, 缩短判定与使用之间的时间窗。
+        //   只是缩短、没有消除: 写入隔离仓指定 / 移库方式的一方不拿这把准入锁 (模式读取还可能走阈值缓存)。
         // 没指定隔离仓 / 开关不让 / 目标不对, 一笔都不动 (此前没有任何写入, 抛出即整体回滚)。
         String quarantine = designatedOrRefuse(factoryId);
         QuarantineMoveMode mode = policy.quarantineMoveMode(factoryId);
