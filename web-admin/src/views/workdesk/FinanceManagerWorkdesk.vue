@@ -493,6 +493,9 @@ const approvalDialogVisible = ref(false);
 const approvalDialogTarget = ref<ApprovalPendingItem | null>(null);
 const approvalSubmitting = ref(false);
 const approvalPreview = ref<ApprovalPreview | null>(null);
+// 每次打开/关闭对话框递增；预览返回时与发起时比对，不一致就丢弃，避免旧单据的预览落进新对话框。
+let approvalDialogSeq = 0;
+watch(approvalDialogVisible, () => { approvalDialogSeq += 1; }, { flush: 'sync' });
 const approvalForm = ref<{
   action: 'APPROVE' | 'REJECT';
   reasonOption: string;
@@ -850,6 +853,7 @@ async function loadPendingApprovals() {
 function openApprovalDialog(target: ApprovalPendingItem, action: 'APPROVE' | 'REJECT') {
   if (!canAct.value) return;
   approvalDialogTarget.value = target;
+  approvalDialogSeq += 1;
   approvalPreview.value = null;
   approvalForm.value = {
     action,
@@ -883,8 +887,13 @@ async function submitApproval() {
     // 两阶段 (照 AIQuery/AiOperationCard 的 TCC 做法): 先 previewOnly 预览, 用户再点确认才带令牌执行。
     const deps = approvalFlowDeps(guard);
     if (!approvalPreview.value) {
-      approvalPreview.value = await requestApprovalPreview(
+      const seq = approvalDialogSeq;
+      const preview = await requestApprovalPreview(
         deps, approvalDialogTarget.value, action, notesText);
+      if (seq !== approvalDialogSeq || !approvalDialogVisible.value
+        || approvalDialogTarget.value?.instanceId !== instanceId
+        || approvalForm.value.action !== action) return;
+      approvalPreview.value = preview;
       return;
     }
     const response = await confirmApprovalPreview(deps, approvalPreview.value);

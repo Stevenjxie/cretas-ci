@@ -58,15 +58,18 @@ export async function requestApprovalPreview(
     || !confirmable.confirmToken || !confirmable.commandDigest || !confirmable.expiresAt) {
     throw new Error(`${reasonOf(response, '未取得审批预览，审批没有执行。')} ${CHECK_HINT}`);
   }
-  const shown = confirmable.previewData;
-  if (shown && ((shown.instanceId !== undefined && shown.instanceId !== target.instanceId)
-    || (shown.action !== undefined && shown.action !== action))) {
+  // 生产的 previewData 是预览 JSON 整体 {success, data:{instanceId, action, message, ...}}，
+  // 业务字段在里面一层；兼容没有外层包装的形状。
+  const raw = confirmable.previewData as Record<string, unknown> | null | undefined;
+  const inner = (raw && typeof raw.data === 'object' && raw.data !== null ? raw.data : raw) as Record<string, unknown> | null | undefined;
+  if (!inner || inner.instanceId !== target.instanceId || inner.action !== action) {
     throw new Error(`预览的单据或动作与所选不一致，审批没有执行。${CHECK_HINT}`);
   }
+  const detail = typeof inner.message === 'string' ? inner.message.trim() : '';
   return {
     instanceId: target.instanceId,
     action,
-    message: confirmable.description || response.message || '',
+    message: detail || confirmable.description || '',
     confirmable,
   };
 }
