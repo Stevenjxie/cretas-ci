@@ -71,7 +71,8 @@ _NAMING = list(_C["naming_prefix"])
 _SUFFIX = list(_C["model_suffix"])
 _VERBS = list(_C["maker_verbs"])
 _LINKS = list(_C["provider_links"])
-_LEFT_OK = re.sub(r"[\\\[\]^-]", "", _C["cjk_left_ok"])
+_LEFT_OK = re.sub(r"[\\\[\]^-]", "", _C["cjk_left_ok"])# r7c: 「叫做」按两字词整体认, 不是单字「做」(这台机器做豆包模型 原样); 每个词一个独立定宽后顾
+_LEFT_OK_WORDS = "".join(r"|(?<=" + re.escape(w) + r")" for w in _C["cjk_left_ok_words"])
 _VERSION_SUFFIXES = _low(_CFG["version_suffixes"])
 _NOT_BEFORE = list(_CFG["not_before"])
 ANSWER_FIELDS: Tuple[str, ...] = tuple(_CFG["answer_fields"])
@@ -157,7 +158,7 @@ _LATIN = (_LLB + r"(?P<lat>" + _alt(_ALWAYS_LATIN_MODEL + _ALWAYS_LATIN_PROVIDER
           + r"|" + _RB + _NB + r")")
 _CJK = r"(?P<cjk>" + _alt(_ALWAYS_CJK_MODEL + _ALWAYS_CJK_PROVIDER) + r")"
 _SFX = (r"(?:" + _LLB + r"(?P<sfxl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + r"?|(?:(?<!" + _CJK_LETTER
-        + r")|(?<=[" + _LEFT_OK + r"]))(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
+        + r")|(?<=[" + _LEFT_OK + r"])" + _LEFT_OK_WORDS + r")(?P<sfxc>" + _alt(_CTX_CJK) + r"))(?=" + _SP + r"(?:" + _SUFFIX_RE + r"))")
 _VERSIONED = _LLB + r"(?P<verl>" + _alt(_CTX_LATIN) + r")" + _TAIL_WORD + _RB + _NB
 
 _PATTERN = re.compile("|".join([_PV, _SELF_RE, _NAMING_RE, _MAKER, _LATIN, _CJK, _SFX, _VERSIONED]), re.IGNORECASE)

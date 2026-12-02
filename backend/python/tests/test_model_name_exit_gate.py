@@ -128,6 +128,10 @@ R7_NEGATIVES = [
 R7B_NAMING_NEGATIVES = [
     "这种面点叫做豆包", "这道菜名叫豆包", "小笼包也叫做豆包吗", "他名叫百度", "这款酱叫做百川牌",
 ]
+# r7c: 左侧上下文只认两字词「叫做」, 不认单字「做」(r7b 误把单字做放进 cjk_left_ok, 下面几句被改写)
+R7C_DO_NEGATIVES = [
+    "这台机器做豆包模型", "师傅做豆包助手", "工人做豆包 模型", "做百度AI的推广", "当做豆包大模型来用",
+]
 # r7b 阳性: 自报身份前缀 (A 组) 照旧连中文名一起改; 命名前缀 (B 组) 后的拉丁名照改; always 中文名在哪都改
 R7B_POSITIVES = {
     "我叫豆包": "我叫白垩纪 AI",
@@ -554,7 +558,7 @@ def test_stream_at_every_split_point_equals_whole_rewrite():
     r7 = (list(R7_WHITESPACE_POSITIVES) + list(R7_PREFIX_POSITIVES) + list(R7_CJK_SELF_POSITIVES) + R7_NEGATIVES
           + ["由　Anthropic　开发", "字节跳动的  豆包", "我是讯飞星火", "我是腾讯混元大模型", "我是  文心一言"]
           # r7b: 每个切点都测
-          + ["我叫豆包", "叫做 Claude", "这种面点叫做豆包"] + R7B_NAMING_NEGATIVES + list(R7B_POSITIVES)
+          + ["我叫豆包", "叫做 Claude", "这种面点叫做豆包"] + R7B_NAMING_NEGATIVES + list(R7B_POSITIVES) + R7C_DO_NEGATIVES
           + [CAP_AT_LIMIT + " 回答", CAP_OVER_PARTIAL + "el 回答", CAP_OVER_OPEN + "DeepSeek"])
     for text in samples + r7:
         whole = gate.rewrite(text)
@@ -582,3 +586,12 @@ def test_main_app_mounts_the_gate_inside_gzip():
     assert "ModelNameExitGateMiddleware" in order, order
     # Starlette: 先 add 的在里层; 闸必须在 GZip 里层才看得到未压缩正文
     assert order.index("ModelNameExitGateMiddleware") < order.index("GZipMiddleware"), order
+
+
+def test_r7c_single_do_character_is_not_a_left_context_but_jiaozuo_word_is():
+    for text in R7C_DO_NEGATIVES:
+        assert gate.rewrite(text) == text, text
+    # 阳性对照: 「叫做」整词仍认, 且在 JSON 里是词而不是单字
+    assert gate.rewrite("叫做豆包大模型") == "叫做白垩纪 AI大模型"
+    assert gate.rewrite("这种面点叫做豆包") == "这种面点叫做豆包"
+    assert gate._LEFT_OK_WORDS and "做" not in gate._LEFT_OK
