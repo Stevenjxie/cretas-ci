@@ -1639,6 +1639,38 @@ async def _ask_chart_answer(request: GeneralAnalysisRequest, upload_id: Optional
     return {"success": success, "answer": text, "sessionId": request.session_id, "chartContextHandled": True}
 
 
+_CHART_PRICE_HIDDEN = {
+    "zh-CN": "当前账号没有查看图表数值的权限，未按上张图回答。",
+    "en-US": "This account cannot view chart values, so the previous chart was not used to answer.",
+    "it-IT": "Questo account non può vedere i valori del grafico, quindi il grafico precedente non è stato usato.",
+}
+
+
+async def _ask_chart_probe(request: GeneralAnalysisRequest, probe: Any, factory_id: str,
+                           upload_id: Optional[int], locale: str, can_view_prices: bool) -> GeneralAnalysisResponse:
+    """Answer a chart follow-up sent as ``context.ask_chart_probe``; unhandled turns return success=False."""
+    from pydantic import ValidationError
+
+    if not isinstance(probe, dict) or set(request.context or {}) != {"ask_chart_probe"}:
+        raise HTTPException(status_code=422, detail="Invalid Ask chart context")
+    if not can_view_prices:
+        return GeneralAnalysisResponse(
+            success=False, answer=_CHART_PRICE_HIDDEN.get(locale, _CHART_PRICE_HIDDEN["zh-CN"]),
+            sessionId=request.session_id,
+        )
+    try:
+        context = AskChartContext.model_validate(probe)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid Ask chart context") from exc
+    chart_source = upload_id
+    if chart_source is None and context.upload_id is not None:
+        chart_source = await _require_owned_upload_id(str(context.upload_id), factory_id)
+    result = await _ask_chart_answer(request.model_copy(update={"chart_context": context}), chart_source, locale)
+    if result is None:
+        return GeneralAnalysisResponse(success=False, sessionId=request.session_id)
+    return GeneralAnalysisResponse(**result)
+
+
 @router.post("/general-analysis", response_model=GeneralAnalysisResponse)
 async def general_analysis(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     """Opens a per-request model-call collector and returns it as ``llmMeta`` for Java's
@@ -1659,25 +1691,17 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
     if request.source_scope and upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
+    locale = request_ai_locale(http_request)
+    can_view_prices = await can_view_insight_prices(http_request)
+    if request.context and "ask_chart_probe" in request.context:
+        # Java SSE READ entry (SseStreamingService.resolveAskChart): handled before the
+        # neutral analysis-context validation, which does not accept this key.
+        return await _ask_chart_probe(request, request.context["ask_chart_probe"], factory_id, upload_id,
+                                      locale, can_view_prices)
     if request.has_selected_upload(upload_id):
         analysis_context = _selected_upload_context(request.context, upload_id) or {}
     else:
         analysis_context = _validated_analysis_context(request.context)
-    locale = request_ai_locale(http_request)
-    chart_probe = (request.context or {}).get("ask_chart_probe")
-    can_view_prices = await can_view_insight_prices(http_request)
-    if isinstance(chart_probe, dict):
-        if can_view_prices:
-            from pydantic import ValidationError
-
-            try:
-                context = AskChartContext.model_validate(chart_probe)
-            except ValidationError as exc:
-                raise HTTPException(status_code=422, detail="Invalid Ask chart context") from exc
-            result = await _ask_chart_answer(request.model_copy(update={"chart_context": context}), upload_id, locale)
-            if result is not None:
-                return GeneralAnalysisResponse(**result)
-        return GeneralAnalysisResponse(success=False)
     if not can_view_prices:
         return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
     if (chart_answer := await _ask_chart_answer(request, upload_id, locale)) is not None:

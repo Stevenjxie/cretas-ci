@@ -88,7 +88,7 @@ import static org.mockito.Mockito.when;
  * Python 上传流 (PythonSmartBIClient)、会话表 (内存 map)。构造法抄自 {@link ReportWorkChoiceReplyStreamEntryContractTest}。
  *
  * <p>守的行为: ① 挂起报工的回复 (「1」/「继续报工」/「下一页」) 不进上传入口, 上传验证 / 上传流 / 识别都是 0 次;
- * ② 识别试图换成系统能力时保留上传来源约束；选上传 = chunk/charts 先于终态、终态恰好 1 个;
+ * ② 选系统能力 = 识别恰好 1 次、原流程用这一次结果; 选上传 = chunk/charts 先于终态、终态恰好 1 个;
  * ③ 归属失败 = 识别与上传流零调用; ④ 伪造 intentCode / 开关关 / 旧客户端不进新入口;
  * ⑤ 先问时有「分析已选的表」按钮, 点选 (按钮 / 「1」) 按选项会话里存的 uploadId 重验后进上传流, 不信客户端 id。
  */
@@ -136,8 +136,8 @@ class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
-    @DisplayName("识别选了系统能力: 识别恰好 1 次，当前表约束要求澄清")
-    void systemPickCannotReplaceTheBoundUpload() throws Exception {
+    @DisplayName("识别选了系统能力: 识别恰好 1 次, 上传流 0 次, 原流程用这一次的结果出终态")
+    void systemPickKeepsTheOriginalFlowWithTheSameSingleRecognition() throws Exception {
         Harness h = new Harness();
         h.upstreamOk();
         h.recognizes(h.pickSystem());
@@ -147,9 +147,7 @@ class UploadAnalysisEntryStreamContractTest {
         h.verifyRecognitionCalls(1);
         verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
         assertThat(h.scopeSeenByRecognition.get()).isEqualTo(UPLOAD_ID);   // 候选里有上传表, 但决策没选它
-        System.out.println("bound source, system pick: " + result.getStatus() + " " + result.getMetadata());
-        assertThat(result.getStatus()).isEqualTo("NEED_CLARIFICATION");
-        assertThat(result.getMetadata()).containsEntry("reasonCode", "UPLOAD_SCOPE_CONFLICT");
+        assertThat(result.getIntentCode()).isEqualTo("PROCESS_TASK_QUERY");
         assertThat(h.count("result")).isEqualTo(1);
     }
 
@@ -181,6 +179,55 @@ class UploadAnalysisEntryStreamContractTest {
             assertThat(result.getStatus()).isEqualTo(visible ? "COMPLETED" : "NEED_CLARIFICATION");
             assertThat(result.getMessage()).contains(visible ? "门店、网店" : "没有生成可见图表");
             h.verifyRecognitionCalls(0);
+        }
+    }
+
+    /**
+     * 钉住 Java 实际发给 Python 的请求形状: 走真实 PythonSmartBIClient 序列化 (MockWebServer 收包),
+     * 与 Python 测试 test_java_sse_ask_chart_probe_body_is_handled 读的是同一份夹具。
+     */
+    @Test
+    void q38ChartProbeWireBodyMatchesTheSharedPythonFixture() throws Exception {
+        java.nio.file.Path fixture = java.nio.file.Path.of(
+                "..", "..", "python", "tests", "fixtures", "java_ask_chart_probe_request.json");
+        JsonNode expected = JSON.readTree(java.nio.file.Files.readString(fixture, java.nio.charset.StandardCharsets.UTF_8));
+        okhttp3.mockwebserver.MockWebServer server = new okhttp3.mockwebserver.MockWebServer();
+        server.start();
+        try {
+            com.cretas.aims.config.smartbi.PythonSmartBIConfig config = new com.cretas.aims.config.smartbi.PythonSmartBIConfig();
+            config.setEnabled(true);
+            config.setUrl(server.url("").toString().replaceAll("/$", ""));
+            config.setMaxRetries(1);
+            config.setTimeout(5000);
+            config.setConnectTimeout(5000);
+            PythonSmartBIClient client = new PythonSmartBIClient(config, new okhttp3.OkHttpClient(), new ObjectMapper(),
+                    new com.cretas.aims.client.PythonServiceCircuitBreaker(), "test-internal-secret");
+            server.enqueue(new okhttp3.mockwebserver.MockResponse().setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("{\"success\":true,\"answer\":\"上张图中「渠道」这一维度的类别是：门店、网店。\","
+                            + "\"chartContextHandled\":true}"));
+
+            Harness h = new Harness();
+            ReflectionTestUtils.setField(h.service, "askChartClient", client);
+            JsonNode probe = expected.path("context").path("ask_chart_probe");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> askChartContext = JSON.convertValue(probe, LinkedHashMap.class);
+            IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder()
+                    .userInput(expected.path("query").asText()).mode("READ")
+                    .sessionId(expected.path("session_id").asText())
+                    .context(Map.of("askChartContext", askChartContext)).build());
+
+            okhttp3.mockwebserver.RecordedRequest sent = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(sent).isNotNull();
+            assertThat(sent.getPath()).isEqualTo("/api/chat/general-analysis");
+            JsonNode body = JSON.readTree(sent.getBody().readUtf8());
+            System.out.println("Q38 wire body " + body);
+            assertThat(body).isEqualTo(expected);
+            assertThat(result.getStatus()).isEqualTo("COMPLETED");
+            assertThat(result.getMessage()).contains("门店、网店");
+            h.verifyRecognitionCalls(0);
+        } finally {
+            server.shutdown();
         }
     }
 

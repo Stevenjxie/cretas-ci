@@ -1,6 +1,7 @@
 """Keep selected Ask uploads isolated at the authenticated HTTP entry points."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -487,6 +488,44 @@ async def test_common9_chart_context_entry(route, monkeypatch, visible):
     else:
         assert "没有生成可见图表" in result["answer"] and "门店" not in result["answer"]
     assert (received[0] is not None) == visible
+    synthesize.assert_not_awaited()
+
+
+JAVA_ASK_CHART_PROBE = Path(__file__).parent / "fixtures" / "java_ask_chart_probe_request.json"
+
+
+@pytest.mark.parametrize("prices", [True, False], ids=["price-visible", "price-hidden"])
+async def test_java_sse_ask_chart_probe_body_is_handled(route, monkeypatch, prices):
+    """The exact body Java's SseStreamingService.resolveAskChart serializes (pinned by the Java test)."""
+    from common import llm_router
+
+    client, _, synthesize, *_ = route
+    body = json.loads(JAVA_ASK_CHART_PROBE.read_text(encoding="utf-8"))
+    assert "sheet_id" not in body and set(body["context"]) == {"ask_chart_probe"}
+    decisions = []
+
+    async def choose(messages, choices, *, name):
+        decisions.append(name)
+        return {"chart_categories": 0.97, "other": 0.03}
+
+    async def grant(_request):
+        return prices
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    monkeypatch.setattr(chat, "can_view_insight_prices", grant)
+    response = await client.post("/api/chat/general-analysis", json=body, headers=headers("F006", stream=False))
+    print(f"java probe prices={prices}: {response.status_code} {response.text}")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    if prices:
+        assert result["success"] is True and result["chartContextHandled"] is True
+        assert "渠道" in result["answer"] and "门店、网店" in result["answer"]
+        assert decisions == ["ask_chart_context"]
+    else:
+        assert result["success"] is False and result["chartContextHandled"] is False
+        assert "门店" not in json.dumps(result, ensure_ascii=False) and "1234" not in result["answer"]
+        assert "权限" in result["answer"]
+        assert decisions == []
     synthesize.assert_not_awaited()
 
 

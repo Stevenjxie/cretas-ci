@@ -1363,7 +1363,8 @@ async function tryJavaIntentChat(
       ? (operateSessionId.value || (operateSessionId.value = createChatSessionId()))
       : (javaIntentSessionId.value || getOrCreateChatSessionId()));
     const requestContext: Record<string, unknown> = {};
-    if (chartContext && !pageRequest && !isOperateTab) {
+    // 只有上一轮真的渲染出图才带给统一入口; 否则每个只读问题都会多一次阻塞的图表判断。
+    if (chartContext?.chart && !pageRequest && !isOperateTab) {
       requestContext.askChartContext = { ...chartContext, session_id: intentSessionForRequest };
     }
     if (analysisContinuation) {
