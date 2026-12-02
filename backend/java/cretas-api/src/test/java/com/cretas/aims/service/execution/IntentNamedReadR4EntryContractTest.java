@@ -133,6 +133,8 @@ class IntentNamedReadR4EntryContractTest {
         when(scopes.resolve(actor.id())).thenReturn(DataScopeContext.builder().factoryId(factory).userId(actor.id())
                 .roleCode(actor.role()).scope(DataScope.SELF).build());
         ReflectionTestUtils.setField(customerService, "dataScopeResolver", scopes);
+        when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(actor.id()));
+        ReflectionTestUtils.setField(customerService, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(scopes, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         var customerTool = new CustomerSearchTool();
         ReflectionTestUtils.setField(customerTool, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(scopes, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         if (ReflectionUtils.findField(CustomerSearchTool.class, "entityResolver") != null) {

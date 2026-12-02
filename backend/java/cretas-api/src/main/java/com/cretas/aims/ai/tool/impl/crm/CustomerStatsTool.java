@@ -20,6 +20,8 @@ import java.util.*;
 @Slf4j
 @Component
 public class CustomerStatsTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     @Autowired
     private CustomerService customerService;
@@ -84,6 +86,10 @@ public class CustomerStatsTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
 
         if (customerId != null && !customerId.trim().isEmpty()) {
+            var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            var customer = customerRepository.findByIdAndFactoryId(customerId, factoryId).orElse(null);
+            if (!com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer, owners))
+                return buildSimpleResult("未找到可访问的客户", Map.of());
             // 查询单个客户统计
             Map<String, Object> customerStats = customerService.getCustomerStatistics(factoryId, customerId);
             result.put("customerId", customerId);
@@ -91,6 +97,7 @@ public class CustomerStatsTool extends AbstractBusinessTool {
             result.put("type", "INDIVIDUAL");
             log.info("客户统计查询完成 - 客户ID: {}", customerId);
         } else {
+            businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
             // 查询整体统计
             Map<String, Object> overallStats = customerService.getOverallCustomerStatistics(factoryId);
             result.put("overallStatistics", overallStats);

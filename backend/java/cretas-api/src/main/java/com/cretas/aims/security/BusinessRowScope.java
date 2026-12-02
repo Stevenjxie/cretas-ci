@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.List;
+import com.cretas.aims.entity.Customer;
 
 /** Explicit factory row policies for business entry points; inherited frontline behavior is retained. */
 @Component
@@ -43,7 +44,7 @@ public class BusinessRowScope {
         if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
             throw new BusinessException(403,"无权访问其他工厂数据");
         DataScopeContext context = resolver.resolve(actor.id());
-        if (context == null || !factoryId.equals(context.getFactoryId()))
+        if (context == null || !actor.id().equals(context.getUserId()) || !factoryId.equals(context.getFactoryId()))
             throw new BusinessException(403,"无有效工厂数据身份");
         List<Long> ids = recordCreatorsForContext(context);
         request.setAttribute(key,new Snapshot(factoryId,ids));
@@ -87,8 +88,18 @@ public class BusinessRowScope {
 
     public record RecordAccess(List<Long> creatorIds, String role, boolean factoryUser) {}
 
+    /** A missing customer or creator is never visible to a restricted caller. */
+    public static boolean isCustomerVisible(String factoryId, Customer customer, List<Long> creators) {
+        return customer != null && factoryId.equals(customer.getFactoryId())
+                && (creators == null || (customer.getCreatedBy() != null && creators.contains(customer.getCreatedBy())));
+    }
+
     private List<Long> recordCreatorsForContext(DataScopeContext context) {
-        return context.getScope() == DataScope.ALL ? null : List.copyOf(resolver.resolveCreatedByChain(context));
+        if (context.getScope() == DataScope.ALL) return null;
+        if (context.getScope() == null || context.getScope() == DataScope.CUSTOM)
+            throw new BusinessException(403, "无有效工厂数据身份");
+        List<Long> creators = resolver.resolveCreatedByChain(context);
+        return creators == null ? List.of() : List.copyOf(creators);
     }
 
     private DataScopeContext executionContext(String factoryId, Long userId, String userRole) {
@@ -156,7 +167,7 @@ public class BusinessRowScope {
 
     private static DataScopeContext factoryContext(Long userId, String factoryId, DataScopeResolver resolver) {
         DataScopeContext context = resolver.resolve(userId);
-        if (context == null || !factoryId.equals(context.getFactoryId()))
+        if (context == null || !userId.equals(context.getUserId()) || !factoryId.equals(context.getFactoryId()))
             throw new BusinessException(403,"无有效工厂数据身份");
         return context;
     }

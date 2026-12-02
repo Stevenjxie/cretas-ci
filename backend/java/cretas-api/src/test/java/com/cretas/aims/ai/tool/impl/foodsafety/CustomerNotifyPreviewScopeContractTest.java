@@ -44,8 +44,9 @@ class CustomerNotifyPreviewScopeContractTest {
         var a = new ShipmentRecord(); a.setCustomerId("own");
         var b = new ShipmentRecord(); b.setCustomerId("other");
         when(shipments.findByFactoryIdAndBatchNumber("F006", "B-1")).thenReturn(List.of(a, b));
-        var own = new Customer(); own.setName("visible-customer"); own.setCreatedBy(42L);
-        var other = new Customer(); other.setName("private-customer"); other.setCreatedBy(99L);
+        // findByIdAndFactoryId only returns rows of that factory; same factory, so only the owner decides visibility.
+        var own = new Customer(); own.setName("visible-customer"); own.setCreatedBy(42L); own.setFactoryId("F006");
+        var other = new Customer(); other.setName("private-customer"); other.setCreatedBy(99L); other.setFactoryId("F006");
         when(customers.findByIdAndFactoryId("own", "F006")).thenReturn(Optional.of(own));
         when(customers.findByIdAndFactoryId("other", "F006")).thenReturn(Optional.of(other));
         when(scopes.resolveCreatedByChain(any())).thenReturn(List.of(42L));

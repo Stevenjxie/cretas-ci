@@ -41,6 +41,7 @@ import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class ProductionDemandQueryToolTest {
+    @Mock private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     private static final String FACTORY_ID = "F006";
 
@@ -122,6 +123,36 @@ class ProductionDemandQueryToolTest {
                 "should say no active SOs, was: " + msg);
         Map<String, Object> data = (Map<String, Object>) result.get("data");
         assertEquals(0, data.get("totalCount"));
+    }
+
+    @Test
+    void executionProjectsCustomerNamesInTextAndRefs() throws Exception {
+        SalesOrder so = buildSO("SO1", SalesOrderStatus.FINANCE_APPROVED);
+        so.setCustomerId("outside"); so.setCustomerName("private-customer"); so.setCreatedBy(1L);
+        SalesOrderItem item = buildItem("PT-A", "product", BigDecimal.TEN, BigDecimal.ZERO);
+        // Restricted caller: the order is visible through the creator-scoped read, its customer is not.
+        when(salesOrderRepository.findByFactoryIdAndCreatedByInAndStatusInOrderByCreatedAtDesc(
+                eq(FACTORY_ID), eq(List.of(1L)), any(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(so)));
+        when(salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(eq(FACTORY_ID), any(Collection.class), any()))
+                .thenReturn(List.of(so));
+        var scope = (com.cretas.aims.security.BusinessRowScope) ReflectionTestUtils.getField(tool, "businessRowScope");
+        var caller = com.cretas.aims.security.CostAndOrderScopeTestSupport.factoryActor(FACTORY_ID, 1L);
+        when(salesOrderItemRepository.findBySalesOrderId("SO1")).thenReturn(List.of(item));
+        when(productionBatchRepository.findByFactoryIdAndCreatedAtAfter(eq(FACTORY_ID), any())).thenReturn(List.of());
+        var customer = new com.cretas.aims.entity.Customer();
+        customer.setFactoryId(FACTORY_ID); customer.setCreatedBy(99L);
+        when(customerRepository.findByIdAndFactoryId("outside", FACTORY_ID)).thenReturn(java.util.Optional.of(customer));
+        var call = com.cretas.aims.ai.dto.ToolCall.builder().id("demand")
+                .function(com.cretas.aims.ai.dto.ToolCall.FunctionCall.builder().name(tool.getToolName()).arguments("{}").build()).build();
+        when(scope.recordCreatorIdsForSubject(FACTORY_ID, caller)).thenReturn(List.of(1L));
+        String restricted = tool.execute(call, Map.of("factoryId", FACTORY_ID, "userId", 1L));
+        assertTrue(restricted.contains("SO-N-SO1"), restricted);
+        assertFalse(restricted.contains("private-customer"), restricted);
+        customer.setCreatedBy(1L);
+        assertTrue(tool.execute(call, Map.of("factoryId", FACTORY_ID, "userId", 1L)).contains("private-customer"));
+        when(scope.recordCreatorIdsForSubject(FACTORY_ID, caller)).thenReturn(null);
+        assertTrue(tool.execute(call, Map.of("factoryId", FACTORY_ID, "userId", 1L)).contains("private-customer"));
     }
 
     @Test

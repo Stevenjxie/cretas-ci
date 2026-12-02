@@ -114,7 +114,7 @@ public class WechatRecordRecentQueryTool extends AbstractBusinessTool {
             var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
             if (owners != null) {
                 var customer = customerRepository.findByIdAndFactoryId(customerId, factoryId);
-                if (customer.isEmpty() || customer.get().getCreatedBy() == null || !owners.contains(customer.get().getCreatedBy()))
+                if (customer.isEmpty() || !com.cretas.aims.security.BusinessRowScope.isCustomerVisible(factoryId, customer.get(), owners))
                     return buildSimpleResult("未找到可访问的客户", Map.of());
             }
         }

@@ -49,7 +49,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/Co
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainAlertActiveToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainEquipmentRegisterToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainTempQueryToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/CustomerNotifyBatchToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/FoodSampleCreateToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/FoodSampleDisposeToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/FoodSampleQueryPendingDisposeToolTest.java
@@ -86,7 +85,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/material/Mate
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/material/MaterialStockSummaryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/print/PrintDocumentToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/production/ProductionBatchCreateToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/production/ProductionPlanDeliveryWarnToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseApprovalToolOaBoundaryTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/purchase/SupplierPriceAlertToolTest.java
@@ -110,7 +108,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/Cash
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CommissionPendingTotalToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/HaccpStatusQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialTodayReceivingQueryToolTest.java
@@ -820,7 +817,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/SopAgentOrche
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/SupplierShortNameUniquenessTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/TokenBlacklistServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/TraceabilityServiceImplLineageTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/TraceabilityServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/UrgentInsertSlotClaimConcurrencyJpaTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/UserAccountManagementTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/VoucherTemplateServiceImplTest.java

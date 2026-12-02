@@ -37,6 +37,8 @@ import java.util.Map;
 @Slf4j
 @Component
 public class ShortageAnalysisTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.security.BusinessRowScope businessRowScope;
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     @Autowired
     @Lazy
@@ -93,7 +95,8 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
             if (!canSeeOverview(factoryId, context)) {
                 return overviewDenied();
             }
-            return overview(factoryId, canSeeCustomer(factoryId, context));
+            var owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
+            return overview(factoryId, canSeeCustomer(factoryId, context), owners);
         }
         log.info("[shortage_analyze] factoryId={}, salesOrderId={}", factoryId, salesOrderId);
 
@@ -168,7 +171,7 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
      * 没指定订单: 把在途订单 (交期最近的 OVERVIEW_ORDER_LIMIT 单) 逐单做缺料分析,
      * 只列有缺口的订单 + 缺的物料名称与数量。分析失败的订单计数后明说, 不当成「不缺」。
      */
-    Map<String, Object> overview(String factoryId, boolean withCustomer) {
+    Map<String, Object> overview(String factoryId, boolean withCustomer, List<Long> owners) {
         List<SalesOrder> open = shortageService.listOpenOrdersForOverview(factoryId);
         List<SalesOrder> checked = open.size() > OVERVIEW_ORDER_LIMIT ? open.subList(0, OVERVIEW_ORDER_LIMIT) : open;
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -190,7 +193,9 @@ public class ShortageAnalysisTool extends AbstractBusinessTool {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("orderNumber", order.getOrderNumber());
                 if (withCustomer) {
+                    row.put("customerId", order.getCustomerId());
                     row.put("customerName", order.getCustomerName());
+                    com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, row, owners, customerRepository);
                 }
                 row.put("requiredDeliveryDate", order.getRequiredDeliveryDate() == null ? null : order.getRequiredDeliveryDate().toString());
                 row.put("shortages", materials);

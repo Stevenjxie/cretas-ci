@@ -131,22 +131,35 @@ class CustomerNotifyBatchToolTest {
 
         ShipmentRecord s = new ShipmentRecord();
         s.setCustomerId("c1");
+        ShipmentRecord s2 = new ShipmentRecord(); s2.setCustomerId("c2");
         when(shipmentRecordRepository.findByFactoryIdAndBatchNumber(FACTORY_ID, BATCH))
-                .thenReturn(List.of(s));
+                .thenReturn(List.of(s, s2));
         Customer c = new Customer();
         c.setId("c1");
         c.setName("鲜湘缘餐厅");
         lenient().when(customerRepository.findByIdAndFactoryId("c1", FACTORY_ID))
                 .thenReturn(Optional.of(c));
 
-        Map<String, Object> params = Map.of("batchNumber", BATCH, "recallEventId", EVENT_ID);
-        Map<String, Object> result = invoke("doExecute", FACTORY_ID, params, ctx());
-        Map<String, Object> data = (Map<String, Object>) result.get("data");
+        var call = com.cretas.aims.ai.dto.ToolCall.builder().id("recall")
+                .function(com.cretas.aims.ai.dto.ToolCall.FunctionCall.builder().name(tool.getToolName())
+                        .arguments("{\"batchNumber\":\"" + BATCH + "\",\"recallEventId\":100,\"message\":\"鲜湘缘餐厅\"}").build()).build();
+        String response = tool.execute(call, ctx());
+        var data = objectMapper.readTree(response).path("data").path("data");
 
-        assertEquals(1, data.get("sentCount"));
-        verify(notificationService, times(1))
-                .broadcastFactory(anyString(), anyString(), anyString());
-        verify(recallActionRepository, times(1)).save(any(RecallAction.class));
+        assertEquals(0, data.path("sentCount").asInt());
+        assertEquals(1, data.path("broadcastCount").asInt());
+        assertEquals(2, data.path("customerCount").asInt());
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationService, times(1)).broadcastFactory(anyString(), anyString(), body.capture());
+        assertTrue(body.getValue().contains(BATCH));
+        assertTrue(body.getValue().contains("2 家客户"));
+        assertTrue(body.getValue().contains("详情见召回单"));
+        assertFalse(body.getValue().contains("鲜湘缘餐厅"));
+        var action = org.mockito.ArgumentCaptor.forClass(RecallAction.class);
+        verify(recallActionRepository, times(1)).save(action.capture());
+        assertTrue(action.getValue().getExecutionNotes().contains("涉及客户数=2"));
+        assertTrue(action.getValue().getExecutionNotes().contains("站内通知成功条数=1"));
+        assertTrue(action.getValue().getExecutionNotes().contains("未向客户发送"));
         verify(recallEventRepository, times(1)).save(any(RecallEvent.class));
         assertEquals("NOTIFYING", event.getStatus());  // INVESTIGATING → NOTIFYING
     }
@@ -159,6 +172,29 @@ class CustomerNotifyBatchToolTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> invoke("doExecute", FACTORY_ID, params, ctx()));
         assertEquals(404, ex.getCode());
+    }
+
+    @Test
+    void failedBroadcastIsRecordedAsFailedAndCanBeRetried() throws Exception {
+        RecallEvent event = RecallEvent.builder().id(EVENT_ID).factoryId(FACTORY_ID)
+                .eventCode("RECALL-RETRY").triggerReason("test").triggerTime(LocalDateTime.now()).build();
+        when(recallEventRepository.findById(EVENT_ID)).thenReturn(Optional.of(event));
+        ShipmentRecord shipment = new ShipmentRecord(); shipment.setCustomerId("c1");
+        when(shipmentRecordRepository.findByFactoryIdAndBatchNumber(FACTORY_ID, BATCH)).thenReturn(List.of(shipment));
+        var actions = new java.util.ArrayList<RecallAction>();
+        when(recallActionRepository.findByRecallEventIdOrderByCreatedAtAsc(EVENT_ID)).thenAnswer(inv -> List.copyOf(actions));
+        when(recallActionRepository.save(any(RecallAction.class))).thenAnswer(inv -> { RecallAction a = inv.getArgument(0); actions.add(a); return a; });
+        org.mockito.Mockito.doThrow(new RuntimeException("offline")).doNothing().when(notificationService).broadcastFactory(anyString(), anyString(), anyString());
+        var call = com.cretas.aims.ai.dto.ToolCall.builder().id("retry").function(
+                com.cretas.aims.ai.dto.ToolCall.FunctionCall.builder().name(tool.getToolName())
+                        .arguments("{\"batchNumber\":\"" + BATCH + "\",\"recallEventId\":100}").build()).build();
+        var first = objectMapper.readTree(tool.execute(call, ctx())).path("data").path("data");
+        assertEquals(1, first.path("broadcastFailedCount").asInt());
+        assertEquals("FAILED", actions.get(0).getStatus());
+        var second = objectMapper.readTree(tool.execute(call, ctx())).path("data").path("data");
+        assertEquals(1, second.path("broadcastCount").asInt());
+        assertEquals("COMPLETED", actions.get(1).getStatus());
+        verify(notificationService, times(2)).broadcastFactory(anyString(), anyString(), anyString());
     }
 
     @Test

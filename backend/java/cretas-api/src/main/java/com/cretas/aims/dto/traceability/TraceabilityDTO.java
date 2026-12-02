@@ -382,6 +382,8 @@ public class TraceabilityDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ShipmentInfo {
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private String sourceCustomerId;
         private String shipmentNumber;
         /** Actual shipment date when evidenced, never the sales plan's delivery date. */
         private LocalDate shipmentDate;

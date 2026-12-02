@@ -69,6 +69,9 @@ public class CustomerServiceImpl implements CustomerService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DataScopeResolver dataScopeResolver;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.BusinessRowScope businessRowScope;
+
     // Manual constructor (Lombok @RequiredArgsConstructor not working)
     public CustomerServiceImpl(CustomerRepository customerRepository, CustomerMapper customerMapper,
                               com.cretas.aims.utils.ExcelUtil excelUtil) {
@@ -207,10 +210,10 @@ public class CustomerServiceImpl implements CustomerService {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<CustomerDTO> getCustomerListInActorScope(String factoryId, PageRequest request) {
-        DataScopeContext scope = trustedCustomerScope(factoryId);
+        List<Long> owners = trustedCustomerOwners(factoryId);
         Pageable pageable = org.springframework.data.domain.PageRequest.of(request.getPage() - 1, request.getSize(),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<Customer> rows = dispatchByScope(scope, factoryId, null, null, null, null, pageable);
+        Page<Customer> rows = customerRowsForOwners(factoryId, null, pageable, owners);
         return PageResponse.of(rows.getContent().stream().map(customerMapper::toDTO).toList(),
                 request.getPage(), request.getSize(), rows.getTotalElements());
     }
@@ -322,33 +325,30 @@ public class CustomerServiceImpl implements CustomerService {
     @Override
     @Transactional(readOnly = true)
     public List<CustomerDTO> searchCustomersInActorScope(String factoryId, String keyword) {
-        DataScopeContext scope = trustedCustomerScope(factoryId);
-        if ((scope == null || !scope.isFiltered()) && keyword != null) {
+        List<Long> owners = trustedCustomerOwners(factoryId);
+        if (owners == null && keyword != null) {
             return searchCustomersByName(factoryId, keyword);
         }
         String escaped = keyword == null ? null : com.cretas.aims.util.SqlLikeEscaper.escape(keyword);
-        Page<Customer> rows = dispatchByScope(scope, factoryId, escaped, null, null, null, Pageable.unpaged());
+        Page<Customer> rows = customerRowsForOwners(factoryId, escaped, Pageable.unpaged(), owners);
         // The list query also searches contacts. Keep the legacy AI search restricted to name and code.
         return rows.stream().filter(row -> keyword == null || row.getName().contains(keyword)
                         || (row.getCustomerCode() != null && row.getCustomerCode().startsWith(keyword)))
                 .map(customerMapper::toDTO).toList();
     }
 
-    private DataScopeContext trustedCustomerScope(String factoryId) {
+    private List<Long> trustedCustomerOwners(String factoryId) {
         AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution()
                 .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
-        if (factoryId == null || factoryId.isBlank()) throw new BusinessException(403, "无有效工厂数据身份");
-        if (actor.hasFactoryBypass()) return null;
-        if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId())) {
-            throw new BusinessException(403, "无权访问其他工厂数据");
-        }
-        if (dataScopeResolver == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
-        DataScopeContext scope = dataScopeResolver.resolve(actor.id());
-        if (scope == null || !actor.id().equals(scope.getUserId()) || !factoryId.equals(scope.getFactoryId())
-                || scope.getScope() == null || scope.getScope() == com.cretas.aims.entity.enums.DataScope.CUSTOM) {
-            throw new BusinessException(403, "无有效工厂数据身份");
-        }
-        return scope;
+        return businessRowScope.recordAccessForExecution(factoryId, actor.id(), null).creatorIds();
+    }
+
+    private Page<Customer> customerRowsForOwners(String factoryId, String keyword, Pageable pageable, List<Long> owners) {
+        if (owners == null) return customerRepository.searchByFiltersPaged(factoryId, keyword, null, null, null, pageable);
+        if (owners.size() == 1) return customerRepository.searchByFiltersPagedAndCreatedBy(factoryId, keyword, null, null, null, owners.get(0), pageable);
+        // Empty scope must stay empty; the sentinel cannot be a valid user id.
+        List<Long> queryOwners = owners.isEmpty() ? List.of(-1L) : owners;
+        return customerRepository.searchByFiltersPagedAndCreatedByIn(factoryId, keyword, null, null, null, queryOwners, pageable);
     }
 
     @Override

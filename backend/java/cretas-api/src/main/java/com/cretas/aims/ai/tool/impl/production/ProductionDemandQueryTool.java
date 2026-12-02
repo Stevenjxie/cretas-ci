@@ -59,6 +59,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Component
 public class ProductionDemandQueryTool extends AbstractBusinessTool {
+    @Autowired private com.cretas.aims.repository.CustomerRepository customerRepository;
 
     private static final String TOOL_NAME = "production_demand_query";
     private static final String DEFAULT_FACTORY_TIMEZONE = "Asia/Shanghai";
@@ -230,7 +231,13 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 ProductDemand pd = demandByProduct.computeIfAbsent(
                         item.getProductTypeId(),
                         k -> new ProductDemand(k, item.getProductName(), orderUnit));
-                pd.addOrderLine(so, pending, orderUnit);
+                // Same typed-subject creator scope as the order read: a visible order may still
+                // reference a customer the caller cannot see, so the name is projected per customer.
+                Map<String, Object> customer = new HashMap<>();
+                customer.put("customerId", so.getCustomerId());
+                customer.put("customerName", so.getCustomerName());
+                com.cretas.aims.ai.tool.impl.crm.OrderListTool.projectCustomer(factoryId, customer, creators, customerRepository);
+                pd.addOrderLine(so, pending, orderUnit, (String) customer.get("customerName"));
                 pendingByProduct.computeIfAbsent(item.getProductTypeId(), k -> new HashMap<>())
                         .merge(so.getId(), pending, BigDecimal::add);
             }
@@ -622,7 +629,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             this.unit = unit;
         }
 
-        void addOrderLine(SalesOrder so, BigDecimal pending, String orderUnit) {
+        void addOrderLine(SalesOrder so, BigDecimal pending, String orderUnit, String customerName) {
             totalDemand = totalDemand.add(pending);
             orderLineCount++;
             LocalDate delivery = so.getRequiredDeliveryDate();
@@ -630,13 +637,13 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 earliestDelivery = delivery;
             }
             PendingOrder order = pendingOrders.computeIfAbsent(so.getId(), id ->
-                    new PendingOrder(so.getOrderNumber(), so.getCustomerName(), delivery, new LinkedHashMap<>()));
+                    new PendingOrder(so.getOrderNumber(), customerName, delivery, new LinkedHashMap<>()));
             order.pendingByUnit().merge(orderUnit.strip(), pending, BigDecimal::add);
             if (orderRefs.size() < 5) {
                 Map<String, Object> ref = new LinkedHashMap<>();
                 ref.put("salesOrderId", so.getId());
                 ref.put("orderNumber", so.getOrderNumber());
-                ref.put("customerName", so.getCustomerName());
+                ref.put("customerName", customerName);
                 ref.put("pendingQuantity", pending);
                 ref.put("requiredDeliveryDate", so.getRequiredDeliveryDate());
                 orderRefs.add(ref);

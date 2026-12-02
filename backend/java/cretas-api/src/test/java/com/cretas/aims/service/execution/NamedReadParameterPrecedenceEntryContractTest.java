@@ -233,6 +233,8 @@ class NamedReadParameterPrecedenceEntryContractTest {
                 .userId(actor.id()).roleCode(actor.role()).scope(DataScope.SELF).build());
         var service = new CustomerServiceImpl(repo, new CustomerMapper(), null);
         ReflectionTestUtils.setField(service, "dataScopeResolver", scope);
+        when(scope.resolveCreatedByChain(any())).thenReturn(List.of(actor.id()));
+        ReflectionTestUtils.setField(service, "businessRowScope", new com.cretas.aims.security.BusinessRowScope(scope, mock(org.springframework.jdbc.core.JdbcTemplate.class)));
         var tool = new CustomerSearchTool();
         ReflectionTestUtils.setField(tool, "customerService", service);
         ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(mock(FactoryEntityDirectoryRepository.class),

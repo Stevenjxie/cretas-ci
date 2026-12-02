@@ -159,8 +159,11 @@ class ToolDescriptorCatalogTest {
         // 2026-11-13: order_approval 源码 getRequiredPermissions() 声明 approval_quality_disposition:approve
         // (#1580 纪律排查加的审批权限门; #1625 已把清册 yaml 补齐, ToolDescriptorInventoryDriftTest 逐字段一致)。
         // 夜间全量自 11-10 起因这里仍要求 LEGACY 工具权限为空而红。显式登记精确权限码, 不放宽「其它 LEGACY 必须为空」。
+        // 2026-12-01: sku_assemble 源码 getRequiredPermissions() 声明 production:read_write + rd:read_write
+        // (0c0121765c 对齐 App 端 SKU 组装接口的权限门, 清册 yaml 已补, DriftTest 逐字段一致)。同样按精确码登记。
         Map<String, Set<String>> legacyDeclaredAfterDisciplineAudit = Map.of(
-                "order_approval", Set.of("approval_quality_disposition:approve"));
+                "order_approval", Set.of("approval_quality_disposition:approve"),
+                "sku_assemble", Set.of("production:read_write", "rd:read_write"));
         assertThat(catalog.inventory().descriptors())
                 .filteredOn(entry -> entry.provenance() == DescriptorProvenance.LEGACY_INFERRED)
                 .allSatisfy(entry -> {
