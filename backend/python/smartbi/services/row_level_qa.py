@@ -238,6 +238,8 @@ _OPERATION_PROMPT = """
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
 - 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
 - unsupported_calendar: 请求需要调休工作日历才可计算。
+问题里的限定条件（班次、客户、时段等）若找不到可绑定的字段或取值，不得忽略它去算全表，
+也不要猜一个近似字段：在计划里写 "unresolved_condition":"原话里的条件"，服务端会据此如实拒答。
 filters 元素为 {col, op, value}，is_null/present 无 value。window 为 {col, start?, end?, weekdays?}，
 col 是日期字段，start/end 是 YYYY-MM-DD（含端点）；weekdays 用 ISO 1–7，周末填 [6,7]。
 calendar 必带 window，纯分桶只需日期列。不要省略作用域或推断数据里没有依据的字段、年份、单位。
@@ -2584,6 +2586,54 @@ def _plan_item_week_answer(res: ExecResult, descending: bool, month: Optional[st
     return "\n".join(lines), [chart]
 
 
+UNRESOLVED_CONDITION_NOTE = "无法识别条件「{condition}」：表里没有可对应的字段或取值，因此没有计算。请改用表里已有的字段或取值提问。"
+UNRESOLVED_CONDITION_GENERIC = "问题里的限定条件"
+
+
+def _unresolved_condition_name(condition) -> str | None:
+    """Return a display name when the planner marked any unresolved condition, else None.
+
+    Any non-empty marker counts, whatever its JSON type: a planner that answers ["夜班"], {"班次": "夜班"}
+    or true still told us it could not bind a restriction, and computing over every row would answer a
+    different question. Only absent / blank / empty / false markers let the plan compute.
+    """
+    if condition is None or condition is False:
+        return None
+    if isinstance(condition, str):
+        return condition.strip() or None
+    if isinstance(condition, (list, tuple, set, dict)):
+        if not _has_marker(condition):
+            return None
+        names = _scalar_names(condition)
+        # Never show a Python repr to the customer: only plain scalar values become names.
+        return "、".join(dict.fromkeys(names)) if names else UNRESOLVED_CONDITION_GENERIC
+    return UNRESOLVED_CONDITION_GENERIC
+
+
+def _has_marker(value) -> bool:
+    """True when a container holds anything other than blanks / empty containers / None / False."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return bool(value)  # any key at all is the planner naming a restriction: refuse (safer than a wrong number)
+    if isinstance(value, (list, tuple, set)):
+        return any(_has_marker(item) for item in value)
+    return True
+
+
+def _scalar_names(value) -> list[str]:
+    """Plain text values only (numbers / bools / None carry no readable name)."""
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, dict):
+        return [name for item in value.values() for name in _scalar_names(item)]
+    if isinstance(value, (list, tuple, set)):
+        return [name for item in value for name in _scalar_names(item)]
+    return []
 UNCOMPUTED_NOTE = (
     "## 行级计算未完成\n"
     "本次未能对全表执行逐行计算 ({reason})。回答规则: 只可引用上面的全量聚合数字; "
@@ -2751,6 +2801,14 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
         except PlanError as error:
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(error)), plan=plan,
                                    refusal=_refusal_of(error))
+        condition = plan.pop("unresolved_condition", None)  # a blank marker is not a plan field
+        condition_name = _unresolved_condition_name(condition)
+        if condition_name is not None:
+            # The planner named a restriction it could not bind to a field or value. Computing over the
+            # whole table would answer a different question, so refuse by name (no retry: a retry could drop it).
+            # Any non-empty marker refuses, whatever its JSON type (str / list / dict / true).
+            return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition_name),
+                                   plan=plan, missing=condition_name)
         if intent == "overview":
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)

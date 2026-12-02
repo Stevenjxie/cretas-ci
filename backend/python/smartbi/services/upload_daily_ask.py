@@ -1160,7 +1160,7 @@ _ROLLUP_VERB = r"(?:(?:please )?(?:show|list|give|calculate|report|display|draw|
 _ROLLUP_PATTERNS = {
     "share": (
         r"(?:请)?按~(?:分组)?(?:,\s*)?(?:列出|显示|给出|计算|汇总)?(?:全部明细的)?(?:各(?:个)?~?|各产品的|每个~)?(?:的)?@(?:的)?(?:合计|总计)?(?:及其|和|与|及|,\s*并给出)?(?:占总@的百分比|占总@的比例|占比|份额)",
-        r"(?:请)?(?:(?:用|以)饼图(?:显示|展示|呈现|绘制)|显示|展示|列出|计算)?(?:各|每个)~(?:的)?@(?:的|和|与)?(?:占比|份额)(?:是?多少)?",
+        r"(?:请)?(?:(?:用|以)饼图(?:显示|展示|呈现|绘制)|显示|展示|列出|计算)?(?:各|每个)~(?:的)?@(?:的|和|与)?(?:占比|份额|占总@的(?:百分比|比例))(?:是?多少)?",
         r"(?:请)?(?:计算|显示|展示|列出)?@(?:在|的)?各~(?:的)?(?:占比|份额)",
         rf"{_ROLLUP_VERB}(?:{_ROLLUP_TOTAL} (?:and|e) (?:the |la )?)?(?:the |la )?{_ROLLUP_SHARE} {_ROLLUP_GROUP}(?: (?:in|as|con|in forma di) (?:a |un )?(?:pie chart|grafico a torta))?",
         rf"{_ROLLUP_VERB}{_ROLLUP_TOTAL} {_ROLLUP_GROUP}(?:,)? (?:and|e) (?:report |give |indica )?(?:each |the |la )?(?:share|percentage|percentuale|quota(?: percentuale del totale)?)",
@@ -1199,6 +1199,14 @@ _ROLLUP_PATTERNS = {
         r"(?:traccia|mostra|visualizza|disegna) (?:la |il )?@(?: totale)? (?P<period>mensile|giornaliera|giornaliero|per mese|per giorno) (?:in|con) un grafico (?:a linee|lineare)",
     ),
 }
+# How the answer is drawn is presentation, not a condition: a pie request after the share clause does not
+# change what is computed, so it is part of the share grammar instead of a reason to refuse.
+_SHARE_PIE_TAIL = (
+    r"(?:[,，]\s*(?:并|再)?(?:用|以|画成?|做成?)\s*饼图(?:显示|展示|呈现|绘制|画出)?"
+    r"|,?\s*(?:and )?(?:show|display|plot|draw)(?: it| them)? (?:as|in|with) a pie chart"
+    r"|,?\s*(?:e )?(?:mostrali|mostralo|visualizzali) (?:in|con) un grafico a torta)"
+)
+_ROLLUP_PATTERNS["share"] = tuple(f"(?:{form})(?:{_SHARE_PIE_TAIL})?" for form in _ROLLUP_PATTERNS["share"])
 _ROLLUP_PATTERNS = {key: tuple(re.compile(form, re.I) for form in forms) for key, forms in _ROLLUP_PATTERNS.items()}
 _TIED_DATES = re.compile(
     r"[?.!,; ]+(?:(?:请)?(?:列出|给出|显示|注明)(?:所有|全部)?(?:并列(?:的)?日期|并列日|并列的天数|日期|并列的日子)"
