@@ -17,6 +17,9 @@ public interface FinishedGoodsAdjustmentLogRepository extends JpaRepository<Fini
 
     List<FinishedGoodsAdjustmentLog> findByBatchIdOrderByCreatedAtDesc(String batchId);
 
+    /** 调整记录查询: 工厂与批次都在 SQL 里过滤, 不靠调用方在内存里筛。 */
+    List<FinishedGoodsAdjustmentLog> findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc(String factoryId, String batchId);
+
     boolean existsByFactoryIdAndBatchIdAndAdjustmentQuantityGreaterThan(
             String factoryId, String batchId, BigDecimal adjustmentQuantity);
 

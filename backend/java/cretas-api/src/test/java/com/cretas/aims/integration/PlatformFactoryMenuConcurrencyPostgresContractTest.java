@@ -202,6 +202,88 @@ class PlatformFactoryMenuConcurrencyPostgresContractTest {
         seedModule(factory, "procurement", true);
     }
 
+    /**
+     * FACTORY-TAIL-REBASE-1202: 库位布局已存在 (version=1) 时两人都拿着 version=1 同时保存。
+     * 先到者提交前, 后到者在工厂行锁上真等待 (pg_blocking_pids 读数); 放行后后到者拿到 409 + 刷新提示,
+     * 库里留下先到者的内容、version=2, 不丢更新。再用旧版本保存仍 409, 用新版本保存才成功。
+     */
+    @Test
+    void staleConcurrentEditorOnExistingLayoutGets409WithHintAndNoUpdateIsLost() throws Exception {
+        String factory = "WL-" + UUID.randomUUID().toString().substring(0, 8);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> jdbc.update(
+                "INSERT INTO factories (id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) VALUES (?,?,?,0,TRUE,FALSE,20,NOW(),NOW())",
+                factory, "QA-Warehouse-Layout-Existing", "FACTORY"));
+        assertThat(warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 0,
+                "zones", List.of(Map.of("id", "QA-BASE", "prefix", "AA")))).getData()).containsEntry("version", 1L);
+        assertThat(((Number) warehouseLayout.getLayout(factory).getData().get("version")).longValue()).isEqualTo(1L);
+
+        var firstSaved = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var firstPid = new java.util.concurrent.CompletableFuture<Integer>();
+        var secondPid = new java.util.concurrent.CompletableFuture<Integer>();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 1,
+                        "zones", List.of(Map.of("id", "QA-FIRST", "prefix", "AA"))));
+                firstPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                firstSaved.countDown();
+                try {
+                    if (!releaseFirst.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("release timeout");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            }));
+            try {
+                assertThat(firstSaved.await(10, TimeUnit.SECONDS)).isTrue();
+                var second = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                    secondPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    BusinessException rejected = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                            () -> warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 1,
+                                    "zones", List.of(Map.of("id", "QA-SECOND", "prefix", "BB")))));
+                    // 内层 @Transactional 已标记回滚; 外层本地回滚, 不当作提交失败。
+                    status.setRollbackOnly();
+                    return rejected;
+                }));
+                int blocker = firstPid.get(10, TimeUnit.SECONDS);
+                int waiter = secondPid.get(10, TimeUnit.SECONDS);
+                boolean blocked = false;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (!blocked && System.nanoTime() < deadline) {
+                    blocked = Boolean.TRUE.equals(jdbc.queryForObject(
+                            "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, blocker, waiter));
+                    if (!blocked) Thread.sleep(25);
+                }
+                assertThat(blocked).as("PostgreSQL 观察到后到的保存在等先到者释放工厂行锁").isTrue();
+                releaseFirst.countDown();
+                first.get(20, TimeUnit.SECONDS);
+                BusinessException conflict = second.get(20, TimeUnit.SECONDS);
+                assertThat(conflict.getCode()).isEqualTo(409);
+                assertThat(conflict.getErrorCode()).isEqualTo("WAREHOUSE_LAYOUT_VERSION_CONFLICT");
+                assertThat(conflict.getActionHint()).isNotBlank();
+            } finally {
+                releaseFirst.countDown();
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM factory_feature_config WHERE factory_id = ? AND module_id = ?",
+                Integer.class, factory, WarehouseLocationCatalog.MODULE_ID)).isEqualTo(1);
+        Map<String, Object> afterRace = warehouseLayout.getLayout(factory).getData();
+        assertThat(((Number) afterRace.get("version")).longValue()).isEqualTo(2L);
+        assertThat(afterRace).containsEntry("zones", List.of(Map.of("id", "QA-FIRST", "prefix", "AA")))
+                .doesNotContainKey("expectedVersion");
+
+        BusinessException stale = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                () -> warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 1,
+                        "zones", List.of(Map.of("id", "QA-STALE", "prefix", "CC")))));
+        assertThat(stale.getCode()).isEqualTo(409);
+        assertThat(stale.getActionHint()).isNotBlank();
+        assertThat(warehouseLayout.saveLayout(factory, Map.of("expectedVersion", 2,
+                "zones", List.of(Map.of("id", "QA-FRESH", "prefix", "DD")))).getData()).containsEntry("version", 3L);
+        Map<String, Object> afterFresh = warehouseLayout.getLayout(factory).getData();
+        assertThat(((Number) afterFresh.get("version")).longValue()).isEqualTo(3L);
+        assertThat(afterFresh).containsEntry("zones", List.of(Map.of("id", "QA-FRESH", "prefix", "DD")));
+    }
+
     @Test
     void competingFirstLayoutSavesWaitAndOnlyOneCreatesTheRow() throws Exception {
         String factory = "F006";

@@ -4762,10 +4762,11 @@ public class SalesServiceImpl implements SalesService {
     @Transactional(readOnly = true)
     public List<com.cretas.aims.entity.inventory.FinishedGoodsAdjustmentLog> getFinishedGoodsAdjustmentHistory(
             String factoryId, String batchId) {
-        getFinishedGoodsBatchById(factoryId, batchId);
-        return finishedGoodsAdjustmentLogRepository.findByBatchIdOrderByCreatedAtDesc(batchId).stream()
-                .filter(record -> factoryId.equals(record.getFactoryId()))
-                .toList();
+        // 别厂的成品批次与不存在的批次给同一个 404, 不暴露「这个编号在别的工厂存在」。
+        if (!finishedGoodsBatchRepository.existsByIdAndFactoryId(batchId, factoryId)) {
+            throw new ResourceNotFoundException("成品批次不存在");
+        }
+        return finishedGoodsAdjustmentLogRepository.findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc(factoryId, batchId);
     }
 
     @Override

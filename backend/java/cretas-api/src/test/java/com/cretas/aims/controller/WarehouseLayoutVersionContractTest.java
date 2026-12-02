@@ -57,7 +57,9 @@ class WarehouseLayoutVersionContractTest {
                 .andExpect(jsonPath("$.data.expectedVersion").doesNotExist());
         mvc.perform(put(PATH).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"zones\":[{\"id\":\"QA-B\",\"prefix\":\"BB\"}],\"expectedVersion\":0}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("WAREHOUSE_LAYOUT_VERSION_CONFLICT"))
+                .andExpect(jsonPath("$.actionHint").value("请刷新页面，查看最新布局后重新编辑。"));
         mvc.perform(put(PATH).contentType(MediaType.APPLICATION_JSON).content("{\"zones\":[]}"))
                 .andExpect(status().isBadRequest());
         mvc.perform(put("/api/mobile/F006/feature-config/WAREHOUSE_LAYOUT")
