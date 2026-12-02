@@ -109,27 +109,32 @@ describe('FinanceManager digital specialist', () => {
   it('keeps the native approval flow separate from the READ specialist query', () => {
     const source = readFileSync(resolve(import.meta.dirname, '../FinanceManagerWorkdesk.vue'), 'utf8');
     expect(source).toContain('function submitApproval');
-    expect(source).toContain('callIntentExecuteWithParams');
+    expect(source).toContain('requestApprovalPreview');
+    expect(source).toContain('confirmApprovalPreview');
   });
 
-  it.each([
-    { status: 'PREVIEW_UNSUPPORTED', message: '该工具不支持安全预览，未执行任何操作。', resultData: undefined, text: '未执行任何操作', type: 'error' },
-    { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-OTHER', action: 'APPROVE' }, text: '未收到这张单据的审批结果', type: 'error' },
-    { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-1', action: 'APPROVE' }, text: '审批已提交', type: 'success' },
-  ])('native approval displays $type for $status ($text)', async ({ status, message, resultData, text, type }) => {
-    api.post.mockImplementation((_path, body) => {
+  const PREVIEW_OK = {
+    status: 'PREVIEW', message: '将批准采购订单 PO-1 的「财务审批」节点。',
+    confirmableAction: {
+      confirmToken: 'tok-1', commandDigest: 'dig-1', expiresAt: '2099-01-01T00:00:00Z',
+      previewData: { instanceId: 'WF-1', action: 'APPROVE' },
+    },
+  };
+  const CONFIRM_OK = { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-1', action: 'APPROVE' } };
+
+  async function approveFlow(preview: Record<string, unknown>, confirm: Record<string, unknown> | null, clicks = 2) {
+    api.post.mockImplementation((path: string, body: Record<string, unknown>) => {
+      if (path.endsWith('/ai-intents/confirm')) return Promise.resolve({ data: confirm });
       if (body.intentCode === 'APPROVAL_PENDING_QUERY') {
         return Promise.resolve({ data: {
           status: 'SUCCESS',
           resultData: { data: { count: 1, items: [{
             instanceId: 'WF-1', moduleCode: 'PURCHASE', businessEntityId: 'PO-1',
-            businessSummary: '测试采购单', currentNodeLabel: '财务审批',
+            businessSummary: '测试采购单', currentNodeId: 'node-fin', currentNodeLabel: '财务审批',
           }] } },
         } });
       }
-      if (body.intentCode === 'APPROVAL_ACTION_EXECUTE') {
-        return Promise.resolve({ data: { status, message, resultData } });
-      }
+      if (body.intentCode === 'APPROVAL_ACTION_EXECUTE') return Promise.resolve({ data: preview });
       return Promise.resolve({ data: { status: 'SUCCESS', formattedText: '月度摘要', resultData: {} } });
     });
     const wrapper = mount(FinanceManagerWorkdesk, {
@@ -141,18 +146,53 @@ describe('FinanceManager digital specialist', () => {
     const vm = wrapper.vm as unknown as { approvalForm: { reasonOption: string } };
     vm.approvalForm.reasonOption = '审核无异常';
     await flushPromises();
-    await wrapper.get('[data-testid="approval-submit-btn"]').trigger('click');
-    await flushPromises();
-    expect(api.post).toHaveBeenCalledWith('/F001/ai-intents/execute', expect.objectContaining({
-      intentCode: 'APPROVAL_ACTION_EXECUTE',
-      context: expect.objectContaining({ instanceId: 'WF-1', action: 'APPROVE' }),
-    }));
-    expect(ElMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      type, message: expect.stringContaining(text), duration: type === 'error' ? 0 : 5000,
-    }));
-    expect(wrapper.find('[data-testid="approval-approve-btn"]').exists()).toBe(true);
-    const pendingRequestCount = api.post.mock.calls.filter(([, body]) => body.intentCode === 'APPROVAL_PENDING_QUERY').length;
-    expect(pendingRequestCount).toBe(type === 'success' ? 2 : 1);
+    for (let i = 0; i < clicks; i += 1) {
+      await wrapper.get('[data-testid="approval-submit-btn"]').trigger('click');
+      await flushPromises();
+    }
+    const calls = api.post.mock.calls.filter(([path, body]) => path.endsWith('/ai-intents/confirm') || body.intentCode === 'APPROVAL_ACTION_EXECUTE');
+    return { wrapper, calls };
+  }
+
+  it('previews first and does not execute or confirm until the user clicks confirm', async () => {
+    api.post.mockReset(); vi.mocked(ElMessage).mockClear();
+    const { wrapper, calls } = await approveFlow(PREVIEW_OK, CONFIRM_OK, 1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('/F001/ai-intents/execute');
+    expect(calls[0][1]).toMatchObject({
+      intentCode: 'APPROVAL_ACTION_EXECUTE', previewOnly: true,
+      context: { instanceId: 'WF-1', action: 'APPROVE', expectedNodeId: 'node-fin' },
+    });
+    expect(JSON.stringify(calls[0][1])).not.toContain('confirmed');
+    expect(wrapper.find('[data-testid="approval-preview-panel"]').exists()).toBe(true);
+    expect(ElMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+    wrapper.unmount();
+  });
+
+  it('runs preview then confirm in order and shows success only on a matching SUCCESS echo', async () => {
+    api.post.mockReset(); vi.mocked(ElMessage).mockClear();
+    const { wrapper, calls } = await approveFlow(PREVIEW_OK, CONFIRM_OK);
+    expect(calls.map(([path]) => path)).toEqual(['/F001/ai-intents/execute', '/F001/ai-intents/confirm']);
+    expect(calls[1][2]).toMatchObject({ headers: { 'X-Cretas-Confirmation-Token': 'tok-1' } });
+    expect(calls[1][1]).toMatchObject({ commandDigest: 'dig-1', expiresAt: '2099-01-01T00:00:00Z' });
+    expect(ElMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'success', message: expect.stringContaining('审批已提交') }));
+    const pending = api.post.mock.calls.filter(([, body]) => body.intentCode === 'APPROVAL_PENDING_QUERY').length;
+    expect(pending).toBe(2);
+    wrapper.unmount();
+  });
+
+  it.each([
+    { name: 'preview refused', preview: { status: 'WRITE_CONFIRM_REQUIRED', message: '需要确认后才能执行' }, confirm: CONFIRM_OK, text: '需要确认后才能执行', confirmCalls: 0 },
+    { name: 'preview unsupported', preview: { status: 'PREVIEW_UNSUPPORTED', message: '该工具不支持安全预览，未执行任何操作。' }, confirm: CONFIRM_OK, text: '未执行任何操作', confirmCalls: 0 },
+    { name: 'confirm backend failure', preview: PREVIEW_OK, confirm: { status: 'FAILED', message: '节点已变化，请刷新' }, text: '节点已变化，请刷新', confirmCalls: 1 },
+    { name: 'confirm WRITE_CONFIRM_REQUIRED', preview: PREVIEW_OK, confirm: { status: 'WRITE_CONFIRM_REQUIRED', message: '确认令牌已失效' }, text: '确认令牌已失效', confirmCalls: 1 },
+    { name: 'confirm echo mismatch', preview: PREVIEW_OK, confirm: { status: 'SUCCESS', message: '审批已提交', resultData: { instanceId: 'WF-OTHER', action: 'APPROVE' } }, text: '未收到这张单据的审批结果', confirmCalls: 1 },
+  ])('shows the real reason and no success for $name', async ({ preview, confirm, text, confirmCalls }) => {
+    api.post.mockReset(); vi.mocked(ElMessage).mockClear();
+    const { wrapper, calls } = await approveFlow(preview, confirm);
+    expect(calls.filter(([path]) => path.endsWith('/ai-intents/confirm'))).toHaveLength(confirmCalls);
+    expect(ElMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', message: expect.stringContaining(text), duration: 0 }));
+    expect(ElMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
     wrapper.unmount();
   });
 
