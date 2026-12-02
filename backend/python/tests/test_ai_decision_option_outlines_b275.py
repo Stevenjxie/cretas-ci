@@ -34,22 +34,53 @@ def test_outline_reaches_both_prompt_entrances_untruncated(code):
     assert decision.intent_text(row).split("：", 1)[1].startswith(outline)
 
 
-def test_outlines_do_not_flip_read_write_direction():
-    """读意图的说明不许出现创建/执行字样把它写成写操作, 写意图的说明必须仍是办理动作。"""
-    for code in B275_CODES:
-        outline = decision._ORDER_OPTION_DESCRIPTIONS[code]
-        if code in WRITE_CODES:
-            assert "发货单" in outline
-        else:
-            assert not any(w in outline for w in ("创建", "新建", "生成发货", "审批", "执行"))\
-                or code == "REPORT_EFFICIENCY"  # 「生成…报表」是读
+# 每个意图必须原样出现在选项文本前 60 字里的边界句。
+# 守的是两个 [:60] 截断入口: decision.build_choice_messages 和 fallback_combo._state_text
+# (都是 intent_text(r)[:60], 含「名称：」前缀); 边界排在后半句就会被截掉。
+BOUNDARY = {
+    "EFFICIENCY_COMPARISON": "单时段效率用效率报表",
+    "REPORT_EFFICIENCY": "跨时期对比用效率对比",
+    "SHIPMENT_CREATE": "按订单确认发货用确认发货",
+    "SHIPMENT_CONFIRM_CREATE": "说确认发货、按订单发货时选它",
+    "MATERIAL_BATCH_QUERY": "能定位就直接查询即可",
+}
 
 
-def test_confusable_shipment_pair_points_at_each_other():
-    assert "确认发货" in decision._ORDER_OPTION_DESCRIPTIONS["SHIPMENT_CREATE"]
-    assert "订单" in decision._ORDER_OPTION_DESCRIPTIONS["SHIPMENT_CONFIRM_CREATE"]
-    assert "对比" in decision._ORDER_OPTION_DESCRIPTIONS["EFFICIENCY_COMPARISON"]
-    assert "对比" in decision._ORDER_OPTION_DESCRIPTIONS["REPORT_EFFICIENCY"]
+@pytest.mark.parametrize("code", B275_CODES)
+def test_boundary_survives_the_60_char_truncation_of_both_entrances(code):
+    row = BY_CODE[code]
+    boundary = BOUNDARY[code]
+    assert boundary in decision._ORDER_OPTION_DESCRIPTIONS[code]
+    assert boundary in decision.intent_text(row)[:60]
+    # 两个入口真实构造的文本, 不只是 intent_text 本身
+    msgs = decision.build_choice_messages("随便", "factory_super_admin", [row])
+    assert boundary in msgs[1]["content"]
+    from ai.matcher import fallback_combo
+    assert boundary in fallback_combo._state_text("随便", "factory_super_admin", None, [row])
+
+
+WRITE_ACTION_WORDS = ("新建", "建发货单", "确认发货")
+READ_LEADING_WORDS = ("查询", "列出", "查看", "统计", "汇总")
+
+
+@pytest.mark.parametrize("code", sorted(WRITE_CODES))
+def test_write_intent_outline_is_an_action_not_a_lookup(code):
+    outline = decision._ORDER_OPTION_DESCRIPTIONS[code]
+    assert any(w in outline for w in WRITE_ACTION_WORDS)
+    assert not outline.startswith(READ_LEADING_WORDS)
+    assert "发货单列表" not in outline and "查询发货" not in outline
+
+
+@pytest.mark.parametrize("code", sorted(set(B275_CODES) - WRITE_CODES))
+def test_read_intent_outline_never_asks_to_create_or_execute(code):
+    outline = decision._ORDER_OPTION_DESCRIPTIONS[code]
+    assert not any(w in outline for w in ("创建", "新建", "建发货单", "审批", "执行", "确认发货"))
+
+
+def test_confusable_pairs_point_at_each_other():
+    d = decision._ORDER_OPTION_DESCRIPTIONS
+    assert "确认发货" in d["SHIPMENT_CREATE"] and "订单" in d["SHIPMENT_CONFIRM_CREATE"]
+    assert "对比" in d["EFFICIENCY_COMPARISON"] and "对比" in d["REPORT_EFFICIENCY"]
 
 
 def test_purchase_order_list_keeps_count_semantics_without_outline():
