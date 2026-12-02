@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTag } from '@/components/compat';
-import { ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
@@ -12,6 +12,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import {
   endProcessTimeMark,
+  forceReleaseStartMissing,
   getPlanTimeLimits,
   startProcessTimeMark,
   timeLimitOwnershipNotice,
@@ -171,6 +172,46 @@ async function submitBackfill(): Promise<void> {
   });
 }
 
+// B323: 拦截档算不出起算时间 (START_MISSING) 时, 有生产编辑权限的人可填原因强制放行 (服务端校验权限并留痕);
+// 只放缺起算时间、已在库的部分, 已超时的料仍走质检复检放行。只警告档本来就能投, 不显示。
+const forceRow = ref<ProcessTimeLimitStatus | null>(null);
+const forceReason = ref('');
+const forceVisible = computed({
+  get: () => forceRow.value !== null,
+  set: (open: boolean) => { if (!open) forceRow.value = null; },
+});
+const forceDisabledReason = computed(() =>
+  forceReason.value.trim() ? '' : t('production.process_time_limit_panel.force_release_reason_required_c69ef6e0ad60'));
+
+function canForceRelease(row: ProcessTimeLimitStatus): boolean {
+  return row.state === 'START_MISSING' && timeLimitBlocks(row) && !!row.workflowPortId;
+}
+
+function openForceRelease(row: ProcessTimeLimitStatus): void {
+  forceRow.value = row;
+  forceReason.value = '';
+}
+
+async function submitForceRelease(): Promise<void> {
+  const row = forceRow.value;
+  if (!row || forceDisabledReason.value || !row.workflowPortId) return;
+  const reason = forceReason.value.trim();
+  const workflowPortId = row.workflowPortId;
+  forceRow.value = null;
+  busyKey.value = rowKey(row);
+  try {
+    await forceReleaseStartMissing(props.factoryId, {
+      targetType: row.targetType, targetId: row.targetId, workflowPortId, planId: props.planId, reason,
+    });
+    ElMessage.success(t('production.process_time_limit_panel.force_release_done_dbaecd7554cb'));
+  } catch (e) {
+    handleCatchError(e, t('production.process_time_limit_panel.force_release_failed_1f9ea47b497d'));
+  } finally {
+    busyKey.value = null;
+    await reload();
+  }
+}
+
 function startCold(row: ProcessTimeLimitStatus): Promise<void> {
   return runMark(row, async () => {
     await startProcessTimeMark(props.factoryId, {
@@ -269,6 +310,15 @@ defineExpose({ reload });
               data-testid="time-limit-backfill-thaw"
               @click="openBackfill(row)"
             >{{ t('production.process_time_limit_panel.text_6592a931c851') }}</UButton>
+            <UButton
+              v-if="canForceRelease(row)"
+              size="sm"
+              variant="link"
+              color="warning"
+              :disabled="busyKey === rowKey(row)"
+              data-testid="time-limit-force-release"
+              @click="openForceRelease(row)"
+            >{{ t('production.process_time_limit_panel.force_release_60a7c02af7e6') }}</UButton>
             <UButton color="neutral" variant="outline"
               v-if="canPause(row)"
               size="sm"
@@ -334,6 +384,39 @@ defineExpose({ reload });
           data-testid="time-limit-backfill-submit"
           @click="submitBackfill"
         >{{ t('production.process_time_limit_panel.text_3cf1e4dc9adc') }}</UButton>
+      </template>
+    </CompatDialog>
+    <CompatDialog
+      v-model="forceVisible"
+      :title="t('production.process_time_limit_panel.force_release_title_363f6f33f379', { value1: forceRow?.batchNumber ?? t('production.process_time_limit_panel.fallback_batch_5a4dd048e270') })"
+      width="440px"
+      append-to-body
+      data-testid="time-limit-force-release-dialog"
+    >
+      <p class="time-limit-backfill-tip">
+        {{ t('production.process_time_limit_panel.force_release_tip_714c94c3bf83') }}
+      </p>
+      <CompatForm label-position="top">
+        <CompatFormItem :label="t('production.process_time_limit_panel.force_release_reason_label_3ef287f92e87')" required>
+          <UTextarea
+            v-model="forceReason"
+            :rows="3"
+            :maxlength="2000"
+            :placeholder="t('production.process_time_limit_panel.force_release_reason_placeholder_6dfef2a9ffbd')"
+            class="w-full"
+            data-testid="time-limit-force-release-reason"
+          />
+        </CompatFormItem>
+      </CompatForm>
+      <template #footer>
+        <span v-if="forceDisabledReason" class="time-limit-backfill-tip">{{ forceDisabledReason }}</span>
+        <UButton color="neutral" variant="outline" @click="forceVisible = false">{{ t('production.process_time_limit_panel.text_2cd0f3be8738') }}</UButton>
+        <UButton
+          color="warning"
+          :disabled="!!forceDisabledReason"
+          data-testid="time-limit-force-release-submit"
+          @click="submitForceRelease"
+        >{{ t('production.process_time_limit_panel.force_release_submit_09d54c4c032c') }}</UButton>
       </template>
     </CompatDialog>
   </section>

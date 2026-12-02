@@ -8,6 +8,7 @@
  *   GET  /events                        超时待处置清单
  *   GET  /events/records                处置记录 (本厂最近 200 条)
  *   POST /events/{id}/decision          复检放行 / 判不合格 (结论必填)
+ *   POST /start-missing/force-release   拦截档算不出起算时间时填原因强制放行 (B323, 权限同强制开工)
  */
 import { get, post } from './request';
 
@@ -112,7 +113,7 @@ export interface ProcessTimeLimitEvent {
    * 这条记录怎么来的 (PROTO-Q41): BLOCKED = 超时被拦 (判不合格自动转出); WARN_EXCEEDED / WARN_START_MISSING =
    * 只警告档的复盘记录 (判不合格只记结论, 不动库存, 报损走报损流程)。旧后端不带字段 = BLOCKED。
    */
-  recordKind?: 'BLOCKED' | 'WARN_EXCEEDED' | 'WARN_START_MISSING';
+  recordKind?: 'BLOCKED' | 'WARN_EXCEEDED' | 'WARN_START_MISSING' | 'FORCED_START_MISSING';
 }
 
 const base = (factoryId: string) => `/${factoryId}/process-time-limits`;
@@ -157,3 +158,19 @@ export const decideProcessTimeEvent = (
   eventId: number,
   body: { decision: ProcessTimeLimitDecision; conclusion: string },
 ) => post<ProcessTimeLimitEvent>(`${base(factoryId)}/events/${eventId}/decision`, body);
+
+/**
+ * B323: 拦截档下这批料算不出起算时间 (START_MISSING) 时, 填原因强制放行。只放缺起算时间、且放行时已在库的部分;
+ * 同一来源里有起点且已超时的料仍要质检复检放行。原因必填 (空 = 409), 服务端留痕谁 / 何时 / 原因。
+ */
+export const forceReleaseStartMissing = (
+  factoryId: string,
+  body: {
+    targetType: string;
+    targetId: string;
+    workflowPortId: string;
+    planId: string;
+    taskId?: number | null;
+    reason: string;
+  },
+) => post<ProcessTimeLimitEvent>(`${base(factoryId)}/start-missing/force-release`, body);

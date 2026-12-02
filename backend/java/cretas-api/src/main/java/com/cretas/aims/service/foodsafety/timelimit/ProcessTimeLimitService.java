@@ -107,6 +107,10 @@ public class ProcessTimeLimitService {
     public static final String CODE_INVALID = "TIME_LIMIT_INVALID_REQUEST";
     public static final String CODE_EVENT_CLOSED = "TIME_LIMIT_EVENT_CLOSED";
     public static final String CODE_PAUSE_OPEN = "TIME_LIMIT_PAUSE_ALREADY_OPEN";
+    /** B323: 硬拦截厂强制放行缺起算时间的料, 原因必填 (同 S4-08 缺料强制开工)。 */
+    public static final String CODE_FORCE_REASON_REQUIRED = "TIME_LIMIT_FORCE_REASON_REQUIRED";
+    /** B323: 不需要 / 不能强制放行 (只警告厂、或这批料能算出时限)。 */
+    public static final String CODE_FORCE_NOT_APPLICABLE = "TIME_LIMIT_FORCE_NOT_APPLICABLE";
     /** 纪律排查 A13: 补登解冻开始时间没填原因。 */
     public static final String CODE_BACKFILL_REASON_REQUIRED = "TIME_LIMIT_BACKFILL_REASON_REQUIRED";
     /** 纪律排查 A13: 补登时间超出本厂允许的最长补登时长 (含配置为 0 = 不允许补登)。 */
@@ -143,6 +147,8 @@ public class ProcessTimeLimitService {
     /** 质检员在哪里处置: App 首页卡片 (质检员不登网页, MOBILE_ONLY_ROLES) 或网页页签。 */
     private static final String RELEASE_PATH = "App 首页「超时处置」或网页「质量管理 → 质检放行 → 超时处置」";
     private static final int CONCLUSION_MAX = 2000;
+    /** 拦截档缺起算时间的 409 提示尾巴: 指到强制放行 (B323)。 */
+    private static final String FORCE_RELEASE_HINT = "；确需先投料，可由有生产编辑权限的人填写原因对这批料强制放行（会留痕）";
     private static final int LINEAGE_DEPTH_CAP = 8;
     private static final DateTimeFormatter TIME_TEXT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
 
@@ -222,6 +228,14 @@ public class ProcessTimeLimitService {
 
     /** 处置请求。decision = RELEASED / REJECTED。 */
     public record DecisionCommand(String decision, String conclusion) {
+    }
+
+    /**
+     * B323 强制放行请求: 哪批料 (targetType + targetId)、给哪道工序的哪个投料口 (taskId 或 planId + workflowPortId)、
+     * 为什么 (reason, 必填)。
+     */
+    public record ForceReleaseCommand(String targetType, String targetId, String workflowPortId, Long taskId,
+                                      String planId, String reason) {
     }
 
     /** 登记请求。kind = START / PAUSE。 */
@@ -398,6 +412,18 @@ public class ProcessTimeLimitService {
         String label = label(e.source());
         boolean block = s.blockOnExceed();
         if (State.START_MISSING.equals(s.state())) {
+            if (block) {
+                ProcessTimeLimitEvent forced = forcedRelease(factoryId, e.source(), e.port().getWorkflowPortId());
+                if (forced != null) {
+                    // B323 审查 H1: 强制放行只豁免「缺起算时间」的那几笔; 同一来源里有起点的笔照常判超时与可投量
+                    assertNoExpiredBeyondForcedRelease(factoryId, e, quantity, userId, label);
+                    log.info("[时限] 拦截档缺起算时间, 已强制放行照常投料 factory={} target={}:{} release={} user={}",
+                            factoryId, s.targetType(), s.targetId(), forced.getId(), userId);
+                    return label + " 算不出「" + e.processName() + "」的投料时限，已于 "
+                            + forced.getDecidedAt().format(TIME_TEXT) + " 强制放行（原因：" + forced.getConclusion()
+                            + "），这次照常投料";
+                }
+            }
             if (inheritsReworkStart(e.source().semi(), e.config())) {
                 String cause = "找不到回料原生产批次的开工时间";
                 String resolve = "请核对回料来源及原生产批次的开工记录";
@@ -407,7 +433,7 @@ public class ProcessTimeLimitService {
                             + "」的投料时限。本厂超时只警告，这次照常投料，已记复盘记录。" + resolve;
                 }
                 throw new BusinessException(409, label + " " + cause + "，「" + e.processName() + "」不能投料")
-                        .withCode(CODE_START_MISSING).withHint(resolve).withSeverity("BLOCKING")
+                        .withCode(CODE_START_MISSING).withHint(resolve + FORCE_RELEASE_HINT).withSeverity("BLOCKING")
                         .withHintTarget(e.source().batchNumber())
                         .withDiagnosis(com.cretas.aims.service.gate.GateDiagnosis.of(
                                         com.cretas.aims.service.gate.GateId.TIME_LIMIT, CODE_START_MISSING,
@@ -424,7 +450,7 @@ public class ProcessTimeLimitService {
             throw new BusinessException(409, label + " 还没有登记开始解冻，「" + e.processName() + "」不能投料")
                     .withCode(CODE_START_MISSING)
                     .withHint("这道工序的投料时限从解冻开始算。请先在逐道录入的时限面板里登记「开始解冻」；"
-                            + "没有登记就不知道从什么时候算，系统不会替你猜")
+                            + "没有登记就不知道从什么时候算，系统不会替你猜" + FORCE_RELEASE_HINT)
                     .withSeverity("BLOCKING")
                     .withHintTarget(e.source().batchNumber())
                     .withDiagnosis(com.cretas.aims.service.gate.GateDiagnosis.of(
@@ -454,10 +480,34 @@ public class ProcessTimeLimitService {
         return head + "。质检员可在 " + RELEASE_PATH + "复检放行或判不合格";
     }
 
+    /**
+     * 拦截档 START_MISSING 已强制放行时: 有起点、已超时的笔 ({@code expiredQuantity}) 不在放行范围内。
+     * 按笔规则下本次量不超过可投量 (总量 − 超时量 − 已认领) 才放过, 否则与普通超时一样留痕并 409;
+     * 整批规则 / 量折算不了按最严判。
+     */
+    private void assertNoExpiredBeyondForcedRelease(String factoryId, Evaluation e, BigDecimal quantity,
+                                                    Long userId, String label) {
+        SourceStatus s = e.status();
+        BigDecimal expired = s.expiredQuantity();
+        if (expired == null || expired.signum() <= 0) {
+            return;
+        }
+        if (e.config().perLot() && quantity != null && quantity.compareTo(s.drawableQuantity()) <= 0) {
+            return;
+        }
+        recordEvent(factoryId, e, userId, ProcessTimeLimitEvent.RecordKind.BLOCKED);
+        throw exceeded(e, quantity, label);
+    }
+
     private BusinessException exceeded(Evaluation e, BigDecimal quantity, String label) {
         SourceStatus s = e.status();
         String unit = UnitDisplayNames.display(s.unit());
         String message = s.reason();
+        if (State.START_MISSING.equals(s.state())) {
+            // 状态显示的是「缺起点」, 但拦下来的是同一来源里另外几笔已超时的料, 原因要说清楚
+            message = label + " 有 " + plain(s.expiredQuantity()) + unit + " 已超过「" + e.processName()
+                    + "」的投料时限；强制放行只放算不出起点的那部分，超时的料不能投";
+        }
         if (e.config().perLot() && s.drawableQuantity().signum() > 0 && quantity != null) {
             message = label + " 有 " + plain(s.expiredQuantity()) + unit + " 已超时，现在只能领 "
                     + plain(s.drawableQuantity()) + unit + "，本次要领 " + plain(quantity) + unit;
@@ -741,6 +791,148 @@ public class ProcessTimeLimitService {
         return eventRepository.save(event);
     }
 
+    // ===================== 强制放行 (B323) =====================
+
+    /**
+     * B323 (Steve 2026-12-01「全按推荐」): 拦截档工厂里算不出起算时间 (START_MISSING) 的料没有出口,
+     * 照 S4-08 缺料强制开工的做法给一个强制放行: 原因必填, 留痕 (谁 / 何时 / 原因) 写进时限处置记录
+     * ({@code record_kind = FORCED_START_MISSING}, 状态 RELEASED, 结论 = 原因, decided_by / decided_at)。
+     *
+     * <p>只对「本厂拦截 + 这批料在这个投料口当前就是 START_MISSING」生效; 只警告厂照旧 (不需要, 409 带提示)。
+     * 放行只覆盖放行时刻之前入库的料: 半成品之后又入库的新料要重新判 (与复检放行同一口径)。
+     * 放行记录不参与超时豁免 (见 evaluate 的过滤)。权限与强制开工一致 (production:read_write, 控制器上声明)。
+     */
+    @Transactional
+    public ProcessTimeLimitEvent forceReleaseStartMissing(String factoryId, ForceReleaseCommand cmd, Long userId,
+                                                          String userName) {
+        if (cmd == null || isBlank(cmd.targetType()) || isBlank(cmd.targetId()) || isBlank(cmd.workflowPortId())
+                || (cmd.taskId() == null && isBlank(cmd.planId())) || userId == null) {
+            throw invalid("强制放行请求不完整：要写明哪批料、给哪道工序的哪个投料口");
+        }
+        String reason = cmd.reason() == null ? "" : cmd.reason().trim();
+        if (reason.isEmpty()) {
+            throw new BusinessException(409, "强制放行必须填写原因")
+                    .withCode(CODE_FORCE_REASON_REQUIRED)
+                    .withHint("请写明为什么算不出起算时间也要先投料（例如原批纸质记录的开工时间、谁确认过），原因会留痕")
+                    .withHintTarget("强制放行原因")
+                    .withSeverity("BLOCKING");
+        }
+        if (reason.length() > CONCLUSION_MAX) {
+            throw invalid("强制放行原因不超过 " + CONCLUSION_MAX + " 字");
+        }
+        Source source = sourceOfTarget(factoryId, cmd.targetType(), cmd.targetId());
+        Consumer consumer;
+        if (cmd.taskId() != null) {
+            WorkProcessTask task = taskRepository.findByFactoryIdAndId(factoryId, cmd.taskId())
+                    .orElseThrow(() -> new BusinessException(404, "工序任务不存在: " + cmd.taskId()));
+            consumer = consumerOfTask(factoryId, task);
+        } else {
+            consumer = consumerOfPlan(factoryId, cmd.planId());
+            if (consumer == null) {
+                throw new BusinessException(404, "生产计划不存在或没有配置工序时限: " + cmd.planId());
+            }
+        }
+        WorkflowTaskPort port = consumer.limited().stream()
+                .filter(p -> consumer.task() == null || Objects.equals(p.getTaskId(), consumer.task().getId()))
+                .filter(p -> cmd.workflowPortId().equals(p.getWorkflowPortId()))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(404, "这道工序没有配置时限的投料口: " + cmd.workflowPortId()));
+        Evaluation e = evaluate(factoryId, source, port, consumer, now());
+        SourceStatus s = e.status();
+        if (!s.blockOnExceed()) {
+            throw new BusinessException(409, "本厂工序时限只警告，算不出起算时间也照常投料，不需要强制放行")
+                    .withCode(CODE_FORCE_NOT_APPLICABLE)
+                    .withHint("直接投料即可，系统会记一条复盘记录")
+                    .withHintTarget(source.batchNumber());
+        }
+        if (!State.START_MISSING.equals(s.state())) {
+            throw new BusinessException(409, "批次 " + source.batchNumber() + " 在「" + e.processName()
+                    + "」能算出时限，强制放行只用于算不出起算时间的料")
+                    .withCode(CODE_FORCE_NOT_APPLICABLE)
+                    .withHint("超时的料请通知质检员在 " + RELEASE_PATH + "复检放行或判不合格")
+                    .withHintTarget(source.batchNumber());
+        }
+        ProcessTimeLimitEvent existing = forcedRelease(factoryId, source, port.getWorkflowPortId());
+        if (existing != null) {
+            return existing;
+        }
+        LocalDateTime at = now();
+        ProcessTimeLimitEvent saved = eventRepository.save(ProcessTimeLimitEvent.builder()
+                .factoryId(factoryId)
+                .targetType(source.type())
+                .targetId(source.id())
+                .batchNumber(source.batchNumber())
+                .productTypeId(source.productTypeId())
+                .productionBatchId(consumer.productionBatchId())
+                .taskId(port.getTaskId())
+                .workflowPortId(port.getWorkflowPortId())
+                .processName(e.processName())
+                .limitMinutes(s.limitMinutes())
+                .startEvent(s.startEvent())
+                .mixRule(e.config().mixRule())
+                .startAt(at)
+                .deadlineAt(at)
+                .blockedAt(at)
+                .blockedBy(userId)
+                .unit(s.unit())
+                .coveredUntil(at)
+                .status(ProcessTimeLimitEvent.Status.RELEASED)
+                .recordKind(ProcessTimeLimitEvent.RecordKind.FORCED_START_MISSING)
+                .conclusion(reason)
+                .decidedBy(userId)
+                .decidedByName(userName)
+                .decidedAt(at)
+                .build());
+        log.info("[时限] 拦截档缺起算时间强制放行 factory={} target={}:{} port={} by={} event={}",
+                factoryId, source.type(), source.id(), port.getWorkflowPortId(), userId, saved.getId());
+        return saved;
+    }
+
+    /** 这批料在这个投料口上仍然有效的强制放行; 没有返回 null。半成品放行后又入库的新料不在覆盖范围内。 */
+    private ProcessTimeLimitEvent forcedRelease(String factoryId, Source source, String workflowPortId) {
+        List<ProcessTimeLimitEvent> forced = eventRepository.findByFactoryIdAndTargetTypeAndTargetIdAndStatus(
+                        factoryId, source.type(), source.id(), ProcessTimeLimitEvent.Status.RELEASED).stream()
+                .filter(e -> ProcessTimeLimitEvent.RecordKind.FORCED_START_MISSING.equals(e.getRecordKind()))
+                .filter(e -> Objects.equals(e.getWorkflowPortId(), workflowPortId))
+                .filter(e -> e.getCoveredUntil() != null && e.getDecidedAt() != null)
+                .toList();
+        if (forced.isEmpty()) {
+            return null;
+        }
+        LocalDateTime latestCredit = source.semi() == null ? null
+                : semiTxnRepository.findBySemiFinishedIdOrderByCreatedAtAsc(source.semi().getId()).stream()
+                        .filter(t -> t.getQuantity() != null && t.getQuantity().signum() > 0)
+                        .map(SemiFinishedInventoryTransaction::getCreatedAt)
+                        .filter(Objects::nonNull)
+                        .max(Comparator.naturalOrder()).orElse(null);
+        return forced.stream()
+                .filter(e -> latestCredit == null || !latestCredit.isAfter(e.getCoveredUntil()))
+                .max(Comparator.comparing(ProcessTimeLimitEvent::getDecidedAt))
+                .orElse(null);
+    }
+
+    /** 按处置对象找来源; 不存在或不是本厂的一律 404 (跨厂与不存在同一回应)。 */
+    private Source sourceOfTarget(String factoryId, String type, String id) {
+        Source source = switch (type) {
+            case TargetType.SEMI_FINISHED -> semiRepository.findById(parseLong(id))
+                    .filter(semi -> factoryId.equals(semi.getFactoryId()))
+                    .map(ProcessTimeLimitService::semiSource).orElse(null);
+            case TargetType.WIP_MATERIAL_BATCH -> materialBatchRepository.findByIdAndFactoryId(id, factoryId)
+                    .map(ProcessTimeLimitService::wipSource).orElse(null);
+            case TargetType.RAW_MATERIAL_BATCH -> materialBatchRepository.findByIdAndFactoryId(id, factoryId)
+                    .map(ProcessTimeLimitService::rawSource).orElse(null);
+            default -> throw invalid("这类批次不支持强制放行: " + type);
+        };
+        if (source == null) {
+            throw new BusinessException(404, "批次不存在或不属于本厂: " + id);
+        }
+        return source;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private void writeOff(String factoryId, ProcessTimeLimitEvent event, Long userId) {
         switch (event.getTargetType()) {
             case TargetType.SEMI_FINISHED -> {
@@ -904,6 +1096,8 @@ public class ProcessTimeLimitService {
                 .filter(e -> Objects.equals(e.getWorkflowPortId(), port.getWorkflowPortId()))
                 // 「未登记解冻」的复盘结论不是对超时的复检: 不能拿它豁免计时 (PROTO-Q41)
                 .filter(e -> !ProcessTimeLimitEvent.RecordKind.WARN_START_MISSING.equals(e.getRecordKind()))
+                // 强制放行只放「缺起算时间」这一次, 不是对超时的复检: 不能拿它豁免计时 (B323)
+                .filter(e -> !ProcessTimeLimitEvent.RecordKind.FORCED_START_MISSING.equals(e.getRecordKind()))
                 .toList();
         boolean paused;
         List<LotClock> clocks;
@@ -1095,7 +1289,7 @@ public class ProcessTimeLimitService {
         for (ReworkPoolProducerAttribution.Producer producer : sources.producers()) {
             LocalDateTime start = productionBatchRepository
                     .findHistoricalStartTime(producer.batchId(), factoryId, producer.planId())
-                    .orElse(null);
+                    .orElseGet(() -> startWithoutOpening(factoryId, producer.batchId(), producer.planId()));
             if (start == null) {
                 return null;
             }
@@ -1164,9 +1358,26 @@ public class ProcessTimeLimitService {
         if (batchId == null) {
             return null;
         }
-        return productionBatchRepository.findByIdAndFactoryId(batchId, factoryId)
-                .map(ProductionBatch::getStartTime)
+        ProductionBatch batch = productionBatchRepository.findByIdAndFactoryId(batchId, factoryId).orElse(null);
+        if (batch == null) {
+            return null;
+        }
+        return batch.getStartTime() != null ? batch.getStartTime()
+                : startWithoutOpening(factoryId, batchId, batch.getProductionPlanId());
+    }
+
+    /**
+     * B323 (Steve 2026-12-01「全按推荐」): 原生产批没有开工时间时的起点链 ——
+     * 该批首次报工时间 → 所属生产计划开工时间 → 都没有返回 null (= START_MISSING)。
+     * ⛔ 不按当日 00:00 起算 (那样会把大量回料判成超时)。
+     */
+    private LocalDateTime startWithoutOpening(String factoryId, Long batchId, String planId) {
+        LocalDateTime firstReport = productionBatchRepository.findFirstReportTime(batchId, factoryId, planId)
                 .orElse(null);
+        if (firstReport != null) {
+            return firstReport;
+        }
+        return productionBatchRepository.findPlanStartTime(batchId, factoryId, planId).orElse(null);
     }
 
     private LocalDateTime taskEnd(String factoryId, Long taskId) {

@@ -177,7 +177,8 @@ class ProcessSecretDataLayerContractTest {
                             + "findForLaborReview 关联 WorkProcess, 按产品及计划排除保密报工, 只读工序 ID 和名称"),
             Map.entry("repository/ProductionBatchRepository.java",
                     "计数 / 生产周期 / 完工批次总量 (单批总量, 本单档允许); "
-                            + "结算撤回历史按工厂读取已软删批次并映射为 ProductionBatch 实体, PostLoad 照常触发"),
+                            + "结算撤回历史按工厂读取已软删批次并映射为 ProductionBatch 实体, PostLoad 照常触发; "
+                            + "回料时限起点链 (B323) 只取本厂批次的开工 / 首次报工 / 计划开工时刻, 不读报工内容"),
             Map.entry("service/workprocess/TaskSoftReferences.java",
                     "重钉前检查历史引用，整单撤回前检查仍依赖活任务的引用; "
                             + "仅返回阻断用的引用类型、委外单号或偏离单 ID，不读取配方或报工内容"),
