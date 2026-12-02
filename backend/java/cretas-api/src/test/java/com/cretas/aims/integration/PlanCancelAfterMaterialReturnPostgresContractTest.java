@@ -232,7 +232,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
 
     private ProductionPlan startedStockPlan(String suffix) {
         ProductionPlan plan = new ProductionPlan();
-        plan.setId("PLAN-" + suffix);
+        // 与生产同形 (UUID)。⛔ 不要用 "PLAN-" + 8 位: 半成品锚点 clerkSemiAnchor 只取计划 id 前 8 位,
+        // "PLAN-xxx" 只剩 3 位随机 (4096 种), 本类别的用例留下的「成本待补」半成品池会按同一锚点被别的计划认领,
+        // 零成品 + 成本未证实的计划于是 canStop=true (INTEG-1300 pg 分片 1 的 [2] 红, 强制撞前缀可稳定复现)。
+        plan.setId(UUID.randomUUID().toString());
         plan.setFactoryId(F);
         plan.setPlanNumber("PCMR-" + suffix);
         plan.setProductTypeId("FG-1");
@@ -696,6 +699,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     private Fixture postedStockPlan(boolean finished, Map<String, Object> summary, String sessionFactory) {
         Fixture f = startedPlanWithReportConsumptionAndReturns();
         reverseReportConsumption(f);
+        assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(
+                F, WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1")))
+                .as("前提: 本计划的半成品锚点上还没有别的计划留下的库存 (锚点只取计划 id 前 8 位, 撞了判据就不是在测本计划)")
+                .isEmpty();
         tx.executeWithoutResult(ignored -> {
             LocalDateTime postedAt = LocalDateTime.of(2026, 11, 23, 9, 0);
             ProcessSheetRow row = new ProcessSheetRow();
@@ -787,7 +794,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         return tx.execute(state -> {
             ProductionPlan plan = new ProductionPlan();
-            plan.setId("PLAN-" + suffix);
+            plan.setId(UUID.randomUUID().toString());
             plan.setFactoryId(F);
             plan.setPlanNumber("PCSR-" + suffix);
             plan.setProductTypeId("FG-1");
