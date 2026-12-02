@@ -94,7 +94,7 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({TransferServiceImpl.class, ReturnOrderServiceImpl.class, FinishedGoodsReservationLock.class})
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, TransferServiceImpl.class, ReturnOrderServiceImpl.class, FinishedGoodsReservationLock.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -296,6 +296,46 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
                 FinishedGoodsPackagingFixture.assertNoSnapshot(batch);
             }
         });
+    }
+
+    /**
+     * B325 调入确认: 来源成品在途期间关联召回 ⇒ 调入批进不合格, 可用合计/FEFO/可预留都不含它;
+     * 对照 (未召回) ⇒ 调入批可售, 调入厂可用量从 0 增加到恰好 10。
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void transferInFromASourceRecalledInTransitStaysOutOfEverySellablePool(boolean recalled) {
+        String from = newFactory();
+        String to = newFactory();
+        String sku = newProduct(from);
+        var shipped = batches.saveAndFlush(source(from, sku, "RECALL-TRANSIT", "10"));
+        String transferId = approvedTransfer(from, to, sku, shipped.getId());
+        transfers.shipTransfer(from, transferId, OPERATOR);
+        if (recalled) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, from, shipped.getId()));
+        }
+        assertThat(batches.sumAvailableQuantityByProductType(to, sku)).isEqualByComparingTo("0");
+
+        transfers.receiveTransfer(to, transferId, OPERATOR);
+        InternalTransfer confirmed = transfers.confirmTransfer(to, transferId, OPERATOR);
+
+        assertThat(confirmed.getStatus()).isEqualTo(TransferStatus.CONFIRMED);
+        FinishedGoodsBatch received = batches.findById(confirmed.getItems().get(0).getTargetBatchId()).orElseThrow();
+        assertThat(received.getFactoryId()).isEqualTo(to);
+        assertThat(received.getProducedQuantity()).isEqualByComparingTo("10");
+        var pools = FinishedGoodsRecallFixture.sellablePools(batches, received);
+        if (recalled) {
+            assertThat(received.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+            assertThat(pools.available()).isEqualByComparingTo("0");
+            assertThat(pools.fefo()).isFalse();
+            assertThat(pools.reservable()).isFalse();
+        } else {
+            assertThat(received.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+            assertThat(pools.available()).isEqualByComparingTo("10");
+            assertThat(pools.fefo()).isTrue();
+            assertThat(pools.reservable()).isTrue();
+        }
     }
 
     private ReturnOrderItem prepareReturnFromShippedAllocation(FinishedGoodsBatch source) {

@@ -131,7 +131,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
             PendingProductionCost.class, ShipmentSkuMarginService.class, OperatingReportGrossMarginQuery.class,
             OrderCostBreakdownService.class, FinishedGoodsReservationLock.class, InterimSettleReversalServiceImpl.class,
             SecondaryPlanFeedService.class, SettlementSemiStockingService.class,

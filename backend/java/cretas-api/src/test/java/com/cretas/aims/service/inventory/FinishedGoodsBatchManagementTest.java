@@ -87,6 +87,9 @@ class FinishedGoodsBatchManagementTest {
         //    那正是 #184 要拦的东西。配置数据逐个用例自己给（MockitoExtension 是严格桩）。
         ReflectionTestUtils.setField(salesService, "locationCatalog",
                 new WarehouseLocationCatalog(featureConfigRepository));
+        // B325: 召回关联判断 (未召回 ⇒ false), 让结单/调入/调整走原有可售路径。
+        ReflectionTestUtils.setField(salesService, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
     }
 
     /** 让本厂 WAREHOUSE_LAYOUT 里恰好配着这些位置编码。 */

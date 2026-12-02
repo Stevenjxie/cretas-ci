@@ -94,6 +94,9 @@ class TransferShipBatchSelectionTest {
         ReflectionTestUtils.setField(service, "inventoryLowStockEventPublisher", inventoryLowStockEventPublisher);
         ReflectionTestUtils.setField(service, "workflowEngine", workflowEngine);
         ReflectionTestUtils.setField(service, "productTypeRepository", productTypeRepository);
+        // B325: 召回关联判断 (未召回 ⇒ false), 让结单/调入/调整走原有可售路径。
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
     }
 
     private static ProductType product(String id, String factoryId, String unit) {

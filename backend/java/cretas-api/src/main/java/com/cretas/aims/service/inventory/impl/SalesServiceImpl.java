@@ -106,6 +106,9 @@ public class SalesServiceImpl implements SalesService {
     private final ProductPackagingSpecService productPackagingSpecService;
 
     /** D1 双仓流转 (2026-05-10 spec, PR #309 A1=A) — sales 只从 WH-LOG 出. */
+    /** B325: 手工加量不能把已关联召回的成品批变回可售 (与 #2157 同一份召回关联判断)。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
     @org.springframework.beans.factory.annotation.Autowired
     private WarehouseResolver warehouseResolver;
 
@@ -4921,6 +4924,15 @@ public class SalesServiceImpl implements SalesService {
         }
 
         batch.setProducedQuantity(newProduced);
+        // B325: 加量进了已关联召回的成品批 ⇒ 数量进不合格 (DEFECTIVE), 不进可售/可预留/FEFO。
+        //   行受 @Version 保护: 召回发起对该行加锁改状态后, 本次保存乐观锁冲突回滚。
+        if (request.adjustmentQuantity().signum() > 0
+                && (FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())
+                    || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(batch.getStatus())
+                    || FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()))
+                && finishedGoodsRecallGuard.hasRecallRecord(batch)) {
+            batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+        }
         batch = finishedGoodsBatchRepository.save(batch);
 
         // Write adjustment log (F1: operatorId from request attr, not SecurityContextHolder)
