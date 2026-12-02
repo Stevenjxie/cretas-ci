@@ -9372,7 +9372,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         requireVisiblePlan(factoryId, plan);
         if (hasPendingStopCost(plan)) {
             throw new BusinessException(409, "成本待补：半成品入库成本缺失，需先取得可核验的实际成本")
-                    .withCode("PLAN_COST_INCOMPLETE");
+                    .withCode("PLAN_COST_INCOMPLETE")
+                    .withHint("请由财务通过现有批次成本更正流程补齐半成品入库的实际成本，再回来重新计算成本");
         }
         lockForFinishedGoodsWrite(factoryId);
         if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
