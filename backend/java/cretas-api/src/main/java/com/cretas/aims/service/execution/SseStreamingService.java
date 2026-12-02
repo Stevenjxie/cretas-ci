@@ -821,7 +821,7 @@ public class SseStreamingService {
                 return;
             }
 
-            // 已绑定的上传表只接受上传结果或澄清；由用户点选系统来源后才能进入系统能力。
+            // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
                 IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(
                         factoryId, request, userId, userRole, verifiedUpload,
@@ -830,16 +830,8 @@ public class SseStreamingService {
                 return;
             }
 
-            if (verifiedUpload != null && matchResult.hasMatch()
-                    && !UploadAnalysisEntryService.CODE.equals(matchResult.getBestMatch().getIntentCode())) {
-                String message = "这次要求使用所选上传表，暂时无法从该表完成查询。请换一种问法或切换数据来源。";
-                streamTerminalResponse(emitter, IntentExecuteResponse.builder().intentRecognized(false)
-                        .status("NEED_CLARIFICATION").message(message).formattedText(message)
-                        .metadata(Map.of("reasonCode", "UPLOAD_SCOPE_CONFLICT")).build(), startTime);
-                return;
-            }
-
-            if (verifiedUpload != null) {
+            if (verifiedUpload != null && matchResult.getBestMatch() != null
+                    && UploadAnalysisEntryService.CODE.equals(matchResult.getBestMatch().getIntentCode())) {
                 IntentExecuteResponse upClarify = buildClarificationResponseForStream(
                         matchResult, factoryId, userId, userRole, request.getMode());
                 upClarify = ClarificationCandidateService.attachChoiceSession(
@@ -1148,8 +1140,8 @@ public class SseStreamingService {
     static final int MAX_TURN_CHARS = RecognitionHistoryResolver.MAX_TURN_CHARS;
 
     /**
-     * 本轮识别用的最近对话: 入口已解析就用解析结果 (与普通入口同一份),
-     * 否则退回只读 App 带来的 {@code context.recentTurns}。见 {@link RecognitionHistoryResolver}。
+     * 只读问数里「上张图」追问: 把前端带来的已渲染图上下文交 Python 判断并回答。
+     * Python 未处理 / 不可用时返回 null, 本轮照常走识别。
      */
     IntentExecuteResponse resolveAskChart(String factoryId, Long userId, String userRole,
                                          IntentExecuteRequest request, String question) {
@@ -1175,6 +1167,10 @@ public class SseStreamingService {
         }
     }
 
+    /**
+     * 本轮识别用的最近对话: 入口已解析就用解析结果 (与普通入口同一份),
+     * 否则退回只读 App 带来的 {@code context.recentTurns}。见 {@link RecognitionHistoryResolver}。
+     */
     static java.util.List<Map<String, String>> recentTurns(IntentExecuteRequest request) {
         return RecognitionHistoryResolver.effective(request);
     }
