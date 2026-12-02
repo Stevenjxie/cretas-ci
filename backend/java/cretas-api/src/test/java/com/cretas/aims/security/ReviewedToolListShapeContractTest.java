@@ -44,6 +44,10 @@ class ReviewedToolListShapeContractTest {
     static final PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
     static final PermissionServiceImpl perms = new PermissionServiceImpl();
     static final UserRepository users = mock(UserRepository.class);
+    // SEC-COUNTERPARTY-FIELDS: CRM tools project balances through the real Spring bean. Built in configure()
+    // from the real PriceVisibility over `perms` and a real DataScopeResolver, so ADMIN (factory-wide) vs
+    // VIEWER (denied) is decided by the production permission path, not stubbed here.
+    static ArApAmountAccess arApAccess;
 
     record Actor(String label, Long id, String role, AuthenticatedActorType type) {}
     static final Actor ADMIN = new Actor("factory", 1L, "factory_super_admin", AuthenticatedActorType.FACTORY_USER);
@@ -120,6 +124,7 @@ class ReviewedToolListShapeContractTest {
             user.setRoleCode(a.role());
             user.setIsActive(true);
             when(users.findById(a.id())).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(a.id(), FACTORY)).thenReturn(Optional.of(user));
         }
         var pconfig = mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class);
         when(pconfig.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenAnswer(inv -> {
@@ -150,6 +155,11 @@ class ReviewedToolListShapeContractTest {
         inject(advice, "userRepository", users);
         inject(advice, "permissionService", perms);
         inject(advice, "objectMapper", mapper);
+        // Ledger scope: no factory_role_data_scopes rows (strict read -> fail closed for non-admin roles);
+        // factory_super_admin resolves to ALL inside DataScopeResolver itself.
+        var scopes = new DataScopeResolver(users, mock(com.cretas.aims.repository.RoleDefinitionRepository.class),
+                mock(org.springframework.jdbc.core.JdbcTemplate.class));
+        arApAccess = new ArApAmountAccess(new PriceVisibility(perms), users, scopes);
     }
 
     static void values(Object bean, Object... fields) throws Exception {
@@ -314,6 +324,7 @@ class ReviewedToolListShapeContractTest {
                 if (Modifier.isStatic(f.getModifiers()) || Modifier.isFinal(f.getModifiers())) continue;
                 if (!f.getType().getName().startsWith(PREFIX) || f.getName().equals("llmCostScope")) continue;
                 f.setAccessible(true);
+                if (f.getType() == ArApAmountAccess.class && f.get(tool) == null) { f.set(tool, arApAccess); continue; }
                 if (f.get(tool)==null) f.set(tool,mock(f.getType(), inv -> answer(inv,scenario)));
             }
         }
@@ -410,7 +421,18 @@ class ReviewedToolListShapeContractTest {
             Map.entry("report_dashboard_overview#nested-bom-chart-export", List.of("/data/data/chartConfig/dataset/source/0/subtotal", "/data/data/chartConfig/dataset/source/0/unitPrice", "/data/data/table/data/0/subtotal", "/data/data/table/data/0/unitPrice")),
             Map.entry("shipment_query", List.of("/data/content/0/unitPrice", "/data/content/0/totalAmount")),
             Map.entry("shipment_by_customer", List.of("/data/content/0/unitPrice", "/data/content/0/totalAmount")));
-    private static final Set<String> PAGED = Set.of("material.MaterialBatchQuery", "crm.CustomerList",
+    // SEC-COUNTERPARTY-FIELDS: objects that CounterpartyStatisticsResponse projects for the denied caller.
+    private static final Map<String, List<String>> COUNTERPARTY_NOTICE = Map.ofEntries(
+            Map.entry("customer_list", List.of("/data/content/0")),
+            Map.entry("customer_active", List.of("/data/customers/0")),
+            Map.entry("customer_by_type", List.of("/data/customers/0")),
+            Map.entry("customer_stats", List.of("/data/overallStatistics")),
+            Map.entry("supplier_list", List.of("/data/content/0")),
+            Map.entry("supplier_active", List.of("/data/suppliers/0")),
+            Map.entry("supplier_by_category", List.of("/data/suppliers/0")),
+            Map.entry("supplier_search", List.of("/data/suppliers/0")),
+            Map.entry("supplier_ranking", List.of("/data/ranking/0/supplier")));
+    private static final Set<String> PAGED =Set.of("material.MaterialBatchQuery", "crm.CustomerList",
             "crm.SupplierList", "equipment.EquipmentList", "purchase.PurchaseOrderList", "returnorder.ReturnOrderList",
             "transfer.TransferList", "processing.ProcessingBatchList", "quality.QualityRecordQuery",
             "quality.QualityCheckQuery", "shipment.ShipmentQuery", "shipment.ShipmentByDate", "shipment.ShipmentByCustomer",
@@ -446,6 +468,28 @@ class ReviewedToolListShapeContractTest {
         normalizeGeneratedTime(allowed);
         normalizeGeneratedTime(restricted);
         String key = tool.getToolName() + (scenario.label().isEmpty() ? "" : "#" + scenario.label());
+        for (String path : REDACTED.getOrDefault(key, List.of())) {
+            // Negative reading: the restricted caller really gets the field blanked (not merely equal by shape).
+            var hidden = restricted.at(path);
+            assertThat(hidden.isNull()).as("%s restricted %s must be null: %s", label, path, hidden).isTrue();
+        }
+        for (String row : COUNTERPARTY_NOTICE.getOrDefault(key, List.of())) {
+            // ArApAmountAccess projection: denied rows carry a notice, authorized rows do not.
+            JsonNode notice = restricted.at(row + "/arApAmountNotice");
+            assertThat(notice.isTextual() && !notice.textValue().isBlank())
+                    .as("%s restricted %s/arApAmountNotice: %s", label, row, restricted.at(row)).isTrue();
+            assertThat(allowed.at(row).has("arApAmountNotice"))
+                    .as("%s authorized %s/arApAmountNotice", label, row).isFalse();
+            ((ObjectNode) restricted.at(row)).remove("arApAmountNotice");
+            if (!key.equals("customer_stats")) {
+                // creditLimit follows the same whole-factory decision as currentBalance.
+                assertThat(allowed.at(row + "/creditLimit").decimalValue()).as("%s authorized %s/creditLimit", label, row)
+                        .isEqualByComparingTo(AMOUNT);
+                assertThat(restricted.at(row + "/creditLimit").isNull()).as("%s restricted %s/creditLimit", label, row)
+                        .isTrue();
+                ((ObjectNode) allowed.at(row)).putNull("creditLimit");
+            }
+        }
         for (String path : REDACTED.getOrDefault(key, List.of())) {
             var value = allowed.at(path);
             assertThat(value.isMissingNode() || value.isNull()).as("%s authorized %s", label, path).isFalse();
