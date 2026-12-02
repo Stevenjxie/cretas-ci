@@ -77,10 +77,10 @@ class ToolDescriptorCatalogTest {
         ToolDescriptorStatistics statistics = catalog.statistics();
 
         assertThat(catalog.inventory().schemaVersion()).isEqualTo(1);
-        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(510);
+        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(511);
         assertThat(catalog.inventory().expectedLegacyCount()).isEqualTo(461);
         // Existing factory analysis adds one explicit, approved ANALYZE/LOW tool.
-        assertThat(statistics.total()).isEqualTo(510);
+        assertThat(statistics.total()).isEqualTo(511);
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
         assertThat(statistics.legacy()).isEqualTo(461);
         // 2026-09-15: #815 新增 source_individual_query，EXPLICIT/READ/LOW/REVIEW_REQUIRED；
@@ -104,7 +104,7 @@ class ToolDescriptorCatalogTest {
         // 2026-12-01 SEC-APPROVAL-NODE-1201 R2: approval_action_execute READ/LOW → UPDATE/HIGH + 只读预览
         // (READ -1 / UPDATE +1 / LOW -1 / HIGH +1 / previewSupported +1), 同 ToolDescriptorInventoryDriftTest。
         assertThat(statistics.actionTypes()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.ActionType.READ, 370L,
+                ToolExecutor.ActionType.READ, 371L,
                 ToolExecutor.ActionType.WRITE, 63L,
                 ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
@@ -112,7 +112,7 @@ class ToolDescriptorCatalogTest {
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(statistics.riskLevels()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 429L,
+                ToolExecutor.RiskLevel.LOW, 430L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
                 ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
@@ -138,7 +138,7 @@ class ToolDescriptorCatalogTest {
         // governanceStatus: REVIEW_REQUIRED 553 → 558 (+5), #815 再增 1 → 559;
         //   Factory analysis adds one APPROVED tool; REVIEW_REQUIRED_P0 remains unchanged.
         assertThat(statistics.governanceStatuses()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolGovernanceStatus.REVIEW_REQUIRED, 480L,
+                ToolGovernanceStatus.REVIEW_REQUIRED, 481L,
                 ToolGovernanceStatus.REVIEW_REQUIRED_P0, 12L,
                 ToolGovernanceStatus.APPROVED, 18L,
                 ToolGovernanceStatus.WAIVED, 0L));

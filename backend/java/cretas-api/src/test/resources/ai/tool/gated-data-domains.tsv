@@ -36,6 +36,7 @@ food-safety	NO_APP_PAGE	FoodSampleRepository|IngredientNutritionFactRepository|N
 cold-chain	NO_APP_PAGE	ColdChainAlertRepository|ColdChainEquipmentRepository|ColdChainTempReadingRepository|IotDeviceDataRepository	CODES:warehouse:read,warehouse:read_write,inventory:read,inventory:read_write,quality:read,quality:read_write,equipment:read	组织者裁定 2026-11-03: 冷链设备/温度/IoT 读数没有 App 读页面, 仓储/库存读、质检读或设备读任一可看; 登记与确认告警另需对应写权限 (工具上声明)
 customer-quality	NO_APP_PAGE	CustomerQualityStandardRepository	CODES:quality:read,quality:read_write	客户质量标准没有 App 读页面 (客户档案接口不读它), 归质检模块: 质检读
 supplier-qualification	NO_APP_PAGE	SupplierQualificationRepository	CODES:procurement:read,procurement:read_write	供应商资质没有 App 读页面 (准入接口不读这张表), 归采购模块: 采购读
+inventory-inbound-summary	NO_APP_PAGE	InventoryInboundSummaryService	CODES:inventory:read,inventory:read_write,warehouse:read,warehouse:read_write	B291: 期间入库流水汇总只有 AI 只读入口，没有 GET 读页面；门沿用原料批次查询 material_batch_query 的仓储/库存读权限，不放宽
 purchase-ledger-summary	NO_APP_PAGE	ListSummaryService	CODES:procurement:read,procurement:read_write	B413: 采购订单期间聚合没有 GET 读入口，台账通过只读 POST 使用同一聚合，采购金额另按采购价权限
 shortage	NO_APP_PAGE	ShortageAnalysisService	CODES:procurement:read,procurement:read_write,production:read,production:read_write,quality:read,quality:read_write,sales:read,sales:read_write,warehouse:read,warehouse:read_write	缺料分析没有 App 读页面 (缺料案件接口不调它), 与缺料案件同属一件事, 按缺料案件的权限
 rule-engine	NO_APP_PAGE	RuleEngine	ROLES:factory_super_admin,permission_admin	规则试算没有 App 读页面, 业务规则由管理员维护 (rule_* 工具同为管理员)

@@ -26,9 +26,9 @@ OUT = ROOT / "backend/java/cretas-api/src/main/resources/ai/intent-domain-table.
 # Python 决策层读的同步副本 (逐字节相同, 由 backend/python/tests/test_intent_domain_scope_contract.py 钉住)
 PY_OUT = ROOT / "backend/python/ai/data/intent-domain-table.json"
 
-CATALOG_VERSION = "2026-11-27.91"
+CATALOG_VERSION = "2026-12-02.72"
 # 本版表内容的摘要 (content_sha256)。改了规则 / 人工清单 / 业务词 / 次域 ⇒ 生成脚本 rc=1, 直到同时升 CATALOG_VERSION 并更新这里。
-CONTENT_SHA256 = "c51851719447cd939920228d55f9408dec27d7aa83676424052e52b4e1def203"
+CONTENT_SHA256 = "99f1862a4e18d2aaff9aff603b53d4d8ecab85dfac937076e674d1d32df829ed"
 
 DOMAINS = [
     ("PRODUCTION", "生产", "生产计划/批次/工序任务/排产/产能/生产效率与出成率"),

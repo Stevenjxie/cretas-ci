@@ -1,0 +1,157 @@
+package com.cretas.aims.service.execution;
+
+import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.material.InventoryInboundSummaryTool;
+import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.config.PriceSensitiveJacksonConfig;
+import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitiveContext;
+import com.cretas.aims.service.inventory.InventoryInboundSummaryService;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * B291: the 11-24 F006 retest sentences, run through the real AI execute entry after the decision model picked the
+ * period inbound summary. 「本月成品入库总重量」 must answer with per-unit totals and must not ask for a batch number;
+ * the sentence's 「本月」 must reach the repository as this month's range.
+ */
+class InventoryInboundSummaryEntryContractTest {
+
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
+            .registerModule(new PriceSensitiveJacksonConfig().priceSensitiveJacksonModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private final MaterialBatchRepository materialBatches = mock(MaterialBatchRepository.class);
+    private final FinishedGoodsBatchRepository finishedBatches = mock(FinishedGoodsBatchRepository.class);
+    private StreamTurnCollectorEntryParityContractTest.Harness harness;
+    private AuthenticatedActor actor;
+    private MockMvc mvc;
+    private AIIntentConfig summary;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        PriceSensitiveContext.clear();
+        harness = new IntentRetest1124EntryContractTest().harness();
+        actor = harness.actor();
+        PriceFieldResponseAdvice priceAdvice = new PriceFieldResponseAdvice();
+        summary = register("INVENTORY_INBOUND_PERIOD_SUMMARY",
+                new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, finishedBatches)),
+                priceAdvice);
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(
+                        harness.recognizer, harness.facade(), null, null, null, jwt, harness.configService))
+                .setControllerAdvice(priceAdvice)
+                .addFilters(new PriceSensitiveContextFilter())
+                .build();
+        when(materialBatches.sumInboundFlowBySourceAndUnit(eq(actor.factoryId()), any(), any())).thenReturn(List.of(
+                new Object[]{"PURCHASE_RECEIVE", "kg", false, 3L, new BigDecimal("145.500000"), 1L},
+                new Object[]{"CUSTOMER_MATERIAL_ARRIVAL", "箱", false, 1L, new BigDecimal("10.000000"), 0L}));
+        when(finishedBatches.sumInboundFlowByUnit(eq(actor.factoryId()), any(), any())).thenReturn(List.of(
+                new Object[]{"kg", true, 2L, new BigDecimal("130.0000"), 1L},
+                new Object[]{"箱", true, 1L, new BigDecimal("12.0000"), 0L}));
+    }
+
+    @AfterEach
+    void clearPriceContext() {
+        PriceSensitiveContext.clear();
+    }
+
+    @Test
+    void finishedGoodsInboundWeightThisMonthAnswersWithoutABatchNumber() throws Exception {
+        JsonNode response = execute("本月成品入库总重量是多少公斤？", Map.of());
+
+        String text = bodyText(response);
+        assertThat(text).contains("130 kg", "12 箱", "共 3 批").doesNotContain("批次号", "库存金额", "¥");
+        assertThat(response.path("status").asText()).isEqualTo("SUCCESS");
+        LocalDate[] range = finishedRange();
+        assertThat(range[0]).isEqualTo(range[1].withDayOfMonth(1));
+        assertThat(range[0].getMonth()).isEqualTo(range[1].getMonth());
+        assertThat(response.at("/resultData/appliedTimeRange/from").asText()).isEqualTo(range[0].toString());
+        assertThat(response.at("/resultData/appliedTimeRange/to").asText()).isEqualTo(range[1].toString());
+    }
+
+    @Test
+    void rawInboundWeightThisMonthIsSummedPerUnitNotListed() throws Exception {
+        JsonNode response = execute("本月原料入库重量是多少？", Map.of());
+
+        String text = bodyText(response);
+        assertThat(text).contains("145.5 kg", "10 箱", "共 4 批").doesNotContain("155.5", "批次号");
+        assertThat(response.at("/resultData/appliedTimeRange/from").asText())
+                .isEqualTo(response.at("/resultData/appliedTimeRange/to").asText().substring(0, 8) + "01");
+    }
+
+    private LocalDate[] finishedRange() {
+        ArgumentCaptor<LocalDateTime> from = ArgumentCaptor.forClass(LocalDateTime.class);
+        ArgumentCaptor<LocalDateTime> to = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(finishedBatches).sumInboundFlowByUnit(eq(actor.factoryId()), from.capture(), to.capture());
+        verify(materialBatches, never()).findByFactoryIdAndBatchNumber(any(), any());
+        return new LocalDate[]{from.getValue().toLocalDate(), to.getValue().toLocalDate().minusDays(1)};
+    }
+
+    private AIIntentConfig register(String code, AbstractBusinessTool tool, PriceFieldResponseAdvice priceAdvice) {
+        AIIntentConfig config = harness.intent(code, code, tool.getToolName(), ToolExecutor.AccessMode.READ);
+        config.setIntentCategory("QUERY");
+        config.setSensitivityLevel("LOW");
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "priceView", priceAdvice);
+        when(harness.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        return config;
+    }
+
+    private JsonNode execute(String question, Map<String, Object> extra) throws Exception {
+        harness.recognizerAnswers(IntentMatchResult.builder().userInput(question)
+                .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(summary).build());
+        var body = new java.util.HashMap<String, Object>(Map.of("userInput", question, "mode", "READ"));
+        body.putAll(extra);
+        var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                        .header("Authorization", "Bearer test-only")
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                        .requestAttr("userId", actor.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode data = mapper.readTree(response.getContentAsByteArray()).path("data");
+        assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+        assertThat(data.path("intentCode").asText()).isEqualTo("INVENTORY_INBOUND_PERIOD_SUMMARY");
+        return data;
+    }
+
+    private static String bodyText(JsonNode response) {
+        return response.path("formattedText").asText() + " " + response.path("message").asText();
+    }
+}

@@ -26,6 +26,8 @@ POST_V51_INTENTS = frozenset({
     "PURCHASE_ORDER_PERIOD_SUMMARY",
     # V20261127_91__customer_read_intent_recall.sql
     "MATERIAL_CATALOG_SEARCH", "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS",
+    # V20261202_74__inventory_inbound_period_summary_intent.sql (B291)
+    "INVENTORY_INBOUND_PERIOD_SUMMARY",
 })
 
 # Description before the B413 runtime catalog override. The applied payload keeps its original text.
@@ -45,6 +47,8 @@ V51_DESCRIPTIONS = {
     # (FactoryIntentCatalog description_override); the applied V51 payload keeps the old text.
     "COST_QUERY": "查询成本数据，包括生产成本、原料成本、人工成本、制造费用等",
     "INCOME_STATEMENT_QUERY": "生成 factory 期间内利润表 (4 层: 收入 → 成本 → 毛利 → 净利润). read-only.（餐饮租户的菜品毛利、门店毛利分析有专用餐饮意图，不属于本意图）",
+    # B291 gave ABACA_WEIGHT_SUMMARY / MATERIAL_BATCH_QUERY / REPORT_INVENTORY runtime description overrides.
+    "ABACA_WEIGHT_SUMMARY": "查询某批次抄码品的全部称重记录 + 总重量 + 箱数汇总",
 }
 V51_NAMES = {"REPORT_INVENTORY": "库存报表", "PRODUCT_PRODUCT_SALES_RANKING": "产品销售排名"}
 
@@ -58,7 +62,7 @@ def render() -> str:
             row["description"] = V51_DESCRIPTIONS[row["intent_code"]]
         if row["intent_code"] in V51_NAMES:
             row["intent_name"] = V51_NAMES[row["intent_code"]]
-        if row["intent_code"] in ("PURCHASE_ORDER_LIST", "FACTORY_CONFIG_AGENT", "COST_QUERY", "INCOME_STATEMENT_QUERY"):
+        if row["intent_code"] in V51_DESCRIPTIONS:
             row.pop("description_override", None)
     payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
     assert "$factory_catalog$" not in payload

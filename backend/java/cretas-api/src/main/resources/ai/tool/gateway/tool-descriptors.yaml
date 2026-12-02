@@ -2,7 +2,7 @@
 # LEGACY_INFERRED, or APPROVED metadata lacking both permissions and allowed roles, remains review debt.
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
-expectedToolCount: 510
+expectedToolCount: 511
 expectedLegacyCount: 461
 descriptors:
   - toolName: "production_batch_count"
@@ -7483,6 +7483,27 @@ descriptors:
       version: true
       domainTags: true
     governanceStatus: APPROVED
+  - toolName: "inventory_inbound_summary"
+    implementationClass: "com.cretas.aims.ai.tool.impl.material.InventoryInboundSummaryTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: false
+    requiredPermissions: ["warehouse:read", "warehouse:read_write", "inventory:read", "inventory:read_write"]
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["inventory"]
+    overrideFlags:
+      actionType: false
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: false
+      hasPermission: false
+      requiredPermissions: true
+      version: false
+      domainTags: false
+    governanceStatus: REVIEW_REQUIRED
   - toolName: "material_batch_supervisor"
     implementationClass: "com.cretas.aims.ai.tool.impl.material.MaterialBatchSupervisorTool"
     provenance: LEGACY_INFERRED

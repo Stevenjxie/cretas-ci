@@ -1162,4 +1162,29 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
            "AND m.sourceDocId IN :productionBatchIds AND m.deletedAt IS NULL ORDER BY m.id")   // 固定加锁顺序 (审查 L2)
     List<MaterialBatch> lockWipBatchesForDeviationHold(@Param("factoryId") String factoryId,
                                                        @Param("productionBatchIds") java.util.Collection<String> productionBatchIds);
+
+    /**
+     * B291 入库流水汇总 (只读): 入库日期 inbound_date 在 [fromDate, toDate] 内的原料批次, 按来源单据类型与单位分组。
+     * 入库数量 = receipt_quantity 扣掉入库后对「入库数量」本身的调整 (增减/盘点调整写入 material_batch_adjustments,
+     * 差值 = quantity_after - quantity_before), 不是当前余量 current_quantity。
+     * 返回 [sourceDocType, unit, internalBatch(boolean: 在制品/副产品), batchCount, inboundQuantity, reconstructedBatchCount]。
+     * 单位只做去空白, 不做换算: 不同单位由调用方分别合计, 不相加。
+     */
+    @Query(value = "SELECT b.source_doc_type, TRIM(b.quantity_unit), "
+            + "(b.product_type_id IS NOT NULL OR b.byproduct_source_report_id IS NOT NULL), "
+            + "COUNT(*), SUM(b.receipt_quantity - COALESCE(a.delta, 0)), COUNT(a.delta) "
+            + "FROM material_batches b "
+            + "LEFT JOIN (SELECT material_batch_id, SUM(quantity_after - quantity_before) AS delta "
+            + "           FROM material_batch_adjustments "
+            + "           WHERE deleted_at IS NULL "
+            + "             AND adjustment_type IN ('INCREASE', 'DECREASE', 'increase', 'decrease', 'STOCKTAKE') "
+            + "           GROUP BY material_batch_id) a ON a.material_batch_id = b.id "
+            + "WHERE b.factory_id = :factoryId AND b.deleted_at IS NULL "
+            + "AND b.inbound_date >= :fromDate AND b.inbound_date <= :toDate "
+            + "GROUP BY b.source_doc_type, TRIM(b.quantity_unit), "
+            + "(b.product_type_id IS NOT NULL OR b.byproduct_source_report_id IS NOT NULL)",
+            nativeQuery = true)
+    List<Object[]> sumInboundFlowBySourceAndUnit(@Param("factoryId") String factoryId,
+                                                 @Param("fromDate") LocalDate fromDate,
+                                                 @Param("toDate") LocalDate toDate);
 }

@@ -34,8 +34,9 @@ public class ReportInventoryTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "获取库存报表，包含库存水平、库存周转、库龄分析、出入库流水等数据。" +
-                "适用场景：库存盘点、库龄预警、周转率分析、库存成本分析。";
+        return "获取当前时点的库存报表快照，包含库存水平、库存金额、库存周转、库龄分析。" +
+                "适用场景：库存盘点、库龄预警、周转率分析、库存成本分析。" +
+                "不含某段期间的入库量：本月/今天入库重量或入库批次数用入库流水汇总。";
     }
 
     @Override
