@@ -829,7 +829,10 @@ class TwoFactoryResourceIsolationTest {
                         scaleBrandModelRepository, scaleTestCaseRepository, new com.fasterxml.jackson.databind.ObjectMapper());
 
         // 阳性前提: 这条帧确实能被乙厂协议解析, 否则下面的「甲厂用不了」没有意义
-        assertThat(adapter.dryRunParse(b.factory, foreign, hex).getSuccess()).as("乙厂用自己的协议能解析").isTrue();
+        com.cretas.aims.dto.scale.ScaleDataParseResult own = adapter.dryRunParse(b.factory, foreign, hex);
+        assertThat(own.getSuccess()).as("乙厂用自己的协议能解析: %s %s", own.getErrorCode(), own.getErrorMessage())
+                .isTrue();
+        assertThat(own.getWeight()).isEqualByComparingTo(new java.math.BigDecimal("124.0"));
         assertThat(adapter.autoDetectProtocolHex(hex)).extracting(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId)
                 .as("不分厂的识别能匹配到乙厂协议").contains(foreign);
 
@@ -858,7 +861,11 @@ class TwoFactoryResourceIsolationTest {
         protocol.setIsActive(true);
         protocol.setIsVerified(true);
         protocol.setIsBuiltin(factoryId == null);
-        return save(protocol).getId();
+        String id = save(protocol).getId();
+        // H2 的 jsonb 列把普通字符串参数存成 JSON 字符串字面量 (读回带引号, 解析器拿不到 frameType);
+        // 生产 PostgreSQL 存的是 JSON 对象, 这里按对象重写一次, 与生产同形。
+        jdbc.update("UPDATE scale_protocol_configs SET frame_format = ? FORMAT JSON WHERE id = ?", frameFormat, id);
+        return id;
     }
 
     @Test
