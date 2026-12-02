@@ -161,6 +161,12 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @BeforeEach
     void setUp() {
         tx = new TransactionTemplate(transactionManager);
+        // 同 PlanCancelAfterMaterialReturnPostgresContractTest: create-drop 建的外键 (created_by → users 等) 与本类无关,
+        // 不摘会让造计划在 users 空表上直接 FK 失败, 测不到锚。
+        jdbc.execute("DO $$ DECLARE r record; BEGIN "
+                + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
+                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
     }
 
     /**
