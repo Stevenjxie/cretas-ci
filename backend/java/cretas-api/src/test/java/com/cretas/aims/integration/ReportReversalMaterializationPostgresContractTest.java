@@ -1849,7 +1849,7 @@ class ReportReversalMaterializationPostgresContractTest {
         var plan = new ProductionPlan();
         plan.setId(id);
         plan.setFactoryId(FACTORY);
-        plan.setPlanNumber("PLAN-" + plan.getId().substring(0, 8));
+        plan.setPlanNumber("PLAN-" + UUID.randomUUID().toString().substring(0, 8)); // 同前缀两计划不能撞计划号唯一键
         plan.setProductTypeId(PRODUCT);
         plan.setPlannedQuantity(new BigDecimal("10"));
         plan.setPlannedUnit("kg");
