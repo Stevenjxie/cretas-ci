@@ -469,9 +469,11 @@ class ReviewedToolListShapeContractTest {
         normalizeGeneratedTime(restricted);
         String key = tool.getToolName() + (scenario.label().isEmpty() ? "" : "#" + scenario.label());
         for (String path : REDACTED.getOrDefault(key, List.of())) {
-            // Negative reading: the restricted caller really gets the field blanked (not merely equal by shape).
+            // Negative reading: the restricted caller really gets no value there (blanked to null, or the
+            // advice dropped the key, as it does for purchase line amounts) - never a number.
             var hidden = restricted.at(path);
-            assertThat(hidden.isNull()).as("%s restricted %s must be null: %s", label, path, hidden).isTrue();
+            assertThat(hidden.isNull() || hidden.isMissingNode())
+                    .as("%s restricted %s must be null or absent: %s", label, path, hidden).isTrue();
         }
         for (String row : COUNTERPARTY_NOTICE.getOrDefault(key, List.of())) {
             // ArApAmountAccess projection: denied rows carry a notice, authorized rows do not.
