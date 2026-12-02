@@ -1,0 +1,422 @@
+package com.cretas.aims.integration;
+
+import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.controller.CustomerController;
+import com.cretas.aims.controller.SupplierController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.entity.Customer;
+import com.cretas.aims.entity.Supplier;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
+import com.cretas.aims.entity.enums.CreditStatus;
+import com.cretas.aims.entity.enums.PaymentMethod;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.mapper.CustomerMapper;
+import com.cretas.aims.mapper.SupplierMapper;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.CounterpartyAmountWriteGate;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.CustomerService;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.SupplierService;
+import com.cretas.aims.service.finance.FinancePaymentReferenceLock;
+import com.cretas.aims.service.finance.FinanceRowScopeQuery;
+import com.cretas.aims.service.finance.impl.ArApServiceImpl;
+import com.cretas.aims.service.impl.CustomerServiceImpl;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.impl.SupplierServiceImpl;
+import com.cretas.aims.service.report.ArApReportProjection;
+import com.cretas.aims.service.supplier.SupplierImportService;
+import com.cretas.aims.utils.ExcelUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan.Filter;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.DriverManager;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
+
+/**
+ * SEC-CREDIT-WRITE-AMOUNT-1202 (B577) on isolated PostgreSQL: the real transactional {@link CustomerServiceImpl} /
+ * {@link SupplierServiceImpl} behind the real controllers, real permission configuration rows and the real
+ * {@link ArApServiceImpl} postings. Read back from the database with JDBC, not from the returned DTO.
+ *
+ * <ul>
+ *   <li>without the AR/AP amount view, a request that changes an amount field is a 403 and the whole row is
+ *       unchanged in the database (the other fields of the same request too);</li>
+ *   <li>absent / unchanged amount fields save normally (negative control);</li>
+ *   <li>the finance account writes them (positive control);</li>
+ *   <li>ledger postings (receivable on shipment, receipt) still move the balance while the same no-view account
+ *       is the request actor (口径 8).</li>
+ * </ul>
+ */
+@SpringBootTest(classes = CounterpartyAmountWritePostgresContractTest.Runtime.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE,
+        properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create",
+                "spring.sql.init.mode=never", "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+                "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
+                "spring.jpa.show-sql=false", "spring.datasource.hikari.maximum-pool-size=3",
+                "management.endpoint.health.validate-group-membership=false"})
+@ActiveProfiles("test")
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class CounterpartyAmountWritePostgresContractTest {
+    private static final String SCHEMA = "amount_write_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String FACTORY = "F-B577";
+    private static final Set<String> TABLES = Set.of("users", "role_definitions", "ar_ap_transactions",
+            "factory_module_configs", "platform_role_permissions", "customers", "suppliers");
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EntityScan("com.cretas.aims.entity")
+    @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
+            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
+            + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository)"))
+    @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
+            ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
+            FinancePaymentReferenceLock.class, BusinessRowScope.class, DataScopeResolver.class,
+            PermissionInterceptor.class, CustomerServiceImpl.class, SupplierServiceImpl.class,
+            CustomerMapper.class, SupplierMapper.class})
+    static class Runtime {
+        @Bean HibernatePropertiesCustomizer narrowSchema() {
+            return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(TABLES);
+        }
+        @Bean ExcelUtil excelUtil() { return mock(ExcelUtil.class); }
+        @Bean com.cretas.aims.repository.CustomerSalesUserHistoryRepository salesUserHistory() {
+            return mock(com.cretas.aims.repository.CustomerSalesUserHistoryRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.SalesOrderRepository salesOrders() {
+            return mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.PurchaseOrderRepository purchaseOrders() {
+            return mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository deliveries() {
+            return mock(com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.PurchaseReceiveRecordRepository receives() {
+            return mock(com.cretas.aims.repository.inventory.PurchaseReceiveRecordRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.ReturnOrderRepository returns() {
+            return mock(com.cretas.aims.repository.inventory.ReturnOrderRepository.class);
+        }
+        @Bean com.cretas.aims.repository.finance.ArApPaymentAllocationRepository allocations() {
+            return mock(com.cretas.aims.repository.finance.ArApPaymentAllocationRepository.class);
+        }
+        @Bean com.cretas.aims.repository.inventory.PaymentRequestRepository requests() {
+            return mock(com.cretas.aims.repository.inventory.PaymentRequestRepository.class);
+        }
+    }
+
+    @DynamicPropertySource
+    static void configureDatabase(DynamicPropertyRegistry registry) throws Exception {
+        schemaSql("CREATE SCHEMA " + SCHEMA);
+        registry.add("spring.datasource.url", () -> pgUrl() + "?currentSchema=" + SCHEMA + "&stringtype=unspecified");
+        registry.add("spring.datasource.username", () -> System.getenv("CRETAS_WORKFLOW_PG_USER"));
+        registry.add("spring.datasource.password", CounterpartyAmountWritePostgresContractTest::pgPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    @AfterAll
+    static void dropSchema() throws Exception { schemaSql("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE"); }
+
+    private static void schemaSql(String sql) throws Exception {
+        try (var connection = DriverManager.getConnection(pgUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"), pgPassword());
+             var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private static String pgUrl() {
+        return DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+    }
+
+    private static String pgPassword() { return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""); }
+
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private UserRepository users;
+    @Autowired private CustomerRepository customers;
+    @Autowired private SupplierRepository suppliers;
+    @Autowired private FactoryModuleConfigRepository configs;
+    @Autowired private PermissionServiceImpl permissions;
+    @Autowired private PermissionInterceptor permissionInterceptor;
+    @Autowired private PriceFieldResponseAdvice advice;
+    @Autowired private ArApAmountAccess amountAccess;
+    @Autowired private BusinessRowScope rowScope;
+    @Autowired private CustomerService customerService;
+    @Autowired private SupplierService supplierService;
+    @Autowired private ArApServiceImpl ledger;
+    @Autowired private ObjectMapper mapper;
+    private AuthenticatedActor sales;
+    private AuthenticatedActor procurement;
+    private AuthenticatedActor finance;
+    private MockMvc http;
+
+    @BeforeEach
+    void seed() throws Exception {
+        try (var connection = DriverManager.getConnection(pgUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"), pgPassword());
+             var statement = connection.createStatement()) {
+            connection.setSchema(SCHEMA);
+            if (!connection.getMetaData().getTables(null, SCHEMA, "sales_orders", null).next()) {
+                FinanceScopePostgresContractTest.createOwnershipSourceTables(statement);
+            }
+        }
+        jdbc.execute("CREATE TABLE IF NOT EXISTS factory_role_data_scopes (factory_id varchar, role_code varchar, data_scope varchar)");
+        for (String table : List.of("factory_role_data_scopes", "ar_ap_transactions", "customers", "suppliers",
+                "users", "factory_module_configs")) {
+            jdbc.execute("DELETE FROM " + table);
+        }
+        sales = user("sales_manager");
+        procurement = user("procurement_manager");
+        finance = user("finance_manager");
+        // sales / procurement edit counterparties (module rw) but hold neither finance:read nor the AR/AP grant
+        configs.save(FactoryModuleConfig.builder().factoryId(FACTORY).moduleCode("finance")
+                .roleModuleOverride(Map.of(
+                        "sales_manager", Map.of("sales", "rw", "finance", "-"),
+                        "procurement_manager", Map.of("procurement", "rw", "finance", "-"),
+                        "finance_manager", Map.of("finance", "rw", "sales", "rw", "procurement", "rw")))
+                .build());
+        permissions.invalidateCache();
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(FACTORY, com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
+                null)).thenReturn("");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        jdbc.update("INSERT INTO factory_role_data_scopes VALUES (?, ?, 'ALL'), (?, ?, 'ALL'), (?, ?, 'ALL')",
+                FACTORY, sales.role(), FACTORY, procurement.role(), FACTORY, finance.role());
+        seedCustomer();
+        seedSupplier();
+
+        var mobile = mock(MobileService.class);
+        when(mobile.getUserFromToken(anyString())).thenReturn(UserDTO.builder().id(finance.id()).build());
+        var customerController = new CustomerController(customerService, mobile, null, null);
+        ReflectionTestUtils.setField(customerController, "arApAmountAccess", amountAccess);
+        ReflectionTestUtils.setField(customerController, "counterpartyRowScope", rowScope);
+        var supplierController = new SupplierController(supplierService, mobile, null,
+                mock(SupplierImportService.class), mapper);
+        ReflectionTestUtils.setField(supplierController, "arApAmountAccess", amountAccess);
+        ReflectionTestUtils.setField(supplierController, "counterpartyRowScope", rowScope);
+        http = standaloneSetup(customerController, supplierController)
+                .setControllerAdvice(advice, new GlobalExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+                .addFilters(new PriceSensitiveContextFilter())
+                .addInterceptors(permissionInterceptor)
+                .build();
+    }
+
+    @Test
+    void customerPutWithoutAmountViewChangingTheLimitIsRefusedAndTheRowIsUnchangedInTheDatabase() throws Exception {
+        assertThat(amountAccess.forActor(FACTORY, sales).wholeFactory()).as("fixture: sales has no amount view").isFalse();
+        Map<String, Object> before = customerRow();
+        MockHttpServletResponse denied = send(put("/api/mobile/" + FACTORY + "/customers/C1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改名客户\",\"phone\":\"13911112222\",\"creditLimit\":12345}"), sales);
+        assertDenied(denied);
+        assertThat(customerRow()).isEqualTo(before);
+
+        // negative control: same request without the limit, and with the stored limit echoed back, both save
+        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改名客户\",\"creditLimit\":200.0,\"creditStatus\":\"WARNING\"}"), sales));
+        Map<String, Object> after = customerRow();
+        assertThat(after.get("name")).isEqualTo("改名客户");
+        assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("200");
+        assertThat(after.get("credit_status")).isEqualTo("WARNING");
+
+        // positive control: finance writes the limit, the status and the balance
+        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"creditLimit\":12345,\"creditStatus\":\"SUSPENDED\"}"), finance));
+        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), finance));
+        after = customerRow();
+        assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("12345");
+        assertThat(after.get("credit_status")).isEqualTo("SUSPENDED");
+        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("-300");
+    }
+
+    @Test
+    void customerBalanceAndCreditLimitEndpointsAndCreateAreRefusedWithoutAmountView() throws Exception {
+        Map<String, Object> before = customerRow();
+        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), sales));
+        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/credit-limit").param("creditLimit", "1"), sales));
+        assertThat(customerRow()).isEqualTo(before);
+        int count = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
+        assertDenied(send(post("/api/mobile/" + FACTORY + "/customers").header("Authorization", "Bearer t")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"新客户\",\"contactPerson\":\"王\",\"phone\":\"13900002222\",\"creditLimit\":5000}"),
+                sales));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(count);
+    }
+
+    @Test
+    void supplierPutWithoutAmountViewChangingTheLimitIsRefusedWholeAndUnchangedValuesSave() throws Exception {
+        Map<String, Object> before = supplierRow();
+        assertDenied(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改名供应商\",\"creditLimit\":0}"), procurement));
+        assertThat(supplierRow()).isEqualTo(before);
+
+        ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"改名供应商\",\"creditLimit\":500}"), procurement));
+        ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"phone\":\"13700001111\"}"), procurement));
+        Map<String, Object> after = supplierRow();
+        assertThat(after.get("name")).isEqualTo("改名供应商");
+        assertThat(after.get("phone")).isEqualTo("13700001111");
+        assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("500");
+
+        ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"creditLimit\":8888}"), finance));
+        assertThat((BigDecimal) supplierRow().get("credit_limit")).isEqualByComparingTo("8888");
+    }
+
+    @Test
+    void ledgerPostingsStillMoveTheBalanceWhileTheNoViewAccountIsTheRequestActor() throws Exception {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, sales);
+        request.setAttribute("userId", sales.id());
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            assertThat(ArApAmountAccess.counterpartyOrDenied(amountAccess, FACTORY).wholeFactory())
+                    .as("fixture: the bound actor cannot see or write amounts").isFalse();
+            ledger.recordReceivable(FACTORY, "C1", null, new BigDecimal("150.00"), LocalDate.now().plusDays(30),
+                    finance.id(), "B577 出库挂账回归");
+            assertThat((BigDecimal) customerRow().get("current_balance")).isEqualByComparingTo("192");
+            ledger.recordArPayment(FACTORY, "C1", null, new BigDecimal("100.00"), PaymentMethod.BANK_TRANSFER,
+                    "B577-PAY-1", finance.id(), "B577 收款回归");
+            assertThat((BigDecimal) customerRow().get("current_balance")).isEqualByComparingTo("92");
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions WHERE counterparty_id='C1'",
+                Integer.class)).isEqualTo(2);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void assertDenied(MockHttpServletResponse response) throws Exception {
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response.getStatus()).as(body).isEqualTo(403);
+        JsonNode node = mapper.readTree(body);
+        assertThat(node.path("success").asBoolean(true)).as(body).isFalse();
+        assertThat(node.path("message").asText()).as(body)
+                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
+                .contains(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+        assertThat(body).contains(CounterpartyAmountWriteGate.ERROR_CODE);
+    }
+
+    private void ok(MockHttpServletResponse response) throws Exception {
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response.getStatus()).as(body).isEqualTo(200);
+        assertThat(mapper.readTree(body).path("success").asBoolean()).as(body).isTrue();
+    }
+
+    private MockHttpServletResponse send(MockHttpServletRequestBuilder request, AuthenticatedActor actor)
+            throws Exception {
+        MockHttpServletResponse response = http.perform(request.requestAttr("userId", actor.id())
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+        System.out.println("AMOUNT-WRITE-PG|" + actor.role() + "|" + response.getStatus() + "|"
+                + response.getContentAsString(StandardCharsets.UTF_8));
+        return response;
+    }
+
+    private Map<String, Object> customerRow() {
+        return jdbc.queryForMap("SELECT name, phone, credit_limit, current_balance, credit_status, version "
+                + "FROM customers WHERE id='C1' AND factory_id=?", FACTORY);
+    }
+
+    private Map<String, Object> supplierRow() {
+        return jdbc.queryForMap("SELECT name, phone, credit_limit, current_balance, bank_account, version "
+                + "FROM suppliers WHERE id='S1' AND factory_id=?", FACTORY);
+    }
+
+    private void seedCustomer() {
+        var c = new Customer();
+        c.setId("C1");
+        c.setFactoryId(FACTORY);
+        c.setCustomerCode("CUS-B577");
+        c.setCode("CUS-B577");
+        c.setName("客户甲");
+        c.setPhone("13800001111");
+        c.setCreatedBy(sales.id());
+        c.setCreditLimit(new BigDecimal("200"));
+        c.setCurrentBalance(new BigDecimal("42"));
+        c.setCreditStatus(CreditStatus.WARNING);
+        c.setIsActive(true);
+        customers.saveAndFlush(c);
+    }
+
+    private void seedSupplier() {
+        var s = new Supplier();
+        s.setId("S1");
+        s.setFactoryId(FACTORY);
+        s.setSupplierCode("SUP-B577");
+        s.setCode("SUP-B577");
+        s.setName("供应商乙");
+        s.setContactPerson("钱");
+        s.setPhone("13700000000");
+        s.setAddress("杭州市余杭区二号");
+        s.setCreditLimit(new BigDecimal("500"));
+        s.setCurrentBalance(new BigDecimal("77"));
+        s.setBankAccount("6222000011112222");
+        s.setCreatedBy(procurement.id());
+        s.setIsActive(true);
+        suppliers.saveAndFlush(s);
+    }
+
+    private AuthenticatedActor user(String role) {
+        User user = new User();
+        user.setUsername(role + "-b577");
+        user.setPasswordHash("test-only");
+        user.setFactoryId(FACTORY);
+        user.setRoleCode(role);
+        user.setIsActive(true);
+        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, users.save(user).getId(), FACTORY, role);
+    }
+}

@@ -123,14 +123,18 @@ public final class CounterpartyStatisticsResponse {
     }
 
     /**
-     * A caller who cannot see the fields {@link #supplierRow} hides must not overwrite them either: edit screens
-     * save back what they were shown (RN {@code SupplierManagementScreen} sends {@code creditLimit || 0}). Dropping
-     * them here means "no write" in {@code SupplierMapper#updateEntity}.
+     * A caller who cannot see the payment identity {@link #supplierRow} hides ({@code bankName},
+     * {@code bankAccount}, {@code taxNumber}) must not overwrite it either: edit screens save back what they were
+     * shown. Dropping them here means "no write" in {@code SupplierMapper#updateEntity}.
+     *
+     * <p>SEC-CREDIT-WRITE-AMOUNT-1202: {@code creditLimit} is no longer dropped here. It reaches
+     * {@code SupplierServiceImpl#updateSupplier}, where {@code CounterpartyAmountWriteGate} rejects the whole request
+     * with 403 if it changes the stored value (silently dropping it while the rest saved told the user it was saved).
+     * Absent or unchanged values still save normally; RN no longer echoes a hidden limit as 0.</p>
      */
     public static UpdateSupplierRequest withoutHiddenSupplierWrites(UpdateSupplierRequest request,
                                                                     ArApAmountAccess.Decision access) {
         if (request != null && !access.wholeFactory()) {
-            request.setCreditLimit(null);
             request.setBankName(null);
             request.setBankAccount(null);
             request.setTaxNumber(null);

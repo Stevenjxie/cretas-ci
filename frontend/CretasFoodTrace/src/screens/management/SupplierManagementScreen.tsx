@@ -32,6 +32,33 @@ const supplierLogger = logger.createContextLogger('SupplierManagement');
 export const SUPPLIER_WRITE_REASON = '供应商资料的新增和修改归采购或财务，你的角色只能查看。';
 
 /**
+ * 打开「编辑供应商」时的表单初值 (SEC-CREDIT-WRITE-AMOUNT-1202)。
+ *
+ * 信用额度只在读到时回传: 没有往来金额权限的账号读回的 creditLimit 是 null (后端按金额门隐藏),
+ * 这时不提交该字段。原来写 `creditLimit || 0` 会把 0 当成「改额度」提交, 后端金额门会让整单 403,
+ * 无权账号改任何供应商信息都存不进去。⛔ 不要再写 `|| 0`。本页没有额度输入框, 新建也不提交额度。
+ * ⚠️ 与后端 CounterpartyAmountWriteGate 必须同批发布。
+ */
+export function supplierEditForm(supplier: Supplier): Partial<CreateSupplierRequest> {
+  const form: Partial<CreateSupplierRequest> = {
+    supplierCode: supplier.supplierCode,
+    name: supplier.name,
+    contactPerson: supplier.contactPerson || '',
+    phone: supplier.phone || '',
+    email: supplier.email || '',
+    address: supplier.address || '',
+    businessType: supplier.businessType || '',
+    creditLevel: supplier.creditLevel || 'B',
+    deliveryArea: supplier.deliveryArea || '',
+    paymentTerms: supplier.paymentTerms || '月结30天',
+  };
+  if (supplier.creditLimit !== null && supplier.creditLimit !== undefined) {
+    form.creditLimit = supplier.creditLimit;
+  }
+  return form;
+}
+
+/**
  * 供应商管理页面
  *
  * 权限口径 (APP-RBAC-002, 2026-08-02):
@@ -68,7 +95,6 @@ export default function SupplierManagementScreen() {
     address: '',
     businessType: '',
     creditLevel: 'B',
-    creditLimit: 0,
     deliveryArea: '',
     paymentTerms: '月结30天',
   });
@@ -149,7 +175,6 @@ export default function SupplierManagementScreen() {
       address: '',
       businessType: '',
       creditLevel: 'B',
-      creditLimit: 0,
       deliveryArea: '',
       paymentTerms: '月结30天',
     });
@@ -158,19 +183,7 @@ export default function SupplierManagementScreen() {
 
   const handleEdit = (supplier: Supplier) => {
     setEditingSupplier(supplier);
-    setFormData({
-      supplierCode: supplier.supplierCode,
-      name: supplier.name,
-      contactPerson: supplier.contactPerson || '',
-      phone: supplier.phone || '',
-      email: supplier.email || '',
-      address: supplier.address || '',
-      businessType: supplier.businessType || '',
-      creditLevel: supplier.creditLevel || 'B',
-      creditLimit: supplier.creditLimit || 0,
-      deliveryArea: supplier.deliveryArea || '',
-      paymentTerms: supplier.paymentTerms || '月结30天',
-    });
+    setFormData(supplierEditForm(supplier));
     setModalVisible(true);
   };
 
@@ -546,6 +559,7 @@ export default function SupplierManagementScreen() {
             </Button>
             <Button
               mode="contained"
+              testID="supplier-save-btn"
               onPress={handleSave}
               style={styles.modalButton}
             >

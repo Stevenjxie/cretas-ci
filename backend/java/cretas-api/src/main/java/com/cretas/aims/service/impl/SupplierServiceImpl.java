@@ -10,6 +10,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
 import com.cretas.aims.mapper.SupplierMapper;
 import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.CounterpartyAmountWriteGate;
 import com.cretas.aims.service.SupplierService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -53,6 +55,20 @@ public class SupplierServiceImpl implements SupplierService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.engine.ValidationRuleEvaluator validationRuleEvaluator;
 
+    /**
+     * SEC-CREDIT-WRITE-AMOUNT-1202: credit limit writes go through {@link CounterpartyAmountWriteGate} with the
+     * same decision the read projection uses. Missing ⇒ every write of it is refused (fail closed); requests that
+     * do not write it are unaffected.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ArApAmountAccess arApAmountAccess;
+
+    /** Create: a credit limit other than absent/0 (the create default) is a write. */
+    private void requireCreateAmountWrites(String factoryId, CreateSupplierRequest request) {
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                CounterpartyAmountWriteGate.CREDIT_LIMIT, request.getCreditLimit(), BigDecimal.ZERO));
+    }
+
     // Manual constructor (Lombok @RequiredArgsConstructor not working)
     public SupplierServiceImpl(SupplierRepository supplierRepository, SupplierMapper supplierMapper,
                               com.cretas.aims.utils.ExcelUtil excelUtil) {
@@ -75,6 +91,7 @@ public class SupplierServiceImpl implements SupplierService {
     @Override
     @Transactional
     public SupplierDTO createSupplier(String factoryId, CreateSupplierRequest request, Long userId) {
+        requireCreateAmountWrites(factoryId, request);
         normalizeCreateRequest(request);
         com.cretas.aims.service.supplier.SupplierProfileValidator.validateOrThrow(
                 request.getName(), request.getContactPerson(), request.getPhone(), request.getAddress());
@@ -116,6 +133,10 @@ public class SupplierServiceImpl implements SupplierService {
         log.info("更新供应商: factoryId={}, supplierId={}", factoryId, supplierId);
         Supplier supplier = supplierRepository.findByIdAndFactoryId(supplierId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("Supplier", supplierId));
+        // SEC-CREDIT-WRITE-AMOUNT-1202: a changed credit limit without the amount view rejects the whole request
+        // (it used to be dropped silently while the rest saved).
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                CounterpartyAmountWriteGate.CREDIT_LIMIT, request.getCreditLimit(), supplier.getCreditLimit()));
         normalizeUpdateRequest(request);
         String mergedName = request.getName() != null ? request.getName() : supplier.getName();
         String mergedContact = request.getContactPerson() != null
@@ -385,6 +406,8 @@ public class SupplierServiceImpl implements SupplierService {
             throw new BusinessException(400, "信用额度不能为负数")
                     .withHint("请输入大于等于 0 的金额").withHintTarget("creditLimit");
         }
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                CounterpartyAmountWriteGate.CREDIT_LIMIT, creditLimit, supplier.getCreditLimit()));
         supplier.setCreditLimit(creditLimit);
         supplier = supplierRepository.save(supplier);
         log.info("供应商信用额度更新成功: id={}, creditLimit={}", supplier.getId(), creditLimit);
@@ -621,7 +644,11 @@ public class SupplierServiceImpl implements SupplierService {
                     continue;
                 }
 
-                // 2.4 转换为Entity
+                // 2.4 SEC-CREDIT-WRITE-AMOUNT-1202: per-row like the checks above; the row fails with the 403 text.
+                CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                        CounterpartyAmountWriteGate.CREDIT_LIMIT, exportDTO.getCreditLimit(), BigDecimal.ZERO));
+
+                // 2.5 转换为Entity
                 Supplier supplier = convertFromExportDTO(exportDTO, factoryId);
 
                 // 2.5 保存
@@ -686,6 +713,10 @@ public class SupplierServiceImpl implements SupplierService {
     public List<SupplierDTO> importSuppliers(String factoryId, List<CreateSupplierRequest> requests,
                                             Long userId) {
         log.info("批量导入供应商: factoryId={}, count={}", factoryId, requests.size());
+        // SEC-CREDIT-WRITE-AMOUNT-1202: failed rows are dropped silently below, so check the whole batch first.
+        for (CreateSupplierRequest request : requests) {
+            requireCreateAmountWrites(factoryId, request);
+        }
         List<SupplierDTO> importedSuppliers = new ArrayList<>();
         for (CreateSupplierRequest request : requests) {
             try {

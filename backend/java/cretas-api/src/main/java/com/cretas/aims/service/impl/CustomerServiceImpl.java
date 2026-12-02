@@ -15,6 +15,8 @@ import com.cretas.aims.exception.EntityNotFoundException;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.mapper.CustomerMapper;
 import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.CounterpartyAmountWriteGate;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -76,6 +78,23 @@ public class CustomerServiceImpl implements CustomerService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.repository.UserRepository userRepository;
 
+    /**
+     * SEC-CREDIT-WRITE-AMOUNT-1202: credit limit / balance / credit status writes go through
+     * {@link CounterpartyAmountWriteGate} with the same decision the read projection uses. Missing ⇒ every
+     * write of those fields is refused (fail closed); requests that do not write them are unaffected.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ArApAmountAccess arApAmountAccess;
+
+    /** Create: a value that is not the create default (credit limit 0/absent, status NORMAL) is a write. */
+    private void requireCreateAmountWrites(String factoryId, CreateCustomerRequest request) {
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
+                CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                        request.getCreditLimit(), BigDecimal.ZERO),
+                CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_STATUS,
+                        request.getCreditStatus(), com.cretas.aims.entity.enums.CreditStatus.NORMAL));
+    }
+
     // Manual constructor (Lombok @RequiredArgsConstructor not working)
     public CustomerServiceImpl(CustomerRepository customerRepository, CustomerMapper customerMapper,
                               com.cretas.aims.utils.ExcelUtil excelUtil) {
@@ -102,6 +121,7 @@ public class CustomerServiceImpl implements CustomerService {
         @CacheEvict(value = "customerStats", key = "#factoryId")
     })
     public CustomerDTO createCustomer(String factoryId, CreateCustomerRequest request, Long userId) {
+        requireCreateAmountWrites(factoryId, request);
         runConfiguredValidation(factoryId, "CREATE", java.util.Map.of(
             "customerName", request.getName() != null ? request.getName() : ""));
         log.info("创建客户: factoryId={}, name={}", factoryId, request.getName());
@@ -141,6 +161,12 @@ public class CustomerServiceImpl implements CustomerService {
         Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, customer.getCreatedBy(), "customers");
+        // SEC-CREDIT-WRITE-AMOUNT-1202: one amount write without the amount view rejects the whole request.
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
+                CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                        request.getCreditLimit(), customer.getCreditLimit()),
+                CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_STATUS,
+                        request.getCreditStatus(), customer.getCreditStatus()));
         // Optimistic lock: compare client-supplied version against DB version.
         // Note: we can't just setVersion() on the managed entity — Hibernate locks its
         // dirty-check against the version observed at findById time, so setVersion()
@@ -421,6 +447,8 @@ public class CustomerServiceImpl implements CustomerService {
         }
         Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                CounterpartyAmountWriteGate.CREDIT_LIMIT, creditLimit, customer.getCreditLimit()));
         customer.setCreditLimit(creditLimit);
         customer = customerRepository.save(customer);
         log.info("客户信用额度更新成功: id={}, creditLimit={}", customer.getId(), creditLimit);
@@ -435,6 +463,8 @@ public class CustomerServiceImpl implements CustomerService {
                 factoryId, customerId, balance);
         Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
+        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
+                CounterpartyAmountWriteGate.CURRENT_BALANCE, balance, customer.getCurrentBalance()));
         customer.setCurrentBalance(balance);
         customer = customerRepository.save(customer);
         log.info("客户余额更新成功: id={}, balance={}", customer.getId(), balance);
@@ -574,6 +604,13 @@ public class CustomerServiceImpl implements CustomerService {
                     continue;
                 }
 
+                // SEC-CREDIT-WRITE-AMOUNT-1202: this import reports failures per row, so a row that fills the
+                // credit limit / balance columns without the amount view fails alone with the 403 message.
+                CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
+                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                                exportDTO.getCreditLimit(), BigDecimal.ZERO),
+                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CURRENT_BALANCE,
+                                exportDTO.getCurrentBalance(), BigDecimal.ZERO));
                 Customer customer = convertFromExportDTO(exportDTO, factoryId, userId);
                 // The repository commits this row before returning. A rejected row cannot poison the next one.
                 Customer saved = customerRepository.saveAndFlush(customer);
@@ -584,6 +621,9 @@ public class CustomerServiceImpl implements CustomerService {
                         ? importCodeConflict(rowNumber, code) : ErrorCode.DATA_WRITE_ERROR.getUserMessage();
                 log.warn("客户导入行违反数据约束: factoryId={}, row={}", factoryId, rowNumber);
                 result.addFailure(rowNumber, reason, toJsonString(exportDTO));
+            } catch (BusinessException denied) {
+                result.addFailure(rowNumber, ErrorMessages.text("validation.row", "row", Integer.toString(rowNumber),
+                        "message", denied.getMessage()), toJsonString(exportDTO));
             } catch (RuntimeException e) {
                 log.error("客户导入行失败: factoryId={}, row={}", factoryId, rowNumber, e);
                 result.addFailure(rowNumber, ErrorCode.DATA_WRITE_ERROR.getUserMessage(), toJsonString(exportDTO));
@@ -638,6 +678,11 @@ public class CustomerServiceImpl implements CustomerService {
     public List<CustomerDTO> importCustomers(String factoryId, List<CreateCustomerRequest> requests,
                                             Long userId) {
         log.info("批量导入客户: factoryId={}, count={}", factoryId, requests.size());
+        // SEC-CREDIT-WRITE-AMOUNT-1202: this loop drops failed rows without telling the caller, so an amount
+        // write without the amount view rejects the whole batch (403) before any row is created.
+        for (CreateCustomerRequest request : requests) {
+            requireCreateAmountWrites(factoryId, request);
+        }
         List<CustomerDTO> importedCustomers = new ArrayList<>();
         for (CreateCustomerRequest request : requests) {
             try {

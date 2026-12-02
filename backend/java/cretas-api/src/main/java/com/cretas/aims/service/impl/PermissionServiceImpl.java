@@ -658,7 +658,7 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public boolean hasFreshFinanceRead(User user) {
-        return hasPermission(user, "finance:read", false);
+        return hasPermission(user, FINANCE_READ_PERMISSION, false);
     }
 
     /** 可配置岗位的权限码 → (阈值 key, 默认岗位名单, 逗号分隔)。厂长另有恒放行分支, 不必写进默认名单。 */
