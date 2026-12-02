@@ -287,3 +287,23 @@ def test_request_purpose_still_rejects_extra_fields_and_prose(prod_1202):
     assert out is None and provider.sent
     out, _ = _purpose(prod_1202, '好的，结果如下：```json\n{"purpose": "CURRENT"}\n```')
     assert out is None
+
+
+def test_request_purpose_non_write_purpose_with_real_write_code_stays_invalid(prod_1202):
+    """阴性对照(放宽边界 a): 只放宽值为 null 的写码; 非写目的带了真写码是自相矛盾, 照旧判无效, 不能变成 CURRENT。"""
+    from ai.matcher.decision import parse_request_purpose
+    content = '{"purpose": "CURRENT", "write_intent_code": "MATERIAL_BATCH_CREATE"}'
+    assert parse_request_purpose(content, WRITE_OPTIONS) is None
+    out, provider = _purpose(prod_1202, content)
+    assert out is None and provider.sent  # 真入口: 模型被调用了, 每一跳都判无效, 链走完 → None
+
+
+def test_request_purpose_null_write_code_without_write_catalog_is_not_relaxed():
+    """阴性对照(放宽边界 b): 本轮没有写操作目录时, 回 write_intent_code 本身就是多余字段, 按原逻辑判无效。"""
+    from ai.matcher.decision import RequestPurpose, parse_request_purpose
+    content = '{"purpose": "CONSULTATION", "write_intent_code": null}'
+    assert parse_request_purpose(content, None) is None
+    assert parse_request_purpose(content) is None
+    # 阳性对照: 同一段内容在带写操作目录的轮次照常接受 —— 证明上面的 None 来自「无目录」这一条件
+    assert parse_request_purpose(content, WRITE_OPTIONS) is RequestPurpose.CONSULTATION
+    assert parse_request_purpose('{"purpose": "CONSULTATION"}', None) is RequestPurpose.CONSULTATION
