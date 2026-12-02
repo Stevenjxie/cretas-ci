@@ -240,6 +240,14 @@ public class FactorySettings extends BaseEntity {
     private Boolean blockStartOnOpenShortage = false;
 
     /**
+     * B285-N1 超出来源订单剩余需求的在产是否抵其他订单 (V20261201_40, opt-in, 默认 false = 只抵本单)。
+     * 只对全厂数据范围 (ALL) 的需求查询/起产预览生效; 非 ALL 账号不论开关一律只抵自己可见订单。
+     */
+    @Column(name = "wip_overflow_offsets_other_orders", nullable = false)
+    @Builder.Default
+    private Boolean wipOverflowOffsetsOtherOrders = false;
+
+    /**
      * 工厂级「允许本人审批」开关 (纪律排查 B1–B3/B11/B15, V20261110_47)。默认 false = 四眼照旧;
      * true = 提交人可审批自己的报工撤回/盘点差异/质检处置/改价/退款, 必须填原因并留痕。
      */

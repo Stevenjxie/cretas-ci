@@ -575,16 +575,17 @@ public class CanvasFactoryConfigController {
         Optional<FactorySettings> opt = factorySettingsRepo.findByFactoryId(factoryId);
         if (opt.isEmpty()) {
             return ApiResponse.success("尚未配置, 返回默认 stub",
-                    Map.of("factoryId", factoryId,
-                            "language", "zh-CN",
-                            "timezone", "Asia/Shanghai",
-                            "currency", "CNY",
-                            "skipProcessReportingDefault", false,
-                            "requireRequisitionBeforeReport", false,
-                            "blockStartOnOpenShortage", false,
-                            ShippedRevenueBasisSettings.KEY, ShippedRevenueBasis.DEFAULT.name(),
-                            "allowSelfApproval", false,
-                            "version", 0));
+                    Map.ofEntries(Map.entry("factoryId", factoryId),
+                            Map.entry("language", "zh-CN"),
+                            Map.entry("timezone", "Asia/Shanghai"),
+                            Map.entry("currency", "CNY"),
+                            Map.entry("skipProcessReportingDefault", false),
+                            Map.entry("requireRequisitionBeforeReport", false),
+                            Map.entry("blockStartOnOpenShortage", false),
+                            Map.entry("wipOverflowOffsetsOtherOrders", false),
+                            Map.entry(ShippedRevenueBasisSettings.KEY, ShippedRevenueBasis.DEFAULT.name()),
+                            Map.entry("allowSelfApproval", false),
+                            Map.entry("version", 0)));
         }
         return ApiResponse.success("操作成功", serializeFactorySettings(opt.get()));
     }
@@ -654,6 +655,10 @@ public class CanvasFactoryConfigController {
         // S4-08 缺料时拦开工 (默认关 = 六膳门 N1)
         if (body.containsKey("blockStartOnOpenShortage")) {
             settings.setBlockStartOnOpenShortage(booleanField(body, "blockStartOnOpenShortage", false));
+        }
+        // B285-N1 超出来源订单的在产抵其他订单 (默认关 = 只抵本单)
+        if (body.containsKey("wipOverflowOffsetsOtherOrders")) {
+            settings.setWipOverflowOffsetsOtherOrders(booleanField(body, "wipOverflowOffsetsOtherOrders", false));
         }
         if (body.containsKey(ShippedRevenueBasisSettings.KEY)) {
             ShippedRevenueBasisSettings.write(settings,
@@ -831,6 +836,7 @@ public class CanvasFactoryConfigController {
         m.put("skipProcessReportingDefault", s.getSkipProcessReportingDefault());
         m.put("requireRequisitionBeforeReport", s.getRequireRequisitionBeforeReport());
         m.put("blockStartOnOpenShortage", s.getBlockStartOnOpenShortage());
+        m.put("wipOverflowOffsetsOtherOrders", s.getWipOverflowOffsetsOtherOrders());
         m.put(ShippedRevenueBasisSettings.KEY,
                 ShippedRevenueBasisSettings.read(s.getFactoryId(), s.getProductionSettings()).name());
         m.put("allowSelfApproval", s.getAllowSelfApproval());

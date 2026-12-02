@@ -171,6 +171,8 @@ export interface FactorySettings {
   requireRequisitionBeforeReport?: boolean
   /** S4-08 缺料时拦开工 (默认 false = 开工照旧) */
   blockStartOnOpenShortage?: boolean
+  /** B285-N1 超出来源订单的在产抵其他订单 (默认 false = 只抵本单; 只影响全厂数据范围) */
+  wipOverflowOffsetsOtherOrders?: boolean
   shippedRevenueBasis?: ShippedRevenueBasis
   /** 纪律排查 B1–B3/B11/B15 允许本人审批 (默认 false = 四眼; true = 提交人可自批但须写原因并留痕) */
   allowSelfApproval?: boolean

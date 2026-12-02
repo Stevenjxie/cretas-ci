@@ -6,6 +6,7 @@ import com.cretas.aims.entity.WorkflowTemplate;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.WorkflowTemplateService;
 import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
+import com.cretas.aims.service.config.aiconfig.WipOverflowConfig;
 import com.cretas.aims.service.importrecon.ImportReconTolerance;
 import com.cretas.aims.service.workflow.WorkflowNodeRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +37,7 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
     public static final String NAME = "factory_config_agent";
     public static final String INTENT = "FACTORY_CONFIG_AGENT";
     private static final String TOLERANCE_ACTION = "update_import_recon_tolerance";
+    static final String WIP_OVERFLOW_ACTION = "update_wip_overflow";
 
     @Autowired
     private WorkflowNodeRegistry workflowNodeRegistry;
@@ -46,6 +48,9 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
 
     @Autowired
     private ImportReconToleranceConfig toleranceConfig;
+
+    @Autowired
+    private WipOverflowConfig wipOverflowConfig;
 
     private static final List<Map<String, Object>> CONFIG_TOPICS = List.of(
             Map.of("id", "industry", "name", "行业与产品", "required", true,
@@ -100,8 +105,10 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
         Map<String, Object> properties = new HashMap<>();
         properties.put("action", Map.of("type", "string",
                 "enum", List.of("start", "analyze", "generate", "modify", "node_schemas", "save_template",
-                        "list_templates", TOLERANCE_ACTION),
-                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板/update_import_recon_tolerance-修改本厂导入对账容差"));
+                        "list_templates", TOLERANCE_ACTION, WIP_OVERFLOW_ACTION),
+                "description", "操作类型: start-开始配置/analyze-分析描述/generate-生成配置/modify-修改配置/node_schemas-获取节点类型/save_template-保存为模板/list_templates-查看模板/update_import_recon_tolerance-修改本厂导入对账容差/update_wip_overflow-开关「超出来源订单的在产抵其他订单」(用户明确回答以后是否自动开启后才用)"));
+        properties.put("wipOverflowEnabled", Map.of("type", "boolean",
+                "description", "仅 update_wip_overflow 时填写用户明确给出的选择：开启 true，关闭 false；用户没说就不填，不得替用户选择。"));
         properties.put("toleranceMode", Map.of("type", "string", "enum", List.of("ABSOLUTE", "PERCENT"),
                 "description", "仅修改导入对账容差时填写：ABSOLUTE 是 kg，PERCENT 是百分比；未指定单位则不填。"));
         properties.put("toleranceValue", Map.of("type", "string",
@@ -127,6 +134,16 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
 
     @Override
     protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        if (WIP_OVERFLOW_ACTION.equals(getString(params, "action"))) {
+            boolean target = wipOverflowTarget(params);
+            var current = wipOverflowConfig.preview(factoryId);
+            return Map.of("canDo", true, "message", target
+                            ? "确认后，全厂数据范围的缺产查询和起产预览里，超出来源订单剩余需求的在产会抵其他订单；可在工厂配置页关闭。"
+                            : "确认后，超出来源订单剩余需求的在产只抵本单（默认口径）。",
+                    "currentValues", Map.of("settingsId", current.settingsId(), "version", current.version(),
+                            "enabled", current.enabled()),
+                    "newValues", Map.of(WipOverflowConfig.SETTING, target));
+        }
         if (!TOLERANCE_ACTION.equals(getString(params, "action"))) {
             return Map.of("canDo", false, "message", "此工厂配置操作没有可确认的预览，请在配置页面操作");
         }
@@ -136,6 +153,13 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                 "currentValues", Map.of("settingsId", current.settingsId(), "version", current.version(),
                         "tolerance", current.tolerance()),
                 "newValues", Map.of("tolerance", target));
+    }
+
+    private boolean wipOverflowTarget(Map<String, Object> params) {
+        if (!(params.get("wipOverflowEnabled") instanceof Boolean value)) {
+            throw new BusinessException(400, "请明确选择开启或关闭「超出来源订单的在产抵其他订单」");
+        }
+        return value;
     }
 
     private JsonNode toleranceRequest(Map<String, Object> params) {
@@ -173,6 +197,15 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                 var target = toleranceConfig.update(factoryId, toleranceRequest(params),
                         toleranceConfig.confirmedSnapshot(request.getClaimedPreviewCurrentValues()));
                 return Map.of("message", "已更新本厂导入对账容差", "tolerance", target);
+            case WIP_OVERFLOW_ACTION:
+                // 确认前不写: 只有确认流程认领了预览凭证才带回预览时的当前值快照
+                String claimed = context.get("request") instanceof IntentExecuteRequest confirmed
+                        ? confirmed.getClaimedPreviewCurrentValues() : null;
+                boolean enabled = wipOverflowConfig.update(factoryId, wipOverflowTarget(params),
+                        claimed == null ? null : wipOverflowConfig.confirmedSnapshot(claimed));
+                return Map.of("message", enabled ? "已开启：超出来源订单的在产抵其他订单（可在工厂配置页关闭）"
+                                : "已关闭：超出来源订单的在产只抵本单",
+                        WipOverflowConfig.SETTING, enabled);
             default:
                 return buildSimpleResult("未知操作: " + action, null);
         }

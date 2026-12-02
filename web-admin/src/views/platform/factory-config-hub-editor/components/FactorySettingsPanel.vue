@@ -116,6 +116,14 @@
           </el-text>
         </div>
       </el-form-item>
+      <el-form-item label="在产超出部分抵其他订单">
+        <div class="reporting-mode-setting">
+          <el-switch v-model="form.wipOverflowOffsetsOtherOrders" data-testid="wip-overflow-switch" />
+          <el-text type="info" size="small">
+            开启=全厂数据范围的缺产查询和起产预览里，超出来源订单剩余需求的在产会抵其他订单。关闭（默认）=在产只抵自己的来源订单。只看自己数据的账号不受影响。
+          </el-text>
+        </div>
+      </el-form-item>
       <el-form-item label="允许本人审批">
         <div class="reporting-mode-setting">
           <el-switch v-model="form.allowSelfApproval" data-testid="allow-self-approval-switch" />
@@ -173,6 +181,7 @@ const form = reactive<FactorySettings>({
   skipProcessReportingDefault: false,
   requireRequisitionBeforeReport: false,
   blockStartOnOpenShortage: false,
+  wipOverflowOffsetsOtherOrders: false,
   allowSelfApproval: false,
   priceDecreaseApprovalPct: 10,
   priceIncreaseApprovalPct: 20,

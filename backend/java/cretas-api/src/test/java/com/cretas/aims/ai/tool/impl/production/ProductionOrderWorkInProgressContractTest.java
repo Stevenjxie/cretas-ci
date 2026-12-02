@@ -87,7 +87,10 @@ class ProductionOrderWorkInProgressContractTest {
                 ReflectionTestUtils.setField(tool, "salesOrderRepository", orders);
                 ReflectionTestUtils.setField(tool, "salesOrderItemRepository", items);
             }
-            ReflectionTestUtils.setField(demand, "factorySettingsRepository", mock(FactorySettingsRepository.class));
+            // B285-N1: both tools read the factory switch; no settings row = off = policy A (125 below).
+            var settings = mock(FactorySettingsRepository.class);
+            ReflectionTestUtils.setField(demand, "factorySettingsRepository", settings);
+            ReflectionTestUtils.setField(create, "factorySettingsRepository", settings);
             ReflectionTestUtils.setField(demand, "productionLineRepository",
                     mock(com.cretas.aims.repository.ProductionLineRepository.class));
             ReflectionTestUtils.setField(demand, "capacityConfigRepository",
