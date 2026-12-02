@@ -220,17 +220,19 @@ async function focusChart(key: string) {
           </el-card>
         </div>
 
-        <el-tabs v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+        <el-tabs data-tour="business.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
           <el-tab-pane label="财务" name="finance" lazy>
             <FinancialDashboardPBI />
           </el-tab-pane>
           <el-tab-pane label="销售" name="sales" lazy>
             <SalesAnalysis />
           </el-tab-pane>
-          <el-tab-pane label="趋势" name="trend" lazy>
+          <el-tab-pane name="trend" lazy>
+            <template #label><span data-tour="business.trend">趋势</span></template>
             <TrendsView />
           </el-tab-pane>
-          <el-tab-pane label="KPI·指标" name="kpi" lazy>
+          <el-tab-pane name="kpi" lazy>
+            <template #label><span data-tour="business.kpi">KPI·指标</span></template>
             <el-tabs v-model="kpiSubTab" type="card" class="kpi-sub-tabs" @tab-change="syncKpiSubQuery">
               <el-tab-pane label="KPI看板" name="kpi" lazy>
                 <FactoryKpiPanel :key="authStore.factoryId" v-model:period="productionPeriod" />

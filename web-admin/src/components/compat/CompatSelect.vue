@@ -25,6 +25,8 @@ const props = defineProps<{
   loading?: boolean; loadingText?: string; teleported?: boolean; popperClass?: string;
   allowCreate?: boolean; defaultFirstOption?: boolean; collapseTags?: boolean; collapseTagsTooltip?: boolean;
   filterMethod?: (value: string) => void; placeholder?: string; size?: 'small' | 'default' | 'large'; name?: string; id?: string; ariaLabel?: string;
+  searchInputAttrs?: Record<string, string>;
+  menuPlacement?: { side: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; sideOffset?: number };
 }>();
 const emit = defineEmits<{ change: [value: NonNullable<T>]; clear: []; 'visible-change': [open: boolean] }>();
 const slots = useSlots();
@@ -81,9 +83,10 @@ function clear() { update(props.multiple ? [] : undefined); emit('clear'); }
 
 <template>
   <div ref="root" class="inline-flex min-w-0 items-center gap-1">
-    <USelectMenu :id="id" :name="name" :aria-label="ariaLabel" :size="size" :disabled="disabled" :search-input="Boolean(filterable)" :multiple="multiple"
+    <USelectMenu :id="id" :name="name" :aria-label="ariaLabel" :size="size" :disabled="disabled" :search-input="filterable ? searchInputAttrs ?? true : false" :multiple="multiple"
       :items="loading ? [] : itemsForMenu()" v-model:search-term="search" :model-value="menuModel" value-key="value" :placeholder="placeholder"
-       :portal="teleported ?? true" :ui="{ content: popperClass }" :create-item="allowCreate && !loading"
+       :portal="teleported ?? true" :content="menuPlacement"
+       :ui="{ content: popperClass }" :create-item="allowCreate && !loading"
       :highlight-on-hover="defaultFirstOption" :ignore-filter="Boolean(filterMethod)"
       @create="create" @update:search-term="filterMethod?.($event)" @update:open="emit('visible-change', $event)" @update:model-value="updateFromMenu">
       <template v-if="loading || $slots.empty" #empty>

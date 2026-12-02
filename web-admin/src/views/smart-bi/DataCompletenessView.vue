@@ -565,7 +565,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="data-completeness">
+  <div class="data-completeness" data-tour="data.quality"
+    :data-tour-data="loading ? 'loading' : completenessData.some(item => item.totalRecords > 0) ? 'ready' : 'empty'">
     <div class="page-header">
       <div class="header-left">
         <el-breadcrumb separator="/">
@@ -620,7 +621,7 @@ onUnmounted(() => {
     <div v-if="completenessData.length > 0" class="summary-bar">
       <div class="summary-item">
         <span class="summary-label">综合完整度</span>
-        <span class="summary-value" :style="{ color: getScoreColor(overallAverage) }">
+        <span data-tour="data.completeness-score" class="summary-value" :style="{ color: getScoreColor(overallAverage) }">
           {{ overallAverage }}%
         </span>
       </div>

@@ -434,8 +434,8 @@ function salesStatusText(status: unknown): string {
     <el-card class="page-card" shadow="never">
       <template #header>
         <div class="card-header">
-          <div class="header-left">
-            <span class="page-title">进销存闭环总览</span>
+          <div class="header-left" data-tour="supply.overview">
+            <span class="page-title" data-tour="supply.flow">进销存闭环总览</span>
             <span class="subtitle">采购 → 入库 → 领用 → 生产 → 成品 → 出库 全流程追踪</span>
           </div>
           <div class="header-right">

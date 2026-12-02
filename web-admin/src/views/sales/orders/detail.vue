@@ -2420,6 +2420,11 @@ async function handleQuickPayFull() {
 
         <!-- 4 tab 业务中心 (V3 P0-11 — 金矿截图 49m17s) -->
         <UTabs v-model="activeTab" :items="tabItems" variant="link" class="business-tabs" :ui="{ content: 'pt-3' }" data-testid="sales-order-tabs">
+          <template #default="{ item }">
+            <span v-if="item.value === 'delivery'" data-tour="sales.delivery-tab" data-tour-action="click">{{ item.label }}</span>
+            <span v-else-if="item.value === 'payment'" data-tour="sales.payment-tab" data-tour-action="click">{{ item.label }}</span>
+            <span v-else>{{ item.label }}</span>
+          </template>
 
           <!-- ─── Tab 1: 订单详情 ─── -->
           <template #detail>

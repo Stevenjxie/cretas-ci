@@ -3,6 +3,7 @@
  */
 import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router';
 import { setupRouterGuards } from './guards';
+import { i18n } from '@/i18n';
 import { processChecksRoles, processChecksTitle } from './processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from './sampleConsumptions';
 import { systemRuntimeLogTitle } from '@/i18n/navigation';
@@ -152,6 +153,12 @@ const businessRoutes: RouteRecordRaw[] = [
           roles: ['factory_super_admin', 'permission_admin'],
           hideForFactoryTypes: ['RESTAURANT', 'LOGISTICS'],
         },
+      },
+      {
+        path: 'demo-tour',
+        name: 'DemoTour',
+        component: () => import('@/views/demo-tour/index.vue'),
+        meta: { requiresAuth: true, title: i18n.global.t('common.demoTour.entry'), hidden: true, roles: ['factory_super_admin'] },
       },
       {
         path: 'demo-flow',
