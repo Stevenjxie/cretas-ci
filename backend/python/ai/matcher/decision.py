@@ -171,6 +171,13 @@ _ORDER_OPTION_DESCRIPTIONS = {
     "ORDER_LIST": "列出或计数销售订单，可限定下单日期区间或筛选状态。",
     "ORDER_STATUS": "查询一笔指定销售订单的当前状态。",
     "SHIPMENT_STATS": "汇总实际出货记录，按出货日期统计件数、数量或金额。",
+    # B275-ZH-INTENT-R2-1202: 线上 LAB 回放中描述过短或与近邻意图边界不清的几项, 只补边界, 不含任何句式规则。
+    # 注意: Choice 选项和兜底选项文本都截 intent_text()[:60] (含「名称：」前缀), 所以边界必须写在前 50 字内。
+    "EFFICIENCY_COMPARISON": "跨时期或工人、班组对比效率，问有没有提升；单时段效率用效率报表。",
+    "REPORT_EFFICIENCY": "某一时段（昨天、本周）的效率报表；跨时期对比用效率对比。",
+    "SHIPMENT_CREATE": "新建发货单：登记客户、产品、数量；按订单确认发货用确认发货。",
+    "SHIPMENT_CONFIRM_CREATE": "按销售订单确认发货并建发货单；说确认发货、按订单发货时选它。",
+    "MATERIAL_BATCH_QUERY": "查原料或批次还剩多少；能定位就直接查询即可。",
 }
 
 
