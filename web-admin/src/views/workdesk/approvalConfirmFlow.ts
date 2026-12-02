@@ -7,6 +7,7 @@
  * 前端不自带 confirmed:true 绕过后端确认闸; 失败如实抛出后端原因。
  */
 import type { IntentExecuteResponse } from '@/api/smartbi/intent-chat';
+import { useT } from '@/i18n-pilot/useT';
 
 export type ApprovalActionKind = 'APPROVE' | 'REJECT';
 export type ConfirmableAction = NonNullable<IntentExecuteResponse['confirmableAction']>;
@@ -30,7 +31,8 @@ export interface ApprovalPreview {
   confirmable: ConfirmableAction;
 }
 
-const CHECK_HINT = '请到审批中心核对当前状态。';
+const { t } = useT();
+const checkHint = () => t('common.financeApproval.checkHint');
 
 function reasonOf(response: IntentExecuteResponse | null | undefined, fallback: string): string {
   return response?.message || response?.formattedText || fallback;
@@ -45,7 +47,7 @@ export async function requestApprovalPreview(
 ): Promise<ApprovalPreview> {
   const expectedNodeId = target.currentNodeId?.trim();
   if (!expectedNodeId) {
-    throw new Error('这张单据缺少当前审批节点信息，无法安全审批。请刷新待办后重试。');
+    throw new Error(t('common.financeApproval.missingNode'));
   }
   const response = await deps.preview({
     instanceId: target.instanceId,
@@ -56,14 +58,14 @@ export async function requestApprovalPreview(
   const confirmable = response?.confirmableAction;
   if (response?.status !== 'PREVIEW' || !confirmable
     || !confirmable.confirmToken || !confirmable.commandDigest || !confirmable.expiresAt) {
-    throw new Error(`${reasonOf(response, '未取得审批预览，审批没有执行。')} ${CHECK_HINT}`);
+    throw new Error(`${reasonOf(response, t('common.financeApproval.noPreview'))} ${checkHint()}`);
   }
   // 生产的 previewData 是预览 JSON 整体 {success, data:{instanceId, action, message, ...}}，
   // 业务字段在里面一层；兼容没有外层包装的形状。
   const raw = confirmable.previewData as Record<string, unknown> | null | undefined;
   const inner = (raw && typeof raw.data === 'object' && raw.data !== null ? raw.data : raw) as Record<string, unknown> | null | undefined;
   if (!inner || inner.instanceId !== target.instanceId || inner.action !== action) {
-    throw new Error(`预览的单据或动作与所选不一致，审批没有执行。${CHECK_HINT}`);
+    throw new Error(`${t('common.financeApproval.previewMismatch')}${checkHint()}`);
   }
   const detail = typeof inner.message === 'string' ? inner.message.trim() : '';
   return {
@@ -84,9 +86,9 @@ export async function confirmApprovalPreview(
   if (response?.status !== 'SUCCESS' || echoed?.instanceId !== preview.instanceId
     || echoed.action !== preview.action) {
     const detail = response?.status === 'SUCCESS'
-      ? '工作台未收到这张单据的审批结果。'
-      : reasonOf(response, '工作台未收到已执行的审批结果。');
-    throw new Error(`${detail} ${CHECK_HINT}`);
+      ? t('common.financeApproval.noResultForDoc')
+      : reasonOf(response, t('common.financeApproval.noExecutedResult'));
+    throw new Error(`${detail} ${checkHint()}`);
   }
   return response;
 }
