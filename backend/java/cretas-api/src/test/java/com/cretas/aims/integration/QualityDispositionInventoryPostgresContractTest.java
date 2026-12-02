@@ -646,7 +646,9 @@ class QualityDispositionInventoryPostgresContractTest {
                 + " from decision_audit_logs where id = ?", String.class, legacyId))
                 .isEqualTo("FACTORY_USER:FACTORY_USER");
         assertThat(jdbc.queryForObject("select count(*) from information_schema.columns"
-                + " where table_name = 'decision_audit_logs' and column_name like '%_actor_type'"
+                // 只数本连接 schema: 同库其它 PG 测试会 CREATE SCHEMA 并跑全量迁移, 留下第二份同名表
+                + " where table_schema = current_schema() and table_name = 'decision_audit_logs'"
+                + " and column_name like '%_actor_type'"
                 + " and is_nullable = 'NO' and character_maximum_length = 32", Long.class)).isEqualTo(2);
     }
 
