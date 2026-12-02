@@ -145,6 +145,7 @@ public class SseStreamingService {
 
     static final String CONVERSATIONAL_EGRESS_SITE = "conversational-reply-stream";
     static final String MINI_EGRESS_SITE = "f006-boss-question";
+    static final String KB_EGRESS_SITE = "kb-answer";
     static final String EGRESS_REFUSED_REPLY = "抱歉，这句话里有无法脱敏的内容，没有发给 AI。您可以换个说法，或直接使用系统的查询功能。";
 
     /**
@@ -221,6 +222,10 @@ public class SseStreamingService {
 
     @Autowired(required = false)
     private com.cretas.aims.ai.client.F006BossQuestionClient f006BossQuestionClient;
+
+    /** 通用问答新路径 (大模型 + 知识库检索), 开关 ai.llm-path.kb; 缺席 (裸构造的单测) 时只走旧路径。 */
+    @Autowired(required = false)
+    private com.cretas.aims.ai.kbanswer.KbAnswerPath kbAnswerPath;
 
     /** 追问解读规则表 (纯函数, 无依赖)。 */
     private final FollowUpResolver followUpResolver = new FollowUpResolver();
@@ -2139,6 +2144,58 @@ public class SseStreamingService {
      * 流式生成对话回复
      */
     private void streamConversationalResponse(SseEmitter emitter, String factoryId,
+                                               Long userId, String userRole, String sessionId,
+                                               String userInput, QuestionType questionType,
+                                               Boolean enableThinking, Integer thinkingBudget,
+                                               long startTime,
+                                               com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation) throws IOException {
+        if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) {
+            streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
+                    questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
+            return;
+        }
+        // 到这里「是通用问答」已由决策层判完; 这里只按开关 ai.llm-path.kb 选新旧路径, 不看句子内容
+        String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
+        var mode = kbAnswerPath.mode(factoryId, entry);
+        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.OFF) {
+            streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
+                    questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
+            return;
+        }
+        // 问题里的号码 / 人名 / 公司名换代号再发给新路径; 脱敏不了就不发 (on 回旧路径, shadow 跳过)
+        var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
+        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !redacted.refused()) {
+            var answer = kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
+            if (answer.isPresent()) {
+                String content = redacted.restore(answer.get().answer());
+                Map<String, Object> source = new LinkedHashMap<>();
+                source.put("path", "kb-answer");
+                source.put("grounded", answer.get().grounded());
+                source.put("citations", answer.get().citations());
+                source.put("provider", answer.get().provider());
+                source.put("model", answer.get().model());
+                streamTerminalResponse(emitter, IntentExecuteResponse.builder()
+                        .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
+                        .message(content).formattedText(content)
+                        .resultData(source).executedAt(LocalDateTime.now()).build(), startTime);
+                return;
+            }
+            // 新路径失败 / 超时: 落到旧路径
+        }
+        try {
+            streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
+                    questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
+        } finally {
+            if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW && !redacted.refused()) {
+                IntentExecuteResponse legacy = lastStreamedResult.get(emitter);
+                kbAnswerPath.shadow(factoryId, entry, userId, userRole, redacted.text(0),
+                        legacy == null ? null : (legacy.getFormattedText() != null
+                                ? legacy.getFormattedText() : legacy.getMessage()));
+            }
+        }
+    }
+
+    private void streamConversationalResponseLegacy(SseEmitter emitter, String factoryId,
                                                Long userId, String userRole, String sessionId,
                                                String userInput, QuestionType questionType,
                                                Boolean enableThinking, Integer thinkingBudget,
