@@ -16,7 +16,7 @@ from common.llm_router import SLOT
 pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 LOCAL = ("local_canada", "qwen3:8b")
-CLOUD = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+CLOUD = ("aliyun_a_vl", "kimi-k3.1-pro")
 
 
 @pytest.fixture(autouse=True)

@@ -2,7 +2,7 @@
 
 import os
 
-DEFAULT_VISION_MODEL = "qwen4-max"
+DEFAULT_VISION_MODEL = "kimi-k3.1-pro"
 
 
 def vision_model() -> str:

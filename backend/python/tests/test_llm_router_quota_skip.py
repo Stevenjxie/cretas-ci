@@ -18,11 +18,15 @@ Verifies:
 - the cache is keyed per (account,model) — one exhausted model does not skip
   a different free model
 """
+import asyncio
 import time
+from unittest.mock import AsyncMock
+
+import httpx
 
 import pytest
 
-from common import llm_router
+from common import llm_client, llm_router
 from common.llm_router import (
     _QUOTA_EXHAUSTED_UNTIL,
     _quota_record_exhausted,
@@ -245,3 +249,52 @@ def test_plain_429_rate_limit_is_still_transient():
     那会把 QPS 限流罚 6 小时。
     """
     assert llm_router._is_quota_exhausted(429, '{"error":{"message":"Too many requests"}}') is False
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (403, '{"code":"insufficient_quota","message":"Free quota exhausted","request_id":"synthetic"}', True),
+    (403, '{"error":{"code":"insufficient_quota","message":"Free quota exhausted"}}', True),
+    (403, '{"code":"access_denied","message":"insufficient_quota is not available here"}', False),
+    (429, '{"error":{"code":"insufficient_quota","message":"Usage limit reached"}}', True),
+])
+def test_quota_uses_the_403_error_code(status, body, expected):
+    assert llm_router._is_quota_exhausted(status, body) is expected
+
+
+def test_dashscope_403_quota_marks_only_the_failed_pair_and_falls_through(monkeypatch, tmp_path):
+    head = ("aliyun_a_vl", "kimi-k3.1-pro")
+    fallback = ("aliyun_c_vl", "kimi-k3.1-pro")
+    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHAT, [head, fallback])
+    monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", {})
+    monkeypatch.setattr(llm_router, "_QUOTA_STRIKES", {})
+    monkeypatch.setattr(llm_router, "_CB_FAILURES", {})
+    monkeypatch.setattr(llm_router, "_CB_LAST_FAIL", {})
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a")
+    monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "synthetic-c")
+    monkeypatch.setattr(llm_client, "_names_for_this_request", AsyncMock(return_value=set()))
+    calls = []
+
+    class FakeClient:
+        async def post(self, url, *, headers, **kwargs):
+            account = headers["Authorization"]
+            calls.append(account)
+            if account == "Bearer synthetic-a":
+                return httpx.Response(403, json={
+                    "code": "insufficient_quota",
+                    "message": "Free quota exhausted",
+                    "request_id": "synthetic",
+                })
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "synthetic success"}, "finish_reason": "stop"}],
+            })
+
+    monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: FakeClient())
+    payload = {"messages": [{"role": "user", "content": "synthetic"}]}
+    asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload))
+    assert calls == ["Bearer synthetic-a", "Bearer synthetic-c"]
+    assert llm_router._quota_should_skip("/".join(head))
+    assert not llm_router._quota_should_skip("/".join(fallback))
+    assert llm_router._QUOTA_EXHAUSTED_UNTIL["/".join(head)] > time.time() + llm_router.CB_COOLDOWN
+    asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload))
+    assert calls == ["Bearer synthetic-a", "Bearer synthetic-c", "Bearer synthetic-c"]

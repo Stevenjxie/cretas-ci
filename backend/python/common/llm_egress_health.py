@@ -8,7 +8,8 @@ Clash 停了 / 换了节点 / mini 重启, 线上决策模型就没了, 而此�
   tunnel    47 本机能不能连上代理端口 (TCP connect)           ← 断 = SSH 反向隧道没了 (mini 掉线/重启)
   proxy     代理端口后面有没有 SOCKS5 应答 (握手 05 01 00 → 05 00)  ← 断 = 隧道在、mini 上 Clash 没在跑
   upstream  经代理 GET ``LLM_EGRESS_PROBE_URL`` (默认 OpenAI /v1/models, 列模型不计费)
-            200 = 通; 没配 key 时 401 也算通; 403 = 节点所在地区被封; 超时/连不上 = 节点坏了
+            OpenAI key 未配置时跳过 OpenAI 上游检查，继续量 TCP 与可独立测量的 SOCKS5 握手。
+            200 = 通; 403 = 节点所在地区被封; 超时/连不上 = 节点坏了
 ⚠️ SSH ``-R`` 的监听端在 47 上由 sshd 持有: 远端 Clash 死了 TCP 照样能连上, 只有握手那一步才失败
    —— 所以 tunnel 与 proxy 必须分两层量, 合成一层就分不清「mini 掉了」和「Clash 停了」。
 
@@ -28,7 +29,7 @@ Clash 停了 / 换了节点 / mini 重启, 线上决策模型就没了, 而此�
     INSTRUMENT DEAD 各一行, 只在状态变化时写 (⛔ 不每轮刷屏)
   · journal 固定前缀 ``LLM_EGRESS_ALERT {json}`` (WARNING)
 CLI 三态 (硬约束 4): ``python -m common.llm_egress_health [--record]``
-  rc=0 当前出口三层全通 / rc=1 有出口不通 (读数有效) / rc=2 没量到 (没配出口 / 状态目录写不了 / 探针自己崩)
+  rc=0 已启用的检查均通 / rc=1 有出口不通 (读数有效) / rc=2 没量到 (没配出口 / 状态目录写不了 / 探针自己崩)
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ ALERT_LOG_PREFIX = "LLM_EGRESS_ALERT"
 ALERT_FILE_PREFIX = "LLM EGRESS"
 LAYERS = ("tunnel", "proxy", "upstream")
 DEFAULT_PROBE_URL = "https://api.openai.com/v1/models"
+NOT_CONFIGURED = "not_configured"
 DEFAULT_STATE_DIR = "/www/wwwroot/cretas/logs"
 STATE_FILE = "llm-egress-state.json"
 ALERT_FILE = "llm-egress-alerts.log"
@@ -149,12 +151,12 @@ class EgressReading:
 
     @property
     def up(self) -> bool:
-        return all(self.layers.get(layer) is not None and self.layers[layer].up for layer in LAYERS)
+        return self.first_down() is None
 
     def first_down(self) -> Optional[str]:
         for layer in LAYERS:
             r = self.layers.get(layer)
-            if r is None or not r.up:
+            if r is None or (not r.up and r.outcome != NOT_CONFIGURED):
                 return layer
         return None
 
@@ -197,6 +199,8 @@ async def _probe_tunnel_and_proxy(url: str, timeout: float) -> Tuple[LayerResult
             outcome = "ok" if ok else "bad_handshake"
         elif scheme in ("http", "https"):
             target = urlparse(probe_url())
+            if _is_openai_target(target.hostname) and not _openai_probe_key():
+                return tun, LayerResult(False, NOT_CONFIGURED, 0.0)
             hp = f"{target.hostname}:{target.port or 443}"
             writer.write(f"CONNECT {hp} HTTP/1.1\r\nHost: {hp}\r\n\r\n".encode())
             await writer.drain()
@@ -223,12 +227,26 @@ def probe_url() -> str:
     return (os.getenv("LLM_EGRESS_PROBE_URL") or "").strip() or DEFAULT_PROBE_URL
 
 
+def _is_openai_target(hostname: Optional[str]) -> bool:
+    return (hostname or "").rstrip(".") == "api.openai.com"
+
+
+def _openai_probe_key() -> str:
+    return (os.getenv("LLM_OPENAI_API_KEY") or "").strip()
+
+
 async def _probe_upstream(url: str, timeout: float) -> LayerResult:
     import httpx
 
-    key = (os.getenv("LLM_OPENAI_API_KEY") or "").strip()
     target = probe_url()
-    headers = {"Authorization": f"Bearer {key}"} if key and "openai.com" in target else {}
+    parsed = urlparse(target)
+    is_openai = _is_openai_target(parsed.hostname)
+    key = _openai_probe_key() if is_openai else ""
+    if is_openai and not key:
+        return LayerResult(False, NOT_CONFIGURED, 0.0)
+    if is_openai and parsed.scheme != "https":
+        return LayerResult(False, "invalid_target", 0.0)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     t0 = time.monotonic()
     try:
         # 独立的一次性客户端: ⛔ 不用共享 LLM 客户端 (那会进计费/审计/熔断, 探针不是一次 LLM 调用)
@@ -241,7 +259,7 @@ async def _probe_upstream(url: str, timeout: float) -> LayerResult:
     if 200 <= code < 300:
         return LayerResult(True, "ok", dt)
     if code == 401:
-        # 没配 key: 401 证明 OpenAI 应答了, 出口是通的; 配了 key 还 401 = key 坏了, Luna 照样用不了
+        # 匿名自定义探针的 401 可证明目标可达。携带凭证的 401 表示认证失败。
         return LayerResult(not key, "auth", dt)
     if code == 403:
         return LayerResult(False, "region_blocked", dt)
@@ -256,7 +274,8 @@ async def probe_egress(name: str, url: str, timeout: Optional[float] = None) -> 
     if prx.up:
         reading.layers["upstream"] = await _probe_upstream(url, max(t, 8.0))
     else:
-        reading.layers["upstream"] = LayerResult(False, "skipped", 0.0)
+        outcome = NOT_CONFIGURED if prx.outcome == NOT_CONFIGURED else "skipped"
+        reading.layers["upstream"] = LayerResult(False, outcome, 0.0)
     return reading
 
 
@@ -362,8 +381,12 @@ def apply_state_to_process(state: Dict[str, Any]) -> None:
         for layer in LAYERS:
             li = layers.get(layer)
             if li is not None:
-                PROBE_UP.labels(n, layer).set(1 if li.get("up") else 0)
-                PROBE_LATENCY.labels(n, layer).set(float(li.get("s") or 0))
+                if li.get("outcome") == NOT_CONFIGURED:
+                    PROBE_UP.labels(n, layer).set(float("nan"))
+                    PROBE_LATENCY.labels(n, layer).set(float("nan"))
+                else:
+                    PROBE_UP.labels(n, layer).set(1 if li.get("up") else 0)
+                    PROBE_LATENCY.labels(n, layer).set(float(li.get("s") or 0))
         CONSEC_FAIL.labels(n).set(int(info.get("consecutive_failures") or 0))
         ACTIVE.labels(n).set(1 if n == active_egress_name() else 0)
     if state.get("last_run"):
@@ -540,8 +563,11 @@ def check_state(dir_: Optional[str] = None, now: Optional[float] = None) -> int:
             print(f"cannot write alert file: {type(ex).__name__}", file=sys.stderr)
         return 2
     active = st.get("active")
-    up = bool(((st.get("egresses") or {}).get(active) or {}).get("last", {}).get("up"))
-    print(json.dumps({"active": active, "active_up": up, "age_s": int(age), "rounds": st.get("rounds")}))
+    reading = ((st.get("egresses") or {}).get(active) or {}).get("last", {})
+    up = bool(reading.get("up"))
+    upstream = (reading.get("layers") or {}).get("upstream", {})
+    print(json.dumps({"active": active, "active_up": up, "upstream_outcome": upstream.get("outcome"),
+                      "age_s": int(age), "rounds": st.get("rounds")}))
     return 0 if up else 1
 
 

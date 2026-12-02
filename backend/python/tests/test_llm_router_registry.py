@@ -52,7 +52,7 @@ def _run_liveness(monkeypatch, tmp_path, pairs, behavior, skip_reason=lambda pai
 
 
 def test_liveness_probe_executes_exact_pair_and_all_three_profiles_offline(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
 
     def good(_pair, _slot, payload):
         content = "{}" if "Return one JSON object" in payload["messages"][1]["content"] else "factory ok"
@@ -66,7 +66,7 @@ def test_liveness_probe_executes_exact_pair_and_all_three_profiles_offline(monke
 
 
 def test_liveness_probe_distinguishes_partial_and_instrument_failure(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
     partial = ("factory_partial", "factory-model")
 
     def one_failed(target, _slot, payload):
@@ -88,7 +88,7 @@ def test_liveness_probe_distinguishes_partial_and_instrument_failure(monkeypatch
 def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not_measured(monkeypatch, tmp_path):
     """2026-11-25 Steve 定 (B467): 到期当天、没配 key、不允许的型号都不发请求; 全跳过 = rc 2。"""
     real = _liveness_module().skip_reason
-    pair = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
     expiry = llm_router._SAFE_MODELS[pair]
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     monkeypatch.setattr(llm_router, "_provider_config", lambda a: ("https://llm.test/v1", "k"))
@@ -106,7 +106,7 @@ def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not
 
     verdict, rc, out, calls = run(expiry)
     assert verdict == {pair: "expired"} and calls == [] and rc == 2
-    assert json.loads(out.read_text(encoding="utf-8"))["skipped"] == {"aliyun_a_vl/deepseek-v4.1-flash-1017": "expired"}
+    assert json.loads(out.read_text(encoding="utf-8"))["skipped"] == {"aliyun_a_vl/kimi-k3.1-pro": "expired"}
     verdict, rc, out, calls = run(expiry - datetime.timedelta(days=1), key="")
     assert verdict == {pair: "empty_key"} and calls == [] and rc == 2
     # 对照: 前一天、有 key 照常探; 同场另一条不允许的只记跳过, 不算 dead
@@ -118,7 +118,7 @@ def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not
 
 
 def test_liveness_probe_rejects_orphan_malformed_json_and_output_failure(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
     orphan = ("orphan", "not-on-chain")
     malformed = ("malformed", "malformed-model")
 
@@ -203,20 +203,7 @@ _FROZEN_REGISTRY = {
     ("openai", "gpt-4.1-mini"): None,
     ("openai", "gpt-6-luna"): None,
     # 2026-11-25 (B467) Steve 定: 阿里云只用 A、C 两个账号还有免费额度的模型。到期日 = 控制台读数, 到期硬拒。
-    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"): datetime.date(2027, 1, 17),
-    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"): datetime.date(2027, 1, 17),
-    ("aliyun_a_vl", "deepseek-v4.1-flash"): datetime.date(2026, 12, 13),
-    ("aliyun_c_vl", "deepseek-v4.1-flash"): datetime.date(2026, 12, 13),
-    ("aliyun_a_vl", "qwen4-max"): datetime.date(2027, 2, 14),
-    ("aliyun_c_vl", "qwen4-max"): datetime.date(2027, 2, 14),
-    ("aliyun_a_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
-    ("aliyun_c_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
-    # 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复 + C qwen3.8-max-0902 免费到 12-01。B 日期沿用同型号 A/C。
-    ("aliyun_b_vl", "qwen4-max"): datetime.date(2027, 2, 14),
-    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): datetime.date(2027, 1, 17),
-    ("aliyun_b_vl", "deepseek-v4.1-flash"): datetime.date(2026, 12, 13),
-    ("aliyun_b_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
-    ("aliyun_c_vl", "qwen3.8-max-0902"): datetime.date(2026, 12, 1),
+    **llm_router._ALIYUN_FREE_QUOTA,
     # 2026-11-03 Steve 裁定「换模型 用aurora或者加拿大macmini的模型」→ 加拿大 Mac mini 上的
     # ollama qwen3:8b 作文本槽最后一跳兜底(自有机器, 无计费面)。
     ("local_canada", "qwen3:8b"): None,
@@ -286,7 +273,7 @@ def test_absolute_last_mechanism_still_sinks_its_members(monkeypatch):
     # 地板只剩本地一条, 这里临时放三条进地板才比得出「谁在最后」。
     monkeypatch.setitem(llm_router._SLOT_POOLS, slot, [])
     monkeypatch.setattr(llm_router, "_TEXT_TAIL", [
-        ("aliyun_a_vl", "qwen4-max"), ("aliyun_c_vl", "qwen4-max"), ("local_canada", "qwen3:8b")])
+        ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("local_canada", "qwen3:8b")])
     assert slot not in llm_router._LOCAL_FIRST_SLOTS
     with mock.patch.object(llm_router, "_today",
                            lambda: llm_router._CAPABILITY_MEASURED_AT):
@@ -390,7 +377,7 @@ def test_removed_channel_cannot_be_revived_by_env_alone(monkeypatch, account, ke
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
     got = asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_a_vl"]))
-    assert calls and calls[0][1] == "deepseek-v4.1-flash-1017", f"阳性对照没发出请求: {calls}"
+    assert calls and calls[0][1] == "kimi-k3.1-pro", f"阳性对照没发出请求: {calls}"
     assert got["choices"][0]["message"]["content"] == "在册账号正常返回"
 
 
@@ -451,23 +438,18 @@ def test_registry_audit_date_is_not_stale():
     assert not llm_router._registry_stale(llm_router._today())
 
 
-def test_aliyun_b_only_serves_the_decision_slot(monkeypatch):
-    """2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复, 但只服务决策槽白名单。原 11-25「B 不用」的各层断言改为:
-    注册表里的 B 全在决策白名单; DEFAULT_CHAIN 与决策槽以外的链没有 B; 点名 B 打聊天槽仍然没有候选。
-
-    阴性: 注册表 / 最小集 / DEFAULT_CHAIN / 每个槽的链里没有 aliyun_b*; env 里留着 B 的 key 也发不出请求。
-    阳性: 同一个入口点名 aliyun_c_vl, 配了 C 的 key 就真发请求; 没配 key 就跳过, 不发、不抛别的错。
-    """
+def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
+    """B 恢复，账号映射和链均受白名单约束。点名 C 时检查到期与缺 key 跳过。"""
     def _b(pairs):
         return [p for p in pairs if str(p[0]).startswith("aliyun_b")]
 
     assert _b(llm_router._SAFE_MODELS) and all(llm_router._in_decision_allowlist(p) for p in _b(llm_router._SAFE_MODELS))
     assert set(_b(llm_router._MINIMAL_SAFE_SET)) == set(_b(llm_router._SAFE_MODELS))
-    assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     assert {"aliyun_a_vl", "aliyun_c_vl"} <= set(llm_router.DEFAULT_CHAIN)
     for slot, chain in llm_router.SLOT_MODELS.items():
-        assert slot is llm_router.SLOT.DECISION or _b(chain) == [], slot
-        assert any(a == "aliyun_c_vl" for a, _m in chain), slot
+        assert all(p in llm_router._ALIYUN_FREE_QUOTA for p in _b(chain)), slot
+        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review"}
+        assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
     for name in ("LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_A_API_KEY", "LLM_ALIYUN_C_API_KEY"):
         monkeypatch.setenv(name, "key_fake_" + name)
     assert llm_router._provider_config("aliyun_b_vl")[1] == "key_fake_LLM_ALIYUN_B_API_KEY"
@@ -485,11 +467,12 @@ def test_aliyun_b_only_serves_the_decision_slot(monkeypatch):
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
     payload = {"messages": [{"role": "user", "content": "hi"}]}
-    with pytest.raises(llm_router.LLMChainExhausted) as ei:
-        asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_b_vl"]))
-    assert "no_candidates" in str(ei.value) and sent == []
+    asyncio.run(llm_router.call_chain(llm_router.SLOT.DECISION, payload, chain=["aliyun_b_vl"]))
+    assert sent == [("Bearer key_fake_LLM_ALIYUN_B_API_KEY", "qwen4-max")]
+    sent.clear()
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 1))
     asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_c_vl"]))
-    assert sent == [("Bearer key_fake_LLM_ALIYUN_C_API_KEY", "deepseek-v4.1-flash-1017")]
+    assert sent == [("Bearer key_fake_LLM_ALIYUN_C_API_KEY", "kimi-k3.1-pro")]
     # 没配 C 的 key: A 先答; A 也没配时才报「空 key」
     monkeypatch.delenv("LLM_ALIYUN_C_API_KEY")
     with pytest.raises(llm_router.LLMChainExhausted) as ei:
@@ -500,7 +483,7 @@ def test_aliyun_b_only_serves_the_decision_slot(monkeypatch):
 def test_free_quota_models_are_hard_refused_from_their_expiry_day():
     """到期那天就拒, 前一天放行 —— 「用完即停」之外的第二道计费护栏。"""
     pairs = {p: d for p, d in llm_router._SAFE_MODELS.items() if p[0] in llm_router._FREE_QUOTA_ACCOUNTS}
-    assert len(pairs) == 13 and all(pairs.values())
+    assert pairs and pairs == llm_router._ALIYUN_FREE_QUOTA and all(pairs.values())
     with mock.patch.object(llm_router, "_registry_stale", lambda *a, **k: False):
         for pair, day in pairs.items():
             assert llm_router._refuse_reason(*pair, day - datetime.timedelta(days=1)) is None, pair
@@ -509,7 +492,7 @@ def test_free_quota_models_are_hard_refused_from_their_expiry_day():
 
 # ── 2026-11-12 (LLM-PROVIDER-SWITCH, Steve 同日定稿) ───────────────────────────────────────────
 #: 人写的「本地优先」槽 —— 与 llm_router 的 `_LOCAL_FIRST_SLOT_NAMES` 来源不同(这里抄的是当天实测表的结论)。
-_MEASURED_LOCAL_COMPETENT = {"chat", "simple_text", "chart", "mapper"}
+_MEASURED_LOCAL_COMPETENT = {"simple_text", "chart", "mapper"}
 
 
 def test_aliyun_and_local_only_by_default_and_local_first_where_measured_competent(monkeypatch):
@@ -527,15 +510,21 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
         chain = llm_router._build_chain(slot)
         assert chain, f"{slot.value} 是空链"
         assert not [p for p in chain if p[0] in llm_router._PAID_ACCOUNTS], f"{slot.value}: {chain}"
-        assert any(p[0].startswith("aliyun") for p in chain), f"{slot.value} 没有阿里云: {chain}"
         day = llm_router._REGISTRY_AUDIT_DATE
         assert all(llm_router._refuse_reason(*p, day) is None for p in chain), chain
         if slot.value in _MEASURED_LOCAL_COMPETENT:
-            assert chain[0] == local and chain[1][0].startswith("aliyun"), f"{slot.value}: {chain}"
+            # 2026-12-01 Steve 定: 三槽保持本地优先; 8B 打头, B 白名单按配置顺序在其后降级; 14B 因 Aurora 隔离不在链上
+            # 字面期望(不引用实现常量, 否则打乱顺序自己跟自己比也不红); 14B 因 Aurora 隔离不进链
+            literal_b = [("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
+                         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")]
+            assert chain == [local] + literal_b, f"{slot.value}: {chain}"
+        elif slot is llm_router.SLOT.EXTRACTION:
+            assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
             assert chain[0][0].startswith("aliyun") and chain[-1] == local, f"{slot.value}: {chain}"
         else:
             assert local not in chain, f"{slot.value}: 本地不该进识图 / 读概率槽: {chain}"
+    # 2026-12-01 Steve 定: 这几个槽保持本地优先, 本地优先集合必须恰好是它们
     assert {s.value for s in llm_router._LOCAL_FIRST_SLOTS} == _MEASURED_LOCAL_COMPETENT
 
     monkeypatch.setenv("LLM_EGRESS_PROXY", "socks5h://127.0.0.1:11438")
@@ -552,12 +541,16 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
 
 
 def test_disabled_account_mechanism_still_works(monkeypatch):
-    """今天停用的是 aliyun_b*; 机制对任意账号都要有效(放进一个账号, 它就从每条链消失并被拒)。"""
-    assert llm_router._DISABLED_ACCOUNTS == frozenset()  # 2026-11-30 B 恢复; 机制仍由下面钉住
-    before = {p for s in llm_router.SLOT for p in llm_router._build_chain(s)}
-    assert any(p[0] == "aliyun_c_vl" for p in before)
-    monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({"aliyun_c_vl"}))
-    after = {p for s in llm_router.SLOT for p in llm_router._build_chain(s)}
-    assert not any(p[0] == "aliyun_c_vl" for p in after)
+    account = "aliyun_fake_disabled"
+    pair = (account, "fake-model")
+    slot = llm_router.SLOT.CHAT
+    monkeypatch.setitem(llm_router._ALIYUN_FREE_QUOTA, pair, None)
+    monkeypatch.setitem(llm_router.DECISION_ALIYUN_ALLOWLIST, account, {pair[1]: ("compatible", None)})
+    monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
+    monkeypatch.setitem(llm_router._SLOT_POOLS, slot, [pair])
     day = llm_router._REGISTRY_AUDIT_DATE
-    assert llm_router._refuse_reason("aliyun_c_vl", "qwen4-max", day) == "provider_disabled"
+    assert pair in llm_router._build_chain(slot)
+    assert llm_router._refuse_reason(*pair, day) is None
+    monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({account}))
+    assert pair not in llm_router._build_chain(slot)
+    assert llm_router._refuse_reason(*pair, day) == "provider_disabled"

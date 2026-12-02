@@ -197,7 +197,7 @@ def test_every_aliyun_entry_in_the_decision_slot_is_allowlisted(monkeypatch, pai
         assert not llm_router.is_paid_denied(p[1]), p
         assert "qwen3.8-flash" not in p[1]
     # A 只允许 kimi; qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 一律不出现
-    assert llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_a_vl"] == frozenset({"kimi-k3.1-pro"})
+    assert set(llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_a_vl"]) == {"kimi-k3.1-pro"}
     for models in llm_router.DECISION_ALIYUN_ALLOWLIST.values():
         for m in models:
             assert not (m.startswith(("qwen-max", "qwen-plus", "qwen3.5-", "qwen3.7-flash", "qwen3.8-flash")))

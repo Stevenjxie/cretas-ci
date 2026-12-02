@@ -26,6 +26,8 @@ Luna（OpenAI Decisions，线上意图决策）只经 `LLM_EGRESS_PROXY` 出境�
 
 服务内：每个 uvicorn worker 起一个循环（`main.py` lifespan），用 flock 选一个 worker 探，状态写共享文件，其它 worker 只读 ⇒ 所有 worker 用同一条出口。默认每 15 秒一轮。
 
+`LLM_OPENAI_API_KEY` 为空时，默认 OpenAI 上游这一层记 `not_configured`，TCP 和 SOCKS5 握手照常测量。若代理使用 HTTP CONNECT 且目标是 OpenAI，也会跳过这个 CONNECT。状态和 `--check-state` 输出保留上游结果，暂停层的指标为 NaN。此时 rc=0 表示启用的检查通过。显式配置的其他探针目标使用 `LLM_EGRESS_PROBE_URL`，请求不携带 OpenAI 凭证。
+
 ## 3. 切换
 
 - 当前出口连续 `LLM_EGRESS_SWITCH_AFTER`（默认 2）轮不通，且别的出口这一轮通 → 切过去。

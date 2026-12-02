@@ -367,9 +367,19 @@ public class PythonLLMClient {
      * @return 响应内容文本
      */
     public String chat(String systemPrompt, String userInput) {
-        LlmRequest req = buildSimpleRequest(systemPrompt, userInput, "chat", null, null);
+        return chatForSlot(buildSimpleRequest(systemPrompt, userInput, "chat", null, null), "chat");
+    }
+
+    public String chatForExtraction(String systemPrompt, String userInput, Double temperature) {
+        LlmRequest req = buildSimpleRequest(systemPrompt, userInput, "chat", temperature, null);
+        // Older Python versions accept this caller tag and retain their chat route.
+        req.caller = "llm.parameter_extraction";
+        return chatForSlot(req, "extraction");
+    }
+
+    private String chatForSlot(LlmRequest req, String slot) {
         try {
-            ChatCompletionResponse response = post("/api/llm/chat", req, ChatCompletionResponse.class, "chat");
+            ChatCompletionResponse response = post("/api/llm/chat", req, ChatCompletionResponse.class, slot);
             if (response.hasError()) {
                 throw new RuntimeException("Python LLM 错误: " + response.getErrorMessage());
             }

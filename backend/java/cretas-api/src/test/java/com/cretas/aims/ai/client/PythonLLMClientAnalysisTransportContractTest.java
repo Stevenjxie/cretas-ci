@@ -37,6 +37,24 @@ class PythonLLMClientAnalysisTransportContractTest {
             """;
 
     @Test
+    void parameterExtractionKeepsChatWireCompatibilityAndItsOwnCaller() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody(REPLY));
+            var llm = client(server.url("/").toString().replaceFirst("/$", ""));
+
+            assertThat(llm.chatForExtraction("Extract fields", "Task 314", 0.1))
+                    .isEqualTo("analysis result");
+            var sent = server.takeRequest(1, TimeUnit.SECONDS);
+            assertThat(sent).isNotNull();
+            assertThat(sent.getPath()).isEqualTo("/api/llm/chat");
+            var body = new ObjectMapper().readTree(sent.getBody().readUtf8());
+            assertThat(body.path("slot").asText()).isEqualTo("chat");
+            assertThat(body.path("caller").asText()).isEqualTo("llm.parameter_extraction");
+            assertThat(body.path("temperature").asDouble()).isEqualTo(0.1);
+        }
+    }
+
+    @Test
     void textPartsKeepTheChatSlotAndErrorDetails() throws Exception {
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("{\"error\":{\"message\":\"text request rejected\"}}"));

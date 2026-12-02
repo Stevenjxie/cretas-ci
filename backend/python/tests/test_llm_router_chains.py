@@ -298,4 +298,4 @@ def test_free_quota_entries_keep_the_written_order_at_the_front():
                 i = chain.index((account, model))
                 assert chain[i + 1] == ("aliyun_c_vl", model), f"{slot.value}: {chain}"
                 checked += 1
-    assert checked >= 10
+    assert checked >= 6

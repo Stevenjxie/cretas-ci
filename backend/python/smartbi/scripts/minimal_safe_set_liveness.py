@@ -18,7 +18,7 @@ from collections import defaultdict
 from common import llm_router as R
 from common.process_secret_harness import with_process_secret_harness
 
-POSITIVE_CONTROL = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+POSITIVE_CONTROL = ("aliyun_a_vl", "kimi-k3.1-pro")
 N_QUERIES = 2
 PROFILE_REPS = [
     (R.SLOT.REVIEW, "A text"),

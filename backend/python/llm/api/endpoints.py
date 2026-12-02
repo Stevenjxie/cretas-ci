@@ -82,6 +82,18 @@ def _parse_slot(slot_str: str) -> SLOT:
     return s
 
 
+def _request_slot(req: LLMRequest) -> SLOT:
+    slot = _parse_slot(req.slot)
+    if slot is SLOT.CHAT:
+        if req.caller == "llm.parameter_extraction":
+            return SLOT.EXTRACTION
+        for tool in req.tools or ():
+            function = tool.get("function")
+            if isinstance(function, dict) and function.get("name") == "extract_parameters":
+                return SLOT.EXTRACTION
+    return slot
+
+
 # 供应商实际支持的 tool_choice 取值。
 # 🔴 2026-08-28 生产实测: aistore/DeepSeek-V4-Flash-A 只认 none/auto ——
 #   tool_choice="auto"                -> HTTP 200, 正常返回 tool_calls
@@ -180,7 +192,7 @@ def _missing_visual_factory() -> JSONResponse:
 @router.post("/chat", response_model=None)
 async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     """Synchronous chat passthrough — returns complete call_chain response."""
-    slot = _parse_slot(req.slot)
+    slot = _request_slot(req)
     _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
     visual = is_vision_request(slot, req.messages)
@@ -216,7 +228,7 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
 @router.post("/chat-stream", response_model=None)
 async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]:
     """SSE streaming chat. Each event: 'data: <json>\\n\\n'. Ends with 'data: [DONE]\\n\\n'."""
-    slot = _parse_slot(req.slot)
+    slot = _request_slot(req)
     payload = _build_payload(req)
     _caller = req.caller or "llm_api.chat_stream"
     visual = is_vision_request(slot, req.messages)
@@ -254,7 +266,7 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     instead of re-asking the user. 2026-10-06 prod: AI parameter extraction hit
     the bare 500 and the user was asked for a task number already given.
     """
-    slot = _parse_slot(req.slot)
+    slot = _request_slot(req)
     _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
     visual = is_vision_request(slot, req.messages)
