@@ -46,11 +46,18 @@ public class CreateUserRequest {
     @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确")
     private String phone;
 
+    /**
+     * 已安装的 RN 旧包建号送的是 {@code realName} / {@code role}（B270）：别名与正名走同一个属性，
+     * 同一套校验和角色分配守卫。⚠️ 两个都送时由 Jackson 按 JSON 里出现的先后覆盖（后者生效），
+     * 不另设优先级；新客户端只应送 fullName / roleCode。
+     */
     @Schema(description = "全名")
     @Size(max = 100, message = "全名长度不能超过100个字符")
+    @com.fasterxml.jackson.annotation.JsonAlias("realName")
     private String fullName;
 
     @Schema(description = "角色代码", required = true)
+    @com.fasterxml.jackson.annotation.JsonAlias("role")
     private FactoryUserRole roleCode = FactoryUserRole.unactivated;
 
     @com.fasterxml.jackson.annotation.JsonIgnore
