@@ -154,6 +154,7 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @Autowired ProductionPlanRepository plans;
     @Autowired SemiFinishedInventoryRepository semiFinished;
     @Autowired WipInventoryService wip;
+    @Autowired JdbcTemplate jdbc;
 
     private TransactionTemplate tx;
 
@@ -250,6 +251,34 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         assertThat(owner.clerkAnchor()).isTrue();
         assertThat(owner.resolved()).isFalse();
         assertThat(available(F, legacy)).isEqualByComparingTo("6");
+    }
+
+    /**
+     * 同前缀的另一个计划已软删: 它当年也可能在同一个旧锚上留过行, 旧锚仍认不出是谁的 —— 不能判给活着的那个
+     * (实体查询会滤掉软删计划, 唯一性必须把软删的也算上)。必然发生的读数: 软删之前活着的计划确实查得出 2 个。
+     */
+    @Test
+    void softDeletedPlanSharingThePrefixStillCountsAgainstLegacyOwnership() {
+        String prefix = randomPrefix("R");
+        String idLive = plan(F, prefix + "-1111-" + UUID.randomUUID().toString().substring(24));
+        String idGone = plan(F, prefix + "-2222-" + UUID.randomUUID().toString().substring(24));
+        String legacy = ClerkSemiAnchors.legacy(idLive, "SFI-1");
+        pool(F, legacy, "6");
+        assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix)).hasSize(2);
+
+        int deleted = jdbc.update("UPDATE production_plans SET deleted_at = NOW() WHERE factory_id = ? AND id = ?",
+                F, idGone);
+        assertThat(deleted).isEqualTo(1);
+        assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix)).as("前提: 实体查询已看不到软删计划")
+                .extracting(ProductionPlan::getId).containsExactly(idLive);
+        assertThat(plans.countByFactoryIdAndIdHead8IncludingDeleted(F, prefix)).isEqualTo(2L);
+
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idLive)).isFalse();
+        assertThat(resolve(F, idLive)).isEqualTo(WipInventoryService.clerkSemiAnchor(idLive, "SFI-1"));
+        ClerkSemiAnchors.Owner owner = ClerkSemiAnchors.owner(plans, F, legacy);
+        assertThat(owner.clerkAnchor()).isTrue();
+        assertThat(owner.resolved()).isFalse();
+        assertThat(available(F, legacy)).as("旧锚那一行不动").isEqualByComparingTo("6");
     }
 
     /** 跨厂: 别的厂有同前缀的计划和同名旧锚, 不影响本厂的认定, 也领不到对方的行。 */

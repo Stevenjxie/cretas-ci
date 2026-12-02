@@ -108,6 +108,15 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
     List<ProductionPlan> findByFactoryIdAndIdStartingWith(String factoryId, String idPrefix);
 
     /**
+     * 本厂计划 id 前 8 位等于 {@code head8} 的计划数, <b>含已软删</b> (原生 SQL 绕开实体上的 deleted_at 过滤)。
+     * 旧半成品锚 {@code CLK-SEMI-<前8位>-...} 只在这个数 ≤ 1 时才归属唯一 (PLAN-ANCHOR-COLLISION-1202):
+     * 软删掉的同前缀计划当年也可能在旧锚上留过行, 不能因为它删了就把旧锚判给剩下那个。
+     */
+    @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8",
+            nativeQuery = true)
+    long countByFactoryIdAndIdHead8IncludingDeleted(@Param("factoryId") String factoryId, @Param("head8") String head8);
+
+    /**
      * 查找工厂的生产计划（分页）
      */
     Page<ProductionPlan> findByFactoryId(String factoryId, Pageable pageable);

@@ -15,7 +15,7 @@ import java.util.List;
  *
  * <p><b>现在</b>: 新锚用<b>完整计划 id</b> ({@link #current})。计划 id ≤ 8 位时新旧两种格式本来就一样。
  *
- * <p><b>存量兼容</b>: 已按旧锚 ({@link #legacy}) 建的行, 只有在「本厂内前 8 位只对应本计划一个」时才算本计划的
+ * <p><b>存量兼容</b>: 已按旧锚 ({@link #legacy}) 建的行, 只有在「本厂内前 8 位只对应本计划一个 (已软删的计划也算在内)」时才算本计划的
  * ({@link #legacyOwnedSolelyBy}), 本计划继续在那一行上入 / 出 / 冲销; 前缀撞了的旧行认不出是谁的, 两个计划都不认,
  * 各自走新锚。
  */
@@ -81,7 +81,16 @@ public final class ClerkSemiAnchors {
             return false;
         }
         List<ProductionPlan> plans = planRepo.findByFactoryIdAndIdStartingWith(factoryId, head8(planId));
-        return plans != null && plans.size() == 1 && planId.equals(plans.get(0).getId());
+        return plans != null && plans.size() == 1 && planId.equals(plans.get(0).getId())
+                && legacyPrefixUnique(planRepo, factoryId, head8(planId));
+    }
+
+    /**
+     * 旧锚前缀在本厂是否只对应一个计划 —— <b>已软删的计划也算</b>: 它当年也可能在同一个旧锚上留过行, 删了计划不等于
+     * 那一行变成了剩下那个计划的。实体查询带 deleted_at 过滤, 这里用含软删的计数再核一遍。
+     */
+    static boolean legacyPrefixUnique(ProductionPlanRepository planRepo, String factoryId, String head8) {
+        return planRepo.countByFactoryIdAndIdHead8IncludingDeleted(factoryId, head8) <= 1;
     }
 
     /**
@@ -126,7 +135,8 @@ public final class ClerkSemiAnchors {
         if (legacyMatches.size() == 1) {
             ProductionPlan only = legacyMatches.get(0);
             List<ProductionPlan> samePrefix = planRepo.findByFactoryIdAndIdStartingWith(factoryId, head8(only.getId()));
-            if (samePrefix != null && samePrefix.size() == 1) {
+            if (samePrefix != null && samePrefix.size() == 1
+                    && legacyPrefixUnique(planRepo, factoryId, head8(only.getId()))) {
                 return Owner.of(only);
             }
         }
