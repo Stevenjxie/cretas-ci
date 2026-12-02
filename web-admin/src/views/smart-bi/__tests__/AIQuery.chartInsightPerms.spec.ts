@@ -157,6 +157,91 @@ interface Vm {
   handleSendMessage: () => Promise<void>;
 }
 
+it.each([true, false])('sends only the preceding rendered chart from the selected Ask session (%s)', async visible => {
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  replyCharts = visible ? [{
+    type: 'bar',
+    title: '十月销售额',
+    option: {
+      xAxis: { type: 'category', name: '渠道', data: ['门店', '网店'] },
+      yAxis: { type: 'value' },
+      series: [{ name: '销售额', type: 'bar', data: [1200, 1234] }],
+    },
+  }] : [];
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
+  const vm = wrapper.vm as unknown as Vm;
+  try {
+    await flushPromises();
+    vm.selectedUploadId = 5246;
+    await flushPromises();
+    vm.inputQuery = '画一张十月销售额的渠道图';
+    await vm.handleSendMessage();
+    await flushPromises();
+    const first = chatAnalysisStreamMock.mock.lastCall?.[0] as { sessionId: string };
+    expect(h.setOption.mock.calls.length > 0).toBe(visible);
+    vm.inputQuery = '上张图里渠道指的是什么？';
+    await vm.handleSendMessage();
+    await flushPromises();
+    const context = {
+      session_id: first.sessionId,
+      upload_id: 5246,
+      ...(visible ? { chart: { dimension: '渠道', categories: ['门店', '网店'],
+        series: [{ name: '销售额', values: [1200, 1234] }] } } : {}),
+    };
+    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      query: '上张图里渠道指的是什么？', sessionId: first.sessionId, chartContext: context,
+    }), expect.any(Object));
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each([true, false])('sends askChartContext to the Java entry only after a rendered chart (%s)', async visible => {
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const chartConfig = {
+    type: 'bar',
+    title: '十月销售额',
+    option: {
+      xAxis: { type: 'category', name: '渠道', data: ['门店', '网店'] },
+      yAxis: { type: 'value' },
+      series: [{ name: '销售额', type: 'bar', data: [1200, 1234] }],
+    },
+  };
+  vi.mocked(executeIntent).mockReset();
+  vi.mocked(executeIntent).mockResolvedValue({
+    status: 'COMPLETED', intentRecognized: true, intentCode: 'REPORT_SALES_MARGIN_SUMMARY',
+    intentName: '销售汇总', message: '十月销售额如下。', formattedText: '十月销售额如下。',
+    resultData: visible ? { chartConfig } : { total: 2434 },
+  } as never);
+  h.setOption.mockClear();
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
+  const vm = wrapper.vm as unknown as Vm;
+  try {
+    await flushPromises();
+    vm.inputQuery = '画一张十月销售额的渠道图';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(executeIntent).toHaveBeenCalledTimes(1);
+    expect(h.setOption.mock.calls.length > 0).toBe(visible);
+    vm.inputQuery = '上张图里渠道指的是什么？';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(executeIntent).toHaveBeenCalledTimes(2);
+    const options = vi.mocked(executeIntent).mock.lastCall?.[2] as { sessionId: string; context?: Record<string, unknown> };
+    if (visible) {
+      expect(options.context?.askChartContext).toEqual({
+        session_id: options.sessionId, upload_id: null,
+        chart: { dimension: '渠道', categories: ['门店', '网店'], series: [{ name: '销售额', values: [1200, 1234] }] },
+      });
+    } else {
+      expect(options.context?.askChartContext).toBeUndefined();
+    }
+  } finally {
+    wrapper.unmount();
+    vi.mocked(executeIntent).mockReset();
+  }
+});
+
 it.each([false, true])('marks an upload as explicit only after user selection (restaurant default: %s)', async restaurant => {
   h.authState.user = { id: 1, factoryType: restaurant ? 'RESTAURANT' : 'FACTORY' };
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
@@ -174,23 +259,16 @@ it.each([false, true])('marks an upload as explicit only after user selection (r
   };
   try {
     await flushPromises();
-    if (!restaurant) {
-      vi.mocked(executeIntent).mockResolvedValueOnce({
-        status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null,
-        intentName: null, message: '', formattedText: '',
-      });
-    }
     await send('结合销售收入和销量分析贡献');
-    if (restaurant) {
-      expect(executeIntent).not.toHaveBeenCalled();
-    } else {
-      expect(executeIntent).toHaveBeenCalledOnce();
+    expect(executeIntent).not.toHaveBeenCalled();
+    if (!restaurant) {
       expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
     }
     vi.mocked(executeIntent).mockReset();
     expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
       uploadId: restaurant ? '5246' : undefined,
       uploadExplicitlySelected: restaurant ? false : undefined,
+      sourceScope: restaurant ? 'default_upload' : undefined,
     }), expect.any(Object));
 
     const select = async (id: string) => {

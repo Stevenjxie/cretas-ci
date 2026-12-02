@@ -1,0 +1,16 @@
+{
+  "query": "上张图里渠道指的是什么？",
+  "session_id": "ask-chart-session-1",
+  "allow_tenant_data_fallback": false,
+  "context": {
+    "ask_chart_probe": {
+      "session_id": "ask-chart-session-1",
+      "upload_id": null,
+      "chart": {
+        "dimension": "渠道",
+        "categories": ["门店", "网店"],
+        "series": [{"name": "销售额", "values": [1200, 1234]}]
+      }
+    }
+  }
+}

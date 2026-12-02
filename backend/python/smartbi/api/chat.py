@@ -23,7 +23,9 @@ import re
 from datetime import date
 import time
 import unicodedata
-from typing import Any, AsyncGenerator, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, AsyncGenerator, Dict, Iterator, List, Literal, Optional, Sequence, Tuple
+
+from smartbi.services.ask_chart_context import AskChartContext, answer_chart_context
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -626,6 +628,8 @@ class GeneralAnalysisRequest(BaseModel):
     """Request for general analysis (accepts both Python and Java field names)"""
     sheet_id: Optional[str] = Field(None, description="Sheet identifier (optional for standalone queries)")
     upload_explicitly_selected: bool = Field(False, description="True when the caller explicitly selected sheet_id")
+    source_scope: Optional[Literal["default_upload"]] = None
+    chart_context: Optional[AskChartContext] = None
     auto_select_upload: bool = Field(False, description="Select an upload by model decision after the business lookup")
     query: Optional[str] = Field(None, description="Analysis query/question")
     message: Optional[str] = Field(None, description="Alias for query (Java compat)")
@@ -653,7 +657,14 @@ class GeneralAnalysisRequest(BaseModel):
         return self.query or self.message or ""
 
     def has_selected_upload(self, owned_upload_id: Optional[int]) -> bool:
-        return owned_upload_id is not None and self.upload_explicitly_selected
+        return owned_upload_id is not None and (
+            self.upload_explicitly_selected or self.source_scope == "default_upload"
+        )
+
+    def upload_scope(self) -> str:
+        if self.auto_select_upload:
+            return "automatic_upload"
+        return self.source_scope or "current_upload"
 
 
 class GeneralAnalysisResponse(BaseModel):
@@ -678,6 +689,10 @@ class GeneralAnalysisResponse(BaseModel):
     # Model calls made for this request (provider/model/inputTokens/outputTokens/latencyMs/calls);
     # None when no model was called. Unknown token counts stay None, never 0.
     llmMeta: Optional[Dict[str, Any]] = None
+    uploadId: Optional[int] = None
+    sourceScope: Optional[str] = None
+    chartContextHandled: bool = False
+    upload_computed: bool = Field(False, exclude=True)
 
 class MultiDimensionRequest(BaseModel):
     """Request for multi-dimensional insight analysis"""
@@ -1459,7 +1474,7 @@ async def _load_upload_field_meta(conn, upload_id, factory_id):
 
 
 async def _bound_upload_json(request, factory_id, upload_id, locale, *, restricted=False, query=None,
-                             previous_question=None):
+                             previous_question=None, authorized_frame=None):
     from smartbi.config import get_pg_pool
     from smartbi.services.row_level_qa import all_field_names, answer_row_level, load_upload_frame, parse_plan
     from smartbi.services.upload_answer_binding import (
@@ -1477,7 +1492,8 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
             pool = await get_pg_pool()
             if pool is not None:
                 async with pool.acquire() as conn:
-                    frame = await load_upload_frame(conn, upload_id, factory_id)
+                    frame = (await load_upload_frame(conn, upload_id, factory_id) if authorized_frame is None
+                             else authorized_frame)
                     field_meta = await _load_upload_field_meta(conn, upload_id, factory_id)
                 if restricted:
                     frame = _restricted_upload_frame(frame, field_meta)
@@ -1529,6 +1545,8 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
         except Exception:
             logger.warning("Unable to bind JSON upload answer", exc_info=True)
     return GeneralAnalysisResponse(success=True, answer=bound.text, aiAnalysis=bound.text,
+                                   uploadId=upload_id, sourceScope=request.upload_scope() if upload_id is not None else None,
+                                   upload_computed=bound.computed and not bound.reason,
                                    charts=publish_upload_charts(bound, upload_id, restricted=restricted),
                                    sessionId=request.session_id,
                                    processing_time_ms=int((time.monotonic() - started) * 1000))
@@ -1607,6 +1625,52 @@ async def _restricted_general_analysis(
     )
 
 
+async def _ask_chart_answer(request: GeneralAnalysisRequest, upload_id: Optional[int], locale: str):
+    try:
+        result = await answer_chart_context(
+            request.effective_query, request.chart_context, request.session_id, upload_id, locale,
+        )
+    except Exception:
+        logger.warning("Chart follow-up decision unavailable", exc_info=True)
+        return None
+    if result is None:
+        return None
+    success, text = result
+    return {"success": success, "answer": text, "sessionId": request.session_id, "chartContextHandled": True}
+
+
+_CHART_PRICE_HIDDEN = {
+    "zh-CN": "当前账号没有查看图表数值的权限，未按上张图回答。",
+    "en-US": "This account cannot view chart values, so the previous chart was not used to answer.",
+    "it-IT": "Questo account non può vedere i valori del grafico, quindi il grafico precedente non è stato usato.",
+}
+
+
+async def _ask_chart_probe(request: GeneralAnalysisRequest, probe: Any, factory_id: str,
+                           upload_id: Optional[int], locale: str, can_view_prices: bool) -> GeneralAnalysisResponse:
+    """Answer a chart follow-up sent as ``context.ask_chart_probe``; unhandled turns return success=False."""
+    from pydantic import ValidationError
+
+    if not isinstance(probe, dict) or set(request.context or {}) != {"ask_chart_probe"}:
+        raise HTTPException(status_code=422, detail="Invalid Ask chart context")
+    if not can_view_prices:
+        return GeneralAnalysisResponse(
+            success=False, answer=_CHART_PRICE_HIDDEN.get(locale, _CHART_PRICE_HIDDEN["zh-CN"]),
+            sessionId=request.session_id,
+        )
+    try:
+        context = AskChartContext.model_validate(probe)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid Ask chart context") from exc
+    chart_source = upload_id
+    if chart_source is None and context.upload_id is not None:
+        chart_source = await _require_owned_upload_id(str(context.upload_id), factory_id)
+    result = await _ask_chart_answer(request.model_copy(update={"chart_context": context}), chart_source, locale)
+    if result is None:
+        return GeneralAnalysisResponse(success=False, sessionId=request.session_id)
+    return GeneralAnalysisResponse(**result)
+
+
 @router.post("/general-analysis", response_model=GeneralAnalysisResponse)
 async def general_analysis(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     """Opens a per-request model-call collector and returns it as ``llmMeta`` for Java's
@@ -1625,13 +1689,23 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
 async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
+    if request.source_scope and upload_id is None:
+        raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
+    locale = request_ai_locale(http_request)
+    can_view_prices = await can_view_insight_prices(http_request)
+    if request.context and "ask_chart_probe" in request.context:
+        # Java SSE READ entry (SseStreamingService.resolveAskChart): handled before the
+        # neutral analysis-context validation, which does not accept this key.
+        return await _ask_chart_probe(request, request.context["ask_chart_probe"], factory_id, upload_id,
+                                      locale, can_view_prices)
     if request.has_selected_upload(upload_id):
         analysis_context = _selected_upload_context(request.context, upload_id) or {}
     else:
         analysis_context = _validated_analysis_context(request.context)
-    locale = request_ai_locale(http_request)
-    if not await can_view_insight_prices(http_request):
+    if not can_view_prices:
         return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
+    if (chart_answer := await _ask_chart_answer(request, upload_id, locale)) is not None:
+        return GeneralAnalysisResponse(**chart_answer)
     selected_upload = request.has_selected_upload(upload_id)
     source = None
     if selected_upload or (request.allow_tenant_data_fallback and not request.data):
@@ -2179,13 +2253,27 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         request.sheet_id,
         trusted_factory_id,
     )
+    if request.source_scope and validated_upload_id is None:
+        raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
+    if request.chart_context and await can_view_insight_prices(http_request):
+        chart_source = validated_upload_id
+        if request.auto_select_upload and request.chart_context.upload_id is not None:
+            chart_source = await _require_owned_upload_id(str(request.chart_context.upload_id), trusted_factory_id)
+        chart_answer = await _ask_chart_answer(request, chart_source, locale)
+        if chart_answer is not None:
+            async def chart_events():
+                if chart_answer["success"]:
+                    yield _sse_event("chunk", chart_answer["answer"])
+                yield _sse_event("done", chart_answer)
+
+            return _analysis_stream_response(http_request, chart_events(), prelocalized=True)
     automatic_upload = None
     if request.auto_select_upload:
         from smartbi.config import get_pg_pool
         from smartbi.services.upload_answer_binding import unavailable_upload_answer
         from smartbi.services.upload_auto_select import decide_upload, load_candidates
 
-        if (request.sheet_id is not None or request.upload_explicitly_selected or request.data
+        if (request.sheet_id is not None or request.upload_explicitly_selected or request.source_scope or request.data
                 or request.template_code or not request.allow_tenant_data_fallback):
             raise HTTPException(status_code=422, detail="Automatic upload selection requires an unbound question")
         source_reason = "no_source"
@@ -2266,6 +2354,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     "success": result.success, "answer": result.answer, "charts": result.charts,
                     "processingTimeMs": result.processing_time_ms, "cacheHit": result.cacheHit,
                     "cacheToken": result.cacheToken,
+                    "uploadId": result.uploadId, "sourceScope": result.sourceScope,
                 })
             except Exception:
                 logger.exception("Restricted general analysis failed")
@@ -2358,6 +2447,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             }
             if bound.operation:
                 payload["operation"] = bound.operation
+            if source_id is not None:
+                payload.update(uploadId=source_id, sourceScope=request.upload_scope())
             if blocks is not None:
                 payload["blocks"] = blocks
             elif bound.computed and not bound.reason and outcome and outcome.blocks:

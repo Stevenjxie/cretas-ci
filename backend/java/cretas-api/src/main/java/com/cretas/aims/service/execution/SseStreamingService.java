@@ -15,6 +15,7 @@ import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.workdesk.WechatRecordCreateTool;
@@ -80,6 +81,8 @@ import java.util.concurrent.TimeUnit;
 public class SseStreamingService {
     @Autowired
     private WriteConversationAdmission writeConversationAdmission;
+    @Autowired(required = false)
+    private PythonSmartBIClient askChartClient;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
@@ -765,6 +768,15 @@ public class SseStreamingService {
                 verifiedUpload = verification.uploadId();
             }
 
+            if (trustedFactoryActor && !factoryPackConstrained && verifiedUpload == null
+                    && "READ".equalsIgnoreCase(request.getMode())) {
+                IntentExecuteResponse chartAnswer = resolveAskChart(factoryId, userId, userRole, request, userInput);
+                if (chartAnswer != null) {
+                    streamTerminalResponse(emitter, chartAnswer, startTime);
+                    return;
+                }
+            }
+
             // 任务状态摘要 (白名单, 见 TaskStateSummary): 开关关 / 没有任务时为空。
             Map<String, Object> taskState = taskStateService != null && trustedFactoryActor
                     ? taskStateService.summary(factoryId, userId, request.getSessionId()) : Map.of();
@@ -1133,6 +1145,34 @@ public class SseStreamingService {
     /** 最近几轮对话最多带几轮、每轮最多几个字 —— 只为消歧, 不是完整会话。 */
     static final int MAX_RECENT_TURNS = RecognitionHistoryResolver.MAX_RECENT_TURNS;
     static final int MAX_TURN_CHARS = RecognitionHistoryResolver.MAX_TURN_CHARS;
+
+    /**
+     * 只读问数里「上张图」追问: 把前端带来的已渲染图上下文交 Python 判断并回答。
+     * Python 未处理 / 不可用时返回 null, 本轮照常走识别。
+     */
+    IntentExecuteResponse resolveAskChart(String factoryId, Long userId, String userRole,
+                                         IntentExecuteRequest request, String question) {
+        if (askChartClient == null || request.getContext() == null
+                || !(request.getContext().get("askChartContext") instanceof Map<?, ?> chart)
+                || request.getSessionId() == null || !request.getSessionId().equals(chart.get("session_id"))) {
+            return null;
+        }
+        try {
+            var result = askChartClient.analyzeGeneral(factoryId, String.valueOf(userId), userRole,
+                    new PythonSmartBIClient.GeneralAnalysisCall(question, null, null, null,
+                            request.getSessionId(), null, null, false, Map.of("ask_chart_probe", chart)));
+            if (result == null || !result.isChartContextHandled() || !result.hasAnalysis()) {
+                return null;
+            }
+            return IntentExecuteResponse.builder().intentRecognized(false)
+                    .status(result.isSuccess() ? "COMPLETED" : "NEED_CLARIFICATION")
+                    .message(result.getEffectiveAnalysis()).formattedText(result.getEffectiveAnalysis())
+                    .sessionId(request.getSessionId()).executedAt(LocalDateTime.now()).build();
+        } catch (java.io.IOException | RuntimeException e) {
+            log.warn("Chart context resolution unavailable for the Ask turn");
+            return null;
+        }
+    }
 
     /**
      * 本轮识别用的最近对话: 入口已解析就用解析结果 (与普通入口同一份),

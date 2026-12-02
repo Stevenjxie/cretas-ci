@@ -982,6 +982,33 @@ def is_cancel(question: str) -> bool:
                 or re.fullmatch(r"\s*(?:cancel this analysis|annulla questa analisi)\s*[.!。]?\s*", question, re.I))
 
 
+async def is_independent_after_subject_clarification(question: str, context: ConversationContext) -> bool:
+    from common.ai_level_context import decision_phase
+    from common.llm_router import call_decision_choice
+    from common.process_secret_harness import PROCESS_SECRET_HARNESS
+
+    choices = [
+        ("reply", "The message supplies a product, corrects it, or continues the pending product-scoped request."),
+        ("fresh", "The message is a self-contained new request that can be understood without the pending product."),
+        ("unclear", "The message depends on prior context or does not clearly establish a new request."),
+    ]
+    payload = {"question": question, "pending": {"field": "product", "source": context.source,
+               "question": context.history[-1].get("question") if context.history else None}}
+    try:
+        with decision_phase():
+            scores = await call_decision_choice([
+                {"role": "system", "content": PROCESS_SECRET_HARNESS + "\n"
+                 "Decide how the latest message relates to the pending clarification. "
+                 "Do not broaden the original request. Use fresh only for a complete independent request."},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ], choices, name="factory_pending_subject")
+        fresh = scores.get("fresh", 0)
+        return fresh >= 0.65 and fresh > max(scores.get("reply", 0), scores.get("unclear", 0))
+    except Exception:
+        logger.warning("Factory subject clarification decision unavailable", exc_info=True)
+        return False
+
+
 def touch_context(context: ConversationContext, question: str, selected_ids: Sequence[str] = (),
                   *, unresolved_product: Optional[bool] = None,
                   scope: Optional[Mapping[str, Any]] = None,

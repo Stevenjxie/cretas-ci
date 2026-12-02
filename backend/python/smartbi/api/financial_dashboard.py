@@ -266,6 +266,8 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
             return e.response()
         if len(frame) > 20000:
             raise HTTPException(422, '报表超过两万行安全上限，请拆分报表后重试')
+        if request.guided and request.inspection_upload_id is None and not request.analysis_subject:
+            http_request.state.factory_upload_frame = (factory_id, request.upload_id, frame)
     else:
         try:
             blacklake_catalogue = await configured_source.is_blacklake(http_request, factory_id)
@@ -298,7 +300,15 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
             if stock_ask:
                 http_request.state.native_stock_load = (load_key, tuple(map(tuple, (datasets, errors, extra_gaps))))
         if not datasets and errors:
-            return JSONResponse(status_code=503, content={'success': False, 'message': '工厂数据来源读取失败，请重试', 'data': {'sourceErrors': errors}})
+            failure = {'sourceErrors': errors}
+            if request.start_date and request.end_date:
+                failure['period'] = {'label': canonical_period_label(request), 'year': request.year,
+                                     'periodType': request.period_type, 'startMonth': request.start_month,
+                                     'endMonth': request.end_month, 'startDate': request.start_date.isoformat(),
+                                     'endDate': request.end_date.isoformat()}
+            return JSONResponse(status_code=503, content={
+                'success': False, 'message': '工厂数据来源读取失败，请重试', 'data': failure,
+            })
     # The catalogue is deliberately built from the already-authorized datasets;
     # it never asks a broad source for product names.  Apply a selected subject
     # before chart generation so a missing subject cannot silently become a
@@ -345,6 +355,19 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         # is "no records", not "unknown product", and other products' rows are never credited.
         scoped_datasets, window_excluded, window_records = native_period.apply_to_datasets(
             scoped_datasets, request.start_date, request.end_date)
+    production_read = None
+    if request.source == 'business' and not blacklake_catalogue and request.start_date and request.end_date:
+        production_sources = [item for item in datasets if item.source.split(' · ', 1)[0] == 'production']
+        error = next((item for item in errors if item.get('source') == 'production'), None)
+        production_read = {'source': 'production', 'label': '已完成生产批次',
+                           'startDate': request.start_date.isoformat(), 'endDate': request.end_date.isoformat()}
+        if error or not production_sources or any(not item.frame.empty and '日期' not in item.frame
+                                                   for item in production_sources):
+            production_read.update(status='error', message=error['message'] if error else '未能核实生产批次读取')
+        else:
+            production_read.update(status='read', rowCount=sum(
+                len(item.frame) for item in scoped_datasets if item.source.split(' · ', 1)[0] == 'production'
+            ))
     candidates, gaps = await run_in_threadpool(engine.build, scoped_datasets, request, can_price)
     http_request.state.native_inbound_totals = None
     if inbound is not None:
@@ -481,6 +504,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         'analysisScopeLabel': scope_label,
         **({'blacklakeReport': report_scope} if report_scope is not None else {}),
         **({'windowRecords': window_records, 'windowExcluded': window_excluded} if window_records is not None else {}),
+        **({'sourceReads': [production_read]} if production_read else {}),
         **({'currentStock': stock_readings} if stock_readings is not None else {}),
         'unavailable': gaps + extra_gaps,
         'sourceErrors': errors,
@@ -539,6 +563,11 @@ def _analysis_response(data: dict[str, Any], *, factory_id: str, source: str,
                       context_id: str, subjects: list[dict[str, Any]],
                       follow_up_questions: list[str],
                       planner_mode: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    period = data.get('period') or {}
+    if period.get('periodType') == 'all' and period.get('startDate') and period.get('endDate'):
+        start, end = (date.fromisoformat(period[key]) for key in ('startDate', 'endDate'))
+        period = {**period, 'periodType': 'date_range', 'year': start.year,
+                  'startMonth': start.month, 'endMonth': end.month}
     # Keep the public response stable and camelCase while selected
     # recommendations remain byte-for-byte the trusted legacy candidates.
     return _sanitize_for_json({'success': True, 'data': {
@@ -547,7 +576,7 @@ def _analysis_response(data: dict[str, Any], *, factory_id: str, source: str,
         'uploadId': data.get('uploadId'),
         'sourceLabel': data.get('sourceLabel'),
         'jointUploads': data.get('jointUploads'),
-        'period': data.get('period', {}),
+        'period': period,
         'analysisSubject': data.get('analysisSubject'),
         'analysisScopeLabel': data.get('analysisScopeLabel'),
         'question': question,
@@ -559,6 +588,7 @@ def _analysis_response(data: dict[str, Any], *, factory_id: str, source: str,
         'facts': facts,
         'limitations': limitations,
         'sourceErrors': data.get('sourceErrors') or [],
+        **({'sourceReads': data['sourceReads']} if data.get('sourceReads') else {}),
         'followUpQuestions': follow_up_questions,
         'contextId': context_id,
         'subjects': subjects,
@@ -583,6 +613,50 @@ def _configured_blacklake_response(request, factory_id, context, result):
         limitations=conversation.limitations_for(result.charts, catalog, request.question), context_id=context.context_id,
         subjects=result.subjects or [], follow_up_questions=[], planner_mode={'mode': 'rule'},
     )
+
+
+async def _selected_upload_analysis(request, http_request, factory_id, owner, scope, upload_id, context=None):
+    """Use the shared Ask calculation for a single, unconstrained uploaded report."""
+    if (not upload_id or request.inspection_upload_id or scope.get('uploadedJoinSelection')
+            or scope.get('period_type') != 'all' or request.analysis_subject or scope.get('analysis_subject')
+            or (context and (context.unresolved_product or context.unresolved_period))):
+        return None
+    authorized = getattr(http_request.state, 'factory_upload_frame', None)
+    if authorized is None or authorized[:2] != (factory_id, upload_id):
+        return None
+    from smartbi.api import chat
+
+    calculation_frame = authorized[2].drop(columns=['员工姓名'], errors='ignore')
+    analysis = await chat._bound_upload_json(
+        chat.GeneralAnalysisRequest(query=request.question, sheet_id=str(upload_id), upload_explicitly_selected=True),
+        factory_id, upload_id, request_ai_locale(http_request),
+        restricted=not await chat.can_view_insight_prices(http_request),
+        authorized_frame=calculation_frame,
+    )
+    if not analysis.upload_computed:
+        return None
+    fresh = context is None
+    try:
+        if fresh:
+            context = await conversation.create_shared_context(owner, 'upload', upload_id, scope)
+        conversation.touch_context(context, request.question, [], scope=scope)
+        response = _analysis_response(
+            {'uploadId': upload_id, 'sourceLabel': f'本厂上传报表 #{upload_id}',
+             'period': {'label': '全部历史', 'periodType': 'all', 'year': scope.get('year'),
+                        'startMonth': scope.get('start_month'), 'endMonth': scope.get('end_month')}},
+            factory_id=factory_id, source='upload', question=request.question, status='answered',
+            answer=analysis.answer, selected_ids=[], recommendations=[], catalog=[], facts=[],
+            limitations=[], context_id=context.context_id, subjects=[], follow_up_questions=[],
+        )
+        if fresh:
+            await conversation.save_shared_context(context)
+        return response
+    except Exception as exc:
+        if fresh and context is not None:
+            await conversation.release_shared_context(context)
+        if hasattr(exc, 'status_code') and hasattr(exc, 'detail'):
+            raise HTTPException(exc.status_code, exc.detail) from None
+        raise
 
 
 @router.post('/factory-analysis')
@@ -666,6 +740,10 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
                                            inspection_upload_id=request.inspection_upload_id,
                                            cost_upload_id=request.cost_upload_id)
     recommendation_data = _recommendation_body(await factory_recommendations(rec_request, http_request))['data']
+    if source == 'upload':
+        bound = await _selected_upload_analysis(request, http_request, factory_id, owner, scope, upload_id)
+        if bound is not None:
+            return bound
     subjects = list(recommendation_data.get('subjects') or [])
     resolved_subject, subject_error = conversation.resolve_subject(request.question, subjects, request.analysis_subject)
     # Natural-language scope applies on the first turn as well as follow-ups.
@@ -756,6 +834,9 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
         raise HTTPException(403, '对话上下文数据源不可切换')
     if request.upload_id is not None and request.upload_id != context.upload_id:
         raise HTTPException(403, '对话上下文上传数据源不可切换')
+    if (context.unresolved_product and not request.analysis_subject and not conversation.is_cancel(request.question)
+            and await conversation.is_independent_after_subject_clarification(request.question, context)):
+        context.unresolved_product = False
     # Every turn re-enters the old authorized recommendation route, so current
     # price permission, source errors, and changed business data are rechecked.
     base_scope = dict(context.scope)
@@ -787,6 +868,12 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
     base_request = _recommendation_request(context.source, context.upload_id, factory_id, discovery_scope,
                                            guided=True, analysis_subject=discovery_scope.get('analysis_subject'))
     recommendation_data = _recommendation_body(await factory_recommendations(base_request, http_request))['data']
+    if context.source == 'upload' and not scope_error:
+        bound = await _selected_upload_analysis(
+            request, http_request, factory_id, owner, explicit_scope, context.upload_id, context,
+        )
+        if bound is not None:
+            return bound
     subjects = list(recommendation_data.get('subjects') or [])
     # Product resolution must use this turn's authorized catalogue; retaining
     # only subject metadata in the context is not permission to reuse it.
@@ -1116,6 +1203,24 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=limitations, context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=[], planner_mode=stock_mode)
     inbound = getattr(http_request.state, 'native_inbound_totals', None)
+    production_read = next(iter(recommendation_data.get('sourceReads') or []), None)
+    if (window and production_read and not period_phrase and not stock_analysis and not stock_topic
+            and native_period.production_question(request.question) and not conversation.is_joint_intent(request.question)
+            and (production_read['status'] == 'error' or production_read.get('rowCount') == 0)):
+        conversation.touch_context(context, request.question, [], scope=scope)
+        if production_read['status'] == 'read':
+            text = native_period.empty_answer(*window, locale)
+        else:
+            text = native_period.opening(*window, locale) + {
+                'zh-CN': '生产批次来源读取失败，无法确认该期间是否有记录。',
+                'en-US': ' The production batch source could not be read; record availability is unverified.',
+                'it-IT': ' Impossibile leggere la fonte dei lotti di produzione e verificare se ci sono registrazioni.',
+            }[locale]
+        return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                                  question=request.question, status='unavailable', answer=text,
+                                  selected_ids=[], recommendations=[], catalog=catalog, facts=[],
+                                  limitations=[text], context_id=context.context_id, subjects=subjects,
+                                  follow_up_questions=factory_analysis_prompts(locale, 'different_period'))
     if (window and not period_phrase and not stock_analysis
             and (inbound == [] or (recommendation_data.get('windowRecords') == 0
                                   and not recommendation_data.get('sourceErrors')))):

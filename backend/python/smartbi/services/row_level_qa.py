@@ -201,7 +201,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
  "missing": "intent=no_metric 时写缺的指标名",
  "filters": [{{"col": "字段名", "op": "==|!=|>|>=|<|<=|outside|contains|present|is_null", "value": 值}}],
  "group_by": ["字段名"],
- "metrics": [{{"name": "结果列名", "func": "sum|mean|count|min|max|nunique|ratio", "col": "字段名", "num": ["分子字段"], "den": ["分母字段(可多个, 求和)"]}}],
+ "metrics": [{{"name": "结果列名", "func": "sum|mean|count|min|max|nunique|ratio|difference", "col": "字段名", "num": ["分子字段"], "den": ["分母字段(可多个, 求和)"], "left": "被减数列", "right": "减数列"}}],
  "sort_by": "结果列名或字段名", "descending": true, "limit": 10, "include_ties": false,
  "columns": ["需要展示的原始列名，仅用于明细查询"],
  "include_total": false,
@@ -215,6 +215,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 2. 问「哪台/哪个产品 ... 最多/累计」: group_by + metrics(sum/count) + sort_by。
 3. 问「哪些 ... 没/超标/未」: 先用 filters 筛选, 再按需 group_by / 直接列行。
 4. 同范围、同量纲的合计比用 func=ratio，num/den 填组成它的数量列，不对率列求 mean。份额或量纲率用下列 operation。
+   要求扣除、差额或毛利金额时用 func=difference，只填 left/right 两个同单位的数值列。筛选后在同一批明细上求 Σ(left) − Σ(right)，可用 group_by 按组执行。金额和比率分别选择相应运算，不能相互替代。任一组成字段缺失时用 no_metric。
 5. 字段名必须原样取自上面的列表。数据里没有被问的指标 (如问产量但无产量列、问成本但无成本列): intent=no_metric。问题没有具体的运算对象、只要求概括或描述整张表本身 (表里有什么、整体情况): intent=overview，由服务端按整表事实生成概述，不要自己写数值。问题不需要查具体数据 (闲聊): intent=none。问题要求具体的比较、比值或图表但无法用上述运算表达时，不要用 overview，用 intent=none。问题问的是原因、建议、安排或两件事的关系（需要判断）时：设 judgement=true，并选 intent=overview（概述整表），或在上述运算能给出可核实的相关数据时选 intent=compute；服务端会先说明这需要判断，再给出可核实的数据，不要自己写结论。
 6. 全部筛选/聚合都针对整张表, 不要自己估算数值。
 7. 问「一共/总共/合计/总计」: 要的是求和 (sum), 不是最大值; 不要只取排名第一的一项。
@@ -871,7 +872,7 @@ def validate_plan(plan: dict, df: pd.DataFrame) -> dict:
         if not isinstance(m, dict):
             raise PlanError("聚合项必须是对象")
         func = m.get("func", "sum")
-        if func not in ("sum", "mean", "count", "min", "max", "nunique", "ratio"):
+        if func not in ("sum", "mean", "count", "min", "max", "nunique", "ratio", "difference"):
             raise PlanError(f"不支持的聚合: {func}")
         spec: Dict[str, Any] = {"func": func}
         if func == "ratio":
@@ -880,6 +881,13 @@ def validate_plan(plan: dict, df: pd.DataFrame) -> dict:
             if not spec["num"] or not spec["den"]:
                 raise PlanError("ratio 缺分子/分母")
             spec["name"] = str(m.get("name") or "比率")
+        elif func == "difference":
+            _shape(m, "func name left right")
+            spec["left"] = _operation_col(m.get("left"), df.columns)
+            spec["right"] = _operation_col(m.get("right"), df.columns)
+            if spec["left"] == spec["right"]:
+                raise PlanError("差值需要两个不同的字段")
+            spec["name"] = str(m.get("name") or "差值")
         else:
             if func == "count" and m.get("col") in (None, ""):
                 spec["col"] = None
@@ -1116,6 +1124,9 @@ def _apply_filter(
 
 def _metric_value(sub: pd.DataFrame, m: dict, roles=None):
     func = m["func"]
+    if func == "difference":
+        left, right, _ = _difference_values(sub, m, roles)
+        return left - right if left is not None else None
     if func == "ratio":
         units = {_measure_values(sub, col, roles or {}, legacy=True).unit for col in m["num"] + m["den"]} - {""}
         if len(units) > 1:
@@ -1134,6 +1145,19 @@ def _metric_value(sub: pd.DataFrame, m: dict, roles=None):
     if n.notna().sum() == 0:
         return None
     return float({"sum": n.sum, "mean": n.mean, "min": n.min, "max": n.max}[func]())
+
+
+def _difference_values(frame, metric, roles):
+    left, right = (_measure_values(frame, metric[side], roles or {}, legacy=True) for side in ("left", "right"))
+    for side, measure in (("left", left), ("right", right)):
+        if measure.issue:
+            raise UnreadableReading(metric[side], measure.issue, measure.cells)
+    if left.unit != right.unit or left.unit == "%":
+        raise PlanError("差值需要使用相同的非百分比字段单位")
+    if frame.empty or left.values.isna().any() or right.values.isna().any():
+        return None, None, left.unit
+    totals = (sum(Decimal(str(value)) for value in measure.values) for measure in (left, right))
+    return (*totals, left.unit)
 
 
 def _fmt(v: Any, pct: bool = False, code: bool = False, strip_hash: bool = False) -> str:
@@ -1853,7 +1877,12 @@ def _legacy_aggregate_facts(df, groups, metrics, filters, roles):
             if pd.isna(value) or (isinstance(value, float) and not Decimal(str(value)).is_finite()):
                 value = None
             den, unit = None, ""
-            if func == "ratio":
+            if func == "difference":
+                left, right, unit = _difference_values(sub, metric, roles)
+                valid = len(sub) if left is not None else 0
+                num = operand([metric["left"]], left, valid, unit)
+                den = operand([metric["right"]], right, valid, unit)
+            elif func == "ratio":
                 sides = []
                 for names in (metric["num"], metric["den"]):
                     data = pd.concat([_legacy_measure(sub, name, roles) for name in names], axis=1)
@@ -1869,13 +1898,14 @@ def _legacy_aggregate_facts(df, groups, metrics, filters, roles):
                 count = (len(sub) if col is None else int(sub[col].notna().sum()) if func in ("count", "nunique")
                          else int(_legacy_measure(sub, col, roles).notna().sum()))
                 num = operand([col] if col else [], value, count, unit)
-            reason = ("zero_denominator" if den and den.value == 0 and num.value is not None else "no_coverage") if value is None else ""
+            reason = ("zero_denominator" if func == "ratio" and den.value == 0 and num.value is not None
+                      else "no_coverage") if value is None else ""
             precision = (0 if func in ("count", "nunique") else
                          _data_precision(_legacy_measure(sub, metric["col"], roles))
                          if func in ("sum", "mean", "min", "max") else 2)
             facts.append(_upload_fact(source, func, num, den, value, unit, precision, group=group,
                                       source_dates=source_cover, unavailable=reason,
-                                      coverage="independent" if den else ""))
+                                      coverage="paired" if func == "difference" else "independent" if den else ""))
     return facts
 
 
@@ -2005,8 +2035,12 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
             metric = next((m for m in metrics if m["name"] == sb), None)
             if metric:
                 order_func = metric["func"]
-                order_col = ("/".join(metric["num"]) + " / " + "/".join(metric["den"])
-                             if metric["func"] == "ratio" else (metric["col"] or ""))
+                if order_func == "ratio":
+                    order_col = "+".join(metric["num"]) + " / " + "+".join(metric["den"])
+                elif order_func == "difference":
+                    order_col = metric["left"] + " − " + metric["right"]
+                else:
+                    order_col = metric["col"] or ""
             else:
                 order_col = sb
         if plan.get("include_ties") and 0 < len(shown) < len(out):
@@ -2029,7 +2063,7 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
             df, groups, metrics, plan["filters"], roles)
         if plan.get("include_total") or plan.get("include_group_share"):
             whole_metrics = [metric for metric in metrics if metric["func"] in (
-                {"sum", "count", "ratio"} if plan.get("include_total") else {"sum", "count"}
+                {"sum", "count", "ratio", "difference"} if plan.get("include_total") else {"sum", "count"}
             )]
             values = [_metric_value(work, metric, roles) for metric in whole_metrics]
             total_facts = _legacy_aggregate_facts(df, [((), work, values)], whole_metrics, plan["filters"], roles)

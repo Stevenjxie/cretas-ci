@@ -144,6 +144,12 @@ export function exportReport(params: {
  */
 type AskHistory = Array<{ role: 'user' | 'assistant'; content: string; upload_id?: number }>;
 
+export interface AskChartContext {
+  session_id: string;
+  upload_id: number | null;
+  chart?: { dimension: string; categories: string[]; series: Array<{ name: string; values: Array<number | null> }> };
+}
+
 export async function chatAnalysis(params: {
   query: string;
   data?: unknown[];
@@ -151,8 +157,12 @@ export async function chatAnalysis(params: {
   table_type?: string;
   uploadId?: string;
   uploadExplicitlySelected?: boolean;
+  sourceScope?: 'default_upload';
   autoSelectUpload?: boolean;
+  allowTenantDataFallback?: boolean;
   history?: AskHistory;
+  sessionId?: string;
+  chartContext?: AskChartContext;
 }): Promise<AnalysisResult> {
   if (params.autoSelectUpload) return { success: false };
   try {
@@ -166,7 +176,12 @@ export async function chatAnalysis(params: {
         table_type: params.table_type,
         sheet_id: params.uploadId || undefined,
         upload_explicitly_selected: params.uploadExplicitlySelected,
-        context: params.uploadExplicitlySelected && params.history?.length ? { history: params.history } : undefined,
+        source_scope: params.sourceScope,
+        allow_tenant_data_fallback: params.allowTenantDataFallback,
+        session_id: params.sessionId,
+        chart_context: params.chartContext,
+        context: (params.uploadExplicitlySelected || params.sourceScope) && params.history?.length
+          ? { history: params.history } : undefined,
       })
     }) as AnalysisResult;
   } catch (error) {
@@ -202,7 +217,9 @@ export function chatAnalysisStream(
     table_type?: string;
     uploadId?: string;
     uploadExplicitlySelected?: boolean;
+    sourceScope?: 'default_upload';
     autoSelectUpload?: boolean;
+    allowTenantDataFallback?: boolean;
     // Fix 2 (Apr 23 2026): conversation history for pronominal/temporal
     // reference resolution. Send last 3 Q+A (6 messages) so backend LLM
     // can resolve "这个月" / "它" / "那家" from previous turns.
@@ -211,6 +228,7 @@ export function chatAnalysisStream(
     // parent answer summary survives page reload and template-cache paths.
     // Caller manages lifecycle via sessionStorage + reset button.
     sessionId?: string;
+    chartContext?: AskChartContext;
     turnId?: string;
     templateCode?: string;
   },
@@ -226,8 +244,11 @@ export function chatAnalysisStream(
     table_type: params.table_type,
     sheet_id: params.uploadId || undefined,
     upload_explicitly_selected: params.uploadExplicitlySelected,
+    source_scope: params.sourceScope,
     auto_select_upload: params.autoSelectUpload || undefined,
+    allow_tenant_data_fallback: params.allowTenantDataFallback,
     session_id: params.sessionId || undefined,
+    chart_context: params.chartContext,
     turn_id: params.turnId,
     template_code: params.templateCode,
     context: params.history && params.history.length > 0

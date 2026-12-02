@@ -574,7 +574,8 @@ async def test_configured_production_relative_period(blacklake_app, monkeypatch,
     assert data["recommendations"] == data["selectedIds"] == []
     if question == "上周产量多少？":
         assert data["answer"] == opening + " 来源：黑湖 · 数据未更新 · 采集于 2026-11-20 08:00 北京时间。 数据缺口：无法核实黑湖报工覆盖情况。"
-        assert period["periodType"] == "all"  # Existing Chinese week response retains its metadata.
+        print(f"configured last week: {period}")
+        assert period["periodType"] == "date_range"
     else:
         assert period["periodType"] == "month_range"
 
