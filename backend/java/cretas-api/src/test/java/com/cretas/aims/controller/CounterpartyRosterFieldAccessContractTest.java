@@ -344,7 +344,7 @@ class CounterpartyRosterFieldAccessContractTest {
     // ------------------------------------------------------------------ edit save-back
 
     @Test
-    void unprivilegedSupplierEditCannotOverwriteHiddenCreditAndBankFields() throws Exception {
+    void unprivilegedSupplierEditCannotOverwriteHiddenBankFields() throws Exception {
         when(thresholds.getString(FACTORY, ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null)).thenReturn("");
         when(suppliers.updateSupplier(eq(FACTORY), eq("S1"), any())).thenAnswer(i -> supplierDto("S1", "供应商乙"));
         // What the RN SupplierManagementScreen sends after opening a row whose creditLimit came back null.
@@ -358,17 +358,18 @@ class CounterpartyRosterFieldAccessContractTest {
         var sent = ArgumentCaptor.forClass(UpdateSupplierRequest.class);
         verify(suppliers).updateSupplier(eq(FACTORY), eq("S1"), sent.capture());
         assertThat(sent.getValue().getName()).isEqualTo("供应商乙");
-        assertThat(sent.getValue().getCreditLimit()).isNull();
+        // SEC-CREDIT-WRITE-AMOUNT-1202: the credit limit is no longer dropped silently here; it reaches the service,
+        // whose CounterpartyAmountWriteGate refuses a changed value with 403 and lets an unchanged one through
+        // (property proven on the real service in CounterpartyAmountWriteGateContractTest).
+        assertThat(sent.getValue().getCreditLimit()).isEqualByComparingTo("0");
         assertThat(sent.getValue().getBankAccount()).isNull();
 
-        // The real mapper writes nothing for those fields, so the stored values survive.
+        // The real mapper writes nothing for the bank / tax fields, so the stored values survive.
         var stored = new Supplier();
-        stored.setCreditLimit(new BigDecimal("500"));
         stored.setBankName("工行");
         stored.setBankAccount("6222000011112222");
         stored.setTaxNumber("TAX-1");
         new SupplierMapper().updateEntity(stored, sent.getValue());
-        assertThat(stored.getCreditLimit()).isEqualByComparingTo("500");
         assertThat(stored.getBankName()).isEqualTo("工行");
         assertThat(stored.getBankAccount()).isEqualTo("6222000011112222");
         assertThat(stored.getTaxNumber()).isEqualTo("TAX-1");

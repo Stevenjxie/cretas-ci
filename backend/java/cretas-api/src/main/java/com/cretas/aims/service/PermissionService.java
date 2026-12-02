@@ -67,6 +67,8 @@ public interface PermissionService {
 
     String STATEMENT_AMOUNT_VIEW_PERMISSION = "finance:statement_amount:view";
     String AR_AP_AMOUNT_VIEW_PERMISSION = "finance:ar_ap_amount:view";
+    /** Finance read: with the price grant it unlocks AR/AP amounts ({@link #hasFreshFinanceRead}). */
+    String FINANCE_READ_PERMISSION = "finance:read";
 
     /**
      * 非全厂数据范围的账号也能看到范围外客户的客户名 (SEC-PERSON-GRANT-1202, Steve 12-01 Q2)。默认只有厂长,
