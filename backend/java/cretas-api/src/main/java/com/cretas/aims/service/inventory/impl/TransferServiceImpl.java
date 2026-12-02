@@ -99,6 +99,9 @@ public class TransferServiceImpl implements TransferService {
     private WarehouseTransferMovementRepository warehouseMovementRepository;
     @Autowired
     private ProductTypeRepository productTypeRepository;
+    /** B325: 在途期间来源成品被召回时, 调入批不进可售池 (与 #2157 同一份召回关联判断)。 */
+    @Autowired
+    private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
     @Autowired(required = false)
     private com.cretas.aims.repository.factory.FactoryWarehouseRepository factoryWarehouseRepository;
     @PersistenceContext
@@ -1456,7 +1459,8 @@ public class TransferServiceImpl implements TransferService {
                 continue;   // 隔离仓新批已在 inheritIntoQuarantine 里建好 (同一事务)
             }
             List<TransferSourceAllocation> allocations = sourceAllocationsByItem.get(item);
-            createTargetInventory(transfer.getTargetFactoryId(), targetWarehouseId, item, userId, allocations);
+            createTargetInventory(transfer.getTargetFactoryId(), targetWarehouseId, item, userId, allocations,
+                    transfer.getSourceFactoryId());
             if (intraFactory && storedAsMaterialBatch(item) && !allocations.isEmpty()) {
                 recordMaterialTransferEdges(transfer, item, allocations, userId);
             }
@@ -1651,7 +1655,7 @@ public class TransferServiceImpl implements TransferService {
             // receipt creates 0.04 and 0.06 target batches, never 0.04 and 0.10.
             item.setReceivedQuantity(qty);
             createTargetInventory(transfer.getTargetFactoryId(), transfer.getTargetWarehouseId(), item, userId,
-                    allocations, UUID.randomUUID().toString());
+                    allocations, UUID.randomUUID().toString(), transfer.getSourceFactoryId());
             if (lineageEdgeRecorder != null) {
                 lineageEdgeRecorder.recordMaterialTransfer(factoryId, source.getId(), item.getTargetBatchId(), qty,
                         item.getUnit(), userId, transferId + ":" + item.getId() + ":" + key, null);
@@ -2561,12 +2565,15 @@ public class TransferServiceImpl implements TransferService {
     }
 
     private void createTargetInventory(String targetFactoryId, String targetWarehouseId, InternalTransferItem item,
-                                       Long userId, List<TransferSourceAllocation> sourceAllocations) {
-        createTargetInventory(targetFactoryId, targetWarehouseId, item, userId, sourceAllocations, null);
+                                       Long userId, List<TransferSourceAllocation> sourceAllocations,
+                                       String sourceFactoryId) {
+        createTargetInventory(targetFactoryId, targetWarehouseId, item, userId, sourceAllocations, null,
+                sourceFactoryId);
     }
 
     private void createTargetInventory(String targetFactoryId, String targetWarehouseId, InternalTransferItem item,
-                                       Long userId, List<TransferSourceAllocation> sourceAllocations, String batchNonce) {
+                                       Long userId, List<TransferSourceAllocation> sourceAllocations, String batchNonce,
+                                       String sourceFactoryId) {
         BigDecimal qty = item.getReceivedQuantity() != null ? item.getReceivedQuantity() : item.getQuantity();
 
         // D1: 解析 target warehouse — 显式指定优先, 否则按类型 fallback
@@ -2653,12 +2660,47 @@ public class TransferServiceImpl implements TransferService {
                 });
             }
             batch.setProductionDate(LocalDate.now());
-            batch.setStatus("AVAILABLE");
+            // B325: 来源成品在途期间已关联召回 ⇒ 调入数量进不合格 (DEFECTIVE), 不进可售/可预留/FEFO。
+            // 之后报损扣空再盘盈时, 召回判断经调拨明细的 targetBatchId 回到来源批认出它 (见 FinishedGoodsRecallGuard)。
+            boolean recalledSource = recalledTransferSource(sourceFactoryId, item, sourceAllocations);
+            batch.setStatus(recalledSource ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
+            if (recalledSource) {
+                batch.setRemark("来源成品批已关联召回，调入后按召回货隔离（调拨单 "
+                        + (item.getTransfer() != null ? item.getTransfer().getTransferNumber() : item.getTransferId()) + "）");
+            }
             batch.setCreatedBy(userId);
             batch.setWarehouseId(resolvedTargetWarehouseId);  // D1 双仓
             finishedGoodsBatchRepository.save(batch);
             item.setTargetBatchId(batch.getId());
         }
+    }
+
+    /**
+     * B325: 调入成品的来源批 (实际发运的各批, 没有发运明细时取明细行记下的首批) 是否已关联召回。
+     * 来源行按 id 顺序加写锁后再判, 与召回发起对成品行加锁再写关联的顺序一致。
+     */
+    private boolean recalledTransferSource(String sourceFactoryId, InternalTransferItem item,
+                                           List<TransferSourceAllocation> allocations) {
+        java.util.TreeSet<String> sourceIds = new java.util.TreeSet<>();
+        if (allocations != null) {
+            allocations.stream().map(TransferSourceAllocation::sourceBatchId)
+                    .filter(Objects::nonNull).forEach(sourceIds::add);
+        }
+        if (sourceIds.isEmpty() && item.getSourceBatchId() != null) {
+            sourceIds.add(item.getSourceBatchId());
+        }
+        if (sourceIds.isEmpty()) {
+            return false;
+        }
+        boolean recalled = false;
+        for (String sourceId : sourceIds) {
+            Optional<FinishedGoodsBatch> source =
+                    finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(sourceId, sourceFactoryId);
+            if (source.isPresent() && finishedGoodsRecallGuard.hasRecallRecord(source.get())) {
+                recalled = true;
+            }
+        }
+        return recalled;
     }
 
     private boolean hasCommonFinishedGoodsPackaging(FinishedGoodsBatch source,

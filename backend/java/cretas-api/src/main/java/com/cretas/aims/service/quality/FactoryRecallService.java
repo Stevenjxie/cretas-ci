@@ -114,6 +114,10 @@ public class FactoryRecallService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DisposalRecordRepository disposalRecordRepository;
 
+    /** B325: 召回跟进/关闭列出范围内成品批调出后的去向; required=false 仅为手工构造的单测。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.inventory.InternalTransferItemRepository internalTransferItemRepository;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -599,6 +603,7 @@ public class FactoryRecallService {
                 .blockers(blockers)
                 .scopeIncomplete(scope.incomplete())
                 .scopedBatches(scopedBatches(scope))
+                .transferredBatches(transferredBatches(factoryId, scope))
                 .traceWarning(scope.incomplete() ? RecallMessages.text("scope.incomplete") : null)
                 .shipments(scope.shipments().stream()
                         .map(shipment -> detailedShipmentView(factoryId, event, scope, shipment))
@@ -685,6 +690,34 @@ public class FactoryRecallService {
                 || eligible.stream().anyMatch(row -> row.shipmentCoverage() != FactoryRecallDTO.ShipmentCoverage.COMPLETE
                         || !shipmentQuantitiesAgree(factoryId, row, shipments));
         return new RecallScope(batches, shipments, incomplete, legacy);
+    }
+
+    private static final Set<com.cretas.aims.entity.enums.TransferStatus> TRANSFERRED_OUT = Set.of(
+            com.cretas.aims.entity.enums.TransferStatus.SHIPPED, com.cretas.aims.entity.enums.TransferStatus.RECEIVED,
+            com.cretas.aims.entity.enums.TransferStatus.CONFIRMED);
+
+    /**
+     * B325: 范围内成品批被调出 (在途或已调入) 的明细。数据只取本厂调拨单据, 不读调入厂库存行;
+     * 本厂调拨里已作为调拨子批纳入范围的不重复列出。
+     */
+    private List<FactoryRecallDTO.TransferredBatch> transferredBatches(String factoryId, RecallScope scope) {
+        if (internalTransferItemRepository == null || scope == null || scope.batches() == null
+                || scope.batches().isEmpty()) {
+            return null;
+        }
+        Set<String> scoped = scope.batches().stream().map(BatchRef::id).collect(Collectors.toSet());
+        List<FactoryRecallDTO.TransferredBatch> rows = internalTransferItemRepository
+                .findFinishedGoodsTransferOutLines(factoryId, scoped, TRANSFERRED_OUT,
+                        com.cretas.aims.entity.inventory.WarehouseTransferMovement.Kind.DISPATCH).stream()
+                .filter(line -> line.getTargetBatchId() == null || !scoped.contains(line.getTargetBatchId()))
+                .sorted(Comparator.comparing((com.cretas.aims.entity.inventory.InternalTransferItem line) ->
+                        String.valueOf(line.getTransfer().getTransferNumber())).thenComparing(line -> line.getId()))
+                .map(line -> new FactoryRecallDTO.TransferredBatch(line.getTransfer().getTransferNumber(),
+                        line.getSourceBatchId(), line.getTransfer().getTargetFactoryId(), line.getTargetBatchId(),
+                        line.getReceivedQuantity() != null ? line.getReceivedQuantity() : line.getQuantity(),
+                        line.getUnit(), line.getTransfer().getStatus().name()))
+                .toList();
+        return rows.isEmpty() ? null : rows;
     }
 
     private static List<FactoryRecallDTO.ScopedBatch> scopedBatches(RecallScope scope) {

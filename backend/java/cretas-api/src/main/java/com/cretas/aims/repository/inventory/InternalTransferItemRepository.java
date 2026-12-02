@@ -51,6 +51,33 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
     long countRecallTransferSources(@Param("factoryId") String factoryId, @Param("targetId") String targetId,
                                      @Param("statuses") Collection<TransferStatus> statuses);
 
+    /**
+     * B325: 调入建出的成品批 → 它的调拨明细行。来源指针沿用明细行上的 targetBatchId
+     * (调入确认时写入, 召回调拨子批追踪 {@link #countRecallTransferSources} 用的同一字段)。
+     */
+    @Query("SELECT i FROM InternalTransferItem i JOIN FETCH i.transfer t "
+            + "WHERE i.targetBatchId = :targetId AND t.targetFactoryId = :factoryId "
+            + "AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
+            + "AND t.status IN :statuses")
+    List<InternalTransferItem> findFinishedGoodsTransferInLines(@Param("factoryId") String factoryId,
+                                                               @Param("targetId") String targetId,
+                                                               @Param("statuses") Collection<TransferStatus> statuses);
+
+    /**
+     * B325: 本厂这些成品批被调出的明细行 (明细行记下的首批, 或发运明细里的任一实际来源批)。
+     * 召回跟进/关闭据此列出调出后的去向。
+     */
+    @Query("SELECT DISTINCT i FROM InternalTransferItem i JOIN FETCH i.transfer t "
+            + "WHERE t.sourceFactoryId = :factoryId "
+            + "AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
+            + "AND t.status IN :statuses "
+            + "AND (i.sourceBatchId IN :sourceIds OR i.id IN (SELECT m.transferItemId FROM WarehouseTransferMovement m "
+            + "WHERE m.factoryId = :factoryId AND m.kind = :dispatch AND m.sourceBatchId IN :sourceIds))")
+    List<InternalTransferItem> findFinishedGoodsTransferOutLines(
+            @Param("factoryId") String factoryId, @Param("sourceIds") Collection<String> sourceIds,
+            @Param("statuses") Collection<TransferStatus> statuses,
+            @Param("dispatch") com.cretas.aims.entity.inventory.WarehouseTransferMovement.Kind dispatch);
+
     /** A different recorded first batch does not rule out consumption from this SKU/warehouse. */
     @Query("SELECT DISTINCT i.sourceBatchId AS sourceBatchId, i.targetBatchId AS targetBatchId, "
             + "t.id AS transferId, t.status AS status, i.productTypeId AS productTypeId, "

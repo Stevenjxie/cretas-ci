@@ -89,7 +89,14 @@ class FinishedGoodsVoidPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({SalesServiceImpl.class, FinishedGoodsFeedServiceImpl.class, InterimSettleReversalServiceImpl.class,
-            FinishedGoodsRecallGuard.class})
+            FinishedGoodsRecallGuard.class,
+            // B325 F2: 真走召回冻结 (两个读取器是包内可见, 按名字扫进来)
+            com.cretas.aims.service.impl.LinkArrayServiceImpl.class,
+            com.cretas.aims.service.unit.impl.UnitContractServiceImpl.class})
+    @org.springframework.context.annotation.ComponentScan(basePackages = "com.cretas.aims.service.quality",
+            useDefaultFilters = false, includeFilters = @org.springframework.context.annotation.ComponentScan.Filter(
+                    type = org.springframework.context.annotation.FilterType.REGEX,
+                    pattern = "com\\.cretas\\.aims\\.service\\.quality\\.FactoryRecall(Service|TraceReader|TransferReader)"))
     static class Runtime { }
 
     @DynamicPropertySource
@@ -112,6 +119,9 @@ class FinishedGoodsVoidPostgresContractTest {
     @MockBean ProductFamilyResolver familyResolver;
     @MockBean IntermediateOwnershipGuard ownershipGuard;
     @MockBean WipInventoryService wipInventoryService;
+    @MockBean com.cretas.aims.service.TraceabilityService traceability;
+    @MockBean com.cretas.aims.service.inventory.ReturnOrderService returnOrders;
+    @Autowired com.cretas.aims.service.quality.FactoryRecallService recall;
 
     @Autowired SalesService sales;
     @Autowired InterimSettleReversalService reversals;
@@ -125,6 +135,7 @@ class FinishedGoodsVoidPostgresContractTest {
     @Autowired ProductionInterimSettlementRepository settlements;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired JdbcTemplate jdbc;
+    @Autowired jakarta.persistence.EntityManager entityManager;
 
     @Test
     void activeExactReferenceRejectsVoidWithoutChangingStockCostOrSettlement() {
@@ -297,6 +308,83 @@ class FinishedGoodsVoidPostgresContractTest {
                 BigDecimal.class, fixture.batchId())).isZero();
         assertThat(state(fixture).settlements()).isEmpty();
         assertThat(state(fixture).adjustments()).hasSize(1);
+    }
+
+    /**
+     * B325 手工调整加量: 已关联召回的成品批 (可售或旧口径召回留下的已耗尽) 加量后进不合格,
+     * 可用合计/FEFO/可预留都不含它; 对照 (未召回) ⇒ 可用量从 10 增加到恰好 15。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true,AVAILABLE", "true,DEPLETED", "false,AVAILABLE"})
+    void positiveManualAdjustOfARecalledBatchStaysOutOfEverySellablePool(boolean recalled, String initialStatus) {
+        Fixture fixture = fixture(newFactory(), "FG-ADJ-" + initialStatus);
+        if (FinishedGoodsBatch.Status.DEPLETED.equals(initialStatus)) {
+            jdbc.update("update finished_goods_batches set shipped_quantity = produced_quantity, status = 'DEPLETED' "
+                    + "where id = ?", fixture.batchId());
+        }
+        FinishedGoodsBatch before = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(before.getStatus()).isEqualTo(initialStatus);
+        BigDecimal availableBefore = FinishedGoodsRecallFixture.sellablePools(finishedGoods, before).available();
+        if (recalled) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, fixture.factory(), fixture.batchId()));
+        }
+
+        sales.adjustFinishedGoodsQuantity(fixture.factory(), fixture.batchId(),
+                new com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest(new BigDecimal("5"), "盘点补录",
+                        com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest.ReferenceType.OTHER),
+                fixture.operator());
+
+        FinishedGoodsBatch after = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(after.getProducedQuantity()).isEqualByComparingTo("15");
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoods, after);
+        if (recalled) {
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+            assertThat(pools.available()).isEqualByComparingTo("0");
+            assertThat(pools.fefo()).isFalse();
+            assertThat(pools.reservable()).isFalse();
+        } else {
+            assertThat(availableBefore).isEqualByComparingTo("10");
+            assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+            assertThat(pools.available()).isEqualByComparingTo("15");
+            assertThat(pools.fefo()).isTrue();
+            assertThat(pools.reservable()).isTrue();
+        }
+    }
+
+    /**
+     * B325 F2: 真走召回冻结 (FactoryRecallService.create, 同号 legacy 范围) 后再手工加量。
+     * AVAILABLE: 冻结把批改成 DEFECTIVE, 加量后仍 DEFECTIVE; DEPLETED: legacy 冻结不改耗尽批 (仍 DEPLETED),
+     * 加量正是本卡的检查把它送进 DEFECTIVE。两种情况三个可售池都不含它。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {FinishedGoodsBatch.Status.AVAILABLE, FinishedGoodsBatch.Status.DEPLETED})
+    void positiveManualAdjustAfterARealRecallFreezeStaysOutOfEverySellablePool(String initialStatus) {
+        Fixture fixture = fixture(newFactory(), "FG-FREEZE-" + initialStatus);
+        boolean depleted = FinishedGoodsBatch.Status.DEPLETED.equals(initialStatus);
+        BigDecimal shipped = depleted ? BigDecimal.TEN : new BigDecimal("2");
+        jdbc.update("update finished_goods_batches set shipped_quantity = ?, status = ? where id = ?",
+                shipped, initialStatus, fixture.batchId());
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        long eventId = FinishedGoodsRecallFixture.legacyRecallFreeze(transaction, entityManager, traceability, recall,
+                finishedGoods.findById(fixture.batchId()).orElseThrow(), shipped);
+        assertThat(eventId).isPositive();
+        FinishedGoodsBatch frozen = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(frozen.getStatus()).as("冻结后状态")
+                .isEqualTo(depleted ? FinishedGoodsBatch.Status.DEPLETED : FinishedGoodsBatch.Status.DEFECTIVE);
+
+        sales.adjustFinishedGoodsQuantity(fixture.factory(), fixture.batchId(),
+                new com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest(new BigDecimal("5"), "盘点补录",
+                        com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest.ReferenceType.OTHER),
+                fixture.operator());
+
+        FinishedGoodsBatch after = finishedGoods.findById(fixture.batchId()).orElseThrow();
+        assertThat(after.getProducedQuantity()).isEqualByComparingTo("15");
+        assertThat(after.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEFECTIVE);
+        var pools = FinishedGoodsRecallFixture.sellablePools(finishedGoods, after);
+        assertThat(pools.available()).isEqualByComparingTo("0");
+        assertThat(pools.fefo()).isFalse();
+        assertThat(pools.reservable()).isFalse();
     }
 
     private static void await(CountDownLatch latch) {
