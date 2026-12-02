@@ -151,7 +151,12 @@ class SseF006BossMiniContractTest {
         verify(service).sendSseEvent(eq(emitter), eq("complete"), complete.capture());
         Map<?, ?> event = (Map<?, ?>) complete.getValue();
         assertThat(event.get("tokensUsed")).isEqualTo(20);
-        assertThat(event.get("provider")).isEqualTo("mac-mini");
+        // AI-NAME-EXIT-GATE-1130 r2: 提供商 / 模型名只进服务端日志, 不上用户线路 (complete 与 result.resultData)
+        assertThat(event.containsKey("provider")).isFalse();
+        assertThat(event.containsKey("model")).isFalse();
+        Map<?, ?> source = (Map<?, ?>) response.getResultData();
+        assertThat(source.containsKey("provider")).isFalse();
+        assertThat(source.containsKey("model")).isFalse();
         assertThat(event.get("correlationId")).isEqualTo(CORRELATION);
         assertThat(event.get("sessionId")).isEqualTo(SESSION);
         verify(emitter).complete();

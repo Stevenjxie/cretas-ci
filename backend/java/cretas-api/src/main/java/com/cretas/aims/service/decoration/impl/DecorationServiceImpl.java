@@ -191,6 +191,7 @@ public class DecorationServiceImpl implements DecorationService {
         int timeBasedFlag = Boolean.TRUE.equals(request.getTimeBasedEnabled()) ? 1 : 0;
         persistAIGeneratedLayout(factoryId, modules, theme, request.getPrompt(), gridColumns, timeBasedFlag);
 
+        log.info("AI 布局生成完成: factoryId={}, model={}", factoryId, modelUsed);
         return AILayoutResponse.builder()
                 .layout(modules)
                 .theme(theme)

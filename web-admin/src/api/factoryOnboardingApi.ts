@@ -66,10 +66,9 @@ export interface ConversationResponse {
   confidence?: number | null
   requiresConfirmation?: boolean
   extractionOutcome?: 'SUCCESS' | 'PARTIAL_SUCCESS' | 'PROVIDER_UNAVAILABLE' | 'INVALID_EXTRACTION' | 'UNKNOWN' | 'CONFLICT'
+  /** 模型调用回执; 提供商 / 模型名只留在服务端 (AI-NAME-EXIT-GATE-1130), 线路上没有 provider / model */
   providerAttempt?: {
     attemptId: string
-    provider: string
-    model?: string | null
     latencyMs: number
     attemptCount: number
     failureCategory?: string | null

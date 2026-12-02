@@ -32,6 +32,8 @@ public final class CustomerTextSanitizer {
         }
         scrub(response.getMessage(), response::setMessage);
         scrub(response.getFormattedText(), response::setFormattedText);
+        // 模型 / 提供商名出口闸 (AI-NAME-EXIT-GATE-1130): 普通入口 /execute、/execute/multi、数字班组的回答在这里过闸
+        ModelNameExitGate.rewrite(response, "execute");
         return response;
     }
 

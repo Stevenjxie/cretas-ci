@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.service.execution.ModelNameExitGate;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -399,21 +400,21 @@ public class CanvasAIController {
                         request, authenticatedPrincipal(factoryId, authorization));
                 // This route returns a local product/work-process draft. The later human
                 // save flow owns its authorization; do not mint a generic Canvas EXECUTE proof.
-                return ApiResponse.success(productWorkProcess);
+                return ApiResponse.success(gateReply(productWorkProcess));
             }
             // D3: work_process_catalog narrow route — bypasses LLM prompt entirely
             if (WORK_PROCESS_CATALOG_MODULE.equals(request.getModuleCode())) {
                 AIResponse workProcessCatalog = handleWorkProcessCatalogChat(
                         request, authenticatedPrincipal(factoryId, authorization));
-                return ApiResponse.success(bindApplyableDiffs(factoryId, authorization, workProcessCatalog));
+                return ApiResponse.success(gateReply(bindApplyableDiffs(factoryId, authorization, workProcessCatalog)));
             }
             if (APPROVAL_WORKFLOW_MODULE.equals(request.getModuleCode())) {
-                return ApiResponse.success(handleApprovalWorkflowConfigChat(request, factoryId));
+                return ApiResponse.success(gateReply(handleApprovalWorkflowConfigChat(request, factoryId)));
             }
 
             Map<String, Object> toolContext = buildToolContext(factoryId, authorization);
             if (PRODUCT_PROCESS_WORKFLOW_MODULE.equals(request.getModuleCode())) {
-                return ApiResponse.success(handleProductProcessWorkflowConfigChat(request, toolContext));
+                return ApiResponse.success(gateReply(handleProductProcessWorkflowConfigChat(request, toolContext)));
             }
 
             switch (mode) {
@@ -443,7 +444,20 @@ public class CanvasAIController {
             response.setReply("AI 处理失败: " + e.getMessage());
         }
 
-        return ApiResponse.success(response);
+        return ApiResponse.success(gateReply(response));
+    }
+
+    /** 模型 / 提供商名出口闸的出口名 (AI-NAME-EXIT-GATE-1130 r2)。 */
+    static final String MODEL_NAME_EXIT = "canvas-chat";
+
+    /**
+     * 回复文字 (action 模式是模型写的影响分析) 发给用户前改写模型 / 提供商名; diffs 是要应用的配置变更 (业务数据), 不动。
+     */
+    static AIResponse gateReply(AIResponse response) {
+        if (response != null && response.getReply() != null) {
+            response.setReply(ModelNameExitGate.rewrite(response.getReply(), MODEL_NAME_EXIT));
+        }
+        return response;
     }
 
     private AIResponse handleApprovalWorkflowConfigChat(AIRequest request, String factoryId) throws Exception {
