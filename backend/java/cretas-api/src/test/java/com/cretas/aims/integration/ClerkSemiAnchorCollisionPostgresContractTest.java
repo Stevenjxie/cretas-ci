@@ -110,7 +110,9 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
+    // main B325 起 ProductionPlanServiceImpl 注入 FinishedGoodsRecallGuard, 与 PlanCancelAfterMaterialReturn 同样接真实实现
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class,
+            ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
             SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
             com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl.class,
             com.cretas.aims.service.scheduling.SchedulingResourceWriteLock.class,

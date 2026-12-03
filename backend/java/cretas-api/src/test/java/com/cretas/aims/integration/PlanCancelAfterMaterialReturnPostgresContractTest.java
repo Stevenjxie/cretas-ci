@@ -746,7 +746,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     /**
      * PLAN-ANCHOR-COLLISION-1202: 同厂两个计划 id 前 8 位相同。A 留下一个「成本待补」半成品池 (唯一一笔入库, 单位成本空),
      * B 的停产判据只能看 B 自己 —— 不能把 A 的池当成 B 的产出来下判据。
-     * 必然发生的读数: A 自己的判据指名 A 的锚 (A 能正常认到自己的池)。
+     * main 侧 (STEVE1130 停产成本待补) 起, 认到本计划自己的待补池 = 准停产并在小结上记下待补锚; 认不到仍拦。
+     * 必然发生的读数: A 认到自己的池, 停产后小结上记的待补锚恰好是 A 的锚。
      */
     @Test
     void aPlanSharingTheFirstEightCharactersDoesNotJudgeStopByAnotherPlansPendingPool() {
@@ -763,11 +764,13 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         String anchorB = WipInventoryService.clerkSemiAnchor(idB, "SFI-1");
 
         assertThat(anchorB).isNotEqualTo(anchorA);
-        // A: 自己的池被认到, 判据指名 A 的锚
-        assertStopBlocked(a, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", anchorA);
-        // B: 只看自己 —— 没有池, 落到「成本是否已完整归集」, 不提 A 的锚
+        // B: 只看自己 —— 没有池, 落到「成本是否已完整归集」, 不提 A 的锚, 也不借 A 的池准停产
         assertStopBlocked(b, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
         assertThat(listedPlan(b).getStopBlockedReason()).doesNotContain(anchorA);
+        // A: 自己的池被认到, 准停产, 待补锚记的是 A 的锚
+        assertStopsWithPendingPool(a, anchorA);
+        // A 停产后 B 仍拦 (A 的待补记账不外溢到 B)
+        assertStopBlocked(b, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
         // A 的池原样: 一笔入库, 没被 B 动过
         assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchorA))
                 .get().extracting(SemiFinishedInventory::getAvailableQuantity)
@@ -775,18 +778,19 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchorB)).isEmpty();
     }
 
-    /** 阴性对照: 前 8 位不同的计划, 判据照旧指名自己的锚。 */
+    /** 阴性对照: 前 8 位不同的计划, 照旧认自己的池 (准停产, 待补锚记自己的锚)。 */
     @Test
     void aPlanWithADistinctPrefixStillJudgesStopByItsOwnPool() {
         String id = "PD" + UUID.randomUUID().toString().substring(0, 6) + "-" + UUID.randomUUID().toString().substring(24);
         Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F, id, WipInventoryService::clerkSemiAnchor);
         String anchor = WipInventoryService.clerkSemiAnchor(id, "SFI-1");
         pendingCostPool(F, anchor);
-        assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", anchor);
+        assertStopsWithPendingPool(f, anchor);
     }
 
     /**
-     * 存量兼容: 修复前按旧锚 (计划 id 前 8 位) 建的本计划池, 本厂前 8 位只对应本计划 ⇒ 仍按本计划的池下判据。
+     * 存量兼容: 修复前按旧锚 (计划 id 前 8 位) 建的本计划池, 本厂前 8 位只对应本计划 ⇒ 仍按本计划的池下判据
+     * (准停产, 待补锚记旧锚; 认不到旧锚则落到「成本是否已完整归集」被拦)。
      * 同前缀另有一个计划时旧锚认不出是谁的, 两个都不认 (见 ClerkSemiAnchorCollisionPostgresContractTest)。
      */
     @Test
@@ -800,7 +804,22 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(id, "SFI-1");
         assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
         pendingCostPool(F, legacy);
-        assertStopBlocked(f, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", legacy);
+        assertStopsWithPendingPool(f, legacy);
+    }
+
+    /** 认到本计划自己的「成本待补」池: 准停产, 停产后小结记下的待补锚恰好是这一个锚, 计划显示成本待补。 */
+    private void assertStopsWithPendingPool(Fixture f, String anchor) {
+        var view = listedPlan(f);
+        assertThat(view.getCanStop()).withFailMessage("停产入口仍拦截: %s", view.getStopBlockedReason()).isTrue();
+        assertThat(view.isCostPending()).isFalse();
+        assertThat(planService.stopProduction(F, f.planId())).isTrue();
+        assertThat(status(f)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForList("select jsonb_array_elements_text(summary -> CAST(? AS text))"
+                        + " from production_interim_settlement"
+                        + " where factory_id = ? and production_plan_id = ? and deleted_at is null",
+                String.class, PendingProductionCost.ANCHORS_KEY, F, f.planId()))
+                .as("停产记下的待补锚").containsExactly(anchor);
+        assertThat(listedPlan(f).isCostPending()).isTrue();
     }
 
     /** 一个「成本待补」池: 唯一一笔逐道入库, 单位成本空。 */
