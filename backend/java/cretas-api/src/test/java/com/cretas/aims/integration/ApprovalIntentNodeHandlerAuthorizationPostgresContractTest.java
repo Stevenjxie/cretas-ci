@@ -624,6 +624,19 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         assertThat(response.path("message").asText()).contains(PLATFORM_REFUSED);
     }
 
+    /** 在职但岗位仍是「未激活」(role_code=unactivated) 的本厂账号: 预览即拒, 不出确认卡、不铸令牌、零写入。 */
+    @Test
+    void unactivatedRoleAccountIsRefusedAtPreviewWithZeroWrites() throws Exception {
+        applyMigration();
+        String[] ids = runningApproval();
+        long historyBefore = historyRows(ids[1]);
+        Long pending = persistUser(factory, "unactivated", true);
+
+        JsonNode response = preview(pending, factory, ids[1]);
+        System.out.println("AIP-OBSERVE unactivated-preview: " + response);
+        assertPreviewRefused(response, ids[0], ids[1], historyBefore, "PERMISSION_DENIED", "NO_PERMISSION");
+    }
+
     @Test
     void deactivatedAccountIsRefusedAtPreviewWithZeroWrites() throws Exception {
         applyMigration();
