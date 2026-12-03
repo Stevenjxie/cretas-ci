@@ -239,9 +239,16 @@ def _is_write_row(r: Dict[str, Any]) -> bool:
       (FREE_GIFT_INBOUND 等) Python 判写。
     这里的结论只影响识别层 (目录 READ/OPERATE 过滤、退路 decide_v3 用读/写阈值);
     执行期写闸 / 写确认 / 权限闸以 Java 为准 (isWriteIntentDeclarationAware + 工具声明)。
+
+    FG-RECEIPT-ROUTE-1203: intent_category == QUERY 且非 HIGH/CRITICAL 的意图判读, 不看权限码级别。
+    只读查询的权限码可能只登记了 read_write (WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS =
+    warehouse:read_write), 旧口径把它当写, 咨询 tab (READ) 在进决策模型前就剔掉了, 用户得到 NO_MATCH。
+    执行期权限不放宽: Java 工具 getRequiredPermissions / ToolRbacEnforcer 仍要该码, 缺码用户被 Java 拒绝。
     """
     if str(r.get("sensitivity_level") or "").upper() in _WRITE_SENSITIVITY:
         return True
+    if str(r.get("intent_category") or "").upper() == "QUERY":
+        return False
     actions = [p.split(":", 1)[1] for p in _perm_codes(r) if ":" in p]
     return bool(actions) and all(a in _WRITE_PERMISSION_ACTIONS for a in actions)
 
