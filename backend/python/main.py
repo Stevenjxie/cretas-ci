@@ -678,6 +678,21 @@ async def lifespan(app: FastAPI):
             else:
                 logger.info("[startup] AI snapshot skipped (no pg_pool); orchestrator runs with empty visible_intents")
 
+            # INTENT-EMBED-BACKFILL-1204: fill NULL embeddings (configs + examples) once, in the
+            # background. Multi-worker safe via pg advisory lock; switch AI_INTENT_EMBED_BACKFILL_ENABLED.
+            if ai_pg_pool is not None:
+                try:
+                    from ai.intent_embedding_backfill import backfill_enabled, backfill_in_background
+                    if backfill_enabled():
+                        import asyncio as _asyncio_embfill
+                        app.state.intent_embed_backfill_task = _asyncio_embfill.create_task(
+                            backfill_in_background(ai_pg_pool), name="intent_embed_backfill")
+                        logger.info("[startup] intent embedding backfill scheduled (background)")
+                    else:
+                        logger.info("[startup] intent embedding backfill disabled (AI_INTENT_EMBED_BACKFILL_ENABLED)")
+                except Exception as ex:
+                    logger.warning(f"[startup] intent embedding backfill init failed: {ex}")
+
             # Phase 2B-β C6 (Apr 30 2026): learning services as 5min cron.
             # Cron requires pg_pool — without DB, learners cannot read training_samples.
             if ai_pg_pool is not None:
