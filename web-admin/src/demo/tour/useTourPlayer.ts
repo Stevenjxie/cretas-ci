@@ -4,7 +4,7 @@ import { actionText, executeTourAction, setTourInput } from './actions';
 import { ANCHOR_TIMEOUT, BEFORE_PRESS_MS, DEFAULT_READING_SPEED, FRAME_BOOT_TIMEOUT, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, SETTLE_GRACE_MS, SETTLE_TIMEOUT_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
 import { TOUR_FRAME_PARAM } from './frame';
 import { loadTourProgress, saveTourProgress, takeTourOrigin } from './storage';
-import { findMarker, frameBooted, inspectTarget, measureFocus, pointerDuration, pointerPosition, revealInView, tourPageSettled, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
+import { findMarker, frameAt, inspectTarget, measureFocus, pointerDuration, pointerPosition, revealInView, tourPageSettled, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
 
 function combineBounds(first: Highlight, second: Highlight): Highlight {
   const x = Math.min(first.x, second.x);
@@ -220,7 +220,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
         // A marked click in the preceding step can enter a detail route asynchronously.
         return state?.kind === 'route' && item.route !== steps[candidate - 1]?.route
           && !frame.value?.contentDocument?.documentElement?.dataset.tourRouteError ? undefined : state;
-      }, controller.signal, ANCHOR_TIMEOUT, { ready: () => frameBooted(frame.value), timeout: FRAME_BOOT_TIMEOUT });
+      }, controller.signal, ANCHOR_TIMEOUT, { ready: () => frameAt(frame.value, item.route), timeout: FRAME_BOOT_TIMEOUT });
       if (result.kind !== 'ready' || candidate === destination) break;
       if (item.action?.type === 'type') {
         const { text } = item.action;

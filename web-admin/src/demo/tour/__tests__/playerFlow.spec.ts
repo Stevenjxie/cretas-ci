@@ -118,6 +118,52 @@ describe('cold start of the first step', () => {
   });
 });
 
+describe('step entered by the previous step's click', () => {
+  it('starts the anchor wait only once the frame shows the step's own route', async () => {
+    const open = step('sales-order', { route: '/sales/shipments', anchor: 'sales.open-order', focus: 'sales.open-order', kind: 'transition', action: { type: 'click' } });
+    const delivery = step('sales-delivery', { route: '/sales/orders/:id', anchor: 'sales.delivery-tab', focus: 'sales.delivery-tab', action: { type: 'click' } });
+    start([open, delivery]);
+    await nextTick();
+    // Manual "next" rebuilds the frame and replays the scene from its first step.
+    void api.go(1, true);
+    await nextTick();
+    await nextTick();
+    boot('/sales/shipments', '<button data-tour="sales.open-order" data-tour-action="click">SO-1</button>');
+    await advance(200);
+    // The click opens the order detail: under load the route takes 6 s and the tabs 4 s more.
+    await advance(6000);
+    frameDoc().body.innerHTML = '<p>loading order</p>';
+    frameDoc().documentElement.dataset.tourRoute = '/sales/orders/1d5e';
+    await advance(4000);
+    expect(api.failure.value).toBeUndefined();
+    expect(api.phase.value).toBe('loading');
+    frameDoc().body.innerHTML = '<div role="tablist"><span data-tour="sales.delivery-tab" data-tour-action="click">发货记录</span></div>';
+    await advance(300);
+    expect(api.failure.value).toBeUndefined();
+    expect(api.phase.value).toBe('playing');
+    expect(api.index.value).toBe(1);
+  });
+
+  it('still fails when the detail route shows but its anchor never appears', async () => {
+    const open = step('sales-order', { route: '/sales/shipments', anchor: 'sales.open-order', focus: 'sales.open-order', kind: 'transition', action: { type: 'click' } });
+    const delivery = step('sales-delivery', { route: '/sales/orders/:id', anchor: 'sales.delivery-tab', focus: 'sales.delivery-tab', action: { type: 'click' } });
+    start([open, delivery]);
+    await nextTick();
+    void api.go(1, true);
+    await nextTick();
+    await nextTick();
+    boot('/sales/shipments', '<button data-tour="sales.open-order" data-tour-action="click">SO-1</button>');
+    await advance(200);
+    frameDoc().body.innerHTML = '<p>order without tabs</p>';
+    frameDoc().documentElement.dataset.tourRoute = '/sales/orders/1d5e';
+    await advance(7500);
+    expect(api.phase.value).toBe('loading');
+    await advance(1000);
+    expect(api.phase.value).toBe('error');
+    expect(api.failure.value).toEqual({ kind: 'missing' });
+  });
+});
+
 describe('target outside the visible area', () => {
   it('scrolls the trace node into view before it is highlighted, even after the graph moves it', async () => {
     const node = step('trace-node', { route: '/production/traceability', anchor: 'trace.node', focus: 'trace.node', action: { type: 'click' } });
