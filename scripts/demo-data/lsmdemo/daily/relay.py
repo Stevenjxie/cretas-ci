@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import reads
-from chain import EXPAND, PILOT, verify_gateway
+from chain import EXPAND, PILOT, gateway_script, parse_gateway
 from p2r3_db import DATABASES, REMOTE, TOKEN
 
 
@@ -31,6 +31,20 @@ RETRY_PAUSE_SECONDS = 20
 REQUEST_SECONDS = 300
 IDLE_SECONDS = 7200
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# The gateway check rides the relay's already-authenticated 47 session. Every fresh login to 47 runs Aliyun's
+# AuthorizedKeysCommand (ecs_config_instance_connect); on 2026-12-03 that stalled single logins for 1-4 minutes
+# (debug log: signed publickey sent, no reply), failing three executes at the gateway step before any write.
+GATEWAY_BRANCH = """    if packet == {'gateway': True}:
+        try:
+            run = subprocess.run([sys.executable, '-'], input=GATEWAY_SOURCE.encode('utf-8'),
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            result = dict(exit_code=run.returncode, output=run.stdout.decode('utf-8'),
+                          error=run.stderr.decode('utf-8')[-300:])
+        except subprocess.TimeoutExpired:
+            result = dict(exit_code=124, output='', error='gateway check timed out')
+        print(json.dumps(result), flush=True)
+        continue
+"""
 
 
 class ReadbackUnavailable(RuntimeError):
@@ -194,7 +208,13 @@ def open_remote(argv, options, log, *, attempts=CONNECT_ATTEMPTS, pause=RETRY_PA
 
 def respond(packet, allow, pg_stream, ssh, log=None):
     if packet == {"gateway": True}:
-        return {"exit_code": 0, "output": json.dumps(verify_gateway("aliyun-new", ssh=ssh))}
+        pg_stream.stdin.write(b'{"gateway": true}\n')
+        pg_stream.stdin.flush()
+        result = json.loads(pg_stream.stdout.readline())
+        if result["exit_code"] != 0 and log:
+            log("database_error", statement="gateway", exit_code=result["exit_code"],
+                tail=str(result.get("error", ""))[-240:])
+        return {"exit_code": 0, "output": json.dumps(parse_gateway(result["exit_code"], result["output"]))}
     sql, database, variables = packet["sql"], packet["database"], packet["variables"]
     if (set(packet) != {"sql", "database", "variables"} or database not in DATABASES
             or allow.get(sql) != database or not isinstance(variables, dict)
@@ -213,14 +233,24 @@ def respond(packet, allow, pg_stream, ssh, log=None):
     return {"exit_code": result["exit_code"], "output": result["output"] if result["exit_code"] == 0 else ""}
 
 
-def serve(args):
-    allow = queries()
-    log = EventLog(args.log)
+def remote_script(gateway_source=None):
+    """The 47-side session: read-only psql packets plus the gateway check, all over one SSH login."""
     # The checked-in allowlist is the first restriction. PostgreSQL also defaults to read-only.
     read_only = REMOTE.replace("'postgres', 'psql'", "'postgres', 'env', 'PGOPTIONS=-c default_transaction_read_only=on "
                                "-c statement_timeout=25000', 'psql'", 1)
     if read_only == REMOTE:
         raise RuntimeError("Could not enforce read-only PostgreSQL sessions")
+    marker = "    packet = json.loads(line)\n"
+    if read_only.count(marker) != 1:
+        raise RuntimeError("Could not add the gateway check to the 47 session")
+    source = gateway_script() if gateway_source is None else gateway_source
+    return f"GATEWAY_SOURCE = {source!r}\n" + read_only.replace(marker, marker + GATEWAY_BRANCH, 1)
+
+
+def serve(args):
+    allow = queries()
+    log = EventLog(args.log)
+    read_only = remote_script()
     path = f"{args.source}/relay.py"
     aurora = shlex.join((str(args.python), "-B", path, "listen", "--seconds", str(args.seconds)))
     encoded = base64.b64encode(read_only.encode("utf-8")).decode("ascii")

@@ -762,23 +762,27 @@ class SafetyTest(unittest.TestCase):
             self.assertTrue(alerts.deliver(dict(missing), state, notices, now=now)["already_sent"])
             self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 1)
 
-    def test_gateway_check_outlasts_the_measured_slow_hop_to_47(self):
-        # 2026-12-03 09:00 execute failed at pre_write_stock_check: the gateway ssh to 47 timed out after 20 s
-        # while Windows->aliyun-new sessions measured 5-24 s to open.
-        calls = []
-
-        def fake_run(command, **options):
-            calls.append((command, options))
-            connect = next(int(item.split("=")[1]) for item in command if str(item).startswith("ConnectTimeout="))
-            if (connect < 24 or options["timeout"] < 24 + 20
-                    or options.get("creationflags", 0) != getattr(subprocess, "CREATE_NO_WINDOW", 0)):
-                raise subprocess.TimeoutExpired(command, options["timeout"])
-            return subprocess.CompletedProcess(command, 0, b'{"gateway_logging": true}\n{"app_business_date": "x"}\n')
-
-        with patch("chain.subprocess.run", fake_run):
-            from chain import verify_gateway
-            self.assertEqual(verify_gateway("aliyun-new"), {"app_business_date": "x"})
-        self.assertEqual(len(calls), 1)
+    def test_gateway_check_rides_the_open_47_session_without_a_new_login(self):
+        # 2026-12-03 09:00, 09:30 and 10:03 executes failed at the gateway step before any write: each opened a
+        # fresh SSH login to 47, whose AuthorizedKeysCommand stalled 1-4 minutes after the signed publickey.
+        stub = "print('{\"gateway_logging\": true}'); print('{\"app_business_date\": \"2026-12-03\"}')"
+        session = subprocess.run([sys.executable, "-c", relay.remote_script(stub)], input=b'{"gateway": true}\n',
+                                 capture_output=True, timeout=60)
+        reply = session.stdout.splitlines()
+        self.assertEqual(len(reply), 1)
+        self.assertEqual(json.loads(reply[0])["exit_code"], 0)
+        pg = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(reply[0] + b"\n"))
+        no_login = Mock(side_effect=AssertionError("fresh SSH login to 47"))
+        with patch("chain.subprocess.run", no_login), patch("relay.subprocess.run", no_login), \
+                patch("relay.subprocess.Popen", no_login):
+            result = relay.respond({"gateway": True}, {}, pg, "ssh")
+        self.assertEqual(json.loads(result["output"]), {"app_business_date": "2026-12-03"})
+        self.assertEqual(pg.stdin.getvalue(), b'{"gateway": true}\n')
+        unsafe = relay.remote_script("print('{\"gateway_logging\": false}'); print('{}')")
+        refused = subprocess.run([sys.executable, "-c", unsafe], input=b'{"gateway": true}\n', capture_output=True,
+                                 timeout=60).stdout.splitlines()[0]
+        with self.assertRaises(DataProblem):
+            relay.respond({"gateway": True}, {}, Mock(stdin=io.BytesIO(), stdout=io.BytesIO(refused + b"\n")), "ssh")
 
 
 class RunExitTest(unittest.TestCase):
