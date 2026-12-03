@@ -1408,7 +1408,8 @@ public class IntentExecutionOrchestrator {
         }
         String required = check.requiredPermission() != null ? check.requiredPermission() : ANALYSIS_FLOW_PERMISSION;
         log.info("分析流准入拒绝: userId={}, role={}, requiredPermission={}", userId, userRole, required);
-        String msg = "您没有权限执行此操作。需要权限: " + required + "，请联系工厂管理员开通。";
+        // 经营分析只读: 说「查看此数据」, 不露权限码 (码在 requiredPermission 字段与上面的日志里)
+        String msg = IntentTurnSharedSteps.permissionDeniedMessage(false, analysis.getIntentName());
         return IntentExecuteResponse.builder()
                 .intentRecognized(false)
                 .status("NO_PERMISSION")
@@ -1707,9 +1708,11 @@ public class IntentExecutionOrchestrator {
             if (check.isDenied()) {
                 IntentExecuteResponse denied = buildNoPermissionResponse(intent);
                 denied.setRequiredPermission(check.requiredPermission());
-                // 权限码路径的拒绝文案按码提示 (旧文案基于 requiredRoles, 此路径下可能为 null)
-                String deniedMsg = "您没有权限执行此操作。需要权限: " + check.requiredPermission()
-                        + "，请联系工厂管理员开通。";
+                // 权限码路径: 文案不露权限码 (码留在 requiredPermission 字段与日志), 查询/操作分开说
+                log.info("意图权限拒绝: intent={}, userId={}, role={}, requiredPermission={}",
+                        intent.getIntentCode(), userId, userRole, check.requiredPermission());
+                String deniedMsg = IntentTurnSharedSteps.intentPermissionDeniedMessage(
+                        intent, intentAccessModeFilter, writeGuardService);
                 denied.setMessage(deniedMsg);
                 denied.setFormattedText(deniedMsg);
                 return denied;

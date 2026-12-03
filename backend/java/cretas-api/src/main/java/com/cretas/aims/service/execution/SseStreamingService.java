@@ -1610,8 +1610,10 @@ public class SseStreamingService {
         if (requiredPermission != null && !requiredPermission.isBlank() && intentPermissionGate != null) {
             IntentPermissionGate.PermissionCheck check = intentPermissionGate.check(intent, userId, userRole);
             if (check.isDenied()) {
-                return "您没有权限执行此操作。需要权限: " + check.requiredPermission()
-                        + "，请联系工厂管理员开通。";
+                log.info("[SSE] 意图权限拒绝: intent={}, userId={}, role={}, requiredPermission={}",
+                        intent.getIntentCode(), userId, userRole, check.requiredPermission());
+                return IntentTurnSharedSteps.intentPermissionDeniedMessage(
+                        intent, intentAccessModeFilter, writeGuardService);
             }
         } else if (!(SupplierComparisonReadIntent.CODE.equals(intent.getIntentCode())
                 ? aiIntentService.hasPermission(factoryId, intent.getIntentCode(), userRole)
