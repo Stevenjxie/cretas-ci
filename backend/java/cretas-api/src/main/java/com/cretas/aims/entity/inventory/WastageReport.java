@@ -96,7 +96,7 @@ public class WastageReport extends BaseEntity {
     private String rawMaterialTypeId;
 
     /** 报损数量，精度 scale-4，ROUND_HALF_UP */
-    @Column(name = "wastage_qty", nullable = false, precision = 12, scale = 4)
+    @Column(name = "wastage_qty", nullable = false, precision = 18, scale = 6)
     private BigDecimal wastageQty;
 
     @Enumerated(EnumType.STRING)

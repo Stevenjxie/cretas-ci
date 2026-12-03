@@ -13,7 +13,6 @@ import com.cretas.aims.repository.MaterialBatchAdjustmentRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.WastageReportRepository;
-import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.inventory.WastageReportService;
@@ -75,8 +74,6 @@ public class WastageReportServiceImpl implements WastageReportService {
     @Autowired
     private InventoryLowStockEventPublisher inventoryLowStockEventPublisher;
 
-    @Autowired(required = false)
-    private QcSampleStockMovementRepository sampleMovementRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -144,7 +141,7 @@ public class WastageReportServiceImpl implements WastageReportService {
         report.setMaterialBatchId(req.getMaterialBatchId());
         report.setRawMaterialTypeId(req.getRawMaterialTypeId() != null
                 ? req.getRawMaterialTypeId() : batch.getMaterialTypeId());
-        report.setWastageQty(req.getWastageQty().setScale(4, RoundingMode.HALF_UP));
+        report.setWastageQty(req.getWastageQty().setScale(6, RoundingMode.HALF_UP));
         report.setWastageReason(req.getWastageReason());
         report.setReasonDetail(req.getReasonDetail());
         report.setPhotoUrls(req.getPhotoUrls());
@@ -337,7 +334,7 @@ public class WastageReportServiceImpl implements WastageReportService {
                         "报损批次不存在: " + report.getMaterialBatchId()));
         QcSampleNet.lockMaterial(entityManager, report.getFactoryId(), batch);
 
-        BigDecimal wastageQty = report.getWastageQty().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal wastageQty = report.getWastageQty();
 
         // 把关用真实可用量 (currentQuantity), 不足 → 422 阻止 (不允许吃已领/已预留)
         BigDecimal available = batch.getCurrentQuantity() != null
@@ -354,9 +351,9 @@ public class WastageReportServiceImpl implements WastageReportService {
         adj.setId(UUID.randomUUID().toString());
         adj.setMaterialBatchId(report.getMaterialBatchId());
         adj.setAdjustmentType("WASTAGE");
-        adj.setQuantityBefore(available.setScale(2, RoundingMode.HALF_UP));
+        adj.setQuantityBefore(available);
         adj.setAdjustmentQuantity(wastageQty.negate()); // 负数
-        adj.setQuantityAfter(availableAfter.setScale(2, RoundingMode.HALF_UP));
+        adj.setQuantityAfter(availableAfter);
         adj.setReason("报损单 [" + report.getReportNo() + "] 原因: " + report.getWastageReason() +
                 (report.getReasonDetail() != null ? " - " + report.getReasonDetail() : ""));
         adj.setAdjustmentTime(LocalDateTime.now());
@@ -367,8 +364,7 @@ public class WastageReportServiceImpl implements WastageReportService {
         // 扣减库存: 增 usedQuantity (而非减 receiptQuantity), 与领料模型一致 (null 安全)
         BigDecimal usedBefore = batch.getUsedQuantity() != null
                 ? batch.getUsedQuantity() : BigDecimal.ZERO;
-        BigDecimal sampled = QcSampleNet.ofMaterial(sampleMovementRepository, report.getFactoryId(), batch.getId());
-        batch.setUsedQuantity(QcSampleNet.materialUsedQuantity(usedBefore.add(wastageQty), sampled));
+        batch.setUsedQuantity(usedBefore.add(wastageQty));
         batch.setLastUsedAt(LocalDateTime.now());
         materialBatchRepo.save(batch);
         inventoryLowStockEventPublisher.publishIfLowStock(report.getFactoryId(), batch, "WASTAGE");

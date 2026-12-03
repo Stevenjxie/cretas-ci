@@ -8,6 +8,7 @@ import com.cretas.aims.dto.factory.StocktakeImportRowDTO;
 import com.cretas.aims.dto.factory.StocktakeBulkImportPreviewDTO;
 import com.cretas.aims.dto.factory.StocktakeCancelRequest;
 import com.cretas.aims.dto.factory.StocktakeRecountRequest;
+import com.cretas.aims.dto.factory.StocktakeItemUpdateDTO;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -552,6 +553,44 @@ class StocktakeDriftRecoveryPostgresContractTest {
         assertThat(entityManager.createNativeQuery("SELECT adjustment_quantity FROM finished_goods_adjustment_log "
                         + "WHERE batch_id = :id AND reference_type = 'STOCKTAKE'", BigDecimal.class)
                 .setParameter("id", batch.getId()).getSingleResult()).isEqualTo(new BigDecimal("3.0000"));
+    }
+
+    @Test
+    void sixDecimalSnapshotRejectsOneMicroUnitOfDrift() {
+        Fixture fixture = persistFixture("STOCKTAKE-MICRO-DRIFT", new BigDecimal("0.814123"),
+                new BigDecimal("0.500000"), new BigDecimal("0.814124"));
+        assertThatThrownBy(() -> stocktakeService.apply(fixture.sourceId, FACTORY, 7000L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo("STOCKTAKE_DRIFT"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.814", "0.814123"})
+    void rawStocktakeShortagePersistsExactReceiptAndAudit(String shortage) {
+        BigDecimal before = new BigDecimal("1.628");
+        BigDecimal delta = new BigDecimal(shortage).negate();
+        BigDecimal after = before.add(delta);
+        Fixture fixture = persistFixture("STOCKTAKE-PRECISION", before, before, before);
+        FactoryStocktake stocktake = stocktakeRepository.findById(fixture.sourceId).orElseThrow();
+        stocktake.setStatus(FactoryStocktake.Status.COUNTING);
+        var count = new StocktakeItemUpdateDTO();
+        count.setItemId(stocktake.getItems().get(0).getId());
+        count.setActualQty(after);
+        stocktakeService.updateItems(fixture.sourceId, FACTORY, List.of(count), 6001L);
+        stocktake.setStatus(FactoryStocktake.Status.APPROVED);
+        entityManager.flush();
+        entityManager.clear();
+        stocktakeService.apply(fixture.sourceId, FACTORY, 7000L);
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(materialBatchRepository.findById(fixture.batchId).orElseThrow().getReceiptQuantity())
+                .isEqualTo(after.setScale(6));
+        var adjustment = (Object[]) entityManager.createNativeQuery("""
+                SELECT adjustment_quantity, quantity_before, quantity_after FROM material_batch_adjustments
+                WHERE material_batch_id = :id AND adjustment_type = 'STOCKTAKE'
+                """).setParameter("id", fixture.batchId).getSingleResult();
+        assertThat(adjustment).containsExactly(delta.setScale(6), before.setScale(6), after.setScale(6));
+        assertThat(((BigDecimal) adjustment[2]).subtract((BigDecimal) adjustment[1])).isEqualTo(adjustment[0]);
     }
 
     private Fixture persistFixture(String stocktakeNo, BigDecimal systemQty,
