@@ -11,8 +11,12 @@ from zoneinfo import ZoneInfo
 LABEL = "com.cretas.lsmdemo-daily"
 AURORA = ZoneInfo("America/Los_Angeles")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-DAILY_TIME = time(23)
+# 02:00 Shanghai: the Aurora Ollama daemon is held by another workload from about 21:00 to
+# 00:41 Shanghai, and the 23:00 slot had to finish before the 23:56 same-day write cutoff.
+DAILY_TIME = time(2)
 FIRST_BUSINESS_DAY = date(2026, 11, 28)
+# Aurora wall-clock hours for 02:00 Shanghai in PST (10:00) and PDT (11:00); the other one is skipped.
+LAUNCHD_HOURS = (10, 11)
 
 
 def next_trigger(now):
@@ -25,7 +29,7 @@ def plist(python, runner, state):
     return {
         "Label": LABEL,
         "ProgramArguments": [str(python), str(runner), "scheduled"],
-        "StartCalendarInterval": [{"Hour": hour, "Minute": 0} for hour in (7, 8)],
+        "StartCalendarInterval": [{"Hour": hour, "Minute": 0} for hour in LAUNCHD_HOURS],
         "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
         "StandardOutPath": str(state / "launchd.out.log"),
         "StandardErrorPath": str(state / "launchd.err.log"),

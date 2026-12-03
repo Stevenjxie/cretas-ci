@@ -21,7 +21,7 @@ import reads
 from chain import DailyChain, DataProblem, LoginUnavailable, PILOT, check_request_scope, require, save
 from plan import InvalidPlan, validate
 from relay import ReadbackUnavailable, WindowsReads
-from schedule import FIRST_BUSINESS_DAY
+from schedule import DAILY_TIME, FIRST_BUSINESS_DAY
 
 
 HERE = Path(__file__).resolve().parent
@@ -116,6 +116,50 @@ def check_prior_days(state, day):
             raise IncompleteDay(f"Prior day {directory.name} has unresolved business checkpoints")
 
 
+AUDIT_WINDOWS = "llm-audit-windows.json"
+
+
+def open_audit_window(directory):
+    """Record when this execute attempt starts writing so the LLM audit covers only generator time.
+
+    The old audit started at the persisted plan time and had no end. A same-day replay therefore
+    counted LSMDEMO's own scheduled llm_api.chat traffic (20:00 Shanghai) and demo-user questions
+    between the plan and the replay, which is not something this generator caused (11-29).
+    """
+    path = directory / AUDIT_WINDOWS
+    windows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    require(isinstance(windows, list) and all(isinstance(item, dict) and type(item.get("started")) is int
+                                              for item in windows), "LLM audit window file is invalid")
+    started = int(time.time())
+    for window in windows:
+        # An attempt killed before its finally block still ended before this one took the lock.
+        window.setdefault("ended", started)
+    windows.append({"started": started})
+    save(path, windows)
+    return windows
+
+
+def close_audit_window(directory, windows):
+    if windows and "ended" not in windows[-1]:
+        windows[-1]["ended"] = int(time.time()) + 1
+        save(directory / AUDIT_WINDOWS, windows)
+
+
+def llm_audit(db, windows):
+    """Count Cretas LLM rows for LSMDEMO inside every execute window of this business day."""
+    total = 0
+    for window in windows:
+        require(type(window.get("ended")) is int and window["ended"] >= window["started"],
+                "LLM audit window was never closed")
+        rows = db.rows((HERE / "llm-audit.sql").read_text(encoding="utf-8"),
+                       {"started": str(window["started"]), "ended": str(window["ended"])}, database="smartbi_prod_db")
+        if not rows:
+            raise NoSample("Cretas LLM audit returned zero rows")
+        require(len(rows) == 1 and rows[0]["kind"] == "llm_usage", "Cretas LLM audit returned an unexpected row")
+        total += rows[0]["count"]
+    return total
+
+
 def check_scope(before, after, evidence):
     changes = {factory: {table: after[factory][table] - old for table, old in before[factory].items()
                          if after[factory][table] != old} for factory in reads.OUTSIDE}
@@ -164,6 +208,10 @@ def business_run(db, state, day, evidence, *, execute):
     control = DailyChain(directory / "control", day, 0, db, {"started": time.time()}, master,
                          execute=execute, write_requests=requests)
     before = None
+    windows = []
+    if execute:
+        directory.mkdir(parents=True, exist_ok=True)
+        windows = open_audit_window(directory)
     try:
         control.login()
         evidence["factory_user_id"] = control.actor
@@ -231,16 +279,16 @@ def business_run(db, state, day, evidence, *, execute):
         evidence["stage"] = "smartbi_etl"
         evidence["etl"] = control.refresh_etl("daily-etl")
         evidence["facts"] = reads.facts(db, day, [row["batch"] for row in evidence["chains"]])
-        rows = db.rows((HERE.parent / "p2r2-side-effects.sql").read_text(encoding="utf-8"),
-                       {"started": str(clock["started"])}, database="smartbi_prod_db")
-        if not rows:
-            raise NoSample("Cretas LLM audit returned zero rows")
-        require(len(rows) == 1 and rows[0]["kind"] == "llm_usage" and rows[0]["count"] == 0,
-                "Cretas LLM audit did not read back zero")
-        evidence["cretas_llm_count"] = rows[0]["count"]
+        close_audit_window(directory, windows)
+        evidence["llm_audit_windows"] = windows
+        count = llm_audit(db, windows)
+        require(count == 0, "Cretas LLM audit did not read back zero")
+        evidence["cretas_llm_count"] = count
         evidence["stage"] = "complete"
     finally:
         control.session.close()
+        if windows:
+            close_audit_window(directory, windows)
         check_request_scope(requests)
         if before:
             evidence["before_counts"] = before
@@ -293,7 +341,7 @@ def measure_job(args, state, day, now, evidence):
     if args.mode == "scheduled":
         if args.date or args.state != DEFAULT_STATE:
             raise ConfigurationError("scheduled runs use the current day and canonical state")
-        if day < FIRST_BUSINESS_DAY or now.hour != 23 or now.minute >= 56:
+        if day < FIRST_BUSINESS_DAY or now.hour != DAILY_TIME.hour:
             evidence["stage"] = "schedule_skipped"
             return "outside the Shanghai schedule window"
         evidence["mode"] = "execute"

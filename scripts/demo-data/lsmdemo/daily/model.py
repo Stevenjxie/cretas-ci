@@ -16,8 +16,38 @@ PORT = 11434
 GUARD_FILE = Path(__file__).resolve().parents[4] / "scripts/ops/aurora_chart_gateway.py"
 
 
+# Another Aurora workload held Ollama from about 21:00 to 00:41 Shanghai on 2026-12-01/02, so a
+# single admission check failed every scheduled attempt. Wait a bounded time for the daemon to
+# become idle instead, and keep the guard's reason in the audit.
+ADMISSION_WAIT_SECONDS = 30 * 60
+ADMISSION_POLL_SECONDS = 30
+
+
 class ModelUnavailable(RuntimeError):
     pass
+
+
+def admit(guard, *, wait_seconds=ADMISSION_WAIT_SECONDS, poll_seconds=ADMISSION_POLL_SECONDS,
+          sleep=time.sleep, clock=time.monotonic):
+    """Return the idle F006 gateway revision once Ollama may be used; never preempt F006."""
+    deadline = clock() + wait_seconds
+    waited = 0
+    while True:
+        try:
+            revision = guard["idle_gateway_revision"]()
+            guard["require_memory"](65)
+            guard["require_empty_ollama"]()
+            if guard["idle_gateway_revision"]() != revision:
+                raise guard["Busy"]("f006_gateway_changed")
+            return revision
+        except guard["Busy"] as busy:
+            reason = str(busy) or "busy"
+        except Exception as exc:
+            reason = f"admission check failed ({type(exc).__name__})"
+        if clock() >= deadline:
+            raise ModelUnavailable(f"local model busy after {waited} s wait: {reason}") from None
+        sleep(poll_seconds)
+        waited += poll_seconds
 
 
 def tags(port=PORT):
@@ -44,11 +74,8 @@ def query(tag, message, schema):
     conn = HTTPConnection("127.0.0.1", PORT, timeout=240)
     watcher = None
     try:
-        revision = guard["idle_gateway_revision"]()
-        guard["require_memory"](65)
-        guard["require_empty_ollama"]()
-        if guard["idle_gateway_revision"]() != revision:
-            raise ModelUnavailable("F006 admission state changed")
+        revision = admit(guard)
+        deadline = time.monotonic() + 240
         conn.connect()
         upstream = conn.sock
 
@@ -93,8 +120,9 @@ def query(tag, message, schema):
         raise ModelUnavailable("local model stream ended without completion")
     except (InvalidPlan, ModelUnavailable):
         raise
-    except Exception:
-        raise ModelUnavailable("local inference unavailable or preempted") from None
+    except Exception as exc:
+        reason = "preempted by F006" if interrupted.is_set() else type(exc).__name__
+        raise ModelUnavailable(f"local inference unavailable or preempted ({reason})") from None
     finally:
         done.set()
         conn.close()
@@ -131,8 +159,9 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
         try:
             content = infer(tag, prompt(day, model_catalog, history, error), schema)
             plan = validate(unique_json(content), day, catalog)
-        except ModelUnavailable:
+        except ModelUnavailable as unavailable:
             error = "local inference unavailable"
+            record["reason"] = str(unavailable)
             if len(candidates) > 1:
                 candidates.pop(0)
         except (TypeError, ValueError, ArithmeticError) as exc:
@@ -147,4 +176,5 @@ def generate(day, catalog, history, audit, *, list_tags=tags, infer=query):
     if invalid_output:
         failures = ", ".join(f"attempt {record['attempt']}: {record['outcome']}" for record in audit[-3:])
         raise InvalidPlan(f"no valid business plan after three local attempts ({failures})")
-    raise ModelUnavailable("no usable local inference after three local attempts")
+    reasons = "; ".join(f"attempt {record['attempt']}: {record.get('reason', record['outcome'])}" for record in audit[-3:])
+    raise ModelUnavailable(f"no usable local inference after three local attempts ({reasons})")
