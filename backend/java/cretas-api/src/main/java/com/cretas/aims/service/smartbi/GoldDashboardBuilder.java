@@ -65,6 +65,48 @@ public class GoldDashboardBuilder {
 
     private final GoldFinanceClient goldFinanceClient;
 
+    /**
+     * LSMDEMO-SALES-TREND-1203: Gold-primary is per factory. The global flag is on in prod, but agg_daily only has
+     * rows for a few factories; the others must keep the legacy dashboard instead of an empty Gold one.
+     *
+     * <p>Reuses the existing Gold {@code /data-range} read (Python {@code queries.data_range}: MIN/MAX/COUNT over
+     * agg_daily WHERE factory_id = $1). In prod that is an index-only scan on
+     * {@code idx_agg_daily_factory_date (factory_id, date)}, about 0.07 ms for a 270-row factory.
+     *
+     * <p>Cache: "has Gold" for {@value #HAS_GOLD_TTL_MS} ms (a factory does not lose its Gold rows);
+     * "no Gold" for only {@value #NO_GOLD_TTL_MS} ms, so a factory that was just backfilled switches to Gold within
+     * one minute. A failed check is not cached and answers false: the request takes the legacy path, the same as
+     * the existing "Gold call failed → legacy" branch.
+     */
+    static final long HAS_GOLD_TTL_MS = 10 * 60_000L;
+    static final long NO_GOLD_TTL_MS = 60_000L;
+
+    private record GoldPresence(boolean present, long expiresAt) { }
+
+    private final Map<String, GoldPresence> goldPresence = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Test seam for the cache clock. */
+    java.util.function.LongSupplier clock = System::currentTimeMillis;
+
+    /** Whether agg_daily has any row for this factory (see the cache notes above). */
+    public boolean hasGoldData(String factoryId) {
+        if (factoryId == null || factoryId.isEmpty()) return false;
+        long now = clock.getAsLong();
+        GoldPresence cached = goldPresence.get(factoryId);
+        if (cached != null && cached.expiresAt() > now) return cached.present();
+        try {
+            Map<String, Object> range = goldFinanceClient.fetchDataRange(factoryId);
+            Object days = range == null ? null : range.get("day_count");
+            boolean present = range != null && range.get("min_date") != null
+                    && days instanceof Number n && n.longValue() > 0;
+            goldPresence.put(factoryId, new GoldPresence(present, now + (present ? HAS_GOLD_TTL_MS : NO_GOLD_TTL_MS)));
+            return present;
+        } catch (Exception e) {
+            log.warn("[gold-builder] data-range check failed factory={}, using legacy for this request: {}",
+                    factoryId, e.getMessage());
+            return false;
+        }
+    }
+
     /** Whether a price-authorized factory caller needs a cache row for Gold facts with blank amounts. */
     public static boolean amountsMaskedForCurrentRole() {
         return AuthenticatedActor.fromCurrentRequest()
