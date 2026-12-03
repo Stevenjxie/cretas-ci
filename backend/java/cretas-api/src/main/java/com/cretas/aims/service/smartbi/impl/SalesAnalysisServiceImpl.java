@@ -126,7 +126,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
         // hits this method, so flipping SMARTBI_GOLD_READ_PRIMARY_ENABLED=true
         // makes both pages show Silver+Gold-backed KPIs for tenants with POS
         // data in Silver. Legacy path still serves when Gold is empty or fails.
-        if (goldReadPrimaryEnabled && goldDashboardBuilder != null) {
+        if (servesGoldPrimary(factoryId)) {
             try {
                 // Apr 25 Phase B4: Dashboard 经营驾驶舱 charts (sales_trend +
                 // category_distribution) were empty for restaurant tenants
@@ -146,7 +146,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
                 // actual Gold failures (exception branch below).
                 log.info("[gold-primary] sales factory={} range={}..{} Gold empty — skipping legacy",
                         factoryId, startDate, endDate);
-                return buildEmptyDashboard();
+                return buildGoldEmptyDashboard(startDate, endDate);
             } catch (Exception e) {
                 log.warn("[gold-primary] sales factory={} failed, falling back to legacy: {}",
                         factoryId, e.getMessage());
@@ -842,6 +842,33 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
                 .yAxisField("amount")
                 .data(chartData)
                 .options(options)
+                .build();
+    }
+
+    @Override
+    public boolean servesGoldPrimary(String factoryId) {
+        // Global switch AND this factory has Gold rows (agg_daily); see GoldDashboardBuilder#hasGoldData.
+        return goldReadPrimaryEnabled && goldDashboardBuilder != null && goldDashboardBuilder.hasGoldData(factoryId);
+    }
+
+    /**
+     * Gold 主读且 Gold 为空: 保持空看板, 但说清是哪个数据源没有数据 (LSMDEMO-SALES-TREND-1203)。
+     * 不回退旧表 / 上传数据, 否则趋势与 Gold 来源的其它图表口径不一致。
+     */
+    static DashboardResponse buildGoldEmptyDashboard(LocalDate startDate, LocalDate endDate) {
+        return DashboardResponse.builder()
+                .kpiCards(Collections.emptyList())
+                .charts(Collections.emptyMap())
+                .rankings(Collections.emptyMap())
+                .aiInsights(Collections.singletonList(AIInsight.builder()
+                        .level("YELLOW")
+                        .category("数据来源")
+                        .message(String.format("Gold 日汇总（agg_daily）无本厂 %s 至 %s 的销售数据，本页按 Gold 读取，未使用旧销售表或上传数据",
+                                startDate, endDate))
+                        .actionSuggestion("请确认本厂销售数据已同步进 Gold 日汇总，或调整时间范围")
+                        .build()))
+                .suggestions(Collections.singletonList("本厂该区间在 Gold 日汇总中没有销售数据"))
+                .lastUpdated(LocalDateTime.now())
                 .build();
     }
 

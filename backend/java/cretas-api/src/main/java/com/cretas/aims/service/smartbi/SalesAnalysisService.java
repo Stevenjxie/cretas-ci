@@ -48,6 +48,16 @@ public interface SalesAnalysisService {
      */
     DashboardResponse getSalesOverview(String factoryId, LocalDate startDate, LocalDate endDate);
 
+    /**
+     * Whether {@link #getSalesOverview} reads Gold as the primary source. The executive dashboard uses this
+     * same answer to take its region ranking from Gold too, so the ranking and the sales trend never mix
+     * sources (LSMDEMO-SALES-TREND-1203). Per factory: the global flag is on in prod but only factories that
+     * have Gold rows are served from Gold; the others keep the legacy path.
+     */
+    default boolean servesGoldPrimary(String factoryId) {
+        return false;
+    }
+
     // ==================== 销售员分析 ====================
 
     /**

@@ -233,6 +233,14 @@ def _parse_range(start_date: Optional[str], end_date: Optional[str]) -> tuple:
     return start, end
 
 
+def _is_empty_summary(result: dict) -> bool:
+    """No Gold rows in range: bill_count present and zero, revenue zero/absent. The query always returns
+    bill_count (COALESCE), so a payload without it is an unknown shape and is treated as non-empty (cached
+    as before). bill_count is not a money key, so the RBAC strip (which may null total_revenue in place)
+    never makes a non-empty range look empty."""
+    return "bill_count" in result and not result["bill_count"] and not result.get("total_revenue")
+
+
 @router.get("/finance-summary")
 async def get_finance_summary(
     request: Request,
@@ -281,7 +289,11 @@ async def get_finance_summary(
             pool, fid, (start, end), top_n_stores=top_n_stores,
         )
         stripped = _apply_rbac_strip(result, role)
-        if cacheable:
+        # An empty Gold range is not cached: nothing writes gold_read_cache.invalidate() when Gold
+        # is (re)filled, so a cached empty summary hid newly loaded data for up to the 6h TTL
+        # (LSMDEMO-SALES-TREND-1203: one-year range stayed empty after the backfill). Recomputing
+        # an empty range is cheap — it has no agg_daily rows to scan.
+        if cacheable and not _is_empty_summary(result):
             try:
                 await cache.put(fid, cache_key, stripped)
             except Exception as ce:  # cache write is best-effort, never fatal
