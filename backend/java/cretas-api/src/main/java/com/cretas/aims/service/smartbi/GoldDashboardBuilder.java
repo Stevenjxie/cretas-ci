@@ -1,6 +1,7 @@
 package com.cretas.aims.service.smartbi;
 
 import com.cretas.aims.client.GoldFinanceClient;
+import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
@@ -16,6 +17,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,9 +34,11 @@ import java.util.Set;
  *
  * Coverage today:
  *   - KPI cards: 总营收 / 账单数 / 客单价 / 门店数 (from finance_summary)
- *   - Rankings: top_stores (from finance_summary.top_stores)
- *   - Charts, AI insights, suggestions: empty (Gold doesn't emit those
- *     yet — will extend as Silver captures more metrics)
+ *   - Rankings: top_stores (from finance_summary.top_stores); with charts also
+ *     region (every store, same agg_daily rows as the sales trend)
+ *   - With charts: rule insights computed from these Gold responses only
+ *     (period change / peak-trough day / store concentration / product share)
+ *   - Suggestions: empty
  *
  * Null-return contract: returns null when Gold reports zero bills AND
  * zero revenue (new tenant, no Silver data yet). Caller should fall
@@ -77,9 +81,16 @@ public class GoldDashboardBuilder {
      */
     public DashboardResponse buildFromFinanceSummary(
             String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {
-        Map<String, Object> gold = goldFinanceClient.fetchFinanceSummary(
-                factoryId, startDate, endDate, 10);
+        return fromSummary(factoryId, startDate, endDate,
+                goldFinanceClient.fetchFinanceSummary(factoryId, startDate, endDate, TOP_STORES));
+    }
 
+    /** top_stores card keeps its historical length; the region ranking asks Gold for up to the API maximum. */
+    private static final int TOP_STORES = 10;
+    static final int REGION_STORE_LIMIT = 100;
+
+    private DashboardResponse fromSummary(String factoryId, LocalDate startDate, LocalDate endDate,
+                                          Map<String, Object> gold) {
         BigDecimal revenue = amountOrNull(gold.get("total_revenue"));
         BigDecimal bills = toBigDecimal(gold.get("bill_count"));
         BigDecimal avgBill = amountOrNull(gold.get("avg_bill_value"));
@@ -114,6 +125,7 @@ public class GoldDashboardBuilder {
         if (topStoresRaw instanceof List) {
             int rank = 1;
             for (Object item : (List<?>) topStoresRaw) {
+                if (rank > TOP_STORES) break;
                 if (!(item instanceof Map)) continue;
                 Map<?, ?> store = (Map<?, ?>) item;
                 topStores.add(RankingItem.builder()
@@ -154,7 +166,9 @@ public class GoldDashboardBuilder {
      */
     public DashboardResponse buildFromGoldWithCharts(
             String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {
-        DashboardResponse base = buildFromFinanceSummary(factoryId, startDate, endDate);
+        Map<String, Object> gold = goldFinanceClient.fetchFinanceSummary(
+                factoryId, startDate, endDate, REGION_STORE_LIMIT);
+        DashboardResponse base = fromSummary(factoryId, startDate, endDate, gold);
         if (base == null) {
             return null;
         }
@@ -174,7 +188,147 @@ public class GoldDashboardBuilder {
         if (!charts.isEmpty()) {
             base.setCharts(charts);
         }
+
+        // LSMDEMO-SALES-TREND-1203: region ranking from the same agg_daily rows as the trend, so the two totals agree.
+        List<RankingItem> region = regionRanking(gold);
+        if (!region.isEmpty()) {
+            base.getRankings().put("region", region);
+        }
+        base.setAiInsights(insights(factoryId, startDate, endDate, gold, trend, pie, region));
         return base;
+    }
+
+    /**
+     * Gold stores ranked by revenue (agg_daily SUM(net_amount) per store, the same rows the daily trend sums).
+     * Stores beyond the API limit are folded into one 「其他」 row so the ranking total equals total_revenue.
+     */
+    static List<RankingItem> regionRanking(Map<String, Object> gold) {
+        List<RankingItem> items = new ArrayList<>();
+        Object raw = gold.get("top_stores");
+        if (!(raw instanceof List<?> stores)) return items;
+        BigDecimal listed = BigDecimal.ZERO;
+        int rank = 1;
+        for (Object item : stores) {
+            if (!(item instanceof Map<?, ?> store)) continue;
+            BigDecimal value = amountOrNull(store.get("revenue"));
+            if (value == null) return List.of(); // amounts blanked for this caller: no ranking rather than a fake one
+            listed = listed.add(value);
+            items.add(RankingItem.builder().rank(rank++).name(String.valueOf(store.get("store_name")))
+                    .value(value.setScale(DISPLAY_SCALE, ROUNDING_MODE)).build());
+        }
+        BigDecimal total = amountOrNull(gold.get("total_revenue"));
+        int storeCount = toBigDecimal(gold.get("store_count")).intValue();
+        if (total != null && storeCount > items.size()) {
+            BigDecimal rest = total.subtract(listed);
+            if (rest.signum() > 0) {
+                items.add(RankingItem.builder().rank(rank).name("其他（" + (storeCount - items.size()) + " 个）")
+                        .value(rest.setScale(DISPLAY_SCALE, ROUNDING_MODE)).build());
+            }
+        }
+        return items;
+    }
+
+    /**
+     * Rule insights that need only Gold revenue (no profit / cost / target). Each one is emitted only when the
+     * data supports it; every number in a message comes from the Gold responses passed in.
+     */
+    List<AIInsight> insights(String factoryId, LocalDate startDate, LocalDate endDate, Map<String, Object> gold,
+                             ChartConfig trend, ChartConfig pie, List<RankingItem> region) {
+        List<AIInsight> out = new ArrayList<>();
+        BigDecimal total = amountOrNull(gold.get("total_revenue"));
+        if (total == null || total.signum() <= 0) return out;
+
+        periodChange(factoryId, startDate, endDate, total).ifPresent(out::add);
+
+        List<Map<String, Object>> days = trend == null ? List.of() : trend.getData().stream()
+                .filter(row -> row.get("amount") instanceof BigDecimal).toList();
+        if (days.size() >= 2) {
+            Map<String, Object> peak = days.stream().max(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
+            Map<String, Object> low = days.stream().min(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
+            if (((BigDecimal) peak.get("amount")).compareTo((BigDecimal) low.get("amount")) > 0) {
+                out.add(insight("销售波动", String.format("日销售额峰值在 %s（%s 元），低谷在 %s（%s 元），共 %d 个有销售的日期",
+                        peak.get("date"), money((BigDecimal) peak.get("amount")),
+                        low.get("date"), money((BigDecimal) low.get("amount")), days.size())));
+            }
+
+            Map<String, BigDecimal> monthTotal = new java.util.TreeMap<>();
+            Map<String, Integer> monthDays = new java.util.TreeMap<>();
+            for (Map<String, Object> row : days) {
+                String month = String.valueOf(row.get("date")).substring(0, 7);
+                monthTotal.merge(month, (BigDecimal) row.get("amount"), BigDecimal::add);
+                monthDays.merge(month, 1, Integer::sum);
+            }
+            if (monthTotal.size() >= 2) {
+                String best = monthTotal.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+                String worst = monthTotal.entrySet().stream().min(Map.Entry.comparingByValue()).get().getKey();
+                out.add(insight("月度对比", String.format("按月看，%s 销售额最高（%s 元，%d 天有销售），%s 最低（%s 元，%d 天有销售）",
+                        best, money(monthTotal.get(best)), monthDays.get(best),
+                        worst, money(monthTotal.get(worst)), monthDays.get(worst))));
+            }
+
+            long rangeDays = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate) + 1;
+            if (days.size() < rangeDays) {
+                out.add(insight("数据覆盖", String.format("所选 %d 天中有 %d 天有销售（%s 至 %s），其余日期 Gold 无销售记录，趋势图不补零",
+                        rangeDays, days.size(), days.get(0).get("date"), days.get(days.size() - 1).get("date"))));
+            }
+        }
+
+        List<RankingItem> named = region.stream().filter(r -> !r.getName().startsWith("其他（")).toList();
+        if (named.size() >= 2) {
+            RankingItem top = named.get(0);
+            String share = pct(top.getValue(), total);
+            StringBuilder msg = new StringBuilder(String.format("销售额最高的门店/区域为 %s（%s 元），占总销售额 %s%%",
+                    top.getName(), money(top.getValue()), share));
+            if (named.size() >= 4) {
+                BigDecimal top3 = named.stream().limit(3).map(RankingItem::getValue).reduce(BigDecimal.ZERO, BigDecimal::add);
+                msg.append(String.format("；前 3 名合计占 %s%%", pct(top3, total)));
+            }
+            out.add(insight("区域集中度", msg.toString()));
+        }
+
+        List<Map<String, Object>> products = pie == null ? List.of() : pie.getData().stream()
+                .filter(row -> row.get("amount") instanceof BigDecimal b && b.signum() > 0).toList();
+        if (products.size() >= 2) {
+            BigDecimal sum = products.stream().map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
+            Map<String, Object> top = products.stream().max(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
+            out.add(insight("产品结构", String.format("销售额前 %d 的产品中，%s 最高（%s 元），占这 %d 个产品合计的 %s%%",
+                    products.size(), top.get("category"), money((BigDecimal) top.get("amount")),
+                    products.size(), pct((BigDecimal) top.get("amount"), sum))));
+        }
+        return out;
+    }
+
+    /** Same-length previous period from Gold; skipped when that period has no Gold revenue or the call fails. */
+    private java.util.Optional<AIInsight> periodChange(String factoryId, LocalDate startDate, LocalDate endDate,
+                                                       BigDecimal total) {
+        long days = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        LocalDate prevEnd = startDate.minusDays(1);
+        LocalDate prevStart = prevEnd.minusDays(days - 1);
+        try {
+            BigDecimal prev = amountOrNull(goldFinanceClient
+                    .fetchFinanceSummary(factoryId, prevStart, prevEnd, 1).get("total_revenue"));
+            if (prev == null || prev.signum() <= 0) return java.util.Optional.empty();
+            BigDecimal change = total.subtract(prev).multiply(BigDecimal.valueOf(100)).divide(prev, 1, ROUNDING_MODE);
+            return java.util.Optional.of(insight("环比变化", String.format("本期销售额 %s 元，上一等长区间（%s 至 %s）%s 元，环比%s %s%%",
+                    money(total), prevStart, prevEnd, money(prev), change.signum() >= 0 ? "增长" : "下降",
+                    change.abs().toPlainString())));
+        } catch (Exception e) {
+            log.warn("[gold-builder] previous-period fetch failed factory={} range={}..{}: {}",
+                    factoryId, prevStart, prevEnd, e.getMessage());
+            return java.util.Optional.empty();
+        }
+    }
+
+    private static AIInsight insight(String category, String message) {
+        return AIInsight.builder().level("INFO").category(category).message(message).build();
+    }
+
+    private static String money(BigDecimal v) {
+        return String.format("%,.2f", v.setScale(DISPLAY_SCALE, ROUNDING_MODE));
+    }
+
+    private static String pct(BigDecimal part, BigDecimal whole) {
+        return part.multiply(BigDecimal.valueOf(100)).divide(whole, 1, ROUNDING_MODE).toPlainString();
     }
 
     private ChartConfig fetchTrendChart(String factoryId, LocalDate startDate, LocalDate endDate) {
