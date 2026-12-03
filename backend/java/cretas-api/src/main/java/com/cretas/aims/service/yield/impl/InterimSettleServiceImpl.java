@@ -128,6 +128,10 @@ public class InterimSettleServiceImpl implements InterimSettleService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.lineage.LineageEdgeRecorder lineageEdgeRecorder;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     /**
      * C2 审查 #1 (2026-11-10): 关单后撤销小结, 还回的料已退回原料仓, 消耗行却变回「未小结」, 仍指着已划平的生产仓批次。
      * 再小结要先认出这种状态并拦下 (指向「撤回对应报工」), 而不是撞上「批次可用不足」。
@@ -711,6 +715,14 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                 }
                 batch.setRemark("库存生产小结第 " + sessionSeq + " 次入库(撤销后重做): " + plan.getPlanNumber());
                 FinishedGoodsBatch revived = finishedGoodsBatchRepository.save(batch);
+                // B291: 撤销后复活 = 这一批重新入库; 旧流水作废, 按这次记一笔生产首次实收。
+                if (finishedGoodsInboundLedger != null) {
+                    finishedGoodsInboundLedger.recordRevivedProduction(revived, qty, "PRODUCTION_PLAN",
+                            plan.getPlanNumber(), userId);
+                } else {
+                    com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, revived, qty,
+                            com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT, "PRODUCTION_PLAN", plan.getPlanNumber(), userId);
+                }
                 recordInterimFinishedLineage(revived, qty, userId, "INTERIM_SETTLE_REVIVED", contributors);
                 return revived;
             }
@@ -728,6 +740,8 @@ public class InterimSettleServiceImpl implements InterimSettleService {
         FinishedGoodsPackagingSnapshot.freeze(batch, productPackagingSpecRepository);
         batch.setRemark("库存生产小结第 " + sessionSeq + " 次入库: " + plan.getPlanNumber());
         FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, qty,
+                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT, "PRODUCTION_PLAN", plan.getPlanNumber(), userId);
         recordInterimFinishedLineage(saved, qty, userId, "INTERIM_SETTLE", contributors);
         return saved;
     }

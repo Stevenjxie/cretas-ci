@@ -94,7 +94,8 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, TransferServiceImpl.class, ReturnOrderServiceImpl.class, FinishedGoodsReservationLock.class})
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, TransferServiceImpl.class, ReturnOrderServiceImpl.class, FinishedGoodsReservationLock.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -296,6 +297,16 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
                 FinishedGoodsPackagingFixture.assertNoSnapshot(batch);
             }
         });
+        // B291: the return-in batch writes one SALES_RETURN_IN row; no production row in this factory
+        assertThat(jdbc.queryForList("select source_type, quantity, source_ref_type from finished_goods_inbound_ledger"
+                + " where factory_id = ? and finished_goods_batch_id = ? and deleted_at is null",
+                factory, received.getFirst().getId())).singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("SALES_RETURN_IN");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("1");
+            assertThat(row.get("source_ref_type")).isEqualTo("RETURN_ORDER");
+        });
+        assertThat(jdbc.queryForObject("select count(*) from finished_goods_inbound_ledger where factory_id = ?"
+                + " and source_type like 'PRODUCTION_RECEIPT%'", Long.class, factory)).isZero();
     }
 
     /**

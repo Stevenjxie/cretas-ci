@@ -174,6 +174,10 @@ public class TransferServiceImpl implements TransferService {
     @Autowired(required = false)
     private LineageEdgeRecorder lineageEdgeRecorder;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     /**
      * 🔒 库存完整性修复 (2026-07-06): 调拨签收超收容忍率 (默认 2%)。
      *
@@ -2704,8 +2708,12 @@ public class TransferServiceImpl implements TransferService {
             }
             batch.setCreatedBy(userId);
             batch.setWarehouseId(resolvedTargetWarehouseId);  // D1 双仓
-            finishedGoodsBatchRepository.save(batch);
-            item.setTargetBatchId(batch.getId());
+            FinishedGoodsBatch savedTarget = finishedGoodsBatchRepository.save(batch);
+            // B291: 调拨转入 (调入方新建批次), 单列, 不算生产入库; 源批次被扣的量不改它原来的入库流水。
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedTarget, qty,
+                    com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.TRANSFER_IN, "TRANSFER",
+                    item.getTransfer() != null ? item.getTransfer().getTransferNumber() : item.getTransferId(), userId);
+            item.setTargetBatchId(savedTarget.getId());
         }
     }
 

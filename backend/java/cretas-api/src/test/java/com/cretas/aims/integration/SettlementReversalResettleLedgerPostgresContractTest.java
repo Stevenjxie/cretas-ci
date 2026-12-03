@@ -116,7 +116,8 @@ class SettlementReversalResettleLedgerPostgresContractTest {
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             ReportReversalServiceImpl.class, ReversalConsumptionCleanupService.class,
             com.cretas.aims.service.yield.impl.InterimSettleServiceImpl.class,
-            com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl.class})
+            com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -682,6 +683,8 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 String.class, planId);
         String normalStatus = inspectionRequired ? "PENDING_INSPECTION" : "AVAILABLE";
         assertThat(finishedGoods.findById(id).orElseThrow().getStatus()).isEqualTo(normalStatus);
+        // B291: interim settlement that creates the finished batch writes one production row
+        assertThat(inboundLedger(id, true)).containsExactly("PRODUCTION_RECEIPT:90");
         // B325: 首次小结后的可售读数 (只有免检的可售批进池, 恰好 90)。
         String sellableBefore = !inspectionRequired ? "90" : "0";
         assertThat(FinishedGoodsRecallFixture.sellablePools(finishedGoods, finishedGoods.findById(id).orElseThrow())
@@ -703,6 +706,9 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         assertThat(restored.getStatus()).as("重做小结后同一成品 ID 的状态")
                 .isEqualTo(recalled ? "DEFECTIVE" : normalStatus);
         assertThat(restored.getProducedQuantity()).isEqualByComparingTo("90");
+        // B291: reviving the reversed batch supersedes its earlier row and records this receipt once (never 180)
+        assertThat(inboundLedger(id, true)).containsExactly("PRODUCTION_RECEIPT:90");
+        assertThat(inboundLedger(id, false)).hasSize(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM production_interim_settlement "
                 + "WHERE production_plan_id = ? AND deleted_at IS NULL", Integer.class, planId)).isEqualTo(1);
         // B325: 撤销小结后重建 —— 召回批不进可用合计/FEFO/可预留; 对照 (未召回且免检) 可用量回到恰好 90。
@@ -711,6 +717,12 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         assertThat(pools.available()).as("重做小结后的可用合计").isEqualByComparingTo(sellable ? "90" : "0");
         assertThat(pools.fefo()).as("重做小结后是否进 FEFO 出库候选").isEqualTo(sellable);
         assertThat(pools.reservable()).as("重做小结后是否进销售可预留候选").isEqualTo(sellable);
+    }
+
+    private List<String> inboundLedger(String batchId, boolean activeOnly) {
+        return jdbc.queryForList("SELECT source_type || ':' || trim(trailing '.' from trim(trailing '0' from quantity::text)) "
+                + "FROM finished_goods_inbound_ledger WHERE factory_id = ? AND finished_goods_batch_id = ?"
+                + (activeOnly ? " AND deleted_at IS NULL" : "") + " ORDER BY id", String.class, F, batchId);
     }
 
     @ParameterizedTest

@@ -85,6 +85,7 @@ indicator_alert	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_sup
 indicator_comparison	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
 indicator_query	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
 ingredient_nutrition_fact_query	CODES	quality:read,quality:read_write
+inventory_inbound_summary	CODES	inventory:read,inventory:read_write,warehouse:read,warehouse:read_write
 leave_balance_query	CODES	hr:read,hr:read_write
 leave_request_query	CODES	hr:read_write
 material_batch_wip_query	CODES	inventory:read,inventory:read_write,warehouse:read,warehouse:read_write

@@ -247,7 +247,7 @@ public class GatedDataToolAiPathPermissionTest {
         // Readings that must happen, or this gate guards nothing.
         assertThat(scan.uninstantiable).as("tools the scan cannot name are invisible to it").isEmpty();
         // INTENT-FIX-1127 adds material_catalog_search and finished_goods_receipt_status.
-        assertThat(scan.toolCalls).hasSize(510);
+        assertThat(scan.toolCalls).hasSize(511);
         assertThat(scan.handlers).isGreaterThan(1000);
         for (String known : List.of("balance_sheet_query", "attendance_stats", "purchase_statistics", "order_list")) {
             assertThat(scan.gatedCalls(known)).as("%s must read gated data per the scan", known).isNotEmpty();

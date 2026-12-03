@@ -18,13 +18,14 @@
       "intent_code": "ABACA_WEIGHT_SUMMARY",
       "intent_name": "查询抄码品称重汇总",
       "intent_category": "ANALYSIS",
-      "description": "查询某批次抄码品的全部称重记录 + 总重量 + 箱数汇总",
+      "description": "查询某一个指定批次抄码品的全部称重记录 + 该批次总重量 + 箱数汇总，必须给出批次号；按时间统计原料或成品入库总重量由期间入库流水汇总处理。",
       "tool_name": "abaca_weight_summary",
       "required_entities": null,
       "is_active": true,
       "business_type": "FACTORY",
       "factory_id": null,
-      "route_type": "TOOL"
+      "route_type": "TOOL",
+      "description_override": true
     },
     {
       "intent_code": "ACCOUNTS_RECEIVABLE_AGING",
@@ -1385,13 +1386,14 @@
       "intent_code": "MATERIAL_BATCH_QUERY",
       "intent_name": "原料批次查询",
       "intent_category": "MATERIAL",
-      "description": "查看原料库存的批次明细，按原料、批号、仓库或状态筛选，返回各批次余量；用于查原料批次，不提供全厂库存汇总。",
+      "description": "查看原料库存的批次明细，按原料、批号、仓库或状态筛选，返回各批次余量；用于查原料批次，不提供全厂库存汇总，也不汇总某段期间的入库重量（由期间入库流水汇总处理）。",
       "tool_name": "material_batch_query",
       "required_entities": null,
       "is_active": true,
       "business_type": "FACTORY",
       "factory_id": null,
-      "route_type": "TOOL"
+      "route_type": "TOOL",
+      "description_override": true
     },
     {
       "intent_code": "MATERIAL_BATCH_RELEASE",
@@ -2437,13 +2439,14 @@
       "intent_code": "REPORT_INVENTORY",
       "intent_name": "库存汇总报表",
       "intent_category": "REPORT",
-      "description": "查看工厂当前库存概况、查库存或查看今天的原料库存。按原料或产品汇总库存数量及金额，含库存结构和周转；特定批号、逐批入库记录及批次余量由原料批次查询处理。",
+      "description": "查看工厂当前时点的库存快照、查库存或查看今天的原料库存。按原料或产品汇总当前库存数量及金额，含库存结构和周转；某段期间入库了多少（入库重量、入库批次数）由期间入库流水汇总处理，特定批号、逐批入库记录及批次余量由原料批次查询处理。",
       "tool_name": "report_inventory",
       "required_entities": "[]",
       "is_active": true,
       "business_type": "FACTORY",
       "factory_id": null,
-      "route_type": "TOOL"
+      "route_type": "TOOL",
+      "description_override": true
     },
     {
       "intent_code": "REPORT_KPI",
@@ -3490,6 +3493,18 @@
       "intent_category": "QUERY",
       "description": "查询生产完工交仓后的成品入库确认进度，如待仓库确认、已过账或差异待清。按生产计划单号查询；未给单号时询问是哪张单。只读，不确认入库。",
       "tool_name": "finished_goods_receipt_status",
+      "required_entities": null,
+      "is_active": true,
+      "business_type": "FACTORY",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
+      "intent_code": "INVENTORY_INBOUND_PERIOD_SUMMARY",
+      "intent_name": "期间入库流水汇总",
+      "intent_category": "QUERY",
+      "description": "按入库时间汇总一段期间的入库流水：原料入库（按入库日期）与成品生产入库分开，各自按单位分别合计数量并给出入库批次数，如本月入库重量、本月原料或成品入库多少公斤、今天入库了多少批。不需要批次号；不是当前库存余量或库存金额，也不列逐批明细。",
+      "tool_name": "inventory_inbound_summary",
       "required_entities": null,
       "is_active": true,
       "business_type": "FACTORY",

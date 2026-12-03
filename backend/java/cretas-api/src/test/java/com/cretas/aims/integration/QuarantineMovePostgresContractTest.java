@@ -116,7 +116,8 @@ class QuarantineMovePostgresContractTest {
             com.cretas.aims.service.lineage.LineageEdgeRecorder.class,
             com.cretas.aims.service.lineage.LineageEdgeWriter.class,
             com.cretas.aims.service.lineage.FinishedBatchProductionAligner.class,
-            com.cretas.aims.service.lineage.LineageEdgeOutbox.class})
+            com.cretas.aims.service.lineage.LineageEdgeOutbox.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime {
     }
 
@@ -234,6 +235,16 @@ class QuarantineMovePostgresContractTest {
         jdbc.update("UPDATE material_batches SET status = 'AVAILABLE' WHERE factory_id = ? AND id = ?", factory, held.rawId);
         transferService.confirmTransfer(factory, ordinary, user);
         assertThat(stockByWarehouse().get(quarantineWarehouse)).isEqualByComparingTo("20");
+        // B291: BLOCK 模式下 inheritIntoQuarantine 不接手, 走 TransferServiceImpl 普通调入:
+        // 新批只记一行 TRANSFER_IN, 不记任何生产入库; 源批次没有新增流水
+        String target = targetBatch(ordinary);
+        assertThat(ledgerRows(target)).as("普通调入新批的成品入库流水").singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("TRANSFER_IN");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("20");
+            assertThat(row.get("source_ref_type")).isEqualTo("TRANSFER");
+        });
+        assertThat(productionLedgerRows()).as("调拨不产生生产入库流水").isZero();
+        assertThat(ledgerRows(held.stockId)).isEmpty();
     }
 
     // ------------------------------------------------------------------ INHERIT_AND_ALLOW
@@ -259,6 +270,15 @@ class QuarantineMovePostgresContractTest {
         assertThat(transferEdges(held.stockId, target)).as("同事务写了 FINISHED_TRANSFER 血缘边").isEqualTo(1);
         assertConserved(totalBefore, ordinary, "20");
         assertStillHeld(target);
+        // B291: 普通调拨调入隔离仓经 QuarantineMoveService.inheritIntoQuarantine 落新批,
+        // 只记一行 QUARANTINE_IN (移隔离转入), 不记任何生产入库; 源批次没有新增流水
+        assertThat(ledgerRows(target)).as("调入隔离仓新批的成品入库流水").singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("QUARANTINE_IN");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("20");
+            assertThat(row.get("source_ref_type")).isEqualTo("TRANSFER");
+        });
+        assertThat(productionLedgerRows()).as("调拨不产生生产入库流水").isZero();
+        assertThat(ledgerRows(held.stockId)).isEmpty();
     }
 
     @Test
@@ -306,6 +326,49 @@ class QuarantineMovePostgresContractTest {
                 result.transferId())).isEqualTo("CONFIRMED");
         assertConserved(totalBefore, result.transferId(), "8");
         assertStillHeld(result.targetBatchId());
+        // B291: 移入隔离仓新批只记一行 QUARANTINE_IN, 不记生产入库
+        assertThat(ledgerRows(result.targetBatchId())).singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("QUARANTINE_IN");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("8");
+        });
+        assertThat(productionLedgerRows()).as("移隔离不产生生产入库流水").isZero();
+        assertThat(ledgerRows(held.stockId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("B291 同事务: 成品入库流水写不进去时, 专门通道整笔回滚 —— 源批数量不动、不建隔离仓新批、不留调拨单和流水")
+    void ledgerWriteFailureRollsBackTheWholeQuarantineMove() {
+        settings.designateQuarantineWarehouse(factory, quarantineWarehouse);
+        thresholdWriter.upsert(factory, KEY, "QUARANTINE_CHANNEL");
+        Held held = heldBatch("FG-LEDGER-FAIL", "20");
+        Map<String, BigDecimal> before = stockByWarehouse();
+        long transfersBefore = transferCount();
+        long batchesBefore = jdbc.queryForObject("SELECT count(*) FROM finished_goods_batches WHERE factory_id = ?",
+                Long.class, factory);
+        String fn = "b291_fail_" + factory.replace('-', '_').toLowerCase();
+        jdbc.execute("CREATE OR REPLACE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                + "IF NEW.factory_id = '" + factory + "' THEN RAISE EXCEPTION 'B291 ledger write forced failure'; END IF; "
+                + "RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER " + fn + " BEFORE INSERT ON finished_goods_inbound_ledger FOR EACH ROW EXECUTE FUNCTION "
+                + fn + "()");
+        try {
+            assertThatThrownBy(() -> moveService.moveHeldFinishedGoods(factory, held.stockId, new BigDecimal("8"), null, user))
+                    .hasStackTraceContaining("B291 ledger write forced failure");
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS " + fn + " ON finished_goods_inbound_ledger");
+            jdbc.execute("DROP FUNCTION IF EXISTS " + fn + "()");
+        }
+        assertThat(produced(held.stockId)).as("源批数量回滚").isEqualByComparingTo("20");
+        assertThat(stockByWarehouse()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finished_goods_batches WHERE factory_id = ?", Long.class,
+                factory)).as("没有留下隔离仓新批").isEqualTo(batchesBefore);
+        assertThat(transferCount()).isEqualTo(transfersBefore);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finished_goods_inbound_ledger WHERE factory_id = ?",
+                Long.class, factory)).isZero();
+        // 必然读数: 触发器拿掉后同一笔照常成功, 流水恰好一行
+        MoveResult ok = moveService.moveHeldFinishedGoods(factory, held.stockId, new BigDecimal("8"), null, user);
+        assertThat(produced(held.stockId)).isEqualByComparingTo("12");
+        assertThat(ledgerRows(ok.targetBatchId())).hasSize(1);
     }
 
     @Test
@@ -678,6 +741,16 @@ class QuarantineMovePostgresContractTest {
         }
         jdbc.update("INSERT INTO " + table + " (" + String.join(", ", row.keySet()) + ") VALUES ("
                 + String.join(", ", java.util.Collections.nCopies(row.size(), "?")) + ")", row.values().toArray());
+    }
+
+    private List<Map<String, Object>> ledgerRows(String batchId) {
+        return jdbc.queryForList("SELECT source_type, quantity, unit, source_ref_type FROM finished_goods_inbound_ledger"
+                + " WHERE factory_id = ? AND finished_goods_batch_id = ? AND deleted_at IS NULL ORDER BY id", factory, batchId);
+    }
+
+    private long productionLedgerRows() {
+        return jdbc.queryForObject("SELECT count(*) FROM finished_goods_inbound_ledger WHERE factory_id = ?"
+                + " AND source_type IN ('PRODUCTION_RECEIPT', 'PRODUCTION_RECEIPT_APPEND')", Long.class, factory);
     }
 
     private BigDecimal produced(String stockId) {

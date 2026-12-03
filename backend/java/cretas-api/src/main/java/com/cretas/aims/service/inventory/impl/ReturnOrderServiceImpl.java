@@ -106,6 +106,10 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FinishedGoodsBatchRepository finishedGoodsBatchRepository;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WarehouseResolver warehouseResolver;
 
@@ -1666,7 +1670,11 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         batch.setCreatedBy(order.getApprovedBy());
                         batch.setRemark("销售退货入库(不良品待质检) - " + order.getReturnNumber()
                                 + " - 原因: " + (item.getReason() != null ? item.getReason() : order.getReason()));
-                        finishedGoodsBatchRepository.save(batch);
+                        FinishedGoodsBatch savedReturn = finishedGoodsBatchRepository.save(batch);
+                        // B291: 销售退货回库, 单列, 不算生产入库。
+                        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedReturn, item.getQuantity(),
+                                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.SALES_RETURN_IN, "RETURN_ORDER", order.getReturnNumber(),
+                                order.getApprovedBy());
                         savedCount++;
                     }
                 } catch (BusinessException e) {

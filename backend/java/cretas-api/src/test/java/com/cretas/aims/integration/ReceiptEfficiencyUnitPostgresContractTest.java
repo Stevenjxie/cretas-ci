@@ -56,6 +56,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,7 +101,8 @@ class ReceiptEfficiencyUnitPostgresContractTest {
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,
-            com.cretas.aims.service.processentry.impl.ClerkProcessEntryServiceImpl.class})
+            com.cretas.aims.service.processentry.impl.ClerkProcessEntryServiceImpl.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -466,6 +468,16 @@ class ReceiptEfficiencyUnitPostgresContractTest {
         Map<String, Object> batch = batchRow(fixture.batchId());
         assertThat(batch.get("status")).isEqualTo("COMPLETED");
         assertThat((BigDecimal) batch.get("efficiency")).isEqualByComparingTo("95.00");
+        // B291: the settlement warehouse receipt that creates the finished-goods batch writes one production row
+        List<Map<String, Object>> ledger = jdbc.queryForList("select l.source_type, l.quantity, l.unit "
+                + "from finished_goods_inbound_ledger l join finished_goods_batches f "
+                + "on f.id = l.finished_goods_batch_id and f.factory_id = l.factory_id "
+                + "where l.factory_id = ? and f.production_plan_id = ? and l.deleted_at is null", F, fixture.planId());
+        assertThat(ledger).singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("PRODUCTION_RECEIPT");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("95");
+            assertThat(row.get("unit")).isEqualTo("kg");
+        });
     }
 
     @Test
