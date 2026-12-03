@@ -1039,7 +1039,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/Product
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionPlanSafetyStockSourceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionPlanSalesBatchDateTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionPlanStartValidationTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionPlanStopProductionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionPlanWorkflowSelectionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ProductionProgressDashboardServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/production/ReportedOutputCostAllocationServiceTest.java
