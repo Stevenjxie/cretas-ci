@@ -621,7 +621,7 @@
   "common.dashboard.blacklake.weekOrders": "Ordini di produzione della settimana (per data di costo)",
   "common.dashboard.blacklake.weekOutput": "Produzione della settimana · dal {start} al {end}",
   "common.dashboard.qualityNoInspection": "Nessuna ispezione questo mese",
-  "common.dashboard.thisMonth": "Questo mese",
+  "common.dashboard.last12Months": "Ultimi 12 mesi",
   "common.blacklakeCost.detail.avgUnitCost": "Costo unitario medio",
   "common.blacklakeCost.detail.missingUnitOrders": "Costo unitario mancante per {count} ordini",
   "common.blacklakeCost.detail.missingCostOrders": "Dato mancante per {count} ordini",

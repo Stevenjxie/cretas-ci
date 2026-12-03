@@ -813,8 +813,9 @@ function onDateRangeChange(range: [string, string] | null) {
   loadDashboardData();
 }
 
-function showTourMonth() {
-  const [start, end] = dateRangeShortcuts[0].value();
+// 导览演示用近 12 个月: 当月常没有上传的销售数据, 选「本月」会让后两步(图表悬停/一图一分析)被跳过。
+function showTourPeriod() {
+  const [start, end] = dateRangeShortcuts[2].value();
   tourTrendChart.value = undefined;
   dateRange.value = [start, end];
   onDateRangeChange(dateRange.value);
@@ -1848,8 +1849,8 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             @change="onDateRangeChange"
           />
           <el-button v-if="isTourFrame()" data-tour="dashboard.period" data-tour-action="click"
-            :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourMonth">
-            {{ t('common.dashboard.thisMonth') }}
+            :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourPeriod">
+            {{ t('common.dashboard.last12Months') }}
           </el-button>
           <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">全部历史 · {{ dateRange[0] }} 至 {{ dateRange[1] }}</span>
           <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">自定义区间 · {{ dateRange[0] }} 至 {{ dateRange[1] }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">查看全部历史</el-button></span>
