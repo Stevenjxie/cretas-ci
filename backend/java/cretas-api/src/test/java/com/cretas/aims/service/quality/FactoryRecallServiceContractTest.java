@@ -1100,6 +1100,11 @@ class FactoryRecallServiceContractTest {
         private PossibleTransfer(String sourceBatch, String targetBatch, String transfer, String sku, String warehouse) {
             this(sourceBatch, targetBatch, transfer, sku, warehouse, TransferStatus.CONFIRMED);
         }
+
+        @Override
+        public java.time.LocalDateTime getShippedAt() {
+            return null;
+        }
     }
 
     private InternalTransferItem transfer(String number, String sourceId, String targetId, TransferStatus status) {

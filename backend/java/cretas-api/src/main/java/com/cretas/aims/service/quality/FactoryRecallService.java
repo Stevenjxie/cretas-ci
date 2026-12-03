@@ -220,11 +220,16 @@ public class FactoryRecallService {
     private String traceWarning(String factoryId, ProductionBatch batch, FactoryRecallDTO.TraceMatch trace,
                                 List<FactoryRecallDTO.ShipmentView> workflowShipments) {
         if (trace.transfer() != null && trace.transfer().affectsCoverage()) {
-            if (trace.transfer().reversedDocuments() > 0) {
-                return RecallMessages.text("warning.reversed", trace.transfer().reversedDocuments());
+            var transfer = trace.transfer();
+            if (transfer.reversedDocuments() > 0) {
+                if (transfer.linkedDocuments() > 0 || transfer.possibleDocuments() > 0) {
+                    return RecallMessages.text("warning.reversedAndLinked", transfer.reversedDocuments(),
+                            transfer.linkedDocuments(), transfer.possibleDocuments());
+                }
+                return RecallMessages.text("warning.reversed", transfer.reversedDocuments());
             }
-            return RecallMessages.text("warning.transfers", trace.transfer().linkedDocuments(),
-                    trace.transfer().possibleDocuments());
+            return RecallMessages.text("warning.transfers", transfer.linkedDocuments(),
+                    transfer.possibleDocuments());
         }
         if (trace.status() != FactoryRecallDTO.MatchStatus.MATCHED) {
             return RecallMessages.text("warning.unverified");

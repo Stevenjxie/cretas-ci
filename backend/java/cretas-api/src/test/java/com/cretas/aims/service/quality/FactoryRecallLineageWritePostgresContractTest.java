@@ -566,6 +566,27 @@ class FactoryRecallLineageWritePostgresContractTest {
     }
 
     @Test
+    void transferChildCanUseHistoricalWarehouseAndAvailabilityEvidenceForOlderPeers() {
+        var f = transferFixture("QA-B331", false);
+        tx(() -> {
+            historicalStock("qa-b331-other-warehouse", "QA-B331-OTHER-WH", FACTORY, f.sku(), "0",
+                    SHIPPED_AT.minusDays(2)).setWarehouseId("QA-WH-OTHER");
+            historicalStock("qa-b331-empty", "QA-B331-EMPTY", FACTORY, f.sku(), "10",
+                    SHIPPED_AT.minusDays(2));
+            em.flush();
+            assertThat(jdbc.update("""
+                    UPDATE finished_goods_batches SET updated_at = ?
+                    WHERE factory_id = ? AND id IN ('qa-b331-other-warehouse', 'qa-b331-empty')
+                    """, SHIPPED_AT.minusDays(1), FACTORY)).isEqualTo(2);
+            return null;
+        });
+        var result = recall.create(FACTORY, f.batchId(), "QA-B331", 7L);
+        assertThat(result.getShipments()).singleElement().satisfies(shipment ->
+                assertThat(shipment.getFinishedBatchNumber()).isEqualTo(f.secondNumber()));
+        assertThat(stockStatus(f.second())).isEqualTo("DEFECTIVE");
+    }
+
+    @Test
     void transferChildRequiresUniqueProvenSource() {
         var proven = transferFixture("TRANSFER-PROVEN", false);
         tx(() -> historicalStock("foreign-transfer-peer", "FOREIGN-PEER", OTHER, proven.sku(), "0",
