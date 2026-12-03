@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
  * 适配器本身的范围判定由 TwoFactoryResourceIsolationTest#scaleAdapterParsesOnlyOwnOrGlobalProtocols 用真 JPA 守。
  */
 @DisplayName("B261 N2 scale AI tools pass the caller factory to the scoped adapter entries")
-class ScaleToolProtocolFactoryScopeTest {
+class ScaleToolProtocolFactoryScopeContractTest {
 
     private static final String HEX = "2B303031323430206B6720530D0A";
 
