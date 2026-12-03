@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, nextTick } from 'vue';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import type { TourStep } from '../model';
+import { useTourPlayer } from '../useTourPlayer';
+import { clearTourProgress } from '../storage';
+import { installTourFrameNetworkGuard } from '../frame';
+import { tourPageSettled } from '../target';
+
+// Drives the real composable against a real (jsdom) iframe whose document plays the part
+// of the preview page. Layout is mocked per element because jsdom has no layout engine.
+
+type Api = ReturnType<typeof useTourPlayer>;
+interface Rect { left: number; top: number; width: number; height: number }
+
+const step = (id: string, overrides: Partial<TourStep>): TourStep => ({
+  id, route: '/page', scene: 'scene', anchor: `${id}.anchor`, focus: `${id}.anchor`, kind: 'read', title: id, bubble: id, ...overrides,
+});
+
+let wrapper: VueWrapper | undefined;
+let api: Api;
+const rects = new Map<Element, () => Rect>();
+const defaultRect: Rect = { left: 40, top: 40, width: 120, height: 30 };
+
+function start(steps: TourStep[]): void {
+  const Host = defineComponent({
+    setup() {
+      api = useTourPlayer(steps, key => key);
+      return () => h('div', api.frameUrl.value
+        ? [h('iframe', { key: api.frameKey.value, ref: api.frame, src: api.frameUrl.value })] : []);
+    },
+  });
+  wrapper = mount(Host, { attachTo: document.body });
+}
+
+const frameWindow = () => api.frame.value!.contentWindow as Window & typeof globalThis;
+const frameDoc = () => api.frame.value!.contentDocument!;
+
+function layoutFrame(): void {
+  const win = frameWindow();
+  win.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const { left, top, width, height } = (rects.get(this) ?? (() => defaultRect))();
+    return new DOMRect(left, top, width, height);
+  };
+  win.Element.prototype.scrollIntoView = vi.fn();
+}
+
+function boot(route: string, body: string): void {
+  // jsdom gives a navigating iframe an empty document; a browser always has a root element.
+  frameDoc().open();
+  frameDoc().write('<!doctype html><html><body></body></html>');
+  frameDoc().close();
+  layoutFrame();
+  frameDoc().body.innerHTML = body;
+  frameDoc().documentElement.dataset.tourRoute = route;
+}
+
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+async function runUntil(condition: () => boolean, limitMs = 20000): Promise<void> {
+  for (let spent = 0; spent < limitMs && !condition(); spent += 50) await advance(50);
+  expect(condition()).toBe(true);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+});
+
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = undefined;
+  rects.clear();
+  clearTourProgress();
+  vi.useRealTimers();
+});
+
+describe('cold start of the first step', () => {
+  const create = step('plan-create', { route: '/production/plans', anchor: 'production.create', focus: 'production.create', kind: 'transition', action: { type: 'click' } });
+
+  it('keeps showing the loading state while the preview frame is still booting, three times in a row', async () => {
+    start([create]);
+    await nextTick();
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      // The frame needs far longer than the 8 s anchor wait to boot (bundle, permissions, chunk, data).
+      await advance(14000);
+      expect(api.phase.value, `attempt ${attempt} while booting`).toBe('loading');
+      expect(api.failure.value).toBeUndefined();
+      boot('/production/plans', '<button data-tour="production.create" data-tour-action="click">New plan</button>');
+      await advance(200);
+      expect(api.phase.value, `attempt ${attempt} after boot`).toBe('playing');
+      if (attempt < 3) {
+        void api.go(0, true);
+        await nextTick();
+        await nextTick();
+        expect(api.phase.value).toBe('loading');
+      }
+    }
+  });
+
+  it('still reports a frame that never boots, and a missing anchor eight seconds after boot', async () => {
+    start([create]);
+    await nextTick();
+    await advance(46000);
+    expect(api.phase.value).toBe('error');
+    expect(api.failure.value).toEqual({ kind: 'route' });
+
+    void api.go(0, true);
+    await nextTick();
+    await nextTick();
+    await advance(20000);
+    boot('/production/plans', '<p>nothing here</p>');
+    await advance(7000);
+    expect(api.phase.value).toBe('loading');
+    await advance(1500);
+    expect(api.phase.value).toBe('error');
+    expect(api.failure.value).toEqual({ kind: 'missing' });
+  });
+});
+
+describe('target outside the visible area', () => {
+  it('scrolls the trace node into view before it is highlighted, even after the graph moves it', async () => {
+    const node = step('trace-node', { route: '/production/traceability', anchor: 'trace.node', focus: 'trace.node', action: { type: 'click' } });
+    start([node]);
+    await nextTick();
+    boot('/production/traceability', '<div id="canvas" style="overflow:auto"><div data-tour="trace.node" data-tour-action="click">Node</div></div>');
+    const canvas = frameDoc().getElementById('canvas')!;
+    const target = frameDoc().querySelector('[data-tour="trace.node"]') as HTMLElement;
+    // The canvas shows x 100..700; the node sits at graph x 1400 and moves with the canvas scroll.
+    let scrollX = 0;
+    let nodeX = 120; // before the graph is laid out the node still sits in the corner
+    rects.set(canvas, () => ({ left: 100, top: 100, width: 600, height: 400 }));
+    rects.set(target, () => ({ left: nodeX - scrollX, top: 200, width: 160, height: 80 }));
+    (frameWindow().Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mockImplementation(function (this: Element) {
+      if (this === target) scrollX = nodeX - 320;
+    });
+
+    await advance(300);
+    expect(api.phase.value).toBe('playing');
+    // The graph finishes laying out and resets the scroll position: the node is now off screen.
+    nodeX = 1400;
+    scrollX = 0;
+    await advance(300);
+
+    const box = api.focusBox.value!;
+    expect(box.x).toBeGreaterThanOrEqual(100);
+    expect(box.x + box.width).toBeLessThanOrEqual(700);
+    expect(api.focusVisible.value).toBe(true);
+  });
+});
+
+describe('transition that reloads data', () => {
+  const steps = [
+    step('bi-period', { route: '/smart-bi/dashboard', anchor: 'dashboard.period', focus: 'dashboard.period', kind: 'transition', action: { type: 'click' } }),
+    step('bi-hover', { route: '/smart-bi/dashboard', anchor: 'dashboard.region', focus: 'dashboard.region' }),
+  ];
+
+  it('holds on the clicked step until the refreshed data is on the page', async () => {
+    start(steps);
+    await nextTick();
+    boot('/smart-bi/dashboard', '<button data-tour="dashboard.period" data-tour-action="click" data-tour-data="ready">本月</button><div data-tour="dashboard.region">179.8万</div>');
+    const button = frameDoc().querySelector('button')!;
+    const region = frameDoc().querySelector('[data-tour="dashboard.region"]')!;
+    let clicks = 0;
+    button.addEventListener('click', () => {
+      clicks += 1;
+      button.dataset.tourData = 'loading';
+      setTimeout(() => {
+        region.textContent = '12.3万';
+        button.dataset.tourData = 'ready';
+      }, 6000);
+    });
+
+    await runUntil(() => clicks === 1);
+    // 4 s after the click the old holding window (2.5 s) has passed but the page still shows the year total.
+    await advance(4000);
+    expect(region.textContent).toBe('179.8万');
+    expect(api.index.value).toBe(0);
+    expect(api.holding.value).toBe(false);
+
+    await runUntil(() => region.textContent === '12.3万');
+    expect(api.index.value).toBe(0);
+    await advance(300);
+    expect(api.holding.value).toBe(true);
+    await runUntil(() => api.index.value === 1);
+    expect(region.textContent).toBe('12.3万');
+  });
+
+  it('waits for in-flight requests too, and gives up on a request that never finishes', async () => {
+    start(steps);
+    await nextTick();
+    boot('/smart-bi/dashboard', '<button data-tour="dashboard.period" data-tour-action="click">本月</button><div data-tour="dashboard.region">x</div>');
+    const button = frameDoc().querySelector('button')!;
+    let clicks = 0;
+    button.addEventListener('click', () => {
+      clicks += 1;
+      frameDoc().documentElement.dataset.tourPending = '1';
+    });
+    await runUntil(() => clicks === 1);
+    await advance(10000);
+    expect(api.holding.value).toBe(false);
+    await advance(6000);
+    expect(api.holding.value).toBe(true);
+  });
+});
+
+describe('settled page and request tracking', () => {
+  it('is settled only without loading markers and pending requests', () => {
+    document.body.innerHTML = '<div data-tour-data="ready"></div>';
+    expect(tourPageSettled(document)).toBe(true);
+    document.body.innerHTML = '<div data-tour-data="loading"></div>';
+    expect(tourPageSettled(document)).toBe(false);
+    document.body.innerHTML = '';
+    document.documentElement.dataset.tourPending = '2';
+    expect(tourPageSettled(document)).toBe(false);
+    delete document.documentElement.dataset.tourPending;
+    expect(tourPageSettled(document)).toBe(true);
+  });
+
+  it('counts a read-only preview fetch from start to finish', async () => {
+    const originalFetch = window.fetch;
+    const { open, send } = XMLHttpRequest.prototype;
+    const beacon = navigator.sendBeacon;
+    let release!: () => void;
+    window.fetch = vi.fn(() => new Promise<Response>(resolve => { release = () => resolve(new Response('{}')); }));
+    try {
+      installTourFrameNetworkGuard();
+      const request = window.fetch('/api/mobile/F/smart-bi/dashboard/executive/custom');
+      expect(document.documentElement.dataset.tourPending).toBe('1');
+      release();
+      await request;
+      expect(document.documentElement.dataset.tourPending).toBe('0');
+    } finally {
+      window.fetch = originalFetch;
+      Object.assign(XMLHttpRequest.prototype, { open, send });
+      navigator.sendBeacon = beacon;
+      delete document.documentElement.dataset.tourPending;
+    }
+  });
+});

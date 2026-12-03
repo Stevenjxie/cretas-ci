@@ -1,10 +1,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { nextIndex, selection, type PlaybackMode, type TourStep } from './model';
 import { actionText, executeTourAction, setTourInput } from './actions';
-import { ANCHOR_TIMEOUT, BEFORE_PRESS_MS, DEFAULT_READING_SPEED, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
+import { ANCHOR_TIMEOUT, BEFORE_PRESS_MS, DEFAULT_READING_SPEED, FRAME_BOOT_TIMEOUT, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, SETTLE_GRACE_MS, SETTLE_TIMEOUT_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
 import { TOUR_FRAME_PARAM } from './frame';
 import { loadTourProgress, saveTourProgress, takeTourOrigin } from './storage';
-import { findMarker, inspectTarget, measureFocus, pointerDuration, pointerPosition, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
+import { findMarker, frameBooted, inspectTarget, measureFocus, pointerDuration, pointerPosition, revealInView, tourPageSettled, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
 
 function combineBounds(first: Highlight, second: Highlight): Highlight {
   const x = Math.min(first.x, second.x);
@@ -96,6 +96,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
     const letters = [...text];
     const candidateMarker = action?.type === 'type' && action.prefixLength !== undefined ? action.from : undefined;
     let candidateDeadline: number | undefined;
+    let settleStart: number | undefined;
     let rect = measureFocus(target.focus, frameElement);
     const pressAt = duration + BEFORE_PRESS_MS;
     let last = performance.now();
@@ -114,6 +115,9 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
       const dt = isPaused ? 0 : Math.max(0, now - last);
       last = now;
       if (state?.kind === 'ready') {
+        // Layout can move after the first scroll (lazy graph layout, scroll resets), so keep
+        // the target on screen and only measure once any scrolling has finished.
+        revealInView(companion || state.focus);
         rect = measureFocus(state.focus, frameElement);
       } else if (state?.kind === 'no-data') {
         markSkipped('no-data');
@@ -152,6 +156,15 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
           if (!text || !candidate?.textContent?.trim().startsWith(text)) {
             candidateDeadline ??= elapsed + ANCHOR_TIMEOUT;
             if (elapsed >= candidateDeadline) return fail({ kind: 'missing' });
+            animation = requestAnimationFrame(draw);
+            return;
+          }
+        }
+        if (holdStart === undefined && action && current.kind === 'transition') {
+          // The click may reload the page's data; do not move on while it still shows the old numbers.
+          settleStart ??= elapsed;
+          const waited = elapsed - settleStart;
+          if (waited < SETTLE_GRACE_MS || (waited < SETTLE_TIMEOUT_MS && !tourPageSettled(target.focus.ownerDocument))) {
             animation = requestAnimationFrame(draw);
             return;
           }
@@ -206,8 +219,8 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
         const state = inspectTarget(frame.value, item);
         // A marked click in the preceding step can enter a detail route asynchronously.
         return state?.kind === 'route' && item.route !== steps[candidate - 1]?.route
-          && !frame.value?.contentDocument?.documentElement.dataset.tourRouteError ? undefined : state;
-      }, controller.signal);
+          && !frame.value?.contentDocument?.documentElement?.dataset.tourRouteError ? undefined : state;
+      }, controller.signal, ANCHOR_TIMEOUT, { ready: () => frameBooted(frame.value), timeout: FRAME_BOOT_TIMEOUT });
       if (result.kind !== 'ready' || candidate === destination) break;
       if (item.action?.type === 'type') {
         const { text } = item.action;
@@ -225,7 +238,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
       if (direction === -1 && next.value !== undefined) return void go(next.value);
       return finish();
     }
-    fail(result.kind === 'missing' && !frame.value?.contentDocument?.documentElement.dataset.tourRoute ? { kind: 'route' } : result);
+    fail(result.kind === 'missing' && !frame.value?.contentDocument?.documentElement?.dataset.tourRoute ? { kind: 'route' } : result);
   }
 
   function restart(): void {
