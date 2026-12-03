@@ -1,5 +1,6 @@
 package com.cretas.aims.service.smartbi.impl;
 
+import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.RankingItem;
@@ -13,6 +14,7 @@ import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
 import com.cretas.aims.service.smartbi.DynamicUploadRegionSales;
 import com.cretas.aims.service.smartbi.FinanceAnalysisService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
+import com.cretas.aims.service.smartbi.GoldDashboardRealShapeTest;
 import com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
 import com.cretas.aims.service.smartbi.RecommendationService;
@@ -40,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -77,8 +80,12 @@ class ExecutiveDashboardRegionSourceTest {
     }
 
     private static SmartBiSalesData legacy(String regionName, String amount) {
+        return legacy(FACTORY, regionName, amount);
+    }
+
+    private static SmartBiSalesData legacy(String factoryId, String regionName, String amount) {
         SmartBiSalesData row = new SmartBiSalesData();
-        row.setFactoryId(FACTORY);
+        row.setFactoryId(factoryId);
         row.setRegion(regionName);
         row.setAmount(new BigDecimal(amount));
         row.setUploadId(5304L);
@@ -119,26 +126,90 @@ class ExecutiveDashboardRegionSourceTest {
     }
 
     @Test
-    void goldPrimaryWithEmptyGoldStaysEmptyAndNamesTheEmptySource() throws Exception {
-        GoldDashboardBuilder gold = mock(GoldDashboardBuilder.class);
-        when(gold.buildFromGoldWithCharts(eq(FACTORY), any(), any())).thenReturn(null);
+    void lsmdemoShapeOneYearRangeRankingEqualsTrendEquals141002() throws Exception {
+        LocalDate from = GoldDashboardRealShapeTest.YEAR_START;
+        LocalDate to = GoldDashboardRealShapeTest.YEAR_END;
+        DashboardResponse resp = dashboard(goldPrimarySales(
+                new GoldDashboardBuilder(GoldDashboardRealShapeTest.client(from, to))))
+                .getExecutiveDashboardForRange(FACTORY, from, to);
 
-        DashboardResponse resp = dashboard(goldPrimarySales(gold)).getExecutiveDashboardForRange(FACTORY, START, END);
+        BigDecimal trend = GoldDashboardRegionInsightsTest.trendTotal(resp);
+        assertEquals(new BigDecimal("141002.46"), trend);
+        assertEquals(0, trend.compareTo(GoldDashboardRegionInsightsTest.sum(resp.getRankings().get("region"))));
+        assertTrue(resp.getAiInsights().size() > 3, "insights: " + resp.getAiInsights());
+        verify(region, never()).getRegionRanking(anyString(), any(), any());
+    }
+
+    /** Has Gold rows (agg_daily 2026-08-08..11-05) but none in the requested range: honest empty, no fallback. */
+    @Test
+    void goldFactoryWithNoRowsInRangeStaysEmptyAndNamesTheEmptySource() throws Exception {
+        LocalDate from = LocalDate.of(2025, 1, 1);
+        LocalDate to = LocalDate.of(2025, 3, 31);
+        GoldFinanceClient client = mock(GoldFinanceClient.class);
+        when(client.fetchDataRange(FACTORY)).thenReturn(GoldDashboardRegionInsightsTest.dataRange("2026-08-08", "2026-11-05", 90));
+        when(client.fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt()))
+                .thenReturn(Map.of("total_revenue", 0.0, "bill_count", 0, "store_count", 0));
+
+        DashboardResponse resp = dashboard(goldPrimarySales(new GoldDashboardBuilder(client)))
+                .getExecutiveDashboardForRange(FACTORY, from, to);
 
         assertFalse(resp.getRankings().containsKey("region"), "no legacy/upload ranking under Gold-primary: " + resp.getRankings());
         assertTrue(resp.getCharts().isEmpty() || !resp.getCharts().containsKey("sales_trend"));
         assertTrue(resp.getKpiCards().isEmpty());
         List<String> messages = resp.getAiInsights().stream().map(AIInsight::getMessage).toList();
-        assertTrue(messages.stream().anyMatch(m -> m.contains("Gold 日汇总（agg_daily）无本厂 " + START + " 至 " + END)),
+        assertTrue(messages.stream().anyMatch(m -> m.contains("Gold 日汇总（agg_daily）无本厂 " + from + " 至 " + to)),
                 "empty state must name the empty source: " + messages);
         verify(region, never()).getRegionRanking(anyString(), any(), any());
         verify(legacyRows, never()).findKpiSummary(anyString(), any(), any());
         verify(legacyRows, never()).findDailySalesTrend(anyString(), any(), any());
     }
 
+    /**
+     * Global flag on, but the factory has no agg_daily rows (prod: every factory except MOCK_REST / F006 / LSMDEMO,
+     * e.g. LIUSHANMEN). Trend, KPI and ranking must be exactly what the legacy path (flag off) gives:
+     * legacy sales table + uploads, and no Gold empty-state message.
+     */
+    @Test
+    void factoryWithoutGoldRowsGetsExactlyTheLegacyDashboard() throws Exception {
+        String noGold = "LIUSHANMEN";
+        when(legacyRows.findKpiSummary(noGold, START, END)).thenReturn(new Object[]{
+                new BigDecimal("141002.46"), new BigDecimal("3200"), null, null, null, 810L});
+        when(legacyRows.findDailySalesTrend(eq(noGold), any(), any())).thenReturn(List.of(
+                new Object[]{LocalDate.of(2026, 9, 1), new BigDecimal("90000.00"), new BigDecimal("2000")},
+                new Object[]{LocalDate.of(2026, 10, 1), new BigDecimal("51002.46"), new BigDecimal("1200")}));
+        when(legacyRows.findSalesByProductCategory(eq(noGold), any(), any())).thenReturn(List.<Object[]>of(
+                new Object[]{"鸡排", new BigDecimal("100000.00")}, new Object[]{"鸡块", new BigDecimal("41002.46")}));
+        when(legacyRows.findByFactoryIdAndOrderDateBetween(eq(noGold), any(), any())).thenReturn(List.of(
+                legacy(noGold, "华北", "49094.10"), legacy(noGold, "华南", "47018.70"), legacy(noGold, "华东", "44889.66")));
+        Map<String, BigDecimal> upload = new LinkedHashMap<>();
+        upload.put("上海市", new BigDecimal("1798260.60"));
+        upload.put("济南市", new BigDecimal("125098.70"));
+        when(uploads.sumByRegion(eq(noGold), any(), any(), eq(Set.of(5304L)))).thenReturn(upload);
+
+        GoldFinanceClient client = mock(GoldFinanceClient.class);
+        when(client.fetchDataRange(noGold)).thenReturn(GoldDashboardRegionInsightsTest.dataRange(null, null, 0));
+        SalesAnalysisServiceImpl onFlag = goldPrimarySales(new GoldDashboardBuilder(client));
+        SalesAnalysisServiceImpl offFlag = new SalesAnalysisServiceImpl(legacyRows, mock(MetricCalculatorService.class),
+                new GoldDashboardBuilder(mock(GoldFinanceClient.class)));
+
+        DashboardResponse expected = dashboard(offFlag).getExecutiveDashboardForRange(noGold, START, END);
+        DashboardResponse resp = dashboard(onFlag).getExecutiveDashboardForRange(noGold, START, END);
+
+        assertFalse(expected.getCharts().isEmpty(), "legacy baseline must have charts: " + expected.getCharts().keySet());
+        assertEquals(expected.getKpiCards(), resp.getKpiCards());
+        assertEquals(expected.getCharts(), resp.getCharts());
+        assertEquals(expected.getRankings(), resp.getRankings());
+        List<RankingItem> ranking = resp.getRankings().get("region");
+        assertEquals(5, ranking.size(), "3 legacy regions + 2 upload regions: " + ranking);
+        assertEquals(new BigDecimal("2064361.76"), GoldDashboardRegionInsightsTest.sum(ranking));
+        assertFalse(resp.getAiInsights().stream().anyMatch(i -> String.valueOf(i.getMessage()).contains("Gold 日汇总")),
+                "no Gold empty-state message for a factory that is not on Gold: " + resp.getAiInsights());
+        verify(client, never()).fetchFinanceSummary(anyString(), any(), any(), anyInt());
+    }
+
     @Test
     void nonGoldPrimaryKeepsLegacyPlusUploadRanking() {
-        SalesAnalysisService sales = mock(SalesAnalysisService.class); // servesGoldPrimary() → false
+        SalesAnalysisService sales = mock(SalesAnalysisService.class); // servesGoldPrimary(id) → false
         when(sales.getSalesOverview(anyString(), any(), any())).thenReturn(DashboardResponse.builder()
                 .kpiCards(List.of()).charts(new LinkedHashMap<>()).rankings(new LinkedHashMap<>())
                 .aiInsights(List.of()).build());

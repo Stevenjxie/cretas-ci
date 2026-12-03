@@ -126,7 +126,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
         // hits this method, so flipping SMARTBI_GOLD_READ_PRIMARY_ENABLED=true
         // makes both pages show Silver+Gold-backed KPIs for tenants with POS
         // data in Silver. Legacy path still serves when Gold is empty or fails.
-        if (servesGoldPrimary()) {
+        if (servesGoldPrimary(factoryId)) {
             try {
                 // Apr 25 Phase B4: Dashboard 经营驾驶舱 charts (sales_trend +
                 // category_distribution) were empty for restaurant tenants
@@ -846,8 +846,9 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
     }
 
     @Override
-    public boolean servesGoldPrimary() {
-        return goldReadPrimaryEnabled && goldDashboardBuilder != null;
+    public boolean servesGoldPrimary(String factoryId) {
+        // Global switch AND this factory has Gold rows (agg_daily); see GoldDashboardBuilder#hasGoldData.
+        return goldReadPrimaryEnabled && goldDashboardBuilder != null && goldDashboardBuilder.hasGoldData(factoryId);
     }
 
     /**

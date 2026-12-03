@@ -46,6 +46,7 @@ public class GoldDashboardRegionInsightsTest {
 
     public static GoldFinanceClient fixtureClient(int storeCount) throws Exception {
         GoldFinanceClient client = mock(GoldFinanceClient.class);
+        when(client.fetchDataRange(FACTORY)).thenReturn(dataRange("2026-08-01", "2026-11-01", 4));
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("total_revenue", 2234676.5);
         summary.put("bill_count", 707);
@@ -64,6 +65,15 @@ public class GoldDashboardRegionInsightsTest {
         when(client.fetchTopProducts(eq(FACTORY), eq(START), eq(END), anyInt())).thenReturn(Map.of("top_products", List.of(
                 product("鸡排", 1200000.0), product("鸡块", 600000.0), product("鸡翅", 434676.5))));
         return client;
+    }
+
+    /** Gold /data-range answer; null dates and 0 days mean the factory has no agg_daily rows. */
+    public static Map<String, Object> dataRange(String min, String max, int days) {
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("min_date", min);
+        r.put("max_date", max);
+        r.put("day_count", days);
+        return r;
     }
 
     private static Map<String, Object> store(String name, double revenue) {
@@ -165,5 +175,27 @@ public class GoldDashboardRegionInsightsTest {
         assertTrue(resp.getAiInsights().isEmpty(),
                 "one store, one day, one product and no previous period support no insight: " + resp.getAiInsights());
         assertEquals(1, resp.getRankings().get("region").size());
+    }
+
+    @Test
+    void goldPresenceCacheSwitchesABackfilledFactoryWithinOneMinute() throws Exception {
+        GoldFinanceClient client = mock(GoldFinanceClient.class);
+        when(client.fetchDataRange("LIUSHANMEN"))
+                .thenReturn(dataRange(null, null, 0))
+                .thenReturn(dataRange("2026-08-08", "2026-11-05", 90))
+                .thenReturn(dataRange(null, null, 0));
+        GoldDashboardBuilder builder = new GoldDashboardBuilder(client);
+        long[] now = {0L};
+        builder.clock = () -> now[0];
+
+        assertEquals(false, builder.hasGoldData("LIUSHANMEN"));
+        now[0] = GoldDashboardBuilder.NO_GOLD_TTL_MS - 1;
+        assertEquals(false, builder.hasGoldData("LIUSHANMEN"), "'no Gold' is cached for under a minute");
+        now[0] = GoldDashboardBuilder.NO_GOLD_TTL_MS;
+        assertEquals(true, builder.hasGoldData("LIUSHANMEN"), "backfilled factory switches once the short TTL ends");
+        now[0] += GoldDashboardBuilder.HAS_GOLD_TTL_MS - 1;
+        assertEquals(true, builder.hasGoldData("LIUSHANMEN"), "'has Gold' is cached for the long TTL");
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.times(2)).fetchDataRange("LIUSHANMEN");
+        assertTrue(GoldDashboardBuilder.NO_GOLD_TTL_MS <= 5 * 60_000L);
     }
 }

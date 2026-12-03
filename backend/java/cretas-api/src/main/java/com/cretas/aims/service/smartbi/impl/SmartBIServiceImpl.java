@@ -285,7 +285,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         final DateRange finalRange = range;
         // LSMDEMO-SALES-TREND-1203: Gold 主读工厂的区域排名只取 Gold (与销售趋势同源, 由 Gold 销售概览的
         // rankings.region 给出); 旧表 + 上传合并口径只留给非 Gold 主读工厂。其它页面的 getRegionRanking 不受影响。
-        final boolean goldPrimary = salesService.servesGoldPrimary();
+        final boolean goldPrimary = salesService.servesGoldPrimary(factoryId);
         Executor localizedDashboardExecutor = task -> dashboardExecutor.execute(RequestLocaleContext.capture(task));
         CompletableFuture<DashboardResponse> salesFuture = CompletableFuture.supplyAsync(
                 () -> {

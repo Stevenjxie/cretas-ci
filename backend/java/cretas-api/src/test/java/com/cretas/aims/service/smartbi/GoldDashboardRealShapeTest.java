@@ -36,14 +36,14 @@ import static org.mockito.Mockito.when;
  * nothing in the previous period. Both the data range and the one-year range must show the trend, a region ranking
  * equal to the trend total, and more than 3 insights.
  */
-class GoldDashboardRealShapeTest {
+public class GoldDashboardRealShapeTest {
 
-    private static final String FACTORY = "LSMDEMO";
-    private static final LocalDate DATA_START = LocalDate.of(2026, 8, 8);
-    private static final LocalDate DATA_END = LocalDate.of(2026, 11, 5);
-    private static final LocalDate YEAR_START = LocalDate.of(2025, 12, 3);
-    private static final LocalDate YEAR_END = LocalDate.of(2026, 12, 3);
-    private static final BigDecimal TOTAL = new BigDecimal("141002.46");
+    public static final String FACTORY = "LSMDEMO";
+    public static final LocalDate DATA_START = LocalDate.of(2026, 8, 8);
+    public static final LocalDate DATA_END = LocalDate.of(2026, 11, 5);
+    public static final LocalDate YEAR_START = LocalDate.of(2025, 12, 3);
+    public static final LocalDate YEAR_END = LocalDate.of(2026, 12, 3);
+    public static final BigDecimal TOTAL = new BigDecimal("141002.46");
 
     /** Per-month (first day, day count, total in cents); each month spread evenly, remainder on its last day. */
     private static List<Map<String, Object>> dailyPoints() {
@@ -66,8 +66,10 @@ class GoldDashboardRealShapeTest {
         return points;
     }
 
-    private static GoldFinanceClient client(LocalDate start, LocalDate end) throws Exception {
+    public static GoldFinanceClient client(LocalDate start, LocalDate end) throws Exception {
         GoldFinanceClient client = mock(GoldFinanceClient.class);
+        when(client.fetchDataRange(FACTORY)).thenReturn(
+                GoldDashboardRegionInsightsTest.dataRange("2026-08-08", "2026-11-05", 90));
         // Any other range (the previous period) has no Gold revenue.
         when(client.fetchFinanceSummary(anyString(), any(), any(), anyInt()))
                 .thenReturn(Map.of("total_revenue", 0.0, "bill_count", 0, "store_count", 0));
