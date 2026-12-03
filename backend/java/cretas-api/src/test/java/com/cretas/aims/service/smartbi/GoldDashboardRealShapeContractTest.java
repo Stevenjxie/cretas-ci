@@ -15,9 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.byCategory;
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.sum;
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.trendTotal;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.byCategory;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.sum;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.trendTotal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
  * nothing in the previous period. Both the data range and the one-year range must show the trend, a region ranking
  * equal to the trend total, and more than 3 insights.
  */
-public class GoldDashboardRealShapeTest {
+public class GoldDashboardRealShapeContractTest {
 
     public static final String FACTORY = "LSMDEMO";
     public static final LocalDate DATA_START = LocalDate.of(2026, 8, 8);
@@ -69,7 +69,7 @@ public class GoldDashboardRealShapeTest {
     public static GoldFinanceClient client(LocalDate start, LocalDate end) throws Exception {
         GoldFinanceClient client = mock(GoldFinanceClient.class);
         when(client.fetchDataRange(FACTORY)).thenReturn(
-                GoldDashboardRegionInsightsTest.dataRange("2026-08-08", "2026-11-05", 90));
+                GoldDashboardRegionInsightsContractTest.dataRange("2026-08-08", "2026-11-05", 90));
         // Any other range (the previous period) has no Gold revenue.
         when(client.fetchFinanceSummary(anyString(), any(), any(), anyInt()))
                 .thenReturn(Map.of("total_revenue", 0.0, "bill_count", 0, "store_count", 0));
