@@ -194,6 +194,12 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         preview.put("expectedNodeId", c.expectedNodeId());
         preview.put("nodeLabel", nodeLabel);
         preview.put("action", c.action().name());
+        // APPROVAL-INTENT-PERM-1203: 改前值 (PreviewStateRecheck 按 current* 键比对)。没有它 /ai-intents/confirm 一律
+        // 「无法核对」(CONFIRM_NOT_SUPPORTED), web 工作台预览后点确认永远执行不了; 有它则预览之后实例被别人推进 / 结束
+        // 时确认会如实拒绝并要求重新预览。
+        preview.put("currentStatus", instance.getStatus() != null ? instance.getStatus().name() : null);
+        preview.put("currentNodeIds", instance.getCurrentNodeIds() == null ? List.of()
+                : instance.getCurrentNodeIds().stream().sorted().toList());
         if (c.notes() != null) {
             preview.put("notes", c.notes());
         }
@@ -261,12 +267,45 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         if (actorId == null) {
             throw new BusinessException(401, "无 userId 上下文, 无法记录审批人");
         }
-        // 3. 载入实例并校验
+        // 2a. APPROVAL-INTENT-PERM-1203 (P1): 本工具只认「本厂员工账号」这一种执行主体, 且编号就是上下文里的操作人。
+        //     平台账号 (hasFactoryBypass 可进任何工厂) 的编号和工厂 users 是两张表、数值可以相同; 不拦的话下面按
+        //     (id, factoryId) 查 users 会借到同号工厂员工的角色。必须在查账号之前。
+        Long subjectId;
+        try {
+            subjectId = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        } catch (BusinessException e) {
+            throw notFactoryEmployee();
+        }
+        if (!actorId.equals(subjectId)) {
+            throw notFactoryEmployee();
+        }
+
+        // 3. 必须是本厂在职账号 (角色读账号, 不用上下文里的角色字符串)。P2-2: 身份与处理人判定都在 404 / 409 之前,
+        //    旁人拿不到「这张单存不存在之外」的任何状态。
+        User actor = userRepository.findByIdAndFactoryId(actorId, factoryId)
+                .filter(user -> Boolean.TRUE.equals(user.getIsActive()))
+                .orElseThrow(() -> new BusinessException(403, "当前账号不是本工厂的在职账号，不能审批")
+                        .withCode("OA_TASK_FORBIDDEN"));
+        String actorRole = actor.getRoleCode();
+
+        // 4. 载入实例并校验
         ApprovalWorkflowInstance instance = instanceRepository.findById(instanceId)
                 .orElseThrow(() -> new BusinessException(404, "工作流实例不存在: " + instanceId));
 
         if (!factoryId.equals(instance.getFactoryId())) {
             throw new BusinessException(403, "工作流实例不属于当前工厂");
+        }
+
+        log.info("approval_action_execute - factoryId={}, instanceId={}, actorId={}, actorRole={}, action={}",
+                factoryId, instanceId, actorId, actorRole, action);
+        // 4a. 处理人 (APPROVAL-INTENT-PERM-1203): 这一步就是本工具的授权 (意图配置与工具 RBAC 不再用 system:read_write
+        //     拦它)。预览与执行共用, 非处理人连预览都拿不到。在模块 / 已结束 409 之前 (P2-2): 运行中的单只有当前节点
+        //     处理人才往下走; 已结束的单没有当前节点, 这条流程的参与方才看得到「已结束」, 其余一律 403。
+        boolean handler = instance.getStatus() == ApprovalWorkflowInstance.InstanceStatus.RUNNING
+                ? workflowEngine.canTransition(instance, actor)
+                : workflowEngine.isWorkflowParticipant(instance, actorId, actorRole);
+        if (!handler) {
+            throw notCurrentNodeHandler();
         }
 
         if ("FORCE_INSERT".equals(instance.getModuleCode())) {
@@ -291,26 +330,28 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
             throw new BusinessException(409, hint);
         }
 
-        // 4. 必须是本厂在职账号 (角色读账号, 不用上下文里的角色字符串), 且是当前节点的处理人 ——
-        //    与审批中心接口同一个判定 (WorkflowInstanceController#executeAction)
-        User actor = userRepository.findByIdAndFactoryId(actorId, factoryId)
-                .filter(user -> Boolean.TRUE.equals(user.getIsActive()))
-                .orElseThrow(() -> new BusinessException(403, "当前账号不是本工厂的在职账号，不能审批")
-                        .withCode("OA_TASK_FORBIDDEN"));
-        String actorRole = actor.getRoleCode();
-
-        log.info("approval_action_execute - factoryId={}, instanceId={}, actorId={}, actorRole={}, action={}",
-                factoryId, instanceId, actorId, actorRole, action);
-        if (!workflowEngine.canTransition(instance, actor)) {
-            throw new BusinessException(403, "您不属于当前审批节点的处理角色")
-                    .withCode("OA_TASK_FORBIDDEN")
-                    .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
-        }
-
         // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6 / SEC-APPROVAL-NODE-1201 R2): 只认用户在待审列表看到的节点,
         //    没给就不执行 (不再按「此刻本人负责的节点」补 —— 模型重试漏带时会批到下一级)。
         String expectedNodeId = resolveExpectedNode(instance, getString(params, "expectedNodeId"));
+
+        // 6. 节点精确 (APPROVAL-INTENT-PERM-1203): canTransition 只要「任一」当前节点放行; 并行审批时节点 X 的处理人
+        //    带着节点 Y 来预览会拿到确认卡, 到引擎写入才被拦。这里按引擎写入时同一判据核对 expectedNodeId 这一个节点。
+        if (!workflowEngine.canActAtNode(instance, expectedNodeId, actorId, actorRole)) {
+            throw notCurrentNodeHandler();
+        }
         return new Checked(instanceId, action, notes, actorId, actorRole, instance, expectedNodeId);
+    }
+
+    private static BusinessException notFactoryEmployee() {
+        return new BusinessException(403, "请使用本工厂的员工账号审批，平台账号不能通过 AI 助手审批")
+                .withCode("OA_TASK_FORBIDDEN")
+                .withHint("请由当前审批节点的处理人用本工厂账号登录后审批");
+    }
+
+    private static BusinessException notCurrentNodeHandler() {
+        return new BusinessException(403, "您不属于当前审批节点的处理角色")
+                .withCode("OA_TASK_FORBIDDEN")
+                .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
     }
 
     private Map<String, Object> describeOutcome(String factoryId, String instanceId, ApprovalWorkflowInstance instance,

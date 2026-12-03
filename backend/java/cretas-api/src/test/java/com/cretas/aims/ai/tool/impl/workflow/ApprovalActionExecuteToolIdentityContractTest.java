@@ -161,6 +161,10 @@ class ApprovalActionExecuteToolIdentityContractTest {
         context.put("factoryId", FACTORY);
         context.put("userId", userId);
         context.put("userRole", contextRole);
+        // APPROVAL-INTENT-PERM-1203: 工具只认本厂员工主体 (生产里由 JwtAuthInterceptor / 执行上下文给)
+        if (userId instanceof Long id) {
+            context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, id, FACTORY, null));
+        }
         return new ObjectMapper().readTree(
                 tool.execute(ToolCall.of("t1", "approval_action_execute", args), context));
     }
@@ -291,6 +295,44 @@ class ApprovalActionExecuteToolIdentityContractTest {
         verify(instances, never()).save(any());
         verify(history, never()).save(any());
         verify(orders, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("APPROVAL-INTENT-PERM-1203 P2-2: 已结束的实例, 非参与方只拿 403, 不知道它已结束")
+    void endedInstanceIsOnlyForbiddenForNonParticipant() throws Exception {
+        instance = running("PURCHASE_ORDER");
+        instance.setStatus(InstanceStatus.APPROVED);
+        JsonNode result = run(CLERK, "operator", approve(",\"notes\":\"同意\""));
+        assertThat(result.path("success").asBoolean()).as(result.toString()).isFalse();
+        assertThat(result.toString()).contains("您不属于当前审批节点的处理角色").doesNotContain("已结束");
+        verify(instances, never()).save(any());
+        verify(history, never()).save(any());
+        verify(orders, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("APPROVAL-INTENT-PERM-1203 P2-2: 运行中的非采购/销售单, 非处理人只拿 403, 不知道是哪类单")
+    void otherModuleIsOnlyForbiddenForNonHandler() throws Exception {
+        instance = running("QUALITY_DISPOSITION");
+        JsonNode result = run(CLERK, "operator", approve(""));
+        assertThat(result.toString()).contains("您不属于当前审批节点的处理角色").doesNotContain("审批中心或对应业务页面");
+        verify(instances, never()).save(any());
+        verify(history, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("APPROVAL-INTENT-PERM-1203 P1: 平台账号编号恰好等于本厂处理人, 不借用该员工身份")
+    void platformAdminWhoseIdCollidesWithTheHandlerIsRefused() throws Exception {
+        Map<String, Object> context = new HashMap<>();
+        context.put("factoryId", FACTORY);
+        context.put("userId", BUYER_MANAGER);
+        context.put("userRole", "platform_admin");
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, BUYER_MANAGER, null, "platform_admin"));
+        JsonNode result = new ObjectMapper().readTree(
+                tool.execute(ToolCall.of("t-pa", "approval_action_execute", approve(",\"notes\":\"同意\"")), context));
+        assertRefused(result, "平台账号不能通过 AI 助手审批");
+        verify(users, never()).findByIdAndFactoryId(BUYER_MANAGER, FACTORY);
     }
 
     private List<ApprovalHistory> approvalHistory() {
