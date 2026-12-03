@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS ai_intent_approval_action_perm_bak_20261203 (
     backed_up_at            TIMESTAMP    NOT NULL DEFAULT NOW()
 );
 COMMENT ON TABLE ai_intent_approval_action_perm_bak_20261203 IS
-    'V20261202_73 清空审批意图 required_permission / required_roles 前的旧值 (回滚依据, 见迁移头注释); 只增不改';
+    'V20261202_75 清空审批意图 required_permission / required_roles 前的旧值 (回滚依据, 见迁移头注释); 只增不改';
 
 INSERT INTO ai_intent_approval_action_perm_bak_20261203 (id, intent_code, factory_id, old_required_permission, old_required_roles)
 SELECT c.id, c.intent_code, c.factory_id, c.required_permission, c.required_roles::jsonb

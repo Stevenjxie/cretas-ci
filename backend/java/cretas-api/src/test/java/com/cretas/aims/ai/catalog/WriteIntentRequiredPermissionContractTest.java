@@ -35,7 +35,7 @@ class WriteIntentRequiredPermissionContractTest {
      * 且不能同时在迁移里登记 (不留陈旧豁免)。
      */
     static final Map<String, String> EXEMPT = Map.ofEntries(
-            Map.entry("APPROVAL_ACTION_EXECUTE", "授权 = 审批引擎当前节点处理人 (工具 canTransition + canActAtNode, 预览与执行共用); V20261202_73 清空线上手工回填的系统配置码, 不得再登记 (APPROVAL-INTENT-PERM-1203)"),
+            Map.entry("APPROVAL_ACTION_EXECUTE", "授权 = 审批引擎当前节点处理人 (工具 canTransition + canActAtNode, 预览与执行共用); V20261202_75 清空线上手工回填的系统配置码, 不得再登记 (APPROVAL-INTENT-PERM-1203)"),
             Map.entry("CLOCK_IN", "一线打卡默认开放 (FrontlineAiWriteGrantService.DEFAULT_OPEN / V20261101_55); web 打卡是 hr:read_write, 登记会让操作员在 AI 里打不了卡 (#1816 终审 H1)"),
             Map.entry("CLOCK_OUT", "同 CLOCK_IN (#1816 终审 H1)"),
             Map.entry("BATCH_CONSUMPTION_ADJUST", "web 只有 procurement:price:view (看价码), 工具另限超管/权限管理员"),

@@ -112,7 +112,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standal
  * {@link ToolRbacEnforcer} → {@link ToolRbacGuard} → {@link PermissionServiceImpl}) → {@link ToolDispatchService} 预览 / 执行 →
  * {@link ApprovalActionExecuteTool} → {@link PurchaseServiceImpl} (采购单行锁) → {@link WorkflowEngineServiceImpl} (B273c 锁内重读);
  * 意图配置读真表 ({@link IntentConfigManagementServiceImpl} 按厂直查), 确认令牌写真表 ({@link PreviewTokenServiceImpl}),
- * 迁移 V20261202_73 原文在真 PostgreSQL 上执行。桩: 画布定义读取、JWT 解析、识别服务 (只转发到真意图配置服务)、一线开放名单。
+ * 迁移 V20261202_75 原文在真 PostgreSQL 上执行。桩: 画布定义读取、JWT 解析、识别服务 (只转发到真意图配置服务)、一线开放名单。
  *
  * <p>没有 {@code CRETAS_WORKFLOW_PG_URL} 时整类跳过, CI 由 run-with-test-postgres.sh 提供一次性库。
  */
@@ -127,11 +127,12 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
 
     private static final String INTENT = "APPROVAL_ACTION_EXECUTE";
     private static final String OTHER_INTENT = "AIP_NEGATIVE_CONTROL_INTENT";
-    private static final String MIGRATION = "db/flyway/V20261202_73__approval_action_execute_node_handler_auth.sql";
+    private static final String MIGRATION = "db/flyway/V20261202_75__approval_action_execute_node_handler_auth.sql";
     private static final String SYSTEM_CONFIG = "system:read_write";
     private static final String HANDLER_ROLE = "finance_manager";
     private static final String NOT_HANDLER = "您不属于当前审批节点的处理角色";
     private static final String NOT_ACTIVE_HERE = "当前账号不是本工厂的在职账号";
+    private static final String PLATFORM_REFUSED = "平台账号不能通过 AI 助手审批";
 
     @Autowired EntityManager em;
     @Autowired PlatformTransactionManager transactions;
@@ -365,13 +366,17 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         ReflectionTestUtils.setField(executor, "streamTurnCollector", new StreamTurnCollector(null, orchestrator));
         JwtUtil jwt = mock(JwtUtil.class);
         when(jwt.getUserIdFromToken(anyString())).thenAnswer(call -> userOf(call.getArgument(0)));
-        when(jwt.getRoleFromToken(anyString())).thenAnswer(call -> jwtRoles.get(userOf(call.getArgument(0))));
+        when(jwt.getRoleFromToken(anyString())).thenAnswer(call -> {
+            String token = call.getArgument(0);
+            return token.contains("p-") ? "platform_admin" : jwtRoles.get(userOf(token));
+        });
         http = standaloneSetup(new AIIntentConfigController(recognition, executor, null, null, null, jwt, domain))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
     }
 
     private static Long userOf(String token) {
-        return Long.valueOf(token.substring(token.indexOf("u-") + 2));
+        // "u-<id>" 工厂员工令牌, "p-<id>" 平台账号令牌 (编号可与工厂员工相同)
+        return Long.valueOf(token.substring(token.lastIndexOf('-') + 1));
     }
 
     private static <T> T construct(Class<T> type, Map<Class<?>, Object> provided) {
@@ -420,6 +425,11 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
 
     /** web 工作台「预览」: 与 FinanceManagerWorkdesk.vue approvalFlowDeps.preview 同一个请求体。 */
     private JsonNode preview(Long user, String actorFactory, String instanceId) throws Exception {
+        return previewAs(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user, actorFactory,
+                jwtRoles.get(user)), "u-" + user, instanceId);
+    }
+
+    private JsonNode previewAs(AuthenticatedActor actor, String bearer, String instanceId) throws Exception {
         Map<String, Object> toolParams = new LinkedHashMap<>();
         toolParams.put("instanceId", instanceId);
         toolParams.put("action", "APPROVE");
@@ -431,10 +441,8 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         body.put("context", toolParams);
         body.put("skipSlotFilling", true);
         body.put("previewOnly", true);
-        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user, actorFactory,
-                jwtRoles.get(user));
         String raw = http.perform(post("/api/mobile/{factoryId}/ai-intents/execute", factory)
-                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor).header("Authorization", "Bearer u-" + user)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor).header("Authorization", "Bearer " + bearer)
                         .contentType("application/json").content(mapper.writeValueAsString(body)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         return mapper.readTree(raw).path("data");
@@ -500,7 +508,7 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
     }
 
     @Test
-    void migrationClearsTheHandFilledSystemConfigGateOnGlobalAndFactoryRowsAndKeepsABackup() throws Exception {
+    void migrationClearsTheHandFilledSystemConfigGateOnTheSingleIntentRowAndKeepsABackup() throws Exception {
         String[] ids = runningApproval();
         long historyBefore = historyRows(ids[1]);
 
@@ -594,6 +602,26 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         JsonNode response = preview(moved, factory, ids[1]);
         assertPreviewRefused(response, ids[0], ids[1], historyBefore, "PERMISSION_DENIED");
         assertThat(response.path("message").asText()).contains(NOT_ACTIVE_HERE);
+    }
+
+    /**
+     * APPROVAL-INTENT-PERM-1203 P1: 平台账号 (hasFactoryBypass, 写会话准入放它进任何工厂) 的编号恰好等于本厂财务
+     * (当前节点处理人) 的 users.id。迁移清空门槛之后, 工具若按 (id, factoryId) 查 users 就会借到财务的角色出确认卡。
+     */
+    @Test
+    void platformAdminWhoseIdEqualsTheFinanceHandlerIsRefusedAtPreviewWithZeroWrites() throws Exception {
+        applyMigration();
+        String[] ids = runningApproval();
+        long historyBefore = historyRows(ids[1]);
+        assertThat(jdbc.queryForObject("select count(*) from users where id = ? and factory_id = ? and is_active",
+                Long.class, finance, factory)).as("同号的本厂员工真实存在且在职").isOne();
+
+        AuthenticatedActor platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, finance, null,
+                "platform_admin");
+        assertThat(platform.hasFactoryBypass()).as("能跨厂的平台角色").isTrue();
+        JsonNode response = previewAs(platform, "p-" + finance, ids[1]);
+        assertPreviewRefused(response, ids[0], ids[1], historyBefore, "PERMISSION_DENIED");
+        assertThat(response.path("message").asText()).contains(PLATFORM_REFUSED);
     }
 
     @Test

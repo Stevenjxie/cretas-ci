@@ -193,6 +193,15 @@ public interface WorkflowEngineService {
     boolean canActAtNode(ApprovalWorkflowInstance instance, String nodeId, Long actorId, String actorRole);
 
     /**
+     * APPROVAL-INTENT-PERM-1203 (P2-2): 操作人是不是这条审批流<b>任一</b> approval 节点的处理人 (判据同
+     * {@link #canActAtNode}: approverRoles 含角色 / approverUserIds 含 id / 超管), 不看实例状态和当前节点。
+     *
+     * <p>只用于已结束的实例: 那时没有「当前节点」, AI 审批工具靠它决定回「已结束」(参与方) 还是只回 403
+     * (旁人不该知道这张单的状态)。Fail-closed: 没有操作人、流程或节点读不出 → false。
+     */
+    boolean isWorkflowParticipant(ApprovalWorkflowInstance instance, Long actorId, String actorRole);
+
+    /**
      * 时间线 UI — 实例完整历史按时间升序.
      */
     List<ApprovalHistory> getHistory(String factoryId, String instanceId);

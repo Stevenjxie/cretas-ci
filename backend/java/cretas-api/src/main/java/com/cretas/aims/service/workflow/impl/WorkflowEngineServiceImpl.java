@@ -1628,6 +1628,32 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
         }
     }
 
+    @Override
+    public boolean isWorkflowParticipant(ApprovalWorkflowInstance instance, Long actorId, String actorRole) {
+        if (instance == null || actorId == null || actorRole == null || actorRole.isBlank()) {
+            return false;
+        }
+        try {
+            ApprovalWorkflow workflow = workflowService
+                    .getById(instance.getFactoryId(), instance.getWorkflowId())
+                    .orElse(null);
+            if (workflow == null) {
+                return false;
+            }
+            for (ApprovalWorkflowNode n : workflowService.deserializeNodes(workflow.getNodesJson())) {
+                // n 非空: nodeAllowsActor 对 null 放行 (系统动作语义), 这里不能沿用
+                if (n != null && "approval".equals(n.getType()) && nodeAllowsActor(n, actorId, actorRole)) {
+                    return true;
+                }
+            }
+            return FactoryUserRole.factory_super_admin.name().equals(actorRole);
+        } catch (Exception e) {
+            log.warn("isWorkflowParticipant 评估失败 (fail-closed): instanceId={}, actorId={}, error={}",
+                    instance.getId(), actorId, e.getMessage());
+            return false;
+        }
+    }
+
     // ==================== Internal helpers ====================
 
     /**
