@@ -1592,6 +1592,42 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
         }
     }
 
+    @Override
+    public boolean canActAtNode(ApprovalWorkflowInstance instance, String nodeId, Long actorId, String actorRole) {
+        if (instance == null || nodeId == null || nodeId.isBlank() || actorId == null
+                || actorRole == null || actorRole.isBlank()) {
+            return false;
+        }
+        if (instance.getStatus() != InstanceStatus.RUNNING) {
+            return false;
+        }
+        List<String> currentNodes = instance.getCurrentNodeIds();
+        if (currentNodes == null || !currentNodes.contains(nodeId)) {
+            return false;
+        }
+        try {
+            ApprovalWorkflow workflow = workflowService
+                    .getById(instance.getFactoryId(), instance.getWorkflowId())
+                    .orElse(null);
+            if (workflow == null) {
+                return false;
+            }
+            ApprovalWorkflowNode node = null;
+            for (ApprovalWorkflowNode n : workflowService.deserializeNodes(workflow.getNodesJson())) {
+                if (nodeId.equals(n.getId())) {
+                    node = n;
+                    break;
+                }
+            }
+            // 节点不存在 ⇒ 拒绝 (nodeAllowsActor 对 null 放行, 那是系统动作语义, 这里不能沿用)。
+            return node != null && nodeAllowsActor(node, actorId, actorRole);
+        } catch (Exception e) {
+            log.warn("canActAtNode 评估失败 (fail-closed): instanceId={}, nodeId={}, actorId={}, error={}",
+                    instance.getId(), nodeId, actorId, e.getMessage());
+            return false;
+        }
+    }
+
     // ==================== Internal helpers ====================
 
     /**

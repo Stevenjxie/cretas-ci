@@ -69,6 +69,8 @@ class ApprovalActionExecuteToolForceInsertContractTest {
         UserRepository users = mock(UserRepository.class);
         when(users.findByIdAndFactoryId(1552L, "F006")).thenReturn(Optional.of(approver));
         when(engine.canTransition(instance, approver)).thenReturn(true);
+        // APPROVAL-INTENT-PERM-1203: 工具另按 expectedNodeId 精确核对节点处理人
+        when(engine.canActAtNode(instance, "N1", 1552L, "production_manager")).thenReturn(true);
         when(engine.getInstance("F006", "INST-PURCHASE_ORDER")).thenReturn(Optional.of(instance));
         PurchaseService purchase = mock(PurchaseService.class);
         ApprovalActionExecuteTool tool = tool(instance, engine);

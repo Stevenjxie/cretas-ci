@@ -253,7 +253,10 @@ public class ToolRbacEnforcer {
             Map.entry("scheduled_task_update", Set.of("system:read_write")),
             Map.entry("scheduled_task_delete", Set.of("system:read_write")),
             Map.entry("scheduled_task_toggle", Set.of("system:read_write")),
-            Map.entry("approval_action_execute", Set.of("system:read_write")),
+            // approval_action_execute 不在此表 (APPROVAL-INTENT-PERM-1203): 授权 = 审批引擎「当前节点处理人」判定
+            // (ApprovalActionExecuteTool#check: 本厂在职账号重读 + canTransition + canActAtNode(expectedNodeId),
+            // 预览与执行共用; 引擎写入前 B273c 再重读一次)。system:read_write 是系统配置权限, 财务经理等节点处理人
+            // 本来就没有, 拿它拦会让真正的处理人点预览就 NO_PERMISSION。
 
             // ===== 餐饮 (业态写) =====
             Map.entry("restaurant_sales_plan_create", Set.of("restaurant:read_write")),
