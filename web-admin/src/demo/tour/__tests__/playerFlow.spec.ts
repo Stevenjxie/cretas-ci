@@ -118,8 +118,8 @@ describe('cold start of the first step', () => {
   });
 });
 
-describe('step entered by the previous step's click', () => {
-  it('starts the anchor wait only once the frame shows the step's own route', async () => {
+describe('step entered by a click on the previous step', () => {
+  it('starts the anchor wait only once the frame shows the route of this step', async () => {
     const open = step('sales-order', { route: '/sales/shipments', anchor: 'sales.open-order', focus: 'sales.open-order', kind: 'transition', action: { type: 'click' } });
     const delivery = step('sales-delivery', { route: '/sales/orders/:id', anchor: 'sales.delivery-tab', focus: 'sales.delivery-tab', action: { type: 'click' } });
     start([open, delivery]);
