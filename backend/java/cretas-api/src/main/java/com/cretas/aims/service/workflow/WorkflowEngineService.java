@@ -181,6 +181,18 @@ public interface WorkflowEngineService {
     boolean canTransition(ApprovalWorkflowInstance instance, User user);
 
     /**
+     * APPROVAL-INTENT-PERM-1203: 操作人是不是<b>指定的那一个当前节点</b>的处理人 (节点精确, 与
+     * {@link #transitionNode} 写入时的放行判据同一份: approverRoles 含角色, 或 approverUserIds 含 id, 或超管)。
+     *
+     * <p>与 {@link #canTransition} 的区别: canTransition 只要「任一」当前节点放行就 true, 且不认 approverUserIds;
+     * 本方法只看 {@code nodeId} 这一个节点。AI 审批工具在预览和执行前都用它, 保证非处理人连预览都看不到。
+     *
+     * <p>Fail-closed: 实例非 RUNNING、nodeId 不在 currentNodeIds、节点不存在、没有操作人、配置读不出 → false。
+     * 调用方负责先把操作人按 (id, factoryId) 重读成「此刻在职」的角色再传进来。
+     */
+    boolean canActAtNode(ApprovalWorkflowInstance instance, String nodeId, Long actorId, String actorRole);
+
+    /**
      * 时间线 UI — 实例完整历史按时间升序.
      */
     List<ApprovalHistory> getHistory(String factoryId, String instanceId);

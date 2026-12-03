@@ -194,6 +194,12 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         preview.put("expectedNodeId", c.expectedNodeId());
         preview.put("nodeLabel", nodeLabel);
         preview.put("action", c.action().name());
+        // APPROVAL-INTENT-PERM-1203: 改前值 (PreviewStateRecheck 按 current* 键比对)。没有它 /ai-intents/confirm 一律
+        // 「无法核对」(CONFIRM_NOT_SUPPORTED), web 工作台预览后点确认永远执行不了; 有它则预览之后实例被别人推进 / 结束
+        // 时确认会如实拒绝并要求重新预览。
+        preview.put("currentStatus", instance.getStatus() != null ? instance.getStatus().name() : null);
+        preview.put("currentNodeIds", instance.getCurrentNodeIds() == null ? List.of()
+                : instance.getCurrentNodeIds().stream().sorted().toList());
         if (c.notes() != null) {
             preview.put("notes", c.notes());
         }
@@ -301,16 +307,28 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
 
         log.info("approval_action_execute - factoryId={}, instanceId={}, actorId={}, actorRole={}, action={}",
                 factoryId, instanceId, actorId, actorRole, action);
+        // APPROVAL-INTENT-PERM-1203: 这一步就是本工具的授权 (意图配置与工具 RBAC 不再用 system:read_write 拦它)。
+        // 预览与执行共用, 非处理人连预览都拿不到, 不是到确认才被拦。
         if (!workflowEngine.canTransition(instance, actor)) {
-            throw new BusinessException(403, "您不属于当前审批节点的处理角色")
-                    .withCode("OA_TASK_FORBIDDEN")
-                    .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
+            throw notCurrentNodeHandler();
         }
 
         // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6 / SEC-APPROVAL-NODE-1201 R2): 只认用户在待审列表看到的节点,
         //    没给就不执行 (不再按「此刻本人负责的节点」补 —— 模型重试漏带时会批到下一级)。
         String expectedNodeId = resolveExpectedNode(instance, getString(params, "expectedNodeId"));
+
+        // 6. 节点精确 (APPROVAL-INTENT-PERM-1203): canTransition 只要「任一」当前节点放行; 并行审批时节点 X 的处理人
+        //    带着节点 Y 来预览会拿到确认卡, 到引擎写入才被拦。这里按引擎写入时同一判据核对 expectedNodeId 这一个节点。
+        if (!workflowEngine.canActAtNode(instance, expectedNodeId, actorId, actorRole)) {
+            throw notCurrentNodeHandler();
+        }
         return new Checked(instanceId, action, notes, actorId, actorRole, instance, expectedNodeId);
+    }
+
+    private static BusinessException notCurrentNodeHandler() {
+        return new BusinessException(403, "您不属于当前审批节点的处理角色")
+                .withCode("OA_TASK_FORBIDDEN")
+                .withHint("请由当前审批节点的处理人审批，或请工厂管理员在审批流模板里把你的岗位加入当前审批节点");
     }
 
     private Map<String, Object> describeOutcome(String factoryId, String instanceId, ApprovalWorkflowInstance instance,
