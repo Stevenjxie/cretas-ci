@@ -732,7 +732,9 @@ class SafetyTest(unittest.TestCase):
             toast = Mock(return_value="shown")
             missing = {"exit_code": 2, "expected_business_date": "2026-12-04", "daily_sample_missing": True,
                        "daily_status": {"run_id": "a" * 32, "stage": "read_only_preflight",
-                                        "reason": "ReadbackUnavailable: Windows readback relay unavailable"}}
+                                        "reason": "ReadbackUnavailable: Windows readback relay interrupted"},
+                       "status": {"run_id": "b" * 32, "mode": "preflight", "exit_code": 2,
+                                  "reason": "ReadbackUnavailable: Windows readback relay unavailable"}}
             delivery = alerts.deliver(dict(missing), state, notices, toast=toast, now=now)
             self.assertIn("rc=2", delivery["line"])
             self.assertIn("relay unavailable", delivery["line"])

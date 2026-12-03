@@ -91,9 +91,12 @@ def notice_text(snapshot, now):
     daily = snapshot.get("daily_status") or {}
     reason = snapshot.get("reason") or daily.get("reason") or (
         "no execute row for the expected business date" if snapshot.get("daily_sample_missing") else "see status")
+    latest = snapshot.get("status") or {}
+    last = (f"；最新一次 {latest.get('mode')} run {str(latest.get('run_id', '-'))[:8]} rc={latest.get('exit_code')} "
+            f"{latest.get('reason', '')}" if latest and latest.get("run_id") != daily.get("run_id") else "")
     return (f"- {now:%Y-%m-%d %H:%M} | LSMDEMO 日跑告警 → Steve / LSMDEMO 演示批次 | rc={snapshot['exit_code']} "
-            f"业务日 {snapshot.get('expected_business_date', '?')} run {daily.get('run_id', '-')[:8]} "
-            f"stage {daily.get('stage', '-')}: {reason}。详情 {snapshot.get('status_path', '')}；"
+            f"业务日 {snapshot.get('expected_business_date', '?')} 日跑 run {str(daily.get('run_id', '-'))[:8]} "
+            f"stage {daily.get('stage', '-')}: {reason}{last}。详情 {snapshot.get('status_path', '')}；"
             "日跑 README 有处理办法。")
 
 
@@ -112,7 +115,8 @@ def deliver(snapshot, state_path, notices, *, toast=None, now=None):
     if rc != 0 and (not snapshot.get("pull_failed") or pull_failures >= PULL_FAILURES_BEFORE_NOTICE):
         daily = snapshot.get("daily_status") or {}
         key = "|".join(("pull" if snapshot.get("pull_failed") else str(rc),
-                        snapshot.get("expected_business_date") or f"{now:%Y-%m-%d}", daily.get("run_id", "missing")))
+                        snapshot.get("expected_business_date") or f"{now:%Y-%m-%d}", daily.get("run_id", "missing"),
+                        (snapshot.get("status") or {}).get("run_id", "-")))
         if key not in sent:
             line = notice_text(snapshot, now)
             with notices.open("a", encoding="utf-8") as handle:
