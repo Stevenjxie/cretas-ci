@@ -111,7 +111,7 @@ class DigitalCrewWriteDelegationMvcContractTest {
             AIIntentConfig cfg = intentConfigs.getIntentByCode(F, code).orElseThrow();
             IntentPermissionGate.PermissionCheck check = gate.check(cfg, userId, role);
             if (check.isDenied()) {
-                String msg = "您没有权限执行此操作。需要权限: " + check.requiredPermission() + "，请联系工厂管理员开通。";
+                String msg = IntentTurnSharedSteps.intentPermissionDeniedMessage(cfg, null, writeGuard);
                 return IntentExecuteResponse.builder().intentRecognized(true).intentCode(code)
                         .intentName(cfg.getIntentName()).status("NO_PERMISSION").message(msg).formattedText(msg).build();
             }
