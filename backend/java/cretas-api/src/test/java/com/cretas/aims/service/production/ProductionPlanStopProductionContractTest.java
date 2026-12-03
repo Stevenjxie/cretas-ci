@@ -61,7 +61,7 @@ import static org.mockito.Mockito.*;
 @DisplayName("ProductionPlan 停产 (G3b 存货生产纯状态关闭)")
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-class ProductionPlanStopProductionTest {
+class ProductionPlanStopProductionContractTest {
 
     private static final String FACTORY_ID = "F006";
     private static final String PLAN_ID   = "PP-STOP-1";
