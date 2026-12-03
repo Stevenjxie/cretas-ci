@@ -77,7 +77,10 @@ public class SavedSkillService {
                     .toArray(String[]::new);
             if (codes.length == 0 || !rbacGuard.hasAnyPermission(
                     com.cretas.aims.service.execution.TrustedExecutionContext.principal(factoryId, userId, userRole), codes)) {
-                throw new BusinessException(403, "运行这个 Skill 需要权限：" + required)
+                // 权限码不给用户看 (SSE-DENY-WORDING-1203); 未声明 READ 的按「执行此操作」说
+                throw new BusinessException(403,
+                        com.cretas.aims.service.execution.IntentTurnSharedSteps.permissionDeniedMessage(
+                                !"READ".equalsIgnoreCase(definition.getAccessMode()), definition.getDisplayName()))
                         .withHint("请联系管理员开通该权限");
             }
         }
