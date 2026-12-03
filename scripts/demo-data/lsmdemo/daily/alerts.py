@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -11,6 +12,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+# The daily run starts 02:00 Shanghai; local-model admission may wait up to 30 minutes per attempt.
+EXPECT_TODAY_AFTER = time(4)
+# Same slow vita-prod hop as the relay (3-107 s to open a session on 2026-12-03).
+PULL_CONNECT_SECONDS = 150
+PULL_FAILURES_BEFORE_NOTICE = 3
 LEDGER_FIELDS = ("run_id", "business_date", "batch_count", "chain_count", "elapsed_seconds",
                  "exit_code", "stage", "mode")
 EVIDENCE_FIELDS = ("factory_id", "reason", "server_business_date", "app_clock", "factory_user_id", "smartbi_status",
@@ -56,7 +62,7 @@ def verify(snapshot, *, now=None):
     shanghai = ZoneInfo("Asia/Shanghai")
     local = (now or datetime.now(shanghai)).astimezone(shanghai)
     today = local.date()
-    expected = today if local.time() >= time(23, 56) else today - timedelta(days=1)
+    expected = today if local.time() >= EXPECT_TODAY_AFTER else today - timedelta(days=1)
     daily = next((row for row in reversed(ledger) if row["mode"] == "execute"), None)
     snapshot["daily_status"] = daily
     snapshot["expected_business_date"] = expected.isoformat()
@@ -81,6 +87,72 @@ def verify(snapshot, *, now=None):
     return daily["exit_code"]
 
 
+def notice_text(snapshot, now):
+    daily = snapshot.get("daily_status") or {}
+    reason = snapshot.get("reason") or daily.get("reason") or (
+        "no execute row for the expected business date" if snapshot.get("daily_sample_missing") else "see status")
+    latest = snapshot.get("status") or {}
+    last = (f"；最新一次 {latest.get('mode')} run {str(latest.get('run_id', '-'))[:8]} rc={latest.get('exit_code')} "
+            f"{latest.get('reason', '')}" if latest and latest.get("run_id") != daily.get("run_id") else "")
+    return (f"- {now:%Y-%m-%d %H:%M} | LSMDEMO 日跑告警 → Steve / LSMDEMO 演示批次 | rc={snapshot['exit_code']} "
+            f"业务日 {snapshot.get('expected_business_date', '?')} 日跑 run {str(daily.get('run_id', '-'))[:8]} "
+            f"stage {daily.get('stage', '-')}: {reason}{last}。详情 {snapshot.get('status_path', '')}；"
+            "日跑 README 有处理办法。")
+
+
+def deliver(snapshot, state_path, notices, *, toast=None, now=None):
+    """Hand rc=1/2 to a person once per business day and reason; transient pull failures need three in a row."""
+    now = (now or datetime.now(ZoneInfo("Asia/Shanghai"))).astimezone(ZoneInfo("Asia/Shanghai"))
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    sent = state.get("sent", [])
+    pull_failures = state.get("pull_failures", 0) + 1 if snapshot.get("pull_failed") else 0
+    state.update(pull_failures=pull_failures, checked_at=now.isoformat())
+    snapshot["delivery"] = None
+    rc = snapshot["exit_code"]
+    if rc != 0 and (not snapshot.get("pull_failed") or pull_failures >= PULL_FAILURES_BEFORE_NOTICE):
+        daily = snapshot.get("daily_status") or {}
+        key = "|".join(("pull" if snapshot.get("pull_failed") else str(rc),
+                        snapshot.get("expected_business_date") or f"{now:%Y-%m-%d}", daily.get("run_id", "missing"),
+                        (snapshot.get("status") or {}).get("run_id", "-")))
+        if key not in sent:
+            line = notice_text(snapshot, now)
+            with notices.open("a", encoding="utf-8") as handle:
+                handle.write("\n" + line + "\n")
+            sent = (sent + [key])[-200:]
+            # Persist the key before the toast: a task-limit kill after the append must not resend the line.
+            state["sent"] = sent
+            save_snapshot(state_path, state)
+            snapshot["delivery"] = {"key": key, "notices": str(notices), "line": line,
+                                    "toast": toast(f"LSMDEMO 日跑 rc={rc}", line[2:]) if toast else None}
+        else:
+            snapshot["delivery"] = {"key": key, "already_sent": True}
+    state["sent"] = sent
+    save_snapshot(state_path, state)
+    return snapshot["delivery"]
+
+
+def windows_toast(title, body):
+    """Best-effort desktop toast for the signed-in Windows user; NOTICES.md is the durable channel."""
+    script = (
+        "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;"
+        "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+        "$t=$x.GetElementsByTagName('text');$t.Item(0).InnerText=$env:LSM_TITLE;$t.Item(1).InnerText=$env:LSM_BODY;"
+        "$n=[Windows.UI.Notifications.ToastNotification]::new($x);"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+        "'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($n)")
+    try:
+        call = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                              env={**os.environ, "LSM_TITLE": title, "LSM_BODY": body[:600]},
+                              capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return "shown" if call.returncode == 0 else f"powershell exit {call.returncode}"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"unavailable ({type(exc).__name__})"
+
+
 def save_snapshot(path, snapshot):
     path.parent.mkdir(parents=True, exist_ok=True)
     pending = path.with_suffix(".tmp")
@@ -92,27 +164,39 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--ssh", default="ssh")
+    parser.add_argument("--notices", type=Path, help="append-only notice file read by people/organizers")
+    parser.add_argument("--toast", action="store_true", help="also show a Windows desktop toast")
     args = parser.parse_args()
     try:
-        call = subprocess.run([args.ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+        call = subprocess.run([args.ssh, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={PULL_CONNECT_SECONDS}",
                                "-o", "StrictHostKeyChecking=yes", "aurora-mini-pomelox",
                                shlex.join(("/opt/homebrew/bin/python3", "-c", REMOTE))],
-                              capture_output=True, check=True, timeout=25,
+                              capture_output=True, check=True, timeout=PULL_CONNECT_SECONDS + 60,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         snapshot = json.loads(call.stdout)
-        rc = verify(snapshot)
-        snapshot["exit_code"] = rc
-        save_snapshot(args.output, snapshot)
-        return rc
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        try:
-            save_snapshot(args.output, {"exit_code": 2, "factory_id": "LSMDEMO",
-                                       "reason": "Aurora status or ledger unavailable"})
-        except OSError:
-            pass
+    except (OSError, ValueError, subprocess.SubprocessError):
+        snapshot = {"exit_code": 2, "factory_id": "LSMDEMO", "pull_failed": True,
+                    "reason": "Aurora status or ledger unavailable"}
         if sys.stderr is not None:
             print("Aurora LSMDEMO alert pull failed", file=sys.stderr)
-        return 2
+    else:
+        try:
+            snapshot["exit_code"] = verify(snapshot)
+        except (ValueError, KeyError, TypeError) as exc:
+            snapshot = {"exit_code": 2, "factory_id": "LSMDEMO",
+                        "reason": f"Aurora evidence failed verification: {str(exc)[:200]}"}
+    snapshot["status_path"] = str(args.output)
+    if args.notices:
+        try:
+            deliver(snapshot, args.output.with_name(args.output.stem + "-delivery.json"), args.notices,
+                    toast=windows_toast if args.toast else None)
+        except OSError as exc:
+            snapshot["delivery"] = {"error": type(exc).__name__}
+    try:
+        save_snapshot(args.output, snapshot)
+    except OSError:
+        pass
+    return snapshot["exit_code"]
 
 
 if __name__ == "__main__":

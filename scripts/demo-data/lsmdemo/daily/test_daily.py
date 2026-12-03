@@ -553,7 +553,7 @@ class SafetyTest(unittest.TestCase):
 
     def test_alert_pull_keeps_daily_failure_visible_after_preflight(self):
         row = dict.fromkeys(alerts.LEDGER_FIELDS)
-        now = datetime(2026, 11, 28, 3, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 27, 19, tzinfo=timezone.utc)  # 03:00 Shanghai, before the 02:00 run is due
         daily = {**row, "run_id": "a" * 32, "exit_code": 2, "mode": "execute", "business_date": "2026-11-27"}
         probe = {**row, "run_id": "b" * 32, "exit_code": 0, "mode": "preflight", "business_date": "2026-11-28"}
         snapshot = {"ledger": [daily, probe], "status": {**probe, "factory_id": "LSMDEMO"},
@@ -581,7 +581,7 @@ class SafetyTest(unittest.TestCase):
                   "cretas_llm_count": 0, "outside_changes": {"LIUSHANMEN": {"sales_orders": 1}},
                   "write_requests": [{"method": "POST", "target": "LSMDEMO"}]}
         snapshot = {"ledger": [row], "status": status, "daily_evidence": status}
-        now = datetime(2026, 11, 28, 3, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 27, 19, tzinfo=timezone.utc)  # 03:00 Shanghai, before the 02:00 run is due
         self.assertEqual(alerts.verify(snapshot, now=now), 0)
         status["write_requests"][0]["target"] = "LIUSHANMEN"
         with self.assertRaisesRegex(ValueError, "isolation evidence"):
@@ -607,7 +607,8 @@ class SafetyTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(HERE / "alerts.py"), "--output", str(output),
                                      "--ssh", str(Path(directory) / "missing-ssh")], capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 2)
-            self.assertEqual(json.loads(output.read_text(encoding="utf-8")),
+            saved = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual({key: saved[key] for key in ("exit_code", "factory_id", "reason")},
                              {"exit_code": 2, "factory_id": "LSMDEMO", "reason": "Aurora status or ledger unavailable"})
 
     def test_zero_or_wrong_fact_ids_are_rejected(self):
@@ -639,18 +640,149 @@ class SafetyTest(unittest.TestCase):
                 status = json.loads((Path(temp) / f"status-{record['run_id']}.json").read_text())
                 self.assertEqual(status["reason"], "ModelUnavailable: local model inventory unavailable")
 
-    def test_plist_targets_shanghai_23_in_both_aurora_seasons(self):
+    def test_plist_targets_shanghai_02_outside_the_ollama_busy_evening(self):
+        # Ollama on Aurora is held by another workload ~21:00-00:41 Shanghai (12-01/12-02), and
+        # writes must finish the same Shanghai day, so the daily slot is 02:00 Shanghai.
         state = HERE / "state"
         job = plistlib.loads(plistlib.dumps(schedule.plist(sys.executable, HERE / "run.py", state)))
         self.assertEqual(job["ProgramArguments"][-1], "scheduled")
-        self.assertEqual(job["StartCalendarInterval"], [{"Hour": 7, "Minute": 0}, {"Hour": 8, "Minute": 0}])
-        nov27 = datetime(2026, 11, 27, 13, tzinfo=timezone.utc)
-        self.assertEqual(schedule.next_trigger(nov27).isoformat(), "2026-11-28T23:00:00+08:00")
-        for month, local_hour in ((1, 7), (7, 8)):
+        self.assertEqual(job["StartCalendarInterval"], [{"Hour": 10, "Minute": 0}, {"Hour": 11, "Minute": 0}])
+        dec3 = datetime(2026, 12, 3, 1, tzinfo=timezone.utc)
+        self.assertEqual(schedule.next_trigger(dec3).isoformat(), "2026-12-04T02:00:00+08:00")
+        for month, local_hour in ((1, 10), (7, 11)):
             event = schedule.next_trigger(datetime(2027, month, 5, 14, 59, tzinfo=timezone.utc))
-            self.assertEqual(event.hour, 23)
+            self.assertEqual(event.hour, 2)
             self.assertEqual(event.astimezone(schedule.AURORA).hour, local_hour)
-            self.assertEqual(schedule.next_trigger(event), event.replace(day=6))
+            self.assertEqual(schedule.next_trigger(event), event.replace(day=7))
+
+    def test_relay_retries_the_slow_aurora_route_until_the_listener_is_ready(self):
+        launches = []
+
+        class Remote:
+            def __init__(self, argv, **_):
+                launches.append(argv)
+                aurora = "aurora-mini-pomelox" in argv
+                # 12-03: two-hop SSH needed 3-107 s; the first try often closes before READY.
+                ready = aurora and sum("aurora-mini-pomelox" in item for item in launches) >= 3
+                self.stdout = io.BytesIO(b"READY\n" if ready else b"")
+                self.stdin = io.BytesIO()
+                self.returncode = None if ready or not aurora else 255
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.returncode = 0 if self.returncode is None else self.returncode
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -15
+
+            kill = terminate
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(relay.subprocess, "Popen", Remote), \
+                patch.object(relay.time, "sleep"):
+            log = Path(temp) / "relay.log"
+            args = Mock(source="/src", python="/py", ssh="ssh", seconds=60, log=str(log))
+            self.assertEqual(relay.serve(args), 0)
+            aurora = [argv for argv in launches if "aurora-mini-pomelox" in argv]
+            self.assertEqual(len(aurora), 3)
+            self.assertIn("ConnectTimeout=150", aurora[0])
+            events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(events.count("aurora_connect_failed"), 2)
+            self.assertIn("aurora_ready", events)
+
+    def test_busy_ollama_is_waited_for_and_the_guard_reason_is_kept(self):
+        class Busy(Exception):
+            pass
+
+        states = iter(["ollama_busy_or_unknown", "ollama_busy_or_unknown", None])
+
+        def require_empty_ollama():
+            state = next(states)
+            if state:
+                raise Busy(state)
+
+        guard = {"Busy": Busy, "idle_gateway_revision": lambda: "r1", "require_memory": lambda _: None,
+                 "require_empty_ollama": require_empty_ollama}
+        sleeps = []
+        self.assertEqual(model.admit(guard, wait_seconds=600, poll_seconds=30, sleep=sleeps.append), "r1")
+        self.assertEqual(sleeps, [30, 30])
+        always = dict(guard, require_empty_ollama=Mock(side_effect=Busy("ollama_busy_or_unknown")))
+        ticks = iter(range(0, 10_000, 30))
+        with self.assertRaisesRegex(model.ModelUnavailable, "busy after .*ollama_busy_or_unknown"):
+            model.admit(always, wait_seconds=90, poll_seconds=30, sleep=lambda _: None, clock=lambda: next(ticks))
+        audit = []
+        inference = Mock(side_effect=model.ModelUnavailable("local model busy after 1800 s wait: ollama_busy_or_unknown"))
+        with patch.object(model.time, "sleep"), self.assertRaisesRegex(model.ModelUnavailable, "ollama_busy_or_unknown"):
+            model.generate(FRIDAY, CATALOG, [], audit, list_tags=lambda: set(model.MODELS), infer=inference)
+        self.assertTrue(all("ollama_busy_or_unknown" in item["reason"] for item in audit))
+
+    def test_rc2_reaches_the_notice_file_once_and_pull_blips_need_three_in_a_row(self):
+        now = datetime(2026, 12, 4, 5, tzinfo=run.SHANGHAI)
+        with tempfile.TemporaryDirectory() as temp:
+            notices, state = Path(temp) / "NOTICES.md", Path(temp) / "status-delivery.json"
+            notices.write_text("# notices\n", encoding="utf-8")
+            toast = Mock(return_value="shown")
+            missing = {"exit_code": 2, "expected_business_date": "2026-12-04", "daily_sample_missing": True,
+                       "daily_status": {"run_id": "a" * 32, "stage": "read_only_preflight",
+                                        "reason": "ReadbackUnavailable: Windows readback relay interrupted"},
+                       "status": {"run_id": "b" * 32, "mode": "preflight", "exit_code": 2,
+                                  "reason": "ReadbackUnavailable: Windows readback relay unavailable"}}
+            delivery = alerts.deliver(dict(missing), state, notices, toast=toast, now=now)
+            self.assertIn("rc=2", delivery["line"])
+            self.assertIn("relay unavailable", delivery["line"])
+            self.assertEqual(delivery["toast"], "shown")
+            self.assertEqual(alerts.deliver(dict(missing), state, notices, toast=toast, now=now), {
+                "key": delivery["key"], "already_sent": True})
+            self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 1)
+            self.assertIsNone(alerts.deliver({"exit_code": 0}, state, notices, now=now))
+            blip = {"exit_code": 2, "pull_failed": True, "reason": "Aurora status or ledger unavailable"}
+            self.assertIsNone(alerts.deliver(dict(blip), state, notices, now=now))
+            self.assertIsNone(alerts.deliver(dict(blip), state, notices, now=now))
+            self.assertIn("ledger unavailable", alerts.deliver(dict(blip), state, notices, now=now)["line"])
+            self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 2)
+            toast.assert_called_once()
+
+    def test_notice_key_survives_a_kill_during_the_toast(self):
+        # 2026-12-03 08:56: the line reached NOTICES.md, the task was then terminated and the key was lost.
+        now = datetime(2026, 12, 4, 5, tzinfo=run.SHANGHAI)
+        with tempfile.TemporaryDirectory() as temp:
+            notices, state = Path(temp) / "NOTICES.md", Path(temp) / "status-delivery.json"
+            missing = {"exit_code": 2, "expected_business_date": "2026-12-04", "daily_sample_missing": True,
+                       "daily_status": {"run_id": "a" * 32, "stage": "model_plan", "reason": "ModelUnavailable: x"}}
+            with self.assertRaises(KeyboardInterrupt):
+                alerts.deliver(dict(missing), state, notices, toast=Mock(side_effect=KeyboardInterrupt), now=now)
+            self.assertTrue(alerts.deliver(dict(missing), state, notices, now=now)["already_sent"])
+            self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 1)
+
+    def test_gateway_check_rides_the_open_47_session_without_a_new_login(self):
+        # 2026-12-03 09:00, 09:30 and 10:03 executes failed at the gateway step before any write: each opened a
+        # fresh SSH login to 47, whose AuthorizedKeysCommand stalled 1-4 minutes after the signed publickey.
+        stub = "print('{\"gateway_logging\": true}'); print('{\"app_business_date\": \"2026-12-03\"}')"
+        session = subprocess.run([sys.executable, "-c", relay.remote_script(stub)], input=b'{"gateway": true}\n',
+                                 capture_output=True, timeout=60)
+        reply = session.stdout.splitlines()
+        self.assertEqual(len(reply), 1)
+        self.assertEqual(json.loads(reply[0])["exit_code"], 0)
+        pg = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(reply[0] + b"\n"))
+        no_login = Mock(side_effect=AssertionError("fresh SSH login to 47"))
+        with patch("chain.subprocess.run", no_login), patch("relay.subprocess.run", no_login), \
+                patch("relay.subprocess.Popen", no_login):
+            result = relay.respond({"gateway": True}, {}, pg, "ssh")
+        self.assertEqual(json.loads(result["output"]), {"app_business_date": "2026-12-03"})
+        self.assertEqual(pg.stdin.getvalue(), b'{"gateway": true}\n')
+        unsafe = relay.remote_script("print('{\"gateway_logging\": false}'); print('{}')")
+        refused = subprocess.run([sys.executable, "-c", unsafe], input=b'{"gateway": true}\n', capture_output=True,
+                                 timeout=60).stdout.splitlines()[0]
+        with self.assertRaises(DataProblem):
+            relay.respond({"gateway": True}, {}, Mock(stdin=io.BytesIO(), stdout=io.BytesIO(refused + b"\n")), "ssh")
 
 
 class RunExitTest(unittest.TestCase):
@@ -741,6 +873,30 @@ class RunExitTest(unittest.TestCase):
         self.assertNotIn("改名前的客户", status["reason"])
 
     def test_scheduled_same_day_reuses_durable_plan_and_confirmed_documents(self):
+        evidence = self.replay()
+        self.assertEqual(evidence["cretas_llm_count"], 0)
+
+    def test_llm_audit_counts_only_generator_windows_not_usage_since_plan(self):
+        # 11-29: the plan was persisted at t=1, LSMDEMO's own scheduled llm_api.chat ran at t=5,
+        # and the replay came later. That usage is not the generator's; usage during a run still is.
+        usage = []
+
+        def llm_rows(sql, variables=None, database=None):
+            self.assertEqual(database, "smartbi_prod_db")
+            started, ended = int(variables["started"]), int(variables.get("ended", 2**40))
+            points = [int(run.time.time()) if ts == "now" else ts for ts in usage]
+            return [{"kind": "llm_usage", "count": sum(started <= ts <= ended for ts in points)}]
+
+        usage[:] = [5]
+        evidence = self.replay(llm_rows)
+        self.assertEqual(evidence["cretas_llm_count"], 0)
+        window, = evidence["llm_audit_windows"]
+        self.assertLessEqual(window["started"], window["ended"])
+        usage[:] = [5, "now"]  # negative control: a call inside the run window still fails
+        with self.assertRaisesRegex(RuntimeError, "LLM audit did not read back zero"):
+            self.replay(llm_rows)
+
+    def replay(self, llm_rows=None):
         day = date(2026, 11, 29)
         key = "LSM-20261129-01"
         catalog = CATALOG
@@ -793,6 +949,8 @@ class RunExitTest(unittest.TestCase):
             db = Mock()
             db.gateway.return_value = {"app_business_date": day.isoformat()}
             db.rows.return_value = [{"kind": "llm_usage", "count": 0}]
+            if llm_rows:
+                db.rows.side_effect = llm_rows
             stack.enter_context(patch.dict(run.PILOT, {"read_master": Mock(return_value=master)}))
             for module, name, value in (
                 (run, "DEFAULT_STATE", state), (run, "IS_POSIX", True), (run.sys, "platform", "darwin"),
@@ -815,7 +973,7 @@ class RunExitTest(unittest.TestCase):
             no_writes = stack.enter_context(patch.object(DailyTransport, "open", side_effect=AssertionError("HTTP request")))
             no_model = stack.enter_context(patch.object(model, "generate", side_effect=AssertionError("new model plan")))
             evidence = {"run_id": "scheduled", "mode": "scheduled", "chains": [], "model": []}
-            now = datetime(2026, 11, 29, 23, tzinfo=run.SHANGHAI)
+            now = datetime(2026, 11, 29, schedule.DAILY_TIME.hour, tzinfo=run.SHANGHAI)
             args = Mock(mode="scheduled", date=None, state=state)
             self.assertEqual(run.measure_job(args, state, day, now, evidence), "completed")
             no_writes.assert_not_called()
@@ -828,6 +986,7 @@ class RunExitTest(unittest.TestCase):
             self.assertEqual(evidence["write_requests"], [])
             self.assertEqual(evidence["etl"], etl)
             self.assertEqual({file: file.read_bytes() for file in files}, files)
+            return evidence
 
     def test_scheduled_skip_and_invalid_arguments_each_append_once(self):
         def cli(*argv):

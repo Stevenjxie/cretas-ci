@@ -1,6 +1,6 @@
 # LSMDEMO 每日数据
 
-Aurora 于上海时间 23:00 读取 LSMDEMO 在用主数据与前七天摘要。Ollama 允许使用本机 `qwen3.5:27b` 和 `qwen3:14b`，优先使用前者。模型返回的 JSON 经 Schema 和业务校验后才进入执行器。最多三次尝试，并记录每次推理与校验的耗时。模型输出只选择主数据和业务数量，API 路由、权限、审批、库存和会计规则由执行器固定。
+Aurora 于上海时间 02:00（2026-12-03 起；23:00 档与 Aurora 上另一负载占用 Ollama 的 21:00–00:41 重叠）读取 LSMDEMO 在用主数据与前七天摘要。Ollama 允许使用本机 `qwen3.5:27b` 和 `qwen3:14b`，优先使用前者。模型返回的 JSON 经 Schema 和业务校验后才进入执行器。最多三次尝试，并记录每次推理与校验的耗时。模型输出只选择主数据和业务数量，API 路由、权限、审批、库存和会计规则由执行器固定。
 
 沿用 #2319 验收过的六工序、25 kg 投料、250 g/盒链。日计划的出成率是成品净重除以投料重。结算同时记录抽样不合格盒数和合格盒占比。终检只放行合格的成品批。采购覆盖单批需求的 105–120%。领料核对采购收货批号。包装报工按产品 FEFO 分配，允许消耗旧包材。用计划 ID 和报工产出批次 ID 读回实际消耗，逐一核对来源批的实扣量与剩余量。设备告警 API 仅在 LSMDEMO 无启用推送的注册设备时使用。Windows 读数通道是只读的，本运行模式的事件候选只提供设备告警。
 
@@ -15,7 +15,7 @@ Aurora 于上海时间 23:00 读取 LSMDEMO 在用主数据与前七天摘要。
 
 在两台机器部署同一份日跑源码和 #2319 执行器，Aurora 还要求同一检出树中的 `scripts/ops/aurora_chart_gateway.py`。用 Aurora 运行账号的 Python 虚拟环境安装 `requirements.txt`。推理期间检查 F006 套接字和内存压力，F006 开始工作时退出本次推理。
 
-Windows 定时任务于上海时间 22:55 通过现有 `aurora-mini-pomelox` SSH 启动任务专用本地套接字，再通过现有 `aliyun-new` SSH 响应固定 SQL 的只读请求。对照工厂计数和数据库专属对账通过此通道，SmartBI 状态通过产品 API 读取，ETL 后精确事实行由 Windows 查询。Windows 服务命令如下，路径指向 Aurora 中的实际源码与虚拟环境。
+Windows 定时任务于上海时间 01:50（错过则开机后补跑）通过现有 `aurora-mini-pomelox` SSH 启动任务专用本地套接字，再通过现有 `aliyun-new` SSH 响应固定 SQL 的只读请求。对照工厂计数和数据库专属对账通过此通道，SmartBI 状态通过产品 API 读取，ETL 后精确事实行由 Windows 查询。Windows 服务命令如下，路径指向 Aurora 中的实际源码与虚拟环境。
 
 ```text
 python relay.py serve --source <Aurora的daily目录> --python <Aurora的venv/bin/python> --seconds 3600
@@ -31,7 +31,7 @@ python scripts/demo-data/lsmdemo/daily/run.py execute
 python scripts/demo-data/lsmdemo/daily/run.py probe --probe-model-port 1
 ```
 
-在 `America/Los_Angeles` 的 Aurora 上，用同一个 Python 虚拟环境运行 `schedule.py --output <plist-path>`。发布时用 `plutil -lint` 检查该文件，再加载为当前用户图形会话下的 `com.cretas.lsmdemo-daily`。当地冬令时 07:00、夏令时 08:00 对应上海 23:00。plist 注册两个候选小时，进程按上海时间确认当天触发。首个允许执行的上海业务日为 2026-11-28。`schedule.py` 输出下一次业务触发的两地时间。以 `launchctl list com.cretas.lsmdemo-daily` 读回加载状态。
+在 `America/Los_Angeles` 的 Aurora 上，用同一个 Python 虚拟环境运行 `schedule.py --output <plist-path>`。发布时用 `plutil -lint` 检查该文件，再加载为当前用户图形会话下的 `com.cretas.lsmdemo-daily`。当地冬令时 10:00、夏令时 11:00 对应上海 02:00。plist 注册两个候选小时，进程按上海时间确认当天触发。首个允许执行的上海业务日为 2026-11-28。`schedule.py` 输出下一次业务触发的两地时间。以 `launchctl list com.cretas.lsmdemo-daily` 读回加载状态。
 
 ## 验证结果与退出码
 
@@ -42,6 +42,10 @@ python scripts/demo-data/lsmdemo/daily/run.py probe --probe-model-port 1
 冷链缺少提交温度读数并由产品触发超温告警的工厂级 API。考勤缺少可按工厂、员工和当天生成迟到或缺卡异常的 API。现有考勤重检覆盖整月，无法保证每日 0–3 条的限定范围。状态文件记录这两项缺口。下方 PostgreSQL 测试使用临时本地库验证历史事件 SQL，日跑继续只通过产品 API 生成设备告警。
 
 Windows 定时运行 `python alerts.py --output <本地状态文件绝对路径>`，通过同一 SSH 路径拉取 Aurora 的 ledger、最近状态和对应真实日跑的完整对账证据。缺少当天应有样本、读取失败或运行 ID 对不上时返回 2，并更新本地状态。将 Aurora 的 `probe` 指向未监听的本机端口会返回 2，可在两端按同一运行 ID 核对告警。
+
+告警必须送到人：任务加 `--notices C:/Users/Steve/agent-queue/NOTICES.md --toast`。rc=1/2 按「业务日 + 运行 ID + rc」去重，追加一行到 NOTICES.md（organizer 自然醒来时读），并在 Windows 桌面弹通知；拉取本身失败要连续 3 次（30 分钟）才通知，避免 vita-prod 慢跳的瞬断刷屏。去重状态在 `<output>-delivery.json`。上海 04:00 前仍按前一业务日判断。
+
+中继 `relay.py serve` 加 `--log <Windows 本地日志>`：记录连接 Aurora 的每次尝试（最多 5 次，ConnectTimeout 150 s）、47 会话重开、失败语句的首行与 psql 错误尾部；不记录 SQL 正文、变量或行数据。
 
 - `0` 日跑完成并读回当天精确批次事实、所请求的只读预检完成，或定时入口按时间窗口跳过。
 - `1` 已观察到数据校验、对账或链路问题，或请求日志中出现越界写入目标。

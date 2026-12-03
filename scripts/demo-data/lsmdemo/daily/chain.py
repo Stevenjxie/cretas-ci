@@ -485,10 +485,7 @@ def reconcile_packaging_stock(snapshot, live, actual, ids, *, prior=None):
     return evidence
 
 
-def verify_gateway(host, *, ssh="ssh"):
-    command = [ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
-               host, shlex.join(("python3", "-"))]
-    clock_check = r"""
+GATEWAY_CLOCK_CHECK = r"""
 import os, time
 from datetime import datetime, timedelta
 
@@ -511,9 +508,25 @@ if local.utcoffset() != timedelta(hours=8):
     raise SystemExit("Application clock differs from Shanghai")
 print(json.dumps({"app_business_date": local.date().isoformat(), "app_timezone": configured}))
 """
-    result = subprocess.run(command, input=(PILOT["GATEWAY_CHECK"] + clock_check).encode(), capture_output=True, timeout=20)
-    require(result.returncode == 0, "Cannot establish notification policy or application business date")
-    gateway, clock = map(json.loads, result.stdout.splitlines())
+
+
+def gateway_script():
+    """The 47-side check: live notification gateway policy plus the application's business date."""
+    return PILOT["GATEWAY_CHECK"] + GATEWAY_CLOCK_CHECK
+
+
+def parse_gateway(returncode, stdout):
+    require(returncode == 0, "Cannot establish notification policy or application business date")
+    gateway, clock = map(json.loads, stdout.splitlines())
     require(gateway["gateway_logging"] is True,
             "Live notification gateway is unknown or may emit external messages")
     return clock
+
+
+def verify_gateway(host, *, ssh="ssh"):
+    """Stand-alone check over a fresh SSH login. The relay does not use this: see relay.GATEWAY_BRANCH."""
+    command = [ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=120",
+               host, shlex.join(("python3", "-"))]
+    result = subprocess.run(command, input=gateway_script().encode(), capture_output=True, timeout=180,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return parse_gateway(result.returncode, result.stdout.decode("utf-8"))
