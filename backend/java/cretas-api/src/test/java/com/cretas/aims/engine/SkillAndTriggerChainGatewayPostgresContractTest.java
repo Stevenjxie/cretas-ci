@@ -371,9 +371,22 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
             return user.getId().equals(warehouseUser);
         });
 
-        assertThatThrownBy(() -> savedSkills.runRegistered("F-SK", salesUser, "sales_manager",
+        // SSE-DENY-WORDING-1203-r2: 从字面「含 inventory:read」抬到性质 —— 拒绝本身不变 (403、登记的权限不变),
+        // 给人看的话: 有 Skill 的中文名、按只读说「查看此数据」(编排的 Tool 只读, 有效访问模式 READ)、不露任何权限码。
+        // 以库里真实的角色 (user() 建的都是 warehouse_manager) 调: 角色对得上, 才走到「Skill 自己登记的码」那道判定;
+        // 报 sales_manager 会先在 ToolRbacGuard 的角色核对处 fail-closed, 根本问不到权限 (r2 加 verify 时发现)。
+        assertThatThrownBy(() -> savedSkills.runRegistered("F-SK", salesUser, "warehouse_manager",
                 "guarded-materials", Map.of(), null, "guard-1"))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("inventory:read");
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(403))
+                .hasMessage("你没有查看此数据的权限（受限原料）。如需开通请联系管理员。")
+                .hasMessageNotContaining("inventory:read")
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContainPattern("[a-z_]+:(read|write|read_write)\\b"));
+        assertThat(guarded.getRequiredPermission()).as("登记的权限码没改").isEqualTo("inventory:read, warehouse:read");
+        // 原断言「消息含 inventory:read」守的是「判的是这个 Skill 自己登记的码」: 改成直接看判定拿到的码。
+        verify(permissionService).hasAnyPermission(
+                org.mockito.ArgumentMatchers.argThat((User u) -> u != null && u.getId().equals(salesUser)),
+                org.mockito.ArgumentMatchers.eq("inventory:read"), org.mockito.ArgumentMatchers.eq("warehouse:read"));
         assertThat(seenAsUser).isEmpty();
         assertThat(count("tool_execution_audit_events")).isZero();
 

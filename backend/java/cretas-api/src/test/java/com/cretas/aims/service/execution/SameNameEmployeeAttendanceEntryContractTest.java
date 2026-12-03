@@ -197,7 +197,10 @@ class SameNameEmployeeAttendanceEntryContractTest {
 
         String all = r.getMessage() + " | " + r.getFormattedText();
         assertThat(r.getStatus()).isNotIn("SUCCESS", "COMPLETED");
-        assertThat(all).contains("hr:read")
+        // SSE-DENY-WORDING-1203-r2: 从字面「含 hr:read」抬到性质 —— 拒绝照旧 (上面的 status), 话里说清是
+        // 人事的查看权限、不露任何权限码。
+        assertThat(all).contains("人事管理的查看权限")
+                .doesNotContainPattern("[a-z_]+:(read|write|read_write)\\b")
                 .doesNotContain("2 位").doesNotContain("包装车间").doesNotContain("工号 0");
         verify(h.clock, never()).getClockHistory(anyString(), anyLong(), any(), any(), any());
     }
@@ -253,7 +256,10 @@ class SameNameEmployeeAttendanceEntryContractTest {
         IntentExecuteResponse r = h.say("查一下张三这周的考勤", "张三");
 
         assertThat(r.getStatus()).isNotIn("SUCCESS", "COMPLETED");
-        assertThat(r.getMessage() + " | " + r.getFormattedText()).contains("hr:read")
+        // SSE-DENY-WORDING-1203-r2: 从字面「含 hr:read」抬到性质 —— 拒绝照旧 (上面的 status), 话里说清是
+        // 人事的查看权限、不露任何权限码; 也看不出有几个同名的人。
+        assertThat(r.getMessage() + " | " + r.getFormattedText()).contains("人事管理的查看权限")
+                .doesNotContainPattern("[a-z_]+:(read|write|read_write)\\b")
                 .doesNotContain("2 位").doesNotContain("包装车间");
         verify(h.clock, never()).getClockHistory(anyString(), anyLong(), any(), any(), any());
     }
