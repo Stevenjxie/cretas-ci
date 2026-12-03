@@ -109,6 +109,10 @@ public class SupplyChainOrchestrator {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.lineage.LineageEdgeRecorder lineageEdgeRecorder;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     /**
      * doomed-tx 隔离 (2026-08-01 incident) — 见 {@link #expandBomAndCheckMaterialIsolated}.
      * 不用 {@code @Transactional(REQUIRES_NEW)} 私有方法(同类 self-invocation 绕过 AOP 代理不生效),
@@ -963,6 +967,9 @@ public class SupplyChainOrchestrator {
             fg.setWarehouseId(warehouseResolver.resolveWorkshopId(batch.getFactoryId()));
         }
         FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(fg);
+        // B291: 报工完工自动入库 = 生产首次实收。
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, saved.getProducedQuantity(),
+                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT, "PRODUCTION_BATCH", batch.getBatchNumber(), saved.getCreatedBy());
         if (lineageEdgeRecorder != null) {
             java.util.Map<String, Object> meta = new java.util.HashMap<>();
             meta.put("origin", "SUPPLY_CHAIN_ORCHESTRATOR");

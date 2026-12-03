@@ -162,6 +162,7 @@ class ProductionReceiptCostPostgresContractTest {
     @Autowired private com.cretas.aims.repository.inventory.InternalTransferItemRepository transferItems;
     @Autowired private com.cretas.aims.repository.inventory.WarehouseTransferMovementRepository transferMovements;
     @Autowired private com.cretas.aims.service.quality.FactoryRecallService recall;
+    @Autowired private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService inboundLedger;
     @org.springframework.boot.test.mock.mockito.MockBean
     private com.cretas.aims.service.TraceabilityService traceability;
     @org.springframework.boot.test.mock.mockito.MockBean
@@ -170,7 +171,8 @@ class ProductionReceiptCostPostgresContractTest {
     /** B325 F2: 真走召回冻结所需的 bean (两个读取器是包内可见, 按名字扫进来)。 */
     @org.springframework.boot.test.context.TestConfiguration
     @org.springframework.context.annotation.Import({com.cretas.aims.service.impl.LinkArrayServiceImpl.class,
-            com.cretas.aims.service.unit.impl.UnitContractServiceImpl.class})
+            com.cretas.aims.service.unit.impl.UnitContractServiceImpl.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     @org.springframework.context.annotation.ComponentScan(basePackages = "com.cretas.aims.service.quality",
             useDefaultFilters = false, includeFilters = @org.springframework.context.annotation.ComponentScan.Filter(
                     type = org.springframework.context.annotation.FilterType.REGEX,
@@ -193,7 +195,7 @@ class ProductionReceiptCostPostgresContractTest {
     void setUpFixture() {
         entityManager.clear();
         jdbcTemplate.execute("TRUNCATE TABLE production_settlement_output_lines, production_settlements, "
-                + "finished_goods_batches, disposal_records, return_order_items, return_orders, "
+                + "finished_goods_inbound_ledger, finished_goods_batches, disposal_records, return_order_items, return_orders, "
                 + "finished_goods_adjustment_log, product_packaging_specs, product_types, factories, "
                 + "production_batches, recall_actions, recall_events, business_links, "
                 + "sales_delivery_item_batch_allocations, sales_delivery_items, sales_delivery_records, "
@@ -281,6 +283,7 @@ class ProductionReceiptCostPostgresContractTest {
         ReflectionTestUtils.setField(service, "productionSettlementOutputLineRepository", outputLineRepository);
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoodsRepository);
+        ReflectionTestUtils.setField(service, "finishedGoodsInboundLedger", inboundLedger);
         ReflectionTestUtils.setField(service, "productPackagingSpecRepository", packagingSpecs);
         ReflectionTestUtils.setField(service, "productionTransitLedgerRepository", mock(
                 com.cretas.aims.repository.ProductionTransitLedgerRepository.class));
@@ -516,6 +519,14 @@ class ProductionReceiptCostPostgresContractTest {
         assertThat((BigDecimal) firstFgSql.get("produced_quantity")).isEqualByComparingTo("0.01");
         assertThat((BigDecimal) firstFgSql.get("unit_cost")).isEqualByComparingTo("28");
         assertThat(firstFgSql.get("version")).isNotNull();
+        // B291: the first receipt of the output line wrote exactly one PRODUCTION_RECEIPT ledger row
+        assertThat(ledgerRows()).singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("PRODUCTION_RECEIPT");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("0.01");
+            assertThat(row.get("unit")).isEqualTo("kg");
+            assertThat(row.get("source_ref_type")).isEqualTo("PRODUCTION_PLAN");
+            assertThat(row.get("finished_goods_batch_id")).isEqualTo(firstFresh.getId());
+        });
 
         // Change the analysis policy between two real warehouse receipts.
         // Verify the policy save actually took effect and read the same posting and valuation rows again.
@@ -567,6 +578,48 @@ class ProductionReceiptCostPostgresContractTest {
         assertThat((BigDecimal) finalFgSql.get("unit_cost")).isEqualByComparingTo("28");
         assertThat(finalFgSql.get("version")).isNotNull();
         verify(productionCostConsistency, times(2)).assertChangeAllowed(FACTORY_ID, PLAN_ID);
+        // B291: the second receipt on the same batch number is one more row of its own, an append receipt
+        List<Map<String, Object>> rows = ledgerRows();
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(1).get("source_type")).isEqualTo("PRODUCTION_RECEIPT_APPEND");
+        assertThat((BigDecimal) rows.get(1).get("quantity")).isEqualByComparingTo("0.01");
+        assertThat(rows.get(1).get("finished_goods_batch_id")).isEqualTo(fresh.getId());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void ledgerWriteFailureRollsBackTheWarehouseReceipt() {
+        jdbcTemplate.execute("CREATE OR REPLACE FUNCTION b291_fail_ledger() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                + "BEGIN RAISE EXCEPTION 'B291 ledger write forced failure'; END $$");
+        jdbcTemplate.execute("CREATE TRIGGER b291_fail_ledger BEFORE INSERT ON finished_goods_inbound_ledger "
+                + "FOR EACH ROW EXECUTE FUNCTION b291_fail_ledger()");
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        try {
+            RuntimeException failure = assertThrows(RuntimeException.class, () -> transaction.execute(status ->
+                    service.confirmWarehouseReceipt(FACTORY_ID, PLAN_ID, receipt("pg-ledger-fail", "0.01"), 11L)));
+            assertThat(failure).hasStackTraceContaining("B291 ledger write forced failure");
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER IF EXISTS b291_fail_ledger ON finished_goods_inbound_ledger");
+            jdbcTemplate.execute("DROP FUNCTION IF EXISTS b291_fail_ledger()");
+        }
+        entityManager.clear();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM finished_goods_batches WHERE factory_id=? "
+                + "AND batch_number=?", Integer.class, FACTORY_ID, BATCH_NUMBER)).as("no finished goods left").isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT received_quantity FROM production_settlement_output_lines "
+                + "WHERE settlement_id=?", BigDecimal.class, SETTLEMENT_ID)).isNull();
+        assertThat(ledgerRows()).isEmpty();
+        // the same receipt succeeds once the trigger is gone: quantity and exactly one ledger row
+        transaction.execute(status -> service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receipt("pg-ledger-ok", "0.01"), 11L));
+        assertThat(jdbcTemplate.queryForObject("SELECT produced_quantity FROM finished_goods_batches WHERE factory_id=? "
+                + "AND batch_number=?", BigDecimal.class, FACTORY_ID, BATCH_NUMBER)).isEqualByComparingTo("0.01");
+        assertThat(ledgerRows()).hasSize(1);
+    }
+
+    private List<Map<String, Object>> ledgerRows() {
+        return jdbcTemplate.queryForList("SELECT source_type, quantity, unit, source_ref_type, finished_goods_batch_id "
+                + "FROM finished_goods_inbound_ledger WHERE factory_id=? AND batch_number=? AND deleted_at IS NULL "
+                + "ORDER BY id", FACTORY_ID, BATCH_NUMBER);
     }
 
     @Test

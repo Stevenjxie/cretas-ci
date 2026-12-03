@@ -1,4 +1,35 @@
--- B291: register a platform read intent for period inbound-flow totals. Existing intent rows retain their values.
+-- B291: finished-goods inbound ledger + platform read intent for period inbound-flow totals.
+
+-- 1) One row per finished-goods inbound: a new finished-goods batch, or an extra receipt added to an existing
+--    batch. Written in the same transaction as the quantity change (FinishedGoodsInboundLedgerService, MANDATORY).
+--    No backfill: periods before the first row are answered as "not available", never reconstructed.
+CREATE TABLE IF NOT EXISTS finished_goods_inbound_ledger (
+    id                      BIGSERIAL PRIMARY KEY,
+    factory_id              VARCHAR(191)   NOT NULL,
+    finished_goods_batch_id VARCHAR(191)   NOT NULL,
+    batch_number            VARCHAR(64),
+    product_type_id         VARCHAR(191),
+    quantity                NUMERIC(15, 4) NOT NULL,
+    unit                    VARCHAR(20)    NOT NULL,
+    source_type             VARCHAR(40)    NOT NULL,
+    source_ref_type         VARCHAR(50),
+    source_ref_id           VARCHAR(191),
+    occurred_at             TIMESTAMP      NOT NULL,
+    created_by              BIGINT,
+    created_at              TIMESTAMP      NOT NULL DEFAULT NOW(),
+    deleted_at              TIMESTAMP      NULL,
+    CONSTRAINT ck_fgil_quantity_nonzero CHECK (quantity <> 0),
+    CONSTRAINT ck_fgil_source_type CHECK (source_type IN (
+        'PRODUCTION_RECEIPT', 'PRODUCTION_RECEIPT_APPEND', 'OUTSOURCE_RECEIPT', 'SALES_RETURN_IN',
+        'TRANSFER_IN', 'QUARANTINE_IN', 'OPENING', 'MANUAL_CREATE'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fgil_factory_occurred
+    ON finished_goods_inbound_ledger (factory_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_fgil_factory_batch
+    ON finished_goods_inbound_ledger (factory_id, finished_goods_batch_id);
+
+-- 2) Register the platform read intent. Existing intent rows retain their values.
 INSERT INTO ai_intent_configs (
     id, intent_code, intent_name, intent_category, tool_name, description,
     sensitivity_level, priority, is_active, business_type, created_at, updated_at

@@ -849,24 +849,4 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
             @Param("factoryId") String factoryId,
             @Param("finishedGoodsBatchIds") Collection<String> finishedGoodsBatchIds,
             @Param("shipmentIds") Collection<String> shipmentIds);
-
-    /**
-     * B291 入库流水汇总 (只读): 入库时间 created_at 在 [fromTime, toTime) 内的成品批次, 按单位与是否生产入库分组。
-     * 生产入库口径同 {@link #sumProductionOutputByDayAndUnit}: 挂生产计划、非退货入库; 已撤回 (REVERSED) 不计。
-     * 入库数量 = produced_quantity 扣掉入库后记在 finished_goods_adjustment_log 的改动 (after - before), 不是当前余量。
-     * 返回 [unit, productionInbound(boolean), batchCount, inboundQuantity, reconstructedBatchCount]。
-     */
-    @Query(value = "SELECT TRIM(f.unit), (f.production_plan_id IS NOT NULL AND f.return_order_item_id IS NULL), "
-            + "COUNT(*), SUM(f.produced_quantity - COALESCE(l.delta, 0)), COUNT(l.delta) "
-            + "FROM finished_goods_batches f "
-            + "LEFT JOIN (SELECT batch_id, SUM(after_produced - before_produced) AS delta "
-            + "           FROM finished_goods_adjustment_log WHERE factory_id = :factoryId "
-            + "           GROUP BY batch_id) l ON l.batch_id = f.id "
-            + "WHERE f.factory_id = :factoryId AND f.deleted_at IS NULL AND f.status <> 'REVERSED' "
-            + "AND f.created_at >= :fromTime AND f.created_at < :toTime "
-            + "GROUP BY TRIM(f.unit), (f.production_plan_id IS NOT NULL AND f.return_order_item_id IS NULL)",
-            nativeQuery = true)
-    List<Object[]> sumInboundFlowByUnit(@Param("factoryId") String factoryId,
-                                        @Param("fromTime") java.time.LocalDateTime fromTime,
-                                        @Param("toTime") java.time.LocalDateTime toTime);
 }

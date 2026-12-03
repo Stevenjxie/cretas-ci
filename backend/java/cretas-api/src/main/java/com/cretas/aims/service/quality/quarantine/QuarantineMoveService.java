@@ -86,6 +86,10 @@ public class QuarantineMoveService {
     private final FactoryDisciplinePolicy policy;
     private final WarehouseResolver warehouseResolver;
     private final LineageEdgeRecorder lineageEdgeRecorder;
+
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
     private final ApplicationEventPublisher eventPublisher;
     private final FactoryRecallService factoryRecallService;
 
@@ -308,6 +312,9 @@ public class QuarantineMoveService {
         target.setWarehouseId(quarantine);
         target.setRemark("由 " + source.getBatchNumber() + " 移入隔离仓 (调拨单 " + transfer.getTransferNumber() + ")");
         target = finishedGoods.saveAndFlush(target);
+        // B291: 移入隔离仓新批, 记移隔离转入, 不算生产入库; 源批次原来的生产入库流水不动。
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, target, quantity,
+                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.QUARANTINE_IN, "TRANSFER", transfer.getTransferNumber(), userId);
 
         lineageEdgeRecorder.recordFinishedTransferStrict(factoryId, source.getId(), target.getId(), quantity,
                 source.getUnit(), userId, "quarantineMove:" + item.getId());

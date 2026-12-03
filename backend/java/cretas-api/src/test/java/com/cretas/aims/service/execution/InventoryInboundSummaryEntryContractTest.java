@@ -9,11 +9,13 @@ import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.MaterialBatchRepository;
-import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.config.UnitOfMeasurementRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsInboundLedgerRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.inventory.InventoryInboundSummaryService;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,7 +57,7 @@ class InventoryInboundSummaryEntryContractTest {
             .registerModule(new PriceSensitiveJacksonConfig().priceSensitiveJacksonModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final MaterialBatchRepository materialBatches = mock(MaterialBatchRepository.class);
-    private final FinishedGoodsBatchRepository finishedBatches = mock(FinishedGoodsBatchRepository.class);
+    private final FinishedGoodsInboundLedgerRepository ledger = mock(FinishedGoodsInboundLedgerRepository.class);
     private StreamTurnCollectorEntryParityContractTest.Harness harness;
     private AuthenticatedActor actor;
     private MockMvc mvc;
@@ -68,7 +70,8 @@ class InventoryInboundSummaryEntryContractTest {
         actor = harness.actor();
         PriceFieldResponseAdvice priceAdvice = new PriceFieldResponseAdvice();
         summary = register("INVENTORY_INBOUND_PERIOD_SUMMARY",
-                new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, finishedBatches)),
+                new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
+                        new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null))),
                 priceAdvice);
         var jwt = mock(JwtUtil.class);
         when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
@@ -81,9 +84,15 @@ class InventoryInboundSummaryEntryContractTest {
         when(materialBatches.sumInboundFlowBySourceAndUnit(eq(actor.factoryId()), any(), any())).thenReturn(List.of(
                 new Object[]{"PURCHASE_RECEIVE", "kg", false, 3L, new BigDecimal("145.500000"), 1L},
                 new Object[]{"CUSTOMER_MATERIAL_ARRIVAL", "箱", false, 1L, new BigDecimal("10.000000"), 0L}));
-        when(finishedBatches.sumInboundFlowByUnit(eq(actor.factoryId()), any(), any())).thenReturn(List.of(
-                new Object[]{"kg", true, 2L, new BigDecimal("130.0000"), 1L},
-                new Object[]{"箱", true, 1L, new BigDecimal("12.0000"), 0L}));
+        // 成品入库流水: 首次实收 + 追加实收 (同一批 B1) 合计 130 kg / 12 箱; 调拨转入 50 kg 单列不计入。KG 与 kg 归成一行。
+        when(ledger.firstOccurredAt(actor.factoryId())).thenReturn(java.sql.Timestamp.valueOf("2026-01-01 00:00:00"));
+        when(ledger.sumBySourceAndUnit(eq(actor.factoryId()), any(), any())).thenReturn(List.of(
+                new Object[]{"PRODUCTION_RECEIPT", "kg", 2L, new BigDecimal("100.0000")},
+                new Object[]{"PRODUCTION_RECEIPT_APPEND", "KG", 1L, new BigDecimal("30.0000")},
+                new Object[]{"PRODUCTION_RECEIPT", "箱", 1L, new BigDecimal("12.0000")},
+                new Object[]{"TRANSFER_IN", "kg", 1L, new BigDecimal("50.0000")}));
+        when(ledger.batchesByUnit(eq(actor.factoryId()), any(), any(), any())).thenReturn(List.of(
+                new Object[]{"kg", "B1"}, new Object[]{"KG", "B1"}, new Object[]{"kg", "B2"}, new Object[]{"箱", "B3"}));
     }
 
     @AfterEach
@@ -96,7 +105,8 @@ class InventoryInboundSummaryEntryContractTest {
         JsonNode response = execute("本月成品入库总重量是多少公斤？", Map.of());
 
         String text = bodyText(response);
-        assertThat(text).contains("130 kg", "12 箱", "共 3 批").doesNotContain("批次号", "库存金额", "¥");
+        assertThat(text).contains("130 kg", "12 箱", "共 3 批", "另有调拨转入 50 kg")
+                .doesNotContain("批次号", "库存金额", "¥", "180", "不可用");
         assertThat(response.path("status").asText()).isEqualTo("SUCCESS");
         LocalDate[] range = finishedRange();
         assertThat(range[0]).isEqualTo(range[1].withDayOfMonth(1));
@@ -118,7 +128,7 @@ class InventoryInboundSummaryEntryContractTest {
     private LocalDate[] finishedRange() {
         ArgumentCaptor<LocalDateTime> from = ArgumentCaptor.forClass(LocalDateTime.class);
         ArgumentCaptor<LocalDateTime> to = ArgumentCaptor.forClass(LocalDateTime.class);
-        verify(finishedBatches).sumInboundFlowByUnit(eq(actor.factoryId()), from.capture(), to.capture());
+        verify(ledger).sumBySourceAndUnit(eq(actor.factoryId()), from.capture(), to.capture());
         verify(materialBatches, never()).findByFactoryIdAndBatchNumber(any(), any());
         return new LocalDate[]{from.getValue().toLocalDate(), to.getValue().toLocalDate().minusDays(1)};
     }

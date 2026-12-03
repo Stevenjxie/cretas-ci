@@ -439,6 +439,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FinishedGoodsBatchRepository finishedGoodsBatchRepository;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WarehouseResolver warehouseResolver;
 
@@ -9149,6 +9153,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
             }
             FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
+            // B291: 同批号追加实收 = 一笔新的生产入库, 按这一笔的发生时间记流水 (receiptDelta 为 0 不写)。
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, receiptDelta,
+                    com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT_APPEND, "PRODUCTION_PLAN", settlement.getPlanNumber(), receivedBy);
             if (!sameCost(previousUnitCost, batch.getUnitCost())) {
                 if (returnedCostSynchronizationService != null && batch.getUnitCost() != null) {
                     returnedCostSynchronizationService.synchronize(
@@ -9205,6 +9212,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         batch.setCreatedBy(receivedBy != null ? receivedBy : 0L);
         batch.setRemark("Workflow output receipt: " + settlement.getPlanNumber());
         FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, receiptDelta,
+                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT, "PRODUCTION_PLAN", settlement.getPlanNumber(), receivedBy);
         recordProductionToFinishedLineage(saved, receiptDelta, receivedBy, "WORKFLOW_OUTPUT_RECEIPT",
                 output.getReportedBatchNumber());
         return saved;
@@ -9307,6 +9316,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         batch.setCreatedBy(receivedBy != null ? receivedBy : 0L);
         batch.setRemark("生产结单仓库确认入库: " + settlement.getPlanNumber());
         FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, received,
+                com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.PRODUCTION_RECEIPT, "PRODUCTION_PLAN", settlement.getPlanNumber(), receivedBy);
         recordProductionToFinishedLineage(saved, received, receivedBy, "SETTLEMENT_WAREHOUSE_RECEIPT", null);
         publishFinishedGoodsCreatedAfterCommit(plan, saved, received);
         return saved;

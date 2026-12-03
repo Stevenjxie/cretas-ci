@@ -147,7 +147,8 @@ class OutsourceClosedLoopPostgresContractTest {
             FinishedBatchProductionAligner.class, WarehouseResolver.class, QcInspectionPolicy.class,
             ArApServiceImpl.class, QualityReturnOrderServiceImpl.class, MaterialBatchHoldService.class,
             UnitContractServiceImpl.class,
-            com.cretas.aims.service.finance.FinancePaymentReferenceLock.class})
+            com.cretas.aims.service.finance.FinancePaymentReferenceLock.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime {
         /** 会计期间闸不在本测试范围: 一律开放。 */
         @Bean
@@ -322,6 +323,11 @@ class OutsourceClosedLoopPostgresContractTest {
         assertThat((BigDecimal) defect.get("produced_quantity")).isEqualByComparingTo("2");
         assertThat((BigDecimal) defect.get("unit_cost")).isEqualByComparingTo("2.6000");  // 104 / 40
         String goodId = (String) good.get("id");
+        // B291: each outsource output batch writes one OUTSOURCE_RECEIPT row (not production); the replay adds none
+        assertThat(jdbc.queryForList("select source_type || ':' || trim(trailing '.' from trim(trailing '0' from quantity::text))"
+                + " from finished_goods_inbound_ledger where factory_id = ? and finished_goods_batch_id in (?, ?)"
+                + " and deleted_at is null order by quantity desc", String.class, F, goodId, defect.get("id")))
+                .containsExactly("OUTSOURCE_RECEIPT:38", "OUTSOURCE_RECEIPT:2");
         FinishedGoodsPackagingFixture.assertSnapshot(finishedGoods.findById(goodId).orElseThrow(), carton);
         FinishedGoodsPackagingFixture.assertSnapshot(
                 finishedGoods.findById((String) defect.get("id")).orElseThrow(), carton);

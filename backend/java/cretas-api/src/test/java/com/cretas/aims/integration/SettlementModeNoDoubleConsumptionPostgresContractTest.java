@@ -135,7 +135,8 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
             SupplyChainOrchestrator.class, BatchConsumptionServiceImpl.class, MaterialBatchServiceImpl.class,
             FactoryDisciplinePolicy.class, ThresholdResolverServiceImpl.class,
             // #1844: MaterialBatchServiceImpl 建/改批次挂来源个体时必须过真实的 requireLinkable (只依赖 JPA 仓储)
-            com.cretas.aims.service.source.SourceIndividualService.class})
+            com.cretas.aims.service.source.SourceIndividualService.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -435,5 +436,13 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
         } else {
             FinishedGoodsPackagingFixture.assertNoSnapshot(saved.getFirst());
         }
+        // B291: batch completion that auto-creates the finished batch writes one production row (same transaction)
+        assertThat(jdbc.queryForList("select source_type, quantity, source_ref_type from finished_goods_inbound_ledger"
+                + " where factory_id = ? and finished_goods_batch_id = ? and deleted_at is null",
+                F_OFF, saved.getFirst().getId())).singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("PRODUCTION_RECEIPT");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo(saved.getFirst().getProducedQuantity());
+            assertThat(row.get("source_ref_type")).isEqualTo("PRODUCTION_BATCH");
+        });
     }
 }

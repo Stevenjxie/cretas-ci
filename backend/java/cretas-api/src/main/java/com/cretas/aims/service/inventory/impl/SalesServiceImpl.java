@@ -139,6 +139,10 @@ public class SalesServiceImpl implements SalesService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.lineage.LineageEdgeRecorder lineageEdgeRecorder;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     // ==================== 超发上限 (2026-08-28) ====================
 
     /**
@@ -4843,6 +4847,10 @@ public class SalesServiceImpl implements SalesService {
             batch.setWarehouseId(warehouseResolver.resolveFinishedGoodsId(factoryId));
         }
         batch = finishedGoodsBatchRepository.save(batch);
+        // B291: 期初录入 / 手工新建成品批次, 单列, 不算生产入库。
+        com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, batch, batch.getProducedQuantity(),
+                "OPENING".equals(sourceType) ? com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.OPENING : com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.MANUAL_CREATE,
+                "FINISHED_GOODS_BATCH", batch.getBatchNumber(), userId);
 
         // Round 11 T3 — close the FinishedGoodsCreatedEvent gap. Every finished-goods creation
         // path (manual / rework / 期初) is observable to trigger chains. T126 F8: single event

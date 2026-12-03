@@ -178,7 +178,8 @@ class SupplyImpactWorkflowBoxPostgresContractTest {
             SettlementSemiStockingService.class,
             LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
             FinishedBatchProductionAligner.class, LineageGraphAssembler.class, TraceabilityServiceImpl.class,
-            SupplyImpactBoxExposureService.class, InventoryMatchingService.class})
+            SupplyImpactBoxExposureService.class, InventoryMatchingService.class,
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -480,6 +481,18 @@ class SupplyImpactWorkflowBoxPostgresContractTest {
         opening.setPackagingFactor(new BigDecimal("6"));
         FinishedGoodsBatch batch = sales.createOpeningFinishedGoodsBatch(setup.factoryId(), opening, setup.operatorId());
         assertThat(batch.getProductionPlanId()).isNull();
+        // B291: opening entry writes one OPENING row (not production); a manual create writes one MANUAL_CREATE row
+        assertThat(inboundLedger(setup.factoryId(), batch.getId())).containsExactly("OPENING:10");
+        FinishedGoodsBatch manual = new FinishedGoodsBatch();
+        manual.setProductTypeId(setup.productId());
+        manual.setBatchNumber("MANUAL-" + setup.suffix());
+        manual.setProducedQuantity(new BigDecimal("3"));
+        manual.setUnit("盒");
+        FinishedGoodsBatch manualBatch = sales.createFinishedGoodsBatch(setup.factoryId(), manual, setup.operatorId());
+        assertThat(inboundLedger(setup.factoryId(), manualBatch.getId())).containsExactly("MANUAL_CREATE:3");
+        assertThat(jdbc.queryForObject("select count(*) from finished_goods_inbound_ledger where factory_id = ?"
+                + " and source_type like 'PRODUCTION_RECEIPT%'", Long.class, setup.factoryId())).isZero();
+        jdbc.update("update finished_goods_batches set deleted_at = now() where id = ?", manualBatch.getId());
         BatchAllocationDTO allocation = allocationFor(batch);
         String lineId = draft.lineId().toString();
         assertRequiresPackagingConfirmation(setup, lineId, allocation);
@@ -492,6 +505,12 @@ class SupplyImpactWorkflowBoxPostgresContractTest {
         assertThat(sales.shipDelivery(setup.factoryId(), draft.id(), setup.operatorId()).getStatus())
                 .isEqualTo(SalesDeliveryStatus.SHIPPED);
         assertThat(goods.findById(batch.getId()).orElseThrow().getShippedQuantity()).isEqualByComparingTo(FIVE);
+    }
+
+    private List<String> inboundLedger(String factoryId, String batchId) {
+        return jdbc.queryForList("select source_type || ':' || trim(trailing '.' from trim(trailing '0' from quantity::text))"
+                + " from finished_goods_inbound_ledger where factory_id = ? and finished_goods_batch_id = ?"
+                + " and deleted_at is null order by id", String.class, factoryId, batchId);
     }
 
     @Test

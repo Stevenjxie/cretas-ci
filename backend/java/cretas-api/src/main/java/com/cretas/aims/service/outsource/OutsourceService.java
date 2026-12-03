@@ -128,6 +128,10 @@ public class OutsourceService {
     private final ArApTransactionRepository arApTransactionRepository;
     private final LineageEdgeRecorder lineageEdgeRecorder;
 
+    /** B291: 成品入库流水 (每次新建成品批次 / 追加实收在同一事务里写一行)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService finishedGoodsInboundLedger;
+
     @Autowired(required = false)
     private QcReleaseRecordRepository qcReleaseRecordRepository;
     @Autowired(required = false)
@@ -1160,7 +1164,11 @@ public class OutsourceService {
                             FinishedGoodsBatch.Status.AVAILABLE, batchNo));
             fg.setCreatedBy(userId);
             fg.setRemark("委外收货 " + order.getOrderNo() + (defect ? " 不良" : ""));
-            return finishedGoodsBatchRepository.save(fg).getId();
+            FinishedGoodsBatch savedFg = finishedGoodsBatchRepository.save(fg);
+            // B291: 委外收货建成品批次, 单列为委外收货, 不算生产入库。
+            com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedFg, qty,
+                    com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.OUTSOURCE_RECEIPT, "OUTSOURCE_ORDER", order.getOrderNo(), userId);
+            return savedFg.getId();
         }
         MaterialBatch mb = new MaterialBatch();
         mb.setId(UUID.randomUUID().toString());
