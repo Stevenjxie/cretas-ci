@@ -94,6 +94,12 @@ public class QcDeviationHold {
         semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId,
                         batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers, anchorPrefix)
                 .forEach(s -> semiIds.add(s.getId()));
+        // 新锚用完整计划 id (PLAN-ANCHOR-COLLISION-1202): 计划 id 前 8 位后面不是「-」时旧前缀匹配不到新锚, 补扣一遍
+        if (planId != null && !planId.isBlank() && !anchorPrefix.equals("CLK-SEMI-" + planId + "-")) {
+            semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId, Set.of("#NO-BATCH#"),
+                            "CLK-SEMI-" + planId + "-")
+                    .forEach(s -> semiIds.add(s.getId()));
+        }
         semiIds.remove(null);
         // App 半成品行按产品码跨批次累加, 行上 batchId 只是建行批次 ⇒ 出事批次入过账的行也算「这一批」的。
         // 「只扣出事这一批」档下出事批次可能只靠批号认出 (偏离没写生产批次 id): 用 Affected 认出的本批 (+血缘下游) 生产批次去查

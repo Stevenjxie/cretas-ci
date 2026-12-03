@@ -79,3 +79,5 @@ PriceVisibilityFinanceArApTest
 AiTurnStreamWorkerTraceTest
 ToolInvocationEntryWiringTest
 IntentAutoCreateFrozenTest
+# PLAN-ANCHOR-COLLISION-1202: 半成品锚造锚/认锚单测进 PR 快检 (pr-test-selection 棘轮 unselected 1241 > 基线 1240)
+ClerkSemiAnchorsTest

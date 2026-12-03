@@ -1746,6 +1746,83 @@ class ReportReversalMaterializationPostgresContractTest {
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).hasSize(1);
     }
 
+    /**
+     * PLAN-ANCHOR-COLLISION-1202 终审 R-5: 同厂两个计划 id 前 8 位相同, 经真实写入口 (逐道保存 saveRow → postSfiOutput)
+     * 各自产出回料 —— 落在各自的完整 id 锚上、两行, 互不叠加; 旧锚 (前 8 位) 上不产生行。
+     */
+    @Test
+    void twoPlansSharingTheFirstEightCharactersPostStepOutputToSeparateAnchors() {
+        String head = UUID.randomUUID().toString().substring(0, 8);
+        String planA = plan(head + UUID.randomUUID().toString().substring(8));
+        String planB = plan(head + UUID.randomUUID().toString().substring(8));
+        String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(planA, REWORK);
+        assertThat(legacy).as("前提: 旧锚相同")
+                .isEqualTo(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(planB, REWORK));
+
+        String anchorA = produceRework(planA);
+        String anchorB = produceRework(planB);
+
+        assertThat(anchorA).isEqualTo(com.cretas.aims.service.wip.ClerkSemiAnchors.current(planA, REWORK));
+        assertThat(anchorB).isEqualTo(com.cretas.aims.service.wip.ClerkSemiAnchors.current(planB, REWORK))
+                .isNotEqualTo(anchorA);
+        assertThat(balance(anchorA)).isEqualByComparingTo("4");
+        assertThat(balance(anchorB)).isEqualByComparingTo("4");
+        assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, legacy)).isEmpty();
+    }
+
+    /**
+     * 终审 R-3: 同一计划既有修复前的旧锚行、又有修复后的新锚行。删掉旧锚那条逐道录入 → 冲销落在行上记下的旧锚,
+     * 新锚那一行不动 (按当下重新推算只会指向新锚, 会冲错行)。阴性对照: 行上记的是别的计划的锚 ⇒ 409, 什么都不动。
+     */
+    @Test
+    void deletingAStepRowReversesTheAnchorRecordedOnThatRow() {
+        String plan = plan();
+        String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(plan, REWORK);
+        String current = com.cretas.aims.service.wip.ClerkSemiAnchors.current(plan, REWORK);
+        wip.postClerkOutput(FACTORY, legacy, REWORK, new BigDecimal("3"), "kg", null, null, 1, true);
+        savedSfiRow(plan, "old-step", legacy, "3");
+        wip.postClerkOutput(FACTORY, current, REWORK, new BigDecimal("5"), "kg", null, null, 1, true);
+        savedSfiRow(plan, "new-step", current, "5");
+        assertThat(com.cretas.aims.service.wip.ClerkSemiAnchors.resolve(semi, plans, FACTORY, plan, REWORK))
+                .as("前提: 按当下推算指向新锚").isEqualTo(current);
+
+        sheet.deleteRow(FACTORY, plan, "old-step", OPERATOR);
+
+        assertThat(balance(legacy)).as("旧锚那一笔被冲掉").isEqualByComparingTo("0");
+        assertThat(balance(current)).as("新锚那一行不动").isEqualByComparingTo("5");
+
+        String foreign = com.cretas.aims.service.wip.ClerkSemiAnchors.current(plan(), REWORK);
+        wip.postClerkOutput(FACTORY, foreign, REWORK, new BigDecimal("2"), "kg", null, null, 1, true);
+        savedSfiRow(plan, "foreign-step", foreign, "2");
+        assertThatThrownBy(() -> sheet.deleteRow(FACTORY, plan, "foreign-step", OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getErrorCode()).isEqualTo("SFI_ROW_ANCHOR_MISMATCH");
+                    assertThat(error.getActionHint()).contains(foreign);
+                });
+        assertThat(balance(foreign)).isEqualByComparingTo("2");
+        assertThat(balance(current)).isEqualByComparingTo("5");
+    }
+
+    /** 逐道保存后的纯库存行 (SAVED_SFI): 行上记下入库锚; 腌制道 ⇒ 产出成本诚实 null, 冲销只冲量。 */
+    private void savedSfiRow(String plan, String key, String anchor, String qty) {
+        var row = new com.cretas.aims.entity.processentry.ProcessSheetRow();
+        row.setFactoryId(FACTORY);
+        row.setPlanId(plan);
+        row.setProcessCode("B330-CUT");
+        row.setClientRowId(key);
+        row.setBatchNumber(anchor);
+        row.setRowStatus(com.cretas.aims.entity.processentry.ProcessSheetRow.STATUS_SAVED_SFI);
+        row.setRowPayload("""
+                {"clientRowId":"%s","processCode":"B330-CUT","processName":"腌制","productTypeId":"%s","unit":"kg","outputQuantity":%s,"finished":false}
+                """.formatted(key, REWORK, qty));
+        rows.saveAndFlush(row);
+    }
+
+    private BigDecimal balance(String anchor) {
+        return semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, anchor).orElseThrow().computeBalance();
+    }
+
     private Long reportWithLabor(String plan, String key, int workers) {
         var row = finished(key);
         var labor = new LaborSegment();
@@ -1765,10 +1842,14 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     private String plan() {
+        return plan(UUID.randomUUID().toString());
+    }
+
+    private String plan(String id) {
         var plan = new ProductionPlan();
-        plan.setId(UUID.randomUUID().toString());
+        plan.setId(id);
         plan.setFactoryId(FACTORY);
-        plan.setPlanNumber("PLAN-" + plan.getId().substring(0, 8));
+        plan.setPlanNumber("PLAN-" + UUID.randomUUID().toString().substring(0, 8)); // 同前缀两计划不能撞计划号唯一键
         plan.setProductTypeId(PRODUCT);
         plan.setPlannedQuantity(new BigDecimal("10"));
         plan.setPlannedUnit("kg");

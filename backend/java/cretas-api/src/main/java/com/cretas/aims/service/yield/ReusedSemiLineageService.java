@@ -4,7 +4,6 @@ import com.cretas.aims.dto.processentry.ProcessSheetInventoryItem;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.yield.ProductionSummaryDTO;
 import com.cretas.aims.entity.ProductionBatch;
-import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -255,16 +254,13 @@ public class ReusedSemiLineageService {
             return sameOrNull(pid, consumingPlanId);
         }
         // (b) 文员小结锚: CLK-SEMI-{planId8}-{productTypeId8} → 按 planId8 前缀唯一命中
-        String prefix = anchorPlanPrefix(sfi.getIntermediateBatchNo());
-        if (prefix == null) {
-            return null;
+        //     新锚按完整计划 id 认, 旧锚按前 8 位本厂唯一命中才认 (PLAN-ANCHOR-COLLISION-1202)
+        com.cretas.aims.service.wip.ClerkSemiAnchors.Owner owner = com.cretas.aims.service.wip.ClerkSemiAnchors
+                .owner(productionPlanRepository, factoryId, sfi.getIntermediateBatchNo());
+        if (!owner.resolved()) {
+            return null; // 非锚格式 / 无命中 / 多命中 = 歧义, 诚实不接
         }
-        List<ProductionPlan> plans = productionPlanRepository
-                .findByFactoryIdAndIdStartingWith(factoryId, prefix);
-        if (plans == null || plans.size() != 1) {
-            return null; // 无命中或多命中 = 歧义, 诚实不接
-        }
-        return sameOrNull(plans.get(0).getId(), consumingPlanId);
+        return sameOrNull(owner.planId(), consumingPlanId);
     }
 
     /** 自指(来源计划==消费计划)返回 null, 避免把本计划自身原料重复接进分母/递归。 */
@@ -273,21 +269,6 @@ public class ReusedSemiLineageService {
             return null;
         }
         return candidatePlanId;
-    }
-
-    /** 解析锚批号 CLK-SEMI-{planId8}-{productTypeId8} 的 planId8 段; 非锚格式 → null。 */
-    private String anchorPlanPrefix(String intermediateBatchNo) {
-        if (intermediateBatchNo == null || !intermediateBatchNo.startsWith("CLK-SEMI-")) {
-            return null;
-        }
-        String rest = intermediateBatchNo.substring("CLK-SEMI-".length());
-        int dash = rest.indexOf('-');
-        String planId8 = dash >= 0 ? rest.substring(0, dash) : rest;
-        // 占位 00000000 段无意义 (planId 为 null 时的 head8 占位)
-        if (planId8.isEmpty() || "00000000".equals(planId8)) {
-            return null;
-        }
-        return planId8;
     }
 
     /** 复用链前段递归深度上限 (跳数); 超过 → 该分支终止 + note, 防病态数据。 */
