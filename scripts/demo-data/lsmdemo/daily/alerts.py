@@ -122,6 +122,9 @@ def deliver(snapshot, state_path, notices, *, toast=None, now=None):
             with notices.open("a", encoding="utf-8") as handle:
                 handle.write("\n" + line + "\n")
             sent = (sent + [key])[-200:]
+            # Persist the key before the toast: a task-limit kill after the append must not resend the line.
+            state["sent"] = sent
+            save_snapshot(state_path, state)
             snapshot["delivery"] = {"key": key, "notices": str(notices), "line": line,
                                     "toast": toast(f"LSMDEMO 日跑 rc={rc}", line[2:]) if toast else None}
         else:

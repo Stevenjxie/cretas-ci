@@ -750,6 +750,35 @@ class SafetyTest(unittest.TestCase):
             self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 2)
             toast.assert_called_once()
 
+    def test_notice_key_survives_a_kill_during_the_toast(self):
+        # 2026-12-03 08:56: the line reached NOTICES.md, the task was then terminated and the key was lost.
+        now = datetime(2026, 12, 4, 5, tzinfo=run.SHANGHAI)
+        with tempfile.TemporaryDirectory() as temp:
+            notices, state = Path(temp) / "NOTICES.md", Path(temp) / "status-delivery.json"
+            missing = {"exit_code": 2, "expected_business_date": "2026-12-04", "daily_sample_missing": True,
+                       "daily_status": {"run_id": "a" * 32, "stage": "model_plan", "reason": "ModelUnavailable: x"}}
+            with self.assertRaises(KeyboardInterrupt):
+                alerts.deliver(dict(missing), state, notices, toast=Mock(side_effect=KeyboardInterrupt), now=now)
+            self.assertTrue(alerts.deliver(dict(missing), state, notices, now=now)["already_sent"])
+            self.assertEqual(notices.read_text(encoding="utf-8").count("LSMDEMO 日跑告警"), 1)
+
+    def test_gateway_check_outlasts_the_measured_slow_hop_to_47(self):
+        # 2026-12-03 09:00 execute failed at pre_write_stock_check: the gateway ssh to 47 timed out after 20 s
+        # while Windows->aliyun-new sessions measured 5-24 s to open.
+        calls = []
+
+        def fake_run(command, **options):
+            calls.append((command, options))
+            connect = next(int(item.split("=")[1]) for item in command if str(item).startswith("ConnectTimeout="))
+            if connect < 24 or options["timeout"] < 24 + 20:
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return subprocess.CompletedProcess(command, 0, b'{"gateway_logging": true}\n{"app_business_date": "x"}\n')
+
+        with patch("chain.subprocess.run", fake_run):
+            from chain import verify_gateway
+            self.assertEqual(verify_gateway("aliyun-new"), {"app_business_date": "x"})
+        self.assertEqual(len(calls), 1)
+
 
 class RunExitTest(unittest.TestCase):
     def assert_record(self, path, execute, expected):

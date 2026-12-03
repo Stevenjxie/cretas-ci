@@ -486,7 +486,8 @@ def reconcile_packaging_stock(snapshot, live, actual, ids, *, prior=None):
 
 
 def verify_gateway(host, *, ssh="ssh"):
-    command = [ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
+    # Windows->47 sessions took 5-24 s to open on 2026-12-03; 8 s / 20 s failed the 09:00 execute before any write.
+    command = [ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=120",
                host, shlex.join(("python3", "-"))]
     clock_check = r"""
 import os, time
@@ -511,7 +512,7 @@ if local.utcoffset() != timedelta(hours=8):
     raise SystemExit("Application clock differs from Shanghai")
 print(json.dumps({"app_business_date": local.date().isoformat(), "app_timezone": configured}))
 """
-    result = subprocess.run(command, input=(PILOT["GATEWAY_CHECK"] + clock_check).encode(), capture_output=True, timeout=20)
+    result = subprocess.run(command, input=(PILOT["GATEWAY_CHECK"] + clock_check).encode(), capture_output=True, timeout=180)
     require(result.returncode == 0, "Cannot establish notification policy or application business date")
     gateway, clock = map(json.loads, result.stdout.splitlines())
     require(gateway["gateway_logging"] is True,
