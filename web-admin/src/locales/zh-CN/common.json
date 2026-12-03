@@ -581,6 +581,8 @@
   "common.chartinsight.rules.unit.瓶装": "瓶装",
   "common.chartinsight.rules.unit.工时": "工时 | 工时",
   "common.dashboard.amountsHidden": "当前权限下不显示金额",
+  "common.dashboard.customInsightUnavailable": "自定义区间的 AI 洞察暂不可用（服务未开启或出错），请稍后重试",
+  "common.dashboard.customInsightUnavailableWithStatus": "自定义区间的 AI 洞察暂不可用（服务未开启或出错），请稍后重试（HTTP {status}）",
   "common.dashboard.costOnlyPeriods": "{periods} 只有成本、没有收入数据，已从合计和毛利中排除。",
   "common.dashboard.analysis.sales.emptyTitle": "所选期间没有销售数据",
   "common.dashboard.analysis.sales.emptyDesc": "请调整日期范围、统计维度或产品类别后再看。",

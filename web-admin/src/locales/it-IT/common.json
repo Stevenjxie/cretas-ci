@@ -581,6 +581,8 @@
   "common.chartinsight.rules.unit.瓶装": "in bottiglia",
   "common.chartinsight.rules.unit.工时": "ora di lavoro | ore di lavoro",
   "common.dashboard.amountsHidden": "Gli importi non sono visibili con le autorizzazioni attuali",
+  "common.dashboard.customInsightUnavailable": "Gli insight AI per l'intervallo personalizzato non sono disponibili (servizio disattivato o in errore). Riprova più tardi.",
+  "common.dashboard.customInsightUnavailableWithStatus": "Gli insight AI per l'intervallo personalizzato non sono disponibili (servizio disattivato o in errore). Riprova più tardi (HTTP {status}).",
   "common.dashboard.costOnlyPeriods": "I mesi con soli dati sui costi sono esclusi dai totali e dal margine lordo ({periods}).",
   "common.dashboard.analysis.sales.emptyTitle": "Nessun dato di vendita per il periodo selezionato",
   "common.dashboard.analysis.sales.emptyDesc": "Modifica l'intervallo di date, il raggruppamento o la categoria di prodotto e riprova.",

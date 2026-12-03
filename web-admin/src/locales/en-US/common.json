@@ -581,6 +581,8 @@
   "common.chartinsight.rules.unit.瓶装": "bottled",
   "common.chartinsight.rules.unit.工时": "labor hour | labor hours",
   "common.dashboard.amountsHidden": "Amounts are not shown with your current permissions",
+  "common.dashboard.customInsightUnavailable": "AI insights for the custom date range are unavailable (service disabled or failed). Please try again later.",
+  "common.dashboard.customInsightUnavailableWithStatus": "AI insights for the custom date range are unavailable (service disabled or failed). Please try again later (HTTP {status}).",
   "common.dashboard.costOnlyPeriods": "Months with cost data only were excluded from totals and gross profit ({periods}).",
   "common.dashboard.analysis.sales.emptyTitle": "No sales data for the selected period",
   "common.dashboard.analysis.sales.emptyDesc": "Adjust the date range, grouping or product category and look again.",

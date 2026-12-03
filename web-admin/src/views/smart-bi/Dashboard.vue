@@ -150,6 +150,8 @@ const errorMessage = ref('');
 // async LLM call (Python cold-start on first visit of day is 5-10s).
 const insightsLoading = ref(false);
 const insightsTookLong = ref(false);
+// B589: 自定义区间 AI 洞察失败时如实显示(含 HTTP 状态), 与「暂无分析」区分; 月度路径不写入。
+const insightsError = ref<{ status: number | null } | null>(null);
 // Phase 9 Apr 24: live-streaming text from SSE endpoint for the
 // custom-range path. While streaming, shows as a "正在生成..." insight
 // that updates character-by-character; finalizes on done event.
@@ -1236,6 +1238,7 @@ async function loadLLMInsights() {
   const signal = abortController?.signal;
   insightsLoading.value = true;
   insightsTookLong.value = false;
+  insightsError.value = null;
   streamingInsightText.value = '';
   streamingInsightMeta.value = null;
   // Show "冷启中" hint after 5s (typical Python warm ~2s, cold ~8-10s)
@@ -1257,6 +1260,10 @@ async function loadLLMInsights() {
       : `/${factoryId.value}/smart-bi/dashboard/executive/insights?period=month`;
     const res = await get(insightsUrl, { timeout: 120000, signal });
     if (signal?.aborted) return;
+    if (effectiveRange && !res.success) {
+      insightsError.value = { status: null };
+      return;
+    }
     if (res.success && res.data) {
       const raw = res.data as Record<string, unknown>;
       const insights = (raw.data && Array.isArray(raw.data)) ? raw.data : (Array.isArray(raw) ? raw : []);
@@ -1271,6 +1278,11 @@ async function loadLLMInsights() {
     }
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return;
+    if (signal?.aborted) return;
+    if (dateRange.value || fallbackDateRange.value) {
+      const status = (e as { status?: unknown } | null)?.status;
+      insightsError.value = { status: typeof status === 'number' ? status : null };
+    }
     if (import.meta.env.DEV) {
       console.warn('LLM insights load failed (non-critical):', e);
     }
@@ -2190,6 +2202,18 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               </span>
             </div>
           </template>
+          <el-alert
+            v-if="insightsError && !insightsLoading"
+            data-testid="insight-error"
+            type="error"
+            :closable="false"
+            show-icon
+            role="alert"
+            :title="insightsError.status != null
+              ? t('common.dashboard.customInsightUnavailableWithStatus', { status: insightsError.status })
+              : t('common.dashboard.customInsightUnavailable')"
+          />
+
           <!-- Phase 9 Apr 24: live streaming insight text (SSE) — shows chars arriving -->
           <div v-if="streamingInsightText" class="insight-streaming" role="status">
             <el-tag size="small" type="info">
@@ -2251,7 +2275,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               </el-button>
             </div>
           </div>
-          <SmartBIEmptyState v-else type="no-analysis" :show-action="false" />
+          <SmartBIEmptyState v-else-if="!insightsError" type="no-analysis" :show-action="false" />
         </el-card>
       </el-col>
     </el-row>
