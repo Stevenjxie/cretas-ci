@@ -283,6 +283,9 @@ public class SmartBIServiceImpl implements SmartBIService {
         final RequestAttributes capturedAttrs = RequestContextHolder.getRequestAttributes();
 
         final DateRange finalRange = range;
+        // LSMDEMO-SALES-TREND-1203: Gold 主读工厂的区域排名只取 Gold (与销售趋势同源, 由 Gold 销售概览的
+        // rankings.region 给出); 旧表 + 上传合并口径只留给非 Gold 主读工厂。其它页面的 getRegionRanking 不受影响。
+        final boolean goldPrimary = salesService.servesGoldPrimary();
         Executor localizedDashboardExecutor = task -> dashboardExecutor.execute(RequestLocaleContext.capture(task));
         CompletableFuture<DashboardResponse> salesFuture = CompletableFuture.supplyAsync(
                 () -> {
@@ -304,7 +307,9 @@ public class SmartBIServiceImpl implements SmartBIService {
                     }
                 },
                 localizedDashboardExecutor);
-        CompletableFuture<List<RankingItem>> regionRankingFuture = CompletableFuture.supplyAsync(
+        CompletableFuture<List<RankingItem>> regionRankingFuture = goldPrimary
+                ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.supplyAsync(
                 () -> {
                     if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                     try {
@@ -340,7 +345,8 @@ public class SmartBIServiceImpl implements SmartBIService {
             log.error("并行查询异常, 回退到串行: {}", e.getMessage(), e);
             salesDashboard = salesService.getSalesOverview(factoryId, range.getStartDate(), range.getEndDate());
             deptRankings = deptService.getDepartmentRanking(factoryId, range.getStartDate(), range.getEndDate());
-            regionRankings = regionService.getRegionRanking(factoryId, range.getStartDate(), range.getEndDate());
+            regionRankings = goldPrimary ? null
+                    : regionService.getRegionRanking(factoryId, range.getStartDate(), range.getEndDate());
             deptTrendChart = deptService.getDepartmentTrendComparison(factoryId, range.getStartDate(), range.getEndDate(), "WEEK");
         }
 
@@ -349,6 +355,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         if (salesDashboard.getRankings() != null) {
             rankingMap.putAll(salesDashboard.getRankings());
         }
+        // Gold 主读时 rankings.region 只来自 Gold 销售概览 (GoldDashboardBuilder); Gold 为空则不显示, 不补旧表/上传。
         if (deptRankings != null && !deptRankings.isEmpty()) {
             rankingMap.put("department", deptRankings);
         }
