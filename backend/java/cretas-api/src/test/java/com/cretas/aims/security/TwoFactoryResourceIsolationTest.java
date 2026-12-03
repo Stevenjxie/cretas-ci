@@ -109,6 +109,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -866,6 +867,42 @@ class TwoFactoryResourceIsolationTest {
         // 生产 PostgreSQL 存的是 JSON 对象, 这里按对象重写一次, 与生产同形。
         jdbc.update("UPDATE scale_protocol_configs SET frame_format = ? FORMAT JSON WHERE id = ?", frameFormat, id);
         return id;
+    }
+
+    @Test
+    @DisplayName("AI 添加秤型号: 工厂账号被拒且库不变, 平台账号可写 (与控制器写入口同一判定)")
+    void scaleAddModelToolWritesOnlyForPlatform() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.cretas.aims.ai.tool.impl.scale.ScaleAddModelTool tool = new com.cretas.aims.ai.tool.impl.scale.ScaleAddModelTool();
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "scaleBrandModelRepository", scaleBrandModelRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        String suffix = java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String brand = "TB" + suffix;
+        String args = mapper.writeValueAsString(Map.of("brandCode", brand, "modelCode", "M1"));
+        Map<String, Object> ctx = Map.of("factoryId", a.factory, "userId", 1L);
+        long before = scaleBrandModelRepository.count();
+
+        com.fasterxml.jackson.databind.JsonNode refused;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, a.factory, "factory_super_admin"))) {
+            refused = mapper.readTree(tool.execute(
+                    com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), args), ctx));
+        }
+        assertThat(refused.path("success").asBoolean(true)).as("工厂账号添加型号必须被拒: %s", refused).isFalse();
+        assertThat(refused.toString()).contains("仅平台管理员");
+        assertThat(scaleBrandModelRepository.count()).as("被拒时品牌型号库不变").isEqualTo(before);
+        assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isEmpty();
+
+        // 阳性对照: 同一入口、平台身份能写入, 说明上面的「没写」是被身份判定拦下的
+        com.fasterxml.jackson.databind.JsonNode added;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "super_admin"))) {
+            added = mapper.readTree(tool.execute(
+                    com.cretas.aims.ai.dto.ToolCall.of("t2", tool.getToolName(), args), ctx));
+        }
+        assertThat(added.path("success").asBoolean(false)).as("平台账号添加型号应成功: %s", added).isTrue();
+        assertThat(scaleBrandModelRepository.count()).isEqualTo(before + 1);
+        assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isPresent();
     }
 
     @Test
