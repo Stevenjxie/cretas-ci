@@ -69,10 +69,14 @@ export function activateReadOnlyFocus(focus: HTMLElement): void {
   }
 }
 
-/** True once the preview document has resolved a route (or reported that it cannot). */
-export function frameBooted(frame: HTMLIFrameElement | undefined): boolean {
+/**
+ * True once the preview document has resolved the step's own route (or reported that it cannot).
+ * A step entered by the previous step's click waits here while the detail route and its data
+ * load, so the anchor clock does not start on the list page the frame is still showing.
+ */
+export function frameAt(frame: HTMLIFrameElement | undefined, route: string): boolean {
   const state = frame?.contentDocument?.documentElement?.dataset;
-  return Boolean(state?.tourRoute || state?.tourRouteError);
+  return Boolean(state?.tourRouteError || (state?.tourRoute && matchesRoute(route, state.tourRoute)));
 }
 
 /** No marked region is loading and the preview has no request in flight. */
