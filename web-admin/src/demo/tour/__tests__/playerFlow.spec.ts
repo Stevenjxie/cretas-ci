@@ -248,6 +248,32 @@ describe('transition that reloads data', () => {
     await advance(6000);
     expect(api.holding.value).toBe(true);
   });
+
+  it('waits for the reload when the transition is replayed on a fresh frame (manual next)', async () => {
+    const replay = [
+      steps[0],
+      step('bi-hover', { route: '/smart-bi/dashboard', anchor: 'dashboard.region', focus: 'dashboard.region', dataAnchor: 'dashboard.period', requiresData: true }),
+    ];
+    start(replay);
+    await nextTick();
+    // Manual next rebuilds the frame and replays the scene from its first step.
+    void api.go(1, true);
+    await nextTick();
+    await nextTick();
+    // The default period has no data; the click reloads asynchronously.
+    boot('/smart-bi/dashboard', '<button data-tour="dashboard.period" data-tour-action="click" data-tour-data="empty">近 12 个月</button><div data-tour="dashboard.region">-</div>');
+    const button = frameDoc().querySelector('button')!;
+    let clicks = 0;
+    button.addEventListener('click', () => {
+      clicks += 1;
+      setTimeout(() => { button.dataset.tourData = 'loading'; }, 100);
+      setTimeout(() => { button.dataset.tourData = 'ready'; }, 3000);
+    });
+    await runUntil(() => clicks === 1);
+    await runUntil(() => api.phase.value === 'playing');
+    expect(api.index.value).toBe(1);
+    expect(api.denied.value.has('bi-hover')).toBe(false);
+  });
 });
 
 describe('settled page and request tracking', () => {
