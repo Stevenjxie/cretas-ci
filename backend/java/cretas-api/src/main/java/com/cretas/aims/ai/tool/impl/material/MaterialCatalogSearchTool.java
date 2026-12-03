@@ -47,7 +47,22 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
         PageRequest page = new PageRequest();
         page.setPage(Math.max(1, getInteger(params, "page", 1)));
         page.setSize(20);
+        String original = keyword;
+        String strippedFrom = null;
         var results = materials.searchMaterialTypes(factoryId, keyword, page);
+        if (results.getTotalElements() == 0) {
+            // 原词精确查不到时, 再去掉「物料/原料/原材料」这类品类泛词前缀重查 (「物料演示·鲜牛腱」→「演示·鲜牛腱」)。
+            // 先用原词是为了不误伤名字本身以「物料」开头的档案。
+            String stripped = withoutGenericCategoryPrefix(keyword);
+            if (!stripped.equals(keyword)) {
+                var retry = materials.searchMaterialTypes(factoryId, stripped, page);
+                if (retry.getTotalElements() > 0) {
+                    results = retry;
+                    keyword = stripped;
+                    strippedFrom = original;
+                }
+            }
+        }
         var matches = results.getContent().stream().map(MaterialCatalogSearchTool::project).toList();
         String message = results.getTotalElements() == 0
                 ? "本厂物料档案没有找到「" + keyword + "」。"
@@ -55,7 +70,31 @@ public class MaterialCatalogSearchTool extends AbstractBusinessTool {
                   + matches.stream().map(match -> "%s（%s） %s %s".formatted(
                           match.name(), match.code(), match.category() == null ? "" : match.category(),
                           match.unit() == null ? "" : match.unit())).collect(Collectors.joining("\n"));
-        return buildSimpleResult(message, Map.of("total", results.getTotalElements(), "page", page.getPage(), "matches", matches));
+        if (strippedFrom != null) {
+            message = "原词「" + strippedFrom + "」没有直接命中，按去掉品类前缀后的「" + keyword + "」查到：\n" + message;
+        }
+        var data = new java.util.LinkedHashMap<String, Object>();
+        data.put("total", results.getTotalElements());
+        data.put("page", page.getPage());
+        data.put("matches", matches);
+        if (strippedFrom != null) {
+            data.put("searchedKeyword", keyword);
+            data.put("originalKeyword", strippedFrom);
+        }
+        return buildSimpleResult(message, data);
+    }
+
+    private static final List<String> GENERIC_CATEGORY_PREFIXES = List.of("原材料", "原料", "物料");
+
+    /** 去掉开头的品类泛词; 去掉后为空 (关键词本身就只是「物料」) 时原样返回。 */
+    static String withoutGenericCategoryPrefix(String keyword) {
+        for (String prefix : GENERIC_CATEGORY_PREFIXES) {
+            if (keyword.startsWith(prefix)) {
+                String rest = keyword.substring(prefix.length()).strip();
+                return rest.isEmpty() ? keyword : rest;
+            }
+        }
+        return keyword;
     }
 
     private static MaterialProfile project(RawMaterialTypeDTO row) {

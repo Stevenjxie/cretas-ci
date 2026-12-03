@@ -93,6 +93,42 @@ public class EmployeeWorkLocationQueryTool extends AbstractBusinessTool {
         return List.of("name");
     }
 
+    /** 姓名参数是泛指占位词 (员工/工人/人员/某某/xx 及其与车间、产线的拼接) 时按「没给姓名」处理, 与不传 name 同一条路径。 */
+    @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        List<String> missing = super.validateRequiredParams(params);
+        if (missing.isEmpty() && isPlaceholderName(getString(params, "name"))) {
+            return List.of("name");
+        }
+        return missing;
+    }
+
+    private static final List<String> PLACEHOLDER_TOKENS = List.of(
+            "员工", "工人", "人员", "同事", "某某", "某人", "某位", "xx", "车间", "产线", "生产线");
+
+    /** 整个名字都由泛指词拼成才算占位词 (「张工人」去掉「工人」后还剩「张」, 不算)。 */
+    static boolean isPlaceholderName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String rest = name.strip().toLowerCase(java.util.Locale.ROOT);
+        if (rest.isEmpty()) {
+            return false;
+        }
+        boolean stripped = true;
+        while (stripped && !rest.isEmpty()) {
+            stripped = false;
+            for (String token : PLACEHOLDER_TOKENS) {
+                if (rest.startsWith(token)) {
+                    rest = rest.substring(token.length()).strip();
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        return rest.isEmpty();
+    }
+
     @Override
     protected String getParameterQuestion(String paramName) {
         if ("name".equals(paramName)) {
