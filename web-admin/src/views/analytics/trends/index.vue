@@ -341,7 +341,7 @@ async function updateGoldBundleCharts() {
 // Auto-aggregate to weekly (90-365 days) or monthly (>365 days). Granularity
 // tag in card header tells user data is summarized, not raw daily.
 type TrendGranularity = 'daily' | 'weekly' | 'monthly';
-type TrendPoint = DailyTrend['points'][number];
+type TrendPoint = Omit<DailyTrend['points'][number], 'revenue'> & { revenue: number | null };
 const trendGranularity = ref<TrendGranularity>('daily');
 
 function aggregatePoints(points: TrendPoint[]): { points: TrendPoint[]; granularity: TrendGranularity } {
@@ -371,10 +371,11 @@ function aggregatePoints(points: TrendPoint[]): { points: TrendPoint[]; granular
   const aggregated: TrendPoint[] = Array.from(buckets.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([date, pts]) => {
-      const revenueSum = pts.reduce((s, p) => s + (Number(p.revenue) || 0), 0);
+      const revenueSum = pts.reduce<number | null>((sum, p) =>
+        sum == null || p.revenue == null ? null : sum + p.revenue, 0);
       const billCountSum = pts.reduce((s, p) => s + (Number(p.billCount) || 0), 0);
       // avg bill value = sum revenue / sum bills (correct weighted avg, not mean of means)
-      const avgBillValue = billCountSum > 0 ? revenueSum / billCountSum : null;
+      const avgBillValue = revenueSum != null && billCountSum > 0 ? revenueSum / billCountSum : null;
       return { date, revenue: revenueSum, billCount: billCountSum, avgBillValue };
     });
 
@@ -459,7 +460,7 @@ function updateGoldChart() {
   const secondMetric = trendSecondMetric.value;
   const secondMeta = secondMetric === 'bills'
     ? { name: '订单数', color: '#E6A23C', data: pts.map(p => p.billCount), unit: '' }
-    : { name: '客单价', color: CS_TOKENS.primary, data: pts.map(p => p.avgBillValue ?? 0), unit: '元' };
+    : { name: '客单价', color: CS_TOKENS.primary, data: pts.map(p => p.avgBillValue ?? null), unit: '元' };
   // Series-aware tooltip: 营收 always gets ¥ + thousands + 万; second metric
   // formats per its nature (整数 for bills, 2-decimal ¥ for avg).
   const fmtRevenue = (v: number) => v >= 10000 ? `¥${(v / 10000).toFixed(2)}万` : `¥${v.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
@@ -467,17 +468,18 @@ function updateGoldChart() {
     ? (v: number) => String(Math.round(v))
     : (v: number) => `¥${v.toFixed(2)}`;
   const granularitySuffix = agg.granularity === 'weekly' ? ' · 按周' : agg.granularity === 'monthly' ? ' · 按月' : '';
-  const revenueData = pts.map(p => Number(p.revenue));
+  const revenueData = pts.map(p => p.revenue ?? null);
   goldRevenueChart.setOption({
     title: { text: `POS 营收趋势 (Gold)${granularitySuffix}`, left: 'center', textStyle: { fontSize: 14 } },
     tooltip: {
       trigger: 'axis', confine: true,
-      formatter: (params: Array<{ seriesName: string; value: number; axisValue: string; marker: string }>) => {
+      formatter: (params: Array<{ seriesName: string; value: unknown; axisValue: string; marker: string }>) => {
         if (!Array.isArray(params) || params.length === 0) return '';
         const lines = [params[0].axisValue];
         for (const p of params) {
-          const v = typeof p.value === 'number' ? p.value : Number(p.value);
-          const formatted = p.seriesName === '营收' ? fmtRevenue(v) : fmtSecond(v);
+          const formatted = typeof p.value === 'number' && Number.isFinite(p.value)
+            ? (p.seriesName === '营收' ? fmtRevenue(p.value) : fmtSecond(p.value))
+            : '—';
           lines.push(`${p.marker} ${p.seriesName}: ${formatted}`);
         }
         return lines.join('<br/>');
