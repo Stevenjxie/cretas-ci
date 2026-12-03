@@ -62,6 +62,9 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
 
     Optional<FinishedGoodsBatch> findByIdAndFactoryId(String id, String factoryId);
 
+    /** 按编号 + 工厂判存在; 别厂编号与不存在同样返回 false, 调用方不得据此区分「别厂」和「没有」。 */
+    boolean existsByIdAndFactoryId(String id, String factoryId);
+
     List<FinishedGoodsBatch> findByFactoryIdAndBatchNumberIn(String factoryId, Collection<String> batchNumbers);
 
     List<FinishedGoodsBatch> findByFactoryIdAndIdIn(String factoryId, Collection<String> ids);

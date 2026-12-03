@@ -136,11 +136,8 @@ class SalesFinishedGoodsPriceContractTest {
                         finishedGoodsBatchRepository, grossMarginRedlineService, estimatePriceCheckService,
                         priceAdjustmentService, productPackagingSpecService))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
-        var batch = new FinishedGoodsBatch();
-        batch.setFactoryId("F006");
-        when(finishedGoodsBatchRepository.findById("QA-FG")).thenReturn(Optional.of(batch));
-        when(logs.findByBatchIdOrderByCreatedAtDesc("QA-FG")).thenReturn(List.of(
-                FinishedGoodsAdjustmentLog.builder().factoryId("F007").reason("Other factory").build(),
+        when(finishedGoodsBatchRepository.existsByIdAndFactoryId("QA-FG", "F006")).thenReturn(true);
+        when(logs.findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc("F006", "QA-FG")).thenReturn(List.of(
                 FinishedGoodsAdjustmentLog.builder().factoryId("F006").batchId("QA-FG").reason("QA-count")
                         .adjustmentQuantity(new BigDecimal("-2.5")).beforeProduced(new BigDecimal("8"))
                         .afterProduced(new BigDecimal("5.5")).build()));
@@ -149,8 +146,21 @@ class SalesFinishedGoodsPriceContractTest {
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].reason").value("QA-count"))
                 .andExpect(jsonPath("$.data[0].adjustmentQuantity").value(-2.5));
-        mvc.perform(get("/api/mobile/F007/sales/finished-goods/QA-FG/adjustments")).andExpect(status().isForbidden());
-        verify(logs).findByBatchIdOrderByCreatedAtDesc("QA-FG");
+        // 别厂编号与真不存在的编号: 状态码和响应体逐字相同, 都不读调整记录。
+        String foreign = mvc.perform(get("/api/mobile/F007/sales/finished-goods/QA-FG/adjustments"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        String missing = mvc.perform(get("/api/mobile/F007/sales/finished-goods/QA-MISSING/adjustments"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        // 响应体除了每次请求都不同的 timestamp 之外逐字段相同 (timestamp 两边都必须在, 只是值不比)。
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var foreignBody = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(foreign);
+        var missingBody = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(missing);
+        org.assertj.core.api.Assertions.assertThat(foreignBody.remove("timestamp")).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(missingBody.remove("timestamp")).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(foreignBody).isEqualTo(missingBody);
+        org.assertj.core.api.Assertions.assertThat(foreign).doesNotContain("QA-FG");
+        verify(logs).findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc("F006", "QA-FG");
+        org.mockito.Mockito.verifyNoMoreInteractions(logs);
     }
 
     @Test
