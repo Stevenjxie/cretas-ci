@@ -248,7 +248,9 @@ def serve(args):
             except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError,
                     subprocess.SubprocessError) as exc:
                 result = {"exit_code": 2, "output": ""}
-                log("request_error", statement=label, error=type(exc).__name__, detail=str(exc)[:160])
+                stderr = getattr(exc, "stderr", None) or b""
+                log("request_error", statement=label, error=type(exc).__name__, detail=str(exc)[:160],
+                    stderr_tail=stderr.decode("utf-8", "replace")[-240:] if isinstance(stderr, bytes) else "")
                 if database is not None and database.poll() is None:
                     database.terminate()
                 database = None

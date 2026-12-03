@@ -512,7 +512,10 @@ if local.utcoffset() != timedelta(hours=8):
     raise SystemExit("Application clock differs from Shanghai")
 print(json.dumps({"app_business_date": local.date().isoformat(), "app_timezone": configured}))
 """
-    result = subprocess.run(command, input=(PILOT["GATEWAY_CHECK"] + clock_check).encode(), capture_output=True, timeout=180)
+    result = subprocess.run(command, input=(PILOT["GATEWAY_CHECK"] + clock_check).encode(), capture_output=True, timeout=180,
+                            # Same as every other relay ssh: the 01:50 task runs windowless, and a console-allocating
+                            # ssh hung there for the full timeout while the identical call returned in 2-5 s from a shell.
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     require(result.returncode == 0, "Cannot establish notification policy or application business date")
     gateway, clock = map(json.loads, result.stdout.splitlines())
     require(gateway["gateway_logging"] is True,

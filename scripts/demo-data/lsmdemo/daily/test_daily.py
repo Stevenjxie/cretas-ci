@@ -770,7 +770,8 @@ class SafetyTest(unittest.TestCase):
         def fake_run(command, **options):
             calls.append((command, options))
             connect = next(int(item.split("=")[1]) for item in command if str(item).startswith("ConnectTimeout="))
-            if connect < 24 or options["timeout"] < 24 + 20:
+            if (connect < 24 or options["timeout"] < 24 + 20
+                    or options.get("creationflags", 0) != getattr(subprocess, "CREATE_NO_WINDOW", 0)):
                 raise subprocess.TimeoutExpired(command, options["timeout"])
             return subprocess.CompletedProcess(command, 0, b'{"gateway_logging": true}\n{"app_business_date": "x"}\n')
 
