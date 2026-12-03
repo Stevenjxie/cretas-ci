@@ -12,6 +12,11 @@ on:
     paths:
       - 'backend/java/cretas-api/pom.xml'
       - '.github/workflows/maven-cache-warm.yml'
+  # 2026-12-03: cretas-ci 是整库推上来的, main 前移从不改 pom ⇒ 上面的 push 触发一次都没跑过,
+  # maven-gate-* 缓存不存在, 9 个分片全部现下依赖, 一天十来次 Maven Central 429。
+  # 每天跑一次: key 已存在就 cache-hit 秒过; 被 7 天未用/10GB 上限淘汰后自动重建。
+  schedule:
+    - cron: '17 19 * * *'
   workflow_dispatch:
 
 permissions:
