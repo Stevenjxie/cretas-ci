@@ -107,6 +107,8 @@ class ApprovalActionExecuteToolNodeExactContractTest {
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", FACTORY);
         context.put("userId", userId);
+        // APPROVAL-INTENT-PERM-1203: 工具只认本厂员工主体 (生产里由 JwtAuthInterceptor / 执行上下文给)
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null));
         String args = "{\"instanceId\":\"inst-p\",\"action\":\"APPROVE\",\"expectedNodeId\":\"" + node + "\"}";
         ToolCall toolCall = ToolCall.of("t-" + userId + node, "approval_action_execute", args);
         return new ObjectMapper().readTree(preview ? tool.preview(toolCall, context) : tool.execute(toolCall, context));

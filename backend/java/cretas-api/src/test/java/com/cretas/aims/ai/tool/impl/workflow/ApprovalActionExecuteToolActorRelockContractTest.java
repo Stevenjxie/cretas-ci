@@ -177,6 +177,8 @@ class ApprovalActionExecuteToolActorRelockContractTest {
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", FACTORY);
         context.put("userId", BUYER_MANAGER);
+        // APPROVAL-INTENT-PERM-1203: 工具只认本厂员工主体 (生产里由 JwtAuthInterceptor / 执行上下文给)
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, BUYER_MANAGER, FACTORY, null));
         context.put("userRole", "procurement_manager");
         return new ObjectMapper().readTree(tool.execute(ToolCall.of("t1", "approval_action_execute",
                 "{\"instanceId\":\"inst-1\",\"action\":\"APPROVE\",\"expectedNodeId\":\"a1\",\"notes\":\"同意\"}"),
