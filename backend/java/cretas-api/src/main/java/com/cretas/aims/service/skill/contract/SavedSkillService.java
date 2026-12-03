@@ -50,6 +50,7 @@ public class SavedSkillService {
     private final SkillRouterService skillRouter;
     private final com.cretas.aims.service.skill.SkillRegistry skillRegistry;
     private final com.cretas.aims.ai.tool.ToolRbacGuard rbacGuard;
+    private final com.cretas.aims.ai.tool.ToolRegistry toolRegistry;
 
     public record SaveRequest(String runId, String name, String displayName, JsonNode parameterContract,
             Map<String, Object> defaults) {
@@ -77,10 +78,15 @@ public class SavedSkillService {
                     .toArray(String[]::new);
             if (codes.length == 0 || !rbacGuard.hasAnyPermission(
                     com.cretas.aims.service.execution.TrustedExecutionContext.principal(factoryId, userId, userRole), codes)) {
-                // 权限码不给用户看 (SSE-DENY-WORDING-1203); 未声明 READ 的按「执行此操作」说
+                // 权限码不给用户看 (SSE-DENY-WORDING-1203); 查询还是写按 Skill 的有效访问模式说
+                // (= max(显式声明, 编排的全部 Tool), 与写闸同一个判定), 不只看显式声明 —— 没声明的只读 Skill
+                // 不能被说成「执行此操作」(SSE-DENY-WORDING-1203-r2)。
+                boolean write = com.cretas.aims.ai.tool.ToolAccessModes.resolveSkill(definition,
+                        name -> toolRegistry.getExecutor(name).orElse(null))
+                        == com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE;
                 throw new BusinessException(403,
                         com.cretas.aims.service.execution.IntentTurnSharedSteps.permissionDeniedMessage(
-                                !"READ".equalsIgnoreCase(definition.getAccessMode()), definition.getDisplayName()))
+                                write, definition.getDisplayName()))
                         .withHint("请联系管理员开通该权限");
             }
         }
