@@ -2,7 +2,9 @@ package com.cretas.aims.ai.tool.impl.scale;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.scale.ScaleBrandModel;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.ScaleBrandModelRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.util.ScaleBrandMatcher;
 import com.cretas.aims.util.ScaleBrandMatcher.BrandMatchResult;
 import lombok.extern.slf4j.Slf4j;
@@ -94,6 +96,14 @@ public class ScaleAddModelTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行添加秤型号 - 工厂ID: {}, 参数: {}", factoryId, params);
+
+        // B261: 品牌型号库是各厂共用的平台主数据, 与 ScaleProtocolController 写入口同一判定 (服务端认证的平台身份),
+        // 工厂账号经 AI 对话也不能写入; 不认对话里自称的角色。
+        boolean platform = AuthenticatedActor.fromCurrentExecution()
+                .map(AuthenticatedActor::hasFactoryBypass).orElse(false);
+        if (!platform) {
+            throw new BusinessException(403, "秤品牌型号库是平台共用数据, 仅平台管理员可以添加型号");
+        }
 
         String brandCode = getString(params, "brandCode");
         String brandName = getString(params, "brandName");

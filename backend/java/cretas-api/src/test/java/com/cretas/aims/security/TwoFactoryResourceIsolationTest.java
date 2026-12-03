@@ -109,6 +109,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -784,6 +785,135 @@ class TwoFactoryResourceIsolationTest {
         assertThat(get(root + "?factoryId=" + b.factory, platformToken).body()).contains(b.protocol);
         assertThat(send(HttpMethod.PUT, root + "/" + b.protocol, platformToken, "{\"protocolName\":\"平台改\"}").status())
                 .isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("B261-RETNUM-SCALE-1202 N2: 秤品牌型号库只有平台能新建/修改, 工厂账号 403 且不落库")
+    void scaleBrandModelLibraryIsPlatformWriteOnly() throws Exception {
+        String root = "/api/mobile/scale-protocols/brand-models";
+        String brand = "BR" + a.factory;
+        String create = "{\"brandCode\":\"%s\",\"brandName\":\"品牌\",\"modelCode\":\"%s\",\"modelName\":\"型号\"}";
+
+        refused(send(HttpMethod.POST, root, a.token, String.format(create, brand, "M-FACTORY")),
+                "秤品牌型号库仅平台管理员可修改");
+        assertThat(jdbc.queryForObject("select count(*) from scale_brand_models where brand_code = ?",
+                Integer.class, brand)).as("工厂账号新建被拒时不落库").isZero();
+
+        Reply created = send(HttpMethod.POST, root, platformToken, String.format(create, brand, "M-PLATFORM"));
+        assertThat(created.status()).as(created.body()).isEqualTo(200);
+        String modelId = jdbc.queryForObject("select id from scale_brand_models where brand_code = ? and model_code = ?",
+                String.class, brand, "M-PLATFORM");
+
+        refused(send(HttpMethod.PUT, root + "/" + modelId, a.token, "{\"modelName\":\"工厂改\"}"),
+                "秤品牌型号库仅平台管理员可修改");
+        assertThat(column("scale_brand_models", "model_name", modelId)).as("工厂账号修改被拒时不改库").isEqualTo("型号");
+
+        Reply platformEdit = send(HttpMethod.PUT, root + "/" + modelId, platformToken, "{\"modelName\":\"平台改\"}");
+        assertThat(platformEdit.status()).as(platformEdit.body()).isEqualTo(200);
+        assertThat(column("scale_brand_models", "model_name", modelId)).isEqualTo("平台改");
+        assertThat(get(root + "/" + modelId, a.token).status()).as("工厂账号照旧可读型号库").isEqualTo(200);
+    }
+
+    @Autowired com.cretas.aims.repository.ScaleProtocolConfigRepository scaleProtocolRepository;
+    @Autowired com.cretas.aims.repository.ScaleBrandModelRepository scaleBrandModelRepository;
+    @Autowired com.cretas.aims.repository.ScaleProtocolTestCaseRepository scaleTestCaseRepository;
+
+    @Test
+    @DisplayName("B261-RETNUM-SCALE-1202 N2: 解析/自动识别 (AI 工具入口) 只用本厂与全局协议, 别厂私有协议当作不存在")
+    void scaleAdapterParsesOnlyOwnOrGlobalProtocols() {
+        String frame = com.cretas.aims.service.scale.sim.ScaleSimSupport.seedFrameFormat("proto-keli-d2008-ascii");
+        String hex = "2B303031323430206B6720530D0A"; // 柯力 D2008 稳定帧 +001240 kg
+        String foreign = scaleProtocol("KB-" + b.factory, b.factory, frame);
+        String global = scaleProtocol("KG-" + a.factory, null, frame);
+        com.cretas.aims.service.impl.ScaleProtocolAdapterServiceImpl adapter =
+                new com.cretas.aims.service.impl.ScaleProtocolAdapterServiceImpl(scaleProtocolRepository,
+                        scaleBrandModelRepository, scaleTestCaseRepository, new com.fasterxml.jackson.databind.ObjectMapper());
+
+        // 阳性前提: 这条帧确实能被乙厂协议解析, 否则下面的「甲厂用不了」没有意义
+        com.cretas.aims.dto.scale.ScaleDataParseResult own = adapter.dryRunParse(b.factory, foreign, hex);
+        assertThat(own.getSuccess()).as("乙厂用自己的协议能解析: %s %s", own.getErrorCode(), own.getErrorMessage())
+                .isTrue();
+        assertThat(own.getWeight()).isEqualByComparingTo(new java.math.BigDecimal("124.0"));
+        assertThat(adapter.autoDetectProtocolHex(hex)).extracting(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId)
+                .as("不分厂的识别能匹配到乙厂协议").contains(foreign);
+
+        com.cretas.aims.dto.scale.ScaleDataParseResult crossParse = adapter.dryRunParse(a.factory, foreign, hex);
+        com.cretas.aims.dto.scale.ScaleDataParseResult missingParse = adapter.dryRunParse(a.factory, "SP-NO-SUCH", hex);
+        assertThat(crossParse.getSuccess()).as("甲厂不能用乙厂协议解析").isFalse();
+        assertThat(crossParse.getErrorCode()).isEqualTo("PROTOCOL_NOT_FOUND").isEqualTo(missingParse.getErrorCode());
+        assertThat(adapter.dryRunParse(a.factory, global, hex).getSuccess()).as("全局协议照旧可用").isTrue();
+
+        List<String> detected = adapter.autoDetectProtocolHex(a.factory, hex).stream()
+                .map(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId).toList();
+        assertThat(detected).as("甲厂识别不返回乙厂协议").doesNotContain(foreign).contains(global);
+        assertThat(adapter.autoDetectProtocolHex(b.factory, hex).stream()
+                .map(com.cretas.aims.dto.scale.ProtocolMatchResult::getProtocolId).toList())
+                .as("乙厂识别含本厂协议").contains(foreign, global);
+    }
+
+    private String scaleProtocol(String code, String factoryId, String frameFormat) {
+        ScaleProtocolConfig protocol = new ScaleProtocolConfig();
+        protocol.setId("SP-" + code);
+        protocol.setProtocolCode(code);
+        protocol.setProtocolName("柯力-" + code);
+        protocol.setFrameFormat(frameFormat);
+        protocol.setConnectionType(ScaleProtocolConfig.ConnectionType.values()[0]);
+        protocol.setFactoryId(factoryId);
+        protocol.setIsActive(true);
+        protocol.setIsVerified(true);
+        protocol.setIsBuiltin(factoryId == null);
+        String id = save(protocol).getId();
+        // H2 的 jsonb 列把普通字符串参数存成 JSON 字符串字面量 (读回带引号, 解析器拿不到 frameType);
+        // 生产 PostgreSQL 存的是 JSON 对象, 这里按对象重写一次, 与生产同形。
+        jdbc.update("UPDATE scale_protocol_configs SET frame_format = ? FORMAT JSON WHERE id = ?", frameFormat, id);
+        return id;
+    }
+
+    @Test
+    @DisplayName("AI 添加秤型号: 工厂账号被拒且库不变, 平台账号可写 (与控制器写入口同一判定)")
+    void scaleAddModelToolWritesOnlyForPlatform() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.cretas.aims.ai.tool.impl.scale.ScaleAddModelTool tool = new com.cretas.aims.ai.tool.impl.scale.ScaleAddModelTool();
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "scaleBrandModelRepository", scaleBrandModelRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        String suffix = java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String brand = "TB" + suffix;
+        String args = mapper.writeValueAsString(Map.of("brandCode", brand, "modelCode", "M1"));
+        Map<String, Object> ctx = Map.of("factoryId", a.factory, "userId", 1L);
+        long before = scaleBrandModelRepository.count();
+
+        // 与生产同步对话同一来源: 身份挂在当前 HTTP 请求上 (JwtAuthInterceptor 写 REQUEST_ATTRIBUTE)
+        com.fasterxml.jackson.databind.JsonNode refused = mapper.readTree(asRequestActor(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, a.factory, "factory_super_admin"),
+                () -> tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), args), ctx)));
+        assertThat(refused.path("success").asBoolean(true)).as("工厂账号添加型号必须被拒: %s", refused).isFalse();
+        assertThat(refused.path("errorCode").asInt()).isEqualTo(403);
+        assertThat(refused.toString()).contains("仅平台管理员");
+        assertThat(scaleBrandModelRepository.count()).as("被拒时品牌型号库不变").isEqualTo(before);
+        assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isEmpty();
+
+        // 阳性对照: 同一入口、平台身份能写入, 说明上面的「没写」是被身份判定拦下的
+        com.fasterxml.jackson.databind.JsonNode added = mapper.readTree(asRequestActor(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "super_admin"),
+                () -> tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t2", tool.getToolName(), args), ctx)));
+        assertThat(added.path("success").asBoolean(false)).as("平台账号添加型号应成功: %s", added).isTrue();
+        assertThat(scaleBrandModelRepository.count()).isEqualTo(before + 1);
+        assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isPresent();
+    }
+
+    private static String asRequestActor(AuthenticatedActor actor,
+                                         java.util.concurrent.Callable<String> call) throws Exception {
+        org.springframework.web.context.request.RequestAttributes previous =
+                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            return call.call();
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
+        }
     }
 
     @Test

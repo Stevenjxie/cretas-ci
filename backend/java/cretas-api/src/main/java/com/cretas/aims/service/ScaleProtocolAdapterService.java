@@ -117,6 +117,12 @@ public interface ScaleProtocolAdapterService {
      */
     ScaleDataParseResult dryRunParse(String protocolId, String testDataHex);
 
+    /**
+     * 按工厂范围模拟解析: 只认本厂私有协议与全局/内置协议 (factoryId 为空)。
+     * 别厂私有协议与不存在的协议同一个 PROTOCOL_NOT_FOUND 结果, 不区分存在性。
+     */
+    ScaleDataParseResult dryRunParse(String factoryId, String protocolId, String testDataHex);
+
     // ==================== 协议自动识别 ====================
 
     /**
@@ -134,6 +140,11 @@ public interface ScaleProtocolAdapterService {
      * @return 可能的协议匹配列表
      */
     List<ProtocolMatchResult> autoDetectProtocolHex(String sampleDataHex);
+
+    /**
+     * 按工厂范围自动识别: 只在本厂私有协议与全局/内置协议里匹配, 不返回别厂私有协议。
+     */
+    List<ProtocolMatchResult> autoDetectProtocolHex(String factoryId, String sampleDataHex);
 
     // ==================== 测试验证 ====================
 

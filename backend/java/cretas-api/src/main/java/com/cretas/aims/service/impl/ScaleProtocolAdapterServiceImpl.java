@@ -140,6 +140,22 @@ public class ScaleProtocolAdapterServiceImpl implements ScaleProtocolAdapterServ
         return parseScaleDataHex(protocolId, testDataHex);
     }
 
+    @Override
+    public ScaleDataParseResult dryRunParse(String factoryId, String protocolId, String testDataHex) {
+        Optional<ScaleProtocolConfig> usable = protocolId == null || protocolId.isBlank()
+                ? Optional.empty()
+                : protocolRepository.findById(protocolId).filter(p -> isUsableBy(p, factoryId));
+        if (usable.isEmpty()) {
+            return ScaleDataParseResult.error("PROTOCOL_NOT_FOUND", "协议不存在: " + protocolId);
+        }
+        return parseWithConfig(usable.get(), hexToBytes(testDataHex));
+    }
+
+    /** 全局/内置协议 (factoryId 为空) 或本厂私有协议; 别厂私有协议当作不存在 (B261-RETNUM-SCALE-1202 N2)。 */
+    private static boolean isUsableBy(ScaleProtocolConfig protocol, String factoryId) {
+        return protocol.getFactoryId() == null || protocol.getFactoryId().equals(factoryId);
+    }
+
     /**
      * 根据协议配置解析数据
      */
@@ -512,9 +528,16 @@ public class ScaleProtocolAdapterServiceImpl implements ScaleProtocolAdapterServ
 
     @Override
     public List<ProtocolMatchResult> autoDetectProtocol(byte[] sampleData) {
-        List<ProtocolMatchResult> results = new ArrayList<>();
-        List<ScaleProtocolConfig> activeProtocols = protocolRepository.findByIsActiveTrue();
+        return matchAgainst(protocolRepository.findByIsActiveTrue(), sampleData);
+    }
 
+    @Override
+    public List<ProtocolMatchResult> autoDetectProtocolHex(String factoryId, String sampleDataHex) {
+        return matchAgainst(protocolRepository.findAvailableProtocols(factoryId), hexToBytes(sampleDataHex));
+    }
+
+    private List<ProtocolMatchResult> matchAgainst(List<ScaleProtocolConfig> activeProtocols, byte[] sampleData) {
+        List<ProtocolMatchResult> results = new ArrayList<>();
         for (ScaleProtocolConfig protocol : activeProtocols) {
             ProtocolMatchResult match = tryMatchProtocol(protocol, sampleData);
             if (match != null && match.getConfidence() > 0) {

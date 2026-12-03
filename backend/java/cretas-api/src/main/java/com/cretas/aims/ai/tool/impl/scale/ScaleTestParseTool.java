@@ -105,7 +105,7 @@ public class ScaleTestParseTool extends AbstractBusinessTool {
 
         // Auto-detect protocol if not specified
         if (protocolId == null) {
-            List<ProtocolMatchResult> matches = scaleProtocolAdapterService.autoDetectProtocolHex(testDataHex);
+            List<ProtocolMatchResult> matches = scaleProtocolAdapterService.autoDetectProtocolHex(factoryId, testDataHex);
             if (matches != null && !matches.isEmpty()) {
                 protocolId = matches.get(0).getProtocolId();
             } else {
@@ -116,7 +116,7 @@ public class ScaleTestParseTool extends AbstractBusinessTool {
         }
 
         // Execute parse
-        ScaleDataParseResult parseResult = scaleProtocolAdapterService.dryRunParse(protocolId, testDataHex);
+        ScaleDataParseResult parseResult = scaleProtocolAdapterService.dryRunParse(factoryId, protocolId, testDataHex);
 
         if (parseResult == null) {
             Map<String, Object> result = new HashMap<>();

@@ -70,6 +70,14 @@ public class ScaleProtocolController {
         return protocol;
     }
 
+    /** 品牌型号库全平台共用: 工厂账号只读, 新建/修改仅平台管理员 (B261-RETNUM-SCALE-1202 N2)。 */
+    private static void requirePlatformForBrandModelWrite(HttpServletRequest request) {
+        if (!isPlatform(request)) {
+            throw new BusinessException(403, "秤品牌型号库仅平台管理员可修改")
+                    .withHint("如需新增或修改品牌型号, 请联系平台管理员");
+        }
+    }
+
     // ==================== 协议列表查询 ====================
 
     @GetMapping
@@ -327,7 +335,9 @@ public class ScaleProtocolController {
     @PostMapping("/brand-models")
     @Operation(summary = "创建品牌型号", description = "添加新的秤品牌型号（平台管理员）")
     public ApiResponse<ScaleBrandModelDTO> createBrandModel(
-            @RequestBody @Valid BrandModelCreateRequest request) {
+            @RequestBody @Valid BrandModelCreateRequest request,
+            HttpServletRequest httpRequest) {
+        requirePlatformForBrandModelWrite(httpRequest);
 
         log.info("创建品牌型号: brand={}, model={}", request.getBrandCode(), request.getModelCode());
 
@@ -380,7 +390,9 @@ public class ScaleProtocolController {
     @Operation(summary = "更新品牌型号", description = "更新秤品牌型号信息")
     public ApiResponse<ScaleBrandModelDTO> updateBrandModel(
             @PathVariable @Parameter(description = "型号ID") String modelId,
-            @RequestBody @Valid BrandModelUpdateRequest request) {
+            @RequestBody @Valid BrandModelUpdateRequest request,
+            HttpServletRequest httpRequest) {
+        requirePlatformForBrandModelWrite(httpRequest);
 
         log.info("更新品牌型号: modelId={}", modelId);
 
