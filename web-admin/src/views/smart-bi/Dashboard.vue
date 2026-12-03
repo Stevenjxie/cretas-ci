@@ -1192,8 +1192,12 @@ async function loadDashboardData() {
 
       // 无上传/gold 数据时回退到业务库销售订单汇总 (与经营分析页同一接口, 租户来自登录)。
       // 失败或无订单 → 保持空状态, 不造数。
+      // LSM-KPI-RANGE-1203: 该接口只有「全部历史」口径、不接受区间; 用户收窄到自定义区间时
+      // 不能拿全部历史的数冒充该区间 (12-01..12-03 曾显示 239.7万/711 单)。只在未选区间或
+      // 「全部历史」时回退; 收窄区间没有数据就如实空着。
       const finalCards = dashboardData.value?.kpiCards || [];
-      if (!finalCards.some(c => c.rawValue != null && c.rawValue !== 0)) {
+      const rangeNarrowed = !!dateRange.value && !isFullHistory.value;
+      if (!rangeNarrowed && !finalCards.some(c => c.rawValue != null && c.rawValue !== 0)) {
         const sysCards = await loadSystemSalesCards();
         if (signal.aborted) return;
         if (sysCards) {
