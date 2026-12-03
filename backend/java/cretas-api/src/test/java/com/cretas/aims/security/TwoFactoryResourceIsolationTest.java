@@ -882,27 +882,38 @@ class TwoFactoryResourceIsolationTest {
         Map<String, Object> ctx = Map.of("factoryId", a.factory, "userId", 1L);
         long before = scaleBrandModelRepository.count();
 
-        com.fasterxml.jackson.databind.JsonNode refused;
-        try (var ignored = AuthenticatedActor.trustedAsyncScope(
-                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, a.factory, "factory_super_admin"))) {
-            refused = mapper.readTree(tool.execute(
-                    com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), args), ctx));
-        }
+        // 与生产同步对话同一来源: 身份挂在当前 HTTP 请求上 (JwtAuthInterceptor 写 REQUEST_ATTRIBUTE)
+        com.fasterxml.jackson.databind.JsonNode refused = mapper.readTree(asRequestActor(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, a.factory, "factory_super_admin"),
+                () -> tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), args), ctx)));
         assertThat(refused.path("success").asBoolean(true)).as("工厂账号添加型号必须被拒: %s", refused).isFalse();
+        assertThat(refused.path("errorCode").asInt()).isEqualTo(403);
         assertThat(refused.toString()).contains("仅平台管理员");
         assertThat(scaleBrandModelRepository.count()).as("被拒时品牌型号库不变").isEqualTo(before);
         assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isEmpty();
 
         // 阳性对照: 同一入口、平台身份能写入, 说明上面的「没写」是被身份判定拦下的
-        com.fasterxml.jackson.databind.JsonNode added;
-        try (var ignored = AuthenticatedActor.trustedAsyncScope(
-                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "super_admin"))) {
-            added = mapper.readTree(tool.execute(
-                    com.cretas.aims.ai.dto.ToolCall.of("t2", tool.getToolName(), args), ctx));
-        }
+        com.fasterxml.jackson.databind.JsonNode added = mapper.readTree(asRequestActor(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "super_admin"),
+                () -> tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t2", tool.getToolName(), args), ctx)));
         assertThat(added.path("success").asBoolean(false)).as("平台账号添加型号应成功: %s", added).isTrue();
         assertThat(scaleBrandModelRepository.count()).isEqualTo(before + 1);
         assertThat(scaleBrandModelRepository.findByBrandCodeAndModelCode(brand, "M1")).isPresent();
+    }
+
+    private static String asRequestActor(AuthenticatedActor actor,
+                                         java.util.concurrent.Callable<String> call) throws Exception {
+        org.springframework.web.context.request.RequestAttributes previous =
+                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            return call.call();
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
+        }
     }
 
     @Test
