@@ -55,6 +55,8 @@ class DigitalCrewConfirmPermissionMvcContractTest {
 
     private static final String F = "F1";
     private static final String DIGEST = "a".repeat(64);
+    /** 写类拒绝的标准文案 (guard.intentDenied.writeNamed): 有业务名, 没有任何「模块:动作」权限码。 */
+    private static final String DENIED_TEXT = "你没有执行此操作的权限（新建生产计划）。如需开通请联系管理员。";
 
     private final UserRepository users = mock(UserRepository.class);
     private final DigitalCrewWorkItemRepository items = mock(DigitalCrewWorkItemRepository.class);
@@ -88,6 +90,7 @@ class DigitalCrewConfirmPermissionMvcContractTest {
         w.setFactoryId(F);
         w.setMemberKey("planner");
         w.setIntentCode("PRODUCTION_PLAN_CREATE");
+        w.setIntentName("新建生产计划");
         w.setTitle("新建生产计划 · 加 500kg");
         w.setUserInput("加 500kg");
         w.setRequiredPermission("production:read_write");
@@ -102,6 +105,7 @@ class DigitalCrewConfirmPermissionMvcContractTest {
         when(previewTokens.readBoundTokenId("proof-token-1", F, 32L)).thenReturn(Optional.of(77L));
         when(items.claimForConfirm(eq(5L), eq(F), anyLong(), anyString(), eq(DIGEST), eq(77L), any(), any(), any())).thenReturn(1);
         when(items.save(any(DigitalCrewWorkItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(items.saveAndFlush(any(DigitalCrewWorkItem.class))).thenAnswer(inv -> inv.getArgument(0));
         when(intents.confirm(eq(F), any(), anyLong(), anyString()))
                 .thenReturn(IntentExecuteResponse.builder().status("SUCCESS").message("已创建").build());
     }
@@ -131,10 +135,35 @@ class DigitalCrewConfirmPermissionMvcContractTest {
         confirmAs(31L, "quality_inspector")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.success").value(false))
-                // 钉死是服务层逐件判拒 (消息带事项的权限码), 不是拦截器粗筛拒的
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("production:read_write")));
+                // 钉死是服务层逐件判拒 (消息带事项的业务名), 不是拦截器粗筛拒的; SSE-DENY-WORDING-1203b: 不露权限码
+                .andExpect(jsonPath("$.message").value(DENIED_TEXT));
         verify(intents, never()).confirm(any(), any(), anyLong(), anyString());
         verify(items, never()).claimForConfirm(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /** 不办 (驳回) 走同一个 403: 质检员不是交办人、也没有事项的写权限 ⇒ 服务层拒, 文案不带权限码, 没落库。 */
+    @Test
+    void inspectorRejectingWithoutTheItemsWritePermissionGets403WithoutPermissionCode() throws Exception {
+        rejectAs(31L, "quality_inspector")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value(DENIED_TEXT));
+        verify(items, never()).saveAndFlush(any(DigitalCrewWorkItem.class));
+    }
+
+    /** 阳性对照: 有写权限的人同一个不办请求过得了两道闸并落库。 */
+    @Test
+    void positiveControl_superAdminCanReject() throws Exception {
+        rejectAs(32L, "factory_super_admin").andExpect(status().isOk());
+        verify(items, times(1)).saveAndFlush(any(DigitalCrewWorkItem.class));
+    }
+
+    private ResultActions rejectAs(long userId, String role) throws Exception {
+        return mvc.perform(post("/api/mobile/" + F + "/digital-crew/items/5/reject")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"数量写错了\"}")
+                .requestAttr("userId", userId)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, role)));
     }
 
     @Test

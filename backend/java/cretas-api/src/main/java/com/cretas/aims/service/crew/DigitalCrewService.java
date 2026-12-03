@@ -1,5 +1,6 @@
 package com.cretas.aims.service.crew;
 
+import com.cretas.aims.service.execution.IntentTurnSharedSteps;
 import com.cretas.aims.ai.capability.FactoryBusinessTypeResolver;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
@@ -346,9 +347,12 @@ public class DigitalCrewService {
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             if (!isWriteLevel(requiredPermission) || module == null) {
+                // 登记的码只进日志: 这条回给提问的普通用户, 不给他看权限码 (SSE-DENY-WORDING-1203b)
+                log.warn("数字班组不交办: 写意图登记的权限不是写级或认不出模块, intent={}, requiredPermission={}, module={}",
+                        resp.getIntentCode(), requiredPermission, module);
                 return new AskView("REFUSED", memberKey, resp.getStatus(),
-                        "这件事是写操作，但登记的权限「" + requiredPermission + "」不是写权限，没法判断谁有权确认，所以不交办。"
-                                + "没有执行任何写操作。请管理员在意图配置里登记写权限。",
+                        "这件事（" + nz(resp.getIntentName(), "该操作") + "）是写操作，但系统里登记的确认权限不对，"
+                                + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
@@ -624,7 +628,10 @@ public class DigitalCrewService {
     private void requireRejecter(User user, Actor actor, DigitalCrewWorkItem w) {
         boolean creator = Objects.equals(w.getCreatedByUserId(), actor.id());
         if (!creator && !holds(user, w.getRequiredPermission())) {
-            throw new BusinessException(403, "你没有处理这件事的权限（需要 " + w.getRequiredPermission() + "）");
+            log.info("数字班组不办被拒: item={}, userId={}, requiredPermission={}",
+                    w.getId(), user.getId(), w.getRequiredPermission());
+            throw new BusinessException(403,
+                    IntentTurnSharedSteps.permissionDeniedMessage(true, w.getIntentName()));
         }
     }
 
@@ -870,7 +877,10 @@ public class DigitalCrewService {
 
     private void requireConfirmPermission(User user, DigitalCrewWorkItem w) {
         if (!holds(user, w.getRequiredPermission())) {
-            throw new BusinessException(403, "你没有确认这件事的权限（需要 " + w.getRequiredPermission() + "），服务端已拒绝，没有执行任何写操作");
+            log.info("数字班组确认被拒: item={}, userId={}, requiredPermission={}",
+                    w.getId(), user.getId(), w.getRequiredPermission());
+            throw new BusinessException(403,
+                    IntentTurnSharedSteps.permissionDeniedMessage(true, w.getIntentName()));
         }
         Optional<String> gate = executionGate.denyReason(w.getFactoryId(), user, w.getIntentCode());
         if (gate.isPresent()) {
