@@ -42,9 +42,9 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "按指定起止日期查询销售额与毛利汇总（只读，未指定期间时默认本月）："
-                + "销售额为折后未税收入，并提供毛利、毛利率、成本覆盖率和产品柱图。"
-                + "毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。";
+        return "按指定起止日期查询业务系统销售订单明细的期间销售额（折后未税）、销售成本、毛利金额（销售额减成本）、毛利率、成本覆盖率和产品柱图（只读，未指定期间时默认本月）。"
+                + "数据粒度为销售订单明细，与生产完工批次和财务利润表各自独立。毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。"
+                + "如果指定销售渠道，必须传 channel，执行器会说明当前查询的渠道能力。";
     }
 
     @Override
@@ -54,7 +54,8 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
                 "properties", Map.of(
                         "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),
                         "endDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的截止日期（含），yyyy-MM-dd"),
-                        "period", Map.of("type", "string", "description", "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准")
+                        "period", Map.of("type", "string", "description", "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准"),
+                        "channel", Map.of("type", "string", "description", "用户指定的销售渠道原值。没有指定时省略")
                 ),
                 "required", List.of());
     }
@@ -97,6 +98,11 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("period", Map.of("startDate", start.toString(), "endDate", end.toString()));
+        data.put("source", "sales_order_items");
+        data.put("grain", "sales_order_line");
+        if (blank(getString(params, "channel")) != null) {
+            return buildSimpleResult("当前业务系统销售明细查询无法按指定渠道汇总，无法计算该渠道的销售成本或毛利。", data);
+        }
         data.put("basis", "销售额 = 销售订单明细折后未税收入（有售价的明细）；毛利 = 已回填成本明细的收入 − 成本；与 SKU 毛利率「实际销售毛利」同口径");
         boolean marginHidden = !replyShowsPriceSpec(context, SkuGrossMarginTool.MARGIN_RATE_SPEC) || !replyShowsAmount(context, "marginRate");
         // 「销售额是多少」也走本工具 (#1853): 看不到毛利的角色, 销售额只要「revenue」本身看得见就照给, 毛利 / 成本 / 覆盖率一个字不写

@@ -406,7 +406,8 @@ async def test_no_period_uses_ask_all_history(pg, monkeypatch):
 async def test_caller_owned_chat_data_and_restricted_restaurant_keep_old_route(pg, monkeypatch):
     client, _ = pg
     base_answer = "仅分析非金额经营数据，可用样本共 2 条。"
-    restricted = AsyncMock(return_value=SimpleNamespace(
+    # The stub has the production return type, so new response fields reach the SSE frame as in prod.
+    restricted = AsyncMock(return_value=chat.GeneralAnalysisResponse(
         success=True, answer=base_answer, charts=[], processing_time_ms=0, cacheHit=False, cacheToken=None,
     ))
     monkeypatch.setattr(chat, "_restricted_general_analysis", restricted)
@@ -897,7 +898,7 @@ async def test_production_cache_namespaces_window_source_and_permission(pg, monk
 async def test_unknown_type_and_pool_failure_preserve_restricted_restaurant(pg, monkeypatch):
     client, admin = pg
     await admin.execute("UPDATE factories SET type = 'UNKNOWN' WHERE id = $1", OTHER)
-    restricted = AsyncMock(return_value=SimpleNamespace(
+    restricted = AsyncMock(return_value=chat.GeneralAnalysisResponse(
         success=True, answer="原受限档答复。", charts=[], processing_time_ms=0, cacheHit=False, cacheToken=None,
     ))
     monkeypatch.setattr(chat, "_restricted_general_analysis", restricted)

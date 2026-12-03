@@ -10,6 +10,7 @@ from common.ai_level_context import decision_phase
 from common.smartbi_analysis_cache import fingerprint
 from smartbi.services.answer_blocks import _display_label
 from smartbi.services.insights.chart_facts import chart_number, format_fact_number, select_facts
+from smartbi.services.insight_price_visibility import contains_amount_label
 from smartbi.services.row_level_qa import (
     RowLevelOutcome, UploadFact, _FACT_UNAVAILABLE, _fact_window, _fmt, _format_fact_number, parse_plan,
 )
@@ -63,6 +64,7 @@ _OPERATIONS = {
     "count": ("计数", "Count", "Conteggio"), "nunique": ("去重计数", "Distinct count", "Conteggio distinto"),
     "min": ("最小值", "Minimum", "Minimo"), "max": ("最大值", "Maximum", "Massimo"),
     "share": ("占比", "Share", "Quota"), "ratio": ("比率", "Ratio", "Rapporto"),
+    "difference": ("差额", "Difference", "Differenza"),
     "rate": ("单位率", "Rate", "Tasso"), "missing_count": ("缺失计数", "Missing count", "Conteggio dei mancanti"),
     "mean_day_total": ("日合计平均", "Average daily total", "Media del totale giornaliero"),
     "max_day_total": ("最高日合计", "Highest daily total", "Totale giornaliero massimo"),
@@ -301,7 +303,8 @@ def _render_selected(selection, result, locale):
             operation = _OPERATIONS.get(fact.operation, (fact.operation,) * 3)[lang]
             label = _scope_label(fact.numerator, locale)
             if fact.denominator:
-                label += " / " + _scope_label(fact.denominator, locale)
+                separator = " − " if fact.operation == "difference" else " / "
+                label += separator + _scope_label(fact.denominator, locale)
             group = " · ".join(_display_label(f"{key}={_fmt(value, code=True, strip_hash=key in result.hash_cols)}")
                                for key, value in fact.group)
             if not group and result.group_by:
@@ -420,7 +423,15 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
     if not candidates:
         issue = "adjusted_workdays" if outcome.result and outcome.result.mode == "unsupported_calendar" else None
         return unavailable_upload_answer(locale, "no_usable_plan", issue=issue, refusal=outcome.refusal)
-    if outcome.exact_plan:
+    # A quotient of two amounts can be numerically valid while answering a
+    # different question (for example, sales divided by cost instead of margin).
+    monetary_ratio = any(
+        fact.operation == "ratio" and fact.denominator
+        and all(operand.unit == "元" or contains_amount_label(operand.scope.col)
+                for operand in (fact.numerator, fact.denominator))
+        for candidate in candidates for fact in candidate.facts
+    )
+    if outcome.exact_plan and not monetary_ratio:
         return _render_picked(candidates, outcome.result, locale, source_id, restricted)
     try:
         prompt = json.dumps({"question": question, "previous_question": previous_question, "candidates": [
@@ -478,7 +489,8 @@ def _chart_selection(selection, result, locale):
         fact = groups[0]
         axis = _scope_label(fact.numerator, locale, markdown=False)
         if fact.denominator:
-            axis += " / " + _scope_label(fact.denominator, locale, markdown=False)
+            separator = " − " if fact.operation == "difference" else " / "
+            axis += separator + _scope_label(fact.denominator, locale, markdown=False)
         values = {
             " · ".join(_display_label(_fmt(value, code=True, strip_hash=key in result.hash_cols), markdown=False)
                        for key, value in point.group):
