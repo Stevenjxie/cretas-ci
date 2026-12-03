@@ -60,3 +60,11 @@ def test_non_empty_range_is_still_cached(monkeypatch, role):
                                     "top_stores": []}, role=role)
     assert out["bill_count"] == 810
     assert len(cache.puts) == 1
+
+
+def test_payload_without_bill_count_is_not_judged_empty(monkeypatch):
+    # Boundary: only a summary that reports bill_count == 0 is "empty". A payload without bill_count (e.g. the
+    # price-projection fixtures) keeps the old caching behaviour.
+    out, cache = _run(monkeypatch, {"grandTotal": 98765, "orderCount": 45})
+    assert out["grandTotal"] == 98765
+    assert len(cache.puts) == 1

@@ -14,8 +14,8 @@ import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
 import com.cretas.aims.service.smartbi.DynamicUploadRegionSales;
 import com.cretas.aims.service.smartbi.FinanceAnalysisService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
-import com.cretas.aims.service.smartbi.GoldDashboardRealShapeTest;
-import com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest;
+import com.cretas.aims.service.smartbi.GoldDashboardRealShapeContractTest;
+import com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
 import com.cretas.aims.service.smartbi.RecommendationService;
 import com.cretas.aims.service.smartbi.RegionAnalysisService;
@@ -34,9 +34,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.END;
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.FACTORY;
-import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsTest.START;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.END;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.FACTORY;
+import static com.cretas.aims.service.smartbi.GoldDashboardRegionInsightsContractTest.START;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -56,7 +56,7 @@ import static org.mockito.Mockito.when;
  * table and web uploads (2,375,678.96) next to a Gold trend, 17x apart. Factories not on Gold-primary keep
  * the legacy + upload ranking unchanged.
  */
-class ExecutiveDashboardRegionSourceTest {
+class ExecutiveDashboardRegionSourceContractTest {
 
     private SmartBiSalesDataRepository legacyRows;
     private DynamicUploadRegionSales uploads;
@@ -112,14 +112,14 @@ class ExecutiveDashboardRegionSourceTest {
 
     @Test
     void goldPrimaryRankingTotalEqualsGoldTrendTotal() throws Exception {
-        DashboardResponse resp = dashboard(goldPrimarySales(GoldDashboardRegionInsightsTest.fixtureBuilder()))
+        DashboardResponse resp = dashboard(goldPrimarySales(GoldDashboardRegionInsightsContractTest.fixtureBuilder()))
                 .getExecutiveDashboardForRange(FACTORY, START, END);
 
         List<RankingItem> ranking = resp.getRankings().get("region");
         assertNotNull(ranking, "Gold-primary dashboard must show the Gold region ranking: " + resp.getRankings().keySet());
-        BigDecimal trend = GoldDashboardRegionInsightsTest.trendTotal(resp);
-        assertEquals(0, trend.compareTo(GoldDashboardRegionInsightsTest.sum(ranking)),
-                "ranking " + GoldDashboardRegionInsightsTest.sum(ranking) + " must equal Gold trend " + trend);
+        BigDecimal trend = GoldDashboardRegionInsightsContractTest.trendTotal(resp);
+        assertEquals(0, trend.compareTo(GoldDashboardRegionInsightsContractTest.sum(ranking)),
+                "ranking " + GoldDashboardRegionInsightsContractTest.sum(ranking) + " must equal Gold trend " + trend);
         assertFalse(ranking.stream().anyMatch(r -> r.getName().startsWith("华")), "no legacy region may leak in: " + ranking);
         assertTrue(resp.getAiInsights().size() > 3, "insights: " + resp.getAiInsights());
         verify(region, never()).getRegionRanking(anyString(), any(), any());
@@ -127,15 +127,15 @@ class ExecutiveDashboardRegionSourceTest {
 
     @Test
     void lsmdemoShapeOneYearRangeRankingEqualsTrendEquals141002() throws Exception {
-        LocalDate from = GoldDashboardRealShapeTest.YEAR_START;
-        LocalDate to = GoldDashboardRealShapeTest.YEAR_END;
+        LocalDate from = GoldDashboardRealShapeContractTest.YEAR_START;
+        LocalDate to = GoldDashboardRealShapeContractTest.YEAR_END;
         DashboardResponse resp = dashboard(goldPrimarySales(
-                new GoldDashboardBuilder(GoldDashboardRealShapeTest.client(from, to))))
+                new GoldDashboardBuilder(GoldDashboardRealShapeContractTest.client(from, to))))
                 .getExecutiveDashboardForRange(FACTORY, from, to);
 
-        BigDecimal trend = GoldDashboardRegionInsightsTest.trendTotal(resp);
+        BigDecimal trend = GoldDashboardRegionInsightsContractTest.trendTotal(resp);
         assertEquals(new BigDecimal("141002.46"), trend);
-        assertEquals(0, trend.compareTo(GoldDashboardRegionInsightsTest.sum(resp.getRankings().get("region"))));
+        assertEquals(0, trend.compareTo(GoldDashboardRegionInsightsContractTest.sum(resp.getRankings().get("region"))));
         assertTrue(resp.getAiInsights().size() > 3, "insights: " + resp.getAiInsights());
         verify(region, never()).getRegionRanking(anyString(), any(), any());
     }
@@ -146,7 +146,7 @@ class ExecutiveDashboardRegionSourceTest {
         LocalDate from = LocalDate.of(2025, 1, 1);
         LocalDate to = LocalDate.of(2025, 3, 31);
         GoldFinanceClient client = mock(GoldFinanceClient.class);
-        when(client.fetchDataRange(FACTORY)).thenReturn(GoldDashboardRegionInsightsTest.dataRange("2026-08-08", "2026-11-05", 90));
+        when(client.fetchDataRange(FACTORY)).thenReturn(GoldDashboardRegionInsightsContractTest.dataRange("2026-08-08", "2026-11-05", 90));
         when(client.fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt()))
                 .thenReturn(Map.of("total_revenue", 0.0, "bill_count", 0, "store_count", 0));
 
@@ -187,7 +187,7 @@ class ExecutiveDashboardRegionSourceTest {
         when(uploads.sumByRegion(eq(noGold), any(), any(), eq(Set.of(5304L)))).thenReturn(upload);
 
         GoldFinanceClient client = mock(GoldFinanceClient.class);
-        when(client.fetchDataRange(noGold)).thenReturn(GoldDashboardRegionInsightsTest.dataRange(null, null, 0));
+        when(client.fetchDataRange(noGold)).thenReturn(GoldDashboardRegionInsightsContractTest.dataRange(null, null, 0));
         SalesAnalysisServiceImpl onFlag = goldPrimarySales(new GoldDashboardBuilder(client));
         SalesAnalysisServiceImpl offFlag = new SalesAnalysisServiceImpl(legacyRows, mock(MetricCalculatorService.class),
                 new GoldDashboardBuilder(mock(GoldFinanceClient.class)));
@@ -201,7 +201,7 @@ class ExecutiveDashboardRegionSourceTest {
         assertEquals(expected.getRankings(), resp.getRankings());
         List<RankingItem> ranking = resp.getRankings().get("region");
         assertEquals(5, ranking.size(), "3 legacy regions + 2 upload regions: " + ranking);
-        assertEquals(new BigDecimal("2064361.76"), GoldDashboardRegionInsightsTest.sum(ranking));
+        assertEquals(new BigDecimal("2064361.76"), GoldDashboardRegionInsightsContractTest.sum(ranking));
         assertFalse(resp.getAiInsights().stream().anyMatch(i -> String.valueOf(i.getMessage()).contains("Gold 日汇总")),
                 "no Gold empty-state message for a factory that is not on Gold: " + resp.getAiInsights());
         verify(client, never()).fetchFinanceSummary(anyString(), any(), any(), anyInt());
@@ -219,7 +219,7 @@ class ExecutiveDashboardRegionSourceTest {
         List<RankingItem> ranking = resp.getRankings().get("region");
         assertEquals(8, ranking.size(), "3 legacy regions + 5 upload regions: " + ranking);
         // 141,002.46 (legacy) + 2,234,676.50 (upload 5351) = 2,375,678.96, the figure the UI showed.
-        assertEquals(new BigDecimal("2375678.96"), GoldDashboardRegionInsightsTest.sum(ranking));
+        assertEquals(new BigDecimal("2375678.96"), GoldDashboardRegionInsightsContractTest.sum(ranking));
         verify(region).getRegionRanking(FACTORY, START, END);
     }
 }

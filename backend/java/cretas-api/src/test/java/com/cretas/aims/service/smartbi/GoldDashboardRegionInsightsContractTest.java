@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
  * (LSMDEMO upload 5351: five regions, 2,234,676.50 in total). Gold carries no profit, cost or target, so every
  * insight here must be computed from revenue alone and every number must be derivable from this fixture.
  */
-public class GoldDashboardRegionInsightsTest {
+public class GoldDashboardRegionInsightsContractTest {
 
     public static final String FACTORY = "LSMDEMO";
     public static final LocalDate START = LocalDate.of(2026, 8, 1);

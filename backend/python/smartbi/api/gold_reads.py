@@ -234,9 +234,11 @@ def _parse_range(start_date: Optional[str], end_date: Optional[str]) -> tuple:
 
 
 def _is_empty_summary(result: dict) -> bool:
-    """No Gold rows in range: zero bills and zero/absent revenue. bill_count is not a money key, so the
-    RBAC strip (which may null total_revenue in place) never makes a non-empty range look empty."""
-    return not result.get("bill_count") and not result.get("total_revenue")
+    """No Gold rows in range: bill_count present and zero, revenue zero/absent. The query always returns
+    bill_count (COALESCE), so a payload without it is an unknown shape and is treated as non-empty (cached
+    as before). bill_count is not a money key, so the RBAC strip (which may null total_revenue in place)
+    never makes a non-empty range look empty."""
+    return "bill_count" in result and not result["bill_count"] and not result.get("total_revenue")
 
 
 @router.get("/finance-summary")
