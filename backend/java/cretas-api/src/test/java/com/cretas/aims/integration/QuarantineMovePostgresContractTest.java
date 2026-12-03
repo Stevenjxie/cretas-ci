@@ -235,6 +235,16 @@ class QuarantineMovePostgresContractTest {
         jdbc.update("UPDATE material_batches SET status = 'AVAILABLE' WHERE factory_id = ? AND id = ?", factory, held.rawId);
         transferService.confirmTransfer(factory, ordinary, user);
         assertThat(stockByWarehouse().get(quarantineWarehouse)).isEqualByComparingTo("20");
+        // B291: BLOCK 模式下 inheritIntoQuarantine 不接手, 走 TransferServiceImpl 普通调入:
+        // 新批只记一行 TRANSFER_IN, 不记任何生产入库; 源批次没有新增流水
+        String target = targetBatch(ordinary);
+        assertThat(ledgerRows(target)).as("普通调入新批的成品入库流水").singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("TRANSFER_IN");
+            assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("20");
+            assertThat(row.get("source_ref_type")).isEqualTo("TRANSFER");
+        });
+        assertThat(productionLedgerRows()).as("调拨不产生生产入库流水").isZero();
+        assertThat(ledgerRows(held.stockId)).isEmpty();
     }
 
     // ------------------------------------------------------------------ INHERIT_AND_ALLOW
@@ -260,9 +270,10 @@ class QuarantineMovePostgresContractTest {
         assertThat(transferEdges(held.stockId, target)).as("同事务写了 FINISHED_TRANSFER 血缘边").isEqualTo(1);
         assertConserved(totalBefore, ordinary, "20");
         assertStillHeld(target);
-        // B291: 调拨转入新批只记一行 TRANSFER_IN, 不记任何生产入库; 源批次没有新增流水
-        assertThat(ledgerRows(target)).as("调入新批的成品入库流水").singleElement().satisfies(row -> {
-            assertThat(row.get("source_type")).isEqualTo("TRANSFER_IN");
+        // B291: 普通调拨调入隔离仓经 QuarantineMoveService.inheritIntoQuarantine 落新批,
+        // 只记一行 QUARANTINE_IN (移隔离转入), 不记任何生产入库; 源批次没有新增流水
+        assertThat(ledgerRows(target)).as("调入隔离仓新批的成品入库流水").singleElement().satisfies(row -> {
+            assertThat(row.get("source_type")).isEqualTo("QUARANTINE_IN");
             assertThat((BigDecimal) row.get("quantity")).isEqualByComparingTo("20");
             assertThat(row.get("source_ref_type")).isEqualTo("TRANSFER");
         });
