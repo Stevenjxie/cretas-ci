@@ -780,6 +780,10 @@ async def test_unresolved_product_cannot_continue_into_factory_scope(monkeypatch
 
     monkeypatch.setattr(api, 'factory_recommendations', recommendations)
     monkeypatch.setattr(conversation, 'plan', planner)
+    async def pending_reply(*_args, **_kwargs):
+        return {"reply": 0.98, "fresh": 0.01, "unclear": 0.01}
+
+    monkeypatch.setattr("common.llm_router.call_decision_choice", pending_reply)
     app = FastAPI()
 
     @app.middleware('http')
@@ -795,6 +799,102 @@ async def test_unresolved_product_cannot_continue_into_factory_scope(monkeypatch
             'question': '继续', 'contextId': first.json()['data']['contextId']})
         assert follow.json()['data']['status'] == 'clarification'
         assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actual_shape", [False, True], ids=["grouped-nonzero", "5226-zero"])
+async def test_selected_upload_nine_questions_keep_the_source_after_pending_subject(monkeypatch, actual_shape):
+    import re
+    from unittest.mock import AsyncMock
+
+    from smartbi.api import chat
+    from tests.analysis_cache_fixtures import configured_price_grant
+    from tests.test_general_analysis_answer_grounding import fields
+    from tests.test_weimei_retest_r4 import FakeConn, _Pool
+    from .test_detail_api import app_for
+
+    records = (("2026-09-02", "未分类", 0), ("2026-09-02", "未分类", 0)) if actual_shape else (
+        ("2026-11-06", "A", 100), ("2026-11-06", "B", 30), ("2026-11-13", "A", 30),
+    )
+    rows = [{"日期": day, "工序/产品": product, "产出数量": value, "员工姓名": "员工哨兵"}
+            for day, product, value in records]
+    reads, unscoped_reads, decisions = [], [], []
+
+    class Connection(FakeConn):
+        async def fetch(self, sql, *args):
+            if "SELECT d.row_data" in sql:
+                unscoped_reads.append(args)
+            return await super().fetch(sql, *args)
+
+        async def fetchrow(self, sql, *args):
+            return {"id": 5226} if args == (5226, "LIUSHANMEN") else None
+
+    async def load_pool():
+        return _Pool(Connection({5226: (rows, fields(rows))}, []))
+
+    monkeypatch.setattr("smartbi.config.get_pg_pool", load_pool)
+    monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
+
+    async def authorized_upload(request, factory_id, http_request):
+        reads.append((request.upload_id, factory_id, http_request.state.factory_id))
+        return pd.DataFrame(rows)
+
+    monkeypatch.setattr(api, "_load_data", authorized_upload)
+
+    async def decide(messages, choices, *, name):
+        assert name == "factory_pending_subject"
+        assert "fresh" in {key for key, _ in choices}
+        decisions.append(json.loads(messages[-1]["content"]))
+        return {"fresh": 0.98, "reply": 0.01, "unclear": 0.01}
+
+    monkeypatch.setattr("common.llm_router.call_decision_choice", decide)
+
+    monkeypatch.setattr(engine, "build", lambda *_args: ([], []))
+    questions = (
+        ("zh-CN", ("这份报表的总产量是多少？", "按产品分组的产量分别是多少？", "这份报表的每日平均产量是多少？")),
+        ("en-US", ("What is the total production in this report?", "What is the production grouped by product?",
+                   "What is the average daily production in this report?")),
+        ("it-IT", ("Qual è la produzione totale in questo rapporto?", "Qual è la produzione raggruppata per prodotto?",
+                   "Qual è la produzione media giornaliera in questo rapporto?")),
+    )
+    plans = (
+        {"metrics": [{"func": "sum", "col": "产出数量", "name": "产出数量"}]},
+        {"group_by": ["工序/产品"], "metrics": [{"func": "sum", "col": "产出数量", "name": "产出数量"}]},
+        {"operation": {"kind": "calendar", "col": "产出数量", "window": {"col": "日期"},
+                       "aggregate": "mean_day_total"}},
+    )
+    plan = AsyncMock()
+    monkeypatch.setattr(chat, "_select_upload_facts", plan)
+    context_id = None
+    results = []
+    store = conversation_store.get_store()
+    async with AsyncClient(transport=ASGITransport(app=app_for(factory="LIUSHANMEN")), base_url="http://test") as client:
+        for locale, locale_questions in questions:
+            for index, question in enumerate(locale_questions):
+                plan.return_value = json.dumps({"intent": "compute", "publish": "exact", **plans[index]}, ensure_ascii=False)
+                response = await client.post("/factory-analysis", headers={"Accept-Language": locale}, json={
+                    "question": question, "source": "upload", "uploadId": 5226, "contextId": context_id,
+                })
+                assert response.status_code == 200, response.text
+                data = response.json()["data"]
+                context_id = context_id or data["contextId"]
+                if len(results) == 1:
+                    store.rows[context_id].unresolved_product = True
+                results.append(data)
+    print([(row["status"], row.get("uploadId"), row["answer"]) for row in results])
+    assert len(results) == 9 and all(row["contextId"] == context_id for row in results)
+    for index, row in enumerate(results):
+        assert row["status"] == "answered" and row["uploadId"] == 5226
+        metric = index % 3
+        expected = ("0",) if actual_shape else (("160",), ("130", "30"), ("80",))[metric]
+        for number in expected:
+            assert re.search(rf"(?<!\d){number}(?!\d)", row["answer"])
+        if metric == 1 and actual_shape:
+            assert "未分类" in row["answer"]
+    assert len(decisions) == 1 and not store.rows[context_id].unresolved_product
+    assert len(reads) == 9 and set(reads) == {(5226, "LIUSHANMEN", "LIUSHANMEN")}
+    assert not unscoped_reads
+    assert all("员工哨兵" not in str(call.args) for call in plan.await_args_list)
 
 
 @pytest.mark.asyncio

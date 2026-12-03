@@ -41,6 +41,10 @@ V51_DESCRIPTIONS = {
     # RECON-TOL-1127 (#2330) gave FACTORY_CONFIG_AGENT a runtime description override;
     # the applied V51 payload keeps its original null description.
     "FACTORY_CONFIG_AGENT": None,
+    # ASK-COMMON9 (LSM-ASK-1130) gave these two global rows a runtime description override
+    # (FactoryIntentCatalog description_override); the applied V51 payload keeps the old text.
+    "COST_QUERY": "查询成本数据，包括生产成本、原料成本、人工成本、制造费用等",
+    "INCOME_STATEMENT_QUERY": "生成 factory 期间内利润表 (4 层: 收入 → 成本 → 毛利 → 净利润). read-only.（餐饮租户的菜品毛利、门店毛利分析有专用餐饮意图，不属于本意图）",
 }
 V51_NAMES = {"REPORT_INVENTORY": "库存报表", "PRODUCT_PRODUCT_SALES_RANKING": "产品销售排名"}
 
@@ -54,7 +58,7 @@ def render() -> str:
             row["description"] = V51_DESCRIPTIONS[row["intent_code"]]
         if row["intent_code"] in V51_NAMES:
             row["intent_name"] = V51_NAMES[row["intent_code"]]
-        if row["intent_code"] in ("PURCHASE_ORDER_LIST", "FACTORY_CONFIG_AGENT"):
+        if row["intent_code"] in ("PURCHASE_ORDER_LIST", "FACTORY_CONFIG_AGENT", "COST_QUERY", "INCOME_STATEMENT_QUERY"):
             row.pop("description_override", None)
     payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
     assert "$factory_catalog$" not in payload

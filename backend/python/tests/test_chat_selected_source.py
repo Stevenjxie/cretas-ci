@@ -1,6 +1,7 @@
 """Keep selected Ask uploads isolated at the authenticated HTTP entry points."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -68,6 +69,8 @@ async def route(monkeypatch, analysis_cache):
 
     async def plan(_self, prompt, *_args, **_kwargs):
         state.plans.append(prompt)
+        if getattr(state, "plan", None):
+            return json.dumps(state.plan, ensure_ascii=False)
         return json.dumps({
             "intent": "compute", "publish": "exact", "columns": list(ROWS[0]), "limit": len(ROWS),
         })
@@ -352,6 +355,201 @@ async def test_non_stream_fallback_reads_selected_upload_even_if_inline_rows_are
     assert all(f"产品: {row['产品']}" in result["answer"] for row in ROWS)
     assert "其他表的菜品" not in result["answer"] and "79,123" not in result["answer"]
     assert not state.insight_rows and set(state.reads) == {(UPLOAD, "F006")}
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])
+async def test_bound_default_does_not_substitute_system_or_inline_preview(route, stream):
+    client, state, synthesize, *_ = route
+    result = await post(client, {"sheet_id": str(UPLOAD), "source_scope": "default_upload",
+                                 "data": [ALTERNATE]}, factory="RESTAURANT-DEFAULT", stream=stream)
+    print(f"default source: {result.get('source')}, reads={state.reads}, answer={result.get('answer')}")
+    assert result["uploadId"] == UPLOAD
+    assert "1,619" in result["answer"] and "79,123" not in result["answer"]
+    assert state.reads and set(state.reads) == {(UPLOAD, "RESTAURANT-DEFAULT")}
+    synthesize.assert_not_awaited()
+
+
+SALES_ROWS = [
+    dict(zip(("月份", "产品", "渠道", "销售额(元)", "成本(元)", "销量(件)"), values))
+    for values in (
+        ("2026-09", "松子脆", "门店", 1200, 720, 24),
+        ("2026-09", "柚香片", "网店", 600, 360, 12),
+        ("2026-09", "紫米丸", "门店", 200, 140, 5),
+        ("2026-10", "松子脆", "网店", 800, 440, 16),
+        ("2026-10", "柚香片", "门店", 1000, 580, 20),
+        ("2026-10", "紫米丸", "网店", 200, 120, 4),
+    )
+]
+
+
+def where(col, value):
+    return {"col": col, "op": "==", "value": value}
+
+
+def amount(func, col):
+    return {"func": func, "name": col, "col": col}
+
+
+DIFFERENCE = {"func": "difference", "name": "毛利额", "left": "销售额(元)", "right": "成本(元)"}
+OCTOBER, SEPTEMBER = (where("月份", f"2026-{month}") for month in ("10", "09"))
+
+
+@pytest.mark.parametrize("question,automatic,plan,expected", [
+    pytest.param("九月按商品汇总销量，第一名是谁、几件？", False,
+                 {"filters": [SEPTEMBER], "group_by": ["产品"], "metrics": [amount("sum", "销量(件)")],
+                  "sort_by": "销量(件)", "limit": 1}, ("松子脆", "24"), id="Q09"),
+    pytest.param("柚香片两个月合计花了多少元成本？", False,
+                 {"filters": [where("产品", "柚香片")], "metrics": [amount("sum", "成本(元)")]},
+                 ("940",), id="Q10"),
+    pytest.param("十月门店销售额扣除成本剩多少？", False,
+                 {"filters": [OCTOBER, where("渠道", "门店")], "metrics": [DIFFERENCE]}, ("420",), id="Q12"),
+    pytest.param("按商品列出销售额减成本的毛利额。", False,
+                 {"group_by": ["产品"], "metrics": [DIFFERENCE]},
+                 ("产品=松子脆 = 840.00 元", "产品=柚香片 = 660.00 元", "产品=紫米丸 = 140.00 元"), id="Q16"),
+    pytest.param("按当前来源看，十月份合计成本是多少元？", True,
+                 {"filters": [OCTOBER], "metrics": [amount("sum", "成本(元)")]}, ("1,140",), id="Q19"),
+    pytest.param("以默认来源为准，哪种商品两个月的销售额最低，合计多少元？", True,
+                 {"group_by": ["产品"], "metrics": [amount("sum", "销售额(元)")],
+                  "sort_by": "销售额(元)", "descending": False, "limit": 1}, ("产品=紫米丸 = 400.00 元",), id="Q20"),
+    pytest.param("默认来源中九月的全部成本合计多少元？", True,
+                 {"filters": [SEPTEMBER], "metrics": [amount("sum", "成本(元)")]}, ("1,220",), id="Q22"),
+    pytest.param("用默认数据，数一下十月有几条销售明细。", True,
+                 {"filters": [OCTOBER], "metrics": [{"func": "count", "name": "销售明细"}]}, ("= 3 行",), id="Q24"),
+])
+async def test_common9_upload_sales_entry(route, monkeypatch, question, automatic, plan, expected):
+    from common import llm_router
+    from smartbi.services.row_level_qa import _PLAN_CACHE
+
+    _PLAN_CACHE.clear()
+    client, state, synthesize, *_ = route
+    state.rows = SALES_ROWS
+    state.plan = {"intent": "compute", "publish": "exact", **plan}
+    synthesize.return_value.answer = "系统哨兵品，十月共有 73 个订单，生产成本 79123 元。"
+    catalog = AsyncMock(return_value=[
+        upload_auto_select.UploadCandidate(UPLOAD, "销售明细A", field_names=list(SALES_ROWS[0])),
+        upload_auto_select.UploadCandidate(5555, "其他表", field_names=list(ALTERNATE)),
+    ])
+    monkeypatch.setattr(upload_auto_select, "load_candidates", catalog)
+
+    async def choose(messages, choices, *, name):
+        assert name == "upload_table"
+        assert json.loads(messages[-1]["content"])["question"] == question
+        return {"table_1": 0.98, "table_2": 0.01, "none": 0.01}
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    body = {"auto_select_upload": True} if automatic else SELECTED
+    response = await client.post("/api/chat/general-analysis-stream", json={"query": question, **body},
+                                 headers=headers("F006", stream=True))
+    assert response.status_code == 200, response.text
+    events = dict(_parse_sse(response.text))
+    result = events["done"]
+    print(f"{question}: {result['answer']} (upload={result.get('uploadId')}, reads={state.reads})")
+    assert result["uploadId"] == UPLOAD
+    assert result["sourceScope"] == ("automatic_upload" if automatic else "current_upload")
+    assert all(value in result["answer"] for value in expected)
+    assert all(value not in result["answer"] for value in ("系统哨兵品", "79,123", "73 个订单"))
+    if plan["metrics"][0]["func"] == "difference":
+        assert "差额" in result["answer"] and "−" in result["answer"] and "%" not in result["answer"]
+    if automatic:
+        assert events["data_source"]["uploadId"] == UPLOAD
+        catalog.assert_awaited_once()
+    assert state.reads and set(state.reads) == {(UPLOAD, "F006")}
+    synthesize.assert_not_awaited()
+
+
+@pytest.mark.parametrize("visible", [True, False], ids=["Q38-visible", "Q38-missing"])
+async def test_common9_chart_context_entry(route, monkeypatch, visible):
+    from common import llm_router
+
+    client, _, synthesize, *_ = route
+    session = str(uuid4())
+    question = "上张图里渠道指的是什么？"
+    received = []
+
+    async def choose(messages, choices, *, name):
+        assert name == "ask_chart_context"
+        assert [key for key, _ in choices] == ["chart_categories", "other"]
+        payload = json.loads(messages[-1]["content"])
+        assert payload["question"] == question
+        received.append(payload["displayed_chart"])
+        return {"chart_categories": 0.97, "other": 0.03}
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    context = {"session_id": session, "upload_id": None}
+    if visible:
+        context["chart"] = {"dimension": "渠道", "categories": ["门店", "网店"],
+                            "series": [{"name": "销售额", "values": [1200, 1200]}]}
+    result = await post(client, {"query": question, "session_id": session, "chart_context": context}, stream=False)
+    print(f"chart visible={visible}, handled={result.get('chartContextHandled')}: {result['answer']}")
+    assert result["chartContextHandled"] is True
+    assert result["success"] is visible
+    if visible:
+        assert "渠道" in result["answer"] and "门店、网店" in result["answer"]
+    else:
+        assert "没有生成可见图表" in result["answer"] and "门店" not in result["answer"]
+    assert (received[0] is not None) == visible
+    synthesize.assert_not_awaited()
+
+
+JAVA_ASK_CHART_PROBE = Path(__file__).parent / "fixtures" / "java_ask_chart_probe_request.json"
+
+
+@pytest.mark.parametrize("prices", [True, False], ids=["price-visible", "price-hidden"])
+async def test_java_sse_ask_chart_probe_body_is_handled(route, monkeypatch, prices):
+    """The exact body Java's SseStreamingService.resolveAskChart serializes (pinned by the Java test)."""
+    from common import llm_router
+
+    client, _, synthesize, *_ = route
+    body = json.loads(JAVA_ASK_CHART_PROBE.read_text(encoding="utf-8"))
+    assert "sheet_id" not in body and set(body["context"]) == {"ask_chart_probe"}
+    decisions = []
+
+    async def choose(messages, choices, *, name):
+        decisions.append(name)
+        return {"chart_categories": 0.97, "other": 0.03}
+
+    async def grant(_request):
+        return prices
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    monkeypatch.setattr(chat, "can_view_insight_prices", grant)
+    response = await client.post("/api/chat/general-analysis", json=body, headers=headers("F006", stream=False))
+    print(f"java probe prices={prices}: {response.status_code} {response.text}")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    if prices:
+        assert result["success"] is True and result["chartContextHandled"] is True
+        assert "渠道" in result["answer"] and "门店、网店" in result["answer"]
+        assert decisions == ["ask_chart_context"]
+    else:
+        assert result["success"] is False and result["chartContextHandled"] is False
+        assert "门店" not in json.dumps(result, ensure_ascii=False) and "1234" not in result["answer"]
+        assert "权限" in result["answer"]
+        assert decisions == []
+    synthesize.assert_not_awaited()
+
+
+async def test_q12_rejects_a_planner_quotient_even_when_claimed_exact(route, monkeypatch):
+    client, state, *_ = route
+    state.rows = SALES_ROWS
+    question = "十月门店销售额扣除成本剩多少？"
+    plan = {"intent": "compute", "publish": "exact", "filters": [OCTOBER, where("渠道", "门店")],
+            "metrics": [{"func": "ratio", "name": "销售额与成本比", "num": ["销售额(元)"], "den": ["成本(元)"]}]}
+    verified = []
+
+    async def decide(_self, prompt, _system, **_kwargs):
+        if prompt.startswith("{"):
+            candidate = json.loads(prompt)["candidates"][0]
+            verified.append(candidate["operation"])
+            return '{"decision":"no_match","selections":[]}'
+        return json.dumps(plan, ensure_ascii=False)
+
+    monkeypatch.setattr(chat, "_select_upload_facts", decide)
+    result = await post(client, {**SELECTED, "query": question}, stream=False)
+    print(f"Q12 invalid quotient: verification={verified}, answer={result['answer']}")
+    assert verified == ["ratio"]
+    assert "未能计算所问指标" in result["answer"]
+    assert "172" not in result["answer"] and "%" not in result["answer"]
 
 
 @pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])

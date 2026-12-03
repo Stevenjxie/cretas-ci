@@ -59,7 +59,10 @@ describe('问数据数据源下拉 (味美 B2/B3)', () => {
     expect(src).toContain('pickInitialDataSourceId(deduped, isRestaurantTenant.value)');
     // Java 放弃当前轮后才自动选表，且不会把全量数据绑定成已明确选择的表。
     expect(src).toContain('hasUploadScope.value;');
-    expect(src).toContain("const autoSelectUpload = intentResult === 'fall-through' && !explicitlySelected;");
+    // 自动选表只发生在 Java 放弃 (fall-through) 之后, 且只在「全部数据」(不是明确选中的表) 时。
+    expect(src).toMatch(/const autoSelectUpload = intentResult === 'fall-through' && [^;]*\bautomaticSource\b[^;]*;/);
+    expect(src).toContain('const automaticSource = selectedUploadId.value === ALL_DATA_SOURCE_ID');
+    expect(src).not.toMatch(/const sourceBound = [^;]*\bautomaticSource\b/);
     expect(src).toContain('uploadId: !autoSelectUpload && uploadId !== null ? String(uploadId) : undefined');
     expect(src).toContain('onDataSource(info');
     const api = readFileSync(resolve(__dirname, '../../../api/smartbi/analysis.ts'), 'utf-8');

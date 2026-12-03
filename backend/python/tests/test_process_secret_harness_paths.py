@@ -47,6 +47,8 @@ HARNESSED_PATHS = {
     "smartbi/services/scenario_detector.py": 1,
     "smartbi/services/upload_ask/candidates.py": 1,
     "smartbi/services/upload_auto_select.py": 1,
+    # 问数追问「上张图的类别」: 当前会话可见图表的类别名与数值进决策模型 (ASK-COMMON9)
+    "smartbi/services/ask_chart_context.py": 1,
     # 黑湖成本分析 (本机模型): 匿名化的工厂成本事实进模型, 返回核对建议 / 分节解读
     "smartbi/services/alert_local_ai.py": 1,
     "smartbi/services/analysis_batches.py": 1,
