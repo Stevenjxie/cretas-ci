@@ -1768,6 +1768,11 @@ function lastAssistantAnswer(): ChatMessage | undefined {
   return undefined;
 }
 
+/** renderedAskCharts 存的是 Record<string, unknown>; 坐标轴先收窄成对象再读 name/data。 */
+function isAxisOption(value: unknown): value is { name?: unknown; type?: unknown; data?: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function precedingChartContext(uploadId: number | null, sessionId: string, automaticSource: boolean) {
   const previous = lastAssistantAnswer();
   if (!previous || previous.id === 'welcome' || (previous.sourceUploadId ?? null) !== uploadId) return undefined;
@@ -1783,11 +1788,11 @@ function precedingChartContext(uploadId: number | null, sessionId: string, autom
   const instance = chartInstances.get(previous.id);
   const option = instance && renderedAskCharts.get(instance);
   if (!option || !config || answerTable(previous.blocks)) return context;
-  const dimensionAxis = [option.xAxis, option.yAxis].flat().find(axis =>
-    axis && typeof axis === 'object' && 'data' in axis && Array.isArray(axis.data) && axis.data.length > 0);
+  const dimensionAxis = [option.xAxis, option.yAxis].flat().filter(isAxisOption).find(axis =>
+    Array.isArray(axis.data) && axis.data.length > 0);
   const categories = extractChartLabels(option, config.type).filter(Boolean).slice(0, 50)
     .map(label => label.slice(0, 120));
-  const dimension = dimensionAxis && 'name' in dimensionAxis ? String(dimensionAxis.name ?? '').slice(0, 120) : '';
+  const dimension = dimensionAxis ? String(dimensionAxis.name ?? '').slice(0, 120) : '';
   if (categories.length) {
     context.chart = {
       dimension,
