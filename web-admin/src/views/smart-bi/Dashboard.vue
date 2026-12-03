@@ -96,11 +96,22 @@ async function checkUploadedTables() {
 import type {
   RankingItem,
   AIInsightResponse,
-  DashboardChartConfig as ChartConfig,
-  ChartConfig as AnyChartConfig,
-  DashboardResponse,
-  KPICard
+  DashboardChartConfig,
+  ChartConfig as ApiChartConfig,
+  DashboardResponse as ApiDashboardResponse,
+  KPICard as ApiKPICard
 } from '@/types/smartbi';
+
+type KPICard = Omit<ApiKPICard, 'rawValue'> & { rawValue: number | null };
+type ChartSeries = DashboardChartConfig['series'][number];
+type ChartConfig = Omit<DashboardChartConfig, 'series'> & {
+  series: Array<Omit<ChartSeries, 'data'> & { data: Array<number | null> }>;
+};
+type AnyChartConfig = ApiChartConfig | ChartConfig;
+type DashboardResponse = Omit<ApiDashboardResponse, 'kpiCards' | 'charts'> & {
+  kpiCards: KPICard[];
+  charts: Record<string, AnyChartConfig>;
+};
 
 // 前端使用的部门排行数据
 interface DepartmentRank {
@@ -456,6 +467,7 @@ const kpiSparklines = computed(() => {
   const series = ('series' in normalized && Array.isArray(normalized.series)) ? normalized.series : [];
 
   if (series.length === 0) return empty;
+  if (dashboardData.value.period === 'gold' && series.some(s => s.data.some(v => v == null))) return empty;
 
   // Extract xAxis labels (dates) for sparkline tooltips
   const xAxisData = (normalized as unknown as Record<string, unknown>).xAxis;
@@ -1054,12 +1066,13 @@ async function loadGoldDashboardData(signal: AbortSignal) {
       return;
     }
 
-    const kpiCards: KPICard[] = [
-      { key: 'total_revenue', title: '总营收', rawValue: kpi.revenue, trend: 'flat' },
+    const allCards: KPICard[] = [
+      { key: 'total_revenue', title: '总营收', rawValue: kpi.revenue ?? null, trend: 'flat' },
       { key: 'bill_count', title: '订单数', rawValue: kpi.billCount, trend: 'flat' },
-      { key: 'avg_bill_value', title: '客单价', rawValue: kpi.avgBillValue ?? 0, trend: 'flat' },
+      { key: 'avg_bill_value', title: '客单价', rawValue: kpi.avgBillValue ?? null, trend: 'flat' },
       { key: 'store_count', title: '门店数', rawValue: kpi.storeCount, trend: 'flat' },
-    ].filter(card => !kpi.amountsHidden || card.key === 'bill_count' || card.key === 'store_count') as KPICard[];
+    ];
+    const kpiCards = allCards.filter(card => !kpi.amountsHidden || card.key === 'bill_count' || card.key === 'store_count');
 
     const dailyPoints = kpi.amountsHidden ? [] : trend.dailyTrend || [];
     const charts: Record<string, ChartConfig> = {};
@@ -1071,7 +1084,7 @@ async function loadGoldDashboardData(signal: AbortSignal) {
         series: [{
           name: '营收',
           type: 'line',
-          data: dailyPoints.map(p => p.revenue ?? 0),
+          data: dailyPoints.map(p => p.revenue ?? null),
         }],
       };
     }
@@ -1453,11 +1466,12 @@ function initTrendChart(chartConfig?: ChartConfig) {
 
   // 如果有后端数据，使用后端数据
   hasTrendData.value = !!(chartConfig && chartConfig.series && chartConfig.series.length > 0);
+  const isGoldTrend = dashboardData.value?.period === 'gold';
 
   // C Apr 17 2026: 根据 x-axis 第一个值判断是"趋势"(时间) 还是"排行"(类别)
   // Apr 24 2026: drop zero/null datapoints so "all values = 0" doesn't produce a flat
   // line-at-zero chart that looks broken. Re-evaluate hasTrendData after filtering.
-  if (hasTrendData.value && chartConfig) {
+  if (hasTrendData.value && chartConfig && !isGoldTrend) {
     const xData = (chartConfig.xAxis as { data?: unknown[] } | undefined)?.data || [];
     for (const s of chartConfig.series) {
       if (Array.isArray(s.data)) {
@@ -1476,6 +1490,9 @@ function initTrendChart(chartConfig?: ChartConfig) {
       Array.isArray(s.data) && (s.data as unknown[]).length > 0
     );
     hasTrendData.value = seriesHasData;
+  }
+  if (isGoldTrend) {
+    hasTrendData.value = chartConfig?.series.some(s => s.data.some(v => v != null)) ?? false;
   }
 
   if (hasTrendData.value) {
@@ -1499,6 +1516,9 @@ function initTrendChart(chartConfig?: ChartConfig) {
           renderMode: 'html',
           className: 'tour-chart-tooltip',
           valueFormatter: (value: unknown) => typeof value === 'number' ? value.toLocaleString() : String(value),
+        } : {}),
+        ...(isGoldTrend ? { valueFormatter: (value: unknown) =>
+          formatKpiValue(typeof value === 'number' ? value : null),
         } : {}),
         axisPointer: { type: 'cross' }
       },
@@ -1730,9 +1750,12 @@ function formatMoney(value: number | null | undefined): string {
 }
 
 /**
- * Format KPI display value - shows actual number including 0, or '--' if null/no-data
+ * Format amount KPIs, including observed zero and missing data.
  */
 function formatKpiValue(value: number | null | undefined): string {
+  if (dashboardData.value?.period === 'gold') {
+    return value == null || !Number.isFinite(value) ? '—' : `¥${formatMoney(value)}`;
+  }
   if (value === null || value === undefined) return '--';
   return formatMoney(value);
 }
