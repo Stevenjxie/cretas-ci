@@ -34,7 +34,7 @@ function matchesRoute(pattern: string, path: string): boolean {
 export function inspectTarget(frame: HTMLIFrameElement | undefined, step: Pick<TourStep, 'route' | 'anchor' | 'focus' | 'requiresData' | 'dataAnchor'>): TargetResult | undefined {
   const { route: path, anchor } = step;
   const doc = frame?.contentDocument;
-  const state = doc?.documentElement.dataset;
+  const state = doc?.documentElement?.dataset;
   if (state?.tourRouteError) return { kind: 'route' };
   if (state?.tourApiError) return { kind: 'api', status: state.tourApiError };
   if (state?.tourRoute && !matchesRoute(path, state.tourRoute)) {
@@ -69,13 +69,62 @@ export function activateReadOnlyFocus(focus: HTMLElement): void {
   }
 }
 
+/** True once the preview document has resolved a route (or reported that it cannot). */
+export function frameBooted(frame: HTMLIFrameElement | undefined): boolean {
+  const state = frame?.contentDocument?.documentElement?.dataset;
+  return Boolean(state?.tourRoute || state?.tourRouteError);
+}
+
+/** No marked region is loading and the preview has no request in flight. */
+export function tourPageSettled(doc: Document): boolean {
+  return !Number(doc.documentElement.dataset.tourPending) && !doc.querySelector('[data-tour-data="loading"]');
+}
+
+/**
+ * Whether the element is inside every scrolling ancestor and the frame viewport. A target
+ * larger than the clip area only needs to fill it.
+ */
+export function inView(element: HTMLElement): boolean {
+  const doc = element.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return true;
+  const rect = element.getBoundingClientRect();
+  const clip = { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight };
+  for (let parent = element.parentElement; parent && parent !== doc.body && parent !== doc.documentElement; parent = parent.parentElement) {
+    const style = win.getComputedStyle(parent);
+    if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+    const box = parent.getBoundingClientRect();
+    clip.left = Math.max(clip.left, box.left);
+    clip.top = Math.max(clip.top, box.top);
+    clip.right = Math.min(clip.right, box.right);
+    clip.bottom = Math.min(clip.bottom, box.bottom);
+  }
+  const slack = 2;
+  const width = Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left);
+  const height = Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top);
+  return width >= Math.min(rect.width, clip.right - clip.left) - slack
+    && height >= Math.min(rect.height, clip.bottom - clip.top) - slack;
+}
+
+/** Scroll every nested container (and the frame) so the element is on screen; true if it was moved. */
+export function revealInView(element: HTMLElement): boolean {
+  if (inView(element)) return false;
+  element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  return true;
+}
+
+export interface BootWait { ready: () => boolean; timeout: number }
+
 export function waitForTarget(
   inspect: () => TargetResult | undefined,
   signal: AbortSignal,
   timeout = ANCHOR_TIMEOUT,
+  boot?: BootWait,
 ): Promise<TargetResult> {
   return new Promise(resolve => {
-    const deadline = Date.now() + timeout;
+    // With a boot wait, the anchor clock only starts once the frame has resolved a route.
+    let deadline = Date.now() + (boot ? boot.timeout : timeout);
+    let booted = !boot;
     let timer: ReturnType<typeof setTimeout>;
     const finish = (result: TargetResult) => {
       clearTimeout(timer);
@@ -85,8 +134,12 @@ export function waitForTarget(
     const cancel = () => finish({ kind: 'cancelled' });
     const poll = () => {
       const result = inspect();
-      if (result) finish(result);
-      else if (Date.now() >= deadline) finish({ kind: 'missing' });
+      if (result) return finish(result);
+      if (!booted && boot?.ready()) {
+        booted = true;
+        deadline = Date.now() + timeout;
+      }
+      if (Date.now() >= deadline) finish({ kind: 'missing' });
       else timer = setTimeout(poll, Math.min(ANCHOR_POLL_MS, deadline - Date.now()));
     };
     if (signal.aborted) return cancel();

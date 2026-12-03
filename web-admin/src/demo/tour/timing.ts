@@ -3,6 +3,14 @@ export const readingSecondsPerCharacter = { slow: 0.35, medium: 0.25, fast: 0.18
 export type ReadingSpeed = keyof typeof readingSecondsPerCharacter;
 export const DEFAULT_READING_SPEED: ReadingSpeed = 'medium';
 export const ANCHOR_TIMEOUT = 8000;
+// A cold preview frame boots the whole SPA (main bundle, locale, permissions, the lazy
+// route chunk) before any route resolves. That wait is separate from the anchor wait,
+// which only starts once the frame has resolved its first route.
+export const FRAME_BOOT_TIMEOUT = 45000;
+// After a transition click, wait for the page's refresh (loading markers and in-flight
+// requests) before the reading hold begins; the grace lets the click's loading state render.
+export const SETTLE_GRACE_MS = 300;
+export const SETTLE_TIMEOUT_MS = 15000;
 export const ANCHOR_POLL_MS = 50;
 export const BEFORE_PRESS_MS = 1500;
 export const PRESS_FEEDBACK_MS = 550;

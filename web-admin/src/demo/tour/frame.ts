@@ -25,6 +25,12 @@ function recordFailure(url: URL, status: number): void {
   }
 }
 
+let pendingRequests = 0;
+function trackPending(delta: 1 | -1): void {
+  pendingRequests = Math.max(0, pendingRequests + delta);
+  document.documentElement.dataset.tourPending = String(pendingRequests);
+}
+
 /** Installed inside the preview document before router/component setup. */
 export function installTourFrameNetworkGuard(): void {
   const originalFetch = window.fetch.bind(window);
@@ -34,6 +40,7 @@ export function installTourFrameNetworkGuard(): void {
     if (!tourReadAllowed(method, url.pathname)) {
       throw new DOMException('Read-only preview', 'AbortError');
     }
+    trackPending(1);
     try {
       const response = await originalFetch(input, init);
       if (!response.ok) recordFailure(url, response.status);
@@ -41,6 +48,8 @@ export function installTourFrameNetworkGuard(): void {
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) recordFailure(url, 0);
       throw error;
+    } finally {
+      trackPending(-1);
     }
   };
 
@@ -55,6 +64,12 @@ export function installTourFrameNetworkGuard(): void {
     }, { once: true });
     this.addEventListener('error', () => recordFailure(url, 0), { once: true });
     open.call(this, method, input, asynchronous, user, password);
+  };
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
+    trackPending(1);
+    this.addEventListener('loadend', () => trackPending(-1), { once: true });
+    send.call(this, body);
   };
   navigator.sendBeacon = () => false;
 }
