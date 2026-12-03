@@ -766,7 +766,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         assertThat(anchorB).isNotEqualTo(anchorA);
         // B: 只看自己 —— 没有池, 落到「成本是否已完整归集」, 不提 A 的锚, 也不借 A 的池准停产
         assertStopBlocked(b, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
-        assertThat(listedPlan(b).getStopBlockedReason()).doesNotContain(anchorA);
+        assertThat(listedPlan(b).getStopBlockedReason()).doesNotContain(anchorA)
+                .doesNotContain(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(idA, "SFI-1"));
         // A: 自己的池被认到, 准停产, 待补锚记的是 A 的锚
         assertStopsWithPendingPool(a, anchorA);
         // A 停产后 B 仍拦 (A 的待补记账不外溢到 B)
@@ -805,6 +806,51 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         assertThat(legacy).isNotEqualTo(WipInventoryService.clerkSemiAnchor(id, "SFI-1"));
         pendingCostPool(F, legacy);
         assertStopsWithPendingPool(f, legacy);
+    }
+
+    /**
+     * 旧锚撞前缀 (停产入口级): 两个同前 8 位的存量计划, 行上都记着同一个旧锚, 旧锚上有一个「成本待补」池。
+     * 旧锚归属不唯一 ⇒ 两边都不认这个池: 都落到「成本是否已完整归集」被拦 (409), 提示不指名旧锚, 也不指名对方的锚;
+     * 池原样不动。去掉「旧锚仅在唯一归属本计划时才认」这道闸, 两边都会借这个池准停产 (变异 7 必红)。
+     */
+    @Test
+    void aLegacyAnchorSharedByTwoSamePrefixPlansJudgesStopForNeither() {
+        String prefix = "PS" + UUID.randomUUID().toString().substring(0, 6);
+        String idA = prefix + "-aaaa-" + UUID.randomUUID().toString().substring(24);
+        String idB = prefix + "-bbbb-" + UUID.randomUUID().toString().substring(24);
+        String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(idA, "SFI-1");
+        assertThat(com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(idB, "SFI-1"))
+                .as("前提: 两个计划的旧锚 (前 8 位) 相同").isEqualTo(legacy);
+        Fixture a = postedStockPlan(false, Map.of("finishedQuantity", 0), F, idA,
+                com.cretas.aims.service.wip.ClerkSemiAnchors::legacy);
+        Fixture b = postedStockPlan(false, Map.of("finishedQuantity", 0), F, idB,
+                com.cretas.aims.service.wip.ClerkSemiAnchors::legacy);
+        // 两个都是存量计划: 建档早于分界, 都可能写过这个旧锚 (终审 R-1)
+        for (String id : List.of(idA, idB)) {
+            assertThat(jdbc.update("UPDATE production_plans SET created_at = ? WHERE id = ?",
+                    LocalDateTime.of(2020, 1, 1, 0, 0), id)).isEqualTo(1);
+        }
+        assertThat(com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(plans, F, idA))
+                .as("前提: 旧锚归属不唯一").isFalse();
+        pendingCostPool(F, legacy);
+
+        for (Fixture self : List.of(a, b)) {
+            Fixture other = self == a ? b : a;
+            assertStopBlocked(self, "BY_STOCK_INTERIM_FINISHED_GOODS_INVALID", "成本是否已完整归集");
+            assertThat(listedPlan(self).getStopBlockedReason()).doesNotContain(legacy)
+                    .doesNotContain(WipInventoryService.clerkSemiAnchor(other.planId(), "SFI-1"))
+                    .doesNotContain(other.planId());
+        }
+        // 池原样: 一笔入库, 单位成本空, 没有被任一方记成待补
+        assertThat(semiFinished.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, legacy))
+                .hasValueSatisfying(stock -> {
+                    assertThat(stock.getAvailableQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+                    assertThat(stock.getUnitCost()).isNull();
+                });
+        assertThat(jdbc.queryForObject("select count(*) from production_interim_settlement"
+                        + " where factory_id = ? and production_plan_id in (?, ?)"
+                        + " and summary -> CAST(? AS text) is not null",
+                Long.class, F, idA, idB, PendingProductionCost.ANCHORS_KEY)).isZero();
     }
 
     /** 认到本计划自己的「成本待补」池: 准停产, 停产后小结记下的待补锚恰好是这一个锚, 计划显示成本待补。 */
