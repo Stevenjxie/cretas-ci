@@ -587,6 +587,27 @@ class FactoryRecallLineageWritePostgresContractTest {
     }
 
     @Test
+    void transferChildDoesNotExcludePeerUpdatedAfterDispatch() {
+        var f = transferFixture("QA-B331-LATE", false);
+        tx(() -> {
+            historicalStock("qa-b331-late-peer", "QA-B331-LATE-PEER", FACTORY, f.sku(), "10",
+                    SHIPPED_AT.minusDays(2)).setWarehouseId("QA-WH-OTHER");
+            em.flush();
+            assertThat(jdbc.update("""
+                    UPDATE finished_goods_batches SET updated_at = ?
+                    WHERE factory_id = ? AND id = 'qa-b331-late-peer'
+                    """, SHIPPED_AT.plusDays(1), FACTORY)).isEqualTo(1);
+            boolean possiblePeer = finishedGoods.recallTransferHasPossiblePeer(FACTORY, f.sku(), f.first(), f.second(),
+                    "QA-WH-1", SHIPPED_AT);
+            System.out.println("B331_TIME_GATE_OBS updatedAfterDispatch=true possiblePeer=" + possiblePeer);
+            assertThat(possiblePeer).isTrue();
+            return null;
+        });
+        assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), "QA-B331-LATE", 7L));
+        assertThat(stockStatus(f.second())).isEqualTo("AVAILABLE");
+    }
+
+    @Test
     void transferChildRequiresUniqueProvenSource() {
         var proven = transferFixture("TRANSFER-PROVEN", false);
         tx(() -> historicalStock("foreign-transfer-peer", "FOREIGN-PEER", OTHER, proven.sku(), "0",

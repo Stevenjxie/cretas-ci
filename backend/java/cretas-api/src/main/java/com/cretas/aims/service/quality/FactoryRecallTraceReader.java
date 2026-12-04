@@ -172,6 +172,7 @@ class FactoryRecallTraceReader {
                     : summary.affectsCoverage();
             if (incomplete) {
                 String reason = summarize(factoryId, rows, discovery.unavailableTarget()).reason();
+                if (reason == null) reason = RecallMessages.text("trace.transferIncomplete");
                 return new TraceMatch(MatchStatus.PARTIAL, reason, rows, null, null, transfer.summary());
             }
             TraceMatch match = summarize(factoryId, rows, discovery.unavailableTarget());
