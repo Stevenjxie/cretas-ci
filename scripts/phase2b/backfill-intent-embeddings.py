@@ -30,10 +30,15 @@ from typing import List, Optional, Tuple
 
 # Make ai.embedding importable when run from anywhere
 sys.path.insert(0, "/www/wwwroot/cretas/code/backend/python")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "backend", "python"))
 
 import asyncpg  # noqa: E402
 
 from ai.embedding import get_embedding, vec_to_pgvector_text  # noqa: E402
+from ai.intent_embedding_backfill import (  # noqa: E402
+    MIN_TEXT_LEN, SELECT_CONFIG_ROWS_NEED_EMBED as SELECT_ROWS_NEED_EMBED, UPDATE_CONFIG_FORCE,
+    UPDATE_CONFIG_IF_NULL, build_text,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,24 +47,7 @@ logging.basicConfig(
 logger = logging.getLogger("backfill")
 
 
-SELECT_ROWS_NEED_EMBED = """
-SELECT id, intent_code, intent_name, intent_category, description,
-       keywords, example_queries
-FROM ai_intent_configs
-WHERE deleted_at IS NULL
-  AND is_active = true
-  AND ({where_embedding})
-ORDER BY priority DESC, intent_code ASC
-"""
-
-MIN_TEXT_LEN = 30  # rows shorter than this collapse in gte-base-zh — leave NULL
-
-UPDATE_EMBEDDING = """
-UPDATE ai_intent_configs
-SET embedding = $1::vector,
-    updated_at = NOW()
-WHERE id = $2
-"""
+# build_text / MIN_TEXT_LEN / SQL 与服务启动自动回填共用一份: ai/intent_embedding_backfill.py
 
 
 async def fetch_rows(pool: asyncpg.Pool, refresh: bool) -> List[asyncpg.Record]:
@@ -69,65 +57,11 @@ async def fetch_rows(pool: asyncpg.Pool, refresh: bool) -> List[asyncpg.Record]:
         return await conn.fetch(sql)
 
 
-def build_text(row) -> Optional[str]:
-    """Source text for embedding: name + category + description + keywords + examples.
-
-    Reason: gte-base-zh collapses on short Chinese (4-8 chars) — cos_sim ≈ 0.9999
-    between unrelated phrases. Concatenating name + category + description +
-    keywords + example_queries breaks the collapse for most rows.
-
-    Returns None if total text length < MIN_TEXT_LEN — caller leaves embedding
-    NULL so Stage 5 SEMANTIC filters those rows out (`WHERE embedding IS NOT NULL`)
-    and the matcher falls through to keyword/classifier/LLM stages, which work
-    well for short-text intents anyway.
-    """
-    import json
-    name = (row["intent_name"] or "").strip()
-    desc = (row["description"] or "").strip()
-    category = (row["intent_category"] or "").strip()
-
-    def _list_from_jsonb(v):
-        if v is None:
-            return []
-        if isinstance(v, list):
-            return [str(x).strip() for x in v if str(x).strip()]
-        if isinstance(v, str):
-            try:
-                parsed = json.loads(v)
-                if isinstance(parsed, list):
-                    return [str(x).strip() for x in parsed if str(x).strip()]
-            except json.JSONDecodeError:
-                pass
-        return []
-
-    keywords = _list_from_jsonb(row.get("keywords"))
-    examples = _list_from_jsonb(row.get("example_queries"))
-
-    parts = []
-    if name:
-        parts.append(name)
-    if category:
-        parts.append(category)
-    if desc and desc != name:  # avoid duplicate signal when desc==name
-        parts.append(desc)
-    parts.extend(keywords)
-    parts.extend(examples)
-
-    text = " ".join(parts)
-    if len(text) < MIN_TEXT_LEN:
-        return None
-    return text
-
-
-async def backfill_one(pool: asyncpg.Pool, row, attempt_idx: int, total: int) -> Tuple[bool, str]:
+async def backfill_one(pool: asyncpg.Pool, row, attempt_idx: int, total: int, refresh: bool = False) -> Tuple[bool, str]:
     """Returns (success, status) where status is 'ok' / 'skip_short' / 'fail_embed'."""
     text = build_text(row)
     if text is None:
-        # Source text too short → leave NULL, will be skipped at Stage 5
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE ai_intent_configs SET embedding = NULL WHERE id = $1", row["id"]
-            )
+        # Preserve any existing vector, including when --refresh is requested.
         return True, "skip_short"
     vec = await get_embedding(text)
     if vec is None:
@@ -140,7 +74,7 @@ async def backfill_one(pool: asyncpg.Pool, row, attempt_idx: int, total: int) ->
         return False, "fail_dim"
     vec_text = vec_to_pgvector_text(vec)
     async with pool.acquire() as conn:
-        await conn.execute(UPDATE_EMBEDDING, vec_text, row["id"])
+        await conn.execute(UPDATE_CONFIG_FORCE if refresh else UPDATE_CONFIG_IF_NULL, vec_text, row["id"])
     return True, "ok"
 
 
@@ -164,7 +98,7 @@ async def main(args):
         ok, skipped, fail = 0, 0, 0
         t0 = time.time()
         for i, row in enumerate(rows, 1):
-            success, status = await backfill_one(pool, row, i, total)
+            success, status = await backfill_one(pool, row, i, total, refresh=args.refresh)
             if status == "ok":
                 ok += 1
             elif status == "skip_short":
