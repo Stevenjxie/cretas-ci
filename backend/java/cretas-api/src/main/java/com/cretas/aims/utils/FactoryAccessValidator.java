@@ -46,10 +46,6 @@ public class FactoryAccessValidator {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AuthenticationException("用户不存在"));
 
-        if ("PLATFORM".equals(user.getFactoryId())) {
-            return;
-        }
-
         // 验证用户是否属于该工厂
         if (!factoryId.equals(user.getFactoryId())) {
             throw new AuthorizationException("无权访问该工厂数据");

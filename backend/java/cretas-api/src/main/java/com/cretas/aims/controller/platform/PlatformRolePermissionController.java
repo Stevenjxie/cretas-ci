@@ -2,23 +2,19 @@ package com.cretas.aims.controller.platform;
 
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
-import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.PlatformAdminRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import jakarta.servlet.http.HttpServletRequest;
 import com.cretas.aims.service.permission.PlatformRolePermissionWriteService;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
-import com.cretas.aims.service.PermissionService;
-import com.cretas.aims.service.MobileService;
-import com.cretas.aims.service.impl.PermissionServiceImpl;
-import com.cretas.aims.utils.TokenUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -61,11 +57,9 @@ public class PlatformRolePermissionController {
     }
 
     private final PlatformRolePermissionRepository repo;
-    private final PermissionService permissionService;
-    private final MobileService mobileService;
     /** step-2: L1 的唯一写入口 (校验 / 守卫 / 审计 / 缓存失效都在它里面). */
     private final PlatformRolePermissionWriteService writeService;
-    private final UserRepository userRepository;
+    private final PlatformAdminRepository platformAdmins;
 
     @GetMapping("/api/admin/role-permissions")
     @Operation(summary = "获取全平台 role × module 权限矩阵 (L1) — 所有认证用户可读")
@@ -80,23 +74,20 @@ public class PlatformRolePermissionController {
             @PathVariable String role,
             @PathVariable String module,
             @RequestParam String level,
-            @RequestHeader("Authorization") String authorization) {
+            @RequestHeader("Authorization") String authorization,
+            HttpServletRequest request) {
 
-        // step-2 (2026-09-06): 校验 / 防锁死守卫 / L1 写 / 同事务审计 / 缓存失效 全部委托给唯一的写服务,
-        // 这里不再保留第二份守卫 (形态 D)。行为差异: 以前 token 取不到 userId 就写 updated_by=NULL,
-        // 现在拒绝写 (审计行 changed_by NOT NULL) —— 这是有意的, 见 PlatformRolePermissionWriteService。
-        User actor = null;
-        try {
-            Long userId = mobileService.getUserFromToken(TokenUtils.extractToken(authorization)).getId();
-            actor = userId == null ? null : userRepository.findById(userId).orElse(null);
-        } catch (Exception e) {
-            log.warn("无法从 token 获取操作人, 拒绝写 L1: {}", e.getMessage());
-        }
-        if (actor == null) {
-            throw new BusinessException(403, "无法确认操作人, 拒绝写入权限");
-        }
+        AuthenticatedActor principal = AuthenticatedActor.current(request)
+                .filter(AuthenticatedActor::isPlatformAdmin)
+                .orElseThrow(() -> new BusinessException(403, "无法确认平台操作人, 拒绝写入权限"));
+        var admin = platformAdmins.findById(principal.id())
+                .filter(a -> a.getRealName() != null && !a.getRealName().isBlank())
+                .orElseThrow(() -> new BusinessException(403, "无法确认平台操作人, 拒绝写入权限"));
+        // The audit table has no actor name/type columns; this endpoint has no user-supplied reason.
+        // Persist the typed identity in its existing text field, within the same transaction.
+        String auditIdentity = "PLATFORM_ADMIN:" + principal.id() + ":" + admin.getRealName();
         PlatformRolePermissionWriteService.WriteResult result =
-                writeService.write(actor, null, role, module, level, null);
+                writeService.writePlatform(principal, role, module, level, auditIdentity);
         return ApiResponse.success(result.row());
     }
 

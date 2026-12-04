@@ -396,14 +396,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 平台级主体 (PLATFORM 工厂 ID 或平台管理员角色) 不受工厂关停闸约束 —— 关厂是他们操作的.
-     */
-    private boolean isPlatformPrincipal(String tokenFactoryId, String tokenRole) {
-        return "PLATFORM".equals(tokenFactoryId)
-                || (tokenRole != null && PLATFORM_ADMIN_ROLES.contains(tokenRole.toLowerCase()));
-    }
-
-    /**
      * 工厂是否已关停 (is_active=false). 只认「明确关停」: 工厂行不存在 / isActive 为 null
      * 一律视为未关停 —— 这道闸不把数据缺口翻译成关停 (那是另一类问题, 由别处报).
      * 结果按 factoryId 缓存 {@link #FACTORY_STATUS_TTL}.
@@ -515,11 +507,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
 
         // 平台管理员可访问所有工厂（大小写不敏感）
         if (tokenRole != null && PLATFORM_ADMIN_ROLES.contains(tokenRole.toLowerCase())) {
-            return true;
-        }
-
-        // PLATFORM工厂ID表示平台级用户
-        if ("PLATFORM".equals(tokenFactoryId)) {
             return true;
         }
 
