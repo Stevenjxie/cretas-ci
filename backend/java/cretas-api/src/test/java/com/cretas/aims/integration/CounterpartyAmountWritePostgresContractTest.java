@@ -260,6 +260,33 @@ class CounterpartyAmountWritePostgresContractTest {
     }
 
     @Test
+    void customerExcelBalanceRejectsWholeBatchBeforeWritesAndBlankBalanceImports() throws Exception {
+        var plain = new CustomerExportDTO();
+        plain.setName("导入普通客户");
+        plain.setCustomerCode("IMPORT-PLAIN");
+        var amount = new CustomerExportDTO();
+        amount.setName("导入余额客户");
+        amount.setCustomerCode("IMPORT-BALANCE");
+        amount.setCurrentBalance(BigDecimal.ZERO);
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
+                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, amount)));
+        int before = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
+        int ledgerBefore = jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class);
+        var customerBefore = customerRow();
+        var file = new MockMultipartFile("file", "customers.xlsx", "application/octet-stream", new byte[] {1});
+        var response = send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), finance);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("第3行", "当前余额");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class)).isEqualTo(ledgerBefore);
+        assertThat(customerRow()).isEqualTo(customerBefore);
+
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(new ExcelUtil.ExcelRow<>(2, plain)));
+        ok(send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), finance));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before + 1);
+    }
+
+    @Test
     void customerExcelAmountDenialHappensBeforeAnyDatabaseWrite() throws Exception {
         var plain = new CustomerExportDTO();
         plain.setName("导入普通客户");
@@ -295,20 +322,25 @@ class CounterpartyAmountWritePostgresContractTest {
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("200");
         assertThat(after.get("credit_status")).isEqualTo("WARNING");
 
-        // positive control: finance writes the limit, the status and the balance
+        // positive control: finance writes the limit and status
         ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"creditLimit\":12345,\"creditStatus\":\"SUSPENDED\"}"), finance));
-        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), finance));
         after = customerRow();
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("12345");
         assertThat(after.get("credit_status")).isEqualTo("SUSPENDED");
-        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("-300");
+        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("42");
     }
 
     @Test
     void customerBalanceAndCreditLimitEndpointsAndCreateAreRefusedWithoutAmountView() throws Exception {
         Map<String, Object> before = customerRow();
-        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), sales));
+        int ledgerBefore = jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class);
+        for (var actor : List.of(sales, finance)) {
+            var response = send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), actor);
+            assertThat(response.getStatus()).isEqualTo(400);
+            assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED", "余额调整");
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class)).isEqualTo(ledgerBefore);
         assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/credit-limit").param("creditLimit", "1"), sales));
         assertThat(customerRow()).isEqualTo(before);
         int count = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
@@ -346,28 +378,24 @@ class CounterpartyAmountWritePostgresContractTest {
         jdbc.update("UPDATE customers SET credit_limit = 5000 WHERE id='C1' AND factory_id=?", FACTORY);
         jdbc.update("UPDATE suppliers SET credit_limit = 5000 WHERE id='S1' AND factory_id=?", FACTORY);
 
-        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"老App客户\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales));
         Map<String, Object> customer = customerRow();
-        assertThat(customer.get("name")).isEqualTo("老App客户");
-        assertThat(customer.get("phone")).isEqualTo("13911113333");
         assertThat((BigDecimal) customer.get("credit_limit")).as("customer limit after old-App save")
                 .isEqualByComparingTo("5000");
 
-        ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+        assertDenied(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"老App供应商\",\"phone\":\"13700003333\",\"creditLimit\":0}"), procurement));
         Map<String, Object> supplier = supplierRow();
-        assertThat(supplier.get("name")).isEqualTo("老App供应商");
-        assertThat(supplier.get("phone")).isEqualTo("13700003333");
         assertThat((BigDecimal) supplier.get("credit_limit")).as("supplier limit after old-App save")
                 .isEqualByComparingTo("5000");
 
-        // a row without a limit (null) stays null
-        jdbc.update("UPDATE suppliers SET credit_limit = NULL WHERE id='S1' AND factory_id=?", FACTORY);
+        // Equal zero is an unchanged echo and can save the other fields.
+        jdbc.update("UPDATE suppliers SET credit_limit = 0 WHERE id='S1' AND factory_id=?", FACTORY);
         ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"13700004444\",\"creditLimit\":0}"), procurement));
         assertThat(supplierRow().get("phone")).isEqualTo("13700004444");
-        assertThat(supplierRow().get("credit_limit")).isNull();
+        assertThat((BigDecimal) supplierRow().get("credit_limit")).isEqualByComparingTo("0");
         jdbc.update("UPDATE suppliers SET credit_limit = 5000 WHERE id='S1' AND factory_id=?", FACTORY);
 
         // a real new value is still refused and stores nothing

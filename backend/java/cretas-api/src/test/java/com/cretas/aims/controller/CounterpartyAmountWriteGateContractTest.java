@@ -215,13 +215,10 @@ class CounterpartyAmountWriteGateContractTest {
     @Test
     void customerPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
         storedCustomer.setCreditLimit(new BigDecimal("5000"));
-        okData(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"老App改名\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales));
-        assertThat(storedCustomer.getName()).isEqualTo("老App改名");
-        assertThat(storedCustomer.getPhone()).isEqualTo("13911113333");
-        assertThat(storedCustomer.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
-                .isEqualByComparingTo("5000");
-        verify(customerRepo, times(1)).save(any(Customer.class));
+        assertDenied(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App改名\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales), "信用额度");
+        assertThat(storedCustomer.getCreditLimit()).isEqualByComparingTo("5000");
+        verify(customerRepo, never()).save(any(Customer.class));
     }
 
     @Test
@@ -229,7 +226,7 @@ class CounterpartyAmountWriteGateContractTest {
         MockHttpServletResponse response = send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"改了名\",\"creditLimit\":0,\"creditStatus\":\"SUSPENDED\"}"), sales);
         assertDenied(response, "信用状态");
-        assertThat(body(response)).doesNotContain("信用额度");
+        assertThat(body(response)).contains("信用额度");
         assertCustomerUntouched();
     }
 
@@ -268,10 +265,12 @@ class CounterpartyAmountWriteGateContractTest {
 
     @Test
     void customerBalanceEndpointIsGated() throws Exception {
-        assertDenied(send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), sales), "当前余额");
+        for (var actor : List.of(sales, finance)) {
+            var response = send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), actor);
+            assertThat(response.getStatus()).isEqualTo(400);
+            assertThat(body(response)).contains("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED", "余额调整");
+        }
         assertCustomerUntouched();
-        okData(send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), finance));
-        assertThat(storedCustomer.getCurrentBalance()).isEqualByComparingTo("-5000");
     }
 
     // ================================================================== customer create / imports
@@ -309,13 +308,28 @@ class CounterpartyAmountWriteGateContractTest {
     }
 
     @Test
+    void customerExcelBalanceRejectsWholeBatchIncludingZero() throws Exception {
+        var plain = new CustomerExportDTO();
+        plain.setName("表内甲");
+        var balance = new CustomerExportDTO();
+        balance.setName("表内乙");
+        balance.setCurrentBalance(BigDecimal.ZERO);
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
+                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, balance)));
+        var file = new MockMultipartFile("file", "customers.xlsx", "application/octet-stream", new byte[] {1});
+        var response = send(multipart(BASE + "/customers/import").file(file), finance);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(body(response)).contains("第3行", "当前余额");
+        verify(customerRepo, never()).saveAndFlush(any(Customer.class));
+    }
+
+    @Test
     void customerExcelImportRejectsTheBatchBeforeAnyRowIsSaved() throws Exception {
         var plain = new CustomerExportDTO();
         plain.setName("表内甲");
         var withAmounts = new CustomerExportDTO();
         withAmounts.setName("表内乙");
         withAmounts.setCreditLimit(new BigDecimal("1000"));
-        withAmounts.setCurrentBalance(new BigDecimal("50"));
         when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
                 new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, withAmounts)));
         var file = new MockMultipartFile("file", "customers.xlsx",
@@ -342,19 +356,15 @@ class CounterpartyAmountWriteGateContractTest {
     @Test
     void supplierPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
         storedSupplier.setCreditLimit(new BigDecimal("5000"));
-        okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"老App供应商\",\"phone\":\"13700003333\",\"creditLimit\":0}"), procurement));
-        assertThat(storedSupplier.getName()).isEqualTo("老App供应商");
-        assertThat(storedSupplier.getPhone()).isEqualTo("13700003333");
-        assertThat(storedSupplier.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
-                .isEqualByComparingTo("5000");
-        // the exact P2-3 case: a row created without a limit (null) stays null, not 0
-        storedSupplier.setCreditLimit(null);
+        assertDenied(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App供应商\",\"creditLimit\":0}"), procurement), "信用额度");
+        verify(supplierRepo, never()).save(any(Supplier.class));
+        storedSupplier.setCreditLimit(BigDecimal.ZERO);
         okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"13700004444\",\"creditLimit\":0.00}"), procurement));
         assertThat(storedSupplier.getPhone()).isEqualTo("13700004444");
-        assertThat(storedSupplier.getCreditLimit()).isNull();
-        verify(supplierRepo, times(2)).save(any(Supplier.class));
+        assertThat(storedSupplier.getCreditLimit()).isEqualByComparingTo("0");
+        verify(supplierRepo, times(1)).save(any(Supplier.class));
     }
 
     @Test

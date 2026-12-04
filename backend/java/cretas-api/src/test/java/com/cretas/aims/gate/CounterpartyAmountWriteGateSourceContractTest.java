@@ -60,7 +60,7 @@ class CounterpartyAmountWriteGateSourceContractTest {
 
     /** Entry list of SEC-CREDIT-WRITE-AMOUNT-1202; the receipt's 入口全表 rows marked 加门. */
     private static final Map<String, Set<String>> GATED_ENTRIES = Map.of(
-            CUSTOMER_SERVICE, Set.of("createCustomer", "updateCustomer", "updateCreditLimit", "updateCurrentBalance",
+            CUSTOMER_SERVICE, Set.of("createCustomer", "updateCustomer", "updateCreditLimit",
                     "importCustomersFromExcel", "importCustomers"),
             SUPPLIER_SERVICE, Set.of("createSupplier", "updateSupplier", "updateCreditLimit",
                     "importSuppliersFromExcel", "importSuppliers"));
