@@ -97,7 +97,8 @@ public class ApprovalWorkflowExecutorImpl implements ApprovalWorkflowExecutor {
                                    String approverRole,
                                    String comment) {
         if (ctx.getStatus() != ExecutionContext.Status.RUNNING) {
-            throw new BusinessException(400, "工作流实例已结束, 不可再 submit. 当前 status=" + ctx.getStatus());
+            throw new BusinessException(400, "工作流实例已结束，不可再提交。当前状态："
+                    + (ctx.getStatus() == null ? "—" : com.cretas.aims.i18n.ErrorMessages.text("oaWorkflow.status." + ctx.getStatus().name())));
         }
         if (!ctx.getActiveNodeIds().contains(nodeId)) {
             throw new BusinessException(400, "节点 " + nodeId + " 当前不活跃, 不能 submit")
@@ -183,7 +184,8 @@ public class ApprovalWorkflowExecutorImpl implements ApprovalWorkflowExecutor {
     @Override
     public ExecutionContext cancel(ExecutionContext ctx, Long cancellerUserId, String reason) {
         if (ctx.getStatus() != ExecutionContext.Status.RUNNING) {
-            throw new BusinessException(400, "工作流实例已结束, 不可取消. status=" + ctx.getStatus());
+            throw new BusinessException(400, "工作流实例已结束，不可取消。当前状态："
+                    + (ctx.getStatus() == null ? "—" : com.cretas.aims.i18n.ErrorMessages.text("oaWorkflow.status." + ctx.getStatus().name())));
         }
         log.info("取消 ApprovalWorkflow 实例 - executionId={}, canceller={}, reason={}",
                 ctx.getExecutionId(), cancellerUserId, reason);
