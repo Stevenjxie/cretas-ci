@@ -14,6 +14,8 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.inventory.PurchaseService;
@@ -167,6 +169,16 @@ class PurchaseOrderListSalesScopeContractTest {
         assertThat(ok(PROCUREMENT, "SO-OWN").at("/data/content")).hasSize(1);
     }
 
+    @Test
+    void platformActorWithSameIdCannotBorrowProcurementPermissions() throws Exception {
+        var request = get("/api/mobile/" + F + "/purchase/orders")
+                .requestAttr("userId", PROCUREMENT)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, PROCUREMENT, F, "platform_admin"));
+        assertThat(mvc.perform(request).andReturn().getResponse().getStatus()).isEqualTo(403);
+        verify(purchaseService, never()).getPurchaseOrders(anyString(), anyInt(), anyInt());
+    }
+
     private JsonNode ok(long userId, String salesOrderId) throws Exception {
         MvcResult r = list(userId, salesOrderId);
         String text = r.getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -175,7 +187,9 @@ class PurchaseOrderListSalesScopeContractTest {
     }
 
     private MvcResult list(long userId, String salesOrderId) throws Exception {
-        var request = get("/api/mobile/" + F + "/purchase/orders").requestAttr("userId", userId);
+        var request = get("/api/mobile/" + F + "/purchase/orders").requestAttr("userId", userId)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, "user"));
         if (salesOrderId != null) {
             request.param("salesOrderId", salesOrderId);
         }
@@ -190,6 +204,7 @@ class PurchaseOrderListSalesScopeContractTest {
         u.setRoleCode(role);
         u.setIsActive(true);
         when(users.findById(id)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
     }
 
     private static DataScopeContext scope(long userId, DataScope scope) {
