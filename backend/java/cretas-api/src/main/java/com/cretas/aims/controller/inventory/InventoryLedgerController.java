@@ -214,7 +214,7 @@ public class InventoryLedgerController {
             }
         }
         try {
-            User user = userRepository.findById(userId).orElse(null);
+            User user = com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, userId).orElse(null);
             if (user == null) {
                 return false;
             }

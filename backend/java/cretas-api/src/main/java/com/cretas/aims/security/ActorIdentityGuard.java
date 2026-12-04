@@ -28,6 +28,15 @@ public final class ActorIdentityGuard {
     private ActorIdentityGuard() {
     }
 
+    /** Resolve only the authenticated factory user's own row for permission decisions. */
+    public static Optional<com.cretas.aims.entity.User> resolveFactoryUser(
+            com.cretas.aims.repository.UserRepository users, Long id) {
+        return AuthenticatedActor.fromCurrentExecution()
+                .filter(actor -> actor.type() == AuthenticatedActorType.FACTORY_USER)
+                .filter(actor -> id != null && id.equals(actor.id()) && actor.factoryId() != null)
+                .flatMap(actor -> users.findByIdAndFactoryId(id, actor.factoryId()));
+    }
+
     /**
      * B260: 落「谁做的」时按已认证主体的类型解析操作人。平台账号与工厂账号是两张表, 数值编号可以相同;
      * 平台主体按编号查工厂 users 会记成另一个人。平台主体 (且编号就是本人) 返回不落库的平台身份,
