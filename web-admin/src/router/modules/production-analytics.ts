@@ -13,6 +13,7 @@ import type { RouteRecordRaw } from 'vue-router';
 import { buildProductionAnalysisRedirect } from '../productionHubRedirect';
 import { fixedBiRoute } from '../fixedBiRoute';
 import { withPageAiChat } from '../withPageAiChat';
+import { productCostTitle } from '@/i18n/navigation';
 
 const productionAnalyticsRoutes: RouteRecordRaw[] = [
   {
@@ -55,7 +56,7 @@ const productionAnalyticsRoutes: RouteRecordRaw[] = [
         path: 'cost-by-product',
         name: 'PACostByProduct',
         component: withPageAiChat(() => import('@/views/production-analytics/ProductCostByProduct.vue')),
-        meta: { requiresAuth: true, title: '按产品成本', icon: 'Tickets', module: 'analytics' },
+        meta: { requiresAuth: true, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
       },
       {
         path: 'three-price-comparison',
