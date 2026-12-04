@@ -129,7 +129,7 @@ class SupplierComparisonStreamingContractTest {
 
             assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
             assertThat(response.getMessage()).contains("绑定的工厂用户身份");
-            assertThat(response.getMessage()).doesNotContain("需要权限:");
+            assertThat(response.getMessage()).doesNotContain("如需开通请联系管理员");
             verifyNoInteractions(fixture.toolDispatch, fixture.conversationMemoryService, fixture.conversationService);
             verify(fixture.intentPermissionGate, never()).check(any(), any(), anyString());
             verify(fixture.semanticCacheService, never()).cacheIntentResult(anyString(), anyString(), any());
@@ -216,7 +216,8 @@ class SupplierComparisonStreamingContractTest {
                     .context(context).build());
 
             assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
-            assertThat(response.getMessage()).contains("需要权限:");
+            assertThat(response.getMessage()).contains("如需开通请联系管理员")
+                    .doesNotContain("procurement:", "read_write");
             verifyNoInteractions(fixture.conversationService);
             verify(fixture.pythonAiMatcherClient, after(250).never()).recordSelection(
                     anyString(), any(), anyString(), anyString(), anyString(), any());

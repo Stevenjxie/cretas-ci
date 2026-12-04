@@ -725,7 +725,8 @@ class StreamTurnCollectorEntryParityContractTest {
             assertThat(h.shown.getRequiredPermission()).as(entry.name())
                     .isEqualTo(IntentExecutionOrchestrator.ANALYSIS_FLOW_PERMISSION);
             assertThat(shownText(h.shown)).as(entry + ": 回复里没有存档报告")
-                    .doesNotContain(REPORT_MARKER).contains("需要权限");
+                    .doesNotContain(REPORT_MARKER).contains("你没有查看此数据的权限")
+                    .doesNotContain(IntentExecutionOrchestrator.ANALYSIS_FLOW_PERMISSION);
             assertThat(invocationsOf(h.complexityRouter, "route")).as(entry + ": 没进复杂度路由").isZero();
             assertThat(invocationsOf(h.agents, "executeCollaborativeAnalysis")).as(entry + ": 没跑分析").isZero();
             assertThat(invocationsOf(h.reports, "findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc"))
