@@ -35,7 +35,7 @@ export function buildM67CostSummaryAiContexts(input: M67CostSummaryAiInput): Ana
     dataSummary = '尚未加载';
     unavailableMetrics.push('总成本', '出成率');
   } else if (!input.rows.length) {
-    dataSummary = input.masked ? '无价格查看权限或区间内无订单' : '该区间无含生产批次的订单';
+    dataSummary = '该区间无含生产批次的订单';
   } else {
     const list = summarizeRows(input.rows, (row) => {
       const yieldText = isProcessSecretHidden(row, 'overallYieldRate') ? `出成率${PROCESS_SECRET_LABEL}`

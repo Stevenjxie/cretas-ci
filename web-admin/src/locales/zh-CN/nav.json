@@ -1,4 +1,5 @@
 {
+  "nav.menu.cost_by_product": "按产品成本",
   "nav.tabs.open": "已打开任务",
   "nav.tabs.reference": "{title} · 可拖到右侧作为只读参考",
   "nav.tabs.unfinished": "未完成任务",

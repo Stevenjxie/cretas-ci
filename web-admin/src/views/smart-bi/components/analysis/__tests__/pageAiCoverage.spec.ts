@@ -25,6 +25,7 @@ const ANALYTICS_PAGES: Record<string, string> = {
   '/production/cost-variance': 'views/finance/cost-variance/index.vue',
   '/production/cost-deviation-cases': 'views/finance/cost-deviation-cases/index.vue',
   '/production-analytics/cost-summary': 'views/production-analytics/M67CostSummary.vue',
+  '/production-analytics/cost-by-product': 'views/production-analytics/ProductCostByProduct.vue',
   '/smart-bi/data-completeness': 'views/smart-bi/DataCompletenessView.vue',
   '/analytics/overview': 'views/analytics/index.vue',
   '/external-software': 'views/external-software/ExternalSoftwarePage.vue',
