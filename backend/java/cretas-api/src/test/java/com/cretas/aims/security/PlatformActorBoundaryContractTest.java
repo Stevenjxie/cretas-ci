@@ -10,6 +10,8 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.mapper.MaterialBatchMapper;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.entity.PlatformAdmin;
+import com.cretas.aims.entity.enums.PlatformRole;
+import com.cretas.aims.entity.enums.Status;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.entity.permission.PlatformRolePermissionAudit;
@@ -60,7 +62,7 @@ class PlatformActorBoundaryContractTest {
         var write = new PlatformRolePermissionWriteService(rows, audits, permissionService);
         when(rows.save(any(PlatformRolePermission.class))).thenAnswer(i -> i.getArgument(0));
         when(audits.save(any(PlatformRolePermissionAudit.class))).thenAnswer(i -> i.getArgument(0));
-        PlatformAdmin admin = new PlatformAdmin(); admin.setId(42L); admin.setRealName("Platform Person");
+        PlatformAdmin admin = new PlatformAdmin(); admin.setId(42L); admin.setRealName("Platform Person"); admin.setStatus(Status.active); admin.setPlatformRole(PlatformRole.super_admin);
         when(admins.findById(42L)).thenReturn(Optional.of(admin));
         var controller = new PlatformRolePermissionController(rows, write, admins);
         var warehouseRepo = mock(FactoryWarehouseRepository.class);
@@ -85,10 +87,29 @@ class PlatformActorBoundaryContractTest {
         verify(audits).save(capture.capture());
         assertThat(capture.getValue().getChangedBy()).isEqualTo(42L);
         assertThat(capture.getValue().getReason()).isEqualTo("PLATFORM_ADMIN:42:Platform Person");
-        assertThat(capture.getValue().getChangedByRole()).isEqualTo("platform_admin");
+        assertThat(capture.getValue().getChangedByRole()).isEqualTo("super_admin");
         assertThat(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
                 .writeValueAsString(capture.getValue())).doesNotContain("Factory Person");
         verify(users, never()).findById(anyLong());
+    }
+
+    @Test
+    void disabledOrDemotedPlatformAdminCannotWrite() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("super_admin");
+        PlatformAdmin admin = new PlatformAdmin(); admin.setId(42L); admin.setRealName("Platform Person");
+        admin.setPlatformRole(PlatformRole.super_admin); admin.setStatus(Status.inactive);
+        when(admins.findById(42L)).thenReturn(Optional.of(admin));
+        mvc.perform(put("/api/platform/role-permissions/operator/warehouse?level=r")
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        admin.setStatus(Status.active); admin.setPlatformRole(PlatformRole.auditor);
+        mvc.perform(put("/api/platform/role-permissions/operator/warehouse?level=r")
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        when(admins.findById(42L)).thenReturn(Optional.empty());
+        mvc.perform(put("/api/platform/role-permissions/operator/warehouse?level=r")
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        verify(rows, never()).save(any());
+        verifyNoInteractions(audits);
     }
 
     @Test
@@ -99,10 +120,13 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
-    void jwtAndValidatorDenyPlatformNamedFactoryAcrossTenants() throws Exception {
+    void jwtDeniesPlatformNamedFactoryAcrossTenants() throws Exception {
         mvc.perform(get("/api/mobile/F002/inventory/by-warehouse?warehouseId=wh").header("Authorization", "Bearer factory"))
                 .andExpect(status().isForbidden());
-        // Exercise the validator independently with a valid same-factory JWT and a different target.
+    }
+
+    @Test
+    void validatorDeniesPlatformNamedFactoryAcrossTenants() throws Exception {
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002")
                 .header("Authorization", "Bearer factory")).andExpect(status().isForbidden());
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh")
@@ -113,6 +137,8 @@ class PlatformActorBoundaryContractTest {
     void typedPlatformStillCrossesFactories() throws Exception {
         when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
         when(jwt.getRoleFromToken("platform")).thenReturn("platform_admin");
+        mvc.perform(get("/api/mobile/F002/inventory/by-warehouse?warehouseId=wh").header("Authorization", "Bearer platform"))
+                .andExpect(status().isOk());
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002").header("Authorization", "Bearer platform"))
                 .andExpect(status().isOk());
     }
