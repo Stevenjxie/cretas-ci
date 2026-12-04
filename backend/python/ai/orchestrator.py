@@ -538,6 +538,13 @@ class Orchestrator:
                     confidence=float(model_probs.get(c, 0.0)),
                     matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
                 ) for c in ranked]
+                lookup_names = [by_code[c].get("intent_name") or c for c in ranked
+                                if not _is_write_row(by_code[c])][:3]
+                if lookup_names:
+                    clarification.clarificationQuestion = (
+                        "系统可以查询的数据包括：" + "、".join(lookup_names)
+                        + "。尚未查询，不能给出数值；请说明您要查询哪项。"
+                    )
                 if ranked:
                     clarification.timingMs["purposeConfirmationOnly"] = 1
                 return clarification

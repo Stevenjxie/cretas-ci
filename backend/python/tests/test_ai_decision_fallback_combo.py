@@ -160,6 +160,19 @@ def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _is
     assert result.timingMs["purposeConfirmationOnly"] == 1
 
 
+def test_abstention_explains_available_data_without_inventing_amount(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
+                                         "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})
+    rows = [dict(row) for row in ROWS]
+    rows[1].update(intent_name="生产耗料查询", description="查询生产消耗的原料")
+    result = _run(ScriptedMatcher(act={"NEW_TASK": 0.99}, qwen_intent={}),
+                  query="贵厂本月直接材料是多少", rows=rows)
+    assert result.bestMatch is None
+    assert "生产耗料查询" in result.clarificationQuestion
+    assert "查询" in result.clarificationQuestion and "数值" in result.clarificationQuestion
+    assert not any(ch.isdigit() for ch in result.clarificationQuestion)
+
+
 def test_fallback_prompt_uses_current_candidate_description(monkeypatch, _isolate):
     class OneCandidate(ScriptedMatcher):
         async def shortlist(self, query, role, visible, history=None):

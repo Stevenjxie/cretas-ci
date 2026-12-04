@@ -133,7 +133,7 @@ public class ClarificationCandidateService {
     public record Clarification(List<IntentExecuteResponse.SuggestedAction> actions, String message, String status) { }
 
     /**
-     * 候选 + 话术 + 状态。业务候选一个都没剩、且<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
+     * 候选 + 话术 + 状态。<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
      * (状态 PERMISSION_DENIED, 文案就是它在执行期会得到的那句: 工具 RBAC / 意图权限码 / 旧角色串 / 一线写门 / Skill 预检)。
      * 只看排名最高的那个 (#1788 审查 L1): 排在后面的低置信候选因权限被滤掉时不报权限, 免得点名一个与问题无关的功能。
@@ -144,9 +144,8 @@ public class ClarificationCandidateService {
         String[] topPermissionDenial = new String[1];
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
-        boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if (noBusinessChoice && topPermissionDenial[0] != null) {
-            return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        if (topPermissionDenial[0] != null) {
+            return new Clarification(rephraseOnly(), topPermissionDenial[0], STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())

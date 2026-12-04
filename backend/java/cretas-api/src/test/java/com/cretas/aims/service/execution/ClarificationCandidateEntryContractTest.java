@@ -90,6 +90,18 @@ class ClarificationCandidateEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
+    void topDeniedIsReportedEvenWithAllowedAlternatives(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        h.configService.getIntentByCode(FACTORY, "FINANCE_REPORT").orElseThrow().setRequiredPermission("finance:read");
+        h.deny("FINANCE_REPORT");
+        IntentExecuteResponse response = h.clarify("FINANCE_REPORT", "ORDER_LIST", "SHIPMENT_QUERY");
+        assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
+        assertThat(response.getMessage()).contains("需要的权限", "财务").doesNotContain("仓储主管");
+        assertThat(selectable(response)).doesNotContain("FINANCE_REPORT");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
     @DisplayName("无权限的意图不出现在澄清里 (阴性对照: 同样的候选, 有权限时出现)")
     void deniedIntentIsNotOffered(Entry entry) throws Exception {
         Harness denied = new Harness(entry);
