@@ -191,7 +191,7 @@ describe('缺料异常页被三个路由复用：冷启动不出裸 key', () => 
       // 旧链接保留为重定向，统一入口加载同一页面。
       const record = officialRouter.getRoutes().find(route => route.path === path);
       expect(record, `真实路由表里没有 ${path}`).toBeDefined();
-      expect(typeof record!.redirect).toBe('function');
+      expect(record!.redirect).toBe('/production/shortage-cases');
       const canonical = officialRouter.getRoutes().find(route => route.path === '/production/shortage-cases');
       const loaded = await (canonical!.components!.default as () => Promise<{ default: unknown }>)();
       expect(loaded.default).toBe(Page);

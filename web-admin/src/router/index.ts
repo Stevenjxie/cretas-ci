@@ -971,7 +971,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「质量管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'QualityShortageCases',
-            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
+            redirect: '/production/shortage-cases',
             meta: { requiresAuth: true, title: '缺料异常', module: 'quality' }
           },
           {
@@ -1031,7 +1031,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「采购管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'ProcurementShortageCases',
-            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
+            redirect: '/production/shortage-cases',
             meta: { requiresAuth: true, title: '缺料异常', module: 'procurement' }
           },
           {
@@ -1185,7 +1185,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「销售管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'SalesShortageCases',
-            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
+            redirect: '/production/shortage-cases',
             meta: { requiresAuth: true, title: '缺料异常', module: 'sales' }
           },
           {
