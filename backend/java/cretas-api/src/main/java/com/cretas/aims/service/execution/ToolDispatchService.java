@@ -1644,9 +1644,14 @@ public class ToolDispatchService {
                                             priorStateSnapshot(tool, previewData),
                                             tokenNewValues != null ? tokenNewValues : java.util.Map.of(),
                                             300);
-                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken = request.getSourceTurnId() == null
+                    java.util.UUID sourceTurnId = null;
+                    try {
+                        String ref = request.getSourceTurnId();
+                        if (ref != null && ref.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) sourceTurnId = java.util.UUID.fromString(ref);
+                    } catch (IllegalArgumentException ignored) { /* Audit reference is optional. */ }
+                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken = sourceTurnId == null
                             ? previewTokenService.createBoundToken(tokenRequest)
-                            : previewTokenService.createBoundToken(tokenRequest, request.getSourceTurnId());
+                            : previewTokenService.createBoundToken(tokenRequest, sourceTurnId);
                     if (com.cretas.aims.service.intent.PurchaseTaskGrantService.CANONICAL_TOOL.equals(tool.getToolName())) {
                         previewData.put("grantId", com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService.grantId(boundToken.getId()));
                         previewResponse.setResultData(java.util.Map.of("grantId",

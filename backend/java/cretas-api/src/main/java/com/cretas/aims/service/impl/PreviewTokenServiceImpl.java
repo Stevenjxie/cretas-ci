@@ -56,9 +56,7 @@ public class PreviewTokenServiceImpl implements PreviewTokenService {
                 request.factoryId(), request.userId(), request.toolName(),
                 request.descriptorVersion(), request.executionMode(), parametersNode);
 
-        if (sourceTurnId == null) {
-            tokenRepository.cancelPreviousTokens(request.factoryId(), request.userId(), request.intentCode(), now);
-        } else {
+        tokenRepository.cancelPreviousTokens(request.factoryId(), request.userId(), request.intentCode(), now);
             tokenRepository.cancelPreviousCardTokens(request.factoryId(), request.userId(), sourceTurnId.toString(), now);
         }
 

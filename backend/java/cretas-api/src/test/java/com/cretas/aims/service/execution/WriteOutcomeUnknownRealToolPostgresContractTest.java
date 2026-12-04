@@ -155,7 +155,11 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
 
         AIIntentService intents = mock(AIIntentService.class);
         when(intents.getIntentByCode(FACTORY, INTENT)).thenReturn(Optional.of(intent()));
+        var otherIntent = intent();
+        otherIntent.setIntentCode("STOCK_OUT_OTHER");
+        when(intents.getIntentByCode(FACTORY, "STOCK_OUT_OTHER")).thenReturn(Optional.of(otherIntent));
         when(intents.hasPermission(INTENT, ROLE)).thenReturn(true);
+        when(intents.hasPermission("STOCK_OUT_OTHER", ROLE)).thenReturn(true);
         orchestrator = new IntentExecutionOrchestrator(
                 intents, mock(IntentSemanticsParser.class), mock(SemanticCacheService.class),
                 mock(RuleEngineService.class), mock(ConversationService.class),
@@ -307,16 +311,23 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         var failedProof = preview(java.util.UUID.fromString(failed.getTurnId()));
         tool.mode = Mode.REJECT_BEFORE_WRITE;
         assertThat(confirmEntry.confirm(FACTORY, failedProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        tool.mode = Mode.OK;
         var expired = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
         var expiredProof = preview(java.util.UUID.fromString(expired.getTurnId()));
         var token = repository.findByToken(expiredProof.proofToken()).orElseThrow();
         token.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(1));
         repository.saveAndFlush(token);
-        assertThat(confirmEntry.confirm(FACTORY, expiredProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        var expiredResponse = confirmEntry.confirm(FACTORY, expiredProof, USER, ROLE);
+        assertThat(expiredResponse.getStatus()).isEqualTo("FAILED");
+        assertThat(expiredResponse.getMessage()).contains("过期");
+        assertThat(status(expiredProof)).isEqualTo(TokenStatus.EXPIRED);
         var cancelled = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
         var cancelledProof = preview(java.util.UUID.fromString(cancelled.getTurnId()));
         assertThat(previewTokens.cancelToken(cancelledProof.proofToken(), FACTORY, USER, "test")).isTrue();
-        assertThat(confirmEntry.confirm(FACTORY, cancelledProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        var cancelledResponse = confirmEntry.confirm(FACTORY, cancelledProof, USER, ROLE);
+        assertThat(cancelledResponse.getStatus()).isEqualTo("FAILED");
+        assertThat(cancelledResponse.getMessage()).contains("取消");
+        assertThat(status(cancelledProof)).isEqualTo(TokenStatus.CANCELLED);
         for (var row : List.of(failed, expired, cancelled)) {
             assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction()).isNull();
         }
@@ -338,11 +349,29 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         var second = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
         var firstProof = preview(java.util.UUID.fromString(first.getTurnId()));
         var secondProof = preview(java.util.UUID.fromString(second.getTurnId()));
-        assertThat(confirmEntry.confirm(FACTORY, firstProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
-        assertThat(flywheelTurns.findById(second.getId()).orElseThrow().getReaction()).isNull();
-        jdbc.execute("DELETE FROM confirm_test_ledger");
+        var replaced = confirmEntry.confirm(FACTORY, firstProof, USER, ROLE);
+        assertThat(replaced.getStatus()).isEqualTo("FAILED");
+        assertThat(replaced.getMessage()).contains("替代");
+        assertThat(status(firstProof)).isEqualTo(TokenStatus.CANCELLED);
+        assertThat(flywheelTurns.findById(first.getId()).orElseThrow().getReaction()).isNull();
         assertThat(confirmEntry.confirm(FACTORY, secondProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
-        for (var row : List.of(first, second)) {
+        assertThat(flywheelTurns.findById(second.getId()).orElseThrow().getReaction())
+                .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
+        var otherFirst = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var otherSecond = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var firstOtherProof = preview(java.util.UUID.fromString(otherFirst.getTurnId()));
+        var config = intent();
+        config.setIntentCode("STOCK_OUT_OTHER");
+        var otherResponse = dispatch.executeToolPreview(tool, FACTORY,
+                IntentExecuteRequest.builder().intentCode("STOCK_OUT_OTHER").userInput("出库")
+                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true)
+                        .sourceTurnId(otherSecond.getTurnId()).build(), config, USER, ROLE);
+        var action = otherResponse.getConfirmableAction();
+        assertThat(action).isNotNull();
+        var secondOtherProof = new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+        assertThat(confirmEntry.confirm(FACTORY, firstOtherProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        assertThat(confirmEntry.confirm(FACTORY, secondOtherProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        for (var row : List.of(otherFirst, otherSecond)) {
             assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction())
                     .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
         }
@@ -375,11 +404,29 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     private ConfirmationProof preview(java.util.UUID source) {
         IntentExecuteResponse preview = dispatch.executeToolPreview(tool, FACTORY,
                 IntentExecuteRequest.builder().intentCode(INTENT).userInput("批次 MB-1 出库")
-                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true).sourceTurnId(source).build(),
+                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true).sourceTurnId(source == null ? null : source.toString()).build(),
                 intent(), USER, ROLE);
         IntentExecuteResponse.ConfirmableAction action = preview.getConfirmableAction();
         assertThat(action).as("真实写工具预览通过必须铸出凭据").isNotNull();
         return new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+    }
+
+    @Test
+    void malformedSourceReferenceDoesNotRejectPreview() throws Exception {
+        var request = mapper.readValue("{\"intentCode\":\"STOCK_OUT\",\"userInput\":\"出库\",\"previewOnly\":true,\"sourceTurnId\":\"invalid\",\"context\":{\"batchId\":\"MB-1\"}}", IntentExecuteRequest.class);
+        var response = dispatch.executeToolPreview(tool, FACTORY, request, intent(), USER, ROLE);
+        assertThat(response.getConfirmableAction()).isNotNull();
+        assertThat(repository.findByToken(response.getConfirmableAction().getConfirmToken()).orElseThrow().getSourceTurnId()).isNull();
+    }
+
+    @Test
+    void unownedReferenceStillReplacesPreviousSameIntent() {
+        var original = preview(java.util.UUID.randomUUID());
+        preview(java.util.UUID.randomUUID());
+        var response = confirmEntry.confirm(FACTORY, original, USER, ROLE);
+        assertThat(status(original)).isEqualTo(TokenStatus.CANCELLED);
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+        assertThat(response.getMessage()).contains("替代");
     }
 
     private TokenStatus status(ConfirmationProof proof) {
