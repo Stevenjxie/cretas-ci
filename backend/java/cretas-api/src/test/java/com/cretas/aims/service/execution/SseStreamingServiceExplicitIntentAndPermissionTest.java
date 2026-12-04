@@ -180,8 +180,8 @@ class SseStreamingServiceExplicitIntentAndPermissionTest {
         org.mockito.Mockito.verifyNoInteractions(h.aiIntentService, h.toolDispatchService, h.pythonClient);
     }
 
-    private static final class Harness {
-        private final AIIntentService aiIntentService = mock(AIIntentService.class);
+    static final class Harness {
+        final AIIntentService aiIntentService = mock(AIIntentService.class);
         private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
         private final ToolDispatchService toolDispatchService = mock(ToolDispatchService.class);
         private final WriteGuardService writeGuardService = mock(WriteGuardService.class);
@@ -189,10 +189,10 @@ class SseStreamingServiceExplicitIntentAndPermissionTest {
         private final IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
         private final PythonAiMatcherClient pythonClient = mock(PythonAiMatcherClient.class);
         private final FactoryRepository factoryRepository = mock(FactoryRepository.class);
-        private final SseStreamingService service;
+        final SseStreamingService service;
         private final SseEmitter emitter = mock(SseEmitter.class);
 
-        private Harness() throws Exception {
+        Harness() throws Exception {
             Factory factory = new Factory();
             factory.setId("F001");
             factory.setType(FactoryType.FACTORY);
@@ -239,7 +239,7 @@ class SseStreamingServiceExplicitIntentAndPermissionTest {
             return (IntentExecuteResponse) result.getValue();
         }
 
-        private void executeIgnoringResult(IntentExecuteRequest request) {
+        void executeIgnoringResult(IntentExecuteRequest request) {
             try {
                 ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", emitter, "F001", request, 7L,
                         "factory_super_admin");
