@@ -378,24 +378,28 @@ class CounterpartyAmountWritePostgresContractTest {
         jdbc.update("UPDATE customers SET credit_limit = 5000 WHERE id='C1' AND factory_id=?", FACTORY);
         jdbc.update("UPDATE suppliers SET credit_limit = 5000 WHERE id='S1' AND factory_id=?", FACTORY);
 
-        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"老App客户\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales));
         Map<String, Object> customer = customerRow();
+        assertThat(customer.get("name")).isEqualTo("老App客户");
+        assertThat(customer.get("phone")).isEqualTo("13911113333");
         assertThat((BigDecimal) customer.get("credit_limit")).as("customer limit after old-App save")
                 .isEqualByComparingTo("5000");
 
-        assertDenied(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+        ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"老App供应商\",\"phone\":\"13700003333\",\"creditLimit\":0}"), procurement));
         Map<String, Object> supplier = supplierRow();
+        assertThat(supplier.get("name")).isEqualTo("老App供应商");
+        assertThat(supplier.get("phone")).isEqualTo("13700003333");
         assertThat((BigDecimal) supplier.get("credit_limit")).as("supplier limit after old-App save")
                 .isEqualByComparingTo("5000");
 
-        // Equal zero is an unchanged echo and can save the other fields.
-        jdbc.update("UPDATE suppliers SET credit_limit = 0 WHERE id='S1' AND factory_id=?", FACTORY);
+        // a row without a limit (null) stays null
+        jdbc.update("UPDATE suppliers SET credit_limit = NULL WHERE id='S1' AND factory_id=?", FACTORY);
         ok(send(put("/api/mobile/" + FACTORY + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"13700004444\",\"creditLimit\":0}"), procurement));
         assertThat(supplierRow().get("phone")).isEqualTo("13700004444");
-        assertThat((BigDecimal) supplierRow().get("credit_limit")).isEqualByComparingTo("0");
+        assertThat(supplierRow().get("credit_limit")).isNull();
         jdbc.update("UPDATE suppliers SET credit_limit = 5000 WHERE id='S1' AND factory_id=?", FACTORY);
 
         // a real new value is still refused and stores nothing

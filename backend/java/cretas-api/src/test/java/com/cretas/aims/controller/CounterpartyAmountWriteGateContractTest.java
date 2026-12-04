@@ -215,10 +215,13 @@ class CounterpartyAmountWriteGateContractTest {
     @Test
     void customerPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
         storedCustomer.setCreditLimit(new BigDecimal("5000"));
-        assertDenied(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"老App改名\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales), "信用额度");
-        assertThat(storedCustomer.getCreditLimit()).isEqualByComparingTo("5000");
-        verify(customerRepo, never()).save(any(Customer.class));
+        okData(send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App改名\",\"phone\":\"13911113333\",\"creditLimit\":0}"), sales));
+        assertThat(storedCustomer.getName()).isEqualTo("老App改名");
+        assertThat(storedCustomer.getPhone()).isEqualTo("13911113333");
+        assertThat(storedCustomer.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
+                .isEqualByComparingTo("5000");
+        verify(customerRepo, times(1)).save(any(Customer.class));
     }
 
     @Test
@@ -226,7 +229,7 @@ class CounterpartyAmountWriteGateContractTest {
         MockHttpServletResponse response = send(put(BASE + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"改了名\",\"creditLimit\":0,\"creditStatus\":\"SUSPENDED\"}"), sales);
         assertDenied(response, "信用状态");
-        assertThat(body(response)).contains("信用额度");
+        assertThat(body(response)).doesNotContain("信用额度");
         assertCustomerUntouched();
     }
 
@@ -356,15 +359,19 @@ class CounterpartyAmountWriteGateContractTest {
     @Test
     void supplierPutOldAppZeroEchoWithoutAmountViewSavesAndKeepsTheStoredLimit() throws Exception {
         storedSupplier.setCreditLimit(new BigDecimal("5000"));
-        assertDenied(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"老App供应商\",\"creditLimit\":0}"), procurement), "信用额度");
-        verify(supplierRepo, never()).save(any(Supplier.class));
-        storedSupplier.setCreditLimit(BigDecimal.ZERO);
+        okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"老App供应商\",\"phone\":\"13700003333\",\"creditLimit\":0}"), procurement));
+        assertThat(storedSupplier.getName()).isEqualTo("老App供应商");
+        assertThat(storedSupplier.getPhone()).isEqualTo("13700003333");
+        assertThat(storedSupplier.getCreditLimit()).as("0 from a caller without the amount view leaves the limit")
+                .isEqualByComparingTo("5000");
+        // the exact P2-3 case: a row created without a limit (null) stays null, not 0
+        storedSupplier.setCreditLimit(null);
         okData(send(put(BASE + "/suppliers/S1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"13700004444\",\"creditLimit\":0.00}"), procurement));
         assertThat(storedSupplier.getPhone()).isEqualTo("13700004444");
-        assertThat(storedSupplier.getCreditLimit()).isEqualByComparingTo("0");
-        verify(supplierRepo, times(1)).save(any(Supplier.class));
+        assertThat(storedSupplier.getCreditLimit()).isNull();
+        verify(supplierRepo, times(2)).save(any(Supplier.class));
     }
 
     @Test

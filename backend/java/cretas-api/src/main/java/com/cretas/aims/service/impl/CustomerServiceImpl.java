@@ -162,10 +162,11 @@ public class CustomerServiceImpl implements CustomerService {
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, customer.getCreatedBy(), "customers");
         // SEC-CREDIT-WRITE-AMOUNT-1202: one amount write without the amount view rejects the whole request.
-        // 旧客户端回传零也按存储值比较，不能静默丢弃真实变更。
+        // P2-3: a credit limit sent as 0 by a caller without the view (old App echo) is dropped, stored value stays;
+        // credit status is not an amount and keeps the plain rule.
         CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
-                CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
-                        request.getCreditLimit(), customer.getCreditLimit()),
+                CounterpartyAmountWriteGate.savedAmount(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                        request.getCreditLimit(), customer.getCreditLimit(), () -> request.setCreditLimit(null)),
                 CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_STATUS,
                         request.getCreditStatus(), customer.getCreditStatus()));
         // Optimistic lock: compare client-supplied version against DB version.
