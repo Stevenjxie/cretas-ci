@@ -8,6 +8,11 @@ backend/python/**
 scripts/ci/run-with-test-postgres.sh
 scripts/ci/check_factory_evaluator_provenance.py
 scripts/cron/time-phrase-backlog-daily.sh # 闸读它/执行它 —— 触发面必须覆盖它
+# INTENT-EMBED-BACKFILL-1204: tests/test_intent_migration_embedding_gate.py 读这两个迁移目录 (短描述意图必须有向量入口),
+# tests/test_intent_embedding_backfill.py 读离线回填脚本 —— 只加迁移的 PR 也必须跑到这道闸。
+backend/java/cretas-api/src/main/resources/db/flyway/**
+backend/java/cretas-api/src/main/resources/db/migration/**
+scripts/phase2b/backfill-intent-embeddings.py
 
 # 判定仪器自身: 改了它们就该触发本闸 (否则清单/判定改坏了这道闸无从发现)。
 scripts/ci/changed-paths.py
