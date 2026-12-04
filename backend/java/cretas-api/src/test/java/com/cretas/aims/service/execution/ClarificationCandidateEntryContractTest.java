@@ -37,6 +37,7 @@ import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -106,6 +107,43 @@ class ClarificationCandidateEntryContractTest {
     }
 
     // ------------------------------------------------------------------ 候选预算
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void preservesFiveRankedBusinessChoices(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(response.getMessage()).contains("库存报表", "生产报表");
+    }
+
+    @Test
+    void streamShowsRankedChoicesWhenModelAbstains() throws Exception {
+        Harness h = new Harness(Entry.SSE);
+        IntentExecuteResponse response = h.clarifyInput(INPUT, null, "ORDER_LIST", "REPORT_INVENTORY");
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "REPORT_INVENTORY");
+    }
+
+    @Test
+    void choiceSessionRetainsAllFiveDisplayedOptions() throws Exception {
+        Harness h = new Harness(Entry.ORDINARY);
+        IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        ConversationService conversation = mock(ConversationService.class);
+        List<String> saved = new ArrayList<>();
+        when(conversation.startClarificationChoice(eq(FACTORY), eq(USER), anyString(), any(), anyString()))
+                .thenAnswer(invocation -> {
+                    List<ConversationService.CandidateInfo> choices = invocation.getArgument(3);
+                    choices.forEach(choice -> saved.add(choice.getIntentCode()));
+                    return "choice-session";
+                });
+        ClarificationCandidateService.attachChoiceSession(conversation, response, FACTORY, USER, INPUT);
+        assertThat(saved).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+    }
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
@@ -231,7 +269,7 @@ class ClarificationCandidateEntryContractTest {
         }
 
         IntentExecuteResponse clarifyInput(String input, String bestCode, String... candidateCodes) throws Exception {
-            AIIntentConfig best = configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
+            AIIntentConfig best = bestCode == null ? null : configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
             IntentMatchResult match = IntentMatchResult.builder()
                     .bestMatch(best)
                     // 识别给的名字不可信: 按钮名只能来自当前工厂配置
@@ -239,6 +277,7 @@ class ClarificationCandidateEntryContractTest {
                             .intentCode(code).intentName("untrusted " + code).confidence(0.4).build()).toList())
                     .confidence(0.42).matchMethod(IntentMatchResult.MatchMethod.LLM)
                     .requiresConfirmation(true)
+                    .timingMs(best == null ? java.util.Map.of("purposeConfirmationOnly", 1L) : null)
                     .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
                     .userInput(input)
                     .build();

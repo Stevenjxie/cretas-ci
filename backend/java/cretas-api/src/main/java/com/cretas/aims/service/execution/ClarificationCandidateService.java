@@ -35,7 +35,7 @@ public class ClarificationCandidateService {
             "(上个月|上月|本月|这个月|本周|上周|昨天|今天)?\\h*(?:一共|总共)?\\h*用(?:掉|了)?\\h*多少\\h*(公斤|千克|kg)[？?。]?",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    private static final int MAX_BUSINESS_CHOICES = 3;
+    private static final int MAX_BUSINESS_CHOICES = 5;
     /**
      * 不是业务目标的选项: 「其他 / 域外」「能力不支持」「继续上次 / 翻页」。它们可以出现在澄清里,
      * 但不占业务候选的名额, 也不能单独构成一次澄清 (INTENT-DISTILL D2)。
@@ -258,7 +258,7 @@ public class ClarificationCandidateService {
         }
         // 会话类选项只排在业务候选之后、补剩余名额
         for (IntentExecuteResponse.SuggestedAction option : conversationOptions) {
-            if (actions.size() >= MAX_BUSINESS_CHOICES) break;
+            if (actions.size() >= 3) break;
             actions.add(option);
         }
 
@@ -275,7 +275,7 @@ public class ClarificationCandidateService {
      * 没有它, 用户回「1」「完成工序」时服务端不知道「1」是哪一项 (prod 2026-11-13: 首轮澄清不建会话,
      * 回复「1」被当成新话走了闲聊)。普通入口与 SSE 共用这一个方法。
      *
-     * <p>选项顺序 = {@link #choicesLine} 里用户看到的序号 (只有 SELECT_INTENT、最多 3 个)。
+     * <p>选项顺序 = {@link #choicesLine} 里用户看到的序号 (只有 SELECT_INTENT、最多 5 个)。
      * 响应里已经带了会话 id (旧的 LLM 多轮会话) / 没有可选项 / 缺身份 / 建不出来 ⇒ 原样返回、不带会话。
      */
     static IntentExecuteResponse attachChoiceSession(
@@ -298,7 +298,7 @@ public class ClarificationCandidateService {
             }
             options.add(com.cretas.aims.service.ConversationService.CandidateInfo.builder()
                     .intentCode(code).intentName(action.getActionName()).build());
-            if (options.size() >= 3) {
+            if (options.size() >= MAX_BUSINESS_CHOICES) {
                 break;
             }
         }
@@ -399,7 +399,7 @@ public class ClarificationCandidateService {
                 continue;
             }
             line.append(index++).append(". ").append(action.getActionName()).append("\n");
-            if (index > 3) {
+            if (index > MAX_BUSINESS_CHOICES) {
                 break;
             }
         }

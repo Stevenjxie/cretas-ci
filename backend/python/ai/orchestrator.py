@@ -493,7 +493,9 @@ class Orchestrator:
 
         if result is not None and purpose == RequestPurpose.CURRENT:
             result.questionType = QuestionType.OPERATIONAL_COMMAND
-        if result is not None and timing.get("decisionNone"):
+        if (result is not None and timing.get("decisionNone")
+                and not (purpose == RequestPurpose.CURRENT and choice == NONE_KEY and codes
+                         and result.conversationMessage != CANCEL_REPLY)):
             return result
 
         if selected is None:
@@ -526,6 +528,18 @@ class Orchestrator:
                 clarification.conversationMessage = None
                 clarification.requiresConfirmation = True
                 clarification.clarificationQuestion = "请再说明您想查询或办理什么。"
+                # A model abstention remains an abstention: offer its ranked business
+                # alternatives for an explicit user choice, never execute one here.
+                ranked = sorted((c for c in codes if c in by_code and model_probs.get(c, 0.0) > 0),
+                                key=lambda c: -model_probs.get(c, 0.0))[:5]
+                clarification.topCandidates = [CandidateIntentDto(
+                    intentCode=c, intentName=by_code[c].get("intent_name") or c,
+                    intentCategory=by_code[c].get("intent_category"),
+                    confidence=float(model_probs.get(c, 0.0)),
+                    matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
+                ) for c in ranked]
+                if ranked:
+                    clarification.timingMs["purposeConfirmationOnly"] = 1
                 return clarification
             return result
 
