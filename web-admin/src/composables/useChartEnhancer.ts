@@ -4,6 +4,7 @@
  * Extracts common enhancement logic from SmartBIAnalysis.vue's enhanceChartOption()
  * so DynamicChartRenderer and other chart consumers can reuse it.
  */
+import { formatPlainNumber } from '@/utils/format-number';
 
 export interface SeriesStats {
   max: number;
@@ -271,7 +272,7 @@ export function enhanceChartDefaults(opts: Record<string, unknown>): void {
 
   // --- Fix 65: Auto-annotate peaks/valleys/trends (Think-Cell / McKinsey) ---
   if ((chartType === 'line' || chartType === 'bar') && stats.count >= 4) {
-    autoAnnotate(series, opts);
+    autoAnnotate(series);
   }
 
   // --- Fix 66: Reference lines & confidence bands (Tableau) ---
@@ -315,7 +316,30 @@ function extractNumericData(s: Record<string, unknown>): number[] {
   });
 }
 
-function autoAnnotate(series: Array<Record<string, unknown>>, opts: Record<string, unknown>): void {
+function extremumPoint(index: number, value: number, color: string): Record<string, unknown> {
+  return {
+    coord: [index, value],
+    value,
+    symbol: 'circle',
+    symbolSize: 6,
+    itemStyle: { color },
+    label: {
+      show: true,
+      formatter: Math.abs(value) >= 1e4
+        ? compactTooltipFormatter(value)
+        : formatPlainNumber(value, Number.isInteger(value) ? 0 : 2),
+      position: 'top',
+      distance: 5,
+      fontSize: 11,
+      color: '#fff',
+      backgroundColor: color,
+      borderRadius: 4,
+      padding: [3, 5],
+    },
+  };
+}
+
+function autoAnnotate(series: Array<Record<string, unknown>>): void {
   for (const s of series) {
     const data = extractNumericData(s);
     if (data.length < 4) continue;
@@ -335,24 +359,10 @@ function autoAnnotate(series: Array<Record<string, unknown>>, opts: Record<strin
     const range = data[maxIdx] - data[minIdx];
     if (range === 0) continue;
 
-    // Max point
-    annotations.push({
-      coord: [maxIdx, data[maxIdx]],
-      value: compactTooltipFormatter(data[maxIdx]),
-      symbol: 'pin', symbolSize: 36,
-      itemStyle: { color: '#52c41a' },
-      label: { fontSize: 9, color: '#fff' },
-    });
-    // Min point
-    if (maxIdx !== minIdx) {
-      annotations.push({
-        coord: [minIdx, data[minIdx]],
-        value: compactTooltipFormatter(data[minIdx]),
-        symbol: 'pin', symbolSize: 36,
-        itemStyle: { color: '#ff4d4f' },
-        label: { fontSize: 9, color: '#fff' },
-      });
-    }
+    annotations.push(
+      extremumPoint(maxIdx, data[maxIdx], '#237804'),
+      extremumPoint(minIdx, data[minIdx], '#a8071a'),
+    );
 
     // Consecutive trend detection (3+ periods)
     let streakStart = 0;
