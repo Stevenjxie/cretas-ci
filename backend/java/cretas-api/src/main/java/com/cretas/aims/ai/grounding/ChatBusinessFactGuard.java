@@ -148,7 +148,7 @@ public class ChatBusinessFactGuard {
     private static final Pattern METRIC_WORD = Pattern.compile(
             "同比|环比|增长|增加|下降|减少|上涨|下滑|提升|上升|销售|销量|营收|营业额|收入|利润|毛利|成本|产量|产值"
                     + "|出货|发货|库存|订单|合格率|良品率|不良率|完成率|达成率|占比|份额|业绩|生意|回款|损耗率|报废率"
-                    + "|开工率|利用率|出勤率|出成率|成品率|(?<![记觉懂晓值])得率|出品率");
+                    + "|开工率|利用率|出勤率|出成率|成品率|(?<![记觉懂晓值])得率|出品率|直接材料|直接人工|制造费用|约占|占比");
 
     /** 业务数量单位 (紧跟在数后面)。「个」只在不是「个月 / 个原则」这类量词时算。 */
     private static final Pattern QUANTITY_UNIT = Pattern.compile(

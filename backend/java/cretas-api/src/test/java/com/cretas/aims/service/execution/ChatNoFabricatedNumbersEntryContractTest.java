@@ -190,6 +190,20 @@ class ChatNoFabricatedNumbersEntryContractTest {
         assertThat(h.guard.count(h.chatSite(), ChatBusinessFactGuard.Decision.BLOCKED)).isEqualTo(1);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void consultDoesNotEmitUnsupportedCostComposition(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        String input = "怎么降低成本？";
+        h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
+        h.chatReplies("可以优化采购。贵厂本月直接材料 35 万。贵厂直接材料约占 65%。");
+        IntentExecuteResponse shown = h.send(input);
+        assertThat(h.chatCalls()).isEqualTo(1);
+        assertThat(shown.getFormattedText()).doesNotContain("35 万", "65%").contains("先查询真实数据");
+        assertThat(h.sentTokens()).noneMatch(t -> t.contains("35 万") || t.contains("65%"));
+        assertThat(h.guard.count(h.chatSite(), ChatBusinessFactGuard.Decision.BLOCKED)).isEqualTo(1);
+    }
+
     @org.junit.jupiter.api.Test
     @DisplayName("流式闲聊: 攒回复的期间先发 progress 事件")
     void streamingChatSendsProgressWhileHoldingTheReply() throws Exception {
