@@ -33,7 +33,7 @@
       <el-table-column label="包装" width="100" align="right"><template #default="{ row }">{{ secretAwareCell(row, 'packagingCost', moneyOf) }}</template></el-table-column>
       <!-- 成本项没采集齐时 totalCost 依约为 null (不伪造完整成本), 但仍把「已填的都算进去」的
            已知合计显示出来, 并挂上"待补"标记说明差什么 —— 否则一个光秃秃的数会被当成完整成本。 -->
-      <el-table-column prop="totalCost" label="总成本" min-width="170" align="right" fixed="right">
+      <el-table-column prop="totalCost" label="总成本" min-width="170" align="right" :fixed="pinTotal ? 'right' : false">
         <template #default="{ row }">
           <b>{{ totalCostCell(row) }}</b>
           <el-tooltip v-if="!isAnyProcessSecretHidden(row, ['totalCost', 'knownCostSubtotal']) && row.totalCost == null && row.knownCostSubtotal != null" placement="top">
@@ -74,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
@@ -113,7 +113,11 @@ const range = ref<[string, string]>(defaultRange());
 usePageAiContexts('成本汇总', computed(() => buildM67CostSummaryAiContexts({
   rows: rows.value, range: range.value, loading: loading.value, error: error.value, masked: masked.value,
 })));
-const empties = computed(() => masked.value ? '无价格查看权限或区间内无订单' : '该区间无含生产批次的订单');
+const empties = '该区间无含生产批次的订单';
+const pinTotal = ref(typeof window === 'undefined' || window.innerWidth >= 1200);
+const updatePinTotal = () => { pinTotal.value = window.innerWidth >= 1200; };
+onMounted(() => window.addEventListener('resize', updatePinTotal));
+onBeforeUnmount(() => window.removeEventListener('resize', updatePinTotal));
 
 const money = costMoney;
 const moneyOf = (v: unknown) => money(typeof v === 'number' ? v : null);
@@ -135,7 +139,7 @@ const perSkuUnit = (row: Row) => {
   const unit = skuUnit(row);
   // 与「总成本」同口径: 完整值优先, 没有就用已知合计的单位成本 (行上已有"待补"标记说明不完整)。
   const value = row.costPerSkuUnit ?? row.perSkuUnitCost ?? row.perBoxCost ?? row.knownPerBoxCost;
-  return value == null || !unit ? '—' : `${money(value)}/${localizedUnit(unit)}`;
+  return value == null || !unit ? '—' : `¥${value}/${localizedUnit(unit)}`;
 };
 
 /** 把后端 missingCostItems 的机器码翻成一线看得懂的中文 (冒号后是定位信息, 去掉)。 */

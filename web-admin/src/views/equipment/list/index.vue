@@ -308,11 +308,11 @@ async function handleDelete(row: TableRow) {
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="form.status" style="width: 100%">
-            <el-option label="空闲 (IDLE)" value="IDLE" />
-            <el-option label="运行中 (RUNNING)" value="RUNNING" />
-            <el-option label="维护中 (MAINTENANCE)" value="MAINTENANCE" />
-            <el-option label="故障 (FAULT)" value="FAULT" />
-            <el-option label="离线 (OFFLINE)" value="OFFLINE" />
+            <el-option label="空闲" value="IDLE" />
+            <el-option label="运行中" value="RUNNING" />
+            <el-option label="维护中" value="MAINTENANCE" />
+            <el-option label="故障" value="FAULT" />
+            <el-option label="离线" value="OFFLINE" />
           </el-select>
         </el-form-item>
         <el-form-item label="维护间隔(天)">

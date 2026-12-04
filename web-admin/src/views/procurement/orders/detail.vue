@@ -708,13 +708,13 @@ async function handleDownloadSupplyOrderPdf() {
               <el-table :data="priceComparisons" border stripe :row-class-name="priceRowClassName" size="small" v-if="priceComparisons.length">
                 <el-table-column prop="materialName" label="原料名称" min-width="140" />
                 <el-table-column label="BOM标准价" width="120" align="right">
-                  <template #default="{ row }">{{ row.bomStandardPrice != null ? formatAmount(row.bomStandardPrice) : '-' }}</template>
+                  <template #default="{ row }">{{ row.bomStandardPrice ?? '-' }}</template>
                 </el-table-column>
                 <el-table-column label="移动均价" width="120" align="right">
-                  <template #default="{ row }">{{ row.movingAvgPrice != null ? formatAmount(row.movingAvgPrice) : '-' }}</template>
+                  <template #default="{ row }">{{ row.movingAvgPrice ?? '-' }}</template>
                 </el-table-column>
                 <el-table-column label="当前采购价" width="120" align="right">
-                  <template #default="{ row }">{{ row.currentPrice != null ? formatAmount(row.currentPrice) : '-' }}</template>
+                  <template #default="{ row }">{{ row.currentPrice ?? '-' }}</template>
                 </el-table-column>
                 <el-table-column label="BOM偏差" width="100" align="center">
                   <template #default="{ row }">

@@ -420,8 +420,7 @@ const businessRoutes: RouteRecordRaw[] = [
             path: 'shortage-cases',
             name: 'ProductionShortageCases',
             component: () => import('@/views/production/shortage-cases/index.vue'),
-            // 采购 / 质量 / 销售各有自己的一条 (/procurement|quality|sales/shortage-cases), 面包屑跟着各自的组
-            meta: { requiresAuth: true, title: '缺料异常', module: 'production' }
+            meta: { requiresAuth: true, title: '缺料异常', module: 'production', modulesAny: ['production', 'quality', 'procurement', 'sales'] }
           },
           {
             // 交付风险异常: 可能延期的订单走 证据 → 影响 → 建议 → 负责人 → 结果; 销售组有同一页面的一条
@@ -972,7 +971,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「质量管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'QualityShortageCases',
-            component: () => import('@/views/production/shortage-cases/index.vue'),
+            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
             meta: { requiresAuth: true, title: '缺料异常', module: 'quality' }
           },
           {
@@ -1032,7 +1031,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「采购管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'ProcurementShortageCases',
-            component: () => import('@/views/production/shortage-cases/index.vue'),
+            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
             meta: { requiresAuth: true, title: '缺料异常', module: 'procurement' }
           },
           {
@@ -1186,7 +1185,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             // S4 缺料异常: 与 /production/shortage-cases 同一页面; 各组各开一条, 面包屑就是「销售管理」(Owner 2026-11-03)
             path: 'shortage-cases',
             name: 'SalesShortageCases',
-            component: () => import('@/views/production/shortage-cases/index.vue'),
+            redirect: to => ({ path: '/production/shortage-cases', query: to.query, hash: to.hash }),
             meta: { requiresAuth: true, title: '缺料异常', module: 'sales' }
           },
           {

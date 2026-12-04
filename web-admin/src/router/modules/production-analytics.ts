@@ -12,6 +12,7 @@
 import type { RouteRecordRaw } from 'vue-router';
 import { buildProductionAnalysisRedirect } from '../productionHubRedirect';
 import { fixedBiRoute } from '../fixedBiRoute';
+import { withPageAiChat } from '../withPageAiChat';
 
 const productionAnalyticsRoutes: RouteRecordRaw[] = [
   {
@@ -49,6 +50,12 @@ const productionAnalyticsRoutes: RouteRecordRaw[] = [
         name: 'PACostSummary',
         component: fixedBiRoute(() => import('@/views/production-analytics/M67CostSummary.vue'), 'cost'),
         meta: { requiresAuth: true, title: '成本汇总', icon: 'Tickets', module: 'analytics' },
+      },
+      {
+        path: 'cost-by-product',
+        name: 'PACostByProduct',
+        component: withPageAiChat(() => import('@/views/production-analytics/ProductCostByProduct.vue')),
+        meta: { requiresAuth: true, title: '按产品成本', icon: 'Tickets', module: 'analytics' },
       },
       {
         path: 'three-price-comparison',

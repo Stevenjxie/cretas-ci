@@ -1,4 +1,5 @@
 {
+  "nav.menu.cost_by_product": "Cost by product",
   "nav.tabs.open": "Open tasks",
   "nav.tabs.reference": "{title} · Drag right for a read-only reference",
   "nav.tabs.unfinished": "Unfinished task",
