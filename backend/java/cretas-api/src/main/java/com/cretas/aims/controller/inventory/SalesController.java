@@ -515,7 +515,10 @@ public class SalesController {
             if (token == null) return null;
             Long uid = mobileService.getUserFromToken(token).getId();
             if (uid == null) return null;
-            return userRepository.findById(uid).orElse(null);
+            var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+            if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                    || !uid.equals(actor.id()) || actor.factoryId() == null || actor.factoryId().isBlank()) return null;
+            return userRepository.findByIdAndFactoryId(uid, actor.factoryId()).orElse(null);
         } catch (Exception e) {
             log.warn("resolveCurrentUser failed: {}", e.getMessage());
             return null;

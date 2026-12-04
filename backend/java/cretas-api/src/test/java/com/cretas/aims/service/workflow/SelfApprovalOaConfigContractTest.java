@@ -100,16 +100,19 @@ class SelfApprovalOaConfigContractTest {
     @DisplayName("actorRole 缺失时回落查库: 库里是该节点点名的岗位 ⇒ 放行; 账号停用 / 别的厂 ⇒ 不放行")
     void missingActorRoleFallsBackToTheDatabase() {
         nodeRoles(List.of("finance_manager"));
-        when(users.findById(ACTOR)).thenReturn(Optional.of(user(ACTOR, true, "finance_manager")));
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, ACTOR, F, null))) {
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(user(ACTOR, true, "finance_manager")));
         assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isTrue();
 
-        when(users.findById(ACTOR)).thenReturn(Optional.of(user(ACTOR, false, "finance_manager")));
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(user(ACTOR, false, "finance_manager")));
         assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
 
         User otherFactory = user(ACTOR, true, "finance_manager");
         otherFactory.setFactoryId("F-OTHER");
-        when(users.findById(ACTOR)).thenReturn(Optional.of(otherFactory));
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(otherFactory));
         assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+        }
     }
 
     @Test

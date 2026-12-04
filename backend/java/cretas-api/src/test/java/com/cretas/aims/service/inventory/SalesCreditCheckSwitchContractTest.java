@@ -132,7 +132,7 @@ class SalesCreditCheckSwitchContractTest {
     private void grantOverrideTo(Long userId, boolean granted) {
         var user = new User();
         user.setId(userId);
-        when(users.findById(userId)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(userId, "F")).thenReturn(Optional.of(user));
         when(permissions.hasPermission(user, PermissionService.CREDIT_OVERRIDE_PERMISSION)).thenReturn(granted);
     }
 
@@ -301,7 +301,11 @@ class SalesCreditCheckSwitchContractTest {
         var request = request();
         request.setCreditOverrideReason("老客户本周五回款");
 
-        SalesOrder created = service.createSalesOrder("F", request, 7L);
+        SalesOrder created;
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 7L, "F", null))) {
+            created = service.createSalesOrder("F", request, 7L);
+        }
 
         assertEquals("O", created.getId());
         assertTrue(created.getRemark().contains("[信用特批]") && created.getRemark().contains("老客户本周五回款"),
@@ -317,7 +321,10 @@ class SalesCreditCheckSwitchContractTest {
         var request = request();
         request.setCreditOverrideReason("我就想下单");
 
-        assertThrows(BusinessException.class, () -> service.createSalesOrder("F", request, 8L));
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 8L, "F", null))) {
+            assertThrows(BusinessException.class, () -> service.createSalesOrder("F", request, 8L));
+        }
         verify(orders, never()).save(any());
     }
 
