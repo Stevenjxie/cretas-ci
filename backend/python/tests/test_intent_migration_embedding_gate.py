@@ -5,7 +5,7 @@
 所以这类意图必须在迁移里带 ai_intent_examples 例句 (启动回填会给例句补向量), 否则客户问句永远到不了它。
 
 本闸静态扫 Flyway 迁移里每条 INSERT INTO ai_intent_configs, 用与回填相同的 build_text 规则
-(name + category + description + keywords + example_queries) 算文本; 不到 MIN_TEXT_LEN 且
+(name + description + example_queries) 算文本; 不到 MIN_TEXT_LEN 且
 同一迁移或更晚迁移没有该 intent_code 的 INSERT INTO ai_intent_examples → 失败, 报意图和迁移文件名。
 
 ⚠️ 解析覆盖范围 (诚实缺口):
@@ -14,7 +14,7 @@
   · 行内自带 embedding 值 (ARRAY[...]::vector) 的意图视为可达, 不要求文本长度。
   · 取值表达式只理解: 字符串字面量 (含 '' 转义)、`||` 拼接、`::jsonb` 等类型转换、NULL、true/false、数字;
     函数调用/子查询为「不透明」, 按空值处理 (description 不透明时文本会偏短, 宁可误报进白名单也不漏报)。
-  · 后续迁移里 UPDATE ... SET description/keywords 补长文本不被识别 (会被当成仍然偏短, 需进白名单或加例句)。
+  · 后续迁移里 UPDATE ... SET description/example_queries 补长文本不被识别 (会被当成仍然偏短, 需进白名单或加例句)。
   · is_active 省略时按在用处理 (列默认值未解析)。后续 `UPDATE ai_intent_configs SET is_active = false`
     只识别 `WHERE intent_code = 'X'` / `IN ('X', ...)` 两种写法。
 """
@@ -208,12 +208,10 @@ def scan(dirs, mutate_skip_min_len: bool = False) -> Tuple[List[Tuple[str, str]]
         for p, r in active:
             row = {
                 "intent_name": _as_jsonish(r.get("intent_name")),
-                "intent_category": _as_jsonish(r.get("intent_category")),
                 "description": _as_jsonish(r.get("description")),
-                "keywords": _as_jsonish(r.get("keywords")),
                 "example_queries": _as_jsonish(r.get("example_queries")),
             }
-            for k in ("intent_name", "intent_category", "description"):
+            for k in ("intent_name", "description"):
                 row[k] = row[k] if isinstance(row[k], str) else ""
             text = build_text(row)
             ok = text is not None

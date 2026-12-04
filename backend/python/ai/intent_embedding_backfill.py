@@ -34,8 +34,7 @@ EMBED_DIM = 768
 ADVISORY_LOCK_KEY = 0x1D1E7B0F  # 固定常量; 只要所有 worker 一致即可
 
 SELECT_CONFIG_ROWS_NEED_EMBED = """
-SELECT id, intent_code, intent_name, intent_category, description,
-       keywords, example_queries
+SELECT id, intent_code, intent_name, description, example_queries
 FROM ai_intent_configs
 WHERE deleted_at IS NULL
   AND is_active = true
@@ -91,7 +90,7 @@ def _list_from_jsonb(v) -> List[str]:
 
 
 def build_text(row) -> Optional[str]:
-    """意图向量的源文本: name + category + description + keywords + example_queries。
+    """意图向量的源文本: name + description + example_queries。
 
     gte/bge-zh 对 4-8 字短中文塌缩 (不相干短语 cos≈0.9999), 拼接多字段可缓解。
     总长 < MIN_TEXT_LEN 返回 None: 调用方留 NULL, 该意图改靠 ai_intent_examples 例句进候选。
@@ -99,18 +98,13 @@ def build_text(row) -> Optional[str]:
     """
     name = (row["intent_name"] or "").strip()
     desc = (row["description"] or "").strip()
-    category = (row["intent_category"] or "").strip()
-    keywords = _list_from_jsonb(row.get("keywords"))
     examples = _list_from_jsonb(row.get("example_queries"))
 
     parts = []
     if name:
         parts.append(name)
-    if category:
-        parts.append(category)
     if desc and desc != name:  # desc==name 时不重复计
         parts.append(desc)
-    parts.extend(keywords)
     parts.extend(examples)
 
     text = " ".join(parts)

@@ -75,8 +75,8 @@ class _Pool:
 
 
 def _cfg(i, code, name, desc="", **kw):
-    return {"id": i, "intent_code": code, "intent_name": name, "intent_category": "QUERY", "description": desc,
-            "keywords": None, "example_queries": None, "embedding": None, "is_active": True, **kw}
+    return {"id": i, "intent_code": code, "intent_name": name, "description": desc,
+            "example_queries": None, "embedding": None, "is_active": True, **kw}
 
 
 LONG = "这是一段足够长的描述文字用来保证拼出来的源文本超过三十个字符"
@@ -84,6 +84,16 @@ LONG = "这是一段足够长的描述文字用来保证拼出来的源文本超
 
 def _run(store, embed):
     return asyncio.run(bf.run_backfill(_Pool(store), embed=embed, vec_to_text=lambda v: f"vec{len(v)}"))
+
+
+def test_build_text_uses_only_name_description_and_examples():
+    row = _cfg(1, "X", "名称", "一段足够长的描述文字用于构造意图向量文本",
+               keywords=["不应包含的关键词"], intent_category="不应包含的分类",
+               example_queries=["例句一", "例句二"])
+    assert bf.build_text(row) == "名称 一段足够长的描述文字用于构造意图向量文本 例句一 例句二"
+    assert "keywords" not in bf.SELECT_CONFIG_ROWS_NEED_EMBED
+    assert "intent_category" not in bf.SELECT_CONFIG_ROWS_NEED_EMBED
+    assert bf.build_text(_cfg(2, "SHORT", "短", "短", keywords=["很长的关键词" * 10])) is None
 
 
 def test_fills_only_long_rows_and_logs_summary(caplog):
