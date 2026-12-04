@@ -77,8 +77,8 @@ import static org.mockito.Mockito.when;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class WriteOutcomeUnknownRealToolPostgresContractTest {
 
-    private static final String FACTORY = "F001";
-    private static final long USER = 41L;
+    static final String FACTORY = "F006";
+    static final long USER = 1707L;
     private static final String ROLE = "FACTORY_ADMIN";
     private static final String INTENT = "STOCK_OUT";
 
@@ -115,10 +115,10 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired ObjectMapper mapper;
 
-    private StockOutTool tool;
+    StockOutTool tool;
     private ToolDispatchService dispatch;
     private IntentExecutionOrchestrator orchestrator;
-    private com.cretas.aims.service.impl.IntentExecutorServiceImpl confirmEntry;
+    com.cretas.aims.service.impl.IntentExecutorServiceImpl confirmEntry;
 
     @BeforeEach
     void setUp() {
@@ -364,7 +364,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         config.setIntentCode("STOCK_OUT_OTHER");
         var otherResponse = dispatch.executeToolPreview(tool, FACTORY,
                 IntentExecuteRequest.builder().intentCode("STOCK_OUT_OTHER").userInput("出库")
-                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true)
+                        .context(new HashMap<>(Map.of("batchId", "MB-2"))).previewOnly(true)
                         .sourceTurnId(otherSecond.getTurnId()).build(), config, USER, ROLE);
         var action = otherResponse.getConfirmableAction();
         assertThat(action).isNotNull();
@@ -401,7 +401,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         return preview(null);
     }
 
-    private ConfirmationProof preview(java.util.UUID source) {
+    ConfirmationProof preview(java.util.UUID source) {
         IntentExecuteResponse preview = dispatch.executeToolPreview(tool, FACTORY,
                 IntentExecuteRequest.builder().intentCode(INTENT).userInput("批次 MB-1 出库")
                         .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true).sourceTurnId(source == null ? null : source.toString()).build(),
@@ -476,7 +476,8 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
                                                 Map<String, Object> context) {
             Map<String, Object> current = new LinkedHashMap<>();
             current.put("批次", params.get("batchId"));
-            current.put("已出库笔数", jdbc.queryForObject("SELECT count(*) FROM confirm_test_ledger", Integer.class));
+            current.put("已出库笔数", jdbc.queryForObject("SELECT count(*) FROM confirm_test_ledger WHERE note = ?",
+                    Integer.class, params.get("batchId")));
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("status", "PREVIEW");
             result.put("canDo", true);
@@ -500,7 +501,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
             if (mode == Mode.UNEXPECTED_BEFORE_WRITE) {
                 throw new IllegalStateException("downstream connection reset");
             }
-            tx.executeWithoutResult(status -> jdbc.update("INSERT INTO confirm_test_ledger (note) VALUES ('out')"));
+            tx.executeWithoutResult(status -> jdbc.update("INSERT INTO confirm_test_ledger (note) VALUES (?)", params.get("batchId")));
             if (mode == Mode.COMMIT_THEN_FAIL) {
                 throw new IllegalStateException("second step: ledger posting service timed out");
             }

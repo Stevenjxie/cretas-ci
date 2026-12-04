@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
-class FlywheelReactionRulesTest {
+class FlywheelReactionRulesContractTest {
     @Test
     void sameIntentReplacementIsSkipped() {
         assertThat(FlywheelReactionRules.judge(card("A"), List.of(), card("A")).reaction())
