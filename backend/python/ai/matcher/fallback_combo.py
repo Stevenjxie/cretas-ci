@@ -189,7 +189,10 @@ async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str
         candidate_text = '\n'.join(
             f"{r['intent_code']}：{r.get('intent_name') or ''}；{(r.get('description') or '')[:60]}；概率={probs.get(r['intent_code'], 0):.3f}"
             for r in ranked)
-        notes += '\n可能的功能（概率仅供参考）：\n' + candidate_text
+        notes += ('\n可能的功能（概率仅表示功能匹配，不表示信息已足够）：\n' + candidate_text +
+                  '\n先判断是否必须澄清：即使是在继续上一轮、修改条件或准备写入确认，'
+                  '若对象、操作或必填信息仍有无法由上下文确定的歧义，选 NEED_CLARIFY；'
+                  '确认操作不替代澄清。若无需澄清，再选其他对话动作。')
     user = (f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n\n"
             f"问题：这句话在对话中是什么动作？{CLARIFY_RULES}\n选项：\n{opts}\n\n只输出一个选项字母。")
     payload = {'messages': [{'role': 'system', 'content': STRICT_SYSTEM}, {'role': 'user', 'content': user},

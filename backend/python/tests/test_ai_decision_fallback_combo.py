@@ -173,6 +173,8 @@ def test_act_prompt_candidate_switch(monkeypatch, _isolate, enabled):
     if enabled:
         assert 'ORDER_LIST：订单列表；查订单；概率=0.700' in prompt
         assert 'ORDER_STATUS：订单状态；查订单状态；概率=0.200' in prompt
+        assert '概率仅表示功能匹配，不表示信息已足够' in prompt
+        assert '确认操作不替代澄清' in prompt
     else:
         opts = '\n'.join(f'{L}. {a}：{fc.ACT_TEXT[a]}' for L, a in zip(LETTERS, fc.ACTS))
         expected = (f"{fc.role_line('operator')}\n{fc.history_block([])}用户说：已完成的订单\n\n"
