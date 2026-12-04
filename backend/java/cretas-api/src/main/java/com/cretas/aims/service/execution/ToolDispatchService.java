@@ -2069,7 +2069,10 @@ public class ToolDispatchService {
         String status = PREVIEW_BLOCKED;
         List<String> questions = null;
         if (Boolean.FALSE.equals(previewData.get("success"))) {
-            if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(intent.getIntentCode())
+            // 审批意图 (APPROVAL-INTENT-PERM-1203): 授权就是工具里的「当前节点处理人」判定, 预览被它拒 = 没有权限,
+            // 不是「业务上暂时不行」, 如实标 PERMISSION_DENIED (仍不铸令牌)。
+            if ((com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(intent.getIntentCode())
+                    || "APPROVAL_ACTION_EXECUTE".equals(intent.getIntentCode()))
                     && Integer.valueOf(403).equals(previewData.get("errorCode"))) {
                 status = "PERMISSION_DENIED";
             } else if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(intent.getIntentCode())

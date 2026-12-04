@@ -192,6 +192,8 @@ class ApprovalActionExecuteToolNodePinContractTest {
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", FACTORY);
         context.put("userId", userId);
+        // APPROVAL-INTENT-PERM-1203: 工具只认本厂员工主体 (生产里由 JwtAuthInterceptor / 执行上下文给)
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null));
         try {
             return new ObjectMapper().readTree(
                     tool.execute(ToolCall.of("t-" + userId, "approval_action_execute", args), context));
@@ -341,6 +343,8 @@ class ApprovalActionExecuteToolNodePinContractTest {
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", FACTORY);
         context.put("userId", MANAGER);
+        // APPROVAL-INTENT-PERM-1203: 工具只认本厂员工主体 (生产里由 JwtAuthInterceptor / 执行上下文给)
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, MANAGER, FACTORY, null));
         JsonNode preview = new ObjectMapper().readTree(
                 tool.preview(ToolCall.of("p-1", "approval_action_execute", act("APPROVE", AT_A1)), context));
         System.out.println("R2-OBSERVE preview: " + preview);

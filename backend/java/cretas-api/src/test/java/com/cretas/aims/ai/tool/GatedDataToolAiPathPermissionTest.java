@@ -414,6 +414,56 @@ public class GatedDataToolAiPathPermissionTest {
     }
 
     @Test
+    @DisplayName("NODE_HANDLER 登记是逐个工具的: 同样无门、无登记的写工具照样判红; 理由缺测试引用 / 工具不做判定也判红")
+    void nodeHandlerRegistrationIsPerToolAndChecked() {
+        String real = "approval_action_execute";
+        // Reading that must happen: the registration exists and holds for the real tool.
+        assertThat(registrations.get(real)).as("approval_action_execute is registered NODE_HANDLER")
+                .isNotNull().satisfies(r -> assertThat(r[0]).isEqualTo(NODE_HANDLER));
+        ToolExecutor instance = scan.instances.get(real);
+        assertThat(classify(real, instance)).isNull();
+
+        String control = "approval_action_execute_unregistered_control";
+        scan.instances.put(control, instance);
+        scan.toolCalls.put(control, scan.toolCalls.get(real));
+        try {
+            // (1) Same tool, same reads, same missing code, but not registered: still "has no gate".
+            assertThat(classify(control, instance)).as("unregistered twin").isNotNull().contains("has no gate");
+            String reason = registrations.get(real)[1];
+            // (2) Registered, but the reason names no test.
+            registrations.put(control, new String[]{NODE_HANDLER, reason.replaceFirst("^TEST:\\S+ ", "")});
+            assertThat(classify(control, instance)).contains("must start with TEST:");
+            // (3) Registered, but the named test does not exist.
+            registrations.put(control, new String[]{NODE_HANDLER,
+                    reason.replaceFirst("^TEST:\\S+ ", "TEST:com.cretas.aims.integration.NoSuchTest#nothing ")});
+            assertThat(classify(control, instance)).contains("does not exist");
+            // (4) Registered, but the reason leaves a check unnamed.
+            registrations.put(control, new String[]{NODE_HANDLER, reason.replace("canActAtNode", "节点判定")});
+            assertThat(classify(control, instance)).contains("does not name").contains("canActAtNode");
+            // (5) Registered on a READ tool that makes none of the checks.
+            ToolExecutor readTool = new com.cretas.aims.gatedcontrol.UngatedHelperDelegatingTool();
+            scan.instances.put(control, readTool);
+            registrations.put(control, new String[]{NODE_HANDLER, reason});
+            assertThat(classify(control, readTool)).contains("only for WRITE tools");
+            // (6) Registered on a WRITE tool class that makes none of the checks.
+            ToolExecutor writeTool = mock(ToolExecutor.class);
+            when(writeTool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.WRITE);
+            when(writeTool.getRequiredPermissions()).thenReturn(Set.of());
+            when(writeTool.requiresPermission()).thenReturn(true);
+            when(writeTool.hasPermission(any())).thenReturn(true);
+            scan.instances.put(control, writeTool);
+            scan.toolClasses.put(control, com.cretas.aims.gatedcontrol.UngatedHelperDelegatingTool.class);
+            assertThat(nodeHandlerProblem(control, writeTool, Set.of(), reason)).contains("never calls")
+                    .contains("requireFactoryToolActor").contains("canActAtNode");
+        } finally {
+            registrations.remove(control);
+            scan.instances.remove(control);
+            scan.toolCalls.remove(control);
+            scan.toolClasses.remove(control);
+        }
+    }
+
+    @Test
     @DisplayName("登记表没有过期条目, 每条都有理由")
     void registrationsAreCurrentAndReasoned() {
         List<String> stale = new ArrayList<>();
@@ -423,7 +473,19 @@ public class GatedDataToolAiPathPermissionTest {
             assertThat(entry.getValue()[1]).as("reason for %s", tool).hasSizeGreaterThan(20);
             ToolExecutor instance = scan.instances.get(tool);
             if (instance == null) { stale.add(tool + " (no such tool)"); continue; }
-            if (!Set.of("RULED", "SURFACE").contains(kind)) stale.add(tool + " (unknown kind " + kind + ")");
+            if (!Set.of("RULED", "SURFACE", NODE_HANDLER).contains(kind)) stale.add(tool + " (unknown kind " + kind + ")");
+            if (NODE_HANDLER.equals(kind)) {
+                Set<String> codes = declared(instance).isEmpty()
+                        ? ToolRbacEnforcer.TOOL_PERMISSION_MAP.getOrDefault(tool, Set.of()) : declared(instance);
+                String problem = nodeHandlerProblem(tool, instance, codes, entry.getValue()[1]);
+                if (problem != null) stale.add(tool + " (" + problem + ")");
+                String[] removed = registrations.remove(tool);
+                try {
+                    if (classify(tool, instance) == null) stale.add(tool + " (classifies without NODE_HANDLER: not needed)");
+                } finally {
+                    registrations.put(tool, removed);
+                }
+            }
             if ("RULED".equals(kind) && !entry.getValue()[1].matches("^(CODES|ROLES):\\S+ .*")) {
                 stale.add(tool + " (a RULED reason starts with the ruled gate, CODES:... or ROLES:...)");
             }
@@ -520,6 +582,12 @@ public class GatedDataToolAiPathPermissionTest {
         List<Requirement> requirements = requirementsOf(tool, unclassified);
         if (!unclassified.isEmpty()) {
             return "no read endpoint serves " + unclassified + " and no row of gated-data-domains.tsv covers their owners";
+        }
+        if (registration != null && NODE_HANDLER.equals(registration[0])) {
+            // Authorized inside the tool by the approval engine's node-handler decision (not a permission code):
+            // only an ungated WRITE tool whose own bytecode makes every listed check may carry it, and the reason
+            // names the end-to-end test that proves the refusal. Every data read above must still be classified.
+            return nodeHandlerProblem(tool, instance, codes, registration[1]);
         }
         boolean surface = registration != null && "SURFACE".equals(registration[0]);
         if (surface) {
@@ -743,6 +811,74 @@ public class GatedDataToolAiPathPermissionTest {
         Set<String> r = new TreeSet<>(a);
         r.retainAll(b);
         return r;
+    }
+
+    /**
+     * APPROVAL-INTENT-PERM-1203: a WRITE tool with no permission code whose authorization is the approval engine's
+     * "current node handler" decision made inside the tool, on preview and execute alike. The registration is per
+     * tool; its reason must start with {@code TEST:<class>#<method>} (an existing test proving the refusal through
+     * the real entry) and name each check; the tool's own bytecode must make every one of them.
+     */
+    static final String NODE_HANDLER = "NODE_HANDLER";
+
+    /** Calls the tool class itself must make (owner internal name, method name). */
+    static final List<String[]> NODE_HANDLER_CALLS = List.of(
+            new String[]{"com/cretas/aims/security/ActorIdentityGuard", "requireFactoryToolActor"},
+            new String[]{"com/cretas/aims/repository/UserRepository", "findByIdAndFactoryId"},
+            new String[]{"com/cretas/aims/service/workflow/WorkflowEngineService", "canTransition"},
+            new String[]{"com/cretas/aims/service/workflow/WorkflowEngineService", "canActAtNode"});
+
+    /** Words the reason must contain (one per check above, B273c = the active re-read). */
+    static final List<String> NODE_HANDLER_REASON_TERMS =
+            List.of("ActorIdentityGuard.requireFactoryToolActor", "B273c", "canTransition", "canActAtNode");
+
+    /** @return null when the NODE_HANDLER registration holds, otherwise what is wrong */
+    static String nodeHandlerProblem(String tool, ToolExecutor instance, Set<String> codes, String reason) {
+        if (instance == null) return "NODE_HANDLER: no such tool";
+        if (!ToolAccessModes.isWrite(instance)) return "NODE_HANDLER is only for WRITE tools";
+        if (!codes.isEmpty() || roleGated(instance)) return "NODE_HANDLER tool has its own gate " + codes + ": not needed";
+        java.util.regex.Matcher ref = java.util.regex.Pattern.compile("^TEST:([\\w.$]+)#(\\w+) .+").matcher(reason);
+        if (!ref.matches()) return "NODE_HANDLER reason must start with TEST:<test class>#<test method>";
+        try {
+            Class<?> test = Class.forName(ref.group(1), false, GatedDataToolAiPathPermissionTest.class.getClassLoader());
+            boolean found = Arrays.stream(test.getDeclaredMethods()).anyMatch(m -> m.getName().equals(ref.group(2))
+                    && m.isAnnotationPresent(Test.class));
+            if (!found) return "NODE_HANDLER test method " + ref.group(1) + "#" + ref.group(2) + " is not a @Test";
+        } catch (ClassNotFoundException e) {
+            return "NODE_HANDLER test class " + ref.group(1) + " does not exist";
+        }
+        List<String> unnamed = NODE_HANDLER_REASON_TERMS.stream().filter(t -> !reason.contains(t)).toList();
+        if (!unnamed.isEmpty()) return "NODE_HANDLER reason does not name " + unnamed;
+        Class<?> type = scan.toolClasses.getOrDefault(tool, instance.getClass());
+        Set<String> made = callsMadeBy(type);
+        List<String> missing = NODE_HANDLER_CALLS.stream().map(c -> c[0] + "#" + c[1]).filter(c -> !made.contains(c)).toList();
+        if (!missing.isEmpty()) return "NODE_HANDLER tool " + type.getSimpleName() + " never calls " + missing;
+        return null;
+    }
+
+    /** owner#name of every method call in the class's own bytecode (no helpers: the checks belong to the tool). */
+    static Set<String> callsMadeBy(Class<?> type) {
+        Set<String> calls = new TreeSet<>();
+        String resource = "/" + type.getName().replace('.', '/') + ".class";
+        try (java.io.InputStream in = type.getResourceAsStream(resource)) {
+            if (in == null) return calls;
+            new org.springframework.asm.ClassReader(in).accept(new org.springframework.asm.ClassVisitor(
+                    org.springframework.asm.Opcodes.ASM9) {
+                @Override
+                public org.springframework.asm.MethodVisitor visitMethod(int access, String name, String desc,
+                                                                         String sig, String[] ex) {
+                    return new org.springframework.asm.MethodVisitor(org.springframework.asm.Opcodes.ASM9) {
+                        @Override
+                        public void visitMethodInsn(int op, String owner, String mname, String mdesc, boolean itf) {
+                            calls.add(owner + "#" + mname);
+                        }
+                    };
+                }
+            }, 0);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("cannot read " + resource, e);
+        }
+        return calls;
     }
 
     static Set<String> declared(ToolExecutor tool) {
