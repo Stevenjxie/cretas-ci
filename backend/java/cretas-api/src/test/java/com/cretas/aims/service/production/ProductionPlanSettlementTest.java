@@ -163,6 +163,7 @@ class ProductionPlanSettlementTest {
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY_ID, "operator"));
         // 结单一律走悲观锁; 各用例只打桩 findByIdAndFactoryId 时, 取到的是同一个计划。
         org.mockito.Mockito.lenient().when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenAnswer(invocation ->
                 productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID));
@@ -179,7 +180,7 @@ class ProductionPlanSettlementTest {
         com.cretas.aims.service.PermissionService permissionService =
                 org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
         org.mockito.Mockito.lenient().when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        org.mockito.Mockito.lenient().when(userRepository.findById(any()))
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(any(), anyString()))
                 .thenReturn(Optional.of(new com.cretas.aims.entity.User()));
         ReflectionTestUtils.setField(service, "permissionService", permissionService);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
@@ -219,6 +220,27 @@ class ProductionPlanSettlementTest {
                 .thenReturn(BigDecimal.ZERO);
         lenient().when(customerSuppliedSettlementCoverageGuard.audit(any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(2));
+    }
+
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() { actorScope.close(); }
+
+    @Test
+    void manualOverrideRejectsUnprivilegedAndCollidingPlatformActors() {
+        var permissions = (com.cretas.aims.service.PermissionService) ReflectionTestUtils.getField(service, "permissionService");
+        when(permissions.hasPermission(any(), anyString())).thenReturn(false);
+        var denied = assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, baseRequest(), 10L));
+        assertEquals("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN", denied.getErrorCode());
+        when(permissions.hasPermission(any(), anyString())).thenReturn(true);
+        var platform = new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 10L, FACTORY_ID, "platform_admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            denied = assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, baseRequest(), 10L));
+            assertEquals("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN", denied.getErrorCode());
+        }
+        verify(productionSettlementRepository, never()).save(any());
+        verify(materialBatchRepository, never()).save(any());
     }
 
     @Test void workflowSettlementReusesVerifiedReportedAllocationWhenBomHasNoRatio() {

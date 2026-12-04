@@ -160,6 +160,7 @@ class WorkshopReportReservationSettlementContractTest {
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY_ID, "operator"));
         service = new ProductionPlanServiceImpl(
                 productionPlanRepository, productionBatchRepository,
                 materialBatchRepository, materialConsumptionRepository, planBatchUsageRepository,
@@ -170,7 +171,7 @@ class WorkshopReportReservationSettlementContractTest {
         com.cretas.aims.service.PermissionService permissionService =
                 org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
         org.mockito.Mockito.lenient().when(permissionService.hasPermission(any(), org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
-        org.mockito.Mockito.lenient().when(userRepository.findById(any()))
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(any(), org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(Optional.of(new com.cretas.aims.entity.User()));
         ReflectionTestUtils.setField(service, "permissionService", permissionService);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
@@ -195,6 +196,27 @@ class WorkshopReportReservationSettlementContractTest {
         wireReservationService(reservationService);
 
         lenient().when(conversionRepository.findAll()).thenReturn(Collections.emptyList());
+    }
+
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() { actorScope.close(); }
+
+    @Test
+    void manualOverrideRejectsUnprivilegedAndCollidingPlatformActors() {
+        var permissions = (com.cretas.aims.service.PermissionService) ReflectionTestUtils.getField(service, "permissionService");
+        when(permissions.hasPermission(any(), org.mockito.ArgumentMatchers.anyString())).thenReturn(false);
+        var denied = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, requestConsuming(REPORTED_REF), 10L));
+        assertThat(denied.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN");
+        when(permissions.hasPermission(any(), org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        var platform = new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 10L, FACTORY_ID, "platform_admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            denied = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, requestConsuming(REPORTED_REF), 10L));
+            assertThat(denied.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN");
+        }
+        verify(productionSettlementRepository, never()).save(any());
+        verify(materialBatchRepository, never()).save(any());
     }
 
     private WarehouseResolver warehouseResolver() {

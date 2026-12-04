@@ -166,6 +166,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, F, "operator"));
         tx = new TransactionTemplate(transactionManager);
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
@@ -174,11 +175,31 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(ownershipGuard.ofProductionBatch(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        when(userRepository.findByIdAndFactoryId(any(), anyString())).thenReturn(Optional.of(new User()));
         when(warehouseResolver.resolveFinishedGoodsId(any())).thenReturn("WH");
         when(warehouseResolver.resolveWorkshopId(any())).thenReturn("WH");
         when(clerkProcessEntryService.resolveLaborRate(any(), any())).thenReturn(BigDecimal.ZERO);
         when(clerkProcessEntryService.computeLaborCost(any(), any())).thenReturn(BigDecimal.ZERO);
+    }
+
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() { actorScope.close(); }
+
+    @Test
+    void manualOverrideRejectsUnprivilegedAndCollidingPlatformActors() {
+        long before = jdbc.queryForObject("select count(*) from production_settlements", Long.class);
+        when(permissionService.hasPermission(any(), anyString())).thenReturn(false);
+        assertThatThrownBy(() -> planService.settleProduction(F, "denied", settleRequest("denied"), OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN"));
+        when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
+        var platform = new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, OPERATOR, F, "platform_admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            assertThatThrownBy(() -> planService.settleProduction(F, "denied", settleRequest("collision"), OPERATOR))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN"));
+        }
+        assertThat(jdbc.queryForObject("select count(*) from production_settlements", Long.class)).isEqualTo(before);
     }
 
     /** 一张计划: 第 1 道 (在制批次 W1) 投常驻半成品 10; 第 2 道 (正式批次 B, 出成品) 投半成品 30 + 成品 20。 */
