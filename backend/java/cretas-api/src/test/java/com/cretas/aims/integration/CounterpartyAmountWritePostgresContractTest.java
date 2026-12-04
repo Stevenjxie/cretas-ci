@@ -5,6 +5,7 @@ import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.CustomerController;
 import com.cretas.aims.controller.SupplierController;
 import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.dto.customer.CustomerExportDTO;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.User;
@@ -61,6 +62,7 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -81,10 +83,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
@@ -197,6 +202,7 @@ class CounterpartyAmountWritePostgresContractTest {
     @Autowired private SupplierService supplierService;
     @Autowired private ArApServiceImpl ledger;
     @Autowired private ObjectMapper mapper;
+    @Autowired private ExcelUtil excel;
     private AuthenticatedActor sales;
     private AuthenticatedActor procurement;
     private AuthenticatedActor finance;
@@ -254,6 +260,51 @@ class CounterpartyAmountWritePostgresContractTest {
     }
 
     @Test
+    void customerExcelBalanceRejectsWholeBatchBeforeWritesAndBlankBalanceImports() throws Exception {
+        var plain = new CustomerExportDTO();
+        plain.setName("导入普通客户");
+        plain.setCustomerCode("IMPORT-PLAIN");
+        var amount = new CustomerExportDTO();
+        amount.setName("导入余额客户");
+        amount.setCustomerCode("IMPORT-BALANCE");
+        amount.setCurrentBalance(BigDecimal.ZERO);
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
+                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, amount)));
+        int before = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
+        int ledgerBefore = jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class);
+        var customerBefore = customerRow();
+        var file = new MockMultipartFile("file", "customers.xlsx", "application/octet-stream", new byte[] {1});
+        var response = send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), finance);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("第3行", "当前余额");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class)).isEqualTo(ledgerBefore);
+        assertThat(customerRow()).isEqualTo(customerBefore);
+
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(new ExcelUtil.ExcelRow<>(2, plain)));
+        ok(send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), finance));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before + 1);
+    }
+
+    @Test
+    void customerExcelAmountDenialHappensBeforeAnyDatabaseWrite() throws Exception {
+        var plain = new CustomerExportDTO();
+        plain.setName("导入普通客户");
+        plain.setCustomerCode("IMPORT-PLAIN");
+        var amount = new CustomerExportDTO();
+        amount.setName("导入金额客户");
+        amount.setCustomerCode("IMPORT-AMOUNT");
+        amount.setCreditLimit(new BigDecimal("1000"));
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
+                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, amount)));
+        int before = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
+        var file = new MockMultipartFile("file", "customers.xlsx", "application/octet-stream", new byte[] {1});
+        var response = send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), sales);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before);
+        assertDenied(response);
+    }
+
+    @Test
     void customerPutWithoutAmountViewChangingTheLimitIsRefusedAndTheRowIsUnchangedInTheDatabase() throws Exception {
         assertThat(amountAccess.forActor(FACTORY, sales).wholeFactory()).as("fixture: sales has no amount view").isFalse();
         Map<String, Object> before = customerRow();
@@ -271,20 +322,25 @@ class CounterpartyAmountWritePostgresContractTest {
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("200");
         assertThat(after.get("credit_status")).isEqualTo("WARNING");
 
-        // positive control: finance writes the limit, the status and the balance
+        // positive control: finance writes the limit and status
         ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"creditLimit\":12345,\"creditStatus\":\"SUSPENDED\"}"), finance));
-        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), finance));
         after = customerRow();
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("12345");
         assertThat(after.get("credit_status")).isEqualTo("SUSPENDED");
-        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("-300");
+        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("42");
     }
 
     @Test
     void customerBalanceAndCreditLimitEndpointsAndCreateAreRefusedWithoutAmountView() throws Exception {
         Map<String, Object> before = customerRow();
-        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), sales));
+        int ledgerBefore = jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class);
+        for (var actor : List.of(sales, finance)) {
+            var response = send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), actor);
+            assertThat(response.getStatus()).isEqualTo(400);
+            assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED", "余额调整");
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions", Integer.class)).isEqualTo(ledgerBefore);
         assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/credit-limit").param("creditLimit", "1"), sales));
         assertThat(customerRow()).isEqualTo(before);
         int count = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
