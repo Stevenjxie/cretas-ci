@@ -24,6 +24,26 @@ _REFUSALS = {
         "I could not calculate the requested result because the full uploaded data is unavailable.",
         "Non ho potuto calcolare il risultato richiesto perché i dati completi del foglio non sono disponibili.",
     ),
+    "no_upload_candidates": (
+        "未找到已完成且具有可选字段的上传表。请检查上传状态或手动选择数据源。",
+        "No completed upload with selectable fields was found. Check the upload status or select a source manually.",
+        "Non è stato trovato alcun caricamento completato con campi selezionabili. Controlla lo stato o scegli una fonte.",
+    ),
+    "no_matching_upload": (
+        "无法确定哪张上传表能回答这个问题。请手动选择数据源，或补充所问指标的口径。",
+        "I could not determine which upload can answer this question. Select a source or clarify the metric you need.",
+        "Non è stato possibile individuare un foglio adatto alla domanda. Scegli una fonte o precisa l’indicatore.",
+    ),
+    "ambiguous_upload": (
+        "有 {count} 张表含销售收入字段，无法唯一确定数据源。请选一张表后再问。",
+        "{count} tables contain sales revenue fields. Select a table before asking again.",
+        "{count} tabelle contengono campi di ricavi. Scegli una tabella prima di ripetere la domanda.",
+    ),
+    "upload_catalog_too_large": (
+        "有 {count} 张候选表，超出自动选表可比较的范围。请手动选择一张表。",
+        "The {count} candidate tables exceed the automatic selection limit. Select a table manually.",
+        "Le {count} tabelle candidate superano il limite di selezione automatica. Scegli una tabella manualmente.",
+    ),
     "missing_metric": (
         "未能计算所问指标，当前上传表缺少所需字段。",
         "I could not calculate the requested result because the upload lacks the required fields.",
@@ -147,6 +167,11 @@ _REFUSAL_DETAILS = {
         "The plan cannot be executed on this table (reason code plan_invalid).",
         "Il piano non è eseguibile su questa tabella (codice plan_invalid).",
     ),
+    "aggregate_row_count": (
+        "「{col}」存的是汇总数量，数有值或空白的记录行无法得出所问数量。",
+        "Column “{col}” contains aggregated quantities. Counting filled or blank rows cannot establish the requested quantity.",
+        "La colonna «{col}» contiene quantità aggregate. Contare le righe compilate o vuote non dà la quantità richiesta.",
+    ),
 }
 
 
@@ -160,9 +185,9 @@ def refusal_detail(refusal, locale):
                            cells=refusal.get("cells", 0), detail=refusal.get("detail", ""))
 
 
-def unavailable_upload_answer(locale, reason, *, issue=None, refusal=None):
+def unavailable_upload_answer(locale, reason, *, issue=None, refusal=None, candidate_count=0):
     lang = _LOCALES[locale]
-    text = _REFUSALS[reason][lang]
+    text = _REFUSALS[reason][lang].format(count=candidate_count)
     if issue in _FACT_UNAVAILABLE:
         text = f"{text} {_FACT_UNAVAILABLE[issue][lang]}."
     detail = refusal_detail(refusal, locale)

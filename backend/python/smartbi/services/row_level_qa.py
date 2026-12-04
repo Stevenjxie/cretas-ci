@@ -234,6 +234,7 @@ _OPERATION_PROMPT = """
 - share: numerator、denominator 各是 {col, filters?, window?}，分别求和后相除。同口径放 operation 的 filters/window，两侧独有条件只放各自作用域。
 - rate: 同 share 的两侧结构，另填 coverage ("independent" 分别合计有效值，"paired" 只合计双方都有值的同一行)，source_unit、output_unit（分子单位/分母单位）。
 - missing_count: col 为目标字段，predicate 为 is_null 或 present，filters 可带前提字段的 present；空串和空白为空，0 有值。
+- missing_count 数的是记录行。若字段储存汇总数量，不能用有值或空白的行数代替所问数量。
 - 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
 - calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
@@ -775,6 +776,14 @@ def parse_plan(text: str) -> Optional[dict]:
 
 class PlanError(Exception):
     pass
+
+
+class AggregateRowCount(PlanError):
+    code = "aggregate_row_count"
+
+    def __init__(self, col):
+        self.col = col
+        super().__init__(f"字段「{col}」存的是汇总数量，不能以记录行数代替所问数量")
 
 
 def _resolve_col(name: Any, columns: Sequence[str]) -> str:
@@ -1369,12 +1378,20 @@ def _validate_operation(raw, frame):
         _rate_factor(source, output)
         return UploadOperation(kind, numerator, denominator, coverage=coverage, source_unit=source, output_unit=output)
     if kind == "missing_count":
+        from smartbi.services.upload_ask.schema_card import ADDITIVE, present
+
         _shape(raw, "kind col filters window predicate")
         _operation_col(raw.get("col"), frame.columns)
         target = _scope(raw, frame)
         predicate = raw.get("predicate")
         if predicate not in ("is_null", "present"):
             raise PlanError("缺值计数须声明 is_null 或 present")
+        if ADDITIVE.search(target.col):
+            series = frame[target.col]
+            populated = series[present(series)]
+            # Legacy uploads can mark numeric totals as text dimensions. Check the cells too.
+            if not populated.empty and populated.map(_numeric_literal).notna().all():
+                raise AggregateRowCount(target.col)
         scope = UploadScope(target.col, (*target.filters, (target.col, predicate, None)), target.window)
         return UploadOperation(kind, scope, aggregate="count_rows")
     if kind == "calendar":

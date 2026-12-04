@@ -50,12 +50,16 @@ async def route(monkeypatch, analysis_cache):
             return None
 
         async def fetch(self, sql, *args):
+            if "array_agg(fd.original_name" in sql and hasattr(state, "catalog"):
+                assert args == ("F006",)
+                return state.catalog
             if "SELECT d.row_data" in sql:
                 state.reads.append(args)
             return await super().fetch(sql, *args)
 
     async def pool():
-        return _Pool(Connection({UPLOAD: (state.rows, fields(state.rows or ROWS)), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
+        field_meta = getattr(state, "field_meta", fields(state.rows or ROWS))
+        return _Pool(Connection({UPLOAD: (state.rows, field_meta), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
 
     async def stream(_self, prompt, *args, completion, **kwargs):
         state.prompts.append(prompt)
@@ -169,7 +173,7 @@ async def test_auto_upload_sse_obeys_source_decision(route, monkeypatch, decisio
         assert events["done"]["success"] and "酱牛肉" in events["done"]["answer"]
         assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
     else:
-        expected = "provider_incomplete" if decision == "unavailable" else "no_source"
+        expected = "provider_incomplete" if decision == "unavailable" else "no_matching_upload"
         assert events["done"]["success"] is False and events["done"]["incompleteReason"] == expected
         assert "data_source" not in events and not state.reads
 
@@ -218,6 +222,84 @@ async def test_auto_upload_revenue_share_requires_revenue_column(route, monkeypa
     assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
     if locale != "zh-CN":
         assert not any("\u4e00" <= char <= "\u9fff" for char in events["done"]["answer"])
+
+
+@pytest.mark.parametrize("locale,question,value", [
+    ("zh-CN", "酱牛肉的销售收入占全部产品销售收入的比例是多少？", "17.24%"),
+    ("en-US", "How much of overall revenue, as a percentage, was attributable to the product 酱牛肉?", "17.24%"),
+    ("it-IT", "Quanto incide sulle vendite totali, in percentuale, il prodotto 酱牛肉?", "17,24%"),
+])
+@pytest.mark.parametrize("sales_tables", [1, 2])
+async def test_auto_upload_large_catalog_revenue(route, monkeypatch, locale, question, value, sales_tables):
+    from common import llm_router
+
+    client, state, *_ = route
+    product, amount, target = "产品", "销售收入(万元)", "酱牛肉"
+    state.rows = [{product: target, amount: 161.9}, {product: "其他产品", amount: 777.1}]
+    state.catalog = [
+        {"id": uid, "sheet_name": "销售汇总", "file_name": "销售.xlsx", "row_count": 2,
+         "field_names": [product, amount], "measure_names": ["revenue", amount]}
+        for uid in (UPLOAD, 5555)[:sales_tables]
+    ] + [
+        {"id": uid, "sheet_name": "工时记录", "file_name": "工时.xlsx", "row_count": 100,
+         "field_names": ["日期", "工作分钟"], "measure_names": ["工作分钟"]}
+        for uid in range(6000, 6190 - sales_tables)
+    ]
+
+    async def choose(messages, choices, *, name):
+        context = json.loads(messages[-1]["content"])
+        assert context["question"] == question
+        if name == "upload_measure_requirement":
+            return {"revenue": 0.99, "other": 0.01}
+        assert name == "upload_table"
+        assert len(context["tables"]) == sales_tables
+        assert all(table["columns"] == [product, amount] for table in context["tables"].values())
+        if sales_tables == 2:
+            return {"table_1": 0.48, "table_2": 0.47, "none": 0.05}
+        return {"table_1": 0.99, "none": 0.01}
+
+    async def plan(*args, **kwargs):
+        return json.dumps({"intent": "compute", "publish": "exact", "operation": {
+            "kind": "share", "numerator": {"col": amount, "filters": [{"col": product, "op": "==", "value": target}]},
+            "denominator": {"col": amount},
+        }})
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", plan)
+    result = await client.post("/api/chat/general-analysis-stream", json={"query": question, "auto_select_upload": True},
+                               headers={**headers("F006", stream=True), "Accept-Language": locale})
+    assert result.status_code == 200
+    events = dict(_parse_sse(result.text))
+    if sales_tables == 1:
+        assert events.get("data_source", {}).get("uploadId") == UPLOAD, events["done"]
+        assert events["done"]["success"] and value in events["done"]["answer"]
+        assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
+    else:
+        assert events["done"]["incompleteReason"] == "ambiguous_upload", events["done"]
+        expected = {"zh-CN": "2 张表含销售收入字段", "en-US": "2 tables contain sales revenue fields",
+                    "it-IT": "2 tabelle contengono campi di ricavi"}
+        assert expected[locale] in events["done"]["answer"]
+        assert not events["done"]["success"] and "data_source" not in events and not state.reads
+
+
+@pytest.mark.parametrize("preaggregated", [True, False])
+async def test_upload_missing_count_distinguishes_event_totals_from_rows(route, preaggregated):
+    client, state, *_ = route
+    col = "未写面粉批号趟次" if preaggregated else "面粉批号"
+    cells = ["0", "2", "5"] if preaggregated else [None, "TEST-A", " "]
+    state.rows = [{"日期": f"2025-02-{i:02}", "和面趟次": 8, col: cell} for i, cell in enumerate(cells, 1)]
+    state.field_meta = [("日期", False, False, True), ("和面趟次", True, False, False), (col, False, True, False)]
+    state.plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "missing_count", "col": col, "predicate": "present" if preaggregated else "is_null",
+    }}
+    result = await post(client, {**SELECTED, "query": "有多少面粉没写批号？"})
+    assert result["source"] == "upload_bound_facts"
+    if preaggregated:
+        assert sum(map(int, cells)) == 7
+        assert result.get("incompleteReason") == "no_usable_plan", result
+        assert "汇总" in result["answer"] and "= 3 行" not in result["answer"] and not result["charts"]
+    else:
+        assert "= 2 行" in result["answer"] and not result.get("incompleteReason"), result
 
 
 @pytest.mark.parametrize("source", ["selected", "selected-with-inline-rows", "system", "page-default", "missing-marker"])
