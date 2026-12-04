@@ -2271,29 +2271,27 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     if request.auto_select_upload:
         from smartbi.config import get_pg_pool
         from smartbi.services.upload_answer_binding import unavailable_upload_answer
-        from smartbi.services.upload_auto_select import decide_upload, load_candidates
+        from smartbi.services.upload_auto_select import UploadSelection, decide_upload, load_candidates
 
         if (request.sheet_id is not None or request.upload_explicitly_selected or request.source_scope or request.data
                 or request.template_code or not request.allow_tenant_data_fallback):
             raise HTTPException(status_code=422, detail="Automatic upload selection requires an unbound question")
-        source_reason = "no_source"
+        selection = UploadSelection(reason="provider_incomplete")
         try:
             pool = await get_pg_pool()
-            if pool is None:
-                source_reason = "provider_incomplete"
-            else:
+            if pool is not None:
                 async with pool.acquire() as conn:
                     candidates = await load_candidates(conn, trusted_factory_id)
                 history = (request.context or {}).get("history")
-                automatic_upload = await decide_upload(
+                selection = await decide_upload(
                     request.effective_query, candidates, history=history if isinstance(history, list) else (),
                 )
         except Exception:
-            source_reason = "provider_incomplete"
             logger.warning("Automatic upload source decision failed", exc_info=True)
+        automatic_upload = selection.candidate
         if automatic_upload is None:
             async def no_upload_events():
-                answer = unavailable_upload_answer(locale, source_reason)
+                answer = unavailable_upload_answer(locale, selection.reason, candidate_count=selection.candidate_count)
                 yield _sse_event("done", {"success": False, "answer": answer.text, "incompleteReason": answer.reason})
 
             return _analysis_stream_response(http_request, no_upload_events(), prelocalized=True)
