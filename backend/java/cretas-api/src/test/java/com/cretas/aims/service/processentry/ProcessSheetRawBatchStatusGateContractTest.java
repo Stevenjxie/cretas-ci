@@ -1,5 +1,6 @@
 package com.cretas.aims.service.processentry;
 
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
 import com.cretas.aims.dto.processentry.ProcessSheetInventoryItem;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest.RawInput;
@@ -27,7 +28,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +49,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
+// This service test does not invoke AI tools. Keep its repository-backed hook out of the JVM-wide gateway.
+@MockBean(ToolReadPermissionGate.class)
+// Dispose of this context's JPA auditing setup at the end of the class, before unrelated JPA tests run.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Transactional
 @DisplayName("排查 A4 (清点补出): 报工原料来源不许是待检 / 过期 / 报废 / 不良品")
 class ProcessSheetRawBatchStatusGateContractTest {

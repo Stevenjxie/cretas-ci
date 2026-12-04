@@ -60,6 +60,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -99,6 +100,8 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
+    // Bind the entity listener to this fixture's mapping context in a shared test JVM.
+    @EnableJpaAuditing
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
             ThresholdResolverServiceImpl.class, com.cretas.aims.service.quality.release.QcReleaseService.class,
