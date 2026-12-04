@@ -232,7 +232,9 @@ class AttachmentPermissionResolverTest {
         HttpServletRequest req = mock(HttpServletRequest.class);
         User u = userWithRole(42L, FactoryUserRole.procurement_manager);
         when(req.getAttribute("userId")).thenReturn(42L);
-        when(userRepository.findById(42L)).thenReturn(Optional.of(u));
+        when(req.getAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE)).thenReturn(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", null));
+        when(userRepository.findByIdAndFactoryId(42L, "F006")).thenReturn(Optional.of(u));
 
         User result = resolver.resolveCurrentUser(req);
         assertSame(u, result);

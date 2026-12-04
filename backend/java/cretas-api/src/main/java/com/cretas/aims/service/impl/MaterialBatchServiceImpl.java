@@ -791,8 +791,11 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
             "platform_admin", "super_admin", "developer", "platform_super_admin");
 
     private void requireLegacyImportPermission(String factoryId, Long userId) {
-        User user = userRepository != null && userId != null
-                ? userRepository.findById(userId).orElse(null)
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        User user = userRepository != null && userId != null && actor != null
+                && actor.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                && userId.equals(actor.id()) && actor.factoryId() != null && !actor.factoryId().isBlank()
+                ? userRepository.findByIdAndFactoryId(userId, actor.factoryId()).orElse(null)
                 : null;
         boolean allowed = user != null
                 && Objects.equals(factoryId, user.getFactoryId())

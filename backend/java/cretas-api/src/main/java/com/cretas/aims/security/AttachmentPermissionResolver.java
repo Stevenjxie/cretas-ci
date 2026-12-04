@@ -176,7 +176,12 @@ public class AttachmentPermissionResolver {
             return null;
         }
         try {
-            return userRepository.findById(userId).orElse(null);
+            var actor = AuthenticatedActor.current(request).orElse(null);
+            if (actor == null || actor.type() != AuthenticatedActorType.FACTORY_USER
+                    || !actor.id().equals(userId) || actor.factoryId() == null || actor.factoryId().isBlank()) {
+                return null;
+            }
+            return userRepository.findByIdAndFactoryId(userId, actor.factoryId()).orElse(null);
         } catch (Exception e) {
             log.debug("resolveCurrentUser failed for userId={}: {}", userId, e.getMessage());
             return null;

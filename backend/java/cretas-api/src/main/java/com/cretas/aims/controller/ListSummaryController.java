@@ -162,7 +162,12 @@ public class ListSummaryController {
             return null;
         }
         try {
-            Optional<User> user = userRepository.findById(userId);
+            var actor = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
+            if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                    || !actor.id().equals(userId) || actor.factoryId() == null || actor.factoryId().isBlank()) {
+                return null;
+            }
+            Optional<User> user = userRepository.findByIdAndFactoryId(userId, actor.factoryId());
             return user.orElse(null);
         } catch (RuntimeException ex) {
             log.warn("list-summary user lookup failed for userId={}: {}", userId, ex.getMessage());

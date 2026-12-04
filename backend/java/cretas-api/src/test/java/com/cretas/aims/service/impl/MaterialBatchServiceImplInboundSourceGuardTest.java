@@ -72,9 +72,13 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
 
     private MaterialBatchServiceImpl service;
     private User user;
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, FACTORY, null));
         service = new MaterialBatchServiceImpl(
                 materialBatchRepository,
                 materialBatchAdjustmentRepository,
@@ -121,6 +125,12 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
         user.setFactoryId(FACTORY);
         user.setRoleCode("warehouse_manager");
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(USER_ID, FACTORY)).thenReturn(Optional.of(user));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActorScope() {
+        actorScope.close();
     }
 
     @Test
