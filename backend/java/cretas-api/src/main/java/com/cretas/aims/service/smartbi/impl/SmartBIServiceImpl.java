@@ -1,5 +1,7 @@
 package com.cretas.aims.service.smartbi.impl;
 
+import com.cretas.aims.service.smartbi.GoldDashboardBuilder.GoldReadException;
+
 import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
@@ -219,6 +221,7 @@ public class SmartBIServiceImpl implements SmartBIService {
     public DashboardResponse getExecutiveDashboard(String factoryId, String period) {
         log.info("获取经营驾驶舱: factoryId={}, period={}", factoryId, period);
         long startTime = System.currentTimeMillis();
+        boolean goldPrimary = salesService.servesGoldPrimary(factoryId);
 
         // 1. 检查缓存
         // The sales facts arrive already masked for callers without price access, so the two tiers must
@@ -229,7 +232,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         String tier = InsightPriceAccess.platformDashboardReader().map(actor -> ":platform:" + actor.role())
                 .orElseGet(() -> insightPrices == null || !insightPrices.current(factoryId) ? ":price-hidden"
                         : com.cretas.aims.service.smartbi.GoldDashboardBuilder.amountsMaskedForCurrentRole() ? ":gold-masked" : "");
-        String cacheKey = buildCacheKey("dashboard", period) + tier;
+        String cacheKey = buildCacheKey("dashboard", period) + tier + (goldPrimary ? ":gold-primary" : "");
         Optional<Object> cached = getFromCache(factoryId, cacheKey);
         if (cached.isPresent()) {
             log.info("命中驾驶舱缓存: factoryId={}, period={}", factoryId, period);
@@ -241,9 +244,9 @@ public class SmartBIServiceImpl implements SmartBIService {
         DateRange range = calculateDateRange(period);
 
         // 2.1 检查当前日期范围内是否有数据，如果没有则自动切换到有数据的日期范围
-        Long dataCount = salesDataRepository.countByFactoryIdAndDateRange(
+        Long dataCount = goldPrimary ? null : salesDataRepository.countByFactoryIdAndDateRange(
                 factoryId, range.getStartDate(), range.getEndDate());
-        if (dataCount == null || dataCount == 0) {
+        if (!goldPrimary && (dataCount == null || dataCount == 0)) {
             log.info("当前日期范围无数据: factoryId={}, period={}, 尝试自动检测数据日期范围", factoryId, period);
             DateRange dataRange = getDataDateRange(factoryId);
             if (dataRange != null && dataRange.isValid()) {
@@ -255,7 +258,7 @@ public class SmartBIServiceImpl implements SmartBIService {
             }
         }
 
-        DashboardResponse response = buildExecutiveDashboard(factoryId, range);
+        DashboardResponse response = buildExecutiveDashboard(factoryId, range, goldPrimary);
         saveToCache(factoryId, cacheKey, response, calculateCacheTtl(period));
 
         long elapsed = System.currentTimeMillis() - startTime;
@@ -271,6 +274,10 @@ public class SmartBIServiceImpl implements SmartBIService {
     }
 
     private DashboardResponse buildExecutiveDashboard(String factoryId, DateRange range) {
+        return buildExecutiveDashboard(factoryId, range, salesService.servesGoldPrimary(factoryId));
+    }
+
+    private DashboardResponse buildExecutiveDashboard(String factoryId, DateRange range, boolean goldPrimary) {
         // 并行获取各维度数据 (每个 service 方法有自己的 @Transactional)
         //
         // RBAC FIX (Jun 2026): RequestContextHolder is thread-local. The child
@@ -285,7 +292,6 @@ public class SmartBIServiceImpl implements SmartBIService {
         final DateRange finalRange = range;
         // LSMDEMO-SALES-TREND-1203: Gold 主读工厂的区域排名只取 Gold (与销售趋势同源, 由 Gold 销售概览的
         // rankings.region 给出); 旧表 + 上传合并口径只留给非 Gold 主读工厂。其它页面的 getRegionRanking 不受影响。
-        final boolean goldPrimary = salesService.servesGoldPrimary(factoryId);
         Executor localizedDashboardExecutor = task -> dashboardExecutor.execute(RequestLocaleContext.capture(task));
         CompletableFuture<DashboardResponse> salesFuture = CompletableFuture.supplyAsync(
                 () -> {
@@ -342,6 +348,9 @@ public class SmartBIServiceImpl implements SmartBIService {
             regionRankings = regionRankingFuture.join();
             deptTrendChart = deptTrendFuture.join();
         } catch (Exception e) {
+            if (e.getCause() instanceof GoldReadException goldFailure) {
+                throw goldFailure;
+            }
             log.error("并行查询异常, 回退到串行: {}", e.getMessage(), e);
             salesDashboard = salesService.getSalesOverview(factoryId, range.getStartDate(), range.getEndDate());
             deptRankings = deptService.getDepartmentRanking(factoryId, range.getStartDate(), range.getEndDate());
