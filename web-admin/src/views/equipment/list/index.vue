@@ -10,6 +10,9 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Edit, Delete as DeleteIcon, Search, Refresh } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
 import SopFilesDrawer from '@/components/attachment/SopFilesDrawer.vue';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 
 const router = useRouter();
 
@@ -308,11 +311,11 @@ async function handleDelete(row: TableRow) {
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="form.status" style="width: 100%">
-            <el-option label="空闲" value="IDLE" />
-            <el-option label="运行中" value="RUNNING" />
-            <el-option label="维护中" value="MAINTENANCE" />
-            <el-option label="故障" value="FAULT" />
-            <el-option label="离线" value="OFFLINE" />
+            <el-option :label="t('production.equipmentStatus.IDLE')" value="IDLE" />
+            <el-option :label="t('production.equipmentStatus.RUNNING')" value="RUNNING" />
+            <el-option :label="t('production.equipmentStatus.MAINTENANCE')" value="MAINTENANCE" />
+            <el-option :label="t('production.equipmentStatus.FAULT')" value="FAULT" />
+            <el-option :label="t('production.equipmentStatus.OFFLINE')" value="OFFLINE" />
           </el-select>
         </el-form-item>
         <el-form-item label="维护间隔(天)">

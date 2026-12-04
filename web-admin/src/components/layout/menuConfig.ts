@@ -2,7 +2,7 @@ import type { ModuleName } from '@/store/modules/permission';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 import { processChecksRoles, processChecksTitle } from '@/router/processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from '@/router/sampleConsumptions';
-import { systemRuntimeLogTitle } from '@/i18n/navigation';
+import { productCostTitle, systemRuntimeLogTitle } from '@/i18n/navigation';
 // 菜单配置
 export interface MenuItem {
   path: string;
@@ -317,7 +317,7 @@ const rawMenuConfig: MenuItem[] = [
       { path: '/production/cost-variance', title: '成本差异', icon: '', module: 'production' },
       { path: '/production/cost-deviation-cases', title: '成本损耗异常', icon: '', module: 'production' },
       { path: '/production-analytics/cost-summary', title: '成本汇总', icon: '', module: 'analytics' },
-      { path: '/production-analytics/cost-by-product', title: '按产品成本', icon: '', module: 'analytics' },
+      { path: '/production-analytics/cost-by-product', title: productCostTitle, icon: '', module: 'analytics' },
     ]
   },
   {
