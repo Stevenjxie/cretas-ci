@@ -61,6 +61,8 @@ public final class FlywheelReactionRules {
         boolean clarify = CLARIFY_STATUSES.contains(status)
                 || prev.getDecisionAction() == Action.SHOW || prev.getDecisionAction() == Action.ASK;
         if (CONFIRM_STATUSES.contains(status)) {
+            // A second card can coexist with the first; neither has been skipped yet.
+            if (cur.getFinalStatus() != null && CONFIRM_STATUSES.contains(cur.getFinalStatus())) return null;
             return new Verdict(Reaction.CONFIRM_SKIPPED, null);
         }
         List<String> candidates = prevCandidates == null ? List.of() : prevCandidates;

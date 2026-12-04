@@ -69,6 +69,7 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
 
     @Autowired TestEntityManager em;
     @Autowired IntentFlywheelTurnRepository turns;
+    @Autowired com.cretas.aims.repository.intent.IntentPreviewTokenRepository previewTokens;
     @Autowired FlywheelMasterDataRepository masterData;
     @Autowired com.cretas.aims.repository.FactoryEntityDirectoryRepository entityDirectory;
     @Autowired FactoryNameDirectoryRepository people;
@@ -130,6 +131,7 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         protector.setFactorySecrecyConfig(new FactorySecrecyConfig(secrecySettings, null));
         recorder = new IntentFlywheelRecorder(turns, protector, new ObjectMapper());
         recorder.setSynchronous(true);
+        ReflectionTestUtils.setField(recorder, "previewTokens", previewTokens);
 
         orchestrator = mock(IntentExecutionOrchestrator.class);
         when(orchestrator.execute(anyString(), any(IntentExecuteRequest.class), any(), any())).thenAnswer(inv -> {
@@ -191,6 +193,78 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         assertThat(rows.get(1).getInputKind()).isEqualTo(IntentFlywheelTurn.InputKind.BUTTON);
         assertThat(rows.get(1).getDecisionSource()).isEqualTo("BUTTON");
         assertThat(rows.get(1).getReaction()).isNull();   // 还没有下一轮: 不判
+    }
+
+    @Test
+    void confirmEntryUsesOwnedPreviewReferenceWhenDigestIsAbsentFromTurn() {
+        String source = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(source).build());
+        entry.execute(SECRET, request(SENTENCE, null, "source-card"), 7L, "sales");
+        previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                .token("source-token").factoryId(SECRET).tenantId(SECRET).userId(7L)
+                .intentCode("TEST").sourceTurnId(source).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+
+        entry.confirm(SECRET, new ConfirmationProof("source-token", "source-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        em.clear();
+        assertThat(only(SECRET).getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+    }
+
+    @Test
+    void twoPendingCardsKeepTheirOwnReferences() {
+        String first = java.util.UUID.randomUUID().toString();
+        String second = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(first).build());
+        entry.execute(SECRET, request("first", null, "two-cards"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(second).build());
+        entry.execute(SECRET, request("second", null, "two-cards"), 7L, "sales");
+        for (String ref : List.of(first, second)) {
+            previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                    .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+        }
+        entry.confirm(SECRET, new ConfirmationProof(first, "first-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        entry.confirm(SECRET, new ConfirmationProof(second, "second-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        em.clear();
+        assertThat(turns.findAll().stream().filter(t -> List.of(first, second).contains(t.getTurnId())))
+                .hasSize(2).allMatch(t -> t.getReaction() == IntentFlywheelTurn.Reaction.CONFIRMED);
+    }
+
+    @Test
+    void confirmEntryDoesNotMarkAnotherUsersOrFactorysTurn() {
+        recognition.set(clarify());
+        String otherUser = java.util.UUID.randomUUID().toString();
+        String otherFactory = java.util.UUID.randomUUID().toString();
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(otherUser).build());
+        entry.execute(SECRET, request("other user", null, "other-user"), 8L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(otherFactory).build());
+        entry.execute(PLAIN, request("other factory", null, "other-factory"), 7L, "sales");
+        for (String ref : List.of(otherUser, otherFactory)) {
+            previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                    .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+            entry.confirm(SECRET, new ConfirmationProof(ref, ref, Instant.now().plusSeconds(60)), 7L, "sales");
+        }
+        em.clear();
+        assertThat(turns.findAll().stream().filter(t -> List.of(otherUser, otherFactory).contains(t.getTurnId())))
+                .hasSize(2).allMatch(t -> t.getReaction() == null);
+    }
+
+    @Test
+    void unsuccessfulConfirmationDoesNotUseSourceReference() {
+        String ref = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(ref).build());
+        entry.execute(SECRET, request("pending", null, "failed-card"), 7L, "sales");
+        previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+        when(orchestrator.confirm(anyString(), any(ConfirmationProof.class), any(), any()))
+                .thenReturn(IntentExecuteResponse.builder().status("FAILED").build());
+        entry.confirm(SECRET, new ConfirmationProof(ref, "failed-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        em.clear();
+        assertThat(only(SECRET).getReaction()).isNull();
     }
 
     @Test

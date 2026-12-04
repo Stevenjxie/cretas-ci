@@ -165,6 +165,13 @@ public interface IntentPreviewTokenRepository extends JpaRepository<IntentPrevie
                              @Param("intentCode") String intentCode,
                              @Param("now") LocalDateTime now);
 
+    @Modifying
+    @Query("UPDATE IntentPreviewToken t SET t.status = 'CANCELLED', t.resolvedAt = :now, " +
+           "t.resolutionMessage = '被新的预览操作替代' WHERE t.factoryId = :factoryId " +
+           "AND t.userId = :userId AND t.sourceTurnId = :sourceTurnId AND t.status = 'PENDING'")
+    int cancelPreviousCardTokens(@Param("factoryId") String factoryId, @Param("userId") Long userId,
+                                 @Param("sourceTurnId") String sourceTurnId, @Param("now") LocalDateTime now);
+
     /**
      * 按行 id 作废一张还没被认领的凭据 (属主 + 工厂 + 租户都要对上)。原子: 与 {@link #claimForExecution}
      * 并发时只有一方生效 —— 已被认领 (EXECUTING / 终态) 的返回 0, 不会被改回已取消。

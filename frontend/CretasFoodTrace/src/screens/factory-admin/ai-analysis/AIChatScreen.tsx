@@ -1187,6 +1187,7 @@ function AIChatScreenContent() {
     try {
       const response = await intentConfigApiClient.previewIntent({
         userInput: state.userInput,
+        ...(state.sourceTurnId ? { sourceTurnId: state.sourceTurnId } : {}),
         ...(state.intentCode ? { intentCode: state.intentCode } : {}),
         ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {}),
         ...(entityType ? { entityType } : {}),

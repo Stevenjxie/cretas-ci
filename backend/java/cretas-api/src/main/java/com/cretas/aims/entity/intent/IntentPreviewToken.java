@@ -99,6 +99,9 @@ public class IntentPreviewToken {
     @Column(name = "command_digest", length = 64, updatable = false)
     private String commandDigest;
 
+    @Column(name = "source_turn_id", length = 36, updatable = false)
+    private String sourceTurnId;
+
     /**
      * 实体类型 (如 PRODUCT_TYPE, PRODUCTION_BATCH)
      */

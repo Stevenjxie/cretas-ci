@@ -2638,6 +2638,10 @@ public class SseStreamingService {
     }
 
     void sendSseEvent(SseEmitter emitter, String eventName, Object data) throws IOException {
+        if ("result".equals(eventName) && data instanceof IntentExecuteResponse result
+                && "WRITE_CONFIRM_REQUIRED".equals(result.getStatus()) && result.getSourceTurnId() == null) {
+            result.setSourceTurnId(java.util.UUID.randomUUID().toString());
+        }
         StreamLifecycle lifecycle = streamLifecycles.get(emitter);
         if (lifecycle == null) {
             writeSseEvent(emitter, eventName, data, null);
@@ -2779,6 +2783,7 @@ public class SseStreamingService {
                     .intentCode(streamed != null && streamed.getIntentCode() != null ? streamed.getIntentCode() : resolvedIntent)
                     .sessionId(streamed == null ? null : streamed.getSessionId())
                     .confirmableAction(streamed == null ? null : streamed.getConfirmableAction())
+                    .sourceTurnId(streamed == null ? null : streamed.getSourceTurnId())
                     .suggestedActions(streamed == null ? null : streamed.getSuggestedActions())
                     .build();
             flywheelRecorder.recordTurn(com.cretas.aims.entity.intent.IntentFlywheelTurn.Entry.STREAM, factoryId, userId,

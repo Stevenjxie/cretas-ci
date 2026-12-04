@@ -84,6 +84,9 @@ public class IntentExecuteRequest {
      */
     private String sessionId;
 
+    /** Optional opaque reference to the streamed confirmation card. */
+    private java.util.UUID sourceTurnId;
+
     /**
      * 单一入口契约版本 (B355-S1A)。null = 旧客户端: 行为与改动前逐字相同。
      * >= 1 且带 uploadId 且本厂开关 {@code ai.upload_entry.enabled} 为 true 时, 流入口才多一个上传表分析候选。

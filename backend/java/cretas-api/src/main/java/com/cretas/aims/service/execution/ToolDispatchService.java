@@ -1634,9 +1634,7 @@ public class ToolDispatchService {
                     Map<String, Object> tokenNewValues = extractPreviewSection(
                             previewData, "newValues", "newValue", "proposed");
                     PreviewSubject subject = previewSubject(tool, params, previewData);
-                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken =
-                            previewTokenService.createBoundToken(
-                                    new PreviewTokenService.BoundTokenRequest(
+                    PreviewTokenService.BoundTokenRequest tokenRequest = new PreviewTokenService.BoundTokenRequest(
                                             factoryId, userId, null,
                                             intent.getIntentCode(), intent.getIntentName(),
                                             tool.getToolName(), tool.getVersion(),
@@ -1645,7 +1643,10 @@ public class ToolDispatchService {
                                             params,
                                             priorStateSnapshot(tool, previewData),
                                             tokenNewValues != null ? tokenNewValues : java.util.Map.of(),
-                                            300));
+                                            300);
+                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken = request.getSourceTurnId() == null
+                            ? previewTokenService.createBoundToken(tokenRequest)
+                            : previewTokenService.createBoundToken(tokenRequest, request.getSourceTurnId());
                     if (com.cretas.aims.service.intent.PurchaseTaskGrantService.CANONICAL_TOOL.equals(tool.getToolName())) {
                         previewData.put("grantId", com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService.grantId(boundToken.getId()));
                         previewResponse.setResultData(java.util.Map.of("grantId",

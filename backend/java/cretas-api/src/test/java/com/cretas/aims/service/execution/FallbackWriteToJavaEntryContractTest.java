@@ -232,6 +232,9 @@ class FallbackWriteToJavaEntryContractTest {
         assertRecognitionWasAsked();
         assertThat(result.path("intentCode").asText()).isEqualTo(INTENT);
         assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+        if ("/execute/stream".equals(endpoint)) {
+            assertThat(UUID.fromString(result.path("sourceTurnId").asText())).isNotNull();
+        }
         assertThat(result.path("metadata").path("previewParams").path("actualQuantity").asText()).isEqualTo("100");
         assertThat(result.path("metadata").path("previewParams").path("taskId").asText()).isEqualTo("101");
         verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
