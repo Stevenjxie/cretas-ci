@@ -13,6 +13,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.context.annotation.Lazy;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -67,6 +71,10 @@ public class ConversationTaskStateService {
 
     @Autowired(required = false)
     private FactorySecrecyConfig secrecy;
+
+    @Autowired(required = false)
+    @Lazy
+    private ConversationTaskStateService transactionalSelf;
 
     /** 测试可替换。 */
     Supplier<LocalDateTime> clock = LocalDateTime::now;
@@ -286,10 +294,36 @@ public class ConversationTaskStateService {
      *
      * @param sessionId 请求带的会话 id (可空): 用来找正在问的任务和最近一次只读查询
      */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Map<String, Object> summary(String factoryId, Long userId, String sessionId) {
         if (!isEnabledFor(factoryId) || factoryId == null || userId == null) return Map.of();
+        boolean withholdNumbers = true;
         try {
+            withholdNumbers = secrecy == null || secrecy.isOn(factoryId, SecrecyItem.PROCESS_SECRET);
+        } catch (RuntimeException e) {
+            logSummaryFailure(e);
+        }
+        try {
+            ConversationTaskStateService target = transactionalSelf == null ? this : transactionalSelf;
+            return target.summaryInTransaction(factoryId, userId, sessionId, withholdNumbers);
+        } catch (RuntimeException e) {
+            logSummaryFailure(e);
+            return Map.of();
+        }
+    }
+
+    private void logSummaryFailure(RuntimeException e) {
+        Throwable inner = e;
+        while (inner.getCause() != null && inner.getCause() != inner) inner = inner.getCause();
+        String stack = Arrays.stream(inner.getStackTrace()).limit(30)
+                .map(frame -> frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber())
+                .collect(Collectors.joining(" <- "));
+        log.warn("[TaskState] 摘要生成失败, type={}, stack={}", inner.getClass().getName(), stack);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> summaryInTransaction(String factoryId, Long userId, String sessionId,
+                                                     boolean withholdNumbers) {
             TaskStateSummary.Current current = null;
             if (sessionId != null && !sessionId.isBlank()) {
                 Optional<ConversationSession> active = sessions
@@ -308,16 +342,11 @@ public class ConversationTaskStateService {
                     }
                 }
             }
-            boolean withholdNumbers = secrecy == null || secrecy.isOn(factoryId, SecrecyItem.PROCESS_SECRET);
             LocalDateTime cutoff = clock.get().minus(SUSPENDED_MAX_AGE);
             List<ConversationSession> live = peek(factoryId, userId).stream()
                     .filter(s -> s.getSuspendedAt() != null && !s.getSuspendedAt().isBefore(cutoff))
                     .toList();
             return TaskStateSummary.build(current, live, withholdNumbers);
-        } catch (RuntimeException e) {
-            log.warn("[TaskState] 摘要生成失败, 本轮不带任务状态: {}", e.getMessage());
-            return Map.of();
-        }
     }
 
     static String resumeMessage(ConversationSession session, Function<String, List<String>> intentNames) {
