@@ -116,6 +116,20 @@ class SelfApprovalOaConfigContractTest {
     }
 
     @Test
+    void collidingPlatformAndOtherFactoryCannotBorrowApprovalRole() {
+        nodeRoles(List.of("finance_manager"));
+        User borrowed = user(ACTOR, true, "finance_manager");
+        when(users.findById(ACTOR)).thenReturn(Optional.of(borrowed));
+        for (var actor : List.of(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, ACTOR, null, "platform_admin"),
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, ACTOR, F, null))) {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+                assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("厂长的旧行为不变: 节点没点名他、但本厂没有别的够格的人 ⇒ 仍可自审")
     void factoryHeadLegacyBehaviourIsPreserved() {
         nodeRoles(List.of("finance_manager"));

@@ -54,7 +54,7 @@ class SalesControllerFinanceReviewListPermissionTest {
     @Mock private SalesPriceAdjustmentService priceAdjustmentService;
     @Mock private ProductPackagingSpecService productPackagingSpecService;
 
-    private SalesController buildController() {
+    SalesController buildController() {
         return new SalesController(
                 salesService,
                 mobileService,
@@ -116,7 +116,6 @@ class SalesControllerFinanceReviewListPermissionTest {
     @DisplayName("finance:read alone is insufficient when the independent review gate rejects")
     void financeReadWithoutReviewAuthorityStillGets403() throws Exception {
         User outsider = user(1552L, "viewer");
-        when(userRepository.findById(outsider.getId())).thenReturn(Optional.of(outsider));
         when(userRepository.findByIdAndFactoryId(outsider.getId(), "F006")).thenReturn(Optional.of(outsider));
         when(mobileService.getUserFromToken("test-token"))
                 .thenReturn(UserDTO.builder().id(outsider.getId()).factoryId("F006").build());

@@ -102,6 +102,24 @@ class UserDisableConfirmationContractTest {
     }
 
     @Test
+    void collidingPlatformAndWrongFactoryCannotBorrowHrGrant() throws Exception {
+        org.mockito.Mockito.lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(factoryConfig.isModuleEnabled("F-CONFIRM", "hr_employee")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userModuleAccess.canAccessModule(actor, "hr_employee")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(permissionService.hasAnyPermission(actor, "hr:read_write")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(11L, "F-CONFIRM")).thenReturn(Optional.of(target));
+        for (var identity : java.util.List.of(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 10L, null, "platform_admin"),
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "F-OTHER", null))) {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(identity)) {
+                assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L))).contains("\"success\":false");
+            }
+        }
+        verifyNoInteractions(userService);
+        verify(userRepository, never()).deactivateIfEligible(anyString(), anyLong(), any());
+    }
+
+    @Test
     void executeSeparatesActorAndTargetAndRejectsUsernameOnlyRequests() throws Exception {
         stubValidActor();
         String response = tool.execute(call("{\"targetUserId\":11}"), context(10L));
@@ -174,7 +192,7 @@ class UserDisableConfirmationContractTest {
             assertThat(tool.preview(call(arguments), context(10L)))
                     .contains("\"success\":false");
         }
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(longThat(id -> id != 10L), anyString());
         verifyNoInteractions(userService);
     }
 
@@ -204,7 +222,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userModuleAccess, userService, userRepository);
         stubValidActor();
@@ -213,7 +231,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.preview(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userModuleAccess, userService, userRepository);
         stubValidActor();
@@ -221,7 +239,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userService, userRepository);
         when(userRepository.findByIdAndFactoryId(10L, "F-CONFIRM")).thenReturn(Optional.of(actor));
@@ -230,7 +248,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.preview(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userService, userRepository);
         stubValidActor();

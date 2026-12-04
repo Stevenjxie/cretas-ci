@@ -313,6 +313,29 @@ class SalesCreditCheckSwitchContractTest {
     }
 
     @Test
+    void collidingPlatformAndOtherFactoryCannotBorrowCreditOverride() {
+        prepare("BLOCK");
+        creditStatus(CreditStatus.WARNING, true);
+        User borrowed = new User();
+        borrowed.setId(7L);
+        borrowed.setFactoryId("OTHER");
+        when(users.findById(7L)).thenReturn(Optional.of(borrowed));
+        when(permissions.hasPermission(borrowed, PermissionService.CREDIT_OVERRIDE_PERMISSION)).thenReturn(true);
+        var order = request();
+        order.setCreditOverrideReason("原因");
+        for (var actor : List.of(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 7L, null, "platform_admin"),
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 7L, "F", null))) {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+                assertEquals(409, assertThrows(BusinessException.class,
+                        () -> service.createSalesOrder("F", order, 7L)).getCode());
+            }
+        }
+        verify(orders, never()).save(any());
+        verify(items, never()).saveAll(any());
+    }
+
+    @Test
     @DisplayName("BLOCK + 填了原因但没有特批权限 ⇒ 仍然 409 (原因不是通行证, 权限才是)")
     void block_overrideWithoutAuthority_throws409() {
         prepare("BLOCK");
