@@ -86,4 +86,14 @@ class SavedSkillDenyWordingContractTest {
         assertThat(deniedRun("READ", "material_batch_consume", "inventory:read").getMessage())
                 .isEqualTo("你没有执行此操作的权限（受限原料）。如需开通请联系管理员。");
     }
+
+    /** 编排的 Tool 在注册表里找不到 (getExecutor 为空) ⇒ 无从证明只读, 按写说 —— 与写闸同一 fail-closed 判定。 */
+    @Test
+    void undeclaredSkillOverAnUnresolvableToolIsDeniedWithTheWriteWording() {
+        when(toolRegistry.getExecutor("tool_not_registered")).thenReturn(Optional.empty());
+        String msg = deniedRun(null, "tool_not_registered", "inventory:read").getMessage();
+        assertThat(msg).contains("你没有执行此操作的权限")
+                .isEqualTo("你没有执行此操作的权限（受限原料）。如需开通请联系管理员。");
+        verify(toolRegistry).getExecutor("tool_not_registered");
+    }
 }
