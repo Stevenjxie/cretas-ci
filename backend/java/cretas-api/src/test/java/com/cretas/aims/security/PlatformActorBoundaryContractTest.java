@@ -94,6 +94,21 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
+    void blankRealNameUsesPlatformUsernameForAudit() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("super_admin");
+        PlatformAdmin admin = new PlatformAdmin(); admin.setId(42L); admin.setRealName("  ");
+        admin.setUsername("platform-login"); admin.setStatus(Status.active); admin.setPlatformRole(PlatformRole.super_admin);
+        when(admins.findById(42L)).thenReturn(Optional.of(admin));
+        mvc.perform(put("/api/platform/role-permissions/operator/warehouse?level=r")
+                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+        var capture = org.mockito.ArgumentCaptor.forClass(PlatformRolePermissionAudit.class);
+        verify(audits).save(capture.capture());
+        assertThat(capture.getValue().getReason()).isEqualTo("PLATFORM_ADMIN:42:platform-login");
+        verify(users, never()).findById(anyLong());
+    }
+
+    @Test
     void disabledOrDemotedPlatformAdminCannotWrite() throws Exception {
         when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
         when(jwt.getRoleFromToken("platform")).thenReturn("super_admin");

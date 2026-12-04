@@ -82,7 +82,6 @@ public class PlatformRolePermissionController {
                 .orElseThrow(() -> new BusinessException(403, "无法确认平台操作人, 拒绝写入权限"));
         var admin = platformAdmins.findById(principal.id())
                 .filter(a -> a.isActive() && a.getPlatformRole() != null)
-                .filter(a -> a.getRealName() != null && !a.getRealName().isBlank())
                 .orElseThrow(() -> new BusinessException(403, "无法确认平台操作人, 拒绝写入权限"));
         var currentActor = new AuthenticatedActor(principal.type(), principal.id(), principal.factoryId(),
                 admin.getPlatformRole().name());
@@ -91,7 +90,9 @@ public class PlatformRolePermissionController {
         }
         // The audit table has no actor name/type columns; this endpoint has no user-supplied reason.
         // Persist the typed identity in its existing text field, within the same transaction.
-        String auditIdentity = "PLATFORM_ADMIN:" + principal.id() + ":" + admin.getRealName();
+        String name = admin.getRealName() == null || admin.getRealName().isBlank()
+                ? admin.getUsername() : admin.getRealName();
+        String auditIdentity = "PLATFORM_ADMIN:" + principal.id() + ":" + name;
         PlatformRolePermissionWriteService.WriteResult result =
                 writeService.writePlatform(currentActor, role, module, level, auditIdentity);
         return ApiResponse.success(result.row());
