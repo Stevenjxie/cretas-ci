@@ -104,7 +104,7 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
             Map<String, Object> params, Map<String, Object> context) throws Exception {
         // 整个结果就是采购价 (月均价 / 环比), 不能像列表那样只遮价格字段: 看不到采购价的人一个数都不给。
         // 与 PurchaseController / PriceFieldResponseAdvice 同一个判定 (S5-12 / #1305), 不用默认矩阵。
-        if (!callerMayViewPurchasePrices(context)) {
+        if (!callerMayViewPurchasePrices(factoryId, context)) {
             throw new com.cretas.aims.exception.BusinessException(403,
                     "采购价历史只对有采购价查看权限的人开放 (按工厂权限配置; 未配置时为采购岗)。");
         }
@@ -367,7 +367,7 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         }
     }
 
-    private boolean callerMayViewPurchasePrices(Map<String, Object> context) {
+    private boolean callerMayViewPurchasePrices(String factoryId, Map<String, Object> context) {
         if (priceVisibility == null || userRepository == null || context == null) {
             return false;
         }
@@ -381,7 +381,16 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         if (userId == null) {
             return false;
         }
-        return userRepository.findById(userId).map(priceVisibility::canViewPurchasePrices).orElse(false);
+        var actor = context.get(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY)
+                instanceof com.cretas.aims.security.AuthenticatedActor explicit
+                ? java.util.Optional.of(explicit)
+                : com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution();
+        if (actor.isEmpty() || actor.get().type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                || !userId.equals(actor.get().id()) || actor.get().factoryId() == null) {
+            return false;
+        }
+        return userRepository.findByIdAndFactoryId(userId, actor.get().factoryId())
+                .map(priceVisibility::canViewPurchasePrices).orElse(false);
     }
 
     /** spec §8.2 只读查询, 无副作用 */

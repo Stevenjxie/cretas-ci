@@ -516,7 +516,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
 
         if (instance.getStatus() != InstanceStatus.RUNNING) {
             throw new BusinessException(409,
-                    "工作流实例已结束, 不可再 transition. 当前 status=" + instance.getStatus());
+                    "工作流实例已结束，不可再操作。当前状态：" + WorkflowEngineService.statusLabel(instance.getStatus()));
         }
 
         // B273c: 引擎写入前立即按 (actorId, 实例所属工厂) 重读操作人 (多数入口此时已持有业务单行锁, 见 reloadActorRoleBeforeWrite)。
@@ -698,7 +698,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
 
         if (instance.getStatus() != InstanceStatus.RUNNING) {
             throw new BusinessException(409,
-                    "工作流实例已结束, 不可取消. 当前 status=" + instance.getStatus());
+                    "工作流实例已结束，不可取消。当前状态：" + WorkflowEngineService.statusLabel(instance.getStatus()));
         }
 
         // Write CANCEL history before mutating instance, capture fromNode for audit.
@@ -765,7 +765,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
         }
         if (instance.getStatus() != InstanceStatus.RUNNING) {
             throw new BusinessException(409,
-                    "该审批实例已结束，无需恢复。当前状态=" + instance.getStatus())
+                    "该审批实例已结束，无需恢复。当前状态：" + WorkflowEngineService.statusLabel(instance.getStatus()))
                     .withCode("WORKFLOW_REBIND_STATUS_INVALID");
         }
 
