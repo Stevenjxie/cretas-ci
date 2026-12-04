@@ -176,6 +176,8 @@ public class IntentFlywheelRecorder {
                             if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId,
                                     IntentFlywheelTurn.Reaction.CONFIRMED, LocalDateTime.now()) == 1) {
                                 countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+                            } else {
+                                log.warn("[flywheel] confirmation source turn was not eligible or not found");
                             }
                         });
             }

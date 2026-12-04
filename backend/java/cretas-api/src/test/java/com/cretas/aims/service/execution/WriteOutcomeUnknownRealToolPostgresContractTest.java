@@ -110,6 +110,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
 
     @Autowired PreviewTokenService previewTokens;
     @Autowired IntentPreviewTokenRepository repository;
+    @Autowired com.cretas.aims.repository.intent.IntentFlywheelTurnRepository flywheelTurns;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired ObjectMapper mapper;
@@ -117,6 +118,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     private StockOutTool tool;
     private ToolDispatchService dispatch;
     private IntentExecutionOrchestrator orchestrator;
+    private com.cretas.aims.service.impl.IntentExecutorServiceImpl confirmEntry;
 
     @BeforeEach
     void setUp() {
@@ -126,6 +128,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
             jpa.addListener(ToolWriteCommitObserver.INSTANCE);
         }
         repository.deleteAll();
+        flywheelTurns.deleteAll();
         jdbc.execute("CREATE TABLE IF NOT EXISTS confirm_test_ledger (note VARCHAR(64))");
         jdbc.execute("DELETE FROM confirm_test_ledger");
 
@@ -165,6 +168,13 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         ReflectionTestUtils.setField(orchestrator, "previewTokenService", previewTokens);
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
+        var recorder = new com.cretas.aims.service.intent.flywheel.IntentFlywheelRecorder(flywheelTurns,
+                mock(com.cretas.aims.service.intent.flywheel.FlywheelTextProtector.class), mapper);
+        ReflectionTestUtils.invokeMethod(recorder, "setSynchronous", true);
+        ReflectionTestUtils.setField(recorder, "previewTokens", repository);
+        confirmEntry = new com.cretas.aims.service.impl.IntentExecutorServiceImpl(orchestrator,
+                mock(SseStreamingService.class), mock(MultiIntentExecutionService.class), mock(ConversationMemoryService.class));
+        ReflectionTestUtils.setField(confirmEntry, "flywheelRecorder", recorder);
     }
 
     // ==================== 工具层: 真实子类 + 真实提交 ====================
@@ -280,14 +290,92 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         return context;
     }
 
+    @Test
+    void confirmedSourceReferenceTraversesRealConfirmEntry() {
+        var ref = java.util.UUID.randomUUID();
+        var turn = pendingTurn(ref, FACTORY, USER, null);
+        var proof = preview(ref);
+        assertThat(repository.findByToken(proof.proofToken()).orElseThrow().getSourceTurnId()).isEqualTo(ref.toString());
+        assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        assertThat(flywheelTurns.findById(turn.getId()).orElseThrow().getReaction())
+                .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
+    }
+
+    @Test
+    void failedExpiredAndCancelledConfirmationsDoNotMarkTurn() {
+        var failed = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var failedProof = preview(java.util.UUID.fromString(failed.getTurnId()));
+        tool.mode = Mode.REJECT_BEFORE_WRITE;
+        assertThat(confirmEntry.confirm(FACTORY, failedProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        var expired = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var expiredProof = preview(java.util.UUID.fromString(expired.getTurnId()));
+        var token = repository.findByToken(expiredProof.proofToken()).orElseThrow();
+        token.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(1));
+        repository.saveAndFlush(token);
+        assertThat(confirmEntry.confirm(FACTORY, expiredProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        var cancelled = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var cancelledProof = preview(java.util.UUID.fromString(cancelled.getTurnId()));
+        assertThat(previewTokens.cancelToken(cancelledProof.proofToken(), FACTORY, USER, "test")).isTrue();
+        assertThat(confirmEntry.confirm(FACTORY, cancelledProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
+        for (var row : List.of(failed, expired, cancelled)) {
+            assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction()).isNull();
+        }
+    }
+
+    @Test
+    void foreignReferencesCannotMarkAnotherOwnerOrFactory() {
+        for (var row : List.of(pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER + 1, null),
+                pendingTurn(java.util.UUID.randomUUID(), "F002", USER, null))) {
+            var proof = preview(java.util.UUID.fromString(row.getTurnId()));
+            assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+            assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction()).isNull();
+        }
+    }
+
+    @Test
+    void twoCardsAndLegacyDigestResolveTheirOwnTurns() {
+        var first = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var second = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var firstProof = preview(java.util.UUID.fromString(first.getTurnId()));
+        var secondProof = preview(java.util.UUID.fromString(second.getTurnId()));
+        assertThat(confirmEntry.confirm(FACTORY, firstProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        assertThat(flywheelTurns.findById(second.getId()).orElseThrow().getReaction()).isNull();
+        jdbc.execute("DELETE FROM confirm_test_ledger");
+        assertThat(confirmEntry.confirm(FACTORY, secondProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        for (var row : List.of(first, second)) {
+            assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction())
+                    .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
+        }
+        var legacyProof = preview();
+        var legacy = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, legacyProof.commandDigest());
+        assertThat(confirmEntry.confirm(FACTORY, legacyProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        assertThat(flywheelTurns.findById(legacy.getId()).orElseThrow().getReaction())
+                .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
+    }
+
+    private com.cretas.aims.entity.intent.IntentFlywheelTurn pendingTurn(java.util.UUID id, String factory, long user, String digest) {
+        var row = new com.cretas.aims.entity.intent.IntentFlywheelTurn();
+        row.setTurnId(id.toString()); row.setFactoryId(factory); row.setUserId(user); row.setSessionId("same-session");
+        row.setEntry(com.cretas.aims.entity.intent.IntentFlywheelTurn.Entry.STREAM);
+        row.setInputKind(com.cretas.aims.entity.intent.IntentFlywheelTurn.InputKind.TEXT);
+        row.setCatalogVersion("test"); row.setSecrecyMode(com.cretas.aims.entity.intent.IntentFlywheelTurn.SecrecyMode.TEXT_DROPPED);
+        row.setDecisionSource("test"); row.setDecisionAction(com.cretas.aims.entity.intent.IntentFlywheelTurn.Action.DIRECT);
+        row.setFinalStatus("WRITE_CONFIRM_REQUIRED"); row.setConfirmDigest(digest); row.setCreatedAt(java.time.LocalDateTime.now());
+        return flywheelTurns.saveAndFlush(row);
+    }
+
     private int ledgerRows() {
         return jdbc.queryForObject("SELECT count(*) FROM confirm_test_ledger", Integer.class);
     }
 
     private ConfirmationProof preview() {
+        return preview(null);
+    }
+
+    private ConfirmationProof preview(java.util.UUID source) {
         IntentExecuteResponse preview = dispatch.executeToolPreview(tool, FACTORY,
                 IntentExecuteRequest.builder().intentCode(INTENT).userInput("批次 MB-1 出库")
-                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true).build(),
+                        .context(new HashMap<>(Map.of("batchId", "MB-1"))).previewOnly(true).sourceTurnId(source).build(),
                 intent(), USER, ROLE);
         IntentExecuteResponse.ConfirmableAction action = preview.getConfirmableAction();
         assertThat(action).as("真实写工具预览通过必须铸出凭据").isNotNull();
