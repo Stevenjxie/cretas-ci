@@ -6,6 +6,7 @@ import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.entity.permission.PlatformRolePermissionAudit;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.repository.permission.PlatformRolePermissionAuditRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.service.PermissionService;
@@ -72,10 +73,24 @@ public class PlatformRolePermissionWriteService {
         if (actor == null || actor.getId() == null) {
             throw new BusinessException(403, "无法确认操作人, 拒绝写入权限 (审计行不能没有 changed_by)");
         }
+        return writeInternal(actor.getId(), actor.getRoleCode(), factoryId, roleCode, moduleCode, level, reason);
+    }
+
+    @Transactional
+    public WriteResult writePlatform(AuthenticatedActor actor, String roleCode, String moduleCode,
+                                     String level, String identity) {
+        if (actor == null || !actor.isPlatformAdmin()) {
+            throw new BusinessException(403, "无法确认平台操作人, 拒绝写入权限");
+        }
+        return writeInternal(actor.id(), actor.role(), null, roleCode, moduleCode, level, identity);
+    }
+
+    private WriteResult writeInternal(Long actorId, String actorRole, String factoryId, String roleCode,
+                                      String moduleCode, String level, String reason) {
         // R1 (终审): 「餐饮不管」是双向的 —— 餐饮角色的**操作者**也不许写 L1。
         // prod 今日 restaurant_owner 的 L1 system=rw (4-20 种子), 过得了 system:read_write 门禁, 能改工厂角色的全平台权限。
-        if (actor.getRoleCode() != null && actor.getRoleCode().startsWith(RESTAURANT_ROLE_PREFIX)) {
-            throw new BusinessException(403, "餐饮侧待定: 餐饮角色的操作者不可写 L1 权限 (" + actor.getRoleCode() + ")");
+        if (actorRole != null && actorRole.startsWith(RESTAURANT_ROLE_PREFIX)) {
+            throw new BusinessException(403, "餐饮侧待定: 餐饮角色的操作者不可写 L1 权限 (" + actorRole + ")");
         }
         if (roleCode == null || roleCode.isBlank() || moduleCode == null || moduleCode.isBlank()) {
             throw new IllegalArgumentException("role / module 不能为空");
@@ -114,7 +129,7 @@ public class PlatformRolePermissionWriteService {
             return p;
         });
         row.setPermissionLevel(level);
-        row.setUpdatedBy(actor.getId());
+        row.setUpdatedBy(actorId);
         row = repo.save(row);
 
         PlatformRolePermissionAudit audit = auditRepo.save(PlatformRolePermissionAudit.builder()
@@ -122,8 +137,8 @@ public class PlatformRolePermissionWriteService {
                 .moduleCode(moduleCode)
                 .oldLevel(oldLevel)
                 .newLevel(level)
-                .changedBy(actor.getId())
-                .changedByRole(actor.getRoleCode())
+                .changedBy(actorId)
+                .changedByRole(actorRole)
                 .factoryId(factoryId)
                 .reason(reason)
                 .changedAt(LocalDateTime.now())
@@ -137,7 +152,7 @@ public class PlatformRolePermissionWriteService {
         }
 
         log.info("L1 write: {} × {} {} -> {} by user={} role={} factory={} audit={}",
-                roleCode, moduleCode, oldLevel, level, actor.getId(), actor.getRoleCode(), factoryId, audit.getId());
+                roleCode, moduleCode, oldLevel, level, actorId, actorRole, factoryId, audit.getId());
 
         // 回读: 返回的是仓库里那一行, 不是请求体
         PlatformRolePermission reread = repo.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(roleCode, moduleCode).orElse(row);
