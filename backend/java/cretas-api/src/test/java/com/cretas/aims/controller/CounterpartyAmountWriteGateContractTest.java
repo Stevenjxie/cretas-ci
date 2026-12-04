@@ -309,7 +309,7 @@ class CounterpartyAmountWriteGateContractTest {
     }
 
     @Test
-    void customerExcelImportFailsOnlyTheRowThatFillsAmountColumns() throws Exception {
+    void customerExcelImportRejectsTheBatchBeforeAnyRowIsSaved() throws Exception {
         var plain = new CustomerExportDTO();
         plain.setName("表内甲");
         var withAmounts = new CustomerExportDTO();
@@ -321,14 +321,8 @@ class CounterpartyAmountWriteGateContractTest {
         var file = new MockMultipartFile("file", "customers.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new byte[] {1});
 
-        JsonNode result = okData(send(multipart(BASE + "/customers/import").file(file), sales));
-        assertThat(result.path("successCount").asInt()).as(result.toString()).isEqualTo(1);
-        assertThat(result.path("failureCount").asInt()).as(result.toString()).isEqualTo(1);
-        assertThat(result.toString()).contains("第3行").contains("信用额度").contains("当前余额")
-                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
-        var saved = org.mockito.ArgumentCaptor.forClass(Customer.class);
-        verify(customerRepo, times(1)).saveAndFlush(saved.capture());
-        assertThat(saved.getValue().getName()).isEqualTo("表内甲");
+        assertDenied(send(multipart(BASE + "/customers/import").file(file), sales), "信用额度");
+        verify(customerRepo, never()).saveAndFlush(any(Customer.class));
 
         clearInvocations(customerRepo);
         JsonNode privileged = okData(send(multipart(BASE + "/customers/import").file(file), finance));

@@ -5,6 +5,7 @@ import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.CustomerController;
 import com.cretas.aims.controller.SupplierController;
 import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.dto.customer.CustomerExportDTO;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.User;
@@ -61,6 +62,7 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -81,10 +83,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
@@ -197,6 +202,7 @@ class CounterpartyAmountWritePostgresContractTest {
     @Autowired private SupplierService supplierService;
     @Autowired private ArApServiceImpl ledger;
     @Autowired private ObjectMapper mapper;
+    @Autowired private ExcelUtil excel;
     private AuthenticatedActor sales;
     private AuthenticatedActor procurement;
     private AuthenticatedActor finance;
@@ -251,6 +257,24 @@ class CounterpartyAmountWritePostgresContractTest {
                 .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(permissionInterceptor)
                 .build();
+    }
+
+    @Test
+    void customerExcelAmountDenialHappensBeforeAnyDatabaseWrite() throws Exception {
+        var plain = new CustomerExportDTO();
+        plain.setName("导入普通客户");
+        plain.setCustomerCode("IMPORT-PLAIN");
+        var amount = new CustomerExportDTO();
+        amount.setName("导入金额客户");
+        amount.setCustomerCode("IMPORT-AMOUNT");
+        amount.setCreditLimit(new BigDecimal("1000"));
+        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
+                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, amount)));
+        int before = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
+        var file = new MockMultipartFile("file", "customers.xlsx", "application/octet-stream", new byte[] {1});
+        var response = send(multipart("/api/mobile/" + FACTORY + "/customers/import").file(file), sales);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(before);
+        assertDenied(response);
     }
 
     @Test

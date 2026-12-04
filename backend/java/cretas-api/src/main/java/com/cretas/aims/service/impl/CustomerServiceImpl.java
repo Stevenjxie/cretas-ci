@@ -584,6 +584,15 @@ public class CustomerServiceImpl implements CustomerService {
         log.info("开始从Excel批量导入客户: factoryId={}", factoryId);
 
         List<ExcelRow<CustomerExportDTO>> rows = excelUtil.importRowsFromExcel(inputStream, CustomerExportDTO.class);
+        // Check the entire file before any independent row commit: a denied amount must reject the request.
+        for (ExcelRow<CustomerExportDTO> row : rows) {
+            CustomerExportDTO dto = row.data();
+            CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
+                    CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                            dto.getCreditLimit(), BigDecimal.ZERO),
+                    CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CURRENT_BALANCE,
+                            dto.getCurrentBalance(), BigDecimal.ZERO));
+        }
         ImportResult<CustomerDTO> result = ImportResult.create(rows.size());
 
         for (ExcelRow<CustomerExportDTO> row : rows) {
@@ -606,13 +615,6 @@ public class CustomerServiceImpl implements CustomerService {
                     continue;
                 }
 
-                // SEC-CREDIT-WRITE-AMOUNT-1202: this import reports failures per row, so a row that fills the
-                // credit limit / balance columns without the amount view fails alone with the 403 message.
-                CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
-                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
-                                exportDTO.getCreditLimit(), BigDecimal.ZERO),
-                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CURRENT_BALANCE,
-                                exportDTO.getCurrentBalance(), BigDecimal.ZERO));
                 Customer customer = convertFromExportDTO(exportDTO, factoryId, userId);
                 // The repository commits this row before returning. A rejected row cannot poison the next one.
                 Customer saved = customerRepository.saveAndFlush(customer);
