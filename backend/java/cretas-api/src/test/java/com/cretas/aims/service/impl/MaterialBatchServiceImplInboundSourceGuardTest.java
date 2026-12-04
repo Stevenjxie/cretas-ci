@@ -258,6 +258,26 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
         verify(materialBatchRepository).save(any(MaterialBatch.class));
     }
 
+    void legacyImportRejectsCollidingPlatformAndOtherFactoryActors() {
+        when(permissionService.hasPermission(user, "inventory:legacy_import")).thenReturn(true);
+        CreateMaterialBatchRequest request = baseRequest();
+        request.setSourceDocType("LEGACY_IMPORT");
+        request.setNotes("migration batch import");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, USER_ID, "PLATFORM", "platform_admin"))) {
+            assertThatThrownBy(() -> service.createMaterialBatch(FACTORY, request, USER_ID))
+                    .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(403);
+        }
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, "F999", null))) {
+            assertThatThrownBy(() -> service.createMaterialBatch(FACTORY, request, USER_ID))
+                    .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(403);
+        }
+        verify(materialBatchRepository, never()).save(any());
+    }
+
     private CreateMaterialBatchRequest baseRequest() {
         CreateMaterialBatchRequest request = new CreateMaterialBatchRequest();
         request.setMaterialTypeId(MATERIAL_ID);

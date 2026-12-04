@@ -163,6 +163,7 @@ class AttachmentPermissionResolverTest {
         User warehouseWorker = userWithRole(104L, FactoryUserRole.warehouse_worker);
         String[] expected = {"inventory:read_write"};
         when(permissionService.hasAnyPermission(eq(warehouseWorker), eq(expected))).thenReturn(true);
+        when(permissionService.hasAnyPermission(eq(warehouseWorker), eq(new String[]{"inventory:read_write", "warehouse:read_write"}))).thenReturn(true);
         assertDoesNotThrow(() -> resolver.requireWrite(warehouseWorker, EntityType.WASTAGE_RECORD));
         verify(permissionService).hasAnyPermission(eq(warehouseWorker), eq(expected));
     }
