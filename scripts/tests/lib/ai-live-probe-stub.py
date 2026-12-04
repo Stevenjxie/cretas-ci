@@ -53,7 +53,7 @@ def recognize(text, entry, token=""):
             return respond_result("WORK_PROCESS_TASK_COMPLETE", status="NEED_MORE_INFO", ai_mode="WRITE",
                                   message="您要给哪一道工序报工？\n1. 已报 1kg")
         return respond_result("WORK_PROCESS_TASK_COMPLETE", status="NO_PERMISSION",
-                              message="您没有权限执行此操作。需要权限: production:read_write，请联系工厂管理员开通。")
+                              message="你没有执行此操作的权限（报工）。如需开通请联系管理员。")
     if text == "查库存":
         if entry == "stream" and MODE == "stream_drift":
             return respond_result("REPORT_DASHBOARD_OVERVIEW", message="仪表盘")
@@ -145,6 +145,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._log()
+        if self.path.startswith("/api/mobile/F006/ai-intents/WORK_PROCESS_TASK_COMPLETE/permission?"):
+            return self._send(200, {"success": True, "data": {"intentCode": "WORK_PROCESS_TASK_COMPLETE",
+                "userRole": "viewer", "hasPermission": MODE == "viewer_can_report"}})
+        if self.path == "/api/mobile/F006/ai-intents/WORK_PROCESS_TASK_COMPLETE":
+            return self._send(200, {"success": True, "data": {"requiredPermission": None if MODE == "gate_missing" else "production:read_write"}})
         if self.path == "/api/mobile/health":
             return self._send(200, {"status": "UP"})
         if self.path.startswith("/api/mobile/F006/customers"):

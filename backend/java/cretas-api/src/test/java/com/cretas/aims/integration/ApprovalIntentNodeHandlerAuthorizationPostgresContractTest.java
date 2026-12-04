@@ -513,10 +513,14 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         long historyBefore = historyRows(ids[1]);
 
         // 迁移前 = 线上现象: 节点处理人点预览 → NO_PERMISSION, 需要系统配置读写
+        assertThat(jdbc.queryForObject("select required_permission from ai_intent_configs where intent_code = ?",
+                String.class, INTENT)).as("迁移前意图行的系统配置门槛").isEqualTo(SYSTEM_CONFIG);
         JsonNode before = preview(finance, factory, ids[1]);
         System.out.println("AIP-OBSERVE before-migration: " + before);
         assertThat(before.path("status").asText()).isEqualTo("NO_PERMISSION");
-        assertThat(before.path("message").asText()).contains(SYSTEM_CONFIG);
+        assertThat(before.path("message").asText())
+                .isEqualTo("你没有执行此操作的权限（执行审批）。如需开通请联系管理员。")
+                .doesNotContainPattern("[a-z_]+:[a-z_]+");
         assertThat(tokenRows()).isZero();
         assertUntouched(ids[0], ids[1], historyBefore);
 
