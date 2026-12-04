@@ -14,11 +14,14 @@ scripts/phase2b/backfill-intent-embeddings.py。现在服务启动后自己补�
   · 维度 != 768 或 embedding 服务失败: 记日志、跳过、不写
   · 多 worker 同时启动: pg_try_advisory_lock 只让一个跑 (拿不到直接退出)
   · 开关: AI_INTENT_EMBED_BACKFILL_ENABLED (默认开, 设 false/0/off 关闭)
+  · 每次 embedding 调用有超时: AI_INTENT_EMBED_BACKFILL_TIMEOUT_S (默认 10 秒); 超时记 fail、不写。
+    embedding 服务挂住时不会无限占着连接与 advisory lock
   · 后台任务, 不阻塞启动与请求
 """
 from __future__ import annotations
 
 import asyncio
+import math
 import json
 import logging
 import os
@@ -116,6 +119,18 @@ def build_text(row) -> Optional[str]:
     return text
 
 
+DEFAULT_EMBED_TIMEOUT_S = 10.0
+
+
+def embed_timeout_s(env=None) -> float:
+    raw = (env if env is not None else os.environ).get("AI_INTENT_EMBED_BACKFILL_TIMEOUT_S", "")
+    try:
+        v = float(str(raw).strip())
+    except ValueError:
+        return DEFAULT_EMBED_TIMEOUT_S
+    return v if math.isfinite(v) and v > 0 else DEFAULT_EMBED_TIMEOUT_S
+
+
 def backfill_enabled(env=None) -> bool:
     raw = (env if env is not None else os.environ).get("AI_INTENT_EMBED_BACKFILL_ENABLED", "true")
     return str(raw).strip().lower() not in ("0", "false", "off", "no")
@@ -124,9 +139,12 @@ def backfill_enabled(env=None) -> bool:
 EmbedFn = Callable[[str], Awaitable[Optional[List[float]]]]
 
 
-async def _valid_vector(embed: EmbedFn, text: str, label: str) -> Optional[List[float]]:
+async def _valid_vector(embed: EmbedFn, text: str, label: str, timeout_s: float) -> Optional[List[float]]:
     try:
-        vec = await embed(text)
+        vec = await asyncio.wait_for(embed(text), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        logger.warning("[embed-backfill] %s: embedding timed out after %.1fs, skip", label, timeout_s)
+        return None
     except Exception as ex:  # noqa: BLE001
         logger.warning("[embed-backfill] %s: embedding raised %r, skip", label, ex)
         return None
@@ -139,8 +157,11 @@ async def _valid_vector(embed: EmbedFn, text: str, label: str) -> Optional[List[
     return vec
 
 
-async def run_backfill(pool, embed: Optional[EmbedFn] = None, vec_to_text: Optional[Callable[[Any], str]] = None) -> dict:
+async def run_backfill(pool, embed: Optional[EmbedFn] = None, vec_to_text: Optional[Callable[[Any], str]] = None,
+                       timeout_s: Optional[float] = None) -> dict:
     """补一遍。返回 {'configs': {ok,skip,fail}, 'examples': {ok,fail}, 'locked': bool}。"""
+    if timeout_s is None:
+        timeout_s = embed_timeout_s()
     if embed is None or vec_to_text is None:
         from ai.embedding import get_embedding, vec_to_pgvector_text
         embed = embed or get_embedding
@@ -163,7 +184,7 @@ async def run_backfill(pool, embed: Optional[EmbedFn] = None, vec_to_text: Optio
                     logger.info("[embed-backfill] %s: text shorter than %d chars, left NULL "
                                 "(needs ai_intent_examples to be reachable)", code, MIN_TEXT_LEN)
                     continue
-                vec = await _valid_vector(embed, text, code)
+                vec = await _valid_vector(embed, text, code, timeout_s)
                 if vec is None:
                     result["configs"]["fail"] += 1
                     continue
@@ -172,7 +193,7 @@ async def run_backfill(pool, embed: Optional[EmbedFn] = None, vec_to_text: Optio
 
             ex_rows = await conn.fetch(SELECT_EXAMPLES_NEED_EMBED)
             for row in ex_rows:
-                vec = await _valid_vector(embed, row["example_text"], f"example#{row['id']}/{row['intent_code']}")
+                vec = await _valid_vector(embed, row["example_text"], f"example#{row['id']}/{row['intent_code']}", timeout_s)
                 if vec is None:
                     result["examples"]["fail"] += 1
                     continue

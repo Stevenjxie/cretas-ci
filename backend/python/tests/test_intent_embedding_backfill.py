@@ -23,6 +23,8 @@ class _Store:
         self.examples = {e["id"]: dict(e) for e in examples}
         self.lock_free = lock_free
         self.unlocked = 0
+        self.updates = []
+        self.released = 0
 
 
 class _Conn:
@@ -47,6 +49,7 @@ class _Conn:
             return
         vec, rid = a
         table = self.s.configs if "ai_intent_configs" in sql else self.s.examples
+        self.s.updates.append(("configs" if table is self.s.configs else "examples", rid))
         row = table[rid]
         if "embedding IS NULL" in sql and row.get("embedding") is not None:
             return  # 守卫: 已有向量不覆盖
@@ -65,6 +68,8 @@ class _Pool:
                 return pool.conn
 
             async def __aexit__(self, *a):
+                if hasattr(pool.conn, "s"):
+                    pool.conn.s.released += 1
                 return False
         return _Ctx()
 
@@ -133,6 +138,40 @@ def test_update_never_overwrites_existing_vector():
 def test_guard_text_is_in_every_startup_update():
     for sql in (bf.UPDATE_CONFIG_IF_NULL, bf.UPDATE_EXAMPLE_IF_NULL):
         assert re.search(r"WHERE\s+id\s*=\s*\$2\s+AND\s+embedding\s+IS\s+NULL", sql)
+
+
+def test_example_update_preserves_existing_and_concurrent_vectors():
+    store = _Store([], [
+        {"id": 1, "intent_code": "X", "example_text": "already", "embedding": OLD},
+        {"id": 2, "intent_code": "X", "example_text": "race", "embedding": None},
+        {"id": 3, "intent_code": "X", "example_text": "new", "embedding": None},
+    ])
+
+    async def embed(text):
+        if text == "race":
+            store.examples[2]["embedding"] = OLD  # another worker wins after SELECT
+        return VEC
+
+    _run(store, embed)
+    assert store.examples[1]["embedding"] == OLD
+    assert store.examples[2]["embedding"] == OLD
+    assert store.examples[3]["embedding"] == "vec768"
+    assert store.updates == [("examples", 2), ("examples", 3)]
+
+
+def test_timeout_fails_without_writes_and_releases_resources(monkeypatch):
+    monkeypatch.setenv("AI_INTENT_EMBED_BACKFILL_TIMEOUT_S", "0.01")
+    store = _Store([_cfg(1, "X", "name", LONG)],
+                   [{"id": 2, "intent_code": "X", "example_text": "example", "embedding": None}])
+
+    async def embed(text):
+        await asyncio.Event().wait()
+
+    result = _run(store, embed)
+    assert result["configs"]["fail"] == 1 and result["examples"]["fail"] == 1
+    assert store.updates == []
+    assert store.configs[1]["embedding"] is None and store.examples[2]["embedding"] is None
+    assert store.unlocked == 1 and store.released == 1
 
 
 def test_examples_are_embedded_so_candidate_sql_can_read_them():

@@ -76,6 +76,10 @@ on:
       - 'scripts/ci/run-with-test-postgres.sh'
       - 'scripts/ci/check_factory_evaluator_provenance.py'
       - 'scripts/cron/time-phrase-backlog-daily.sh'   # 闸读它/执行它 —— 触发面必须覆盖它
+      # 迁移目录与离线回填脚本: 意图向量入口闸读它们 (INTENT-EMBED-BACKFILL-1204), 与触发清单逐条一致
+      - 'backend/java/cretas-api/src/main/resources/db/flyway/**'
+      - 'backend/java/cretas-api/src/main/resources/db/migration/**'
+      - 'scripts/phase2b/backfill-intent-embeddings.py'
   # pull_request 不带 paths (合并队列/必需检查要求每个 PR 都报告结果); 触发路径清单在
   # scripts/ci/trigger-paths/python-gate.txt, 由下面的 changes 作业判定原作业跑不跑。
   pull_request:
