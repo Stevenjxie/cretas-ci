@@ -57,8 +57,6 @@ public class PreviewTokenServiceImpl implements PreviewTokenService {
                 request.descriptorVersion(), request.executionMode(), parametersNode);
 
         tokenRepository.cancelPreviousTokens(request.factoryId(), request.userId(), request.intentCode(), now);
-            tokenRepository.cancelPreviousCardTokens(request.factoryId(), request.userId(), sourceTurnId.toString(), now);
-        }
 
         IntentPreviewToken token = IntentPreviewToken.builder()
                 .token(UUID.randomUUID().toString())

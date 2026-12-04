@@ -215,9 +215,9 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         String first = java.util.UUID.randomUUID().toString();
         String second = java.util.UUID.randomUUID().toString();
         recognition.set(clarify());
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(first).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("FIRST_WRITE").sourceTurnId(first).build());
         entry.execute(SECRET, request("first", null, "two-cards"), 7L, "sales");
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(second).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("SECOND_WRITE").sourceTurnId(second).build());
         entry.execute(SECRET, request("second", null, "two-cards"), 7L, "sales");
         for (String ref : List.of(first, second)) {
             previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
