@@ -715,6 +715,21 @@ class FactoryRecallServiceContractTest {
     }
 
     @Test
+    void incompleteTransferGivesMatchedTraceAnExplanation() {
+        source.setWarehouseId("WH-A");
+        var before = service.preview(FACTORY, BATCH_ID).getTrace();
+        assertEquals(FactoryRecallDTO.MatchStatus.MATCHED, before.status());
+        assertNull(before.reason());
+        when(transfers.findPossibleIntraFactoryFinishedGoodsConsumers(eq(FACTORY), eq(Set.of("SKU-A")), any()))
+                .thenReturn(List.of(new PossibleTransfer("other-lot", "other-target", "POSSIBLE", "SKU-A", "WH-A")));
+
+        var after = service.preview(FACTORY, BATCH_ID).getTrace();
+        assertEquals(FactoryRecallDTO.MatchStatus.PARTIAL, after.status());
+        assertEquals(1, after.transfer().possibleDocuments());
+        assertEquals("调拨信息不完整，召回追溯范围待核对", after.reason());
+    }
+
+    @Test
     void entireLotAndUnrecordedMultiSourceAreDistinguishedFromCancelledTransfers() {
         source.setProducedQuantity(BigDecimal.ZERO);
         source.setWarehouseId("WH-A");
@@ -1099,6 +1114,11 @@ class FactoryRecallServiceContractTest {
             implements InternalTransferItemRepository.PossibleFinishedGoodsConsumer {
         private PossibleTransfer(String sourceBatch, String targetBatch, String transfer, String sku, String warehouse) {
             this(sourceBatch, targetBatch, transfer, sku, warehouse, TransferStatus.CONFIRMED);
+        }
+
+        @Override
+        public java.time.LocalDateTime getShippedAt() {
+            return null;
         }
     }
 

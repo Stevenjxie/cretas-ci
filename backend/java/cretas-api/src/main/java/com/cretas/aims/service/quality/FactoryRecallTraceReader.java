@@ -171,7 +171,9 @@ class FactoryRecallTraceReader {
                     || summary.receivedWithoutChild() > 0 || summary.unresolvedDocuments() > 0
                     : summary.affectsCoverage();
             if (incomplete) {
-                return new TraceMatch(MatchStatus.PARTIAL, null, rows, null, null, transfer.summary());
+                String reason = summarize(factoryId, rows, discovery.unavailableTarget()).reason();
+                if (reason == null) reason = RecallMessages.text("trace.transferIncomplete");
+                return new TraceMatch(MatchStatus.PARTIAL, reason, rows, null, null, transfer.summary());
             }
             TraceMatch match = summarize(factoryId, rows, discovery.unavailableTarget());
             return new TraceMatch(match.status(), match.reason(), rows, match.remainingInventory(), match.unit(),
