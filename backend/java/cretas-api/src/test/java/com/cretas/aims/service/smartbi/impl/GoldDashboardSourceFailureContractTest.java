@@ -1,8 +1,12 @@
 package com.cretas.aims.service.smartbi.impl;
 
 import com.cretas.aims.client.GoldFinanceClient;
+import com.cretas.aims.controller.SmartBIAnalysisController;
 import com.cretas.aims.controller.SmartBIDashboardController;
+import com.cretas.aims.dto.smartbi.DateRange;
+import com.cretas.aims.dto.smartbi.IntentResult;
 import com.cretas.aims.entity.smartbi.enums.RecordType;
+import com.cretas.aims.entity.smartbi.enums.SmartBIIntent;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.smartbi.SmartBiAnalysisCacheRepository;
 import com.cretas.aims.repository.smartbi.SmartBiBillingConfigRepository;
@@ -22,6 +26,7 @@ import com.cretas.aims.service.smartbi.SmartBIService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -29,6 +34,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Map;
 
@@ -43,6 +49,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -124,6 +131,44 @@ class GoldDashboardSourceFailureContractTest {
 
         expectUnavailable(mvc(mock(SmartBIService.class)).perform(get(API, DEMO)), CHECK_ERROR);
         verifyNoInteractions(legacySales, legacyFinance);
+    }
+
+    @Test
+    void financeQueryFailureSurfacesThroughUnifiedDashboardWithoutLegacyReads() throws Exception {
+        stubGoldPresence();
+        when(client.fetchFinanceSummary(eq(DEMO), any(), any(), anyInt()))
+                .thenThrow(new IOException("finance details"));
+
+        expectUnavailable(mvc(mock(SmartBIService.class)).perform(get(API, DEMO)), QUERY_ERROR);
+        verify(client).fetchDataRange(DEMO);
+        verify(client).fetchFinanceSummary(eq(DEMO), any(), any(), anyInt());
+        verifyNoInteractions(legacySales, legacyFinance);
+    }
+
+    @Test
+    void goldFailureInNaturalLanguageQueryReturnsUnavailableWithoutCompletionText() throws Exception {
+        stubGoldPresence();
+        when(client.fetchFinanceSummary(eq(DEMO), eq(START), eq(END), anyInt()))
+                .thenThrow(new IOException("sales summary details"));
+        var intent = mock(SmartBIIntentService.class);
+        String query = "Show the sales overview for September 2026";
+        when(intent.recognizeIntent(query, null)).thenReturn(IntentResult.builder()
+                .intent(SmartBIIntent.QUERY_SALES_OVERVIEW).build());
+        when(intent.parseTimeRange(query)).thenReturn(DateRange.builder().startDate(START).endDate(END).build());
+        var controller = new SmartBIAnalysisController(sales, departments, legacyRegion, finance, intent,
+                null, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+        var result = mvc.perform(post("/api/mobile/{factoryId}/smart-bi/query", DEMO)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(new ObjectMapper().writeValueAsString(Map.of("query", query))));
+        verify(client).fetchFinanceSummary(eq(DEMO), eq(START), eq(END), anyInt());
+        verifyNoInteractions(legacySales, legacyFinance);
+        expectUnavailable(result, QUERY_ERROR);
+        String body = result.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(body.contains("查询完成"));
+        assertFalse(body.contains("Query complete"));
     }
 
     @Test
