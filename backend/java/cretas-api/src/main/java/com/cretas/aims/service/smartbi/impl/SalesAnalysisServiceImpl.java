@@ -55,10 +55,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
     private final GoldDashboardBuilder goldDashboardBuilder;
 
     /**
-     * Shared v1 Phase B flag with FinanceAnalysisServiceImpl. When true,
-     * getSalesOverview tries Gold (same finance_summary endpoint) FIRST
-     * and serves a Gold-backed DashboardResponse; on any failure falls
-     * back to the legacy smart_bi_sales_data path transparently.
+     * Enables Gold primary reads for factories with Gold data.
      */
     @Value("${smartbi.gold.read-primary.enabled:false}")
     private boolean goldReadPrimaryEnabled;
@@ -125,7 +122,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
         // v1 Phase B: try Gold first when enabled. 分析概览 (Dashboard.vue) also
         // hits this method, so flipping SMARTBI_GOLD_READ_PRIMARY_ENABLED=true
         // makes both pages show Silver+Gold-backed KPIs for tenants with POS
-        // data in Silver. Legacy path still serves when Gold is empty or fails.
+        // data in Silver.
         if (servesGoldPrimary(factoryId)) {
             try {
                 // Apr 25 Phase B4: Dashboard 经营驾驶舱 charts (sales_trend +
@@ -141,15 +138,13 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
                     return goldResponse;
                 }
                 // Gold returned null = revenue=0 AND bills=0 in Silver. Gold is authoritative
-                // under primary flag, so skip the slow legacy scan (~50s on empty ranges per
-                // Bug #417) and return empty directly. Fallback to legacy only triggers on
-                // actual Gold failures (exception branch below).
+                // for this factory, including when the requested range is empty.
                 log.info("[gold-primary] sales factory={} range={}..{} Gold empty — skipping legacy",
                         factoryId, startDate, endDate);
                 return buildGoldEmptyDashboard(startDate, endDate);
             } catch (Exception e) {
-                log.warn("[gold-primary] sales factory={} failed, falling back to legacy: {}",
-                        factoryId, e.getMessage());
+                log.warn("[gold-primary] sales query failed factory={}", factoryId, e);
+                throw GoldDashboardBuilder.GoldReadException.queryFailed(e);
             }
         }
 
@@ -847,8 +842,7 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
 
     @Override
     public boolean servesGoldPrimary(String factoryId) {
-        // Global switch AND this factory has Gold rows (agg_daily); see GoldDashboardBuilder#hasGoldData.
-        return goldReadPrimaryEnabled && goldDashboardBuilder != null && goldDashboardBuilder.hasGoldData(factoryId);
+        return GoldDashboardBuilder.servesGoldPrimary(goldReadPrimaryEnabled, goldDashboardBuilder, factoryId);
     }
 
     /**

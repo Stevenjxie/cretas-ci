@@ -6,6 +6,7 @@ import com.cretas.aims.dto.smartbi.*;
 import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.service.smartbi.*;
+import com.cretas.aims.service.smartbi.GoldDashboardBuilder.GoldReadException;
 import com.cretas.aims.util.DateRangeUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
@@ -118,6 +119,8 @@ public class SmartBIAnalysisController {
             response.setFollowUpQuestions(generateFollowUpQuestions(intentResult));
 
             return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, response)));
+        } catch (GoldReadException e) {
+            throw e;
         } catch (Exception e) {
             log.error("NL query failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Query failed: " + ErrorSanitizer.sanitize(e)));
@@ -267,6 +270,8 @@ public class SmartBIAnalysisController {
                 default:
                     return "Query complete, please check the returned data.";
             }
+        } catch (GoldReadException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("Generate response text failed: {}", e.getMessage());
             return "Query complete, data returned.";

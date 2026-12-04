@@ -74,10 +74,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
     private boolean goldShadowReadEnabled;
 
     /**
-     * v1 Phase B v0 primary-read flag. When true, getFinanceOverview tries the
-     * Gold path FIRST and returns its DashboardResponse; on any failure (Gold
-     * down, parse error, etc.) falls back to the legacy path. Default false
-     * so existing legacy-reading tenants see no change until admin flips.
+     * Enables Gold primary reads for factories with Gold data.
      * Config key: smartbi.gold.read-primary.enabled
      */
     @Value("${smartbi.gold.read-primary.enabled:false}")
@@ -155,7 +152,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         // suggestions / receivable aging fall out of scope of Gold today so
         // those fields ship empty — future commits will backfill as cost +
         // receivable data lands in Silver.
-        if (goldReadPrimaryEnabled && goldDashboardBuilder != null) {
+        if (GoldDashboardBuilder.servesGoldPrimary(goldReadPrimaryEnabled, goldDashboardBuilder, factoryId)) {
             try {
                 DashboardResponse goldResponse = goldDashboardBuilder
                         .buildFromFinanceSummary(factoryId, startDate, endDate);
@@ -165,9 +162,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                     return goldResponse;
                 }
                 // Gold returned null = revenue=0 AND bills=0 in Silver. Gold is authoritative
-                // under primary flag, so skip the slow legacy scan (~50s on empty ranges per
-                // Bug #417) and return empty directly. Fallback to legacy only triggers on
-                // actual Gold failures (exception branch below).
+                // for this factory, including when the requested range is empty.
                 log.info("[gold-primary] finance factory={} range={}..{} Gold empty — skipping legacy",
                         factoryId, startDate, endDate);
                 return DashboardResponse.builder()
@@ -179,8 +174,8 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                         .lastUpdated(java.time.LocalDateTime.now())
                         .build();
             } catch (Exception e) {
-                log.warn("[gold-primary] finance factory={} failed, falling back to legacy: {}",
-                        factoryId, e.getMessage());
+                log.warn("[gold-primary] finance query failed factory={}", factoryId, e);
+                throw GoldDashboardBuilder.GoldReadException.queryFailed(e);
             }
         }
 
