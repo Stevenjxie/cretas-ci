@@ -4,8 +4,9 @@
 启动自动回填 (ai/intent_embedding_backfill.py) 对「源文本 < MIN_TEXT_LEN」的意图不写向量,
 所以这类意图必须在迁移里带 ai_intent_examples 例句 (启动回填会给例句补向量), 否则客户问句永远到不了它。
 
-本闸静态扫 Flyway 迁移里每条 INSERT INTO ai_intent_configs, 用与回填相同的 build_text 规则
-(name + description + example_queries) 算文本; 不到 MIN_TEXT_LEN 且
+本闸静态扫 Flyway 迁移里每条 INSERT INTO ai_intent_configs, 沿用 r3 前的历史判据
+(name + category + description + keywords + example_queries); 它与运行时文本规则不同。
+历史文本不到 MIN_TEXT_LEN 且
 同一迁移或更晚迁移没有该 intent_code 的 INSERT INTO ai_intent_examples → 失败, 报意图和迁移文件名。
 
 ⚠️ 解析覆盖范围 (诚实缺口):
@@ -23,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from ai.intent_embedding_backfill import MIN_TEXT_LEN, build_text
+from ai.intent_embedding_backfill import MIN_TEXT_LEN
 
 MIGRATION_DIRS = [
     Path(__file__).resolve().parents[2] / "java" / "cretas-api" / "src" / "main" / "resources" / "db" / "flyway",
@@ -168,6 +169,26 @@ def _as_jsonish(v):
     return v
 
 
+def _gate_text(row):
+    """Preserve the pre-r3 migration criterion independently of runtime text."""
+    def items(value):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                return []
+        return [str(x).strip() for x in value if str(x).strip()] if isinstance(value, list) else []
+
+    name, category, desc = ((row.get(k) or "").strip() for k in
+                            ("intent_name", "intent_category", "description"))
+    parts = [v for v in (name, category) if v]
+    if desc and desc != name:
+        parts.append(desc)
+    parts.extend(items(row.get("keywords")))
+    parts.extend(items(row.get("example_queries")))
+    return " ".join(parts)
+
+
 def scan(dirs, mutate_skip_min_len: bool = False) -> Tuple[List[Tuple[str, str]], int, int]:
     """返回 (违规 [(intent_code, 迁移文件名)], 未解析的 config 插入数, 已扫的 config 行数)。"""
     files = sorted((p for d in dirs if d.is_dir() for p in d.glob("V*.sql")), key=_version_key)
@@ -208,13 +229,14 @@ def scan(dirs, mutate_skip_min_len: bool = False) -> Tuple[List[Tuple[str, str]]
         for p, r in active:
             row = {
                 "intent_name": _as_jsonish(r.get("intent_name")),
+                "intent_category": _as_jsonish(r.get("intent_category")),
                 "description": _as_jsonish(r.get("description")),
+                "keywords": _as_jsonish(r.get("keywords")),
                 "example_queries": _as_jsonish(r.get("example_queries")),
             }
-            for k in ("intent_name", "description"):
+            for k in ("intent_name", "intent_category", "description"):
                 row[k] = row[k] if isinstance(row[k], str) else ""
-            text = build_text(row)
-            ok = text is not None
+            ok = len(_gate_text(row)) >= MIN_TEXT_LEN
             if mutate_skip_min_len:  # 仅测试用: 模拟「闸里丢了 MIN_TEXT_LEN 判断」
                 ok = True
             later_examples = any(v >= _version_key(p) for v in example_at.get(code, []))
@@ -287,13 +309,21 @@ def test_parser_handles_concat_cast_comment_and_multirow():
     assert rows[1]["is_active"] is False and rows[1]["keywords"] is None
 
 
+def test_gate_counts_historical_category_and_keywords_from_sql(tmp_path):
+    _write(tmp_path, "V29990101_08__keywords.sql",
+           "INSERT INTO ai_intent_configs (intent_code, intent_name, intent_category, description, keywords, is_active) "
+           "VALUES ('FIXTURE_KEYWORDS', '短', 'QUERY', '短', '[\"足够长的关键词用于验证历史迁移文本长度判断仍然包含关键词\"]'::jsonb, true);")
+    violations, unparsed, n = scan([tmp_path])
+    assert n == 1 and unparsed == 0 and violations == []
+
+
 # ---------------------------------------------------------------- 真实迁移
 
 def _format(violations) -> str:
     return "\n".join(
         f"intent {c} (first inserted in {f}) is active but its text is shorter than {MIN_TEXT_LEN} chars and no "
-        f"ai_intent_examples row is inserted by the same or a later migration -> it never reaches the candidate "
-        f"pool; add examples (see V20261204_41) or put it on ALLOWLIST with a reason"
+        f"ai_intent_examples row is inserted by the same or a later migration; "
+        f"add examples (see V20261204_41) or put it on ALLOWLIST with a reason"
         for c, f in violations)
 
 

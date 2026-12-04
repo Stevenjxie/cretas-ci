@@ -61,11 +61,7 @@ async def backfill_one(pool: asyncpg.Pool, row, attempt_idx: int, total: int, re
     """Returns (success, status) where status is 'ok' / 'skip_short' / 'fail_embed'."""
     text = build_text(row)
     if text is None:
-        # Source text too short → leave NULL, will be skipped at Stage 5
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE ai_intent_configs SET embedding = NULL WHERE id = $1", row["id"]
-            )
+        # Preserve any existing vector, including when --refresh is requested.
         return True, "skip_short"
     vec = await get_embedding(text)
     if vec is None:

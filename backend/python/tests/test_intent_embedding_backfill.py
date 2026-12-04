@@ -1,5 +1,6 @@
 """启动自动回填 (ai/intent_embedding_backfill.py) 的闸 + 5 个短描述意图经例句进候选池的闸。"""
 import asyncio
+import importlib.util
 import logging
 import re
 from pathlib import Path
@@ -228,6 +229,24 @@ def test_offline_script_uses_the_shared_module_not_a_copy():
     src = (Path(__file__).resolve().parents[3] / "scripts" / "phase2b" / "backfill-intent-embeddings.py").read_text(encoding="utf-8")
     assert "from ai.intent_embedding_backfill import" in src
     assert "def build_text" not in src and "MIN_TEXT_LEN = " not in src
+
+
+def test_offline_refresh_short_text_preserves_existing_vector(monkeypatch):
+    path = Path(__file__).resolve().parents[3] / "scripts" / "phase2b" / "backfill-intent-embeddings.py"
+    spec = importlib.util.spec_from_file_location("offline_backfill", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    row = _cfg(1, "SHORT", "短", "短")
+    row["embedding"] = OLD
+    store = _Store([row])
+
+    async def unexpected_embed(text):
+        pytest.fail("short text must not call embedding")
+
+    monkeypatch.setattr(module, "get_embedding", unexpected_embed)
+    assert asyncio.run(module.backfill_one(_Pool(store), row, 1, 1, refresh=True)) == (True, "skip_short")
+    assert store.configs[1]["embedding"] == OLD
+    assert store.updates == []
 
 
 # ------------------------------------------------ 5 个短描述意图: 例句 → 候选池
