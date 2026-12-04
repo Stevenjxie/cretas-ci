@@ -1,5 +1,7 @@
 package com.cretas.aims.service.smartbi;
 
+import com.cretas.aims.exception.BusinessException;
+
 import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.ChartConfig;
@@ -29,8 +31,7 @@ import java.util.Set;
  *
  * Both FinanceAnalysisServiceImpl.getFinanceOverview and
  * SalesAnalysisServiceImpl.getSalesOverview inject this bean, gate on the
- * same `smartbi.gold.read-primary.enabled` flag, and fall back to legacy
- * on any failure.
+ * same `smartbi.gold.read-primary.enabled` flag and per-factory Gold presence.
  *
  * Coverage today:
  *   - KPI cards: 总营收 / 账单数 / 客单价 / 门店数 (from finance_summary)
@@ -41,8 +42,7 @@ import java.util.Set;
  *   - Suggestions: empty
  *
  * Null-return contract: returns null when Gold reports zero bills AND
- * zero revenue (new tenant, no Silver data yet). Caller should fall
- * through to legacy rather than show a blank dashboard.
+ * zero revenue in the requested range. Gold-primary callers keep the empty result.
  *
  * @since 2026-04-22
  */
@@ -75,8 +75,7 @@ public class GoldDashboardBuilder {
      *
      * <p>Cache: "has Gold" for {@value #HAS_GOLD_TTL_MS} ms (a factory does not lose its Gold rows);
      * "no Gold" for only {@value #NO_GOLD_TTL_MS} ms, so a factory that was just backfilled switches to Gold within
-     * one minute. A failed check is not cached and answers false: the request takes the legacy path, the same as
-     * the existing "Gold call failed → legacy" branch.
+     * one minute. A failed check throws and is not cached.
      */
     static final long HAS_GOLD_TTL_MS = 10 * 60_000L;
     static final long NO_GOLD_TTL_MS = 60_000L;
@@ -87,23 +86,38 @@ public class GoldDashboardBuilder {
     /** Test seam for the cache clock. */
     java.util.function.LongSupplier clock = System::currentTimeMillis;
 
+    public static boolean servesGoldPrimary(boolean enabled, GoldDashboardBuilder builder, String factoryId) {
+        return enabled && builder != null && builder.hasGoldData(factoryId);
+    }
+
     /** Whether agg_daily has any row for this factory (see the cache notes above). */
     public boolean hasGoldData(String factoryId) {
-        if (factoryId == null || factoryId.isEmpty()) return false;
         long now = clock.getAsLong();
-        GoldPresence cached = goldPresence.get(factoryId);
+        GoldPresence cached = factoryId == null ? null : goldPresence.get(factoryId);
         if (cached != null && cached.expiresAt() > now) return cached.present();
         try {
             Map<String, Object> range = goldFinanceClient.fetchDataRange(factoryId);
             Object days = range == null ? null : range.get("day_count");
-            boolean present = range != null && range.get("min_date") != null
-                    && days instanceof Number n && n.longValue() > 0;
+            if (!(days instanceof Number count) || count.longValue() < 0
+                    || (count.longValue() > 0 && range.get("min_date") == null)) {
+                throw new IOException("Invalid Gold data-range response");
+            }
+            boolean present = count.longValue() > 0;
             goldPresence.put(factoryId, new GoldPresence(present, now + (present ? HAS_GOLD_TTL_MS : NO_GOLD_TTL_MS)));
             return present;
         } catch (Exception e) {
-            log.warn("[gold-builder] data-range check failed factory={}, using legacy for this request: {}",
-                    factoryId, e.getMessage());
-            return false;
+            log.warn("[gold-builder] data-range check failed factory={}", factoryId, e);
+            throw new GoldReadException("数据源检查失败，请稍后重试", e);
+        }
+    }
+
+    public static final class GoldReadException extends BusinessException {
+        private GoldReadException(String message, Throwable cause) {
+            super(503, message, cause);
+        }
+
+        public static GoldReadException queryFailed(Throwable cause) {
+            return new GoldReadException("数据查询失败，请稍后重试", cause);
         }
     }
 
@@ -119,7 +133,7 @@ public class GoldDashboardBuilder {
     /**
      * Call Python Gold finance-summary and convert to DashboardResponse.
      * Returns null when the Gold response has no meaningful data (revenue=0
-     * AND bills=0) so the caller can fall back to legacy.
+     * AND bills=0) for the requested range.
      */
     public DashboardResponse buildFromFinanceSummary(
             String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {
@@ -201,10 +215,8 @@ public class GoldDashboardBuilder {
      * for restaurant tenants ever since. Phase 8 hid those cards
      * visually; this method makes them show real data.
      *
-     * Chart fetch failures are logged and tolerated — the response still
-     * has populated KPI cards + top stores even if both chart fetches
-     * fail. Returns null only on the underlying finance_summary failure
-     * (same null-contract as buildFromFinanceSummary).
+     * Trend and ranking reads must both succeed. The optional category chart
+     * may be omitted. Returns null for an empty finance summary.
      */
     public DashboardResponse buildFromGoldWithCharts(
             String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {
@@ -373,37 +385,26 @@ public class GoldDashboardBuilder {
         return part.multiply(BigDecimal.valueOf(100)).divide(whole, 1, ROUNDING_MODE).toPlainString();
     }
 
-    private ChartConfig fetchTrendChart(String factoryId, LocalDate startDate, LocalDate endDate) {
-        try {
-            Map<String, Object> trendResp = goldFinanceClient.fetchDailyTrend(
-                    factoryId, startDate, endDate);
-            Object pointsRaw = trendResp.get("points");
-            if (!(pointsRaw instanceof List)) return null;
-            List<?> points = (List<?>) pointsRaw;
-            if (points.isEmpty()) return null;
+    private ChartConfig fetchTrendChart(String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {
+        Map<String, Object> trendResp = goldFinanceClient.fetchDailyTrend(factoryId, startDate, endDate);
+        if (!(trendResp.get("points") instanceof List<?> points) || points.isEmpty()) return null;
 
-            List<Map<String, Object>> data = new ArrayList<>();
-            for (Object p : points) {
-                if (!(p instanceof Map)) continue;
-                Map<?, ?> point = (Map<?, ?>) p;
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("date", String.valueOf(point.get("date")));
-                row.put("amount", scaled(point.get("revenue")));
-                data.add(row);
-            }
-            if (data.stream().allMatch(row -> row.get("amount") == null)) return null;
-            return ChartConfig.builder()
-                    .chartType("LINE")
-                    .title("销售趋势")
-                    .xAxisField("date")
-                    .yAxisField("amount")
-                    .data(data)
-                    .build();
-        } catch (Exception e) {
-            log.warn("[gold-builder] trend fetch failed factory={} range={}..{}: {}",
-                    factoryId, startDate, endDate, e.getMessage());
-            return null;
+        List<Map<String, Object>> data = new ArrayList<>();
+        for (Object p : points) {
+            if (!(p instanceof Map<?, ?> point)) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("date", String.valueOf(point.get("date")));
+            row.put("amount", scaled(point.get("revenue")));
+            data.add(row);
         }
+        if (data.stream().allMatch(row -> row.get("amount") == null)) return null;
+        return ChartConfig.builder()
+                .chartType("LINE")
+                .title("销售趋势")
+                .xAxisField("date")
+                .yAxisField("amount")
+                .data(data)
+                .build();
     }
 
     private ChartConfig fetchCategoryChart(String factoryId, LocalDate startDate, LocalDate endDate) {

@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.service.smartbi.GoldDashboardBuilder.GoldReadException;
+
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
@@ -186,6 +188,8 @@ public class SmartBIDashboardController {
             LocalDate[] dateRange = DateRangeUtils.getDateRangeByPeriod(period);
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, dateRange[0], dateRange[1]);
             return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
+        } catch (GoldReadException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Get executive dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -367,6 +371,8 @@ public class SmartBIDashboardController {
         try {
             DashboardResponse dashboard = smartBIService.getExecutiveDashboardForRange(factoryId, startDate, endDate);
             return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
+        } catch (GoldReadException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Get custom range dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -455,6 +461,7 @@ public class SmartBIDashboardController {
                     .build();
 
             try { response.setSales(salesAnalysisService.getSalesOverview(factoryId, startDate, endDate)); }
+            catch (GoldReadException e) { throw e; }
             catch (Exception e) { log.warn("Get sales data failed: {}", ErrorSanitizer.sanitize(e)); }
 
             enrichUnifiedDashboard(response, factoryId, startDate, endDate, period);
@@ -465,6 +472,8 @@ public class SmartBIDashboardController {
             long elapsed = System.currentTimeMillis() - startTime;
             log.info("Unified dashboard generated (fallback): factoryId={}, period={}, elapsed={}ms", factoryId, period, elapsed);
             return ResponseEntity.ok(ApiResponse.success(projectUnified(factoryId, response)));
+        } catch (GoldReadException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Get unified dashboard failed: {}", e.getMessage(), e);
             LocalDate[] fallbackRange = DateRangeUtils.getDateRangeByPeriod(period);
@@ -638,6 +647,7 @@ public class SmartBIDashboardController {
                     response.setFinance(com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
                             () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)));
                 }
+                catch (GoldReadException e) { throw e; }
                 catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),
@@ -689,6 +699,9 @@ public class SmartBIDashboardController {
         try {
             java.util.concurrent.CompletableFuture.allOf(futures).join();
         } catch (Exception e) {
+            if (e.getCause() instanceof GoldReadException goldFailure) {
+                throw goldFailure;
+            }
             log.warn("Some enrichment tasks failed: {}", e.getMessage());
         }
     }
