@@ -188,10 +188,12 @@ describe('缺料异常页被三个路由复用：冷启动不出裸 key', () => 
       const freshI18n = await import('@/i18n');
       const { default: officialRouter } = await import('@/router');
       const { default: Page } = await import('@/views/production/shortage-cases/index.vue');
-      // 取真实路由表里这条路由自己的懒加载组件，证明它就是缺料异常页
+      // 旧链接保留为重定向，统一入口加载同一页面。
       const record = officialRouter.getRoutes().find(route => route.path === path);
       expect(record, `真实路由表里没有 ${path}`).toBeDefined();
-      const loaded = await (record!.components!.default as () => Promise<{ default: unknown }>)();
+      expect(record!.redirect).toBe('/production/shortage-cases');
+      const canonical = officialRouter.getRoutes().find(route => route.path === '/production/shortage-cases');
+      const loaded = await (canonical!.components!.default as () => Promise<{ default: unknown }>)();
       expect(loaded.default).toBe(Page);
       freshPreferences.setExplicitLocale('it-IT');
       // 冷启动：守卫按 URL 首段预载（quality/procurement/sales），不含 production 目录

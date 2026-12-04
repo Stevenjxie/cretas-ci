@@ -113,7 +113,7 @@ const range = ref<[string, string]>(defaultRange());
 usePageAiContexts('成本汇总', computed(() => buildM67CostSummaryAiContexts({
   rows: rows.value, range: range.value, loading: loading.value, error: error.value, masked: masked.value,
 })));
-const empties = computed(() => masked.value ? '无价格查看权限或区间内无订单' : '该区间无含生产批次的订单');
+const empties = '该区间无含生产批次的订单';
 
 const money = costMoney;
 const moneyOf = (v: unknown) => money(typeof v === 'number' ? v : null);
@@ -135,7 +135,7 @@ const perSkuUnit = (row: Row) => {
   const unit = skuUnit(row);
   // 与「总成本」同口径: 完整值优先, 没有就用已知合计的单位成本 (行上已有"待补"标记说明不完整)。
   const value = row.costPerSkuUnit ?? row.perSkuUnitCost ?? row.perBoxCost ?? row.knownPerBoxCost;
-  return value == null || !unit ? '—' : `${money(value)}/${localizedUnit(unit)}`;
+  return value == null || !unit ? '—' : `¥${value}/${localizedUnit(unit)}`;
 };
 
 /** 把后端 missingCostItems 的机器码翻成一线看得懂的中文 (冒号后是定位信息, 去掉)。 */

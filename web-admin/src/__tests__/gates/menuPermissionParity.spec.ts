@@ -122,6 +122,10 @@ const before = applyExpectedChanges(snapshot);
 
 // PROTO-PROCESS-IO-NO-QC：两种菜单都挂在质量管理下，叶子的岗位名单与只读接口一致。
 const SHARED_ADDITIONS: Record<string, Guard[]> = {
+  '/production-analytics/cost-by-product': [
+    { path: '/production', module: 'production' },
+    { path: '/production-analytics/cost-by-product', module: 'analytics' },
+  ],
   '/quality/process-checks': [
     snapshot.get('/quality/inspections')![0],
     {
@@ -175,7 +179,8 @@ const ADDED = new Set(Object.keys(EXPECTED_ADDITIONS));
  * P4 预期从原型分组侧栏拿掉的叶子（快照里有）：「异常中心」由顶层「发现的问题」取代，旧路由跳到 /issues。
  * 只从 groupedMenuConfig 拿掉；原分组 menuConfig（餐饮 / 物流在用）仍保留该叶子。
  */
-const EXPECTED_REMOVALS = new Set<string>(['/workspaces/exceptions']);
+const SHORTAGE_REMOVALS = ['/quality/shortage-cases', '/procurement/shortage-cases', '/sales/shortage-cases'];
+const EXPECTED_REMOVALS = new Set<string>(['/workspaces/exceptions', ...SHORTAGE_REMOVALS]);
 
 describe('P2 菜单改组：每个菜单 path 的权限字段改前改后逐项相等（P2b 只多出 EXPECTED_CHANGES 列的那几条；P3/P4 只多出 EXPECTED_ADDITIONS 的 今天/待办/发现的问题，P4 只少 EXPECTED_REMOVALS 的异常中心）', () => {
   it('阳性对照：快照真的读到了（否则下面是空集上的恒真式）', () => {
@@ -236,6 +241,7 @@ describe('P2 菜单改组：每个菜单 path 的权限字段改前改后逐项�
     const leaves = leafChains(menuConfig);
     const now = byPath(leaves);
     const expected = new Map([...before, ...Object.entries(SHARED_ADDITIONS)]);
+    for (const path of SHORTAGE_REMOVALS) expected.delete(path);
     expect(leaves).toHaveLength(expected.size);
     expect(JSON.stringify([...now.entries()].sort())).toBe(JSON.stringify([...expected.entries()].sort()));
   });
