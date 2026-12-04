@@ -324,10 +324,8 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
 
         if (instance.getStatus() != ApprovalWorkflowInstance.InstanceStatus.RUNNING) {
             // 幂等: 已 ended → 409 actionHint
-            String hint = String.format(
-                    "工作流实例已结束 (状态: %s), 不可再审批. instanceId=%s",
-                    instance.getStatus(), instanceId);
-            throw new BusinessException(409, hint);
+            throw new BusinessException(409, "工作流实例已结束，不可再审批。当前状态："
+                    + WorkflowEngineService.statusLabel(instance.getStatus()));
         }
 
         // 5. 定下这次批的是哪个节点 (SEC-XT-FOLLOW F6 / SEC-APPROVAL-NODE-1201 R2): 只认用户在待审列表看到的节点,
@@ -411,7 +409,7 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
                     updated.getId().substring(0, Math.min(8, updated.getId().length())),
                     updated.getModuleCode(),
                     updated.getBusinessEntityId() != null ? updated.getBusinessEntityId() : "—",
-                    updated.getStatus().name(),
+                    WorkflowEngineService.statusLabel(updated.getStatus()),
                     updated.getId());
         }
         result.put("message", message);

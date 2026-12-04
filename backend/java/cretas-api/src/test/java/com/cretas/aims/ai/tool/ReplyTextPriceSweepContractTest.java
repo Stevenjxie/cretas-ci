@@ -94,7 +94,7 @@ class ReplyTextPriceSweepContractTest {
         reviewed("hr/MyWageQueryTool.java", Verdict.OWN_GATE, "otherPersonMentioned(params, self)");
         // OWN_GATE (2026-11-18): 整个结果就是采购价 (月均价 / 涨幅排名的前后均价), doExecute 一开头按 callerMayViewPurchasePrices
         //   (采购价可见性配置, 与 PurchaseController / PriceFieldResponseAdvice 同判定) 整次拒绝, 单原料与「涨幅排名」两条路径都在门后。
-        reviewed("workdesk/PriceHistoryQueryTool.java", Verdict.OWN_GATE, "callerMayViewPurchasePrices(context)");
+        reviewed("workdesk/PriceHistoryQueryTool.java", Verdict.OWN_GATE, "callerMayViewPurchasePrices(factoryId, context)");
         // ── NOT_PRICE_SENSITIVE ──
         reviewed("print/PrintTemplateCreateFromAITool.java", Verdict.NOT_PRICE_SENSITIVE, "给大模型的格式示例 ¥1,234.50, 不是数据");
         reviewed("rules/RuleTestEvaluateTool.java", Verdict.NOT_PRICE_SENSITIVE, "工具描述里的规则举例");
