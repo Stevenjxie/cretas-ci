@@ -179,9 +179,17 @@ async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[
                                                  name='intent', timeout=timeout)
 
 
-async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str = '') -> Dict[str, float]:
+async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str = '',
+                   candidates=None, intent_probs=None) -> Dict[str, float]:
     """qwen 读首 token logprobs 判对话动作 (与 E 线 ``QwenBackend._act`` 同一提示词)。失败抛异常。"""
     opts = '\n'.join(f'{L}. {a}：{ACT_TEXT[a]}' for L, a in zip(LETTERS, ACTS))
+    if candidates is not None:
+        probs = intent_probs or {}
+        ranked = sorted(candidates, key=lambda r: (-probs.get(r['intent_code'], 0), r['intent_code']))[:5]
+        candidate_text = '\n'.join(
+            f"{r['intent_code']}：{r.get('intent_name') or ''}；{(r.get('description') or '')[:60]}；概率={probs.get(r['intent_code'], 0):.3f}"
+            for r in ranked)
+        notes += '\n可能的功能（概率仅供参考）：\n' + candidate_text
     user = (f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n\n"
             f"问题：这句话在对话中是什么动作？{CLARIFY_RULES}\n选项：\n{opts}\n\n只输出一个选项字母。")
     payload = {'messages': [{'role': 'system', 'content': STRICT_SYSTEM}, {'role': 'user', 'content': user},
@@ -230,9 +238,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         finally:
             timing['fallbackAliyunMs'] = int((time.time() - t) * 1000)
 
-    async def _act():
+    async def _act(intent=None):
         t = time.time()
         try:
+            if with_candidates:
+                return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes,
+                                                       candidates=options, intent_probs=intent), thresholds.qwen_timeout_s)
             return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes), thresholds.qwen_timeout_s)
         finally:
             timing['fallbackActMs'] = int((time.time() - t) * 1000)
@@ -247,13 +258,18 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         finally:
             timing['fallbackQwenIntentMs'] = int((time.time() - t) * 1000)
 
-    ali, act = await asyncio.gather(_aliyun(), _act(), return_exceptions=True)
+    with_candidates = os.environ.get('AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES', '').lower() in ('1', 'true', 'yes', 'on')
+    if with_candidates:
+        ali = (await asyncio.gather(_aliyun(), return_exceptions=True))[0]
+        act = None
+    else:
+        ali, act = await asyncio.gather(_aliyun(), _act(), return_exceptions=True)
     if isinstance(ali, BaseException):
         failures['aliyun_intent'] = _reason(ali)
         if not isinstance(ali, LookupError):
             logger.warning('decision fallback: aliyun intent failed: %s', str(ali)[:200])
         ali = None
-    if isinstance(act, BaseException):
+    if not with_candidates and isinstance(act, BaseException):
         failures['qwen_act'] = _reason(act)
         logger.warning('decision fallback: qwen act failed: %s', str(act)[:200])
         act = None
@@ -266,6 +282,13 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             failures['qwen_intent'] = _reason(ex)
             logger.warning('decision fallback: qwen intent failed: %s', str(ex)[:200])
             intent = None
+
+    if with_candidates and intent is not None:
+        try:
+            act = await _act(intent)
+        except Exception as ex:  # noqa: BLE001
+            failures['qwen_act'] = _reason(ex)
+            logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
 
     def done(fd: FallbackDecision) -> FallbackDecision:
         fd.failures, fd.timing = failures, timing
