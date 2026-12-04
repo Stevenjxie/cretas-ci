@@ -3805,7 +3805,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHintTarget("核对结单");
         }
         assertSemiFinishedQuantityValid(request);
-        assertManualOverrideAllowed(request, settledBy);
+        assertManualOverrideAllowed(factoryId, request, settledBy);
 
         // D-S315-02: confirm=false 只预览。走独立的只读分支, ⛔ 不靠事务回滚兜底 ——
         // 结单链路里有独立事务的写点, 回滚挡不住; 下面的库存释放与扣减也一步都不能走。
@@ -4028,7 +4028,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * 人工补录绕过报工重算, 所以要留痕 (标记 + 原因 + settledBy) 并收紧权限:
      * /settle 接口 scheduling:read_write 也能进, 人工补录只认 production:read_write。
      */
-    private void assertManualOverrideAllowed(ProductionSettlementRequest request, Long settledBy) {
+    private void assertManualOverrideAllowed(String factoryId, ProductionSettlementRequest request, Long settledBy) {
         if (!request.isManualOverride()) {
             return;
         }
@@ -4042,7 +4042,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             throw new BusinessException(500, "权限服务未初始化，不能人工补录结单")
                     .withCode("SETTLEMENT_MANUAL_PERMISSION_UNAVAILABLE");
         }
-        boolean allowed = settledBy != null && userRepository.findById(settledBy)
+        boolean allowed = settledBy != null && com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
+                .filter(actor -> actor.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                        && settledBy.equals(actor.id()) && actor.factoryId() != null)
+                .flatMap(actor -> userRepository.findByIdAndFactoryId(settledBy, actor.factoryId()))
                 .map(user -> permissionService.hasPermission(user, "production:read_write"))
                 .orElse(false);
         if (!allowed) {

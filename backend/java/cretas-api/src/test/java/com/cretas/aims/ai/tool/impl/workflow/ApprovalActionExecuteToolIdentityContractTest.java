@@ -290,6 +290,7 @@ class ApprovalActionExecuteToolIdentityContractTest {
         JsonNode result = run(BUYER_MANAGER, "procurement_manager", approve(",\"notes\":\"同意\""));
         assertThat(result.path("success").asBoolean()).as(result.toString()).isFalse();
         assertThat(result.toString()).contains("工作流实例已结束");
+        assertThat(result.toString()).contains("已通过").doesNotContain("APPROVED");
         assertThat(instance.getStatus()).isEqualTo(InstanceStatus.APPROVED);
         assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.WORKFLOW_RUNNING);
         verify(instances, never()).save(any());
