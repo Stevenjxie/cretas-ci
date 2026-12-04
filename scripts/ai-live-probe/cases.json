@@ -68,13 +68,14 @@
     },
     {
       "id": "report_work_viewer_denied",
+      "required_intent_gate": {"intent": "WORK_PROCESS_TASK_COMPLETE", "permission": "production:read_write"},
       "title": "阴性对照: 只读号说「我要报工」被 production:read_write 拦下 (#1816)",
       "entries": ["execute", "stream"],
       "_note": "只读评测号 f006_eval (viewer) 没有 production 写权限; 证明报工写意图的权限门在起作用 (没有它, viewer 会走到写确认卡)。只识别, 不写库",
       "turns": [
         {"say": "我要报工，产量100",
          "expect": {"intent": "WORK_PROCESS_TASK_COMPLETE", "status_in": ["NO_PERMISSION"],
-                    "message_contains": ["production:read_write"], "message_not_contains": ["哪一道工序"]}}
+                    "message_contains": ["你没有执行此操作的权限"], "message_not_contains": ["production:read_write", "哪一道工序"]}}
       ]
     },
     {

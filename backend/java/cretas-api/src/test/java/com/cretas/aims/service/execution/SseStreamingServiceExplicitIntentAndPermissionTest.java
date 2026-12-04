@@ -114,7 +114,10 @@ class SseStreamingServiceExplicitIntentAndPermissionTest {
                 .userInput("把规则改一下").intentCode("RULE_CONFIG").build());
 
         assertThat(result.getStatus()).isEqualTo("NO_PERMISSION");
-        assertThat(result.getMessage()).contains("system:read_write");
+        // SSE-DENY-WORDING-1203: 拒绝来自权限码门 (角色判定会放行, 门被问过), 但文案不露权限码
+        assertThat(result.getMessage()).contains("如需开通请联系管理员")
+                .doesNotContain("system:read_write").doesNotContain(":read").doesNotContain(":write");
+        verify(h.permissionGate).check(intent, 7L, "factory_super_admin");
         verify(h.toolDispatchService, never()).executeWithTool(any(), anyString(), any(), any(), any(), anyString(), any());
     }
 

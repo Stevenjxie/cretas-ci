@@ -51,6 +51,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -744,6 +745,29 @@ def main(argv: Optional[List[str]] = None) -> int:
                 check_deadline(f"case {case['id']} ({entry})")
                 acct = case.get("account", "reader")
                 rec = run_case(http, accounts[acct]["token"], case, entry)
+                gate = case.get("required_intent_gate")
+                if gate:
+                    intent = gate["intent"]
+                    token = accounts[acct]["token"]
+                    role = accounts[acct]["role"]
+                    try:
+                        path = f"/api/mobile/{FACTORY_ID}/ai-intents/{intent}"
+                        config_code, config = http.json("GET", path, token=token)
+                        role_query = urllib.parse.urlencode({"userRole": role})
+                        permission_code, permission = http.json("GET", path + "/permission?" + role_query, token=token)
+                        config_data = config.get("data") or {}
+                        permission_data = permission.get("data") or {}
+                        gate_ok = (config_code == 200 and config.get("success") is True
+                                   and config_data.get("requiredPermission") == gate["permission"]
+                                   and permission_code == 200 and permission.get("success") is True
+                                   and permission_data.get("intentCode") == intent
+                                   and permission_data.get("userRole") == role
+                                   and permission_data.get("hasPermission") is False)
+                    except Exception:
+                        gate_ok = False
+                    if not gate_ok:
+                        rec["result"] = FAIL
+                        rec["problems"] = (rec.get("problems") or []) + ["意图权限门配置或账号拒绝未得到验证"]
                 rec["account"] = accounts[acct]["username"]
                 per_entry[entry] = rec
                 emit(rec)

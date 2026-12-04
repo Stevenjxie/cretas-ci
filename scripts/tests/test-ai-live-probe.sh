@@ -37,7 +37,8 @@ cat >"$TMP/cases.json" <<'EOF'
  {"id": "report_work_operator", "account": "operator", "entries": ["execute", "stream"],
   "turns": [{"say": "我要报工，产量100", "expect": {"intent": "WORK_PROCESS_TASK_COMPLETE", "status_in": ["NEED_MORE_INFO"], "message_contains": ["哪一道工序"]}}]},
  {"id": "report_work_viewer_denied", "entries": ["execute", "stream"],
-  "turns": [{"say": "我要报工，产量100", "expect": {"intent": "WORK_PROCESS_TASK_COMPLETE", "status_in": ["NO_PERMISSION"], "message_contains": ["production:read_write"]}}]},
+  "required_intent_gate": {"intent": "WORK_PROCESS_TASK_COMPLETE", "permission": "production:read_write"},
+  "turns": [{"say": "我要报工，产量100", "expect": {"intent": "WORK_PROCESS_TASK_COMPLETE", "status_in": ["NO_PERMISSION"], "message_contains": ["你没有执行此操作的权限"], "message_not_contains": ["production:read_write"]}}]},
  {"id": "general_cost_question_same_status", "entries": ["execute", "stream"], "same_status_across_entries": true,
   "turns": [{"say": "怎么降低成本？", "expect": {}}]}]}
 EOF
@@ -113,6 +114,11 @@ start_stub viewer_can_report
 run_probe --no-write
 expect_rc 1 "权限门失效 (viewer 也能报工) 被阴性对照抓到"
 grep -q 'FAIL.*report_work_viewer_denied' "$OUT" || { cat "$OUT"; fail "应由 report_work_viewer_denied 打红"; }
+
+start_stub gate_missing
+run_probe --no-write
+expect_rc 1 "意图权限门配置消失被阴性对照抓到"
+grep -q 'FAIL.*report_work_viewer_denied' "$OUT" || fail "缺失门槛应打红"
 
 start_stub pass
 OPERATOR_USER="" OPERATOR_PASS="" run_probe --no-write
@@ -284,7 +290,8 @@ for cid in ("report_work_suspend_resume", "report_work_lists_processes_first"):
 neg = by_id["report_work_viewer_denied"]
 assert neg.get("account", "reader") == "reader" and neg["entries"] == ["execute", "stream"], "阴性对照必须用只读号、两入口"
 exp = neg["turns"][0]["expect"]
-assert exp["status_in"] == ["NO_PERMISSION"] and "production:read_write" in exp["message_contains"], exp
+assert neg["required_intent_gate"] == {"intent": "WORK_PROCESS_TASK_COMPLETE", "permission": "production:read_write"}, neg
+assert exp["status_in"] == ["NO_PERMISSION"] and "你没有执行此操作的权限" in exp["message_contains"] and "production:read_write" in exp["message_not_contains"], exp
 for c in cases:
     assert c.get("account", "reader") in ("reader", "operator"), c["id"]
 inv = next(c for c in cases if c["id"] == "inventory_both_entries")

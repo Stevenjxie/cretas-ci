@@ -471,7 +471,14 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, "viewer");
 
             assertThat(result.path("status").asText()).isEqualTo("NO_PERMISSION");
-            assertThat(result.path("message").asText()).contains("production:read_write").doesNotContain("100");
+            // SSE-DENY-WORDING-1203-r2: 从字面「消息含 production:read_write」抬到性质 —— 拒绝本身不变 (NO_PERMISSION;
+            // 回包字段照旧: 这条入口不带 requiredPermission, 码只进日志); 给人看的话有业务名、说「执行此操作」、不露任何权限码, 也不露挂起的产量。
+            assertThat(result.path("requiredPermission").isMissingNode() || result.path("requiredPermission").isNull())
+                .as("这条入口的回包本来就不带 requiredPermission 字段 (1203 前后都没写它), 钉住不变: " + result).isTrue();
+            assertThat(result.path("message").asText())
+                    .contains("完成工序").contains("你没有执行此操作的权限")
+                    .doesNotContainPattern("[a-z_]+:(read|write|read_write)\\b")
+                    .doesNotContain("100");
             assertStillSuspended(result, sessionId);
             verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
             verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());

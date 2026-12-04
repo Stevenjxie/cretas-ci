@@ -53,7 +53,8 @@ final class AttendanceSubject {
 
     static final String NAME_PARAM = "employeeName";
     private static final String DENIED =
-            "您只能查看本人的考勤; 查看其他员工的考勤需要人事读取权限 (hr:read)。";
+            // 权限码不给用户看 (SSE-DENY-WORDING-1203-r2): 判定仍是上面的 hr:read, 话里只说业务名
+            "您只能查看本人的考勤; 查看其他员工的考勤需要人事管理的查看权限，如需开通请联系管理员。";
 
     /** 按 id 查一位员工的考勤 (工具自己的查询)。 */
     @FunctionalInterface

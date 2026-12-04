@@ -126,6 +126,47 @@ public final class IntentTurnSharedSteps {
                 .executedAt(LocalDateTime.now()).build();
     }
 
+    // ==================== 意图权限拒绝文案 ====================
+
+    private static final Pattern IDENTIFIER_LIKE = Pattern.compile("[A-Za-z0-9_:.\\-]+");
+
+    /**
+     * 意图权限门 ({@link IntentPermissionGate}) 拒绝时给用户看的文案, 流式与普通入口同一份。
+     *
+     * <p>不出现权限码 (如 {@code warehouse:read_write}): 码只留在日志和响应的 requiredPermission 字段。
+     * 查询类说「查看此数据」, 写类说「执行此操作」(写判定与咨询 tab 拦写同口径: 声明优先 + 启发式兜底);
+     * 意图有中文业务名就带上。只改文案, 谁被拒不在这里决定。
+     */
+    public static String intentPermissionDeniedMessage(AIIntentConfig intent,
+                                                       IntentAccessModeFilter accessModeFilter,
+                                                       WriteGuardService writeGuard) {
+        boolean write;
+        if (accessModeFilter != null || writeGuard != null) {
+            try {
+                write = accessModeFilter != null
+                        ? IntentExecutionOrchestrator.isWriteIntentDeclarationAware(intent, accessModeFilter, writeGuard)
+                        : writeGuard.isWriteIntent(intent);
+            } catch (RuntimeException e) {
+                write = true;
+            }
+        } else {
+            // 判定器都没装配 (裸构造): 只有明确标为查询的才说「查看」, 其余按操作说
+            write = intent == null || !"QUERY".equalsIgnoreCase(intent.getIntentCategory());
+        }
+        return permissionDeniedMessage(write, intent == null ? null : intent.getIntentName());
+    }
+
+    /** 同上的文案本体: write=false 说「查看此数据」, true 说「执行此操作」; name 为业务名 (可空, 标识符样的不显示)。 */
+    public static String permissionDeniedMessage(boolean write, String name) {
+        String base = write ? "guard.intentDenied.write" : "guard.intentDenied.read";
+        boolean named = name != null && !name.isBlank() && !IDENTIFIER_LIKE.matcher(name.trim()).matches()
+                && com.cretas.aims.i18n.SupportedLocale.DEFAULT.equals(
+                        com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
+        return named
+                ? com.cretas.aims.i18n.ErrorMessages.text(base + "Named", "action", name.trim())
+                : com.cretas.aims.i18n.ErrorMessages.text(base);
+    }
+
     // ==================== 审批 ====================
 
     /**
