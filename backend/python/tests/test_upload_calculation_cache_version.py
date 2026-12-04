@@ -1,4 +1,5 @@
 import hashlib
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -10,11 +11,28 @@ from tests.analysis_cache_fixtures import MemoryCache
 from tests import test_weimei_retest_r4 as stream
 
 
+@pytest.mark.parametrize("module", ["row_level_qa.py", "upload_auto_select.py", "upload_ask/executor.py"])
+def test_upload_cache_version_tracks_deployed_source(monkeypatch, module):
+    root = Path(shared.__file__).resolve().parents[1]
+    read_text = Path.read_text
+    changed = root / "smartbi/services" / module
+
+    def updated_source(path, *args, **kwargs):
+        source = read_text(path, *args, **kwargs)
+        return source + "\n# Simulated source change\n" if path == changed else source
+
+    assert shared._upload_calculation_source_version(root) == shared.UPLOAD_CALCULATION_SCHEMA_VERSION
+    monkeypatch.setattr(Path, "read_text", updated_source)
+    assert shared._upload_calculation_source_version(root) != shared.UPLOAD_CALCULATION_SCHEMA_VERSION
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("surface", "prompt_version"), [
     ("chat-row-grounded", "row-grounded-v1"),
     ("chat-row-grounded", "row-grounded-daily-v2"),
     ("chat-general-sse", "chat-general-sse-v4"),
+    ("chat-upload-bound-result", "upload-bound-result-v7"),
+    ("chat-upload-direct", "blocks-1-full-table"),
 ])
 async def test_shared_upload_prompt_never_hits_the_pre_schema_record(surface, prompt_version, monkeypatch):
     store = MemoryCache()

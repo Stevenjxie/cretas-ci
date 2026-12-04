@@ -10,6 +10,7 @@ import re
 import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi.encoders import jsonable_encoder
@@ -20,12 +21,37 @@ from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 
 logger = logging.getLogger(__name__)
 
-UPLOAD_CALCULATION_SCHEMA_VERSION = "upload-calculation-schema-v6"
-_UPLOAD_CALCULATION_PROMPTS = frozenset({
-    ("chat-row-grounded", "row-grounded-v1"),
-    ("chat-row-grounded", "row-grounded-daily-v2"),
-    ("chat-general-sse", "chat-general-sse-v4"),
-})
+def _upload_calculation_source_version(root: Path) -> str:
+    """Fingerprint the deployed selection, calculation and answer sources once per process."""
+    paths = [
+        root / "smartbi/api/chat.py",
+        root / "smartbi/config.py",
+        *(root / "smartbi/services" / name for name in (
+            "answer_blocks.py",
+            "general_analysis_grounding.py",
+            "insights/answer_language.py",
+            "insights/chart_facts.py",
+            "question_chart.py",
+            "row_level_qa.py",
+            "upload_aggregate_cache.py",
+            "upload_answer_binding.py",
+            "upload_auto_select.py",
+            "upload_daily_ask.py",
+            "upload_overview.py",
+            "upload_summary_rows.py",
+        )),
+        *(root / "smartbi/services/upload_ask").rglob("*.py"),
+    ]
+    digest = hashlib.sha256()
+    for source in sorted(paths):
+        # Use relative names and normalize checkout line endings across platforms.
+        digest.update(source.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(source.read_text(encoding="utf-8").encode("utf-8") + b"\0")
+    return digest.hexdigest()
+
+
+UPLOAD_CALCULATION_SCHEMA_VERSION = _upload_calculation_source_version(Path(__file__).resolve().parents[1])
+_UPLOAD_CALCULATION_SURFACES = frozenset({"chat-row-grounded", "chat-upload-bound-result", "chat-upload-direct"})
 
 # The hash and its eviction index share a Redis cluster hash tag. Only the
 # generation lease expires. Successful analysis results have no time limit.
@@ -141,7 +167,7 @@ def result_key(scope: AnalysisScope | None, surface: str, data, *,
         return None
     from common.ai_level_context import cache_identity
 
-    if (surface, prompt_version) in _UPLOAD_CALCULATION_PROMPTS:
+    if surface in _UPLOAD_CALCULATION_SURFACES or (surface, prompt_version) == ("chat-general-sse", "chat-general-sse-v4"):
         prompt_version = f"{prompt_version}:{UPLOAD_CALCULATION_SCHEMA_VERSION}"
     identity = (surface, prompt_version, model_version, normalize_question(question), data)
     partition = cache_identity()

@@ -302,6 +302,47 @@ async def test_upload_missing_count_distinguishes_event_totals_from_rows(route, 
         assert "= 2 行" in result["answer"] and not result.get("incompleteReason"), result
 
 
+async def test_upload_cache_recomputes_count_when_calculation_source_changes(route, monkeypatch):
+    from common import smartbi_analysis_cache
+    from smartbi.services import row_level_qa
+
+    client, state, *_ = route
+    col = "面粉批号"
+    state.rows = [{col: value} for value in (None, "TEST-A", "-")]
+    state.plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "missing_count", "col": col, "predicate": "is_null",
+    }}
+    body = {**SELECTED, "query": "有多少面粉没写批号？"}
+
+    first = await post(client, body)
+    warm = await post(client, body)
+    assert first["source"] == "upload_bound_facts" and first["uploadId"] == UPLOAD
+    assert first["cacheHit"] is False and "= 1 行" in first["answer"]
+    assert warm["cacheHit"] is True and warm["answer"] == first["answer"]
+    assert warm["cacheToken"] == first["cacheToken"] and len(state.plans) == 1
+
+    # Simulate a new deployment that also treats the placeholder as a missing lot.
+    apply_filter = row_level_qa._apply_filter
+
+    def count_placeholder_as_missing(frame, condition, **kwargs):
+        selected = apply_filter(frame, condition, **kwargs)
+        if condition["col"] == col and condition["op"] == "is_null":
+            selected |= frame[col].eq("-")
+        return selected
+
+    monkeypatch.setattr(row_level_qa, "_apply_filter", count_placeholder_as_missing)
+    monkeypatch.setattr(smartbi_analysis_cache, "UPLOAD_CALCULATION_SCHEMA_VERSION", "new-calculation-source")
+    fresh = await post(client, body)
+    assert fresh["cacheHit"] is False, fresh
+    assert fresh["source"] == "upload_bound_facts" and fresh["uploadId"] == UPLOAD
+    assert "= 2 行" in fresh["answer"] and len(state.plans) == 2
+    assert fresh["cacheToken"] != first["cacheToken"]
+
+    warm_new = await post(client, body)
+    assert warm_new["cacheHit"] is True and warm_new["answer"] == fresh["answer"]
+    assert warm_new["cacheToken"] == fresh["cacheToken"] and len(state.plans) == 2
+
+
 @pytest.mark.parametrize("source", ["selected", "selected-with-inline-rows", "system", "page-default", "missing-marker"])
 async def test_original_question_preserves_system_and_default_routes(route, source):
     client, state, synthesize, auto_pick, legacy_cache = route
