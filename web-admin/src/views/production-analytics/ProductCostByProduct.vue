@@ -1,0 +1,85 @@
+<template>
+  <div class="page">
+    <div class="header">
+      <h2>{{ t('common.productCost.title') }}</h2>
+      <div class="controls">
+        <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" :clearable="false" />
+        <el-button type="primary" :loading="loading" @click="load">{{ t('common.productCost.refresh') }}</el-button>
+      </div>
+    </div>
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <template v-else-if="result">
+      <p>{{ result.basisLabel }} · {{ t('common.productCost.orderCount', { count: result.totalOrders }) }}</p>
+      <el-alert v-if="result.truncated" :title="t('common.productCost.truncated', { count: result.includedOrders })" type="warning" :closable="false" show-icon />
+      <el-table v-if="result.groups.length" :data="result.groups" border stripe scrollbar-always-on>
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <el-table :data="row.orders" border>
+              <el-table-column prop="orderNumber" :label="t('common.productCost.order')" min-width="150" />
+              <el-table-column :label="t('common.productCost.material')" min-width="130"><template #default="scope">{{ cell(scope.row.materialCost, row) }}</template></el-table-column>
+              <el-table-column :label="t('common.productCost.labor')" min-width="130"><template #default="scope">{{ cell(scope.row.laborCost, row) }}</template></el-table-column>
+              <el-table-column prop="outputQuantity" :label="t('common.productCost.output')" min-width="120" />
+              <el-table-column :label="t('common.productCost.unitCost')" min-width="140"><template #default="scope">{{ cell(scope.row.unitCost, row, true) }}</template></el-table-column>
+              <el-table-column :label="t('common.productCost.exclusionReason')" min-width="180"><template #default="scope">{{ codeLabel('reason', scope.row.ineligibleReason) }}</template></el-table-column>
+            </el-table>
+            <p v-for="(signal, i) in row.signals" :key="i">{{ codeLabel('signal', signal.code) }} · {{ signal.orderNumber || '' }} {{ signal.value == null ? '' : `${(signal.value * 100).toFixed(1)}%` }} {{ signal.detail || '' }}</p>
+          </template>
+        </el-table-column>
+        <el-table-column prop="productName" :label="t('common.productCost.product')" min-width="180" />
+        <el-table-column prop="unit" :label="t('common.productCost.unit')" min-width="100" />
+        <el-table-column :label="t('common.productCost.material')" min-width="140"><template #default="{ row }">{{ cell(row.sumMaterialCost, row) }}</template></el-table-column>
+        <el-table-column :label="t('common.productCost.labor')" min-width="140"><template #default="{ row }">{{ cell(row.sumLaborCost, row) }}</template></el-table-column>
+        <el-table-column prop="sumOutputQuantity" :label="t('common.productCost.output')" min-width="140" />
+        <el-table-column :label="t('common.productCost.unitCost')" min-width="150"><template #default="{ row }">{{ cell(row.weightedUnitCost, row) }}</template></el-table-column>
+        <el-table-column prop="eligibleCount" :label="t('common.productCost.eligible')" min-width="130" />
+      </el-table>
+      <el-empty v-else :description="t('common.productCost.empty')" />
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { get } from '@/api/request';
+import { useAuthStore } from '@/store/modules/auth';
+import { toDateString } from '@/utils/dateFormat';
+import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { productCostCell, type CostMask } from './productCost';
+
+interface Order { orderNumber: string; materialCost: number | null; laborCost: number | null; outputQuantity: number | null; unitCost: number | null; ineligibleReason: string | null }
+interface Signal { code: string; orderNumber: string | null; value: number | null; detail: string | null }
+interface Group extends CostMask { productName: string; unit: string; sumMaterialCost: number | null; sumLaborCost: number | null; sumOutputQuantity: number | null; weightedUnitCost: number | null; eligibleCount: number; orders: Order[]; signals: Signal[] }
+interface Result extends CostMask { basisLabel: string; totalOrders: number; includedOrders: number; truncated: boolean; groups: Group[] }
+const { t, te } = useI18n();
+const auth = useAuthStore();
+const end = new Date();
+const range = ref<[string, string]>([toDateString(new Date(end.getTime() - 30 * 86400000)), toDateString(end)]);
+const result = ref<Result | null>(null);
+const loading = ref(false);
+const error = ref('');
+const cell = (value: number | null, group: Group, detail = false) => productCostCell(value, { priceMasked: result.value?.priceMasked || group.priceMasked, secretMasked: group.secretMasked }, { price: t('common.productCost.masked'), secret: t('common.productCost.secret') }, detail);
+const codeLabel = (kind: string, code: string | null) => {
+  if (!code) return '—';
+  const key = `common.productCost.${kind}.${code}`;
+  return te(key) ? t(key) : code;
+};
+usePageAiContexts(computed(() => t('common.productCost.title')), computed(() => [{ key: 'product-cost', title: t('common.productCost.title'), dataScope: range.value.join(' - '), dataSummary: result.value ? result.value.groups.map(g => `${g.productName}: ${cell(g.weightedUnitCost, g)}`).join('; ') : error.value || t('common.productCost.empty') }]));
+async function load() {
+  if (!auth.factoryId || !range.value) return;
+  loading.value = true; error.value = ''; result.value = null;
+  try {
+    const response = await get<Result>(`/${auth.factoryId}/production/cost-summary/by-product`, { params: { startDate: range.value[0], endDate: range.value[1] } });
+    if (response.success && response.data) result.value = response.data;
+    else error.value = response.message || t('common.productCost.failed');
+  } catch (e: unknown) { error.value = e instanceof Error ? e.message : t('common.productCost.failed'); }
+  finally { loading.value = false; }
+}
+onMounted(load);
+</script>
+
+<style scoped>
+.page { padding: 16px; }
+.header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+</style>
