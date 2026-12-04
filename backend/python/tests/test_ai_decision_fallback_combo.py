@@ -98,7 +98,8 @@ class LegacyMustNotRun:
 def _isolate(monkeypatch, egress_as_factory_request):
     registry.set_registry(registry.RegistrySnapshot())
     for k in ("LLM_EGRESS_PROXY", "LLM_OPENAI_API_KEY", "LLM_ANTHROPIC_API_KEY", "LLM_PAID_GENERATIVE",
-              "AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", "AI_DECISION_FALLBACK_READ_THRESHOLD"):
+              "AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", "AI_DECISION_FALLBACK_READ_THRESHOLD",
+              "AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES"):
         monkeypatch.delenv(k, raising=False)
     assert llm_router.decision_choice_enabled() is False  # 默认环境下 Luna 本就不会发请求
     state = {"luna_calls": 0, "aliyun_calls": 0}
@@ -151,6 +152,34 @@ def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
 NEW = {"NEW_TASK": 0.9, "NEED_CLARIFY": 0.05, "CHANGE_PARAM": 0.05}
 ALI_READ = {"ORDER_LIST": 0.7, "ORDER_STATUS": 0.2, NONE_KEY: 0.05, CLARIFY_KEY: 0.05}
 QWEN_READ = {"ORDER_STATUS": 0.6, "ORDER_LIST": 0.3, NONE_KEY: 0.05, CLARIFY_KEY: 0.05}
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_act_prompt_candidate_switch(monkeypatch, _isolate, enabled):
+    if enabled:
+        monkeypatch.setenv('AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES', '1')
+    _aliyun(monkeypatch, _isolate, dist=ALI_READ)
+    matcher = ScriptedMatcher(act=NEW)
+    prompts = []
+    original = matcher._call
+
+    async def capture(payload, **kwargs):
+        prompts.append(payload['messages'][1]['content'])
+        return await original(payload, **kwargs)
+    monkeypatch.setattr(matcher, '_call', capture)
+    _run(matcher)
+    assert len(prompts) == 1
+    prompt = prompts[0]
+    if enabled:
+        assert 'ORDER_LIST：订单列表；查订单；概率=0.700' in prompt
+        assert 'ORDER_STATUS：订单状态；查订单状态；概率=0.200' in prompt
+        assert '概率仅表示功能匹配，不表示信息已足够' in prompt
+        assert '确认操作不替代澄清' in prompt
+    else:
+        opts = '\n'.join(f'{L}. {a}：{fc.ACT_TEXT[a]}' for L, a in zip(LETTERS, fc.ACTS))
+        expected = (f"{fc.role_line('operator')}\n{fc.history_block([])}用户说：已完成的订单\n\n"
+                    f"问题：这句话在对话中是什么动作？{fc.CLARIFY_RULES}\n选项：\n{opts}\n\n只输出一个选项字母。")
+        assert prompt == expected
 
 
 def _hop(hop, outcome):
