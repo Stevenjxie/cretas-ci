@@ -2,8 +2,10 @@
 """估算为临时手段：控制台真实余量未接入，读数以控制台为准。
 
 Budget start is an operator assumption; logs must cover that date. No model calls.
+Use --budget-for ACCOUNT=N to override the default budget for an account.
 """
 import argparse
+import ast
 import datetime as dt
 import glob
 import gzip
@@ -11,10 +13,16 @@ import os
 import re
 import sys
 
-ACCOUNTS = ("aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl")
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)")
 USAGE = re.compile(r"ACTION_POOL_USAGE account=(\S+) model=(\S+) prompt_tokens=(\d+) completion_tokens=(\d+)(?:\s|$)")
 MARKER = "估算为临时手段：控制台真实余量未接入，读数以控制台为准"
+
+
+def budget_override(value):
+    account, sep, amount = value.partition("=")
+    if not sep or not account or not re.fullmatch(r"[^\s=]+", account) or not amount.isdecimal() or int(amount) <= 0:
+        raise argparse.ArgumentTypeError("expected ACCOUNT=N with N > 0")
+    return account, int(amount)
 
 
 def main(argv=None):
@@ -23,24 +31,24 @@ def main(argv=None):
     p.add_argument("--budget-start", required=True, type=dt.date.fromisoformat)
     p.add_argument("--days", type=int, default=3)
     p.add_argument("--budget", type=int, default=int(os.getenv("QWEN4_FREE_BUDGET", "1000000")))
-    for letter in "abc":
-        p.add_argument(f"--budget-{letter}", type=int, default=int(os.environ[f"QWEN4_FREE_BUDGET_{letter.upper()}"]) if f"QWEN4_FREE_BUDGET_{letter.upper()}" in os.environ else None)
+    p.add_argument("--budget-for", action="append", type=budget_override, default=[], metavar="ACCOUNT=N")
     p.add_argument("--alert-dir", default="/www/wwwroot/cretas/logs")
     p.add_argument("--no-alert", action="store_true", help="read-only audit; no alert file writes")
     args = p.parse_args(argv)
-    budgets = {account: getattr(args, f"budget_{letter}") if getattr(args, f"budget_{letter}") is not None else args.budget for account, letter in zip(ACCOUNTS, "abc")}
+    overrides = dict(args.budget_for)
+    accounts = set()
     now = dt.datetime.now()
     cutoff = now - dt.timedelta(days=args.days)
     start = dt.datetime.combine(args.budget_start, dt.time.min)
-    totals = dict.fromkeys(ACCOUNTS, 0)
-    recent = dict.fromkeys(ACCOUNTS, 0)
-    seen = dict.fromkeys(ACCOUNTS, 0)
+    totals = {}
+    recent = {}
+    seen = {}
     earliest = None
     pool = 0
     bad = False
     reason = ""
     try:
-        if args.days <= 0 or any(b <= 0 for b in budgets.values()) or start >= now:
+        if args.days <= 0 or args.budget <= 0 or start >= now:
             raise ValueError("invalid window, budget or start")
         paths = sorted(glob.glob(glob.escape(args.log) + "*"))
         if not paths or not os.path.isfile(args.log):
@@ -58,37 +66,54 @@ def main(argv=None):
                         continue
                     if when >= cutoff and "ACTION_LOGPROB_POOL" in line:
                         pool += 1
+                        marker = line.find("ACTION_LOGPROB_POOL pairs=")
+                        bracket = line.find("[", marker) if marker >= 0 else -1
+                        end = line.rfind("]")
+                        if bracket < 0 or end < bracket:
+                            raise ValueError("malformed pool line")
+                        try:
+                            pairs = ast.literal_eval(line[bracket:end + 1])
+                        except (SyntaxError, ValueError) as exc:
+                            raise ValueError("malformed pool line") from exc
+                        if not isinstance(pairs, list) or any(
+                            not isinstance(pair, tuple) or len(pair) != 2
+                            or any(not isinstance(item, str) or not item for item in pair)
+                            for pair in pairs
+                        ):
+                            raise ValueError("malformed pool line")
+                        accounts.update(a for a, model in pairs if model == "qwen4-35b-a3b")
                     if "ACTION_POOL_USAGE" not in line:
                         continue
                     m = USAGE.search(line)
-                    if not m or m[1] not in totals or m[2] != "qwen4-35b-a3b":
+                    if not m or m[2] != "qwen4-35b-a3b":
                         bad = True
                         continue
                     n = int(m[3]) + int(m[4])
-                    totals[m[1]] += n
+                    totals[m[1]] = totals.get(m[1], 0) + n
                     if when >= cutoff:
-                        recent[m[1]] += n
-                        seen[m[1]] += 1
+                        recent[m[1]] = recent.get(m[1], 0) + n
+                        seen[m[1]] = seen.get(m[1], 0) + 1
         # Positive control: a known record must be recognized exactly.
-        control = USAGE.search("ACTION_POOL_USAGE account=aliyun_a_vl model=qwen4-35b-a3b prompt_tokens=2 completion_tokens=3")
+        control = USAGE.search("ACTION_POOL_USAGE account=acct_ctl model=qwen4-35b-a3b prompt_tokens=2 completion_tokens=3")
         if not control or int(control[3]) + int(control[4]) != 5:
             raise ValueError("positive control failed")
         if earliest is None or earliest.date() > args.budget_start:
             raise ValueError("log does not cover assumed budget start")
-        if bad or not any(seen.values()):
+        if bad or not accounts or not any(seen.values()) or set(totals) - accounts:
             raise ValueError(f"usage missing or invalid; pool_lines={pool}")
-        if not all(seen.values()):
+        if accounts - set(seen):
             raise ValueError("one or more accounts lack recent measurements")
+        budgets = {a: overrides.get(a, args.budget) for a in accounts}
         measured_days = min(args.days, (now - start).total_seconds() / 86400)
-        rates = {a: recent[a] / measured_days for a in ACCOUNTS}
-        remaining = {a: (0.0 if totals[a] >= budgets[a] else (budgets[a] - totals[a]) / rates[a] if rates[a] else float("inf")) for a in ACCOUNTS}
+        rates = {a: recent[a] / measured_days for a in sorted(accounts)}
+        remaining = {a: (0.0 if totals[a] >= budgets[a] else (budgets[a] - totals[a]) / rates[a] if rates[a] else float("inf")) for a in sorted(accounts)}
         rc = 1 if any(x <= 5 for x in remaining.values()) else 0
-        for a in ACCOUNTS:
+        for a in sorted(accounts):
             print(f"account={a} used={totals[a]} daily={rates[a]:.2f} remaining_days={remaining[a]:.2f} budget_start_assumed={args.budget_start}")
     except (OSError, UnicodeError, ValueError, EOFError) as exc:
         rc = 2
         reason = str(exc)
-        for a in ACCOUNTS:
+        for a in sorted(accounts):
             print(f"account={a} not_measured budget_start_assumed={args.budget_start}")
     print(MARKER)
     verdict = f"QWEN4_RUNWAY rc={rc}" + (f" reason={reason}" if reason else "")
