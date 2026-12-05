@@ -126,6 +126,7 @@ export interface PermissionCheckResult {
 export interface IntentExecuteRequest {
   /** 用户输入 */
   userInput: string;
+  sourceTurnId?: string;
   /** 显式意图代码: 写确认预览时钉住被 W0 拦下的那个意图, 不再重新识别 */
   intentCode?: string;
   /** 服务端会话 ID (多轮对话续接) */

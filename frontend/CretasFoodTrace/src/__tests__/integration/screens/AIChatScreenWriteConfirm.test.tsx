@@ -192,6 +192,19 @@ beforeEach(() => {
 });
 
 describe('AIChatScreen 写操作确认卡', () => {
+  it('passes the streamed card reference to its preview', async () => {
+    const sourceTurnId = '7f3320a4-9191-4e54-bfcb-064593e68123';
+    mockExecuteIntentStream.mockImplementation(async (_message: string, callbacks: any) => {
+      callbacks.onSessionId?.('sess-write-1');
+      callbacks.onResult?.({ ...BLOCKED_WRITE, sourceTurnId });
+      callbacks.onComplete?.({ status: 'WRITE_CONFIRM_REQUIRED', cacheHit: false, totalLatencyMs: 300 });
+    });
+    mockPreviewIntent.mockResolvedValue(previewOk());
+    const screen = render(<AIChatScreen />);
+    await send(screen, USER_TEXT);
+    await waitFor(() => expect(mockPreviewIntent).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceTurnId }), 'F006'));
+  });
   it('被 W0 拦下的写操作: 用原话 + 被拦意图码 + sessionId 请求预览, 出确认卡和关键内容', async () => {
     const screen = await openReadyCard();
 

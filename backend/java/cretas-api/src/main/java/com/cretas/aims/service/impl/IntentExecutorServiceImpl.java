@@ -216,7 +216,7 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
         // 只在确认后真的办成了才回填 CONFIRMED (失败 / 过期 / 被拦的不算)
         if (flywheelRecorder != null && confirmationProof != null && response != null
                 && IntentFlywheelRecorder.CONFIRMED_STATUSES.contains(response.getStatus())) {
-            flywheelRecorder.recordConfirm(factoryId, confirmationProof.commandDigest());
+            flywheelRecorder.recordConfirm(factoryId, userId, confirmationProof.commandDigest(), confirmationProof.proofToken());
         }
         recordFactoryTrace(factoryId, userId, userRole, response, startedNanos);
         return response;

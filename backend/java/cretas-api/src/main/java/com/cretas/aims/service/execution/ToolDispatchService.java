@@ -1634,9 +1634,7 @@ public class ToolDispatchService {
                     Map<String, Object> tokenNewValues = extractPreviewSection(
                             previewData, "newValues", "newValue", "proposed");
                     PreviewSubject subject = previewSubject(tool, params, previewData);
-                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken =
-                            previewTokenService.createBoundToken(
-                                    new PreviewTokenService.BoundTokenRequest(
+                    PreviewTokenService.BoundTokenRequest tokenRequest = new PreviewTokenService.BoundTokenRequest(
                                             factoryId, userId, null,
                                             intent.getIntentCode(), intent.getIntentName(),
                                             tool.getToolName(), tool.getVersion(),
@@ -1645,7 +1643,15 @@ public class ToolDispatchService {
                                             params,
                                             priorStateSnapshot(tool, previewData),
                                             tokenNewValues != null ? tokenNewValues : java.util.Map.of(),
-                                            300));
+                                            300);
+                    java.util.UUID sourceTurnId = null;
+                    try {
+                        String ref = request.getSourceTurnId();
+                        if (ref != null && ref.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) sourceTurnId = java.util.UUID.fromString(ref);
+                    } catch (IllegalArgumentException ignored) { /* Audit reference is optional. */ }
+                    com.cretas.aims.entity.intent.IntentPreviewToken boundToken = sourceTurnId == null
+                            ? previewTokenService.createBoundToken(tokenRequest)
+                            : previewTokenService.createBoundToken(tokenRequest, sourceTurnId);
                     if (com.cretas.aims.service.intent.PurchaseTaskGrantService.CANONICAL_TOOL.equals(tool.getToolName())) {
                         previewData.put("grantId", com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService.grantId(boundToken.getId()));
                         previewResponse.setResultData(java.util.Map.of("grantId",

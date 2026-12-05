@@ -2,6 +2,10 @@ package com.cretas.aims.repository.intent;
 
 import com.cretas.aims.entity.intent.IntentFlywheelTurn;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -17,4 +21,12 @@ public interface IntentFlywheelTurnRepository extends JpaRepository<IntentFlywhe
     /** 确认入口: 本厂出过这张确认卡、还没判过反应的那一轮。 */
     Optional<IntentFlywheelTurn> findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(
             String factoryId, String confirmDigest);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE IntentFlywheelTurn t SET t.reaction = :reaction, t.reactedAt = :at " +
+            "WHERE t.turnId = :turnId AND t.factoryId = :factoryId AND t.userId = :userId AND t.reaction IS NULL")
+    int confirmSourceTurn(@Param("turnId") String turnId, @Param("factoryId") String factoryId,
+                          @Param("userId") Long userId, @Param("reaction") IntentFlywheelTurn.Reaction reaction,
+                          @Param("at") LocalDateTime at);
 }

@@ -78,6 +78,9 @@ public class IntentFlywheelRecorder {
     @Autowired(required = false)
     private com.cretas.aims.service.consent.TrainingConsentService trainingConsent;
 
+    @Autowired(required = false)
+    private com.cretas.aims.repository.intent.IntentPreviewTokenRepository previewTokens;
+
     public IntentFlywheelRecorder(IntentFlywheelTurnRepository repository, FlywheelTextProtector protector,
                                   ObjectMapper objectMapper) {
         this.repository = repository;
@@ -103,7 +106,7 @@ public class IntentFlywheelRecorder {
     /** 一轮在本线程上要记的东西 (入口线程上取快照, 后台线程上处理)。 */
     record Draft(Entry entry, InputKind inputKind, String factoryId, Long userId, String sessionId, String userInput,
                  String requestedIntentCode, FlywheelDecisionAnalysis.Decision decision, String finalStatus,
-                 String responseIntentCode, String confirmDigest, long latencyMs, LocalDateTime at) {
+                 String responseIntentCode, String confirmDigest, String turnId, long latencyMs, LocalDateTime at) {
     }
 
     /** 入口调用; 从不抛。 */
@@ -138,7 +141,7 @@ public class IntentFlywheelRecorder {
                     decision,
                     response == null || response.getStatus() == null ? "UNKNOWN" : response.getStatus(),
                     response == null ? null : blankToNull(response.getIntentCode()),
-                    digest, Math.max(0, latencyMs), LocalDateTime.now());
+                    digest, response == null ? null : response.getSourceTurnId(), Math.max(0, latencyMs), LocalDateTime.now());
         } catch (RuntimeException e) {
             count("failed");
             failed.incrementAndGet();
@@ -150,17 +153,34 @@ public class IntentFlywheelRecorder {
 
     /** 确认入口: 用户点了确认卡 → 出这张卡的那一轮记 CONFIRMED。从不抛。 */
     public void recordConfirm(String factoryId, String commandDigest) {
+        recordConfirm(factoryId, null, commandDigest, null);
+    }
+
+    public void recordConfirm(String factoryId, Long userId, String commandDigest, String token) {
         if (!enabled || factoryId == null || commandDigest == null || commandDigest.isBlank()) {
             return;
         }
         submit(() -> {
-            repository.findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(factoryId, commandDigest)
-                    .ifPresent(t -> {
-                        t.setReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
-                        t.setReactedAt(LocalDateTime.now());
-                        repository.save(t);
-                        countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
-                    });
+            var matching = repository.findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(factoryId, commandDigest);
+            if (matching.isPresent()) {
+                var t = matching.get();
+                t.setReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+                t.setReactedAt(LocalDateTime.now());
+                repository.save(t);
+                countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+            } else if (previewTokens != null && token != null && userId != null) {
+                previewTokens.findByToken(token)
+                        .filter(t -> factoryId.equals(t.getFactoryId()) && factoryId.equals(t.getTenantId())
+                                && userId.equals(t.getUserId()) && t.getSourceTurnId() != null)
+                        .ifPresent(t -> {
+                            if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId,
+                                    IntentFlywheelTurn.Reaction.CONFIRMED, LocalDateTime.now()) == 1) {
+                                countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+                            } else {
+                                log.warn("[flywheel] confirmation source turn was not eligible or not found");
+                            }
+                        });
+            }
         }, factoryId);
     }
 
@@ -196,7 +216,7 @@ public class IntentFlywheelRecorder {
         FlywheelTextProtector.Protected p = protector.protect(d.factoryId(), sessionKey, clip(d.userInput()));
 
         IntentFlywheelTurn t = new IntentFlywheelTurn();
-        t.setTurnId(UUID.randomUUID().toString());
+        t.setTurnId(d.turnId() == null ? UUID.randomUUID().toString() : d.turnId());
         t.setFactoryId(d.factoryId());
         t.setUserId(d.userId());
         t.setSessionId(d.sessionId());
