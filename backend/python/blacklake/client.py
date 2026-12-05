@@ -2,13 +2,17 @@
 import hashlib
 import base64
 import json
+import logging
 import time
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import Callable
 
 import httpx
 
 from .contracts import BlacklakeError, ENDPOINTS, LOGIN, Settings, at, put
+
+log = logging.getLogger("blacklake.client")
 
 
 class BlacklakeConnector:
@@ -18,6 +22,7 @@ class BlacklakeConnector:
         self.sleep = sleep
         self.factory_verified = False
         self.last_business_error = None
+        self.request_seq = 0
         self.http = httpx.Client(base_url=settings.base_url, transport=transport,
                                  timeout=30, follow_redirects=False, trust_env=False)
 
@@ -34,10 +39,18 @@ class BlacklakeConnector:
         headers = {"X-CLIENT": "lite-web", "Content-Type": "application/json"}
         if token:
             headers["X-AUTH"] = token
+        self.request_seq += 1
         try:
             response = self.http.post(path, json=body, headers=headers)
-        except httpx.HTTPError:
-            raise BlacklakeError("UPSTREAM_TRANSPORT_ERROR") from None
+        except httpx.HTTPError as exc:
+            # Diagnostics only: class name + allowlisted path (no query) + sequence.
+            # Never the exception message (may embed URL/headers) nor token/body.
+            kind = type(exc).__name__
+            code = "UPSTREAM_TRANSPORT_ERROR:%s:path=%s:req=%d" % (kind, path, self.request_seq)
+            log.error("blacklake_transport_error code=%s class=%s path=%s req=%d at=%s",
+                      "UPSTREAM_TRANSPORT_ERROR", kind, path, self.request_seq,
+                      datetime.now(timezone.utc).isoformat(timespec="seconds"))
+            raise BlacklakeError(code) from exc
         if response.status_code == 401:
             return None
         if response.status_code in (429, 502, 503, 504):
