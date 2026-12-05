@@ -116,6 +116,26 @@ class EmailSenderTest {
     }
 
     @Test
+    void approvalEmailSkipsOtherFactoryAndRecordsFailureWithoutEmail() {
+        when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
+                .thenReturn(Optional.of(buildTemplate()));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.empty());
+        when(userRepository.findByIdAndFactoryId(1002L, FACTORY_ID))
+                .thenReturn(Optional.of(buildUser(1002L, "active@example.com")));
+
+        sender.send(new NotifyRequest(FACTORY_ID, List.of(1001L, 1002L), List.of(NotifyChannel.EMAIL),
+                TEMPLATE_CODE, Map.of("count", 1, "poNumber", "PO-001", "amount", 5000)));
+
+        ArgumentCaptor<SimpleMailMessage> mail = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(mail.capture());
+        assertArrayEquals(new String[]{"active@example.com"}, mail.getValue().getTo());
+        ArgumentCaptor<NotifyLog> audit = ArgumentCaptor.forClass(NotifyLog.class);
+        verify(logRepository, times(2)).save(audit.capture());
+        assertEquals(NotifyStatus.FAILED, audit.getAllValues().get(0).getStatus());
+        assertFalse(audit.getAllValues().get(0).getErrorMsg().contains("@"));
+    }
+
+    @Test
     void approvalEmailSkipsInactiveRecipientsAndStillSendsToActiveRecipients() {
         User inactive = buildUser(1001L, "inactive@example.com");
         inactive.setIsActive(false);
@@ -136,6 +156,7 @@ class EmailSenderTest {
         ArgumentCaptor<NotifyLog> audit = ArgumentCaptor.forClass(NotifyLog.class);
         verify(logRepository, times(2)).save(audit.capture());
         assertEquals(NotifyStatus.FAILED, audit.getAllValues().get(0).getStatus());
+        assertFalse(audit.getAllValues().get(0).getErrorMsg().contains("@"));
         assertEquals(NotifyStatus.SENT, audit.getAllValues().get(1).getStatus());
     }
 

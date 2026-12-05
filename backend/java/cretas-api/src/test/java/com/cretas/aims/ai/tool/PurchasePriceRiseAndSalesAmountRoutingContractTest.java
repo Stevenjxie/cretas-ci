@@ -82,7 +82,7 @@ class PurchasePriceRiseAndSalesAmountRoutingContractTest {
         when(por.findByFactoryIdAndDateRange(eq("F1"), any(), any())).thenReturn(orders);
         for (var e : items.entrySet()) when(ir.findByPurchaseOrderId(e.getKey())).thenReturn(e.getValue());
         User u = new User();
-        when(ur.findById(1L)).thenReturn(Optional.of(u));
+        when(ur.findByIdAndFactoryId(1L, "F1")).thenReturn(Optional.of(u));
         when(pv.canViewPurchasePrices(u)).thenReturn(mayView);
         PriceHistoryQueryTool t = new PriceHistoryQueryTool();
         ReflectionTestUtils.setField(t, "purchaseOrderRepository", por);
@@ -113,9 +113,38 @@ class PurchasePriceRiseAndSalesAmountRoutingContractTest {
     }
 
     private String run(PriceHistoryQueryTool t) throws Exception {
+        return runAs(t, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "F1", "procurement_manager"));
+    }
+
+    private String runAs(PriceHistoryQueryTool t, com.cretas.aims.security.AuthenticatedActor actor) throws Exception {
         JsonNode r = mapper.readTree(t.execute(ToolCall.of("t1", "price_history_query", "{}"),
-                Map.of("factoryId", "F1", "userId", 1L)));
+                Map.of("factoryId", "F1", "userId", 1L, ToolRbacGuard.SUBJECT_KEY, actor)));
         return r.toString();
+    }
+
+    @Test
+    void priceHistoryRefusesPlatformAndOtherFactoryCollisions() throws Exception {
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "platform_admin");
+        assertTrue(runAs(tool(List.of(), Map.of(), true), platform).contains("403"));
+        PriceHistoryQueryTool t = tool(List.of(), Map.of(), true);
+        UserRepository repo = mock(UserRepository.class);
+        User otherFactory = new User();
+        when(repo.findById(1L)).thenReturn(Optional.of(otherFactory));
+        when(repo.findByIdAndFactoryId(1L, "F1")).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(t, "userRepository", repo);
+        PriceVisibility pv = mock(PriceVisibility.class);
+        when(pv.canViewPurchasePrices(otherFactory)).thenReturn(true);
+        ReflectionTestUtils.setField(t, "priceVisibility", pv);
+        assertTrue(run(t).contains("403"));
+        assertFalse(run(tool(List.of(), Map.of(), true)).contains("403"));
+        User platformUser = new User();
+        when(repo.findByIdAndFactoryId(1L, "PLATFORM")).thenReturn(Optional.of(platformUser));
+        when(pv.canViewPurchasePrices(platformUser)).thenReturn(true);
+        var platformFactoryUser = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "PLATFORM", "admin");
+        assertFalse(runAs(t, platformFactoryUser).contains("403"));
     }
 
     @Test

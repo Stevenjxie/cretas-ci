@@ -325,8 +325,9 @@ class ReportReversalMaterializationPostgresContractTest {
 
     @BeforeEach
     void dependencies() {
+        actorScope = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, OPERATOR, FACTORY, "operator"));
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        when(userRepository.findByIdAndFactoryId(any(), anyString())).thenReturn(Optional.of(new User()));
         when(warehouseResolver.resolveWorkshopId(any())).thenReturn("B330-WKS");
         when(warehouseResolver.resolveFinishedGoodsId(any())).thenReturn("B330-FG");
         when(ownershipGuard.ofPlanId(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
@@ -335,6 +336,26 @@ class ReportReversalMaterializationPostgresContractTest {
         when(reportingUnitResolver.resolve(anyString(), anyString(), anyString(), anyString())).thenReturn("kg");
         when(qcInspectionPolicy.finishedGoodsStatusForOutput(any(), any(), any(), any(), any(String[].class)))
                 .thenAnswer(invocation -> invocation.getArgument(3));
+    }
+
+    private AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() { actorScope.close(); }
+
+    @Test
+    void manualOverrideRejectsUnprivilegedAndCollidingPlatformActors() {
+        long before = jdbc.queryForObject("select count(*) from production_settlements", Long.class);
+        when(permissionService.hasPermission(any(), anyString())).thenReturn(false);
+        assertThatThrownBy(() -> planService.settleProduction(FACTORY, "denied", settlementRequest("denied", "denied"), OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN"));
+        when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
+        var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, OPERATOR, FACTORY, "platform_admin");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(platform)) {
+            assertThatThrownBy(() -> planService.settleProduction(FACTORY, "denied", settlementRequest("denied", "collision"), OPERATOR))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN"));
+        }
+        assertThat(jdbc.queryForObject("select count(*) from production_settlements", Long.class)).isEqualTo(before);
     }
 
     @ParameterizedTest
@@ -2017,7 +2038,10 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     private void settle(String plan, String key) {
-        planService.settleProduction(FACTORY, plan, settlementRequest(plan, key), OPERATOR);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, OPERATOR, FACTORY, "operator"))) {
+            planService.settleProduction(FACTORY, plan, settlementRequest(plan, key), OPERATOR);
+        }
     }
 
     private ProductionSettlementRequest settlementRequest(String plan, String key) {
