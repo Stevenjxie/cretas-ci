@@ -351,6 +351,16 @@ def trace_safe_failures(failures: Dict[str, str]) -> Dict[str, str]:
     return out
 
 
+def record_unavailable_action_read_promotion() -> None:
+    """Count final promotions separately; the original fallback alarm is unchanged."""
+    try:
+        if FALLBACK_HOP is not None:
+            FALLBACK_HOP.labels(hop="unavailable_action_read", outcome="EXECUTE").inc()
+        logger.info("intent decision fallback: hop=unavailable_action_read outcome=EXECUTE")
+    except Exception:  # noqa: BLE001
+        logger.debug("promotion counter failed", exc_info=True)
+
+
 def record_fallback(hop: str, outcome: str, failures: Optional[Dict[str, str]] = None) -> None:
     """退路一轮结束: 最终落在哪一跳 + 各边失败原因。阿里云 not_configured 的 qwen_only 不进告警分子。"""
     failures = failures or {}

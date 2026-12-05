@@ -110,6 +110,9 @@ def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent:
     return dict(outcome='CLARIFY', intent=top, top=top_codes, act=act, reason='low_choice')
 
 
+_unavailable_action_threshold_invalid = False
+
+
 @dataclass(frozen=True)
 class FallbackThresholds:
     # 2026-11-25 (B467) 换成 A、C 免费额度模型后重新量过: 0.3 时链头漏问 1/33, 0.2 时 33/33 全抓到, 误问 12/71
@@ -129,11 +132,23 @@ class FallbackThresholds:
                 return float(os.environ.get(name, str(default)))
             except ValueError:
                 return default
+        global _unavailable_action_threshold_invalid
+        try:
+            threshold = float(os.environ.get("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.5"))
+            if not 0.5 <= threshold <= 1.0:
+                raise ValueError("outside calibrated range")
+        except ValueError:
+            if not _unavailable_action_threshold_invalid:
+                logger.warning("Invalid unavailable-action READ threshold; promotion disabled for this process")
+            _unavailable_action_threshold_invalid = True
+            threshold = float("inf")
+        if _unavailable_action_threshold_invalid:
+            threshold = float("inf")
         return cls(clarify=f("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", 0.2),
                    read=f("AI_DECISION_FALLBACK_READ_THRESHOLD", 0.05),
                    margin=f("AI_DECISION_FALLBACK_MARGIN", 0.3),
                    write=f("AI_DECISION_FALLBACK_WRITE_THRESHOLD", 0.4),
-                   unavailable_action_read=f("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", 0.5),
+                   unavailable_action_read=threshold,
                    aliyun_timeout_s=f("AI_DECISION_FALLBACK_ALIYUN_TIMEOUT_S", 2.0),
                    qwen_timeout_s=f("AI_DECISION_FALLBACK_QWEN_TIMEOUT_S", 3.0))
 

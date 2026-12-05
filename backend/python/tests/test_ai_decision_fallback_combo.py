@@ -97,6 +97,8 @@ class LegacyMustNotRun:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, egress_as_factory_request):
     registry.set_registry(registry.RegistrySnapshot())
+    monkeypatch.setattr(fc, "_unavailable_action_threshold_invalid", False)
+    monkeypatch.delenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", raising=False)
     for k in ("LLM_EGRESS_PROXY", "LLM_OPENAI_API_KEY", "LLM_ANTHROPIC_API_KEY", "LLM_PAID_GENERATIVE",
               "AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", "AI_DECISION_FALLBACK_READ_THRESHOLD",
               "AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES"):
@@ -193,7 +195,12 @@ QWEN_READ = {"ORDER_STATUS": 0.6, "ORDER_LIST": 0.3, NONE_KEY: 0.05, CLARIFY_KEY
 
 def test_unavailable_action_confident_read_runs_through_orchestrator(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, "ORDER_STATUS": 0.05, NONE_KEY: 0.05})
+    before = _v('intent_decision_fallback_total', hop='unavailable_action_read', outcome='EXECUTE')
+    original = _v('intent_decision_fallback_total', hop='intent_ask', outcome='CLARIFY')
     result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert _v('intent_decision_fallback_total', hop='unavailable_action_read', outcome='EXECUTE') == before + 1
+    assert _v('intent_decision_fallback_total', hop='intent_ask', outcome='CLARIFY') == original + 1
+    assert result.timingMs['fallbackUnavailableActionRead'] == 1
     assert result.bestMatch is not None and result.bestMatch.intentCode == 'ORDER_LIST'
     assert not result.requiresConfirmation
     assert result.timingMs['purposeReadOnly'] == 1
@@ -203,6 +210,40 @@ def test_unavailable_action_low_read_still_asks(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.4, "ORDER_STATUS": 0.3, NONE_KEY: 0.2})
     result = _run(ScriptedMatcher(act=_boom('quota_skip')))
     assert result.requiresConfirmation
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "NaN"])
+def test_invalid_threshold_disables_promotion_and_warns_once(monkeypatch, _isolate, caplog, value):
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", value)
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, NONE_KEY: 0.1})
+    before = _v("intent_decision_fallback_total", hop="unavailable_action_read", outcome="EXECUTE")
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
+    assert _v("intent_decision_fallback_total", hop="unavailable_action_read", outcome="EXECUTE") == before
+    assert sum("Invalid unavailable-action READ threshold" in r.message for r in caplog.records) == 1
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.7")
+    assert _run(ScriptedMatcher(act=_boom('quota_skip'))).requiresConfirmation
+
+
+def test_valid_threshold_promotes(monkeypatch, _isolate):
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.7")
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, NONE_KEY: 0.1})
+    assert _run(ScriptedMatcher(act=_boom('quota_skip'))).bestMatch.intentCode == "ORDER_LIST"
+
+
+def test_unavailable_action_qwen_source_never_promotes(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, enabled=False)
+    result = _run(ScriptedMatcher(act=_boom('quota_skip'), qwen_intent={"ORDER_LIST": 0.9, NONE_KEY: 0.1}))
+    assert result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
+
+
+def test_unavailable_action_none_winner_never_promotes(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.8, "ORDER_LIST": 0.2})
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.bestMatch is None or result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
 
 
 def test_unavailable_action_tied_read_still_asks(monkeypatch, _isolate):
