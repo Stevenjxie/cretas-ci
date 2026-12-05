@@ -55,8 +55,10 @@ class NotificationActorIdentityContractTest {
         mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
                 .header("Authorization", "Bearer " + platform)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.count").value(2));
+        clearInvocations(notifications);
         mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
-                .header("Authorization", "Bearer " + other)).andExpect(status().isForbidden());
+                .header("Authorization", "Bearer " + other)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(notifications);
         mvc.perform(get("/api/mobile/F006/notifications").param("userId", "42")
                 .header("Authorization", "Bearer " + platform)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content.length()").value(2))
