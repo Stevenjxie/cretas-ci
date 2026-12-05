@@ -36,6 +36,17 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class PriceMaskResolverTest {
 
+    private AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.BeforeEach
+    void bindActor() {
+        actorScope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F001", "operator"));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void unbindActor() { actorScope.close(); }
+
     @Mock MobileService mobileService;
     @Mock UserRepository userRepository;
     @Mock PermissionService permissionService;
@@ -46,7 +57,7 @@ class PriceMaskResolverTest {
         when(dto.getId()).thenReturn(1L);
         when(mobileService.getUserFromToken(anyString())).thenReturn(dto);
         User user = mock(User.class);
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(1L, "F001")).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(user,
                 PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(hasFinanceWrite);
         lenient().when(permissionService.hasPermission(user,

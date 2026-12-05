@@ -366,7 +366,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     public ToolPriceDecision toolPriceDecision(AuthenticatedActor actor) {
         if (actor != null && !actor.isPlatformAdmin() && actor.factoryId() != null && actor.role() != null) {
             try {
-                var user = userRepository.findById(actor.id()).orElse(null);
+                var user = ActorIdentityGuard.resolveFactoryUser(userRepository, actor.id(), actor).orElse(null);
                 if (user != null && Boolean.TRUE.equals(user.getIsActive()) && actor.factoryId().equals(user.getFactoryId())
                         && actor.role().equalsIgnoreCase(user.getRoleCode())) {
                     Set<String> grants = new java.util.HashSet<>();
@@ -597,7 +597,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         User user = null;
         if (userId != null) {
             try {
-                user = userRepository.findById(userId).orElse(null);
+                user = currentFactoryUser(userId);
             } catch (Exception e) {
                 log.warn("PriceFieldResponseAdvice.maskedViewFor: user lookup failed for userId={}, masking: {}",
                         userId, e.getMessage());
@@ -637,7 +637,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
             return false;
         }
         try {
-            User user = userRepository.findById(userId).orElse(null);
+            User user = currentFactoryUser(userId);
             if (user == null) {
                 return false;
             }
@@ -671,7 +671,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
             return false;
         }
         try {
-            User user = userRepository.findById(userId).orElse(null);
+            User user = currentFactoryUser(userId);
             return user != null && visibility().canView(user, spec);
         } catch (Exception e) {
             log.warn("PriceFieldResponseAdvice.showsSpec failed for userId={} spec={}, hiding: {}", userId, spec, e.getMessage());
@@ -701,12 +701,11 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     private java.util.function.Predicate<String> loadToolPriceVisibility(Long userId) {
         AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
         // Platform factory-view is masked on Web. Platform and factory user ids can collide.
-        if (userId == null || (actor != null && (actor.isPlatformAdmin() || !userId.equals(actor.id())))
-                || (actor == null && !userId.equals(com.cretas.aims.utils.SecurityUtils.currentUserId()))) {
+        if (userId == null || actor == null || actor.isPlatformAdmin() || !userId.equals(actor.id())) {
             return spec -> false;
         }
         try {
-            User user = userRepository.findById(userId).orElse(null);
+            User user = ActorIdentityGuard.resolveFactoryUser(userRepository, userId, actor).orElse(null);
             if (user == null || user.getFactoryId() == null
                     || (actor != null && !user.getFactoryId().equals(actor.factoryId()))) {
                 return spec -> false;
@@ -718,6 +717,11 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
             log.warn("Tool price visibility unavailable for userId={}, hiding amounts", userId);
             return spec -> false;
         }
+    }
+
+    private User currentFactoryUser(Long userId) {
+        return ActorIdentityGuard.resolveFactoryUser(userRepository, userId,
+                AuthenticatedActor.fromCurrentExecution().orElse(null)).orElse(null);
     }
 
     @SuppressWarnings("unchecked")

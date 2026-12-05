@@ -31,10 +31,18 @@ public final class ActorIdentityGuard {
     /** Resolve only the authenticated factory user's own row for permission decisions. */
     public static Optional<com.cretas.aims.entity.User> resolveFactoryUser(
             com.cretas.aims.repository.UserRepository users, Long id) {
-        return AuthenticatedActor.fromCurrentExecution()
-                .filter(actor -> actor.type() == AuthenticatedActorType.FACTORY_USER)
-                .filter(actor -> id != null && id.equals(actor.id()) && actor.factoryId() != null)
-                .flatMap(actor -> users.findByIdAndFactoryId(id, actor.factoryId()));
+        return resolveFactoryUser(users, id, AuthenticatedActor.fromCurrentExecution().orElse(null));
+    }
+
+    /** Resolve permission-bearing users only from the authenticated factory identity. */
+    public static Optional<com.cretas.aims.entity.User> resolveFactoryUser(
+            com.cretas.aims.repository.UserRepository users, Long id, AuthenticatedActor actor) {
+        if (actor == null || actor.type() != AuthenticatedActorType.FACTORY_USER
+                || id == null || !id.equals(actor.id()) || actor.factoryId() == null
+                || actor.factoryId().isBlank()) {
+            return Optional.empty();
+        }
+        return users.findByIdAndFactoryId(id, actor.factoryId());
     }
 
     /**
