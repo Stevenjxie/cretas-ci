@@ -128,6 +128,14 @@ public class DataScopeResolver {
         return resolve(userId, AuthenticatedActor.fromCurrentExecution().orElse(null));
     }
 
+    /**
+     * Scope of an already verified typed subject (AI tool admission, digital-crew colleague check). Only a
+     * FACTORY_USER subject resolves, and only to its own row in its own factory; platform subjects get null.
+     */
+    public DataScopeContext resolveForSubject(AuthenticatedActor subject) {
+        return subject == null ? null : resolve(subject.id(), subject);
+    }
+
     private DataScopeContext resolve(Long userId, AuthenticatedActor actor) {
         if (userId == null) {
             return null;
