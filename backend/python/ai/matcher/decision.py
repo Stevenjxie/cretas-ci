@@ -177,6 +177,7 @@ _ORDER_OPTION_DESCRIPTIONS = {
     "REPORT_EFFICIENCY": "某一时段（昨天、本周）的效率报表；跨时期对比用效率对比。",
     "SHIPMENT_CREATE": "新建发货单：登记客户、产品、数量；按订单确认发货用确认发货。",
     "SHIPMENT_CONFIRM_CREATE": "按销售订单确认发货并建发货单；说确认发货、按订单发货时选它。",
+    "MATERIAL_BATCH_QUERY": "查原料或批次还剩多少；能定位就直接查询即可。",
 }
 
 

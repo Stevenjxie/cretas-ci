@@ -183,7 +183,7 @@ def test_fallback_prompt_uses_current_candidate_description(monkeypatch, _isolat
     _aliyun(monkeypatch, _isolate, dist={"MATERIAL_BATCH_QUERY": 0.9, NONE_KEY: 0.1})
     _run(OneCandidate(act={"NEW_TASK": 0.99}, qwen_intent={}), rows=rows)
     assert "查询原料批次明细列表和状态" in _isolate["aliyun_state"]
-    assert "查原料或批次还剩多少" not in _isolate["aliyun_state"]
+    assert "查原料或批次还剩多少" in _isolate["aliyun_state"]
 
 
 NEW = {"NEW_TASK": 0.9, "NEED_CLARIFY": 0.05, "CHANGE_PARAM": 0.05}
@@ -431,7 +431,7 @@ def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
 @pytest.mark.parametrize("which,hint,wanted,confirmation", [
     ("read", "ORDER_STATUS", "ORDER_LIST", False),
     ("write", "ORDER_LIST", "RETURN_ORDER_CREATE", False),
-    ("none", "ORDER_LIST", None, True),
+    ("none", "ORDER_LIST", None, False),
     ("unavailable", "ORDER_LIST", None, True),
 ])
 def test_phrase_hints_do_not_skip_model_fallback_or_grant_a_write(
@@ -448,14 +448,12 @@ def test_phrase_hints_do_not_skip_model_fallback_or_grant_a_write(
     assert _isolate["aliyun_calls"] == 1
     assert (result.bestMatch.intentCode if result.bestMatch else None) == wanted
     assert result.requiresConfirmation is confirmation
-    if which == "none":
-        assert [c.intentCode for c in result.topCandidates] == ["ORDER_LIST"]
     if which == "write":
         # AI-DECISION-FIX4-1130: 写目标只交一个选中意图给 Java (权限闸 + 写确认在 Java), 不带短语提示的读候选
         assert [c.intentCode for c in result.topCandidates] == ["RETURN_ORDER_CREATE"]
         assert result.timingMs["fallbackWriteToJava"] == 1
     elif which == "none":
-        assert result.timingMs["decisionNone"] == 1
+        assert not result.topCandidates and result.timingMs["decisionNone"] == 1
     elif which == "unavailable":
         assert [c.intentCode for c in result.topCandidates] == [hint]
         assert result.timingMs["purposeConfirmationOnly"] == 1
