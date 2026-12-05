@@ -9,6 +9,10 @@ import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.RoleDefinitionRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
@@ -116,6 +120,30 @@ class PurchaseOrderListSalesScopeContractTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(json))
                 .build();
+    }
+
+    @Test
+    void collidingPlatformActorCannotBorrowSalesScopeAtPurchaseListEntry() throws Exception {
+        var permissions = mock(PermissionService.class);
+        var controller = new PurchaseController(purchaseService, null, mock(MobileService.class), permissions, users, null, null);
+        ReflectionTestUtils.setField(controller, "salesOrderRepository", salesOrders);
+        ReflectionTestUtils.setField(controller, "dataScopeResolver", new DataScopeResolver(users, mock(RoleDefinitionRepository.class)));
+        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
+        User sales = users.findById(SALES).orElseThrow();
+        when(users.findByIdAndFactoryId(SALES, F)).thenReturn(Optional.of(sales));
+        var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, SALES, "PLATFORM", "platform_admin");
+        var factory = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, SALES, F, "sales_manager");
+        var platformResult = mvc.perform(get("/api/mobile/" + F + "/purchase/orders")
+                .requestAttr("userId", SALES).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, platform)
+                .param("salesOrderId", "SO-OWN")).andReturn();
+        assertThat(json.readTree(platformResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .at("/data/content")).isEmpty();
+        var factoryResult = mvc.perform(get("/api/mobile/" + F + "/purchase/orders")
+                .requestAttr("userId", SALES).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, factory)
+                .param("salesOrderId", "SO-OWN")).andReturn();
+        assertThat(json.readTree(factoryResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .at("/data/content")).hasSize(1);
     }
 
     @Test

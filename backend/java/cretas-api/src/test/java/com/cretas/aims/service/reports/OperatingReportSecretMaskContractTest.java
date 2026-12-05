@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
  * 逐产品毛利 / 毛利率为「已保密」, 其他产品照常; 全厂合计与利润表 (会计口径) 照旧; 负责人看全的; 他厂照旧无权访问。
  * 走真实入口 {@link AIEnterpriseService#getReportDetail} 与真实 {@link OperatingReportProjection} / 编解码。
  */
-class OperatingReportSecretMaskTest {
+class OperatingReportSecretMaskContractTest {
 
     private final OperatingReportCodec codec = new OperatingReportCodec(new ObjectMapper().findAndRegisterModules());
     private final LocalDate day = LocalDate.of(2026, 10, 20);
