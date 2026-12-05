@@ -11,6 +11,8 @@ import com.cretas.aims.repository.indicator.IndicatorRepository;
 import com.cretas.aims.repository.indicator.IndicatorThresholdRepository;
 import com.cretas.aims.repository.indicator.IndicatorTreeNodeRepository;
 import com.cretas.aims.repository.indicator.IndicatorVersionRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.PermissionService;
@@ -62,6 +64,11 @@ class IndicatorCenterValueVisibilityContractTest {
 
     private static final long USER_ID = 21L;
     private static final String F = "F006";
+    /** Typed identity production binds (JwtAuthInterceptor on Web, trusted async scope on the AI tool gateway). */
+    private static final AuthenticatedActor ACTOR =
+            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, F, "dispatcher");
+    private static final AuthenticatedActor SAME_ID_PLATFORM =
+            new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, USER_ID, null, "platform_admin");
     private static final String BASE = "/api/mobile/" + F + "/indicators";
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
@@ -97,6 +104,7 @@ class IndicatorCenterValueVisibilityContractTest {
         u.setFactoryId(F);
         u.setRoleCode("dispatcher");
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, F)).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
@@ -179,7 +187,12 @@ class IndicatorCenterValueVisibilityContractTest {
     }
 
     private JsonNode call(MockMvc mvc, MockHttpServletRequestBuilder request) throws Exception {
-        String body = mvc.perform(request.requestAttr("userId", USER_ID)).andReturn().getResponse()
+        return call(mvc, request, ACTOR);
+    }
+
+    private JsonNode call(MockMvc mvc, MockHttpServletRequestBuilder request, AuthenticatedActor actor) throws Exception {
+        String body = mvc.perform(request.requestAttr("userId", USER_ID)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse()
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         JsonNode r = mapper.readTree(body);
         assertTrue(r.get("success").asBoolean(), body);
@@ -298,11 +311,22 @@ class IndicatorCenterValueVisibilityContractTest {
         ReflectionTestUtils.setField(tool, "thresholdRepository", thresholds);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "priceView", priceView);
-        JsonNode out = mapper.readTree(tool.execute(ToolCall.of("t1", "indicator_query",
-                "{\"indicator_code\":\"SALES_MONTHLY_REVENUE\"}"), Map.of("factoryId", F, "userId", USER_ID)));
+        JsonNode out;
+        try (var scope = AuthenticatedActor.trustedAsyncScope(ACTOR)) {
+            out = mapper.readTree(tool.execute(ToolCall.of("t1", "indicator_query",
+                    "{\"indicator_code\":\"SALES_MONTHLY_REVENUE\"}"), Map.of("factoryId", F, "userId", USER_ID)));
+        }
         boolean ai = out.get("data").get("data").has("currentValue");
         assertEquals(web, ai, account.name());
         assertEquals(account.sees, web, account.name());
+    }
+
+    @Test
+    @DisplayName("同编号平台主体不能借工厂账号的价格查看: 金额类数值不给")
+    void sameNumberedPlatformActorCannotBorrowFactoryPriceView() throws Exception {
+        JsonNode data = call(web(priceViewFor(Account.PRICE_VIEW.held)), get(BASE + "/SALES_MONTHLY_REVENUE/value"),
+                SAME_ID_PLATFORM).get("data");
+        assertTrue(data.get("value").isNull() && data.path("valueHidden").asBoolean(), data.toString());
     }
 
     @Test

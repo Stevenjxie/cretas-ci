@@ -529,9 +529,25 @@ class PurchasePriceVisibilityConfigContractTest {
             dto.setId(id);
             when(mobileForExport.getUserFromToken("t" + id)).thenReturn(dto);
         }
-        assertThat(resolver.shouldMaskPrice("Bearer t" + SALES, PriceSensitive.PURCHASE_OR_FINANCE)).isTrue();
-        assertThat(resolver.shouldMaskPrice("Bearer t" + FINANCE, PriceSensitive.PURCHASE_OR_FINANCE)).isFalse();
-        assertThat(resolver.shouldMaskPrice("Bearer t" + PROCUREMENT, PriceSensitive.PURCHASE_OR_FINANCE)).isFalse();
+        assertThat(exportMasks(resolver, SALES, factoryActor(SALES))).isTrue();
+        assertThat(exportMasks(resolver, FINANCE, factoryActor(FINANCE))).isFalse();
+        assertThat(exportMasks(resolver, PROCUREMENT, factoryActor(PROCUREMENT))).isFalse();
+        // 同编号平台主体 / 没有类型化身份: 不能借财务的采购价授权
+        assertThat(exportMasks(resolver, FINANCE,
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, FINANCE, null, "platform_admin"))).isTrue();
+        assertThat(exportMasks(resolver, FINANCE, null)).isTrue();
+    }
+
+    private AuthenticatedActor factoryActor(long id) {
+        User user = users.findById(id).orElseThrow();
+        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, user.getFactoryId(), user.getRoleCode());
+    }
+
+    /** Export runs inside the request JwtAuthInterceptor bound to the same token; mirror that typed identity. */
+    private static boolean exportMasks(PriceMaskResolver resolver, long id, AuthenticatedActor actor) {
+        try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return resolver.shouldMaskPrice("Bearer t" + id, PriceSensitive.PURCHASE_OR_FINANCE);
+        }
     }
 
     /** 只为把 MaterialBatchDTO 过一遍真实的 advice + Jackson; 批次控制器依赖太多, 字段口径才是被测对象。 */

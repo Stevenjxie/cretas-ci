@@ -47,6 +47,7 @@ public final class RealToolRowScopeFixture implements AutoCloseable {
         user.setRoleCode(role);
         user.setIsActive(true);
         when(users.findById(id)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(id, factory)).thenReturn(Optional.of(user));
         if (configuredScope != null) {
             jdbc.update("MERGE INTO factory_role_data_scopes KEY (factory_id, role_code) VALUES (?, ?, ?)",
                     factory, role, configuredScope);
