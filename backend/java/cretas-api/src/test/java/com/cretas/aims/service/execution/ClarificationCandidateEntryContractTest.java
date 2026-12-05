@@ -118,6 +118,15 @@ class ClarificationCandidateEntryContractTest {
         assertThat(selectable(control)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY");
     }
 
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void deniedSelectedReadAfterUnavailableActionIsRefused(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        h.deny("FINANCE_REPORT");
+        IntentExecuteResponse response = h.selectedRead("FINANCE_REPORT");
+        assertEquals("NO_PERMISSION", response.getStatus());
+    }
+
     // ------------------------------------------------------------------ 候选预算
 
     @ParameterizedTest(name = "{0}")
@@ -281,15 +290,24 @@ class ClarificationCandidateEntryContractTest {
         }
 
         IntentExecuteResponse clarifyInput(String input, String bestCode, String... candidateCodes) throws Exception {
+            return recognized(input, bestCode, true, candidateCodes);
+        }
+
+        IntentExecuteResponse selectedRead(String code) throws Exception {
+            return recognized(INPUT, code, false, code);
+        }
+
+        private IntentExecuteResponse recognized(String input, String bestCode, boolean confirm, String... candidateCodes) throws Exception {
             AIIntentConfig best = bestCode == null ? null : configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
             IntentMatchResult match = IntentMatchResult.builder()
                     .bestMatch(best)
                     // 识别给的名字不可信: 按钮名只能来自当前工厂配置
                     .topCandidates(Arrays.stream(candidateCodes).map(code -> IntentMatchResult.CandidateIntent.builder()
                             .intentCode(code).intentName("untrusted " + code).confidence(0.4).build()).toList())
-                    .confidence(0.42).matchMethod(IntentMatchResult.MatchMethod.LLM)
-                    .requiresConfirmation(true)
-                    .timingMs(best == null ? java.util.Map.of("purposeConfirmationOnly", 1L) : null)
+                    .confidence(confirm ? 0.42 : 0.9).matchMethod(IntentMatchResult.MatchMethod.LLM)
+                    .requiresConfirmation(confirm)
+                    .timingMs(!confirm ? java.util.Map.of("purposeReadOnly", 1L)
+                            : best == null ? java.util.Map.of("purposeConfirmationOnly", 1L) : null)
                     .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
                     .userInput(input)
                     .build();
@@ -350,6 +368,7 @@ class ClarificationCandidateEntryContractTest {
                     factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
             FactoryAnalysisTestMetadata.bindNamedFactories(sse);
             ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(sse, "intentPermissionGate", permissionGate);
             ReflectionTestUtils.setField(sse, "clarificationCandidateService", service);
             doAnswer(invocation -> {
                 events.add(new Object[]{invocation.getArgument(1), invocation.getArgument(2)});

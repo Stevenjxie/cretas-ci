@@ -408,6 +408,18 @@ class Orchestrator:
             return self._blocked_write_result(query, timing, t0, state, purpose)
         if not special:
             purpose = None
+        # A missing action signal is distinct from a model vote to clarify. Only
+        # a CURRENT request and the uniquely winning, classified read may proceed.
+        if (fallback is not None and fallback.hop == "intent_ask"
+                and purpose == RequestPurpose.CURRENT and fallback.intent in by_code
+                and not _is_write_row(by_code[fallback.intent])
+                and fallback.choice_probs.get(fallback.intent, 0.0) >= FallbackThresholds.from_env().unavailable_action_read
+                and is_unique_choice_winner(fallback.intent, fallback.choice_probs)):
+            fallback.outcome = "EXECUTE"
+            fallback.reason = "unavailable_action_confident_read"
+            # Python's catalog classifier is intentionally narrower than Java's
+            # declaration-aware tool registry. Require the Java read-only check.
+            timing["purposeReadOnly"] = 1
         if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
                 and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None
