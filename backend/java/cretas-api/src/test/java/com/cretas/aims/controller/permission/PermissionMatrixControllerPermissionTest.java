@@ -134,6 +134,7 @@ class PermissionMatrixControllerPermissionTest {
     void factorySuperAdminCannotReadThePlatformMatrix() throws Exception {
         User user = user(2003L, "factory_super_admin");
         when(userRepository.findById(2003L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(2003L, "F006")).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "system:read", "system:read_write"))
                 .thenReturn(true);
 
@@ -253,6 +254,7 @@ class PermissionMatrixControllerPermissionTest {
     void factorySuperAdminCannotWriteThePlatformTable() throws Exception {
         User user = user(2003L, "factory_super_admin");
         when(userRepository.findById(2003L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(2003L, "F006")).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "system:read_write")).thenReturn(true);
 
         mockMvc.perform(factoryActor(put(WRITE_URL), 2003L, "factory_super_admin")
@@ -267,6 +269,7 @@ class PermissionMatrixControllerPermissionTest {
     void permissionAdminWithSystemReadWriteCannotWriteEither() throws Exception {
         User admin = user(2004L, "permission_admin");
         when(userRepository.findById(2004L)).thenReturn(Optional.of(admin));
+        when(userRepository.findByIdAndFactoryId(2004L, "F006")).thenReturn(Optional.of(admin));
         when(permissionService.hasAnyPermission(admin, "system:read_write")).thenReturn(true);
 
         mockMvc.perform(factoryActor(put(WRITE_URL), 2004L, "permission_admin")
@@ -282,6 +285,7 @@ class PermissionMatrixControllerPermissionTest {
     void factoryTokenClaimingPlatformAdminRoleIsStillRejected() throws Exception {
         User user = user(2006L, "platform_admin");
         when(userRepository.findById(2006L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(2006L, "F006")).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "system:read_write")).thenReturn(true);
 
         mockMvc.perform(factoryActor(put(WRITE_URL), 2006L, "platform_admin")

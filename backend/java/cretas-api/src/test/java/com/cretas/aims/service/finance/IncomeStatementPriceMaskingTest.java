@@ -64,6 +64,7 @@ class IncomeStatementPriceMaskingTest {
         user.setFactoryId(FACTORY);
         user.setIsActive(true);
         when(users.findById(READER)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(READER, FACTORY)).thenReturn(Optional.of(user));
         when(permissions.hasPermission(user, "finance:read")).thenReturn(true);
         when(permissions.hasPermission(user, PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION))
                 .thenReturn(canViewAmounts);
