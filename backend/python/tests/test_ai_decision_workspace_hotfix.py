@@ -258,6 +258,31 @@ def test_action_pool_obeys_factory_route(prod_1357, monkeypatch, configured):
     assert [(a, m) for a, m, _, _ in inner.sent] == ([] if configured else llm_router._action_logprob_chain())
 
 
+@pytest.mark.parametrize("missing", [False, True])
+def test_action_pool_usage_logged_from_real_entry(prod_1357, monkeypatch, caplog, missing):
+    import logging
+    pair = ("aliyun_a_vl", "qwen4-35b-a3b")
+    class UsageInner(FakeInner):
+        async def post(self, *args, **kwargs):
+            response = await super().post(*args, **kwargs)
+            if missing and response.status_code == 200:
+                body = response.json()
+                body.pop("usage", None)
+                return _resp(200, body, str(response.request.url))
+            return response
+    prod_1357(UsageInner(up={pair}))
+    monkeypatch.setattr(llm_router, "_action_logprob_chain", lambda: [pair])
+    caplog.set_level(logging.INFO, logger=llm_router.__name__)
+    token = llm_router._ACTION_LOGPROB_CONTEXT.set(True)
+    try:
+        asyncio.run(llm_router.call_chain(llm_router.SLOT.DECISION, {"messages": [{"role": "user", "content": "test"}], "logprobs": True}, free_decision_logprobs_only=True))
+    finally:
+        llm_router._ACTION_LOGPROB_CONTEXT.reset(token)
+    lines = [r.message for r in caplog.records if "ACTION_POOL_USAGE" in r.message]
+    expected = "usage=missing" if missing else "prompt_tokens=10 completion_tokens=1"
+    assert len(lines) == 1 and expected in lines[0] and "account=aliyun_a_vl model=qwen4-35b-a3b" in lines[0]
+
+
 # ======================================================================
 # AI-DECISION-HOTFIX2-1130: 动作题不再问工作空间, 只走 DECISION logprobs 链
 # ======================================================================

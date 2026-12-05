@@ -3296,6 +3296,16 @@ async def _call_chain_attempts(
                     continue
                 _cb_record_success(cb_key)
                 _quota_record_success(cb_key)
+                if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _ACTION_ONLY_PAIRS:
+                    usage = body_json.get("usage")
+                    if (isinstance(usage, dict) and all(
+                        type(usage.get(k)) is int and usage[k] >= 0
+                        for k in ("prompt_tokens", "completion_tokens")
+                    )):
+                        logger.info("ACTION_POOL_USAGE account=%s model=%s prompt_tokens=%d completion_tokens=%d",
+                                    account, model, usage["prompt_tokens"], usage["completion_tokens"])
+                    else:
+                        logger.info("ACTION_POOL_USAGE account=%s model=%s usage=missing", account, model)
                 _log_cache_and_record_budget(slot.value, account, model, body_json)
                 logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model}")
                 _note_served(account, model)
