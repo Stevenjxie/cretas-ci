@@ -1627,10 +1627,54 @@ class StreamTurnCollectorEntryParityContractTest {
         assertThat(executed.streamRuns()).as("/execute 跑的是流式管线 (一次)").isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @CsvSource({"EXECUTE,true,false", "STREAM,true,false", "EXECUTE,false,false", "STREAM,false,false",
+            "EXECUTE,true,true", "STREAM,true,true"})
+    void clarificationChecksDeniedTopWriteBeforeCandidates(Entry entry, boolean write, boolean allowed) throws Exception {
+        Harness h = new Harness(entry);
+        h.role = allowed ? "operator" : ROLE;
+        h.wireAccessModeFilter = true;
+        AIIntentConfig top = write
+                ? h.configService.getIntentByCode(FACTORY, REPORT_WORK_INTENT).orElseThrow() : h.readIntent;
+        top.setRequiredPermission(write ? "production:read_write" : "dashboard:read");
+        when(h.permissionGate.check(org.mockito.ArgumentMatchers.same(top), eq(USER), eq(h.role)))
+                .thenReturn(allowed ? IntentPermissionGate.PermissionCheck.allowed()
+                        : IntentPermissionGate.PermissionCheck.denied(top.getRequiredPermission()));
+        when(h.permissionGate.check(org.mockito.ArgumentMatchers.argThat(i -> i != top), eq(USER), eq(h.role)))
+                .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        h.recognizerAnswers(IntentMatchResult.builder().bestMatch(top).confidence(0.8)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true)
+                .questionType(QuestionType.OPERATIONAL_COMMAND)
+                .topCandidates(List.of(
+                        IntentMatchResult.CandidateIntent.builder().intentCode(top.getIntentCode()).confidence(0.8).build(),
+                        IntentMatchResult.CandidateIntent.builder().intentCode(INVENTORY_INTENT).confidence(0.6).build()))
+                .build());
+        h.build();
+        var filter = new com.cretas.aims.service.intent.IntentAccessModeFilter(
+                h.configService, new WriteGuardService(), h.toolRegistry);
+        ReflectionTestUtils.setField(h.sse, "clarificationCandidateService",
+                new ClarificationCandidateService(h.configService, h.permissionGate, filter, new WriteGuardService()));
+        IntentExecuteResponse response = h.send(IntentExecuteRequest.builder().userInput("处理工序任务").mode("OPERATE").build());
+        if (write && !allowed) {
+            assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(response.getMessage()).contains("你没有执行此操作的权限").doesNotContain("production:read_write");
+        } else {
+            assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+            if (!write) {
+                assertThat(response.getSuggestedActions()).extracting(IntentExecuteResponse.SuggestedAction::getActionName)
+                        .contains("库存报表");
+            }
+        }
+        verify(h.toolDispatch, org.mockito.Mockito.never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
+        verify(h.dynamicTools, org.mockito.Mockito.never()).trySkillRoute(anyString(), anyString(), any(), any());
+        verify(h.dynamicTools, org.mockito.Mockito.never()).tryExplicitSkillRouteForIntent(any(), anyString(), anyString(), any(), any());
+    }
+
     static final class Harness {
         static final Map<String, Object> MASKED = Map.of("unitPrice", "***");
 
         final Entry entry;
+        String role = ROLE;
         final AIIntentService recognizer = mock(AIIntentService.class);
         final IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
         final IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
@@ -1825,7 +1869,7 @@ class StreamTurnCollectorEntryParityContractTest {
 
         AuthenticatedActor actor() {
             return actorOverride != null ? actorOverride
-                    : new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE);
+                    : new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, role);
         }
 
         long recognitionCalls() {
@@ -1963,7 +2007,7 @@ class StreamTurnCollectorEntryParityContractTest {
             try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(actor())) {
                 build();
                 ReflectionTestUtils.invokeMethod(sse, "executeStreamAsync", mock(SseEmitter.class), FACTORY,
-                        request, USER, ROLE, new F006BossQuestionClient.Cancellation());
+                        request, USER, role, new F006BossQuestionClient.Cancellation());
                 List<Object> results = org.mockito.Mockito.mockingDetails(sse).getInvocations().stream()
                         .filter(i -> "sendSseEvent".equals(i.getMethod().getName())
                                 && ("result".equals(i.getArgument(1)) || "error".equals(i.getArgument(1))))
@@ -1977,7 +2021,7 @@ class StreamTurnCollectorEntryParityContractTest {
 
         IntentExecuteResponse sendThroughFacade(IntentExecuteRequest request) throws Exception {
             try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(actor())) {
-                return facade().execute(FACTORY, request, USER, ROLE);
+                return facade().execute(FACTORY, request, USER, role);
             }
         }
 

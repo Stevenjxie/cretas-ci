@@ -141,11 +141,11 @@ public class ClarificationCandidateService {
      * 2026-11-16 复跑: sales_manager 问「哪个产品毛利率最高」候选全被财务权限滤掉, 只得到「重新描述」。
      */
     Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole, String mode) {
-        String[] topPermissionDenial = new String[2];
+        String[] topPermissionDenial = new String[1];
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if ((noBusinessChoice || topPermissionDenial[1] != null) && topPermissionDenial[0] != null) {
+        if (noBusinessChoice && topPermissionDenial[0] != null) {
             return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
@@ -231,15 +231,6 @@ public class ClarificationCandidateService {
                             || !FrontlineReadAudience.offeredTo(code, userRole)) {
                         if (topRanked && denial.isPresent() && denial.get().permission()) {
                             topPermissionDenial[0] = denial.get().message();
-                            // Only the actual recognizer top, never a later configured candidate.
-                            boolean recognizedTop = candidates.get(0) == candidate
-                                    && (matchResult.getBestMatch() == null
-                                        || code.equals(matchResult.getBestMatch().getIntentCode()));
-                            if (topPermissionDenial.length > 1 && recognizedTop
-                                    && (accessModeFilter != null ? accessModeFilter.isWriteIntent(config)
-                                        : writeGuardService.isWriteIntent(config))) {
-                                topPermissionDenial[1] = code;
-                            }
                         }
                         continue;
                     }
