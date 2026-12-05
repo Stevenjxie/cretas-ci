@@ -106,6 +106,29 @@ async def test_planner_audit_record_and_hit_log(provider, analysis_cache, caplog
 
 
 @pytest.mark.asyncio
+async def test_no_factory_does_not_emit_unsalted_question_hash(provider, analysis_cache, caplog, monkeypatch):
+    question = "看产量 confidential SKU"
+    unsalted_hash = hashlib.sha256(json.dumps([None, question], ensure_ascii=False,
+                                              separators=(",", ":")).encode()).hexdigest()[:12]
+    stored_values = []
+    original_store = analysis_result_cache.analysis_result.store
+
+    async def capture_store(self, value):
+        stored_values.append(value)
+        await original_store(self, value)
+
+    monkeypatch.setattr(analysis_result_cache.analysis_result, "store", capture_store)
+    with caplog.at_level(logging.INFO, logger=conversation.__name__):
+        await conversation.plan(question, CATALOG)
+    assert stored_values
+    assert unsalted_hash not in caplog.text
+    assert unsalted_hash not in json.dumps(stored_values, ensure_ascii=False)
+    assert stored_values[0]["questionHash"] == "no-factory"
+    assert "question_hash=no-factory" in caplog.text
+    assert not await _records(analysis_cache)
+
+
+@pytest.mark.asyncio
 async def test_legacy_planner_record_remains_a_hit(provider, analysis_cache, caplog):
     await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
     field, record = next(iter((await _records(analysis_cache)).items()))

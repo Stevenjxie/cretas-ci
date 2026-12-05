@@ -279,8 +279,9 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
     }, prompt_version=PLANNER_PROMPT_VERSION, model_version=PLANNER_MODEL_VERSION, question=question)
     # Hash the normalized question with the tenant to prevent cross-factory correlation.
     audit_factory = factory_id or (cache_scope.factory if cache_scope else None)
-    question_hash = hashlib.sha256(json.dumps([audit_factory, question], ensure_ascii=False,
-                                             separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+    question_hash = (hashlib.sha256(json.dumps([audit_factory, question], ensure_ascii=False,
+                                              separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+                     if audit_factory else "no-factory")
     audit = {"catalogSize": len(catalog), "shortlistSize": None, "effectiveLimit": None}
 
     def log_plan(event, selected, mode, metadata):
