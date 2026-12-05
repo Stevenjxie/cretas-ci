@@ -2,7 +2,8 @@ import type { ModuleName } from '@/store/modules/permission';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 import { processChecksRoles, processChecksTitle } from '@/router/processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from '@/router/sampleConsumptions';
-import { productCostTitle, systemRuntimeLogTitle } from '@/i18n/navigation';
+import { costSummaryTitle, productCostTitle, systemRuntimeLogTitle } from '@/i18n/navigation';
+import { COST_SUMMARY_PATH, COST_PRODUCT_PATH } from '@/router/costPagePaths';
 // 菜单配置
 export interface MenuItem {
   path: string;
@@ -53,6 +54,8 @@ const FACTORY_ASSEMBLY_ROLES = ['platform_admin'];
 // 财务主管专用菜单 - 简化版
 // WS4: 财务看板/财务分析/销售分析 合并为单一「经营分析」hub (财务/销售/趋势/KPI tab)。
 export const financeManagerMenu: MenuItem[] = [
+  { path: COST_SUMMARY_PATH, title: costSummaryTitle, icon: 'Tickets', module: 'analytics' },
+  { path: COST_PRODUCT_PATH, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
   { path: '/analytics/ai-reports', title: 'AI经营报告', icon: 'Document', module: 'analytics', hideForFactoryTypes: ['RESTAURANT', 'LOGISTICS'] },
   {
     path: '/workflow', title: '个人 OA', icon: 'Checked', module: 'dashboard',

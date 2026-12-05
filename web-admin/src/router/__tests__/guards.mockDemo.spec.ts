@@ -33,7 +33,9 @@ const permState = {
 };
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => permState }));
 
-import { setupRouterGuards } from '../guards';
+import { setupRouterGuards, isPathAllowedForRole, ROLE_PATH_WHITELIST } from '../guards';
+import { COST_PRODUCT_PATH, COST_SUMMARY_PATH } from '../costPagePaths';
+import { financeManagerMenu } from '@/components/layout/menuConfig';
 import realRouter from '../index';
 
 describe('factory indicator daily entry', () => {
@@ -50,6 +52,44 @@ describe('factory indicator daily entry', () => {
     const denied = makeRouter([path]);
     await denied.push(path);
     expect(denied.currentRoute.value.path).toBe('/403');
+  });
+});
+
+describe('cost page access parity', () => {
+  it('keeps the path and module gates equal for the existing roles', () => {
+    // All constrained roles and a representative unconstrained role cover the
+    // whole path-whitelist domain, including roles added later.
+    const roles = [...Object.keys(ROLE_PATH_WHITELIST), '__unrestricted_role__'];
+    const summary = realMetaOf(COST_SUMMARY_PATH);
+    const product = realMetaOf(COST_PRODUCT_PATH);
+    expect(product.module).toBe(summary.module);
+    expect(product.roles).toEqual(summary.roles);
+    for (const key of ['requiresAuth', 'modulesAny', 'modulesAll', 'restaurantRoles', 'hideForFactoryTypes']) {
+      expect(product[key]).toEqual(summary[key]);
+    }
+    for (const role of roles) {
+      expect(isPathAllowedForRole(role, COST_PRODUCT_PATH)).toBe(isPathAllowedForRole(role, COST_SUMMARY_PATH));
+    }
+  });
+
+  it('shows both finance entries and lets finance through both real route guards', async () => {
+    authState.currentRole = 'finance_manager';
+    permState.canAccess.mockReturnValue(true);
+    for (const path of [COST_SUMMARY_PATH, COST_PRODUCT_PATH]) {
+      const entry = financeManagerMenu.find((item) => item.path === path);
+      expect(entry?.module).toBe(realMetaOf(path).module);
+      const router = makeRouter([path]);
+      await router.push(path);
+      expect(router.currentRoute.value.path).toBe(path);
+    }
+  });
+
+  it('denies the product page when analytics access is absent', async () => {
+    authState.currentRole = 'quality_manager';
+    permState.canAccess.mockReturnValue(false);
+    const router = makeRouter([COST_PRODUCT_PATH]);
+    await router.push(COST_PRODUCT_PATH);
+    expect(router.currentRoute.value.path).toBe('/403');
   });
 });
 

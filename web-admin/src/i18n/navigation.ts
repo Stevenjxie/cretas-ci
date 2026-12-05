@@ -9,6 +9,9 @@ export const systemRuntimeLogTitle = `${menu.system_operations} · ${menu.activi
 const productCostLabel = menu.cost_by_product;
 if (typeof productCostLabel !== 'string') throw new Error('Missing nav.menu.cost_by_product');
 export const productCostTitle: string = productCostLabel;
+const costSummaryLabel = menu.cost_summary;
+if (typeof costSummaryLabel !== 'string') throw new Error('Missing nav.menu.cost_summary');
+export const costSummaryTitle: string = costSummaryLabel;
 
 export function navigationLabel(title: string): string {
   if (title === systemRuntimeLogTitle) {

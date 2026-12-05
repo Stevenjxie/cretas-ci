@@ -7,7 +7,7 @@ import ProductCostByProduct from '../ProductCostByProduct.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('@/api/request', () => api);
-vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', currentRole: 'finance_manager' }) }));
 
 describe('按产品成本页面', () => {
   it('loads the production catalog and updates visible labels when the locale changes', async () => {

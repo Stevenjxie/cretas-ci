@@ -94,6 +94,22 @@ describe('sidebar filteredMenu — reactivity (WS6, no manual refresh)', () => {
     setActivePinia(createPinia());
   });
 
+  it('shows both cost entries for finance and hides them from quality without analytics', async () => {
+    const auth = useAuthStore();
+    const perm = usePermissionStore();
+    const menu = buildFilteredMenu();
+    const paths = (items: MenuItem[]): string[] => items.flatMap(item => [item.path, ...paths(item.children || [])]);
+    auth.setUser(factoryUser('finance_manager'));
+    perm.setRole('finance_manager', 'F001', 'FACTORY');
+    await nextTick();
+    expect(paths(menu.value)).toEqual(expect.arrayContaining(['/production-analytics/cost-summary', '/production-analytics/cost-by-product']));
+    auth.setUser(factoryUser('quality_manager'));
+    perm.setRole('quality_manager', 'F001', 'FACTORY');
+    await nextTick();
+    expect(paths(menu.value)).not.toContain('/production-analytics/cost-summary');
+    expect(paths(menu.value)).not.toContain('/production-analytics/cost-by-product');
+  });
+
   it('re-evaluates when permission role changes after first evaluation (no remount)', async () => {
     const auth = useAuthStore();
     const perm = usePermissionStore();
