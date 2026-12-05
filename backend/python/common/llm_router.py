@@ -242,6 +242,9 @@ _REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 25)  # 11-25 复审(B467): A、C 
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
 _REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 25)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
+    ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms",
+    ("aliyun_c_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 409/538 ms",
+    ("aliyun_b_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 504/559 ms",
     # ── 2026-11-12 新增(付费, owner 授权), 本机评测密钥 + 合成内容, 走生产管线
     #    (call_chain → _apply_slot_params → 适配层), 详见 PR 描述「探针」表 ──
     ("anthropic", "claude-haiku-5-5"): "ok 200 ×3/槽: chat 1.08s / insights 1.11s / reasoning 1.09s / chart·mapper 0.95·0.89s 合法 JSON / vl 0.96s 三标签全对 / 工具调用 0.93s / 流式首字 1.02s; decision 细选无 logprobs(按设计明确失败)",
@@ -338,6 +341,9 @@ _VISION_VERIFIED: Dict[Tuple[str, str], str] = {
 # 探针: max_tokens=1 + logprobs/top_logprobs=5 + 前缀续写「答案：」(partial),
 # 关思考, 4 选项字母题, 每组合 5 次, prod 服务器本机经各账号自己的 key。
 _LOGPROB_VERIFIED: Dict[Tuple[str, str], str] = {
+    ("aliyun_a_vl", "qwen4-35b-a3b"): "Steve 12-05 定直接用，未做题量评测；到期 2027-03-05",
+    ("aliyun_c_vl", "qwen4-35b-a3b"): "Steve 12-05 定直接用，未做题量评测；到期 2027-03-05",
+    ("aliyun_b_vl", "qwen4-35b-a3b"): "Steve 12-05 允许先兜底；B 免费额度，非不限量；未做题量评测；到期 2027-03-05",
     # 2026-11-12: OpenAI 推理型号(gpt-5.4-*)在 max_completion_tokens=1 下 400(推理 token 占预算),
     #    gpt-6-luna 直接 400「logprobs not supported」; Claude 没有 logprobs。只有 gpt-4.1-mini 合格。
     #    意图细选的主路径已改成 Luna Decisions(原生全选项概率, 见 `call_openai_decision`),
@@ -366,6 +372,9 @@ _LOGPROB_VERIFIED: Dict[Tuple[str, str], str] = {
 }
 # 链序(人写): 快且稳的在前。只有同时在 `_LOGPROB_VERIFIED` 里的才进池。
 _LOGPROB_ORDER: List[Tuple[str, str]] = [
+    ("aliyun_a_vl", "qwen4-35b-a3b"),
+    ("aliyun_c_vl", "qwen4-35b-a3b"),
+    ("aliyun_b_vl", "qwen4-35b-a3b"),
     ("openai", "gpt-4.1-mini"),
     ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
@@ -403,6 +412,13 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
     },
 }
 
+# Action-only free-quota pairs; never enter a general slot chain.
+_ACTION_ONLY_PAIRS = {
+    ("aliyun_a_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
+    ("aliyun_c_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
+    ("aliyun_b_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
+}
+
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
 #   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
 # 形状: ③④ 在 `_LOGPROB_VERIFIED` 里, 读首 token logprobs 的调用(qwen_act / choose_qwen)只用它们;
@@ -419,10 +435,11 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
 
 #: B 账号的逻辑名(含旧名 aliyun_b); 计费闸对它们只认 `DECISION_ALIYUN_ALLOWLIST["aliyun_b_vl"]`。
 _B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
+_ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", default=False)
 
 
 def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
-    return pair[1] in DECISION_ALIYUN_ALLOWLIST.get(pair[0], {})
+    return pair[1] in DECISION_ALIYUN_ALLOWLIST.get(pair[0], {}) or pair in _ACTION_ONLY_PAIRS
 
 
 def _decision_pool() -> List[Tuple[str, str]]:
@@ -526,6 +543,7 @@ _ALIYUN_FREE_QUOTA = {
     for model, (category, expiry) in models.items()
     if category == "compatible"
 }
+_ALIYUN_FREE_QUOTA.update(_ACTION_ONLY_PAIRS)
 
 
 def _validate_free_quota_chain(source: str, pairs: List[Tuple[str, str]]) -> None:
@@ -1027,6 +1045,8 @@ def _refuse_reason(account: str, model: str,
         if is_paid_denied(model):
             return "paid_denylist"
         policy = DECISION_ALIYUN_ALLOWLIST.get(account, {}).get(model)
+        if policy is None and (account, model) in _ACTION_ONLY_PAIRS:
+            policy = ("compatible", _ACTION_ONLY_PAIRS[(account, model)])
         if policy is None:
             return "not_allowlisted"
         if policy[0] == "workspace":
@@ -1891,13 +1911,22 @@ _NO_TEXT_TAIL_SLOTS: frozenset = frozenset({SLOT.VL, SLOT.WAREHOUSE_VL, SLOT.DEC
 _FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in _ALIYUN_FREE_QUOTA)
 
 
+def _action_logprob_chain() -> List[Tuple[str, str]]:
+    # B qwen4 免费额度；路由不发 free-tier-only 标志，是否超额扣费取决于控制台「免费额度用完即停」，Steve 确认前默认关。
+    enabled = os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1"
+    pool = [p for p in _LOGPROB_ORDER if p in _ACTION_ONLY_PAIRS
+            and (p[0] not in _B_ACCOUNT_NAMES or enabled)]
+    logger.info("ACTION_LOGPROB_POOL pairs=%s", pool)
+    return pool
+
+
 def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     """一个槽的最终链 = 阿里云 + 本地的基础链(排序见 `_sort_base_entries`) → 本地优先的槽把本地挪到链头
     → 付费两家(仅可选启用时)追加在最后。2026-11-12 Steve 定的格局, 见 `_PAID_ACCOUNTS` / `_LOCAL_FIRST_SLOTS`。"""
     entries = list(_SLOT_POOLS[slot])
     if slot not in _NO_TEXT_TAIL_SLOTS:
         entries += _TEXT_TAIL
-    entries = [p for p in entries if p[0] not in _DISABLED_ACCOUNTS]
+    entries = [p for p in entries if p[0] not in _DISABLED_ACCOUNTS and p not in _ACTION_ONLY_PAIRS]
     paid = [p for p in entries if p[0] in _PAID_ACCOUNTS]
     base = [p for p in entries if p[0] not in _PAID_ACCOUNTS]
     # 2026-11-25 (B467): 免费额度模型按池里写的顺序排在前面, 不按到期日重排 —— 同一型号先 A 后 C,
@@ -3082,11 +3111,17 @@ async def _call_chain_attempts(
         # Optional account-filter override (legacy callers pass account names).
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
     if free_decision_logprobs_only:
-            # The combo fallback can only read probabilities from verified free-quota pairs.
+        if _ACTION_LOGPROB_CONTEXT.get():
+            slot_chain = _action_logprob_chain()
+            # Action is restricted to Steve's three approved backup pairs.
+            # The registry and expiry gates still run for every call.
+        else:
+            slot_chain = [p for p in slot_chain if p not in _ACTION_ONLY_PAIRS]
+        # The combo fallback can only read probabilities from verified free-quota pairs.
         # Apply this after the level override so a DB pool cannot widen the scope.
         slot_chain = [
             pair for pair in slot_chain
-            if pair[0] in _FREE_QUOTA_ACCOUNTS and pair in _LOGPROB_VERIFIED
+            if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _ACTION_ONLY_PAIRS)) and pair in _LOGPROB_VERIFIED
             and _SAFE_MODELS.get(pair) is not None
         ]
     if not slot_chain:
@@ -3602,9 +3637,10 @@ _ALIYUN_DECISION_URL_ENVS: Dict[Tuple[str, str], str] = {
     ALIYUN_B_DECISION_PAIR: ALIYUN_B_DECISION_URL_ENV,
     ALIYUN_DECISION_PAIR: ALIYUN_DECISION_URL_ENV,
 }
-#: 实测 8 并发即 429「Allocated quota exceeded」, 2 并发 + 间隔全成功 ⇒ 每个 worker 同时最多 2 个请求。
+#: 2026-12-05 B 工作区 2/4/8 并发各 20 次无 429, p95 189/185/195 ms; 每 worker 默认 8。
 ALIYUN_DECISION_MAX_INFLIGHT_ENV = "LLM_ALIYUN_DECISION_MAX_INFLIGHT"
 _ALIYUN_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
+_ALIYUN_C_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 
 
 def _aliyun_decision_pair_enabled(pair: Tuple[str, str]) -> bool:
@@ -3626,9 +3662,9 @@ def _aliyun_decision_semaphore() -> asyncio.Semaphore:
     sem = _ALIYUN_DECISION_SEMAPHORES.get(id(loop))
     if sem is None:
         try:
-            n = max(1, int((os.getenv(ALIYUN_DECISION_MAX_INFLIGHT_ENV) or "2").strip() or 2))
+            n = max(1, int((os.getenv(ALIYUN_DECISION_MAX_INFLIGHT_ENV) or "8").strip() or 8))
         except ValueError:
-            n = 2
+            n = 8
         sem = asyncio.Semaphore(n)
         _ALIYUN_DECISION_SEMAPHORES.clear()  # 旧循环的锁不再有用
         _ALIYUN_DECISION_SEMAPHORES[id(loop)] = sem
@@ -3697,7 +3733,7 @@ async def _call_aliyun_decision_pair(
     接口不认问题级说明字段, 规则只能写进选项说明(实测)。
 
     失败一律抛 :class:`LLMChainExhausted`(调用方走下一跳), ⛔ 不编概率、不默认第一项。
-    护栏与 Luna 同一套: `_refuse_reason` / 熔断 / 额度跳过 / 空 key; 外加每 worker 并发上限(默认 2)。
+    护栏与 Luna 同一套: `_refuse_reason` / 熔断 / 额度跳过 / 空 key; 外加 B 每 worker 并发上限(默认 8), 满载立即回退。
     429 = 限流: 进熔断(连续 2 次 → 60 秒跳过); 带额度耗尽特征的 403/429 → 长跳过(`_is_quota_exhausted`)。
     ``timeout`` 含排队等并发名额的时间。
     """
@@ -3717,7 +3753,7 @@ async def _call_aliyun_decision_pair(
         raise LLMChainExhausted(slot_label, [f"{cb_key}: {refuse}"])
     if _cb_should_skip(cb_key):
         raise LLMChainExhausted(slot_label, [f"{account}: cb_open"])
-    if _quota_should_skip(cb_key):
+    if pair != ALIYUN_B_DECISION_PAIR and _quota_should_skip(cb_key):
         raise LLMChainExhausted(slot_label, [f"{cb_key}: quota_skip"])
     _base_url, api_key = _provider_config(account)
     if not api_key:
@@ -3741,12 +3777,27 @@ async def _call_aliyun_decision_pair(
                 "questions": {name: {"type": "choice", "criteria": {v: d for v, d in choices}}}}
 
         async def _send():
-            async with _aliyun_decision_semaphore():
+            if pair != ALIYUN_B_DECISION_PAIR:
+                loop_id = id(asyncio.get_running_loop())
+                sem_c = _ALIYUN_C_DECISION_SEMAPHORES.get(loop_id)
+                if sem_c is None:
+                    _ALIYUN_C_DECISION_SEMAPHORES.clear()
+                    sem_c = _ALIYUN_C_DECISION_SEMAPHORES[loop_id] = asyncio.Semaphore(2)
+                async with sem_c:
+                    return await client.post(url, headers=_auth_headers(account, api_key), json=body,
+                                             timeout=httpx.Timeout(timeout))
+            sem = _aliyun_decision_semaphore()
+            if sem.locked():
+                raise LLMChainExhausted(slot_label, [f"{cb_key}: busy"])
+            await sem.acquire()
+            try:
                 return await client.post(url, headers=_auth_headers(account, api_key), json=body,
                                          timeout=httpx.Timeout(timeout))
+            finally:
+                sem.release()
         try:
             resp = await asyncio.wait_for(_send(), timeout=timeout)
-        except EgressRedactionError:
+        except (EgressRedactionError, LLMChainExhausted):
             raise
         except asyncio.TimeoutError:
             _cb_record_failure(cb_key)
@@ -3755,6 +3806,9 @@ async def _call_aliyun_decision_pair(
             _cb_record_failure(cb_key)
             raise LLMChainExhausted(slot_label, [f"{cb_key}: {type(e).__name__}"])
         if not (200 <= resp.status_code < 300):
+            if pair == ALIYUN_B_DECISION_PAIR and (resp.status_code == 403 or _is_quota_exhausted(resp.status_code, resp.text)):
+                logger.error("B_DECISION_QUOTA_ALERT status=%s", resp.status_code)
+                raise LLMChainExhausted(slot_label, [f"{cb_key}: quota {resp.status_code}"])
             _cb_record_failure(cb_key)
             if _is_quota_exhausted(resp.status_code, resp.text):
                 _quota_record_exhausted(cb_key)

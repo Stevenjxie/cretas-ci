@@ -516,13 +516,16 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
     slot = llm_router.SLOT.DECISION
     paid = ("openai", "gpt-4.1-mini")
     anthropic = ("anthropic", "claude-haiku-5-5")
-    # AI-DECISION-HOTFIX-1130: 读概率回落只剩白名单里的 ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017
-    # (变量名沿用: allowed_a = 链头那一对, allowed_c = 下一对)。
-    allowed_a = ("aliyun_b_vl", "qwen4-max")
-    allowed_c = ("aliyun_b_vl", "deepseek-v4.1-flash-1017")
+    # 读概率回落使用生产验证顺序的前两对 A/C。
+    allowed_a, allowed_c = llm_router._LOGPROB_ORDER[:2]
+    assert ("aliyun_b_vl", "qwen4-max") not in llm_router._LOGPROB_ORDER
+    assert ("aliyun_b_vl", "deepseek-v4.1-flash-1017") not in llm_router._LOGPROB_ORDER
     unverified = ("aliyun_c_vl", "kimi-k3.1-pro")
     pool = llm_router._build_chain(slot)
-    assert {paid, anthropic, allowed_a, allowed_c} <= set(pool)
+    assert {paid, anthropic} <= set(pool)
+    assert {allowed_a, allowed_c} <= set(llm_router._action_logprob_chain())
+    assert all(llm_router._refuse_reason(*pair) is None for pair in (allowed_a, allowed_c))
+    assert not {allowed_a, allowed_c} & set(pool)
     assert all(llm_router._refuse_reason(*pair) is None for pair in (paid, anthropic, unverified))
     monkeypatch.setitem(llm_router.SLOT_MODELS, slot, pool)
     if configured:
@@ -561,8 +564,11 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
     excluded = {"/".join(pair) for pair in (paid, anthropic, unverified)}
     assert excluded.isdisjoint(quota_checks)
     if has_free_quota:
-        assert sent == [(*allowed_c, "act"), (*allowed_c, "intent")]
-        assert result.hop == "qwen_only" and result.intent == CODES[0]
+        assert sent == [(*allowed_c, "act")]
+        assert not any(model == "qwen4-35b-a3b" and kind == "intent" for _, model, kind in sent)
+        assert result.intent is None
+        assert result.hop == "buttons"
+        assert "qwen_intent" in result.failures and "qwen_act" not in result.failures
     else:
         assert sent == []
         assert result.hop == "buttons" and result.reason == "no_model_signal"
@@ -718,3 +724,120 @@ def test_semantic_read_prototype_uses_the_production_rule():
         sys.path.remove(str(here))
     assert nogen_pipeline.decide_v3 is fc.decide_v3
     assert nogen_pipeline.CLARIFY_RULES is fc.CLARIFY_RULES and nogen_pipeline.ACT_TEXT is fc.ACT_TEXT
+
+
+def test_luna_success_calls_luna_once_and_never_calls_b(monkeypatch, _isolate):
+    """The real orchestrator must never enter the combo after a Luna success."""
+    calls = {'luna': 0, 'b': 0}
+    monkeypatch.setattr(llm_router, 'decision_choice_enabled', lambda: True)
+    monkeypatch.setattr(llm_router, 'aliyun_decision_enabled', lambda: True)
+
+    async def luna(messages, choices, **kwargs):
+        calls['luna'] += 1
+        return {v: (0.95 if d.startswith('ORDER_LIST：') else 0.0) for v, d in choices}
+
+    async def b(*args, **kwargs):
+        calls['b'] += 1
+        raise AssertionError('Luna succeeded, so B must not be called')
+
+    monkeypatch.setattr(llm_router, 'call_decision_choice', luna)
+    monkeypatch.setattr(llm_router, '_call_aliyun_decision_pair', b)
+    _run(ScriptedMatcher(act=NEW))
+    assert calls == {'luna': 1, 'b': 0}
+
+
+def test_combo_action_logprob_precedes_workspace(monkeypatch, _isolate):
+    calls = []
+    monkeypatch.setattr(llm_router, 'aliyun_decision_enabled', lambda: True)
+    async def pair(pair, state, choices, *, name, timeout):
+        calls.append((name, pair))
+        target = 'ORDER_LIST' if name == 'intent' else 'NEW_TASK'
+        return {v: (0.9 if v == target else 0.0) for v, _ in choices}
+    monkeypatch.setattr(llm_router, '_call_aliyun_decision_pair', pair)
+    matcher = ScriptedMatcher(act=NEW)
+    _run(matcher)
+    assert calls == [('intent', llm_router.ALIYUN_B_DECISION_PAIR)]
+    assert matcher.calls['act'] == 1
+
+
+def test_combo_action_logprob_failure_then_b_then_c(monkeypatch, _isolate):
+    calls = []
+    monkeypatch.setattr(llm_router, 'aliyun_decision_enabled', lambda: True)
+    async def pair(pair, state, choices, *, name, timeout):
+        calls.append((name, pair))
+        if name == 'intent' and pair == llm_router.ALIYUN_DECISION_PAIR:
+            return {v: (0.9 if v == 'ORDER_LIST' else 0.0) for v, _ in choices}
+        raise _boom('http 503')
+    monkeypatch.setattr(llm_router, '_call_aliyun_decision_pair', pair)
+    matcher = ScriptedMatcher(act=_boom('logprob failed'))
+    _run(matcher)
+    for name in ('intent', 'act'):
+        assert [pair for kind, pair in calls if kind == name] == list(llm_router.ALIYUN_DECISION_PAIRS)
+    assert matcher.calls['act'] == 1
+
+
+def test_decision_chain_rejects_b_chat_models_and_banned_models():
+    assert all(account not in llm_router._B_ACCOUNT_NAMES for account, _ in llm_router.ALIYUN_DECISION_PAIRS[1:])
+    assert [p for p in llm_router._action_logprob_chain() if p[0] in llm_router._B_ACCOUNT_NAMES] == []
+    assert llm_router._LOGPROB_ORDER[:2] == [('aliyun_a_vl', 'qwen4-35b-a3b'),
+                                             ('aliyun_c_vl', 'qwen4-35b-a3b')]
+    assert all(pair in llm_router._LOGPROB_VERIFIED for pair in llm_router._LOGPROB_ORDER)
+    for chain in llm_router.SLOT_MODELS.values():
+        assert all('qwen3.8-flash' not in model.lower() for _, model in chain)
+    assert all(not any(x in model.lower() for x in ('glm', 'kimi', 'qwen3.8-flash'))
+               for _, model in llm_router._LOGPROB_ORDER)
+
+
+def test_b_quota_alert_retries_next_call_ignoring_old_state(monkeypatch, aliyun_env, caplog):
+    monkeypatch.setenv('LLM_ALIYUN_DECISION_URL', URL)
+    monkeypatch.delenv(C_URL_ENV)
+    key = '/'.join(llm_router.ALIYUN_B_DECISION_PAIR)
+    monkeypatch.setattr(llm_router, '_quota_should_skip', lambda k: True)
+    strikes = []
+    monkeypatch.setattr(llm_router, '_quota_record_exhausted', strikes.append)
+    client = _Client([_Resp(403, {'message': 'quota exceeded'})])
+    _use(monkeypatch, client)
+    for _ in range(2):
+        with pytest.raises(llm_router.LLMChainExhausted):
+            asyncio.run(llm_router.call_aliyun_decision_choice('x', CHOICES))
+    assert len(client.sent) == 2
+    assert not strikes
+    assert sum('B_DECISION_QUOTA_ALERT' in record.message for record in caplog.records) == 2
+    assert all(record.levelname == 'ERROR' for record in caplog.records if 'B_DECISION_QUOTA_ALERT' in record.message)
+
+
+def test_b_busy_falls_through_to_c_without_waiting(monkeypatch, aliyun_env):
+    monkeypatch.setenv('LLM_ALIYUN_DECISION_URL', URL)
+    ok = _Resp(200, {'answers': {'intent': {'probabilities': {'ORDER_LIST': 0.8, NONE_KEY: 0.2}}}})
+    client = _Client([ok])
+    _use(monkeypatch, client)
+    async def check():
+        sem = llm_router._aliyun_decision_semaphore()
+        for _ in range(sem._value):
+            await sem.acquire()
+        try:
+            return await asyncio.wait_for(llm_router.call_aliyun_decision_choice('x', CHOICES), .5)
+        finally:
+            while sem.locked():
+                sem.release()
+    assert asyncio.run(check())['ORDER_LIST'] == .8
+    assert len(client.sent) == 1
+    assert client.sent[0][1]['Authorization'] == f'Bearer {C_KEY}'
+
+
+def test_action_logprob_missing_probabilities_tries_next_pair(monkeypatch, _isolate):
+    for name in ('A', 'C'):
+        monkeypatch.setenv(f'LLM_ALIYUN_{name}_API_KEY', 'test-key')
+    monkeypatch.setattr(llm_router, '_cb_should_skip', lambda _: False)
+    monkeypatch.setattr(llm_router, '_quota_should_skip', lambda _: False)
+    sent = []
+    class Client:
+        def __init__(self, account): self.account = account
+        async def post(self, url, headers=None, json=None, timeout=None):
+            sent.append((self.account, json['model']))
+            body = {'choices': [{'message': {'content': 'A'}}]} if self.account == 'aliyun_a_vl' else _act_body(NEW)
+            return _Resp(200, body)
+    monkeypatch.setattr(llm_router, '_client_for', Client)
+    result = asyncio.run(fc.qwen_act(DecisionMatcher(), '查订单', 'operator', []))
+    assert sent == [('aliyun_a_vl', 'qwen4-35b-a3b'), ('aliyun_c_vl', 'qwen4-35b-a3b')]
+    assert result['NEW_TASK'] == pytest.approx(.9)

@@ -160,8 +160,8 @@ def _assert_redacted(inner):
 
 
 def test_1357_luna_off_and_every_existing_aliyun_entry_403_lands_on_b_workspace(prod_1357):
-    """① 能答: 意图由 B 工作空间决策模型给出; 动作 (HOTFIX2) 只走 DECISION logprobs 链 ③ B qwen4-max, 不问工作空间。"""
-    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
+    """意图由 B 工作空间给出; 动作由动作池链头给出，不问工作空间。"""
+    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max"), ("aliyun_a_vl", "qwen4-35b-a3b")}))
     before = _hop("combo", "EXECUTE")
     res = _run()
     assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
@@ -177,8 +177,8 @@ def test_1357_luna_off_and_every_existing_aliyun_entry_403_lands_on_b_workspace(
 
 
 def test_b_workspace_down_falls_to_c_workspace(prod_1357):
-    """① 403 → ②: 同一句话, 意图由 C 工作空间给出, 顺序先 B 后 C; 动作走 logprobs 链 (HOTFIX2)。"""
-    inner = prod_1357(FakeInner(up={("aliyun_c_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")}))
+    """B 工作空间 403 后意图走 C，动作由动作池链头给出。"""
+    inner = prod_1357(FakeInner(up={("aliyun_c_vl", "workspace"), ("aliyun_b_vl", "qwen4-max"), ("aliyun_a_vl", "qwen4-35b-a3b")}))
     before = _hop("combo", "EXECUTE")
     res = _run()
     assert res.bestMatch is not None and res.bestMatch.intentCode == "INVENTORY_QUERY"
@@ -191,17 +191,17 @@ def test_b_workspace_down_falls_to_c_workspace(prod_1357):
 
 
 def test_both_workspaces_down_fall_in_order_to_b_qwen4_max(prod_1357):
-    """①② 都 403 → ③ B qwen4-max 读 logprobs (动作与选意图都由它给出); A/C 旧条目一条都不再发。"""
-    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "qwen4-max")}))
-    before = _hop("qwen_only", "EXECUTE") + _hop("qwen_only", "CLARIFY")
+    """两个工作空间不可用时动作走已验证池，已退役的 B 型号不被调用。"""
+    inner = prod_1357(FakeInner(up={("aliyun_a_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-max")}))
+    before = _hop("buttons", "CLARIFY")
     res = _run()
-    assert _hop("qwen_only", "EXECUTE") + _hop("qwen_only", "CLARIFY") == before + 1
-    assert res.bestMatch is not None and res.bestMatch.intentCode in CODES
+    assert _hop("buttons", "CLARIFY") == before + 1
+    assert res.bestMatch is None
     logprob_sends = [(a, m) for a, m, _u, body in inner.sent if m != "workspace" and body.get("logprobs")]
-    assert logprob_sends and logprob_sends[0] == ("aliyun_b_vl", "qwen4-max")
-    assert set(logprob_sends) <= {("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017")}
-    # 读 logprobs 的调用不会落到 A/C 旧条目, 也不会落到没有读概率实测的 kimi / qwen3.8-max-0902
-    assert not [a for a, m, _u, _b in inner.sent if m != "workspace" and a in ("aliyun_a_vl",) and m != "kimi-k3.1-pro"]
+    assert logprob_sends and logprob_sends[0] == llm_router._LOGPROB_ORDER[0]
+    assert set(logprob_sends) <= set(llm_router._LOGPROB_ORDER)
+    assert not set(logprob_sends) & {("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017")}
+    assert all("kimi" not in m and m != "qwen3.8-max-0902" for _a, m in logprob_sends)
     _assert_redacted(inner)
 
 
@@ -239,14 +239,15 @@ def _which(text):
 
 
 class Measured47(FakeInner):
-    """B 工作空间 + B qwen4-max 都能答; 动作题两边的分布照抄 47 实测。意图题仍由工作空间选 INVENTORY_QUERY。
+    """B 工作空间、A action pool 和 B qwen4-max 可答; 动作分布使用 47 实测夹具。意图仍由工作空间选 INVENTORY_QUERY。
 
     HOTFIX3: 照 47 16:07 日志, DECISION 链对目的题生成的 JSON 一律非法 (bad_request_purpose_json);
     ``purpose_ws_up=False`` 时工作空间对目的题也 403。
     """
 
     def __init__(self, purpose_ws_up=True):
-        super().__init__(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max")})
+        super().__init__(up={("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max"),
+                             ("aliyun_a_vl", "qwen4-35b-a3b")})
         self.purpose_ws_up, self.truncated = purpose_ws_up, 0
 
     async def post(self, url, *, json=None, headers=None, timeout=None, **kw):
@@ -350,9 +351,24 @@ def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, 
     assert not [n for _a, _u, n in sends if n == "act"], "动作题发到了工作空间"
     acts = [(a, m) for a, m, _u, b in inner.sent
             if m != "workspace" and b.get("logprobs") and ACT_QUESTION in str(b["messages"])]
-    assert acts and acts[0] == ("aliyun_b_vl", "qwen4-max")
+    assert acts and acts[0] == llm_router._LOGPROB_ORDER[0] and acts[0][1] != "workspace" and (acts[0][0] != "aliyun_b_vl" or acts[0][1] == llm_router.ALIYUN_B_DECISION_PAIR[1])
     # HOTFIX3: 目的题问到了 B 工作空间 (它答出了目的, 截断 JSON 的 DECISION 链不再是唯一来源)
     assert ("aliyun_b_vl", B_URL, "purpose") in sends
+
+
+@pytest.mark.parametrize("switch", ["0", "1"])
+@pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
+@pytest.mark.parametrize("query", [case[0] for case in CASES[:3]], ids=CASE_IDS[:3])
+def test_hotfix2_pool_unavailable_workspace_clarifies_ordinary_reads(prod_1357, monkeypatch, entry, query, switch):
+    monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", switch)
+    inner = Measured47()
+    inner.up = {(a, m) for a, m in inner.up if m == "workspace"}
+    inner = prod_1357(inner)
+    before = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
+    ENTRIES[entry](query, monkeypatch)
+    assert _hop("combo", "CLARIFY") == before["CLARIFY"] + 1
+    assert _hop("combo", "EXECUTE") == before["EXECUTE"]
+    assert ("aliyun_b_vl", B_URL, "act") in _workspace_sends(inner)
 
 
 def test_hotfix3_purpose_comes_from_workspace_when_decision_chain_json_is_truncated(prod_1357):
@@ -383,3 +399,65 @@ def test_hotfix3_purpose_workspace_and_chain_both_fail_reports_unavailable(prod_
     assert seen == [None] * len(seen), seen
     assert inner.truncated >= 1  # DECISION 链确实被问到并返回了截断 JSON
     assert [u for _a, u, n in _workspace_sends(inner) if n == "purpose"][:2] == [B_URL, C_URL]
+
+
+def test_b_free_quota_action_third_hop_and_skip(prod_1357, monkeypatch):
+    monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", "1")
+    pairs = [(f"aliyun_{a}_vl", "qwen4-35b-a3b") for a in ("a", "c", "b")]
+    assert llm_router._action_logprob_chain() == pairs
+    inner = prod_1357(FakeInner(up={pairs[2], ("aliyun_b_vl", "workspace")}))
+    monkeypatch.setattr(llm_router, "_quota_should_skip", lambda key: key in {"/".join(p) for p in pairs[:2]})
+    before = _hop("combo", "EXECUTE")
+    res = _run()
+    assert res.bestMatch is not None and not res.requiresConfirmation
+    assert _hop("combo", "EXECUTE") == before + 1
+    assert [(a, m) for a, m, _, body in inner.sent if body.get("logprobs")] == [pairs[2]]
+    assert not any(name == "act" for _, _, name in _workspace_sends(inner))
+
+
+def test_b_free_quota_exhausted_records_skip_then_workspace(prod_1357, monkeypatch):
+    monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", "1")
+    pairs = [(f"aliyun_{a}_vl", "qwen4-35b-a3b") for a in ("a", "c", "b")]
+    inner = prod_1357(FakeInner(up={("aliyun_b_vl", "workspace")}))
+    recorded = []
+    monkeypatch.setattr(llm_router, "_quota_should_skip", lambda key: key in {"/".join(p) for p in pairs[:2]})
+    monkeypatch.setattr(llm_router, "_quota_record_exhausted", recorded.append)
+    _run()
+    assert "/".join(pairs[2]) in recorded
+    assert any(name == "act" and a == "aliyun_b_vl" for a, _, name in _workspace_sends(inner))
+
+
+def test_action_pool_switch_default_and_on(monkeypatch, caplog):
+    monkeypatch.delenv("LLM_ACTION_POOL_B_QWEN4", raising=False)
+    expected = [(f"aliyun_{a}_vl", "qwen4-35b-a3b") for a in ("a", "c", "b")]
+    assert llm_router._action_logprob_chain() == expected[:2]
+    monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", "1")
+    with caplog.at_level("INFO", logger="common.llm_router"):
+        assert llm_router._action_logprob_chain() == expected
+    assert "ACTION_LOGPROB_POOL" in caplog.text
+    assert all(p not in llm_router._build_chain(slot) for slot in llm_router.SLOT for p in expected)
+
+
+def test_action_only_excluded_from_injected_decision_pool(monkeypatch):
+    pairs = list(llm_router._ACTION_ONLY_PAIRS)
+    monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.DECISION,
+                        list(llm_router._SLOT_POOLS[llm_router.SLOT.DECISION]) + pairs)
+    assert all(pair not in llm_router._build_chain(llm_router.SLOT.DECISION) for pair in pairs)
+
+
+@pytest.mark.parametrize('switch', ['0', '1'])
+@pytest.mark.parametrize('workspace_up', [False, True])
+def test_combo_b_chat_models_never_receive_action_or_intent(prod_1357, monkeypatch, switch, workspace_up):
+    monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', switch)
+    old = {('aliyun_b_vl', 'qwen4-max'), ('aliyun_b_vl', 'deepseek-v4.1-flash-1017')}
+    assert old <= set(llm_router._build_chain(llm_router.SLOT.DECISION))
+    up = old | ({('aliyun_b_vl', 'workspace'), ('aliyun_c_vl', 'workspace')} if workspace_up else set())
+    if switch == '1':
+        up.add(('aliyun_b_vl', 'qwen4-35b-a3b'))
+    inner = prod_1357(FakeInner(up=up))
+    asyncio.run(fc.run_fallback(DecisionMatcher(), '查库存', 'operator', ROWS, [], {}, fc.FallbackThresholds()))
+    b_sent = [(a, m, next(iter(body['questions'])) if m == 'workspace' else 'act' if ACT_QUESTION in str(body) else 'intent')
+              for a, m, _, body in inner.sent if a == 'aliyun_b_vl']
+    assert sorted(b_sent) == sorted([('aliyun_b_vl', 'workspace', 'intent')]
+                                    + ([('aliyun_b_vl', 'qwen4-35b-a3b', 'act')] if switch == '1' else
+                                       [('aliyun_b_vl', 'workspace', 'act')]))

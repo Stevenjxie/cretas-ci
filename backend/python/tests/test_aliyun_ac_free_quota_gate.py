@@ -95,6 +95,56 @@ def _hits(source: str):
     return _strings(source, _is_banned)
 
 
+def _action_pair_exemptions(source):
+    """Only the exact B qwen4 tuple in the action registration/order is exempt."""
+    tree = ast.parse(source)
+    allowed = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names = {t.id for t in targets if isinstance(t, ast.Name)}
+        if not names & {"_LOGPROB_ORDER", "_ACTION_ONLY_PAIRS"}:
+            continue
+        for pair in ast.walk(node.value):
+            if isinstance(pair, ast.Tuple) and len(pair.elts) == 2:
+                if tuple(_literal_string(x) for x in pair.elts) == ("aliyun_b_vl", "qwen4-35b-a3b"):
+                    allowed.add(pair.elts[0].lineno)
+    return allowed
+
+
+def _action_b_violations(source):
+    tree = ast.parse(source)
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names = {t.id for t in targets if isinstance(t, ast.Name)}
+        if names & {"_LOGPROB_ORDER", "_ACTION_ONLY_PAIRS"}:
+            valid_nodes = {id(pair.elts[0]) for pair in ast.walk(node.value)
+                           if isinstance(pair, ast.Tuple) and len(pair.elts) == 2
+                           and tuple(_literal_string(x) for x in pair.elts)
+                           == ("aliyun_b_vl", "qwen4-35b-a3b")}
+            bad.extend(n.lineno for n in ast.walk(node.value)
+                       if _literal_string(n) in {"aliyun_b_vl", "aliyun_b"} and id(n) not in valid_nodes)
+        if "DECISION_ALIYUN_ALLOWLIST" in names and isinstance(node.value, ast.Dict):
+            for key, value in zip(node.value.keys, node.value.values):
+                if _literal_string(key) in {"aliyun_b_vl", "aliyun_b"} and isinstance(value, ast.Dict):
+                    bad.extend(k.lineno for k in value.keys if _literal_string(k) == "qwen4-35b-a3b")
+    return bad
+
+
+def test_action_b_pair_scanner_negative_controls():
+    for src in [
+        '_LOGPROB_ORDER = [("aliyun_b_vl", "deepseek-v4.1-flash")]',
+        'DECISION_ALIYUN_ALLOWLIST = {"aliyun_b_vl": {"qwen4-35b-a3b": 1}}',
+        '_LOGPROB_ORDER = [("aliyun_b_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "bad")]',
+    ]:
+        assert _action_b_violations(src)
+    assert not _action_b_violations('_LOGPROB_ORDER = [("aliyun_b_vl", "qwen4-35b-a3b")]')
+
+
 def _production_files():
     for root in (PY_ROOT, REPO_SCRIPTS):
         for path in sorted(root.rglob("*.py")):
@@ -110,12 +160,18 @@ def test_no_production_constant_names_a_banned_model_or_the_b_account():
     scanned, allowed_seen, bad = 0, set(), []
     for root, path, rel in _production_files():
         try:
-            hits = _hits(path.read_text(encoding="utf-8-sig"))
+            source = path.read_text(encoding="utf-8-sig")
+            hits = _hits(source)
+            exemptions = _action_pair_exemptions(source) if rel == "common/llm_router.py" else set()
+            if rel == "common/llm_router.py":
+                bad.extend(f"{rel}:{line} forbidden B action pair" for line in _action_b_violations(source))
         except SyntaxError as e:  # 读不懂就算没量到, 不能当没有
             bad.append(f"{rel}: 解析失败 {e}")
             continue
         scanned += 1
         for line, value, owners in hits:
+            if line in exemptions and value == "aliyun_b_vl":
+                continue
             key = next(((rel, o) for o in owners if root == PY_ROOT and (rel, o) in ALLOWED), None)
             if key:
                 allowed_seen.add(key)
