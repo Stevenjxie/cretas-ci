@@ -252,7 +252,8 @@ def _real_ranked(dist: Dict[str, float]) -> Dict[str, float]:
 
 async def run_fallback(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
                        modes: Dict[str, str], thresholds: FallbackThresholds,
-                       prev_intent: Optional[str] = None, notes: str = '') -> FallbackDecision:
+                       prev_intent: Optional[str] = None, notes: str = '',
+                       ask_policy: Optional[str] = None) -> FallbackDecision:
     """跑完退路链, 一定返回一个结论。没有决策信号时保留历史 hop 标记，候选为空。
 
     ``modes``: 意图码 -> READ / WRITE (线上用 ``ai.db._is_write_row``, 执行期写闸仍在 Java)。
@@ -264,6 +265,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     t0 = time.time()
     failures: Dict[str, str] = {}
     timing: Dict[str, int] = {}
+    act_source = None
 
     async def _aliyun():
         if not aliyun_decision_enabled():
@@ -274,17 +276,21 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         finally:
             timing['fallbackAliyunMs'] = int((time.time() - t) * 1000)
 
-    async def _act(intent=None):
+    async def _act(intent=None, allow_aliyun=True):
+        nonlocal act_source
         t = time.time()
         try:
             try:
                 if with_candidates:
+                    act_source = 'qwen_act'
                     return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes,
                                                            candidates=options, intent_probs=intent), thresholds.qwen_timeout_s)
+                act_source = 'qwen_act'
                 return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes), thresholds.qwen_timeout_s)
             except Exception as ex:  # noqa: BLE001
                 failures['qwen_act'] = _reason(ex)
-            if aliyun_decision_enabled():
+            if allow_aliyun and aliyun_decision_enabled():
+                act_source = 'aliyun_act'
                 return await aliyun_act(query, role, history, notes, thresholds.aliyun_timeout_s)
             raise LookupError('aliyun_not_configured')
         finally:
@@ -301,17 +307,20 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             timing['fallbackQwenIntentMs'] = int((time.time() - t) * 1000)
 
     with_candidates = os.environ.get('AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES', '').lower() in ('1', 'true', 'yes', 'on')
-    if with_candidates:
+    b_primary = os.environ.get('AI_DECISION_ACTION_PRIMARY', 'qwen').strip().lower() == 'b'
+    if with_candidates or b_primary:
         ali = (await asyncio.gather(_aliyun(), return_exceptions=True))[0]
         act = None
     else:
         ali, act = await asyncio.gather(_aliyun(), _act(), return_exceptions=True)
+    if b_primary and not isinstance(ali, BaseException) and (not isinstance(ali, dict) or CLARIFY_KEY not in ali):
+        ali = ValueError('missing clarify probability')
     if isinstance(ali, BaseException):
         failures['aliyun_intent'] = _reason(ali)
         if not isinstance(ali, LookupError):
             logger.warning('decision fallback: aliyun intent failed: %s', str(ali)[:200])
         ali = None
-    if not with_candidates and isinstance(act, BaseException):
+    if not with_candidates and not b_primary and isinstance(act, BaseException):
         failures.setdefault('qwen_act', _reason(act))
         logger.warning('decision fallback: qwen act failed: %s', str(act)[:200])
         act = None
@@ -325,7 +334,21 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             logger.warning('decision fallback: qwen intent failed: %s', str(ex)[:200])
             intent = None
 
-    if with_candidates and intent is not None:
+    if b_primary and source == 'aliyun' and intent is not None:
+        try:
+            t = time.time()
+            act_source = 'aliyun_act'
+            act = await asyncio.wait_for(aliyun_act(query, role, history, notes, thresholds.aliyun_timeout_s),
+                                         thresholds.aliyun_timeout_s)
+            timing['fallbackActMs'] = int((time.time() - t) * 1000)
+        except Exception as ex:  # noqa: BLE001
+            failures['aliyun_act'] = _reason(ex)
+            try:
+                act = await _act(intent, allow_aliyun=False)
+            except Exception as fallback_ex:  # noqa: BLE001
+                failures.setdefault('qwen_act', _reason(fallback_ex))
+                act = None
+    elif (with_candidates and intent is not None) or (b_primary and (intent is not None or not with_candidates)):
         try:
             act = await _act(intent)
         except Exception as ex:  # noqa: BLE001
@@ -348,9 +371,28 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         # 只有意图没有动作: 不知道这是续句 / 取消 / 要先问 ⇒ 宁可先问, ⛔ 不直接执行
         return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
                                      top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
-    clarify_p = float(act.get('NEED_CLARIFY', 0.0))
+    clarify_t = thresholds.clarify
+    if b_primary and source == 'aliyun':
+        from ai.ask_policy import normalize
+        tier = normalize(ask_policy)
+        if ask_policy and tier is None:
+            logger.warning('Invalid decision ask tier; defaulting to aggressive')
+        clarify_t = 0.15 if tier == 'conservative' else 0.3
+        clarify_p = float(intent[CLARIFY_KEY])
+        ask_source = 'b_intent'
+        act = {key: value for key, value in act.items() if key != 'NEED_CLARIFY'}
+        if not act:
+            return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
+                                         top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
+    else:
+        clarify_p = float(act.get('NEED_CLARIFY', 0.0))
+        ask_source = act_source
+    if b_primary:
+        timing['askSource' + {'b_intent': 'BIntent', 'qwen_act': 'QwenAct', 'aliyun_act': 'AliyunAct'}[ask_source]] = 1
+        timing['askThresholdMilli'] = round(clarify_t * 1000)
+        logger.info('decision fallback askSource=%s askThreshold=%s', ask_source, clarify_t)
     sig: Dict[str, Any] = dict(intent=intent, act=act, clarify_p=clarify_p)
-    d = decide_v3(sig, thresholds.clarify, thresholds.read, prev_intent=prev_intent, modes=modes,
+    d = decide_v3(sig, clarify_t, thresholds.read, prev_intent=prev_intent, modes=modes,
                   margin_t=thresholds.margin, write_t=thresholds.write)
     if d['outcome'] == 'CLARIFY':
         d = dict(d, intent=clarify_intent, top=clarify_options)
