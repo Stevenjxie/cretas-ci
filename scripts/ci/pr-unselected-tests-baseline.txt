@@ -1065,7 +1065,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/Qualit
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/RateWithZeroDenominatorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/reports/OperatingReportGrossMarginDiscountPercentTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/reports/OperatingReportProcessSecretPromptTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/reports/OperatingReportSecretMaskTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/RestockBoardServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/RestockUnitConverterTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/WarehouseRestockBoardServiceTest.java

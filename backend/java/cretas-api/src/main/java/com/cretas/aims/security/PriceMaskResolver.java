@@ -117,7 +117,8 @@ public class PriceMaskResolver {
             if (userId == null) {
                 return null;
             }
-            return userRepository.findById(userId).orElse(null);
+            return ActorIdentityGuard.resolveFactoryUser(userRepository, userId,
+                    AuthenticatedActor.fromCurrentExecution().orElse(null)).orElse(null);
         } catch (Exception e) {
             log.debug("PriceMaskResolver.resolveCurrentUser failed: {}", e.getMessage());
             return null;
