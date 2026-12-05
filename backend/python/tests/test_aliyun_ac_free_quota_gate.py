@@ -135,6 +135,12 @@ def _action_b_violations(source):
     return bad
 
 
+def test_scanner_rejects_exact_action_pair_under_another_name():
+    source = '_SLOT_POOLS = [("aliyun_b_vl", "qwen4-35b-a3b")]'
+    bad, _ = _scan_banned_source(PY_ROOT, 'common/llm_router.py', source)
+    assert len(bad) == 1 and 'aliyun_b_vl' in bad[0]
+
+
 def test_action_b_pair_scanner_negative_controls():
     for src in [
         '_LOGPROB_ORDER = [("aliyun_b_vl", "deepseek-v4.1-flash")]',
@@ -156,27 +162,34 @@ def _production_files():
             yield root, path, rel.as_posix()
 
 
+def _scan_banned_source(root, rel, source):
+    bad, allowed_seen = [], set()
+    exemptions = _action_pair_exemptions(source) if rel == 'common/llm_router.py' else set()
+    if rel == 'common/llm_router.py':
+        bad.extend(f'{rel}:{line} forbidden B action pair' for line in _action_b_violations(source))
+    for line, value, owners in _hits(source):
+        if line in exemptions and value == 'aliyun_b_vl':
+            continue
+        key = next(((rel, o) for o in owners if root == PY_ROOT and (rel, o) in ALLOWED), None)
+        if key:
+            allowed_seen.add(key)
+        else:
+            bad.append(f'{rel}:{line} {value!r} (在 {owners})')
+    return bad, allowed_seen
+
+
 def test_no_production_constant_names_a_banned_model_or_the_b_account():
     scanned, allowed_seen, bad = 0, set(), []
     for root, path, rel in _production_files():
         try:
             source = path.read_text(encoding="utf-8-sig")
-            hits = _hits(source)
-            exemptions = _action_pair_exemptions(source) if rel == "common/llm_router.py" else set()
-            if rel == "common/llm_router.py":
-                bad.extend(f"{rel}:{line} forbidden B action pair" for line in _action_b_violations(source))
+            source_bad, source_allowed = _scan_banned_source(root, rel, source)
         except SyntaxError as e:  # 读不懂就算没量到, 不能当没有
             bad.append(f"{rel}: 解析失败 {e}")
             continue
         scanned += 1
-        for line, value, owners in hits:
-            if line in exemptions and value == "aliyun_b_vl":
-                continue
-            key = next(((rel, o) for o in owners if root == PY_ROOT and (rel, o) in ALLOWED), None)
-            if key:
-                allowed_seen.add(key)
-            else:
-                bad.append(f"{rel}:{line} {value!r} (在 {owners})")
+        bad.extend(source_bad)
+        allowed_seen.update(source_allowed)
     assert scanned > 300, f"只扫到 {scanned} 个文件 —— 闸空转"
     assert not bad, "还有地方会用到停用型号或 B 账号:\n" + "\n".join(bad)
     # 阳性对照: 禁用名单本身就含这些字, 扫不到说明扫描器瞎了; 白名单里没人用的也要删。

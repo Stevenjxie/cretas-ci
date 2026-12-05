@@ -439,7 +439,7 @@ _ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", de
 
 
 def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
-    return pair[1] in DECISION_ALIYUN_ALLOWLIST.get(pair[0], {}) or pair in _ACTION_ONLY_PAIRS
+    return pair[1] in DECISION_ALIYUN_ALLOWLIST.get(pair[0], {})
 
 
 def _decision_pool() -> List[Tuple[str, str]]:
@@ -543,7 +543,6 @@ _ALIYUN_FREE_QUOTA = {
     for model, (category, expiry) in models.items()
     if category == "compatible"
 }
-_ALIYUN_FREE_QUOTA.update(_ACTION_ONLY_PAIRS)
 
 
 def _validate_free_quota_chain(source: str, pairs: List[Tuple[str, str]]) -> None:
@@ -1045,7 +1044,9 @@ def _refuse_reason(account: str, model: str,
         if is_paid_denied(model):
             return "paid_denylist"
         policy = DECISION_ALIYUN_ALLOWLIST.get(account, {}).get(model)
-        if policy is None and (account, model) in _ACTION_ONLY_PAIRS:
+        if (policy is None and (account, model) in _ACTION_ONLY_PAIRS
+                and _ACTION_LOGPROB_CONTEXT.get()
+                and (account not in _B_ACCOUNT_NAMES or os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1")):
             policy = ("compatible", _ACTION_ONLY_PAIRS[(account, model)])
         if policy is None:
             return "not_allowlisted"
@@ -1056,13 +1057,13 @@ def _refuse_reason(account: str, model: str,
     today = today or _today()
     if _registry_stale(today) and (account, model) not in _MINIMAL_SAFE_SET:
         return "registry_stale"          # fail SAFE: only minimal set until re-audit
-    if (account, model) not in _SAFE_MODELS:
+    if (account, model) not in _SAFE_MODELS and not (account.startswith("aliyun") and policy is not None and (account, model) in _ACTION_ONLY_PAIRS):
         return "not_allowlisted"         # not a confirmed-ON model on this account
     if account in _DISABLED_ACCOUNTS:
         return "provider_disabled"       # 停用账号(见 `_DISABLED_ACCOUNTS`), 不发请求
     if is_paid_denied(model):
         return "paid_denylist"           # final veto: 禁用型号(含前缀): qwen-max 系列 / qwen3.8-flash / qwen3.7-flash
-    exp = _SAFE_MODELS.get((account, model))
+    exp = _SAFE_MODELS.get((account, model), _ACTION_ONLY_PAIRS.get((account, model)))
     if exp is not None and today >= exp:
         return "expired"                 # free grant lapsed → may bill → hard-drop
     return None
@@ -3112,7 +3113,8 @@ async def _call_chain_attempts(
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
     if free_decision_logprobs_only:
         if _ACTION_LOGPROB_CONTEXT.get():
-            slot_chain = _action_logprob_chain()
+            pool = _action_logprob_chain()
+            slot_chain = pool if level_chain is None and chain is None else [p for p in pool if p in slot_chain]
             # Action is restricted to Steve's three approved backup pairs.
             # The registry and expiry gates still run for every call.
         else:
@@ -3122,7 +3124,7 @@ async def _call_chain_attempts(
         slot_chain = [
             pair for pair in slot_chain
             if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _ACTION_ONLY_PAIRS)) and pair in _LOGPROB_VERIFIED
-            and _SAFE_MODELS.get(pair) is not None
+            and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _ACTION_ONLY_PAIRS))
         ]
     if not slot_chain:
         # 没有任何通道可试 —— 明确失败, ⛔ 不返回空结构、不静默降级(见 _no_candidates_reason)。
@@ -3149,8 +3151,8 @@ async def _call_chain_attempts(
         # SAME helper in call_chain_stream so the two paths cannot drift. The router
         # cannot detect a paid 200, so refusing non-ON / expired models here IS the
         # billing guard.
-        _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
-        _refuse = _refuse or _refuse_reason(account, model)
+        _refuse = _refuse_reason(account, model)
+        _refuse = _refuse or (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
         if _refuse:
             logger.error(
                 f"[llm_router] slot={slot.value} refusing {account}/{model} "
@@ -3639,6 +3641,8 @@ _ALIYUN_DECISION_URL_ENVS: Dict[Tuple[str, str], str] = {
 }
 #: 2026-12-05 B 工作区 2/4/8 并发各 20 次无 429, p95 189/185/195 ms; 每 worker 默认 8。
 ALIYUN_DECISION_MAX_INFLIGHT_ENV = "LLM_ALIYUN_DECISION_MAX_INFLIGHT"
+ALIYUN_C_DECISION_MAX_INFLIGHT_ENV = "LLM_ALIYUN_C_DECISION_MAX_INFLIGHT"
+_B_DECISION_QUOTA_LAST_ALERT = None
 _ALIYUN_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 _ALIYUN_C_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 
@@ -3782,7 +3786,11 @@ async def _call_aliyun_decision_pair(
                 sem_c = _ALIYUN_C_DECISION_SEMAPHORES.get(loop_id)
                 if sem_c is None:
                     _ALIYUN_C_DECISION_SEMAPHORES.clear()
-                    sem_c = _ALIYUN_C_DECISION_SEMAPHORES[loop_id] = asyncio.Semaphore(2)
+                    try:
+                        limit = max(1, int((os.getenv(ALIYUN_C_DECISION_MAX_INFLIGHT_ENV) or "2").strip() or 2))
+                    except ValueError:
+                        limit = 2
+                    sem_c = _ALIYUN_C_DECISION_SEMAPHORES[loop_id] = asyncio.Semaphore(limit)
                 async with sem_c:
                     return await client.post(url, headers=_auth_headers(account, api_key), json=body,
                                              timeout=httpx.Timeout(timeout))
@@ -3807,7 +3815,11 @@ async def _call_aliyun_decision_pair(
             raise LLMChainExhausted(slot_label, [f"{cb_key}: {type(e).__name__}"])
         if not (200 <= resp.status_code < 300):
             if pair == ALIYUN_B_DECISION_PAIR and (resp.status_code == 403 or _is_quota_exhausted(resp.status_code, resp.text)):
-                logger.error("B_DECISION_QUOTA_ALERT status=%s", resp.status_code)
+                global _B_DECISION_QUOTA_LAST_ALERT
+                now = time.monotonic()
+                if _B_DECISION_QUOTA_LAST_ALERT is None or now - _B_DECISION_QUOTA_LAST_ALERT >= 60:
+                    _B_DECISION_QUOTA_LAST_ALERT = now
+                    logger.error("B_DECISION_QUOTA_ALERT status=%s", resp.status_code)
                 raise LLMChainExhausted(slot_label, [f"{cb_key}: quota {resp.status_code}"])
             _cb_record_failure(cb_key)
             if _is_quota_exhausted(resp.status_code, resp.text):
@@ -3939,8 +3951,8 @@ async def _call_chain_stream_attempts(
         # ⛔ Unified billing-safety gate — SAME _refuse_reason as call_chain. This
         # path historically LACKED the expiry gate (billing-audit CRITICAL 3); now
         # unified via one helper so the two paths cannot drift.
-        _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
-        _refuse = _refuse or _refuse_reason(account, model)
+        _refuse = _refuse_reason(account, model)
+        _refuse = _refuse or (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
         if _refuse:
             logger.error(
                 f"[llm_router_stream] slot={slot.value} refusing {account}/{model} "

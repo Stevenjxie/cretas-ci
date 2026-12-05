@@ -190,7 +190,7 @@ def test_b_workspace_down_falls_to_c_workspace(prod_1357):
     _assert_redacted(inner)
 
 
-def test_both_workspaces_down_fall_in_order_to_b_qwen4_max(prod_1357):
+def test_both_workspaces_down_use_action_pool_and_clarify(prod_1357):
     """两个工作空间不可用时动作走已验证池，已退役的 B 型号不被调用。"""
     inner = prod_1357(FakeInner(up={("aliyun_a_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-max")}))
     before = _hop("buttons", "CLARIFY")
@@ -203,6 +203,50 @@ def test_both_workspaces_down_fall_in_order_to_b_qwen4_max(prod_1357):
     assert not set(logprob_sends) & {("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017")}
     assert all("kimi" not in m and m != "qwen3.8-max-0902" for _a, m in logprob_sends)
     _assert_redacted(inner)
+
+
+@pytest.mark.parametrize('account', ['aliyun_a_vl', 'aliyun_b_vl'])
+@pytest.mark.parametrize('switch', ['0', '1'])
+def test_configured_chat_action_pair_refused_outside_action(prod_1357, monkeypatch, account, switch):
+    from common import ai_level_context
+    pair = (account, 'qwen4-35b-a3b')
+    monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', switch)
+    monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [pair])
+    inner = prod_1357(FakeInner(up={pair}))
+    with pytest.raises(llm_router.LLMChainExhausted, match='not_allowlisted'):
+        asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, {'messages': [{'role': 'user', 'content': 'test'}]}))
+    assert inner.sent == []
+
+
+def test_action_gate_switch_off_and_general_sets(monkeypatch):
+    import datetime
+    monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', '0')
+    token = llm_router._ACTION_LOGPROB_CONTEXT.set(True)
+    try:
+        for pair in llm_router._ACTION_ONLY_PAIRS:
+            assert pair not in llm_router._ALIYUN_FREE_QUOTA
+            assert pair not in llm_router._MINIMAL_SAFE_SET
+            expected = 'not_allowlisted' if pair[0] == 'aliyun_b_vl' else None
+            assert llm_router._refuse_reason(*pair, today=datetime.date(2026, 11, 30)) == expected
+            with pytest.raises(ValueError):
+                llm_router._validate_free_quota_chain('test', [pair])
+    finally:
+        llm_router._ACTION_LOGPROB_CONTEXT.reset(token)
+
+
+@pytest.mark.parametrize('configured', [False, True])
+def test_action_pool_obeys_factory_route(prod_1357, monkeypatch, configured):
+    from common import ai_level_context
+    monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', '1')
+    monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [('aliyun_c_vl', 'kimi-k3.1-pro')] if configured else None)
+    inner = prod_1357(FakeInner(up=set()))
+    token = llm_router._ACTION_LOGPROB_CONTEXT.set(True)
+    try:
+        with pytest.raises(llm_router.LLMChainExhausted):
+            asyncio.run(llm_router.call_chain(llm_router.SLOT.DECISION, {'messages': [{'role': 'user', 'content': 'test'}], 'logprobs': True}, free_decision_logprobs_only=True))
+    finally:
+        llm_router._ACTION_LOGPROB_CONTEXT.reset(token)
+    assert [(a, m) for a, m, _, _ in inner.sent] == ([] if configured else llm_router._action_logprob_chain())
 
 
 # ======================================================================

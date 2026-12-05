@@ -295,7 +295,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             logger.warning('decision fallback: aliyun intent failed: %s', str(ali)[:200])
         ali = None
     if not with_candidates and isinstance(act, BaseException):
-        failures['qwen_act'] = _reason(act)
+        failures.setdefault('qwen_act', _reason(act))
         logger.warning('decision fallback: qwen act failed: %s', str(act)[:200])
         act = None
 
@@ -312,7 +312,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         try:
             act = await _act(intent)
         except Exception as ex:  # noqa: BLE001
-            failures['qwen_act'] = _reason(ex)
+            failures.setdefault('qwen_act', _reason(ex))
             logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
 
     def done(fd: FallbackDecision) -> FallbackDecision:

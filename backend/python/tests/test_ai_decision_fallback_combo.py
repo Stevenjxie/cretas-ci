@@ -524,7 +524,11 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
     pool = llm_router._build_chain(slot)
     assert {paid, anthropic} <= set(pool)
     assert {allowed_a, allowed_c} <= set(llm_router._action_logprob_chain())
-    assert all(llm_router._refuse_reason(*pair) is None for pair in (allowed_a, allowed_c))
+    token = llm_router._ACTION_LOGPROB_CONTEXT.set(True)
+    try:
+        assert all(llm_router._refuse_reason(*pair) is None for pair in (allowed_a, allowed_c))
+    finally:
+        llm_router._ACTION_LOGPROB_CONTEXT.reset(token)
     assert not {allowed_a, allowed_c} & set(pool)
     assert all(llm_router._refuse_reason(*pair) is None for pair in (paid, anthropic, unverified))
     monkeypatch.setitem(llm_router.SLOT_MODELS, slot, pool)
@@ -776,6 +780,19 @@ def test_combo_action_logprob_failure_then_b_then_c(monkeypatch, _isolate):
     assert matcher.calls['act'] == 1
 
 
+@pytest.mark.parametrize('workspace_enabled', [False, True])
+def test_action_failure_keeps_logprob_reason(monkeypatch, _isolate, workspace_enabled):
+    monkeypatch.setattr(llm_router, 'aliyun_decision_enabled', lambda: workspace_enabled)
+    async def fail_workspace(*args, **kwargs):
+        raise _boom('http 503')
+    monkeypatch.setattr(fc, 'aliyun_act', fail_workspace)
+    monkeypatch.setattr(fc, 'aliyun_intent', fail_workspace)
+    matcher = ScriptedMatcher(act=_boom('timeout'), qwen_intent=_boom('timeout'))
+    result = asyncio.run(fc.run_fallback(matcher, 'test', 'operator', ROWS[:1], [],
+                                       {CODES[0]: 'READ'}, fc.FallbackThresholds()))
+    assert result.failures['qwen_act'] == fc._reason(_boom('timeout'))
+
+
 def test_decision_chain_rejects_b_chat_models_and_banned_models():
     assert all(account not in llm_router._B_ACCOUNT_NAMES for account, _ in llm_router.ALIYUN_DECISION_PAIRS[1:])
     assert [p for p in llm_router._action_logprob_chain() if p[0] in llm_router._B_ACCOUNT_NAMES] == []
@@ -789,6 +806,9 @@ def test_decision_chain_rejects_b_chat_models_and_banned_models():
 
 
 def test_b_quota_alert_retries_next_call_ignoring_old_state(monkeypatch, aliyun_env, caplog):
+    monkeypatch.setattr(llm_router, '_B_DECISION_QUOTA_LAST_ALERT', None)
+    clock = [100.0]
+    monkeypatch.setattr(llm_router.time, 'monotonic', lambda: clock[0])
     monkeypatch.setenv('LLM_ALIYUN_DECISION_URL', URL)
     monkeypatch.delenv(C_URL_ENV)
     key = '/'.join(llm_router.ALIYUN_B_DECISION_PAIR)
@@ -797,10 +817,11 @@ def test_b_quota_alert_retries_next_call_ignoring_old_state(monkeypatch, aliyun_
     monkeypatch.setattr(llm_router, '_quota_record_exhausted', strikes.append)
     client = _Client([_Resp(403, {'message': 'quota exceeded'})])
     _use(monkeypatch, client)
-    for _ in range(2):
+    for now in (100.0, 159.0, 160.0):
+        clock[0] = now
         with pytest.raises(llm_router.LLMChainExhausted):
             asyncio.run(llm_router.call_aliyun_decision_choice('x', CHOICES))
-    assert len(client.sent) == 2
+    assert len(client.sent) == 3
     assert not strikes
     assert sum('B_DECISION_QUOTA_ALERT' in record.message for record in caplog.records) == 2
     assert all(record.levelname == 'ERROR' for record in caplog.records if 'B_DECISION_QUOTA_ALERT' in record.message)
