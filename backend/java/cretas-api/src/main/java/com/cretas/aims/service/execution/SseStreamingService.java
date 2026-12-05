@@ -948,7 +948,7 @@ public class SseStreamingService {
                     && !Boolean.TRUE.equals(request.getPreviewOnly()) && !Boolean.TRUE.equals(request.getSkipSlotFilling())
                     && mayResumeSelectedTask(matchResult, intent.getIntentCode(), taskState);
             if (needsClarification && !mayResumeSelectedTask) {
-                if (IntentExecutionOrchestrator.isWriteIntentDeclarationAware(
+                if (trustedFactoryActor && IntentExecutionOrchestrator.isWriteIntentDeclarationAware(
                         intent, intentAccessModeFilter, writeGuardService)) {
                     String denied = permissionDeniedMessage(factoryId, intent, userId, userRole);
                     if (denied != null) {
