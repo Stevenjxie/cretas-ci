@@ -68,7 +68,7 @@ class MaterialBatchSelectionScopeContractTest {
         actor.setRoleCode("warehouse_worker");
         actor.setIsActive(true);
         userRepository = mock(UserRepository.class);
-        when(userRepository.findById(101L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(101L, "F006")).thenReturn(Optional.of(actor));
         com.cretas.aims.repository.RoleDefinitionRepository roles =
                 mock(com.cretas.aims.repository.RoleDefinitionRepository.class);
         com.cretas.aims.entity.config.RoleDefinition definition = new com.cretas.aims.entity.config.RoleDefinition();
