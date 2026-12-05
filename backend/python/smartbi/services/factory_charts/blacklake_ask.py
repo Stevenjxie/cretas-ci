@@ -1,6 +1,7 @@
 """Answer explicit Blacklake report questions from the authorized chart points."""
 import re
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from functools import partial
 
@@ -16,9 +17,17 @@ _RANGE_SEPARATOR = r"\s*(?:至|到|[-–—~～]|\b(?:to|through|al)\b)\s*"
 CHINESE_EXACT_DAY_RANGE = re.compile(
     r"(?<!\d)(?:(?P<start_year>\d{4})\s*年\s*)?"
     r"(?P<start_month>\d{1,2})\s*月\s*(?P<start_day>\d{1,2})\s*[日号](?:\s*起)?"
-    rf"{_RANGE_SEPARATOR}(?:(?P<end_year>\d{{4}})\s*年\s*)?"
-    r"(?P<end_month>\d{1,2})\s*月\s*(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
+    rf"{_RANGE_SEPARATOR}(?:(?:(?P<end_year>\d{{4}})\s*年\s*)?"
+    r"(?P<end_month>\d{1,2})\s*月\s*)?(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
 )
+
+
+def chinese_exact_day_bounds(match, reference_year):
+    start_year = int(match["start_year"] or match["end_year"] or reference_year)
+    end_year = int(match["end_year"] or start_year)
+    start_month = int(match["start_month"])
+    return (date(start_year, start_month, int(match["start_day"])),
+            date(end_year, int(match["end_month"] or start_month), int(match["end_day"])))
 _RANGE_MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary|braio)?|mar(?:ch|zo)?|apr(?:il|ile)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember|embre)?|dec(?:ember)?|"

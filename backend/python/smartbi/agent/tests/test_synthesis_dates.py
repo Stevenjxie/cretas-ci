@@ -2,10 +2,22 @@ from datetime import date
 
 import pytest
 
-from smartbi.agent.synthesis_dates import factory_window, narrative_date_error
+from smartbi.agent.synthesis_dates import factory_window, narrative_date_error, unconsumed_factory_period
 
 
 OCTOBER = (date(2026, 10, 1), date(2026, 10, 31))
+
+
+@pytest.mark.parametrize("question", ["11月16日到22日", "2026年11月16日至22日", "11月16日到11月22日"])
+def test_chinese_day_ranges_resolve_and_are_fully_consumed(question):
+    assert factory_window(question, date(2026, 11, 23)) == (date(2026, 11, 16), date(2026, 11, 22))
+    assert unconsumed_factory_period(question) is None
+
+
+@pytest.mark.parametrize("question", ["11月26日到3日", "11月16日到31日"])
+def test_invalid_short_ranges_are_rejected(question):
+    with pytest.raises(ValueError):
+        factory_window(question, date(2026, 11, 23))
 
 
 @pytest.mark.parametrize(("locale", "valid", "invalid"), [

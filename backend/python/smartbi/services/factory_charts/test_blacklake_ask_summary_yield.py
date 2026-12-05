@@ -152,6 +152,24 @@ async def _yield_ask(app, question, locale="zh-CN", **scope):
     return response.json()["data"]
 
 
+@pytest.mark.asyncio
+async def test_short_date_range_through_configured_ask(cost_ask):
+    app, _ = cost_ask
+    data = await _yield_ask(app, "11月16日到22日不良有哪些")
+    assert data["status"] != "clarification", data["answer"]
+    assert "未识别的期间" not in data["answer"]
+    assert data["period"]["startDate"] == "2026-11-16"
+    assert data["period"]["endDate"] == "2026-11-22"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["11月26日到3日不良有哪些", "11月16日到31日不良有哪些"])
+async def test_invalid_short_date_range_still_clarifies(cost_ask, question):
+    app, _ = cost_ask
+    data = await _yield_ask(app, question)
+    assert data["status"] == "clarification", data["answer"]
+
+
 def _page_rate(state, product=None):
     payload = external_production.external_cost_payload(state.cost)
     row = payload["summary"] if product is None else next(r for r in payload["products"] if r["productCode"] == product)

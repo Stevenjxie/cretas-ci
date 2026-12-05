@@ -93,10 +93,10 @@ def _generic_period_is_bounded(question: str, scope: dict) -> bool:
         # Generic Blacklake questions do not have a verified metric/date
         # binding. Keep the configured-source clarification for these forms.
         return False
-    window, error = native_period.resolve(question, scope)
+    window, error = native_period.resolve(question, scope, exact_ranges=True)
     if error:
         return False
-    resolved, error = conversation.resolve_period(native_period.strip(question), window)
+    resolved, error = conversation.resolve_period(native_period.strip(question, exact_ranges=True), window)
     if error:
         return False
     resolved, error = native_period.finish(question, window, resolved)
@@ -236,11 +236,7 @@ def _period(
     if iso or chinese_ranges:
         try:
             if chinese_ranges:
-                match = chinese_ranges[0]
-                start_year = int(match["start_year"] or match["end_year"] or scope["year"])
-                end_year = int(match["end_year"] or start_year)
-                start = date(start_year, int(match["start_month"]), int(match["start_day"]))
-                end = date(end_year, int(match["end_month"]), int(match["end_day"]))
+                start, end = blacklake_ask.chinese_exact_day_bounds(chinese_ranges[0], scope["year"])
             else:
                 start, end = date.fromisoformat(iso[0]), date.fromisoformat(iso[-1])
         except ValueError as exc:
@@ -472,7 +468,8 @@ async def answer(
     guard_fallback = not metric and (
         unread_period or dated and not _generic_period_is_bounded(request.question, scope)
     )
-    if not metric and not (was_blacklake or source_pending or guard_fallback):
+    exact_range = bool(blacklake_ask.CHINESE_EXACT_DAY_RANGE.search(request.question))
+    if not metric and not (was_blacklake or source_pending or guard_fallback or exact_range):
         return None
     from fastapi import HTTPException
     from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
@@ -537,6 +534,7 @@ async def answer(
             if dated and not pending_period and not require_subject:
                 # Let the existing decision model select from the freshly
                 # authorized Blacklake catalogue for this turn.
+                http_request.state.configured_blacklake_date_ranges = True
                 return None
             message = tr("本次对话沿用黑湖生产范围，可查询产量、工单或成本。查看其他业务数据请新开分析。",
                          "This conversation covers Blacklake production quantities, work orders and costs. Start a new analysis for other business data.",
