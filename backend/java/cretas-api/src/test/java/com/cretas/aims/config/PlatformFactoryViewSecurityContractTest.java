@@ -99,6 +99,24 @@ class PlatformFactoryViewSecurityContractTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"targetFactoryId", "target_factory_id"})
+    void targetFactoryQueryMustMatchFactoryViewScope(String name) throws Exception {
+        String token = jwt.generatePlatformFactoryViewToken(7L, "admin", "platform_admin", "F006");
+        prepare("GET", "/api/mobile/F006/reports/dashboard/overview", token);
+        when(request.getParameterValues(name)).thenReturn(new String[]{"F002"});
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body, true));
+        assertThat(interceptor.preHandle(request, response, new Object())).isFalse();
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        assertThat(body.toString()).contains(com.cretas.aims.i18n.ErrorMessages.textIn("zh-CN", "auth.viewScope"));
+
+        reset(request, response);
+        prepare("GET", "/api/mobile/F006/reports/dashboard/overview", token);
+        when(request.getParameterValues(name)).thenReturn(new String[]{"F006"});
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+    }
+
     @Test
     void contradictorySignedClaimsAndLongLifetimeNeverBecomeOrdinaryPlatformCredentials() throws Exception {
         String valid = jwt.generatePlatformFactoryViewToken(7L, "admin", "platform_admin", "F001");

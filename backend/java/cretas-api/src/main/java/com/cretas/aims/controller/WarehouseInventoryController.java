@@ -118,7 +118,7 @@ public class WarehouseInventoryController {
         // 2. Cross-factory access check: targetFactoryId 必须在 path factoryId 的可见网络.
         //    JwtAuthInterceptor 已 gate path factoryId, 这里只校验 targetFactoryId 跳跃.
         if (!effectiveFactoryId.equals(factoryId)
-                && !AuthenticatedActor.fromCurrentRequest().map(AuthenticatedActor::hasFactoryBypass).orElse(false)) {
+                && !hasFactoryBypass()) {
             Long userId = readUserIdAttr(request);
             try {
                 List<String> accessible = factoryService.getAccessibleFactoryIds(factoryId);
@@ -234,7 +234,7 @@ public class WarehouseInventoryController {
                 ? targetFactoryId
                 : factoryId;
 
-        if (!effectiveFactoryId.equals(factoryId)) {
+        if (!effectiveFactoryId.equals(factoryId) && !hasFactoryBypass()) {
             Long userId = readUserIdAttr(request);
             try {
                 List<String> accessible = factoryService.getAccessibleFactoryIds(factoryId);
@@ -258,6 +258,10 @@ public class WarehouseInventoryController {
         List<FactoryWarehouse> list =
                 factoryWarehouseRepository.findByFactoryIdAndDeletedAtIsNullOrderByCodeAsc(effectiveFactoryId);
         return ApiResponse.success("查询成功", list);
+    }
+
+    private boolean hasFactoryBypass() {
+        return AuthenticatedActor.fromCurrentRequest().map(AuthenticatedActor::hasFactoryBypass).orElse(false);
     }
 
     /**

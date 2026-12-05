@@ -199,6 +199,30 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
+    void platformAdminsListTargetFactoryWarehouses() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        for (String role : java.util.List.of("super_admin", "platform_admin", "developer")) {
+            when(jwt.getRoleFromToken("platform")).thenReturn(role);
+            mvc.perform(get("/api/mobile/PLATFORM/inventory/warehouses?targetFactoryId=F002")
+                    .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+        }
+        verify(warehouseRepo, times(3)).findByFactoryIdAndDeletedAtIsNullOrderByCodeAsc("F002");
+        verify(users, never()).findById(anyLong());
+    }
+
+    @Test
+    void auditorAndFactoryActorCannotListTargetFactoryWarehouses() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("auditor");
+        mvc.perform(get("/api/mobile/PLATFORM/inventory/warehouses?targetFactoryId=F002")
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        verify(users, never()).findById(anyLong());
+        mvc.perform(get("/api/mobile/PLATFORM/inventory/warehouses?targetFactoryId=F002")
+                .header("Authorization", "Bearer factory")).andExpect(status().isForbidden());
+        verify(warehouseRepo, never()).findByFactoryIdAndDeletedAtIsNullOrderByCodeAsc(anyString());
+    }
+
+    @Test
     void ordinaryFactoryUserRetainsOwnFactoryAccess() throws Exception {
         User user = new User(); user.setId(42L); user.setFactoryId("F001"); user.setIsActive(true);
         when(users.findById(42L)).thenReturn(Optional.of(user));

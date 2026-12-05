@@ -438,7 +438,8 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     }
 
     private boolean hasConflictingFactoryQuery(HttpServletRequest request, String target) {
-        for (String name : Set.of("factoryId", "factory_id", "viewFactoryId", "view_factory_id", "tenantId", "tenant_id")) {
+        for (String name : Set.of("factoryId", "factory_id", "viewFactoryId", "view_factory_id", "tenantId", "tenant_id",
+                "targetFactoryId", "target_factory_id")) {
             String[] values = request.getParameterValues(name);
             if (values != null) {
                 for (String value : values) {
