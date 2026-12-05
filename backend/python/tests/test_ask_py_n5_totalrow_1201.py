@@ -133,6 +133,18 @@ async def test_daily_and_grouped_answers_also_refuse():
     assert refused.native_refusal and AMBIGUOUS in refused.text and "「车间=全部」筛选后再问" in refused.text
 
 
+def test_monthly_daily_average_only_refuses_when_ambiguous_row_shares_a_bucket():
+    question = "按月分别计算日均产量"
+    separate = answer_upload_aggregate(question, WORKSHOP.copy(), _meta(WORKSHOP), "zh-CN")
+    assert separate.kind == "computed", separate.text
+    assert "2026-10: 20.00" in separate.answer and "2026-11: 60.00" in separate.answer
+
+    same_month = WORKSHOP.copy()
+    same_month.loc[3, "日期"] = "2026-10-04"
+    refused = answer_upload_aggregate(question, same_month, _meta(same_month), "zh-CN")
+    assert refused.native_refusal and AMBIGUOUS in refused.text
+
+
 # ---- round 4 (review3 F2): the daily path refuses only when its computed rows hold the row with others ----
 
 D_UNDATED = pd.DataFrame({"日期": ["2026-10-01", "2026-10-02", "2026-10-03", ""],
