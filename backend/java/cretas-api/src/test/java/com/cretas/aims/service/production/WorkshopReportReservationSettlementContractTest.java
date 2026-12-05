@@ -158,8 +158,17 @@ class WorkshopReportReservationSettlementContractTest {
     private WorkshopReportReservationService reservationService;
     private WarehouseResolver warehouseResolver;
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
+    }
+
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY_ID, "production_manager"));
         service = new ProductionPlanServiceImpl(
                 productionPlanRepository, productionBatchRepository,
                 materialBatchRepository, materialConsumptionRepository, planBatchUsageRepository,
@@ -172,6 +181,8 @@ class WorkshopReportReservationSettlementContractTest {
         org.mockito.Mockito.lenient().when(permissionService.hasPermission(any(), org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         org.mockito.Mockito.lenient().when(userRepository.findById(any()))
                 .thenReturn(Optional.of(new com.cretas.aims.entity.User()));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(10L, FACTORY_ID))
+                .thenAnswer(invocation -> userRepository.findById(10L));
         ReflectionTestUtils.setField(service, "permissionService", permissionService);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",

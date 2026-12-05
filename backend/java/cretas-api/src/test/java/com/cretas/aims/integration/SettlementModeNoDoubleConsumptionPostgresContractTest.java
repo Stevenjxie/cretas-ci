@@ -200,7 +200,15 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        User operator0 = new User();
+        operator0.setId(OPERATOR);
+        operator0.setFactoryId(F_ON);
+        when(userRepository.findById(any())).thenReturn(Optional.of(operator0));
+        when(userRepository.findByIdAndFactoryId(OPERATOR, F_ON)).thenReturn(Optional.of(operator0));
+        User operator1 = new User();
+        operator1.setId(OPERATOR);
+        operator1.setFactoryId(F_OFF);
+        when(userRepository.findByIdAndFactoryId(OPERATOR, F_OFF)).thenReturn(Optional.of(operator1));
         when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn("WH-WKS");
         when(warehouseResolver.resolveFinishedGoodsId(anyString())).thenReturn("WH-FG");
         when(warehouseResolver.resolveLogisticsId(anyString())).thenReturn("WH-LOG");
@@ -381,7 +389,10 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
                 .semiFinishedConsumptions(new ArrayList<>())
                 .auxiliaryConsumptions(new ArrayList<>())
                 .build();
-        planService.settleProduction(factoryId, f.planId(), req, OPERATOR);
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, factoryId, "production_manager"))) {
+            planService.settleProduction(factoryId, f.planId(), req, OPERATOR);
+        }
     }
 
     private BigDecimal usedOf(String materialBatchId) {

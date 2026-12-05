@@ -103,8 +103,17 @@ class SettlementStockFeedReversalContractTest {
     private ProductionSettlement settlement;
     private ProductionPlan plan;
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
+    }
+
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, F, "production_manager"));
         reversal = new ReportReversalServiceImpl(reversalLogRepo, batchRepo, reportRepo, wipRepo, txnRepo, fgbRepo,
                 mock(com.cretas.aims.repository.UserRepository.class), taskRepo, mock(NotificationService.class));
         ReflectionTestUtils.setField(reversal, "processSheetRowRepository", rowRepo);
@@ -397,6 +406,8 @@ class SettlementStockFeedReversalContractTest {
         com.cretas.aims.repository.UserRepository users =
                 (com.cretas.aims.repository.UserRepository) ReflectionTestUtils.getField(service, "userRepository");
         when(users.findById(any())).thenReturn(Optional.of(new com.cretas.aims.entity.User()));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(10L, F))
+                .thenAnswer(invocation -> users.findById(10L));
         ProductionSettlementRepository settlements = mock(ProductionSettlementRepository.class);
         when(settlements.save(any(ProductionSettlement.class))).thenAnswer(inv -> inv.getArgument(0));
         ReflectionTestUtils.setField(service, "productionSettlementRepository", settlements);

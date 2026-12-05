@@ -326,7 +326,15 @@ class ReportReversalMaterializationPostgresContractTest {
     @BeforeEach
     void dependencies() {
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        User operator0 = new User();
+        operator0.setId(OPERATOR);
+        operator0.setFactoryId(FACTORY);
+        when(userRepository.findById(any())).thenReturn(Optional.of(operator0));
+        when(userRepository.findByIdAndFactoryId(OPERATOR, FACTORY)).thenReturn(Optional.of(operator0));
+        User operator1 = new User();
+        operator1.setId(OPERATOR);
+        operator1.setFactoryId(OTHER);
+        when(userRepository.findByIdAndFactoryId(OPERATOR, OTHER)).thenReturn(Optional.of(operator1));
         when(warehouseResolver.resolveWorkshopId(any())).thenReturn("B330-WKS");
         when(warehouseResolver.resolveFinishedGoodsId(any())).thenReturn("B330-FG");
         when(ownershipGuard.ofPlanId(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
@@ -1738,8 +1746,11 @@ class ReportReversalMaterializationPostgresContractTest {
     void anotherFactoryCannotSettleOrWithdrawThePlan() {
         String plan = plan();
         Long batch = reportWithLabor(plan, "tenant-scope", 1);
-        assertThatThrownBy(() -> planService.settleProduction(OTHER, plan, settlementRequest(plan, "foreign"), OPERATOR))
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, OTHER, "production_manager"))) {
+            assertThatThrownBy(() -> planService.settleProduction(OTHER, plan, settlementRequest(plan, "foreign"), OPERATOR))
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+        }
         settle(plan, "own-factory");
         assertThatThrownBy(() -> reversals.submitReversal(OTHER, batch, OPERATOR, "foreign"))
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
@@ -2017,7 +2028,10 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     private void settle(String plan, String key) {
-        planService.settleProduction(FACTORY, plan, settlementRequest(plan, key), OPERATOR);
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, FACTORY, "production_manager"))) {
+            planService.settleProduction(FACTORY, plan, settlementRequest(plan, key), OPERATOR);
+        }
     }
 
     private ProductionSettlementRequest settlementRequest(String plan, String key) {

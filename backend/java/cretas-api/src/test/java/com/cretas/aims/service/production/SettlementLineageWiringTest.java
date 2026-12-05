@@ -109,8 +109,17 @@ class SettlementLineageWiringTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private ProductionPlanServiceImpl service;
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
+    }
+
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY_ID, "production_manager"));
         lenient().when(unitContractService.storageUnit(anyString(), anyString())).thenAnswer(invocation ->
                 com.cretas.aims.service.unit.impl.UnitContractServiceImpl
                         .crossLanguageCode(invocation.getArgument(1)));
@@ -126,6 +135,8 @@ class SettlementLineageWiringTest {
         org.mockito.Mockito.lenient().when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         org.mockito.Mockito.lenient().when(userRepository.findById(any()))
                 .thenReturn(Optional.of(new com.cretas.aims.entity.User()));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(10L, FACTORY_ID))
+                .thenAnswer(invocation -> userRepository.findById(10L));
         ReflectionTestUtils.setField(service, "permissionService", permissionService);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",

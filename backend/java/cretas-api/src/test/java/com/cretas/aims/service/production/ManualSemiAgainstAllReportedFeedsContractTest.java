@@ -74,8 +74,17 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
     private ProductionSettlementRepository settlements;
     private SemiFinishedInventory semi;
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
+    }
+
     @BeforeEach
     void setUp() throws Exception {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, F, "production_manager"));
         Constructor<?> ctor = Arrays.stream(ProductionPlanServiceImpl.class.getConstructors())
                 .max(Comparator.comparingInt(Constructor::getParameterCount)).orElseThrow();
         Object[] args = Arrays.stream(ctor.getParameterTypes()).map(type -> (Object) mock(type)).toArray();
@@ -88,6 +97,8 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         com.cretas.aims.repository.UserRepository users =
                 (com.cretas.aims.repository.UserRepository) ReflectionTestUtils.getField(service, "userRepository");
         when(users.findById(any())).thenReturn(Optional.of(new com.cretas.aims.entity.User()));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(10L, F))
+                .thenAnswer(invocation -> users.findById(10L));
 
         settlements = mock(ProductionSettlementRepository.class);
         when(settlements.save(any(ProductionSettlement.class))).thenAnswer(inv -> inv.getArgument(0));
