@@ -32,7 +32,9 @@ class RoleDataScopePostgresContractTest {
             assertThat(saved.configured()).isTrue();
             assertThat(service.read("F1","warehouse_manager",true).scope()).isEqualTo(com.cretas.aims.entity.enums.DataScope.SELF);
             assertThat(service.read("F2","warehouse_manager",true).scope()).isEqualTo(com.cretas.aims.entity.enums.DataScope.ALL);
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","warehouse_manager"));
             assertThat(resolver.resolve(56L).getScope()).isEqualTo(com.cretas.aims.entity.enums.DataScope.SELF);
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,66L,"F2","warehouse_manager"));
             assertThat(resolver.resolve(66L).getScope()).isEqualTo(com.cretas.aims.entity.enums.DataScope.ALL);
             assertThat(jdbc.queryForObject("SELECT data_scope FROM role_definitions WHERE role_code='warehouse_manager'",String.class)).isEqualTo("ALL");
         });
@@ -54,6 +56,7 @@ class RoleDataScopePostgresContractTest {
     void supportedPolicyIsPersistedAndResolved(com.cretas.aims.entity.enums.DataScope scope) throws Exception {
         fixture((jdbc,resolver,service) -> {
             service.update("F1","warehouse_manager",new RoleDataScopeService.Update(scope,0),56L);
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","warehouse_manager"));
             assertThat(resolver.resolve(56L).getScope()).isEqualTo(scope);
             assertThat(jdbc.queryForObject("SELECT updated_by FROM factory_role_data_scopes WHERE factory_id='F1'",Long.class)).isEqualTo(56L);
         });
@@ -116,7 +119,17 @@ class RoleDataScopePostgresContractTest {
     @Test void legacyCustomPolicyCannotSilentlyExposeAllRows() throws Exception {
         fixture((jdbc,resolver,service) -> {
             jdbc.update("UPDATE role_definitions SET data_scope='CUSTOM'");
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","warehouse_manager"));
             assertThatThrownBy(() -> resolver.resolve(56L)).isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(503));
+        });
+    }
+
+    @Test void directResolveRequiresMatchingFactoryActor() throws Exception {
+        fixture((jdbc,resolver,service) -> {
+            actor(null);
+            assertThat(resolver.resolve(56L)).isNull();
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F2","warehouse_manager"));
+            assertThat(resolver.resolve(56L)).isNull();
         });
     }
 
@@ -226,6 +239,7 @@ class RoleDataScopePostgresContractTest {
     @Test void missingLegacyDefaultStorageDoesNotInventAllAccess() throws Exception {
         fixture((jdbc,resolver,service) -> {
             jdbc.execute("DROP TABLE role_definitions");
+            actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","warehouse_manager"));
             assertThat(resolver.resolve(56L).getScope()).isEqualTo(com.cretas.aims.entity.enums.DataScope.SELF);
             actor(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","warehouse_manager"));
             assertThatThrownBy(() -> resolver.assertCanAccess("F1",66L)).isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(403));
