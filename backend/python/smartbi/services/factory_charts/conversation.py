@@ -961,7 +961,8 @@ def apply_explicit_period(scope: Mapping[str, Any], *, year: Optional[int] = Non
 def scope_for_context(context: ConversationContext, question: str, explicit_subject: Optional[str],
                       subjects: Sequence[Mapping[str, Any]] = (),
                       *, year: Optional[int] = None, period_type: Optional[str] = None,
-                      start_month: Optional[int] = None, end_month: Optional[int] = None) -> tuple[dict[str, Any], Optional[str], Optional[str]]:
+                      start_month: Optional[int] = None, end_month: Optional[int] = None,
+                      exact_ranges: bool = False) -> tuple[dict[str, Any], Optional[str], Optional[str]]:
     from . import native_period
 
     subject, subject_error = resolve_subject(question, subjects, explicit_subject)
@@ -971,10 +972,10 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
             if str(item.get("id")) == subject:
                 period_question = period_question.replace(str(item.get("label", "")), " ")
                 break
-    window_scope, period_error = native_period.resolve(period_question, context.scope, source=context.source)
+    window_scope, period_error = native_period.resolve(period_question, context.scope, source=context.source, exact_ranges=exact_ranges)
     question_scope = window_scope
     if not period_error:
-        question_scope, period_error = resolve_period(native_period.strip(period_question, context.source), window_scope)
+        question_scope, period_error = resolve_period(native_period.strip(period_question, context.source, exact_ranges=exact_ranges), window_scope)
         if not period_error:
             question_scope, period_error = native_period.finish(period_question, window_scope, question_scope, context.source)
     scope, explicit_error, explicit_present = apply_explicit_period(
@@ -986,9 +987,10 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
                      (period_type is None and any(value is not None for value in (year, start_month, end_month))))
     if hard_explicit and native_period.matches_explicit_calendar(period_question, scope, question_scope):
         question_scope = scope
-    if hard_explicit and question_scope != context.scope and question_scope != scope:
+    exact_within = hard_explicit and native_period.exact_range_within_explicit(period_question, scope, question_scope)
+    if hard_explicit and question_scope != context.scope and question_scope != scope and not exact_within:
         return scope, None, "问题中的自然语言期间与显式期间不一致，请只指定一个期间"
-    if not explicit_present or (not hard_explicit and (native_period.stock_topic(question)
+    if exact_within or not explicit_present or (not hard_explicit and (native_period.stock_topic(question)
                                                        or context.scope.get(native_period.STOCK_KEY)
                                                        or context.source == "business" and native_period.has_foreign_period(period_question))
                                 and question_scope != context.scope):
