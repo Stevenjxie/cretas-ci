@@ -379,8 +379,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             logger.warning('Invalid decision ask tier; defaulting to aggressive')
         clarify_t = 0.15 if tier == 'conservative' else 0.3
         clarify_p = float(intent[CLARIFY_KEY])
-        ask_source = 'b_intent'
-        act = {key: value for key, value in act.items() if key != 'NEED_CLARIFY'}
+        account = getattr(intent, 'account', 'unknown')
+        ask_source = account + '_intent'
+        if act and max(act, key=act.get) == 'NEED_CLARIFY':
+            act = {'NEW_TASK': 1.0}
+        else:
+            act = {key: value for key, value in act.items() if key != 'NEED_CLARIFY'}
         if not act:
             return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
                                          top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
@@ -388,7 +392,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         clarify_p = float(act.get('NEED_CLARIFY', 0.0))
         ask_source = act_source
     if b_primary:
-        timing['askSource' + {'b_intent': 'BIntent', 'qwen_act': 'QwenAct', 'aliyun_act': 'AliyunAct'}[ask_source]] = 1
+        timing['askSource' + {'b_intent': 'BIntent', 'c_intent': 'CIntent', 'unknown_intent': 'UnknownIntent', 'qwen_act': 'QwenAct', 'aliyun_act': 'AliyunAct'}[ask_source]] = 1
         timing['askThresholdMilli'] = round(clarify_t * 1000)
         logger.info('decision fallback askSource=%s askThreshold=%s', ask_source, clarify_t)
     sig: Dict[str, Any] = dict(intent=intent, act=act, clarify_p=clarify_p)
