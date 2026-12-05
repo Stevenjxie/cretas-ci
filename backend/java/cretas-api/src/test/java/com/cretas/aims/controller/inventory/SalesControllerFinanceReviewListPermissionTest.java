@@ -41,10 +41,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("SalesController finance-review list permission contract")
 class SalesControllerFinanceReviewListPermissionTest {
 
-    @Mock private SalesService salesService;
-    @Mock private MobileService mobileService;
-    @Mock private PermissionService permissionService;
-    @Mock private UserRepository userRepository;
+    @Mock SalesService salesService;
+    @Mock MobileService mobileService;
+    @Mock PermissionService permissionService;
+    @Mock UserRepository userRepository;
     @Mock private SalesOrderRepository salesOrderRepository;
     @Mock private BusinessLinkRepository businessLinkRepository;
     @Mock private ProductTypeRepository productTypeRepository;
