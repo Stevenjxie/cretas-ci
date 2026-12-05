@@ -126,6 +126,7 @@ class SchedulingReadinessContractTest {
         user.setId(902L); user.setFactoryId("F-READINESS"); user.setRoleCode("dispatcher"); user.setIsActive(true);
         var factory = new com.cretas.aims.entity.Factory(); factory.setId("F-READINESS"); factory.setIsActive(true);
         when(users.findById(902L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(902L, "F-READINESS")).thenReturn(Optional.of(user));
         when(factories.findById("F-READINESS")).thenReturn(Optional.of(factory));
         when(jwt.validateToken("readiness-test-token")).thenReturn(true);
         when(jwt.getUserIdFromToken("readiness-test-token")).thenReturn(902L);

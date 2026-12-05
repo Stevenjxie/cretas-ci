@@ -620,6 +620,8 @@ class RoleDataScopePostgresContractTest {
                 var users=mock(UserRepository.class);
                 when(users.findById(56L)).thenReturn(Optional.of(user(56,"F1")));
                 when(users.findById(66L)).thenReturn(Optional.of(user(66,"F2")));
+                when(users.findByIdAndFactoryId(56L,"F1")).thenReturn(Optional.of(user(56,"F1")));
+                when(users.findByIdAndFactoryId(66L,"F2")).thenReturn(Optional.of(user(66,"F2")));
                 var defaults=mock(com.cretas.aims.repository.RoleDefinitionRepository.class);
                 when(defaults.findByRoleCode(anyString())).thenAnswer(i -> jdbc.query("SELECT data_scope FROM role_definitions WHERE role_code=?", (rs,n)-> { var d=new com.cretas.aims.entity.config.RoleDefinition();d.setDataScope(rs.getString(1));return d; },(String)i.getArgument(0)).stream().findFirst());
                 var resolver=new DataScopeResolver(users,defaults,jdbc);

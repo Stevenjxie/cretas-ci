@@ -68,6 +68,7 @@ class WarehouseLayoutRecognitionPermissionContractTest {
         user.setPosition("factory_super_admin");
         user.setIsActive(true);
         when(users.findById(1703L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(1703L, FACTORY)).thenReturn(Optional.of(user));
         when(jwt.validateToken("unit-token")).thenReturn(true);
         when(jwt.getUserIdFromToken("unit-token")).thenReturn(1703L);
         when(jwt.getUsernameFromToken("unit-token")).thenReturn("ydwm_admin");
