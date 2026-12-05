@@ -97,8 +97,8 @@ class GatedDataStrictSweepPermissionTest {
         com.cretas.aims.repository.inventory.PurchaseOrderItemRepository items =
                 mock(com.cretas.aims.repository.inventory.PurchaseOrderItemRepository.class);
         ReflectionTestUtils.setField(tool, "purchaseOrderItemRepository", items);
-        ReflectionTestUtils.setField(tool, "purchaseOrderRepository",
-                mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class));
+        var orders = mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
+        ReflectionTestUtils.setField(tool, "purchaseOrderRepository", orders);
         ReflectionTestUtils.setField(tool, "objectMapper", new com.fasterxml.jackson.databind.ObjectMapper());
         PermissionServiceImpl matrix = new PermissionServiceImpl();
         PermissionRepositoryFixtures.installSuccessfulEmpty(matrix);
@@ -106,11 +106,20 @@ class GatedDataStrictSweepPermissionTest {
         ReflectionTestUtils.setField(tool, "userRepository", users);
 
         String refused = run(tool, "warehouse_manager");
-        assertThat(refused).contains("\"success\":false").contains("采购价");
+        assertThat(refused).contains("\"success\":false").contains("采购价").doesNotContain("weightedAvgPrice");
         org.mockito.Mockito.verify(items, org.mockito.Mockito.never()).findByMaterialTypeId(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verifyNoInteractions(orders);
 
-        org.mockito.Mockito.when(items.findByMaterialTypeId("M1")).thenReturn(java.util.List.of());
-        assertThat(run(tool, "procurement_manager")).contains("\"success\":true");
+        var item = new com.cretas.aims.entity.inventory.PurchaseOrderItem();
+        item.setPurchaseOrderId("PO-1");
+        item.setQuantity(new java.math.BigDecimal("2"));
+        item.setUnitPrice(new java.math.BigDecimal("12"));
+        var order = new com.cretas.aims.entity.inventory.PurchaseOrder();
+        order.setFactoryId(FACTORY);
+        order.setOrderDate(java.time.LocalDate.now());
+        when(items.findByMaterialTypeId("M1")).thenReturn(java.util.List.of(item));
+        when(orders.findById("PO-1")).thenReturn(Optional.of(order));
+        assertThat(run(tool, "procurement_manager")).contains("\"success\":true").contains("weightedAvgPrice").contains("12.0000");
     }
 
     @Test
@@ -151,6 +160,8 @@ class GatedDataStrictSweepPermissionTest {
         denied(tool, role); // registers the user for this role
         Map<String, Object> context = new HashMap<>();
         TrustedExecutionContext.enforcePrincipal(context, FACTORY, userIds.get(role), role);
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY,
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userIds.get(role), FACTORY, role));
         return tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), "{\"materialTypeId\":\"M1\"}"), context);
     }
 
@@ -239,6 +250,7 @@ class GatedDataStrictSweepPermissionTest {
             u.setRoleCode(r);
             u.setIsActive(true);
             when(users.findById(next)).thenReturn(Optional.of(u));
+            when(users.findByIdAndFactoryId(next, FACTORY)).thenReturn(Optional.of(u));
             return next;
         });
         Map<String, Object> context = new HashMap<>();

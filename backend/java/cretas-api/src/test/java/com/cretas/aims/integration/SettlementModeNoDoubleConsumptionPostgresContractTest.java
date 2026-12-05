@@ -201,6 +201,7 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        when(userRepository.findByIdAndFactoryId(eq(OPERATOR), anyString())).thenReturn(Optional.of(new User()));
         when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn("WH-WKS");
         when(warehouseResolver.resolveFinishedGoodsId(anyString())).thenReturn("WH-FG");
         when(warehouseResolver.resolveLogisticsId(anyString())).thenReturn("WH-LOG");
@@ -381,7 +382,10 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
                 .semiFinishedConsumptions(new ArrayList<>())
                 .auxiliaryConsumptions(new ArrayList<>())
                 .build();
-        planService.settleProduction(factoryId, f.planId(), req, OPERATOR);
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, factoryId, "operator"))) {
+            planService.settleProduction(factoryId, f.planId(), req, OPERATOR);
+        }
     }
 
     private BigDecimal usedOf(String materialBatchId) {
