@@ -73,4 +73,42 @@ class NotificationActorIdentityContractTest {
                 .andExpect(jsonPath("$.data.count").value(3));
         verify(notifications).countUnreadForUser("F006", 42L, "warehouse_manager");
     }
+    @Test
+    void platformActorWithMatchingFactoryCannotBorrowRole() throws Exception {
+        var users = mock(UserRepository.class);
+        var notifications = mock(NotificationRepository.class);
+        var row = new User();
+        row.setId(42L); row.setFactoryId("F006"); row.setRoleCode("warehouse_manager");
+        when(users.findByIdAndFactoryId(42L, "F006")).thenReturn(Optional.of(row));
+        var self = new Notification(); self.setId(1L); self.setUserId(42L);
+        var broadcast = new Notification(); broadcast.setId(2L);
+        var targeted = new Notification(); targeted.setId(3L); targeted.setTargetRole("warehouse_manager");
+        when(notifications.findForUserUnreadFirst(eq("F006"), eq(42L), eq(""), any()))
+                .thenReturn(new PageImpl<>(List.of(self, broadcast)));
+        when(notifications.findForUserUnreadFirst(eq("F006"), eq(42L), eq("warehouse_manager"), any()))
+                .thenReturn(new PageImpl<>(List.of(self, broadcast, targeted)));
+        when(notifications.countUnreadForUser("F006", 42L, "")).thenReturn(2L);
+        var mvc = MockMvcBuilders.standaloneSetup(new NotificationController(notifications, users)).build();
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 42L, "F006", "platform_admin");
+        var factory = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 42L, "F006", "warehouse_manager");
+
+        mvc.perform(get("/api/mobile/F006/notifications").param("userId", "42")
+                .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, platform))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content.length()").value(2))
+                .andExpect(jsonPath("$.data.content[0].id").value(1))
+                .andExpect(jsonPath("$.data.content[1].id").value(2));
+        mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
+                .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, platform))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.count").value(2));
+        verify(notifications).countUnreadForUser("F006", 42L, "");
+        verify(notifications, never()).countUnreadForUser("F006", 42L, "warehouse_manager");
+        verify(users, never()).findByIdAndFactoryId(42L, "F006");
+
+        mvc.perform(get("/api/mobile/F006/notifications").param("userId", "42")
+                .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, factory))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content.length()").value(3))
+                .andExpect(jsonPath("$.data.content[2].id").value(3));
+    }
 }
