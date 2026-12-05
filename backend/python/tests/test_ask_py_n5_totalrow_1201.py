@@ -133,6 +133,11 @@ async def test_daily_and_grouped_answers_also_refuse():
     assert refused.native_refusal and AMBIGUOUS in refused.text and "「车间=全部」筛选后再问" in refused.text
 
 
+def test_workshop_grouped_daily_average_refuses_ambiguous_total():
+    refused = answer_upload_aggregate("按车间分别计算日均产量", WORKSHOP.copy(), _meta(WORKSHOP), "zh-CN")
+    assert refused.native_refusal and AMBIGUOUS in refused.text
+
+
 def test_monthly_daily_average_only_refuses_when_ambiguous_row_shares_a_bucket():
     question = "按月分别计算日均产量"
     separate = answer_upload_aggregate(question, WORKSHOP.copy(), _meta(WORKSHOP), "zh-CN")
