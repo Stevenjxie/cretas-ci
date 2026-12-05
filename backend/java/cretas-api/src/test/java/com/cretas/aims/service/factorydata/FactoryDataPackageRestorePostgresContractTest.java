@@ -143,6 +143,30 @@ class FactoryDataPackageRestorePostgresContractTest {
     }
 
     @Test
+    void backupAcceptsAuditTokenCountsButRejectsUnknownNumericToken() throws Exception {
+        setUpSources();
+        exec(source, "SET search_path = " + q(sourceSchema) + ";"
+                + "CREATE TABLE ai_audit_logs (id bigint PRIMARY KEY, factory_id varchar(64), "
+                + "input_tokens integer, output_tokens integer);"
+                + "INSERT INTO ai_audit_logs VALUES (1, '" + FACTORY + "', 12, 4)");
+        FactoryDataService service = FactoryDataServiceFixture.create(source, smartbiSource, Set.of(1L), sourceSchema);
+        long request = service.startExport(OPERATOR, FACTORY);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        service.writeExport(request, OPERATOR, FACTORY, FactoryDataService.AttachmentMode.SKIP,
+                Set.of(FactoryDataService.Format.JSON), output);
+        assertThat(unzip(output.toByteArray())).containsKey("manifest.json");
+
+        exec(source, "SET search_path = " + q(sourceSchema) + ";"
+                + "CREATE TABLE foo (id bigint PRIMARY KEY, factory_id varchar(64), session_token integer);"
+                + "INSERT INTO foo VALUES (1, '" + FACTORY + "', 123)");
+        long rejected = service.startExport(OPERATOR, FACTORY);
+        assertThatThrownBy(() -> service.writeExport(rejected, OPERATOR, FACTORY,
+                FactoryDataService.AttachmentMode.SKIP, Set.of(FactoryDataService.Format.JSON),
+                new ByteArrayOutputStream()))
+                .hasMessageContaining("敏感列不是文本类型，拒绝生成可恢复包: foo.session_token");
+    }
+
+    @Test
     void exportBindsProtectedBaselineAndDoesNotPublishRawDdl() throws Exception {
         setUpSources();
         FactoryDataService service = FactoryDataServiceFixture.create(source, smartbiSource, Set.of(1L), sourceSchema);

@@ -120,6 +120,7 @@ public final class FactoryDataCatalog {
     private static final Pattern TOKEN_LIKE_COLUMN = Pattern.compile("token", Pattern.CASE_INSENSITIVE);
     private static final Map<String, Set<String>> NUMERIC_TOKEN_COLUMNS = Map.ofEntries(
             Map.entry("users", Set.of("token_id", "token_usage", "token_count")),
+            Map.entry("ai_audit_logs", Set.of("input_tokens", "output_tokens")),
             Map.entry("ai_intent_configs", Set.of("max_tokens")),
             Map.entry("ai_report_prompt_configs", Set.of("max_tokens")),
             Map.entry("ai_usage_log", Set.of("tokens_used")),
