@@ -1048,6 +1048,12 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
 async def test_configured_blacklake_ask_filters_both_day_range_endpoints(stores, monkeypatch):
     bronze, source, target = stores
     tenant = "FACTORY-EXTERNAL-FIXTURE"
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 23)
+
+    monkeypatch.setattr(financial_dashboard, "date", FixedDate)
     monkeypatch.setattr(conversation_store, "_STORE", conversation_store.MemoryConversationStore())
     await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", tenant)
     await _snapshot(bronze, tenant, COLLECTED, [
@@ -1071,6 +1077,7 @@ async def test_configured_blacklake_ask_filters_both_day_range_endpoints(stores,
 
         for question, start, end, total in (
             ("2026年11月13日至11月19日期间", "2026-11-13", "2026-11-19", "7"),
+            ("11月13日到19日", "2026-11-13", "2026-11-19", "7"),
             ("2026-11-13 至 2026-11-19", "2026-11-13", "2026-11-19", "7"),
             ("2026年12月31日至2027年1月1日", "2026-12-31", "2027-01-01", "17"),
         ):
@@ -1081,7 +1088,7 @@ async def test_configured_blacklake_ask_filters_both_day_range_endpoints(stores,
             assert "采集于 2026-11-18 23:09 北京时间" in result["answer"]
             assert "黑湖问数按整月统计" not in result["answer"]
 
-        for question in ("2026年11月19日至11月13日", "2026年11月13日至11月31日", "11月13日到19日"):
+        for question in ("2026年11月19日至11月13日", "2026年11月13日至11月31日", "11月19日到13日"):
             result = await ask(question)
             assert result["status"] == "clarification" and result["facts"] == []
         result = await ask("2026年11月13日至11月19日", periodType="month_range", year=2026, startMonth=10, endMonth=10)
