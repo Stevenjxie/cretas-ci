@@ -152,7 +152,7 @@ class IntentFlywheelTurnPostgresContractTest {
             for (String resource : List.of(
                     "db/flyway/V20261028_75__intent_preview_token_atomic_confirmation.sql",
                     "db/flyway/V20261112_40__intent_preview_token_outcome_unknown.sql",
-                    "db/flyway/V20261204_100__intent_preview_source_turn.sql")) {
+                    "db/flyway/V20261205_101__intent_preview_source_turn.sql")) {
                 st.execute(new ClassPathResource(resource).getContentAsString(StandardCharsets.UTF_8));
             }
             var registry = new org.hibernate.boot.registry.StandardServiceRegistryBuilder()
