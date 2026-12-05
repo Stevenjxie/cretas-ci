@@ -79,6 +79,7 @@ class BomReverseQueryToolPriceVisibilityContractTest {
         u.setRoleCode(ROLE);
         u.setIsActive(true);
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, "F1")).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
