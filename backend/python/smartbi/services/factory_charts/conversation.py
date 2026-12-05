@@ -37,7 +37,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v2"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v3"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -337,6 +337,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     "你是工厂经营分析图表规划器。只能从给定目录选择真实id，不能新增、改写或猜测id，"
                     "最多选择4个不同familyId，selected_ids中每一项的familyId必须互异。只返回JSON对象："
                     '{"selected_ids":["目录中的id"],"reason":"简短规划理由"}。'
+                    "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
+                    "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
+                    "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     "不要计算数值，不要输出事实、SQL、表名或因果结论。"
                 ),
             },

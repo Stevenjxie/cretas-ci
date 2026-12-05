@@ -301,7 +301,7 @@ async def test_duplicate_family_does_not_replan_after_shared_deadline(monkeypatc
 @pytest.mark.asyncio
 async def test_retry_payload_over_50kb_is_rejected_without_second_provider_call(monkeypatch, caplog):
     calls = []
-    oversized_metric = 'x' * 49200
+    oversized_metric = 'x' * 48800
 
     async def call(_slot, payload, **_kwargs):
         calls.append(payload)
