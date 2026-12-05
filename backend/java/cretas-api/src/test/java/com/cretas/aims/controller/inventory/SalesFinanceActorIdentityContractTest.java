@@ -70,6 +70,9 @@ class SalesFinanceActorIdentityContractTest extends SalesControllerFinanceReview
         when(mobileService.getUserFromToken(factory)).thenReturn(UserDTO.builder().id(41L).factoryId("F006").build());
         mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
                 .header("Authorization", "Bearer " + platform)).andExpect(status().isForbidden());
+        String other = jwt.generateToken(41L, "F999", "other", "finance_manager");
+        mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
+                .header("Authorization", "Bearer " + other)).andExpect(status().isForbidden());
         verifyNoInteractions(salesService);
         mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
                 .header("Authorization", "Bearer " + factory)).andExpect(status().isOk());

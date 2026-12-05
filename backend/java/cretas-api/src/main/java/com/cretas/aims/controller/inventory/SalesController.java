@@ -491,7 +491,7 @@ public class SalesController {
         // Issue #736 sister-sweep (2026-05-17): sales orders 也有 PENDING_FINANCE_REVIEW 工作流
         // (SalesController:135 submit-for-review → status). viewer 不应看到该 list.
         if (status == SalesOrderStatus.PENDING_FINANCE_REVIEW) {
-            User currentUser = resolveCurrentUser(authorization);
+            User currentUser = resolveCurrentUser(authorization, factoryId);
             boolean canViewFinanceReview = currentUser != null
                     && permissionService.hasPermission(currentUser,
                             com.cretas.aims.service.impl.PermissionServiceImpl.FINANCE_REVIEW_VIEW_PERMISSION);
@@ -508,7 +508,7 @@ public class SalesController {
         return ApiResponse.success("查询成功", result);
     }
 
-    private User resolveCurrentUser(String authorization) {
+    private User resolveCurrentUser(String authorization, String factoryId) {
         if (authorization == null) return null;
         try {
             String token = TokenUtils.extractToken(authorization);
@@ -517,8 +517,8 @@ public class SalesController {
             if (uid == null) return null;
             var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
             if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
-                    || !uid.equals(actor.id()) || actor.factoryId() == null || actor.factoryId().isBlank()) return null;
-            return userRepository.findByIdAndFactoryId(uid, actor.factoryId()).orElse(null);
+                    || !uid.equals(actor.id()) || factoryId == null || !factoryId.equals(actor.factoryId())) return null;
+            return userRepository.findByIdAndFactoryId(uid, factoryId).orElse(null);
         } catch (Exception e) {
             log.warn("resolveCurrentUser failed: {}", e.getMessage());
             return null;
