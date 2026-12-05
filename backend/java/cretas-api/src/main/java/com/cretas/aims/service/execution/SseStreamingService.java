@@ -1933,9 +1933,17 @@ public class SseStreamingService {
         // Luna 明确选择先问时返回 lunaAsk，不会返回 lunaWriteWeak。
         boolean selectedWriteHeld = Long.valueOf(1L).equals(timing.get("fallbackWriteHeld"))
                 || Long.valueOf(1L).equals(timing.get("lunaWriteWeak"));
+        // A model clarification may still select the top suspended task. Only the
+        // most recently suspended task is eligible; slot collection is reopened,
+        // and streamTaskResume separately rejects new values and checks admission.
+        boolean topSuspendedCandidate = match.getTopCandidates() != null && !match.getTopCandidates().isEmpty()
+                && code.equals(match.getTopCandidates().get(0).getIntentCode())
+                && taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
+                        task -> task instanceof Map<?, ?> summary && Integer.valueOf(1).equals(summary.get("level"))
+                                && code.equals(summary.get("intentCode")));
         if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
                 || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
-                || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld)) {
+                || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld && !topSuspendedCandidate)) {
             return false;
         }
         return taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
