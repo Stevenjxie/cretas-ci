@@ -413,8 +413,9 @@ def test_registry_audit_has_a_probe_reading_for_every_entry():
     assert llm_router._REGISTRY_AUDIT_PROBE_DATE == llm_router._REGISTRY_AUDIT_DATE, (
         "审计日期推了, 逐条探针读数没换 —— 这正是「只推日期过闸」")
     probe = llm_router._REGISTRY_AUDIT_PROBE
-    missing = sorted(set(llm_router._SAFE_MODELS) - set(probe))
-    stale = sorted(set(probe) - set(llm_router._SAFE_MODELS))
+    registered = set(llm_router._SAFE_MODELS) | set(llm_router._ACTION_ONLY_PAIRS)
+    missing = sorted(registered - set(probe))
+    stale = sorted(set(probe) - registered)
     assert not missing, f"注册表里这些条目没有本轮探针读数: {missing}"
     assert not stale, f"读数表里有已不在注册表的条目(删了没同步): {stale}"
     assert all(v.strip() for v in probe.values()), "有空读数"

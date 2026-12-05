@@ -218,9 +218,25 @@ async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str
 
     def has(body):
         return None if letter_probs(body, len(ACTS)) else 'no_option_letter_in_top_logprobs'
-    body = await matcher._call(payload, body_validator=has, free_logprobs_only=True)
+    from common.llm_router import _ACTION_LOGPROB_CONTEXT
+    token = _ACTION_LOGPROB_CONTEXT.set(True)
+    try:
+        body = await matcher._call(payload, body_validator=has, free_logprobs_only=True)
+    finally:
+        _ACTION_LOGPROB_CONTEXT.reset(token)
     probs = letter_probs(body, len(ACTS)) or {}
     return {a: probs.get(L, 0.0) for L, a in zip(LETTERS, ACTS)}
+
+
+async def aliyun_act(query: str, role: Optional[str], history, notes: str, timeout: float) -> Dict[str, float]:
+    """Use native choice probabilities for the existing action categories."""
+    from common.llm_metrics import llm_caller_context
+    from common.llm_redactor import utterance_egress
+    from common.llm_router import call_aliyun_decision_choice
+    state = f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n{CLARIFY_RULES}"
+    with llm_caller_context("ai_decision"), utterance_egress():
+        return await call_aliyun_decision_choice(
+            state, [(a, ACT_TEXT[a]) for a in ACTS], name='act', timeout=timeout)
 
 
 def _reason(ex: BaseException) -> str:
@@ -261,10 +277,16 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     async def _act(intent=None):
         t = time.time()
         try:
-            if with_candidates:
-                return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes,
-                                                       candidates=options, intent_probs=intent), thresholds.qwen_timeout_s)
-            return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes), thresholds.qwen_timeout_s)
+            try:
+                if with_candidates:
+                    return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes,
+                                                           candidates=options, intent_probs=intent), thresholds.qwen_timeout_s)
+                return await asyncio.wait_for(qwen_act(matcher, query, role, history, notes), thresholds.qwen_timeout_s)
+            except Exception as ex:  # noqa: BLE001
+                failures['qwen_act'] = _reason(ex)
+            if aliyun_decision_enabled():
+                return await aliyun_act(query, role, history, notes, thresholds.aliyun_timeout_s)
+            raise LookupError('aliyun_not_configured')
         finally:
             timing['fallbackActMs'] = int((time.time() - t) * 1000)
 
@@ -290,7 +312,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             logger.warning('decision fallback: aliyun intent failed: %s', str(ali)[:200])
         ali = None
     if not with_candidates and isinstance(act, BaseException):
-        failures['qwen_act'] = _reason(act)
+        failures.setdefault('qwen_act', _reason(act))
         logger.warning('decision fallback: qwen act failed: %s', str(act)[:200])
         act = None
 
@@ -307,7 +329,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         try:
             act = await _act(intent)
         except Exception as ex:  # noqa: BLE001
-            failures['qwen_act'] = _reason(ex)
+            failures.setdefault('qwen_act', _reason(ex))
             logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
 
     def done(fd: FallbackDecision) -> FallbackDecision:
