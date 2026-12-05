@@ -6,6 +6,7 @@ import { recentCalendarRange } from '@/utils/dateFormat';
 
 export const explicitNativeBiSource: InjectionKey<Readonly<Ref<boolean>>> = Symbol('explicitNativeBiSource');
 export const BLACKLAKE_DEFAULT_DAYS = 30;
+export const SOURCE_VERIFICATION_TIMEOUT_MS = 15000;
 
 export function snapshotPeriod(latest: string, earliest?: string | null): [string, string] {
   const [year, month, day] = latest.split('-').map(Number);
@@ -20,18 +21,28 @@ export function useFixedBiSource(factoryId: Readonly<Ref<string>>) {
 
   watch([factoryId, revision], async ([factory], _, onCleanup) => {
     let current = true;
-    onCleanup(() => { current = false; });
+    const timeout = setTimeout(() => {
+      if (current) {
+        current = false;
+        state.value = 'failed';
+      }
+    }, SOURCE_VERIFICATION_TIMEOUT_MS);
+    onCleanup(() => { current = false; clearTimeout(timeout); });
     overview.value = null;
     state.value = factory ? 'pending' : 'native';
-    if (!factory) return;
+    if (!factory) { clearTimeout(timeout); return; }
     try {
       const response = await getExternalProductionOverview(factory);
       if (current && response.success) {
-        overview.value = response.data;
-        state.value = response.data?.sourceSystem === 'blacklake' ? 'blacklake' : 'native';
+        if (response.data === null) state.value = 'native';
+        else if (response.data?.sourceSystem === 'blacklake') {
+          overview.value = response.data;
+          state.value = 'blacklake';
+        } else state.value = 'failed';
         return;
       }
     } catch (error) {
+      if (!current) return;
       // Some native pages also serve production-only roles. The overview's
       // 403 cannot by itself identify their factory's configured data source.
       if ((error as PythonServiceError | undefined)?.status === 403) {
@@ -44,6 +55,7 @@ export function useFixedBiSource(factoryId: Readonly<Ref<string>>) {
         }
       }
     }
+    finally { clearTimeout(timeout); }
     if (current) state.value = 'failed';
   }, { immediate: true, flush: 'sync' });
 
