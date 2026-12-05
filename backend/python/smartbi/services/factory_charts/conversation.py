@@ -18,7 +18,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
@@ -277,11 +277,28 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         "limit": limit,
         "background": background,
     }, prompt_version=PLANNER_PROMPT_VERSION, model_version=PLANNER_MODEL_VERSION, question=question)
+    # Hash the normalized question with the tenant to prevent cross-factory correlation.
+    audit_factory = factory_id or (cache_scope.factory if cache_scope else None)
+    question_hash = hashlib.sha256(json.dumps([audit_factory, question], ensure_ascii=False,
+                                             separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+    audit = {"catalogSize": len(catalog), "shortlistSize": None, "effectiveLimit": None}
+
+    def log_plan(event, selected, mode, metadata):
+        logger.info("Factory conversation planner %s factory_id=%s prompt_version=%s model_version=%s "
+                    "catalog_size=%s shortlist_size=%s effective_limit=%s result_key=%s "
+                    "question_hash=%s selected_count=%s plannerMode=%s",
+                    event, audit_factory or "unknown", metadata.get("promptVersion") or "unknown",
+                    metadata.get("modelVersion") or "unknown", metadata.get("catalogSize", "unknown"),
+                    metadata.get("shortlistSize") if metadata.get("shortlistSize") is not None else "unknown",
+                    metadata.get("effectiveLimit") if metadata.get("effectiveLimit") is not None else "unknown",
+                    key.digest[:8] if key else "unknown", metadata.get("questionHash") or "unknown",
+                    len(selected) if selected is not None else "unknown", mode or "unknown")
+
     async with analysis_result(key) as cached:
         if cached.entry.hit:
             saved = cached.entry.value
             if selection_cacheable is None or selection_cacheable(saved["selected"]):
-                logger.info("Factory conversation planner cache hit")
+                log_plan("cache hit", saved["selected"], saved["mode"].get("mode"), saved)
                 return saved["selected"], {**saved["mode"], "cache": "hit", **cached.response_fields}
             from redis.exceptions import RedisError
 
@@ -290,9 +307,16 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
             except RedisError:
                 logger.warning("Invalid factory chart selection was bypassed but could not be evicted")
         selected, mode = await _plan_once(question, catalog, prior_turns, factory_id,
-                                          authorized_subjects, authorized_recommendations, background, limit)
+                                          authorized_subjects, authorized_recommendations, background, limit, audit)
+        audit.update({"promptVersion": PLANNER_PROMPT_VERSION, "modelVersion": PLANNER_MODEL_VERSION,
+                      "questionHash": question_hash})
+        if audit["shortlistSize"] is not None:
+            log_plan(f"catalogue prefilter: {len(catalog)} -> {audit['shortlistSize']}", selected,
+                     mode.get("mode"), audit)
+        log_plan("plan complete", selected, mode.get("mode"), audit)
         if mode.get("mode") == "ai" and (selection_cacheable is None or selection_cacheable(selected)):
-            await cached.store({"selected": selected, "mode": mode})
+            await cached.store({"selected": selected, "mode": mode, **audit,
+                                "createdAt": datetime.now(timezone.utc).isoformat()})
         if mode.get("mode") == "unavailable":
             return selected, mode
         fields = {"cacheHit": False} if cached.entry.hit else cached.response_fields
@@ -300,7 +324,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
 
 
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
-                     authorized_recommendations, background, catalog_limit_value):
+                     authorized_recommendations, background, catalog_limit_value, audit):
     """Plan with Rex by default, or with Aurora for designated background callers."""
     started = _planner_monotonic()
     if not catalog:
@@ -324,8 +348,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     limit = max(len(required_families), catalog_limit_value)
     rule_catalog = semantic
     semantic = shortlist(question, semantic, required_families, limit)
-    logger.info("Factory conversation planner catalogue prefilter: %d -> %d",
-                len(authorized_catalog), len(semantic))
+    audit.update({"shortlistSize": len(semantic), "effectiveLimit": limit})
     aliases = {str(item.get("id")): "chart_" + hashlib.sha256(str(item.get("id")).encode("utf-8")).hexdigest()[:16]
                for item in semantic if item.get("id")}
     provider_semantic = [{**item, "id": aliases[str(item["id"])]} for item in semantic]
