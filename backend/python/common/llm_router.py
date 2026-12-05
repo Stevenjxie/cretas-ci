@@ -3151,8 +3151,8 @@ async def _call_chain_attempts(
         # SAME helper in call_chain_stream so the two paths cannot drift. The router
         # cannot detect a paid 200, so refusing non-ON / expired models here IS the
         # billing guard.
-        _refuse = _refuse_reason(account, model)
-        _refuse = _refuse or (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
+        _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
+        _refuse = _refuse or _refuse_reason(account, model)
         if _refuse:
             logger.error(
                 f"[llm_router] slot={slot.value} refusing {account}/{model} "
@@ -3951,8 +3951,8 @@ async def _call_chain_stream_attempts(
         # ⛔ Unified billing-safety gate — SAME _refuse_reason as call_chain. This
         # path historically LACKED the expiry gate (billing-audit CRITICAL 3); now
         # unified via one helper so the two paths cannot drift.
-        _refuse = _refuse_reason(account, model)
-        _refuse = _refuse or (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
+        _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
+        _refuse = _refuse or _refuse_reason(account, model)
         if _refuse:
             logger.error(
                 f"[llm_router_stream] slot={slot.value} refusing {account}/{model} "

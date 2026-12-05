@@ -207,15 +207,24 @@ def test_both_workspaces_down_use_action_pool_and_clarify(prod_1357):
 
 @pytest.mark.parametrize('account', ['aliyun_a_vl', 'aliyun_b_vl'])
 @pytest.mark.parametrize('switch', ['0', '1'])
-def test_configured_chat_action_pair_refused_outside_action(prod_1357, monkeypatch, account, switch):
+@pytest.mark.parametrize('slot,reason', [
+    # 无 chat 核实闸的槽: 只有计费闸能拦, 拦的理由必须是 not_allowlisted (原 H1 场景)。
+    ('REASONING', 'not_allowlisted'),
+    ('SIMPLE_TEXT', 'not_allowlisted'),
+    # chat 槽: 等级路由层 chat_unverified 先拦 (与 main 同序, 见 test_chat_slot_c4_gate)。
+    ('CHAT', 'chat_unverified'),
+])
+def test_configured_action_pair_refused_outside_action(prod_1357, monkeypatch, account, switch, slot, reason):
     from common import ai_level_context
     pair = (account, 'qwen4-35b-a3b')
     monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', switch)
     monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [pair])
     inner = prod_1357(FakeInner(up={pair}))
-    with pytest.raises(llm_router.LLMChainExhausted, match='not_allowlisted'):
-        asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, {'messages': [{'role': 'user', 'content': 'test'}]}))
+    with pytest.raises(llm_router.LLMChainExhausted, match=reason):
+        asyncio.run(llm_router.call_chain(getattr(llm_router.SLOT, slot), {'messages': [{'role': 'user', 'content': 'test'}]}))
     assert inner.sent == []
+    # 计费闸本身在判动作上下文之外一律拒 (与槽无关)。
+    assert llm_router._refuse_reason(*pair) == 'not_allowlisted'
 
 
 def test_action_gate_switch_off_and_general_sets(monkeypatch):
