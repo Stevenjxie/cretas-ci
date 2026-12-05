@@ -16,6 +16,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.entity.permission.PlatformRolePermissionAudit;
 import com.cretas.aims.exception.AuthorizationException;
+import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.repository.permission.*;
 import com.cretas.aims.service.*;
@@ -45,6 +46,7 @@ class PlatformActorBoundaryContractTest {
     private final PlatformRolePermissionRepository rows = mock(PlatformRolePermissionRepository.class);
     private final PlatformRolePermissionAuditRepository audits = mock(PlatformRolePermissionAuditRepository.class);
     private final JwtUtil jwt = mock(JwtUtil.class);
+    private final FactoryWarehouseRepository warehouseRepo = mock(FactoryWarehouseRepository.class);
     private MockMvc mvc;
 
     @BeforeEach
@@ -67,11 +69,13 @@ class PlatformActorBoundaryContractTest {
         PlatformAdmin admin = new PlatformAdmin(); admin.setId(42L); admin.setRealName("Platform Person"); admin.setStatus(Status.active); admin.setPlatformRole(PlatformRole.super_admin);
         when(admins.findById(42L)).thenReturn(Optional.of(admin));
         var controller = new PlatformRolePermissionController(rows, write, admins);
-        var warehouseRepo = mock(FactoryWarehouseRepository.class);
         var warehouse = new FactoryWarehouse(); warehouse.setCode("WH"); warehouse.setName("Warehouse");
         when(warehouseRepo.findByIdAndFactoryIdAndDeletedAtIsNull(anyString(), anyString()))
                 .thenReturn(Optional.of(warehouse));
-        var inventory = new WarehouseInventoryController(new FactoryAccessValidator(users), mock(FactoryService.class),
+        var factoryService = mock(FactoryService.class);
+        when(factoryService.getAccessibleFactoryIds("PLATFORM"))
+                .thenThrow(new ResourceNotFoundException("组织不存在，ID: PLATFORM"));
+        var inventory = new WarehouseInventoryController(new FactoryAccessValidator(users), factoryService,
                 mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), warehouseRepo,
                 mock(MaterialBatchMapper.class), mock(MaterialBatchService.class));
         mvc = MockMvcBuilders.standaloneSetup(controller, inventory).setControllerAdvice(new GlobalExceptionHandler())
@@ -171,6 +175,27 @@ class PlatformActorBoundaryContractTest {
                 .andExpect(status().isOk());
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002").header("Authorization", "Bearer platform"))
                 .andExpect(status().isOk());
+        verify(warehouseRepo, times(2)).findByIdAndFactoryIdAndDeletedAtIsNull("wh", "F002");
+    }
+
+    @Test
+    void superAdminCrossesFactories() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("super_admin");
+        mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002")
+                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+        verify(warehouseRepo).findByIdAndFactoryIdAndDeletedAtIsNull("wh", "F002");
+    }
+
+    @Test
+    void platformBypassDoesNotBypassWarehouseOwnership() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("super_admin");
+        when(warehouseRepo.findByIdAndFactoryIdAndDeletedAtIsNull("other-wh", "F002"))
+                .thenReturn(Optional.empty());
+        mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=other-wh&targetFactoryId=F002")
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        verify(warehouseRepo).findByIdAndFactoryIdAndDeletedAtIsNull("other-wh", "F002");
     }
 
     @Test
