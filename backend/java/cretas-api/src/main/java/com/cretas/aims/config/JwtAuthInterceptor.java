@@ -380,7 +380,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         }
 
         // 请求指向某个工厂，需要验证权限（403 场景）
-        if (!validateFactoryAccess(factoryId, tokenFactoryId, platformPrincipal ? tokenRole : null)) {
+        if (!validateFactoryAccess(factoryId, tokenFactoryId, platformPrincipal)) {
             log.warn("跨工厂访问被拒绝: userId={}, tokenFactoryId={}, factoryId={}, role={}",
                     userId, tokenFactoryId, factoryId, tokenRole);
             sendForbiddenResponse(request, response, "auth.factoryDenied");
@@ -393,14 +393,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     private static String routedFactoryId(HttpServletRequest request) {
         Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
         return variables instanceof Map<?, ?> map && map.get("factoryId") instanceof String factoryId ? factoryId : null;
-    }
-
-    /**
-     * 平台级主体 (PLATFORM 工厂 ID 或平台管理员角色) 不受工厂关停闸约束 —— 关厂是他们操作的.
-     */
-    private boolean isPlatformPrincipal(String tokenFactoryId, String tokenRole) {
-        return "PLATFORM".equals(tokenFactoryId)
-                || (tokenRole != null && PLATFORM_ADMIN_ROLES.contains(tokenRole.toLowerCase()));
     }
 
     /**
@@ -507,19 +499,14 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     /**
      * 验证工厂访问权限
      */
-    private boolean validateFactoryAccess(String urlFactoryId, String tokenFactoryId, String tokenRole) {
+    private boolean validateFactoryAccess(String urlFactoryId, String tokenFactoryId, boolean platformPrincipal) {
         // 未登录用户不能访问工厂数据
-        if (tokenFactoryId == null && tokenRole == null) {
+        if (tokenFactoryId == null && !platformPrincipal) {
             return false;
         }
 
-        // 平台管理员可访问所有工厂（大小写不敏感）
-        if (tokenRole != null && PLATFORM_ADMIN_ROLES.contains(tokenRole.toLowerCase())) {
-            return true;
-        }
-
-        // PLATFORM工厂ID表示平台级用户
-        if ("PLATFORM".equals(tokenFactoryId)) {
+        // 只有经验证的平台主体可以跨工厂，角色权限仍由后续权限层控制。
+        if (platformPrincipal) {
             return true;
         }
 

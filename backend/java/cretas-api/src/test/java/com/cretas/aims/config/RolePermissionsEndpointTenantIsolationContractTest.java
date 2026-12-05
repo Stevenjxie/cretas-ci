@@ -49,12 +49,17 @@ class RolePermissionsEndpointTenantIsolationContractTest {
 
     /** 造一个拦截器，token 声明 (factoryId, role)。 */
     private JwtAuthInterceptor interceptorFor(String tokenFactoryId, String tokenRole) {
+        return interceptorFor(tokenFactoryId, tokenRole, false);
+    }
+
+    private JwtAuthInterceptor interceptorFor(String tokenFactoryId, String tokenRole, boolean platform) {
         JwtUtil jwt = mock(JwtUtil.class);
         when(jwt.validateToken(anyString())).thenReturn(true);
         when(jwt.getUserIdFromToken(anyString())).thenReturn(42L);
         when(jwt.getUsernameFromToken(anyString())).thenReturn("tester");
         when(jwt.getFactoryIdFromToken(anyString())).thenReturn(tokenFactoryId);
         when(jwt.getRoleFromToken(anyString())).thenReturn(tokenRole);
+        when(jwt.isExplicitPlatformToken(anyString())).thenReturn(platform);
 
         User user = new User();
         user.setId(42L);
@@ -121,7 +126,10 @@ class RolePermissionsEndpointTenantIsolationContractTest {
     @Test
     @DisplayName("平台角色例外仍在: platform_admin 跨工厂读放行")
     void platformAdminMayReadAnyFactory() throws Exception {
-        assertThat(run(interceptorFor("PLATFORM", "platform_admin"), URI_F006).proceeded()).isTrue();
+        assertThat(run(interceptorFor("PLATFORM", "platform_admin", true), URI_F006).proceeded()).isTrue();
+        Outcome factoryUser = run(interceptorFor("PLATFORM", "platform_admin"), URI_F006);
+        assertThat(factoryUser.proceeded()).isFalse();
+        assertThat(factoryUser.status()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
     }
 
     @Test
