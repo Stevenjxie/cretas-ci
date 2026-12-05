@@ -31,6 +31,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
 import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -175,5 +177,28 @@ class PlatformActorBoundaryContractTest {
         when(jwt.getFactoryIdFromToken("factory")).thenReturn("F001");
         mvc.perform(get("/api/mobile/F001/inventory/by-warehouse?warehouseId=wh").header("Authorization", "Bearer factory"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void validatorSeparatesPlatformAndFactoryIdentityNamespaces() {
+        var validator = new FactoryAccessValidator(users);
+        User collision = new User(); collision.setId(42L); collision.setFactoryId("F001");
+        when(users.findById(42L)).thenReturn(Optional.of(collision));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 42L, "PLATFORM", "super_admin"))) {
+            assertThatCode(() -> validator.validateAccess("F001", 42L)).doesNotThrowAnyException();
+        }
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 42L, "PLATFORM", "auditor"))) {
+            assertThatThrownBy(() -> validator.validateAccess("F001", 42L))
+                    .isInstanceOf(AuthorizationException.class).hasMessage("无权访问该工厂数据");
+        }
+        verify(users, never()).findById(anyLong());
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F001", "operator"))) {
+            assertThatCode(() -> validator.validateAccess("F001", 42L)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> validator.validateAccess("F002", 42L))
+                    .isInstanceOf(AuthorizationException.class).hasMessage("无权访问该工厂数据");
+        }
     }
 }

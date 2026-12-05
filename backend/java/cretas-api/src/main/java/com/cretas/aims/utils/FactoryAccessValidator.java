@@ -4,6 +4,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.AuthenticationException;
 import com.cretas.aims.exception.AuthorizationException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,10 +38,14 @@ public class FactoryAccessValidator {
             throw new AuthenticationException("用户未登录");
         }
 
-        // 平台身份可访问所有工厂。平台账号的 id 与 users.id 是两个命名空间, 不能拿它查 users。
-        if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
-                .filter(com.cretas.aims.security.AuthenticatedActor::isPlatformAdmin).isPresent()) {
+        var actor = AuthenticatedActor.fromCurrentExecution();
+        if (actor.filter(AuthenticatedActor::hasFactoryBypass).isPresent()) {
             return;
+        }
+        // 其余平台角色（如 auditor）没有跨厂权限。平台账号和工厂用户的 ID 属于不同命名空间，
+        // 不能拿平台 ID 查 users（ID 碰撞会误放行），直接拒绝。
+        if (actor.filter(AuthenticatedActor::isPlatformAdmin).isPresent()) {
+            throw new AuthorizationException("无权访问该工厂数据");
         }
 
         User user = userRepository.findById(userId)
