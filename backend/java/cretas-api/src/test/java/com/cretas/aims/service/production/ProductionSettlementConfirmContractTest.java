@@ -529,8 +529,25 @@ class ProductionSettlementConfirmContractTest {
         var platformFactoryUser = new com.cretas.aims.security.AuthenticatedActor(
                 com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "PLATFORM", "admin");
         try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platformFactoryUser)) {
-            org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
+            BusinessException ex = assertThrows(BusinessException.class, () -> ReflectionTestUtils.invokeMethod(
                     service, "assertManualOverrideAllowed", FACTORY, manual().build(), 10L));
+            assertThat(ex.getCode()).isEqualTo(403);
+            assertThat(ex.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN");
+        }
+    }
+
+    @Test
+    void manualOverrideRejectsPermittedF2UserForF1() {
+        com.cretas.aims.entity.User user = new com.cretas.aims.entity.User();
+        when(userRepository.findByIdAndFactoryId(10L, "F2")).thenReturn(Optional.of(user));
+        when(permissionService.hasPermission(user, "production:read_write")).thenReturn(true);
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "F2", "admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+            BusinessException ex = assertThrows(BusinessException.class, () -> ReflectionTestUtils.invokeMethod(
+                    service, "assertManualOverrideAllowed", "F1", manual().build(), 10L));
+            assertThat(ex.getCode()).isEqualTo(403);
+            assertThat(ex.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_OVERRIDE_FORBIDDEN");
         }
     }
 
