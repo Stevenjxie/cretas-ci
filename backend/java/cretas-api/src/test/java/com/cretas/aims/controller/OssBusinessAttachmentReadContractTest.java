@@ -250,13 +250,15 @@ class OssBusinessAttachmentReadContractTest {
         var user = new com.cretas.aims.entity.User();
         user.setId(42L);
         user.setFactoryId(FACTORY);
-        when(users.findById(42L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(42L, FACTORY)).thenReturn(Optional.of(user));
         var roles = mock(com.cretas.aims.service.PermissionService.class);
         when(roles.hasAnyPermission(user, "inventory:read_write", "warehouse:read_write")).thenReturn(true);
         var uploadService = mock(com.cretas.aims.service.attachment.AttachmentService.class);
         var controller = new AttachmentController(uploadService, new AttachmentPermissionResolver(roles, users), attachments);
         var route = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         var request = post("/api/mobile/{factoryId}/attachments/upload-url", FACTORY).requestAttr("userId", 42L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, FACTORY, null))
                 .contentType("application/json")
                 .content("""
                         {"fileName":"proof.jpg","fileType":"image/jpeg","fileSize":100,"purpose":"WASTAGE"}

@@ -159,9 +159,8 @@ class ListSummaryPriceIsolationContractTest {
         when(listSummaryService.computeSummary(eq(FACTORY), eq("inventory"), any(ListSummaryRequest.class)))
                 .thenReturn(source);
         User controllerUser = stubUser(1005L, false, true);
-        when(userRepository.findById(1005L)).thenReturn(Optional.of(controllerUser));
-        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(1005L, FACTORY)).thenReturn(Optional.of(controllerUser));
-        when(userRepository.findByIdAndFactoryId(1005L, FACTORY)).thenReturn(Optional.empty());
+        when(userRepository.findByIdAndFactoryId(1005L, FACTORY))
+                .thenReturn(Optional.of(controllerUser), Optional.empty());
 
         JsonNode response = postSummaryWithUnresolvedUser(1005L);
 
@@ -178,9 +177,8 @@ class ListSummaryPriceIsolationContractTest {
         when(listSummaryService.computeSummary(eq(FACTORY), eq("inventory"), any(ListSummaryRequest.class)))
                 .thenReturn(source);
         User controllerUser = stubUser(1006L, false, true);
-        when(userRepository.findById(1006L)).thenReturn(Optional.of(controllerUser));
-        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(1006L, FACTORY)).thenReturn(Optional.of(controllerUser));
         when(userRepository.findByIdAndFactoryId(1006L, FACTORY))
+                .thenReturn(Optional.of(controllerUser))
                 .thenThrow(new IllegalStateException("user database unavailable"));
 
         JsonNode response = postSummaryWithUnresolvedUser(1006L);

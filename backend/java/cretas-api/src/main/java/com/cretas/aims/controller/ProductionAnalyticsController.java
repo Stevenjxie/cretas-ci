@@ -233,7 +233,12 @@ public class ProductionAnalyticsController {
             if (userId == null) {
                 return false;
             }
-            User user = userRepository.findById(userId).orElse(null);
+            var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+            if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                    || !actor.id().equals(userId) || actor.factoryId() == null || actor.factoryId().isBlank()) {
+                return false;
+            }
+            User user = userRepository.findByIdAndFactoryId(userId, actor.factoryId()).orElse(null);
             if (user == null) {
                 return false;
             }

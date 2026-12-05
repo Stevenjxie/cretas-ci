@@ -60,9 +60,13 @@ public class UserModuleAccessController {
             @PathVariable String factoryId,
             @PathVariable String userId,
             @RequestAttribute(value = "userId", required = false) Long callerId) {
-        boolean self = callerId != null && String.valueOf(callerId).equals(userId);
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        boolean factoryActor = actor != null && actor.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                && callerId != null && actor.id().equals(callerId)
+                && actor.factoryId() != null && !actor.factoryId().isBlank();
+        boolean self = factoryActor && String.valueOf(actor.id()).equals(userId);
         if (!self) {
-            User caller = callerId == null ? null : userRepository.findById(callerId).orElse(null);
+            User caller = factoryActor ? userRepository.findByIdAndFactoryId(callerId, actor.factoryId()).orElse(null) : null;
             // ⛔ caller 取不到一律拒绝 —— 「读不到」不等于「有权限」(fail-closed)
             if (caller == null
                     || !permissionService.hasAnyPermission(caller, "system:read", "system:read_write")) {

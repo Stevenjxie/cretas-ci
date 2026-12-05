@@ -65,7 +65,7 @@ class ListSummaryEntityPermissionContractTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
-        lenient().when(userRepository.findById(7001L)).thenReturn(Optional.of(user(7001L)));
+        lenient().when(userRepository.findByIdAndFactoryId(7001L, FACTORY)).thenReturn(Optional.of(user(7001L)));
         mockMvc = MockMvcBuilders.standaloneSetup(
                         new ListSummaryController(listSummaryService, permissionService, userRepository))
                 .addInterceptors(new PermissionInterceptor(permissionService, userRepository, objectMapper))
@@ -135,7 +135,7 @@ class ListSummaryEntityPermissionContractTest {
     @Test
     @DisplayName("empty actor lookup is rejected before business execution")
     void emptyActorLookupIsRejectedBeforeBusinessExecution() throws Exception {
-        when(userRepository.findById(7002L)).thenReturn(Optional.empty());
+        when(userRepository.findByIdAndFactoryId(7002L, FACTORY)).thenReturn(Optional.empty());
 
         JsonNode response = postSummaryWithoutInterceptor("inventory", 7002L, 401);
 
@@ -146,7 +146,7 @@ class ListSummaryEntityPermissionContractTest {
     @Test
     @DisplayName("actor lookup failure is rejected before business execution")
     void actorLookupFailureIsRejectedBeforeBusinessExecution() throws Exception {
-        when(userRepository.findById(7003L)).thenThrow(new IllegalStateException("user repository unavailable"));
+        when(userRepository.findByIdAndFactoryId(7003L, FACTORY)).thenThrow(new IllegalStateException("user repository unavailable"));
 
         JsonNode response = postSummaryWithoutInterceptor("inventory", 7003L, 401);
 
@@ -159,7 +159,7 @@ class ListSummaryEntityPermissionContractTest {
     void restaurantManagerCannotReadWastageWithRealPermissionService() throws Exception {
         User restaurantManager = user(7004L);
         restaurantManager.setRoleCode(FactoryUserRole.restaurant_manager.name());
-        when(userRepository.findById(7004L)).thenReturn(Optional.of(restaurantManager));
+        when(userRepository.findByIdAndFactoryId(7004L, FACTORY)).thenReturn(Optional.of(restaurantManager));
         JsonNode response = postWithRealPermissionService("wastage", restaurantManager.getId(), 403);
 
         assertFalse(response.path("success").asBoolean());
@@ -171,7 +171,7 @@ class ListSummaryEntityPermissionContractTest {
     void restaurantManagerCannotReadInventoryWithRealPermissionService() throws Exception {
         User restaurantManager = user(7005L);
         restaurantManager.setRoleCode(FactoryUserRole.restaurant_manager.name());
-        when(userRepository.findById(7005L)).thenReturn(Optional.of(restaurantManager));
+        when(userRepository.findByIdAndFactoryId(7005L, FACTORY)).thenReturn(Optional.of(restaurantManager));
 
         JsonNode response = postWithRealPermissionService("inventory", restaurantManager.getId(), 403);
 
@@ -200,6 +200,7 @@ class ListSummaryEntityPermissionContractTest {
     private JsonNode postSummaryExpectingStatus(String entityType, Long userId, int status) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/mobile/{factoryId}/list-summary/{entityType}", FACTORY, entityType)
                         .requestAttr("userId", userId)
+                        .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null))
                         .requestAttr("factoryId", FACTORY)
                         .contentType("application/json")
                         .content("{}"))
@@ -224,6 +225,7 @@ class ListSummaryEntityPermissionContractTest {
                 .build();
         MvcResult result = controllerOnly.perform(post("/api/mobile/{factoryId}/list-summary/{entityType}", FACTORY, entityType)
                         .requestAttr("userId", userId)
+                        .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null))
                         .requestAttr("factoryId", FACTORY)
                         .contentType("application/json")
                         .content("{}"))
@@ -242,6 +244,7 @@ class ListSummaryEntityPermissionContractTest {
                 .build();
         MvcResult result = realMockMvc.perform(post("/api/mobile/{factoryId}/list-summary/{entityType}", FACTORY, entityType)
                         .requestAttr("userId", userId)
+                        .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null))
                         .requestAttr("factoryId", FACTORY)
                         .contentType("application/json")
                         .content("{}"))

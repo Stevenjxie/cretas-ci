@@ -72,9 +72,13 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
 
     private MaterialBatchServiceImpl service;
     private User user;
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, FACTORY, null));
         service = new MaterialBatchServiceImpl(
                 materialBatchRepository,
                 materialBatchAdjustmentRepository,
@@ -121,6 +125,12 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
         user.setFactoryId(FACTORY);
         user.setRoleCode("warehouse_manager");
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(USER_ID, FACTORY)).thenReturn(Optional.of(user));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActorScope() {
+        actorScope.close();
     }
 
     @Test
@@ -246,6 +256,26 @@ class MaterialBatchServiceImplInboundSourceGuardTest {
         //    (原先这里断言 batch 被标成 InboundType.LEGACY_IMPORT, 那是服务自己 set 的、
         //     确实测到了生产代码; 但该字段 2026-08-26 已删除, 那个行为不复存在。)
         verify(materialBatchRepository).save(any(MaterialBatch.class));
+    }
+
+    void legacyImportRejectsCollidingPlatformAndOtherFactoryActors() {
+        when(permissionService.hasPermission(user, "inventory:legacy_import")).thenReturn(true);
+        CreateMaterialBatchRequest request = baseRequest();
+        request.setSourceDocType("LEGACY_IMPORT");
+        request.setNotes("migration batch import");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, USER_ID, "PLATFORM", "platform_admin"))) {
+            assertThatThrownBy(() -> service.createMaterialBatch(FACTORY, request, USER_ID))
+                    .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(403);
+        }
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, "F999", null))) {
+            assertThatThrownBy(() -> service.createMaterialBatch(FACTORY, request, USER_ID))
+                    .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(403);
+        }
+        verify(materialBatchRepository, never()).save(any());
     }
 
     private CreateMaterialBatchRequest baseRequest() {

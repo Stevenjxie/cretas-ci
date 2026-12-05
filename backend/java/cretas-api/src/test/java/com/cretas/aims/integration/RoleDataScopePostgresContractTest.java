@@ -326,7 +326,7 @@ class RoleDataScopePostgresContractTest {
             service.update("F1","warehouse_manager",new RoleDataScopeService.Update(com.cretas.aims.entity.enums.DataScope.SELF,0),56L);
             var summaries=mock(com.cretas.aims.service.listsummary.ListSummaryService.class);
             var workflows=mock(com.cretas.aims.service.workflow.WorkflowStatsService.class);
-            var aggregateUsers=mock(UserRepository.class);when(aggregateUsers.findById(56L)).thenReturn(Optional.of(user(56,"F1")));
+            var aggregateUsers=mock(UserRepository.class);when(aggregateUsers.findByIdAndFactoryId(56L,"F1")).thenReturn(Optional.of(user(56,"F1")));
             var aggregatePermissions=mock(com.cretas.aims.service.PermissionService.class);
             when(aggregatePermissions.hasAnyPermission(any(),any(String[].class))).thenReturn(true);
             var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
