@@ -105,6 +105,24 @@ class AIIntentServiceImplFlywheelTraceContractTest {
                 .getBestMatch().getIntentCode()).isEqualTo("COST_QUERY");
     }
 
+    @Test
+    void unavailableActionReadMarkerRejectsActualWriteToolDeclaration() throws Exception {
+        IntentMatchResult py = match("PRINT_TEMPLATE_CREATE_FROM_AI");
+        py.getBestMatch().setToolName("print_template_create_from_ai");
+        py.getBestMatch().setSensitivityLevel("LOW");
+        py.setTimingMs(Map.of("purposeReadOnly", 1L));
+        var registry = mock(com.cretas.aims.ai.tool.ToolRegistry.class);
+        var tool = mock(com.cretas.aims.ai.tool.impl.print.PrintTemplateCreateFromAITool.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS);
+        when(registry.getExecutor("print_template_create_from_ai")).thenReturn(java.util.Optional.of(tool));
+        set("accessModeFilter", new IntentAccessModeFilter(configService,
+                new com.cretas.aims.ai.tool.WriteGuardService(), registry));
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
+        IntentMatchResult result = service.recognizeIntentWithConfidence("生成打印模板", "F006", 3, 22L, "admin", null);
+        assertThat(result.getBestMatch()).isNull();
+        assertThat(result.getRequiresConfirmation()).isTrue();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void purposeRestrictedWriteNeverBecomesTheBestMatch(boolean cacheHit) throws Exception {

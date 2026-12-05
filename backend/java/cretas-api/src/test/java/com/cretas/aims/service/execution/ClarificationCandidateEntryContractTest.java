@@ -37,6 +37,7 @@ import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -89,6 +90,18 @@ class ClarificationCandidateEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
+    void topDeniedIsReportedEvenWithAllowedAlternatives(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        h.configService.getIntentByCode(FACTORY, "FINANCE_REPORT").orElseThrow().setRequiredPermission("finance:read");
+        h.deny("FINANCE_REPORT");
+        IntentExecuteResponse response = h.clarify("FINANCE_REPORT", "ORDER_LIST", "SHIPMENT_QUERY");
+        assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
+        assertThat(response.getMessage()).contains("需要的权限", "财务").doesNotContain("仓储主管");
+        assertThat(selectable(response)).doesNotContain("FINANCE_REPORT");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
     @DisplayName("无权限的意图不出现在澄清里 (阴性对照: 同样的候选, 有权限时出现)")
     void deniedIntentIsNotOffered(Entry entry) throws Exception {
         Harness denied = new Harness(entry);
@@ -105,7 +118,53 @@ class ClarificationCandidateEntryContractTest {
         assertThat(selectable(control)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY");
     }
 
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void deniedSelectedReadAfterUnavailableActionIsRefused(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        h.deny("FINANCE_REPORT");
+        IntentExecuteResponse response = h.selectedRead("FINANCE_REPORT");
+        assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+    }
+
     // ------------------------------------------------------------------ 候选预算
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void preservesFiveRankedBusinessChoices(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(response.getMessage()).contains("库存报表", "生产报表");
+    }
+
+    @Test
+    void streamShowsRankedChoicesWhenModelAbstains() throws Exception {
+        Harness h = new Harness(Entry.SSE);
+        IntentExecuteResponse response = h.clarifyInput(INPUT, null, "ORDER_LIST", "REPORT_INVENTORY");
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "REPORT_INVENTORY");
+    }
+
+    @Test
+    void choiceSessionRetainsAllFiveDisplayedOptions() throws Exception {
+        Harness h = new Harness(Entry.ORDINARY);
+        IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        ConversationService conversation = mock(ConversationService.class);
+        List<String> saved = new ArrayList<>();
+        when(conversation.startClarificationChoice(eq(FACTORY), eq(USER), anyString(), any(), anyString()))
+                .thenAnswer(invocation -> {
+                    List<ConversationService.CandidateInfo> choices = invocation.getArgument(3);
+                    choices.forEach(choice -> saved.add(choice.getIntentCode()));
+                    return "choice-session";
+                });
+        ClarificationCandidateService.attachChoiceSession(conversation, response, FACTORY, USER, INPUT);
+        assertThat(saved).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
+                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+    }
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
@@ -231,14 +290,24 @@ class ClarificationCandidateEntryContractTest {
         }
 
         IntentExecuteResponse clarifyInput(String input, String bestCode, String... candidateCodes) throws Exception {
-            AIIntentConfig best = configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
+            return recognized(input, bestCode, true, candidateCodes);
+        }
+
+        IntentExecuteResponse selectedRead(String code) throws Exception {
+            return recognized(INPUT, code, false, code);
+        }
+
+        private IntentExecuteResponse recognized(String input, String bestCode, boolean confirm, String... candidateCodes) throws Exception {
+            AIIntentConfig best = bestCode == null ? null : configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
             IntentMatchResult match = IntentMatchResult.builder()
                     .bestMatch(best)
                     // 识别给的名字不可信: 按钮名只能来自当前工厂配置
                     .topCandidates(Arrays.stream(candidateCodes).map(code -> IntentMatchResult.CandidateIntent.builder()
                             .intentCode(code).intentName("untrusted " + code).confidence(0.4).build()).toList())
-                    .confidence(0.42).matchMethod(IntentMatchResult.MatchMethod.LLM)
-                    .requiresConfirmation(true)
+                    .confidence(confirm ? 0.42 : 0.9).matchMethod(IntentMatchResult.MatchMethod.LLM)
+                    .requiresConfirmation(confirm)
+                    .timingMs(!confirm ? java.util.Map.of("purposeReadOnly", 1L)
+                            : best == null ? java.util.Map.of("purposeConfirmationOnly", 1L) : null)
                     .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
                     .userInput(input)
                     .build();
@@ -299,6 +368,7 @@ class ClarificationCandidateEntryContractTest {
                     factories, new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()), false));
             FactoryAnalysisTestMetadata.bindNamedFactories(sse);
             ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
+            ReflectionTestUtils.setField(sse, "intentPermissionGate", permissionGate);
             ReflectionTestUtils.setField(sse, "clarificationCandidateService", service);
             doAnswer(invocation -> {
                 events.add(new Object[]{invocation.getArgument(1), invocation.getArgument(2)});

@@ -408,6 +408,18 @@ class Orchestrator:
             return self._blocked_write_result(query, timing, t0, state, purpose)
         if not special:
             purpose = None
+        # A missing action signal is distinct from a model vote to clarify. Only
+        # a CURRENT request and the uniquely winning, classified read may proceed.
+        if (fallback is not None and fallback.hop == "intent_ask"
+                and purpose == RequestPurpose.CURRENT and fallback.intent in by_code
+                and not _is_write_row(by_code[fallback.intent])
+                and fallback.choice_probs.get(fallback.intent, 0.0) >= FallbackThresholds.from_env().unavailable_action_read
+                and is_unique_choice_winner(fallback.intent, fallback.choice_probs)):
+            fallback.outcome = "EXECUTE"
+            fallback.reason = "unavailable_action_confident_read"
+            # Python's catalog classifier is intentionally narrower than Java's
+            # declaration-aware tool registry. Require the Java read-only check.
+            timing["purposeReadOnly"] = 1
         if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
                 and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None
@@ -493,7 +505,9 @@ class Orchestrator:
 
         if result is not None and purpose == RequestPurpose.CURRENT:
             result.questionType = QuestionType.OPERATIONAL_COMMAND
-        if result is not None and timing.get("decisionNone"):
+        if (result is not None and timing.get("decisionNone")
+                and not (purpose == RequestPurpose.CURRENT and choice == NONE_KEY and codes
+                         and result.conversationMessage != CANCEL_REPLY)):
             return result
 
         if selected is None:
@@ -526,6 +540,25 @@ class Orchestrator:
                 clarification.conversationMessage = None
                 clarification.requiresConfirmation = True
                 clarification.clarificationQuestion = "请再说明您想查询或办理什么。"
+                # A model abstention remains an abstention: offer its ranked business
+                # alternatives for an explicit user choice, never execute one here.
+                ranked = sorted((c for c in codes if c in by_code and model_probs.get(c, 0.0) > 0),
+                                key=lambda c: -model_probs.get(c, 0.0))[:5]
+                clarification.topCandidates = [CandidateIntentDto(
+                    intentCode=c, intentName=by_code[c].get("intent_name") or c,
+                    intentCategory=by_code[c].get("intent_category"),
+                    confidence=float(model_probs.get(c, 0.0)),
+                    matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
+                ) for c in ranked]
+                lookup_names = [by_code[c].get("intent_name") or c for c in ranked
+                                if not _is_write_row(by_code[c])][:3]
+                if lookup_names:
+                    clarification.clarificationQuestion = (
+                        "系统可以查询的数据包括：" + "、".join(lookup_names)
+                        + "。尚未查询，不能给出数值；请说明您要查询哪项。"
+                    )
+                if ranked:
+                    clarification.timingMs["purposeConfirmationOnly"] = 1
                 return clarification
             return result
 
