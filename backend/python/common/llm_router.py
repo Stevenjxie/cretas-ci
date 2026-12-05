@@ -3690,6 +3690,14 @@ def _systemone_choice(body: Dict[str, Any], name: str, values: List[str]) -> Opt
     return out if set(out) == set(values) else None
 
 
+class DecisionChoiceDistribution(dict):
+    """A normal probability mapping with the workspace that actually answered."""
+
+    def __init__(self, values, account):
+        super().__init__(values)
+        self.account = account
+
+
 async def call_aliyun_decision_choice(
     state: str,
     choices: List[Tuple[str, str]],
@@ -3716,7 +3724,8 @@ async def call_aliyun_decision_choice(
             errors.append(f"{pair[0]}/{pair[1]}: timeout")
             break
         try:
-            return await _call_aliyun_decision_pair(pair, state, choices, name=name, timeout=left)
+            result = await _call_aliyun_decision_pair(pair, state, choices, name=name, timeout=left)
+            return DecisionChoiceDistribution(result, 'b' if pair == ALIYUN_B_DECISION_PAIR else 'c')
         except LLMChainExhausted as ex:
             errors.extend(ex.errors if getattr(ex, "errors", None) else [str(ex)])
     raise LLMChainExhausted("aliyun_decision", errors)

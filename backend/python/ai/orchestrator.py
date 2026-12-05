@@ -393,7 +393,8 @@ class Orchestrator:
                 luna_reason = exit_metrics.get_luna_failure_reason()  # None = 没启用 Luna
                 modes = {c: ("WRITE" if _is_write_row(by_code[c]) else "READ") for c in codes}
                 fallback = await run_fallback(self.decision_matcher, query, role, options, history, modes,
-                                              FallbackThresholds.from_env())
+                                              FallbackThresholds.from_env(),
+                                              ask_policy=ask_tier.name.lower() if ask_tier else 'aggressive')
                 # This counter records the original outcome before any promotion.
                 exit_metrics.record_fallback(fallback.hop, fallback.outcome, fallback.failures)
                 if luna_reason is not None:
