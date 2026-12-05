@@ -47,6 +47,8 @@ export interface WriteConfirmState {
   intentName: string;
   /** 用户原话 —— 预览请求用它, 与被拦的那次请求同一句 */
   userInput: string;
+  /** Opaque reference to the stream turn that displayed this card. */
+  sourceTurnId?: string;
   /**
    * 流式那一轮已经定下来的工具参数 (服务端 metadata.previewParams): 预览请求原样放进 context,
    * 预览就不用再从原话重新抽一遍 (prod 2026-10-06: 那一遍失败, 「开始1827号工序任务」被反问任务号);
@@ -183,6 +185,7 @@ export function writeConfirmFromStreamResult(
       intentCode,
       intentName,
       userInput,
+      sourceTurnId: str(result.sourceTurnId),
       ...(previewContext ? { previewContext } : {}),
       leadText: str(result.message) ?? `${quoteIntent(intentName)}会修改数据，需要你确认后才会执行。`,
       previewAttempt: 0,

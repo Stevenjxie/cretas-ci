@@ -32,6 +32,11 @@ public interface PreviewTokenService {
      */
     IntentPreviewToken createBoundToken(BoundTokenRequest request);
 
+    default IntentPreviewToken createBoundToken(BoundTokenRequest request, java.util.UUID sourceTurnId) {
+        if (sourceTurnId != null) throw new UnsupportedOperationException("Card references are not supported");
+        return createBoundToken(request);
+    }
+
     /**
      * 创建预览令牌 (Try 阶段)
      *

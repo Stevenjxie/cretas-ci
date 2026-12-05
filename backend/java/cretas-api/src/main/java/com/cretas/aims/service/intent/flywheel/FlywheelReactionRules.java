@@ -61,6 +61,11 @@ public final class FlywheelReactionRules {
         boolean clarify = CLARIFY_STATUSES.contains(status)
                 || prev.getDecisionAction() == Action.SHOW || prev.getDecisionAction() == Action.ASK;
         if (CONFIRM_STATUSES.contains(status)) {
+            // A card for a different intent can still be confirmed independently.
+            String before = prev.getResponseIntentCode() != null ? prev.getResponseIntentCode() : prev.getDecidedIntentCode();
+            String after = cur.getResponseIntentCode() != null ? cur.getResponseIntentCode() : cur.getDecidedIntentCode();
+            if (cur.getFinalStatus() != null && CONFIRM_STATUSES.contains(cur.getFinalStatus())
+                    && before != null && after != null && !before.equals(after)) return null;
             return new Verdict(Reaction.CONFIRM_SKIPPED, null);
         }
         List<String> candidates = prevCandidates == null ? List.of() : prevCandidates;

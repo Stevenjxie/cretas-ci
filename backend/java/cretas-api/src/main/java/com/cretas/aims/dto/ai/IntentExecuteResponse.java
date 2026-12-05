@@ -253,6 +253,9 @@ public class IntentExecuteResponse {
      */
     private String sessionId;
 
+    /** Opaque flywheel reference for a streamed write confirmation card. */
+    private String sourceTurnId;
+
     /**
      * 当前对话轮次
      */

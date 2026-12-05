@@ -147,6 +147,45 @@ class IntentFlywheelTurnPostgresContractTest {
     }
 
     @Test
+    void previewTokenMigrationsMatchJpaValidation() throws Exception {
+        inFreshSchema((st, schema) -> {
+            for (String resource : List.of(
+                    "db/flyway/V20261028_75__intent_preview_token_atomic_confirmation.sql",
+                    "db/flyway/V20261112_40__intent_preview_token_outcome_unknown.sql",
+                    "db/flyway/V20261205_101__intent_preview_source_turn.sql")) {
+                st.execute(new ClassPathResource(resource).getContentAsString(StandardCharsets.UTF_8));
+            }
+            var registry = new org.hibernate.boot.registry.StandardServiceRegistryBuilder()
+                    .applySetting("hibernate.connection.driver_class", "org.postgresql.Driver")
+                    .applySetting("hibernate.connection.url", DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL")))
+                    .applySetting("hibernate.connection.username", System.getenv("CRETAS_WORKFLOW_PG_USER"))
+                    .applySetting("hibernate.connection.password", System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""))
+                    .applySetting("hibernate.default_schema", schema)
+                    .applySetting("hibernate.hbm2ddl.auto", "validate")
+                    .build();
+            try (var factory = new org.hibernate.boot.MetadataSources(registry)
+                    .addAnnotatedClass(com.cretas.aims.entity.intent.IntentPreviewToken.class)
+                    .buildMetadata().buildSessionFactory()) {
+                assertThat(factory.isOpen()).isTrue();
+            } finally {
+                org.hibernate.boot.registry.StandardServiceRegistryBuilder.destroy(registry);
+            }
+        });
+    }
+
+    @Test
+    void sourceTurnUpdateRequiresOwnerAndAnUnjudgedTurn() {
+        String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
+        IntentFlywheelTurn row = turns.saveAndFlush(turn(factory, "source-card", LocalDateTime.now(), null));
+        LocalDateTime now = LocalDateTime.now();
+        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 8L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
+        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory + "X", 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
+        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isEqualTo(1);
+        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
+        assertThat(turns.findById(row.getId()).orElseThrow().getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+    }
+
+    @Test
     void repositoryQueriesRunOnPostgres() {
         String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
         LocalDateTime now = LocalDateTime.now();

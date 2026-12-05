@@ -42,6 +42,12 @@ public class PreviewTokenServiceImpl implements PreviewTokenService {
     @Override
     @Transactional
     public IntentPreviewToken createBoundToken(BoundTokenRequest request) {
+        return createBoundToken(request, null);
+    }
+
+    @Override
+    @Transactional
+    public IntentPreviewToken createBoundToken(BoundTokenRequest request, UUID sourceTurnId) {
         validateBoundRequest(request);
         LocalDateTime now = LocalDateTime.now();
         JsonNode parametersNode = objectMapper.valueToTree(request.parameters());
@@ -50,8 +56,7 @@ public class PreviewTokenServiceImpl implements PreviewTokenService {
                 request.factoryId(), request.userId(), request.toolName(),
                 request.descriptorVersion(), request.executionMode(), parametersNode);
 
-        tokenRepository.cancelPreviousTokens(
-                request.factoryId(), request.userId(), request.intentCode(), now);
+        tokenRepository.cancelPreviousTokens(request.factoryId(), request.userId(), request.intentCode(), now);
 
         IntentPreviewToken token = IntentPreviewToken.builder()
                 .token(UUID.randomUUID().toString())
@@ -66,6 +71,7 @@ public class PreviewTokenServiceImpl implements PreviewTokenService {
                 .executionMode(request.executionMode())
                 .parametersHash(parametersHash)
                 .commandDigest(commandDigest)
+                .sourceTurnId(sourceTurnId == null ? null : sourceTurnId.toString())
                 .entityType(request.entityType())
                 .entityId(request.entityId())
                 .operation(request.operation())
