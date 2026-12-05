@@ -174,7 +174,10 @@ public class BusinessRowScope {
     /** Scope of a verified typed factory subject, which need not be the actor bound to this thread. */
     private static DataScopeContext subjectContext(AuthenticatedActor subject, String factoryId,
                                                    DataScopeResolver resolver) {
-        DataScopeContext context = resolver.resolveForSubject(subject);
+        // The thread's own actor keeps the ordinary entry; a verified subject that is not the thread actor
+        // (digital-crew colleague, record scope outside a request) resolves from the subject itself.
+        DataScopeContext context = resolver.resolve(subject.id());
+        if (context == null) context = resolver.resolveForSubject(subject);
         if (context == null || !subject.id().equals(context.getUserId()) || !factoryId.equals(context.getFactoryId()))
             throw new BusinessException(403,"无有效工厂数据身份");
         return context;
