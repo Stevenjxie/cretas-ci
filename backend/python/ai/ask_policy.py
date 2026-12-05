@@ -91,7 +91,7 @@ def resolve(config, requested: Optional[str]) -> Tuple[Optional[AskTier], str]:
         _count(name, "factory")
         return tier_of(config, name), "factory"
     source = "default_missing" if not (requested or "").strip() else "default_unknown"
-    logger.warning("ask policy %s (askPolicy=%r) -> default tier %s", source, (requested or "")[:40], DEFAULT_TIER)
+    logger.warning("ask policy %s -> default tier %s", source, DEFAULT_TIER)
     _count(DEFAULT_TIER, source)
     return tier_of(config, DEFAULT_TIER), source
 
