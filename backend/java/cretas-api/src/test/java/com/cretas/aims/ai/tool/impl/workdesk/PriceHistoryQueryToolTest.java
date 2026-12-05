@@ -58,6 +58,7 @@ class PriceHistoryQueryToolTest {
         buyer.setRoleCode("procurement_manager");
         buyer.setIsActive(true);
         org.mockito.Mockito.lenient().when(users.findById(1L)).thenReturn(Optional.of(buyer));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(1L, FACTORY_ID)).thenReturn(Optional.of(buyer));
         injectField(tool, "userRepository", users);
     }
 
@@ -165,6 +166,7 @@ class PriceHistoryQueryToolTest {
         Map<String, Object> ctx = new HashMap<>();
         ctx.put("factoryId", FACTORY_ID);
         ctx.put("userId", 1L);
+        ctx.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, FACTORY_ID, "procurement_manager"));
         return ctx;
     }
 

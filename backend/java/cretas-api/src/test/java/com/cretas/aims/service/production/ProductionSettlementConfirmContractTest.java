@@ -104,9 +104,13 @@ class ProductionSettlementConfirmContractTest {
     private ProductionPlanServiceImpl service;
     private ProductionPlan plan;
     private MaterialBatch wipBatch;
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
 
     @BeforeEach
     void setUp() throws Exception {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY, "production_manager"));
         service = new ProductionPlanServiceImpl(planRepository, batchRepository, materialBatchRepository,
                 materialConsumptionRepository, planBatchUsageRepository, productTypeRepository, planMapper,
                 conversionRepository, schedulingService, productionLineRepository, userRepository, excelUtil,
@@ -164,6 +168,11 @@ class ProductionSettlementConfirmContractTest {
                 .thenAnswer(inv -> new ArrayList<>(consumptions));
         consumptions.add(consumption("0.5"));
         when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN)).thenReturn(sourceRoute());
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
     }
 
     private final List<com.cretas.aims.entity.MaterialConsumption> consumptions = new ArrayList<>();
@@ -494,8 +503,35 @@ class ProductionSettlementConfirmContractTest {
 
     private void userHasProductionWrite(boolean allowed) {
         com.cretas.aims.entity.User user = new com.cretas.aims.entity.User();
-        when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(10L, FACTORY)).thenReturn(Optional.of(user));
         when(permissionService.hasPermission(user, "production:read_write")).thenReturn(allowed);
+    }
+
+    @Test
+    void manualOverrideRejectsPlatformAndCrossFactoryCollisions() {
+        com.cretas.aims.entity.User other = new com.cretas.aims.entity.User();
+        when(userRepository.findById(10L)).thenReturn(Optional.of(other));
+        when(permissionService.hasPermission(other, "production:read_write")).thenReturn(true);
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 10L, null, "platform_admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            assertThrows(BusinessException.class, () -> ReflectionTestUtils.invokeMethod(
+                    service, "assertManualOverrideAllowed", FACTORY, manual().build(), 10L));
+        }
+        assertThrows(BusinessException.class, () -> ReflectionTestUtils.invokeMethod(
+                service, "assertManualOverrideAllowed", FACTORY, manual().build(), 10L));
+        userHasProductionWrite(true);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
+                service, "assertManualOverrideAllowed", FACTORY, manual().build(), 10L));
+        com.cretas.aims.entity.User platformUser = new com.cretas.aims.entity.User();
+        when(userRepository.findByIdAndFactoryId(10L, "PLATFORM")).thenReturn(Optional.of(platformUser));
+        when(permissionService.hasPermission(platformUser, "production:read_write")).thenReturn(true);
+        var platformFactoryUser = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "PLATFORM", "admin");
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platformFactoryUser)) {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
+                    service, "assertManualOverrideAllowed", FACTORY, manual().build(), 10L));
+        }
     }
 
     @Test

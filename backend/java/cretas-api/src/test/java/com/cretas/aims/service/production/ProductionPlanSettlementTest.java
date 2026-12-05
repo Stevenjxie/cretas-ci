@@ -161,8 +161,17 @@ class ProductionPlanSettlementTest {
 
     @Mock private com.cretas.aims.service.production.ReportedOutputCostAllocationService reportedOutputCosts;
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearActor() {
+        actorScope.close();
+    }
+
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, FACTORY_ID, "production_manager"));
         // 结单一律走悲观锁; 各用例只打桩 findByIdAndFactoryId 时, 取到的是同一个计划。
         org.mockito.Mockito.lenient().when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenAnswer(invocation ->
                 productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID));
@@ -181,6 +190,8 @@ class ProductionPlanSettlementTest {
         org.mockito.Mockito.lenient().when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         org.mockito.Mockito.lenient().when(userRepository.findById(any()))
                 .thenReturn(Optional.of(new com.cretas.aims.entity.User()));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(10L, FACTORY_ID))
+                .thenAnswer(invocation -> userRepository.findById(10L));
         ReflectionTestUtils.setField(service, "permissionService", permissionService);
         ReflectionTestUtils.setField(service, "productionSettlementRepository", productionSettlementRepository);
         ReflectionTestUtils.setField(service, "intermediateOwnershipGuard", org.mockito.Mockito.mock(com.cretas.aims.service.processentry.IntermediateOwnershipGuard.class));

@@ -174,7 +174,11 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(ownershipGuard.ofProductionBatch(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
-        when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
+        User operator0 = new User();
+        operator0.setId(OPERATOR);
+        operator0.setFactoryId(F);
+        when(userRepository.findById(any())).thenReturn(Optional.of(operator0));
+        when(userRepository.findByIdAndFactoryId(OPERATOR, F)).thenReturn(Optional.of(operator0));
         when(warehouseResolver.resolveFinishedGoodsId(any())).thenReturn("WH");
         when(warehouseResolver.resolveWorkshopId(any())).thenReturn("WH");
         when(clerkProcessEntryService.resolveLaborRate(any(), any())).thenReturn(BigDecimal.ZERO);
@@ -308,7 +312,10 @@ class SettlementReversalResettleLedgerPostgresContractTest {
     }
 
     private void settle(Fixture f, String key) {
-        planService.settleProduction(F, f.planId(), settleRequest(key), OPERATOR);
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, OPERATOR, F, "production_manager"))) {
+            planService.settleProduction(F, f.planId(), settleRequest(key), OPERATOR);
+        }
     }
 
     private Long reverseFinalStep(Fixture f) {

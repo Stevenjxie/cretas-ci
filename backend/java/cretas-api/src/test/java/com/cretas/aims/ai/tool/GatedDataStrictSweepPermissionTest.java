@@ -151,6 +151,7 @@ class GatedDataStrictSweepPermissionTest {
         denied(tool, role); // registers the user for this role
         Map<String, Object> context = new HashMap<>();
         TrustedExecutionContext.enforcePrincipal(context, FACTORY, userIds.get(role), role);
+        context.put(ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userIds.get(role), FACTORY, role));
         return tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t1", tool.getToolName(), "{\"materialTypeId\":\"M1\"}"), context);
     }
 
@@ -239,6 +240,7 @@ class GatedDataStrictSweepPermissionTest {
             u.setRoleCode(r);
             u.setIsActive(true);
             when(users.findById(next)).thenReturn(Optional.of(u));
+            org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(next, FACTORY)).thenReturn(Optional.of(u));
             return next;
         });
         Map<String, Object> context = new HashMap<>();

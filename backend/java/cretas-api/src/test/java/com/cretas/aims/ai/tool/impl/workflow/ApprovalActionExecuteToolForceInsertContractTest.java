@@ -78,6 +78,7 @@ class ApprovalActionExecuteToolForceInsertContractTest {
                 .isInstanceOfSatisfying(BusinessException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo("FORCE_INSERT_APPROVAL_VIA_OA"));
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -97,6 +98,7 @@ class ApprovalActionExecuteToolForceInsertContractTest {
                     assertThat(e.getMessage()).doesNotContain("强制插单");
                 });
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -122,5 +124,6 @@ class ApprovalActionExecuteToolForceInsertContractTest {
         verify(purchase).applyWorkflowActionAtNode("F006", "BIZ", "INST-PURCHASE_ORDER", 1552L, "production_manager",
                 "N1", ApprovalHistory.HistoryAction.APPROVE, null);
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
     }
 }
