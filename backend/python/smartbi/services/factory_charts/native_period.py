@@ -462,6 +462,18 @@ def matches_explicit_calendar(question: str, requested: Mapping[str, Any], resol
                 and window == dates(SimpleNamespace(**requested)))
 
 
+def exact_range_within_explicit(question: str, requested: Mapping[str, Any], resolved: Mapping[str, Any]) -> bool:
+    from types import SimpleNamespace
+    from .blacklake_ask import CHINESE_EXACT_DAY_RANGE
+    from .sources import dates
+
+    window = window_of(resolved)
+    if not window or not CHINESE_EXACT_DAY_RANGE.search(question) or requested.get("period_type") not in {"year", "month_range"}:
+        return False
+    start, end = dates(SimpleNamespace(**requested))
+    return start <= window[0] <= window[1] <= end
+
+
 def label(start: date, end: date) -> str:
     return f"{start.isoformat()} 至 {end.isoformat()}"
 
@@ -475,10 +487,13 @@ def _ours(question: str, source: str) -> tuple[list[str], list[tuple[str, str]]]
     return tokens, _RECENT.findall(question)
 
 
-def strip(question: str, source: str = "business") -> str:
+def strip(question: str, source: str = "business", *, exact_ranges: bool = False) -> str:
     """Question without the tokens this module owns (for the legacy resolver)."""
     if source == "upload":
         return question
+    if exact_ranges:
+        from .blacklake_ask import CHINESE_EXACT_DAY_RANGE
+        question = CHINESE_EXACT_DAY_RANGE.sub(" ", question)
     return _RECENT.sub(" ", _TOKEN.sub(" ", _period_words(question, source)))
 
 
@@ -492,7 +507,7 @@ def has_foreign_period(question: str) -> bool:
 
 
 def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = None,
-            source: str = "business") -> tuple[dict[str, Any], Optional[str]]:
+            source: str = "business", *, exact_ranges: bool = False) -> tuple[dict[str, Any], Optional[str]]:
     """Return ``scope`` plus the day window named in ``question``.
 
     No token: the scope is returned unchanged (a saved window carries over to
@@ -501,10 +516,30 @@ def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = Non
     """
     if source == "business" and not requests_stock_snapshot(question):
         scope = {key: value for key, value in scope.items() if key != STOCK_KEY}
-    unsupported = _UNSUPPORTED.search(question)
+    from .blacklake_ask import CHINESE_EXACT_DAY_RANGE, chinese_exact_day_bounds
+    ranges = list(CHINESE_EXACT_DAY_RANGE.finditer(question)) if source == "business" and exact_ranges else []
+    remaining = CHINESE_EXACT_DAY_RANGE.sub(" ", question) if ranges else question
+    unsupported = _UNSUPPORTED.search(remaining)
     if unsupported:
         return dict(scope), _unsupported_message(unsupported.group(0))
-    tokens, recent = _ours(question, source)
+    tokens, recent = _ours(remaining, source)
+    if ranges:
+        if len(ranges) != 1 or tokens or recent:
+            return dict(scope), MULTIPLE
+        try:
+            start, end = chinese_exact_day_bounds(ranges[0], scope.get("year") or (today or snapshots.business_today()).year)
+            if start > end:
+                raise ValueError
+        except ValueError:
+            return dict(scope), "日期无效或开始日期晚于结束日期，请明确有效日期范围"
+        result = dict(scope)
+        result.pop(STOCK_KEY, None)
+        result[WINDOW_KEY] = [start.isoformat(), end.isoformat()]
+        if start.year == end.year:
+            result.update(year=start.year, period_type="month_range", start_month=start.month, end_month=end.month)
+        else:
+            result.update(period_type="all", start_month=1, end_month=12)
+        return result, None
     if not tokens and not recent:
         if source == "business" and stock_question(question) and not historical_stock_question(question):
             if _CURRENT_WORD.search(question) or _IT_WAREHOUSE_BALANCE.fullmatch(_stock_sentence(question)):
