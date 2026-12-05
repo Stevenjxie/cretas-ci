@@ -750,7 +750,10 @@ function extractCustomersFromResult(resultData: Record<string, unknown>) {
       Record<string, unknown> | undefined;
   if (customerStep) {
     const inner = (customerStep['data'] as Record<string, unknown>) || customerStep;
-    const list = inner['customers'] as CustomerItem[] | undefined;
+    const payload = inner['data'];
+    const nested = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? payload as Record<string, unknown> : inner;
+    const list = nested['customers'] as CustomerItem[] | undefined;
     if (Array.isArray(list)) {
       customers.value = list;
     }

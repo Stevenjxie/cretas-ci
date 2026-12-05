@@ -122,6 +122,27 @@ describe('sales/purchase/inventory digital specialist identities', () => {
     });
   });
 
+  it('renders customers from the nested skill response while keeping WeChat behind write permission', async () => {
+    const wrapper = mountPage(Sales, { employeeNavigationPending: false });
+    await flushPromises();
+    const response = { data: { status: 'SUCCESS', resultData: {
+      customer_priority_query: { success: true, data: { data: { customers: [{ customerId: 'C-1', customerName: '客户甲' }] } } },
+    } } };
+    api.post.mockResolvedValueOnce(response);
+    wrapper.findComponent(Conversation).vm.$emit('send', '今天哪些客户该跟进？');
+    await flushPromises();
+    expect(wrapper.text()).toContain('客户甲');
+    expect(wrapper.text()).not.toContain('补录微信');
+    await wrapper.setProps({ employeeCanWrite: true });
+    await flushPromises();
+    api.post.mockResolvedValueOnce(response);
+    wrapper.findComponent(Conversation).vm.$emit('send', '今天哪些客户该跟进？');
+    await flushPromises();
+    expect(wrapper.text()).toContain('客户甲');
+    expect(wrapper.text()).toContain('补录微信');
+    wrapper.unmount();
+  });
+
   it('keeps the native WeChat control behind write permission and preview behind a click', async () => {
     const wrapper = mountPage(Sales, { employeeNavigationPending: false });
     await flushPromises();
