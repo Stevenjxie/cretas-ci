@@ -175,6 +175,7 @@ class SseFactoryFollowUpContractTest {
             this.role = role;
             User user = new User(); user.setId(7L); user.setFactoryId("F006"); user.setRoleCode(role);
             when(users.findById(7L)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(7L, "F006")).thenReturn(Optional.of(user));
             FactoryRepository factories = mock(FactoryRepository.class);
             Factory factory = new Factory(); factory.setId("F006"); factory.setType(FactoryType.FACTORY);
             when(factories.findById("F006")).thenReturn(Optional.of(factory));
@@ -280,7 +281,18 @@ class SseFactoryFollowUpContractTest {
 
         JsonNode stream(String code, String question, Map<String, Object> context) throws Exception {
             result.set(null); complete = new CountDownLatch(1);
-            sse.executeStream("F006", IntentExecuteRequest.builder().intentCode(code).userInput(question).context(context).build(), 7L, role);
+            var previous = RequestContextHolder.getRequestAttributes();
+            if (previous == null) {
+                MockHttpServletRequest request = new MockHttpServletRequest();
+                request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F006", role));
+                RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+            }
+            try {
+                sse.executeStream("F006", IntentExecuteRequest.builder().intentCode(code).userInput(question).context(context).build(), 7L, role);
+            } finally {
+                RequestContextHolder.setRequestAttributes(previous);
+            }
             assertThat(complete.await(8, TimeUnit.SECONDS)).as("public SSE completed").isTrue();
             assertThat(result.get()).as("SSE result event").isNotNull();
             System.out.println("D_SSE_RESULT=" + result.get());

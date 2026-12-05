@@ -70,7 +70,7 @@ public class MaterialPackagingHierarchyController {
         Long id = raw instanceof Long l ? l : raw instanceof Integer i ? i.longValue()
                 : raw instanceof String str && !str.isBlank() ? Long.valueOf(str) : null;
         if (id == null || priceVisibility == null || userRepository == null) return false;
-        return userRepository.findById(id)
+        return com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, id)
                 .map(u -> priceVisibility.canView(u, com.cretas.aims.security.PriceSensitive.PURCHASE))
                 .orElse(false);
     }

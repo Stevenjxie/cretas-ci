@@ -10,6 +10,7 @@ import com.cretas.aims.service.inventory.InventoryLedgerService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,7 +66,17 @@ class InventoryLedgerControllerTest {
     @BeforeEach
     void setUp() {
         controller = new InventoryLedgerController(ledgerService, permissionService, userRepository);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        lenient().when(request.getAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE)).thenAnswer(invocation -> {
+            Object id = request.getAttribute("userId");
+            return id == null ? null : new com.cretas.aims.security.AuthenticatedActor(
+                    com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                    Long.valueOf(id.toString()), FACTORY_ID, "user");
+        });
     }
+
+    @AfterEach void clearRequest() { org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes(); }
 
     // ========================= Helper builders =========================
 
@@ -159,7 +170,7 @@ class InventoryLedgerControllerTest {
     @DisplayName("C4 R2: userId 存在但用户不存在 (DB miss) → resolveCanViewPrices=false → includePrices=false")
     void exportLedger_userNotFound_includesPricesFalse() throws Exception {
         when(request.getAttribute("userId")).thenReturn(42L);
-        when(userRepository.findById(42L)).thenReturn(Optional.empty());
+        when(userRepository.findByIdAndFactoryId(42L, FACTORY_ID)).thenReturn(Optional.empty());
         when(ledgerService.exportInventoryLedger(
                 eq(FACTORY_ID), eq(START), eq(END), isNull(), eq(false), any(OutputStream.class)))
                 .thenReturn("台账_2026-05.xlsx");
@@ -178,7 +189,7 @@ class InventoryLedgerControllerTest {
     void exportLedger_financeUser_includesPricesTrue() throws Exception {
         User financeUser = buildUser(10L, "finance_mgr");
         when(request.getAttribute("userId")).thenReturn(10L);
-        when(userRepository.findById(10L)).thenReturn(Optional.of(financeUser));
+        when(userRepository.findByIdAndFactoryId(10L, FACTORY_ID)).thenReturn(Optional.of(financeUser));
         when(permissionService.hasPermission(financeUser, "procurement:price:view")).thenReturn(true);
         when(permissionService.hasPermission(financeUser, "finance:read_write")).thenReturn(true);
         when(ledgerService.exportInventoryLedger(
@@ -197,7 +208,7 @@ class InventoryLedgerControllerTest {
     void exportLedger_priceViewOnlyNoPrices() throws Exception {
         User warehouseUser = buildUser(20L, "warehouse_worker");
         when(request.getAttribute("userId")).thenReturn(20L);
-        when(userRepository.findById(20L)).thenReturn(Optional.of(warehouseUser));
+        when(userRepository.findByIdAndFactoryId(20L, FACTORY_ID)).thenReturn(Optional.of(warehouseUser));
         when(permissionService.hasPermission(warehouseUser, "procurement:price:view")).thenReturn(true);
         when(permissionService.hasPermission(warehouseUser, "finance:read_write")).thenReturn(false);
         when(ledgerService.exportInventoryLedger(
@@ -217,7 +228,7 @@ class InventoryLedgerControllerTest {
         User user = buildUser(30L, "ops_user");
         // JwtAuthInterceptor 有时以 Integer 存 userId
         when(request.getAttribute("userId")).thenReturn(30);  // Integer 而非 Long
-        when(userRepository.findById(30L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(30L, FACTORY_ID)).thenReturn(Optional.of(user));
         when(permissionService.hasPermission(eq(user), anyString())).thenReturn(false);
         when(ledgerService.exportInventoryLedger(
                 eq(FACTORY_ID), eq(START), eq(END), isNull(), eq(false), any(OutputStream.class)))
@@ -236,7 +247,7 @@ class InventoryLedgerControllerTest {
     void exportLedger_permissionServiceThrows_failClosed() throws Exception {
         User user = buildUser(50L, "admin_user");
         when(request.getAttribute("userId")).thenReturn(50L);
-        when(userRepository.findById(50L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(50L, FACTORY_ID)).thenReturn(Optional.of(user));
         when(permissionService.hasPermission(eq(user), anyString()))
                 .thenThrow(new RuntimeException("权限服务暂不可用"));
         when(ledgerService.exportInventoryLedger(

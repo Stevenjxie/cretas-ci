@@ -25,6 +25,7 @@ class JwtTypedDataScopeContractTest {
         ReflectionTestUtils.setField(interceptor,"tokenBlacklistService",mock(TokenBlacklistService.class));
         var user=new User();user.setId(56L);user.setFactoryId("F1");user.setIsActive(true);user.setRoleCode("platform_admin");
         when(users.findById(56L)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(56L,"F1")).thenReturn(Optional.of(user));
     }
     MockHttpServletRequest request(String token,String factory) {
         var request=new MockHttpServletRequest("GET","/api/mobile/"+factory+"/customers");

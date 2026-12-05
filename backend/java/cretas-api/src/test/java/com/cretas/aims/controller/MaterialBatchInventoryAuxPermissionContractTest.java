@@ -48,6 +48,7 @@ class MaterialBatchInventoryAuxPermissionContractTest {
     private MockMvc mvc(String role,Map<String,String> levels,boolean actorPresent) {
         actor=new User();actor.setId(99101L);actor.setFactoryId("F006");actor.setRoleCode(role);actor.setIsActive(true);
         when(users.findById(actor.getId())).thenReturn(actorPresent?Optional.of(actor):Optional.empty());
+        when(users.findByIdAndFactoryId(actor.getId(),"F006")).thenReturn(actorPresent?Optional.of(actor):Optional.empty());
         ReflectionTestUtils.setField(policy,"platformRepo",platform);
         FactoryModuleConfigRepository factory=mock(FactoryModuleConfigRepository.class);
         PermissionRepositoryFixtures.successfulEmpty(platform,factory);
@@ -116,7 +117,9 @@ class MaterialBatchInventoryAuxPermissionContractTest {
         verifyNoInteractions(service);
     }
     private void assertDomain(MockMvc mvc,String route,boolean allowed)throws Exception{
-        var result=mvc.perform(get(BASE+route).requestAttr("userId",99101L).header("Authorization","Bearer fixture-token"));
+        var result=mvc.perform(get(BASE+route).requestAttr("userId",99101L).header("Authorization","Bearer fixture-token")
+                .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,99101L,"F006",actor.getRoleCode())));
         if(!allowed){result.andExpect(status().isForbidden()).andExpect(jsonPath("$.success").value(false));verifyNoInteractions(service);return;}
         result.andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         switch(route){

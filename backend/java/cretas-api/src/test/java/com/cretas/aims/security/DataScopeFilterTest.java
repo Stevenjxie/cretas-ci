@@ -70,6 +70,14 @@ class DataScopeFilterTest {
         return u;
     }
 
+    private DataScopeContext resolveAs(User user) {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                user.getId(), user.getFactoryId(), user.getRoleCode());
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return resolver.resolve(user.getId());
+        }
+    }
+
     @Test
     @DisplayName("R1: null userId → resolver 返 null (匿名访问)")
     void resolve_nullUser_returnsNull() {
@@ -81,19 +89,20 @@ class DataScopeFilterTest {
     @Test
     @DisplayName("R2: user 不存在 → resolver 返 null (caller fallback ALL)")
     void resolve_userNotFound_returnsNull() {
-        when(userRepository.findById(99L)).thenReturn(Optional.empty());
-        assertNull(resolver.resolve(99L));
+        User missing = user(99L, "operator", "F001", "production");
+        when(userRepository.findByIdAndFactoryId(99L, "F001")).thenReturn(Optional.empty());
+        assertNull(resolveAs(missing));
     }
 
     @Test
     @DisplayName("R3: operator 一线员工 + role_definitions 无这一行 → fallback SELF (hard default)")
     void resolve_operatorFallback_returnsSelf() {
         User u = user(10L, "operator", "F001", "production");
-        when(userRepository.findById(10L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(10L, "F001")).thenReturn(Optional.of(u));
         // 模拟角色未配置 (role_definitions 里没有这一行) —— 正常兼容路径, 不是异常
         when(roleDefinitionRepository.findByRoleCode("operator")).thenReturn(Optional.empty());
 
-        DataScopeContext ctx = resolver.resolve(10L);
+        DataScopeContext ctx = resolveAs(u);
         assertNotNull(ctx);
         assertEquals(DataScope.SELF, ctx.getScope(), "operator 一线员工硬默认 SELF");
         assertEquals(10L, ctx.getUserId());
@@ -109,10 +118,10 @@ class DataScopeFilterTest {
         // 而它是与 operator 同级(Level 30)的一线报工岗, 应享受同样的 SELF 限制.
         // LIUSHANMEN 工厂 9 个 yield_operator 账号(该厂最大角色群体)受此影响.
         User u = user(40L, "yield_operator", "LIUSHANMEN", "production");
-        when(userRepository.findById(40L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(40L, "LIUSHANMEN")).thenReturn(Optional.of(u));
         when(roleDefinitionRepository.findByRoleCode("yield_operator")).thenReturn(Optional.empty());
 
-        DataScopeContext ctx = resolver.resolve(40L);
+        DataScopeContext ctx = resolveAs(u);
         assertEquals(DataScope.SELF, ctx.getScope(), "yield_operator 一线报工岗硬默认 SELF");
         assertTrue(ctx.isFiltered(), "SELF scope 应触发过滤");
     }
@@ -121,10 +130,10 @@ class DataScopeFilterTest {
     @DisplayName("R4: factory_super_admin → ALL (硬默认, 即使 role_definitions 无这一行)")
     void resolve_superAdmin_returnsAll() {
         User u = user(1L, "factory_super_admin", "F001", "all");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(1L, "F001")).thenReturn(Optional.of(u));
         when(roleDefinitionRepository.findByRoleCode("factory_super_admin")).thenReturn(Optional.empty());
 
-        DataScopeContext ctx = resolver.resolve(1L);
+        DataScopeContext ctx = resolveAs(u);
         assertEquals(DataScope.ALL, ctx.getScope());
         assertFalse(ctx.isFiltered(), "ALL scope 不应过滤");
     }
@@ -133,12 +142,12 @@ class DataScopeFilterTest {
     @DisplayName("R5: role_definitions 有配置行 → 优先 DB 值, 覆盖硬默认")
     void resolve_dbValueOverridesHardDefault() {
         User u = user(20L, "sales_manager", "F001", "sales");
-        when(userRepository.findById(20L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(20L, "F001")).thenReturn(Optional.of(u));
         // sales_manager 硬默认 ALL, 但 DB 配为 DEPT_AND_BELOW
         when(roleDefinitionRepository.findByRoleCode("sales_manager")).thenReturn(Optional.of(
                 RoleDefinition.builder().roleCode("sales_manager").dataScope("DEPT_AND_BELOW").build()));
 
-        DataScopeContext ctx = resolver.resolve(20L);
+        DataScopeContext ctx = resolveAs(u);
         assertEquals(DataScope.DEPT_AND_BELOW, ctx.getScope(),
                 "DB 值优先于硬默认 (admin 可配)");
         assertEquals("sales", ctx.getDepartment(),
@@ -149,11 +158,11 @@ class DataScopeFilterTest {
     @DisplayName("R6: DB 值无效 (typo) → 用硬默认 fallback, 不爆")
     void resolve_invalidDbValue_fallsBack() {
         User u = user(30L, "warehouse_worker", "F001", "warehouse");
-        when(userRepository.findById(30L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(30L, "F001")).thenReturn(Optional.of(u));
         when(roleDefinitionRepository.findByRoleCode("warehouse_worker")).thenReturn(Optional.of(
                 RoleDefinition.builder().roleCode("warehouse_worker").dataScope("BOGUS_VALUE").build()));  // 无效枚举
 
-        DataScopeContext ctx = resolver.resolve(30L);
+        DataScopeContext ctx = resolveAs(u);
         assertEquals(DataScope.SELF, ctx.getScope(),
                 "无效枚举 → fallback warehouse_worker 硬默认 SELF");
     }
@@ -162,12 +171,12 @@ class DataScopeFilterTest {
     @DisplayName("R6b (2026-09-04 新增): role_definitions 查询本身抛异常 → fail-closed SELF, 不用角色硬默认")
     void resolve_lookupThrows_failsClosedToSelfEvenForAdmin() {
         User u = user(1L, "factory_super_admin", "F001", "all");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(u));
+        when(userRepository.findByIdAndFactoryId(1L, "F001")).thenReturn(Optional.of(u));
         when(roleDefinitionRepository.findByRoleCode("factory_super_admin"))
                 .thenThrow(new InvalidDataAccessResourceUsageException(
                         "PreparedStatementCallback; bad SQL grammar [SELECT data_scope FROM role_definitions WHERE role_code = ?]"));
 
-        DataScopeContext ctx = resolver.resolve(1L);
+        DataScopeContext ctx = resolveAs(u);
         assertEquals(DataScope.SELF, ctx.getScope(),
                 "查询失败必须 fail-closed 到 SELF, 不能沿用 factory_super_admin 的硬默认 ALL");
     }

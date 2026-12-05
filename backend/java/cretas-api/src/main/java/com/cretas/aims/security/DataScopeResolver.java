@@ -125,10 +125,22 @@ public class DataScopeResolver {
      * @return {@link DataScopeContext}; user 不存在返 null
      */
     public DataScopeContext resolve(Long userId) {
+        return resolve(userId, AuthenticatedActor.fromCurrentExecution().orElse(null));
+    }
+
+    /**
+     * Scope of an already verified typed subject (AI tool admission, digital-crew colleague check). Only a
+     * FACTORY_USER subject resolves, and only to its own row in its own factory; platform subjects get null.
+     */
+    public DataScopeContext resolveForSubject(AuthenticatedActor subject) {
+        return subject == null ? null : resolve(subject.id(), subject);
+    }
+
+    private DataScopeContext resolve(Long userId, AuthenticatedActor actor) {
         if (userId == null) {
             return null;
         }
-        Optional<User> userOpt = userRepository.findById(userId);
+        Optional<User> userOpt = ActorIdentityGuard.resolveFactoryUser(userRepository, userId, actor);
         if (userOpt.isEmpty()) {
             log.debug("DataScopeResolver: user {} not found, return null", userId);
             return null;
@@ -320,7 +332,7 @@ public class DataScopeResolver {
         if (actor.hasFactoryBypass()) return;
         if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
             throw new com.cretas.aims.exception.BusinessException(403,"无权访问其他工厂数据");
-        DataScopeContext context = resolve(actor.id());
+        DataScopeContext context = resolve(actor.id(), actor);
         if (context == null || !factoryId.equals(context.getFactoryId()))
             throw new com.cretas.aims.exception.BusinessException(403,"无有效工厂数据身份");
         if (context.getScope() == DataScope.ALL) return;
@@ -335,7 +347,7 @@ public class DataScopeResolver {
         if (actor.hasFactoryBypass()) return;
         if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
             throw new com.cretas.aims.exception.BusinessException(403,"无权访问其他工厂数据");
-        DataScopeContext context = resolve(actor.id());
+        DataScopeContext context = resolve(actor.id(), actor);
         if (context == null || !factoryId.equals(context.getFactoryId()))
             throw new com.cretas.aims.exception.BusinessException(403,"无有效工厂数据身份");
         if (context.getScope() == DataScope.ALL) return;

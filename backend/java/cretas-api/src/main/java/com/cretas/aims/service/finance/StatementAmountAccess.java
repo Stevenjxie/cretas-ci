@@ -43,7 +43,8 @@ public class StatementAmountAccess {
             return false;
         }
         try {
-            return users.findById(executorId)
+            return (actor == null ? users.findById(executorId)
+                    : users.findByIdAndFactoryId(executorId, actor.factoryId()))
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && factoryId.equals(user.getFactoryId()))
                     .filter(user -> permissions.hasPermission(user, "finance:read"))
                     .filter(user -> permissions.hasPermission(user, PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION))
