@@ -394,7 +394,8 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         if (userId == null || userRepository == null) {
             throw new AccessDeniedException("Authenticated inventory actor is required");
         }
-        User actor = userRepository.findById(userId).orElse(null);
+        User actor = (typed == null ? userRepository.findById(userId)
+                : userRepository.findByIdAndFactoryId(userId, typed.factoryId())).orElse(null);
         if (actor == null || actor.getFactoryId() == null || !factoryId.equals(actor.getFactoryId())) {
             throw new AccessDeniedException("Inventory actor does not belong to the requested factory");
         }
