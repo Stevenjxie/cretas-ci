@@ -1,6 +1,8 @@
 """Exercise cache isolation and provider payloads through the real planner."""
 import json
-from datetime import date
+import hashlib
+import logging
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,6 +44,21 @@ def _history(factory, role="manager"):
     return conversation.ConversationContext("context", factory, 7, role, "business", None, {}).history
 
 
+async def _records(cache):
+    if hasattr(cache, "values"):
+        return {key: {"revision": revision, "value": value}
+                for key, (revision, value) in cache.values.items()}
+    return {key.decode(): json.loads(value) for key, value in
+            (await cache.hgetall(analysis_result_cache._VALUES)).items()}
+
+
+async def _replace_record(cache, field, record):
+    if hasattr(cache, "values"):
+        cache.values[field] = record["revision"], record["value"]
+    else:
+        await cache.hset(analysis_result_cache._VALUES, field, json.dumps(record))
+
+
 @pytest.mark.asyncio
 async def test_same_question_and_factory_hits_without_calling_provider(provider, caplog):
     history = _history("F001")
@@ -53,6 +70,99 @@ async def test_same_question_and_factory_hits_without_calling_provider(provider,
     assert selected == ["quantity"] and mode["mode"] == "ai" and mode["cache"] == "hit"
     assert len(provider) == 1
     assert "planner cache hit" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_planner_audit_record_and_hit_log(provider, analysis_cache, caplog):
+    question = "看产量 confidential SKU"
+    expected_hash = hashlib.sha256(json.dumps(["F001", question], ensure_ascii=False,
+                                              separators=(",", ":")).encode()).hexdigest()[:12]
+    with caplog.at_level(logging.INFO, logger=conversation.__name__):
+        await conversation.plan(question, CATALOG, _history("F001"), factory_id="F001")
+        value = next(iter((await _records(analysis_cache)).values()))["value"]
+        assert datetime.fromisoformat(value["createdAt"]).tzinfo is not None
+        assert value["promptVersion"] == conversation.PLANNER_PROMPT_VERSION
+        assert value["modelVersion"] == conversation.PLANNER_MODEL_VERSION
+        assert (value["catalogSize"], value["shortlistSize"], value["effectiveLimit"]) == (1, 1, 40)
+        assert value["questionHash"] == expected_hash
+        await conversation.plan(question, CATALOG, _history("F001"), factory_id="F001")
+    hit = next(record.message for record in caplog.records if "planner cache hit" in record.message)
+    for part in ("factory_id=F001", "prompt_version=" + conversation.PLANNER_PROMPT_VERSION,
+                 "model_version=" + conversation.PLANNER_MODEL_VERSION,
+                 "catalog_size=1", "shortlist_size=1", "effective_limit=40", "question_hash=" + expected_hash,
+                 "selected_count=1", "plannerMode=ai"):
+        assert part in hit
+    field = next(iter(await _records(analysis_cache)))
+    assert "result_key=" + field.split(":")[-1][:8] in hit
+    for event in ("catalogue prefilter: 1 -> 1", "plan complete"):
+        message = next(record.message for record in caplog.records if event in record.message)
+        for part in ("factory_id=F001", "catalog_size=1", "shortlist_size=1", "effective_limit=40",
+                     "question_hash=" + expected_hash, "selected_count=1", "plannerMode=ai"):
+            assert part in message
+    assert question not in caplog.text and "confidential SKU" not in caplog.text
+    assert question not in json.dumps(value, ensure_ascii=False)
+    await conversation.plan(question, CATALOG, _history("F002"), factory_id="F002")
+    assert len({record["value"]["questionHash"] for record in (await _records(analysis_cache)).values()}) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_factory_does_not_emit_unsalted_question_hash(provider, analysis_cache, caplog, monkeypatch):
+    question = "看产量 confidential SKU"
+    unsalted_hash = hashlib.sha256(json.dumps([None, question], ensure_ascii=False,
+                                              separators=(",", ":")).encode()).hexdigest()[:12]
+    stored_values = []
+    original_store = analysis_result_cache.analysis_result.store
+
+    async def capture_store(self, value):
+        stored_values.append(value)
+        await original_store(self, value)
+
+    monkeypatch.setattr(analysis_result_cache.analysis_result, "store", capture_store)
+    with caplog.at_level(logging.INFO, logger=conversation.__name__):
+        await conversation.plan(question, CATALOG)
+    assert stored_values
+    assert unsalted_hash not in caplog.text
+    assert unsalted_hash not in json.dumps(stored_values, ensure_ascii=False)
+    assert stored_values[0]["questionHash"] == "no-factory"
+    assert "question_hash=no-factory" in caplog.text
+    assert not await _records(analysis_cache)
+
+
+@pytest.mark.asyncio
+async def test_legacy_planner_record_remains_a_hit(provider, analysis_cache, caplog):
+    await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
+    field, record = next(iter((await _records(analysis_cache)).items()))
+    record["value"] = {name: record["value"][name] for name in ("selected", "mode")}
+    await _replace_record(analysis_cache, field, record)
+    with caplog.at_level(logging.INFO, logger=conversation.__name__):
+        selected, mode = await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
+    assert selected == ["quantity"] and mode["cache"] == "hit" and len(provider) == 1
+    assert "prompt_version=unknown" in caplog.text and "question_hash=unknown" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_planner_key_matches_base_snapshot(provider, analysis_cache):
+    await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
+    field = next(iter(await _records(analysis_cache)))
+    # Snapshot of result_key at base dc3b962614 for this exact planner input.
+    assert field.split(":")[-1] == "fda312af0ca88a2864540ffadd9cb4503f9425eb66a76d3808f8970408b61c48"
+
+
+@pytest.mark.asyncio
+async def test_production_cache_complete_serializes_planner_metadata():
+    class RedisStub:
+        async def eval(self, _script, _count, *_args):
+            self.record = json.loads(_args[-2])
+            return 1
+
+    redis = RedisStub()
+    cache = analysis_result_cache.AnalysisCache(redis)
+    scope = analysis_result_cache.AnalysisScope("F001", "manager")
+    key = analysis_result_cache.AnalysisKey(scope, "a" * 64)
+    value = {"selected": ["quantity"], "mode": {"mode": "ai"}, "createdAt": "2026-12-05T00:00:00+00:00",
+             "promptVersion": "v3", "modelVersion": "v1", "catalogSize": 1, "questionHash": "abcdef123456"}
+    assert await cache.complete(analysis_result_cache.AnalysisEntry(key, "revision", leased=True), value)
+    assert redis.record == {"revision": "revision", "value": value}
 
 
 @pytest.mark.asyncio
