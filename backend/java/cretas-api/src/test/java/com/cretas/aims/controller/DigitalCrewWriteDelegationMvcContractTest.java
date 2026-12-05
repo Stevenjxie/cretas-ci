@@ -175,6 +175,7 @@ class DigitalCrewWriteDelegationMvcContractTest {
         u.setUsername("u" + id);
         u.setRoleCode(role);
         when(users.findById(id)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
     }
 
     private ResultActions ask(long userId, String role, String member, String text) throws Exception {

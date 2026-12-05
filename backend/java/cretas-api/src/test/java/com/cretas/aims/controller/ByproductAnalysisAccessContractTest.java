@@ -52,6 +52,7 @@ class ByproductAnalysisAccessContractTest {
         user.setIsActive(true);
         user.setRoleCode("production_manager");
         when(users.findById(56L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(56L, "F1")).thenReturn(Optional.of(user));
         mvc = MockMvcBuilders.standaloneSetup(new ByproductAnalysisController(policies,
                         mock(ProductCostViewService.class), mock(PriceMaskResolver.class)))
                 .addInterceptors(jwtGuard, new PermissionInterceptor(grants, users, new ObjectMapper())).build();

@@ -326,6 +326,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
             user.setIsActive(true);
             user.setRoleCode("production_manager");
             when(users.findById(id)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(user));
             when(permissions.hasAnyPermission(eq(user), eq(new String[]{"production:read"}))).thenReturn(id != 33L);
             when(permissions.hasAnyPermission(eq(user), eq(new String[]{"production:read_write", "finance:read_write"})))
                     .thenReturn(id != 33L);
