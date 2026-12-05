@@ -1017,6 +1017,8 @@ def _build_dataset(dataset, request, can_price):
 
 
 def build(datasets, request, can_price):
+    from . import blacklake_production
+
     candidates, unavailable = [], []
     for dataset in datasets:
         source_key = dataset.source.split(' · ', 1)[0]
@@ -1064,8 +1066,10 @@ def build(datasets, request, can_price):
             family = chart.get('analysis', {}).get('familyId')
             if family and prefix and not str(family).startswith(prefix + '.'):
                 chart['analysis']['familyId'] = f'{prefix}.{family}'
-            # AI receives semantic metric IDs, never SKU names or source-row values.
-            chart['aiMetric'] = chart['id'].split('@')[0]
+            # Only the Blacklake builder supplies fixed, server-owned metric descriptions.
+            # Other sources must not send titles or source-row values to the planner.
+            if source_key != blacklake_production.SOURCE_KEY or not chart.get('aiMetric'):
+                chart['aiMetric'] = chart['id'].split('@')[0]
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']
         candidates.extend(c for c in charts if chart_size(c) <= 100 and len(charts) <= 100

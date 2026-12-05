@@ -133,3 +133,67 @@ async def test_defects_followup_uses_week_across_stages(monkeypatch, analysis_ca
         assert '999' not in fresh['answer'] and '11-21, 11-22 没有报工' in fresh['answer']
     finally:
         conversation_store.set_store_for_tests(old)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('question,family,expected,legacy', [
+    ('上周不良有哪些', 'process.defects', '砍排修油', False),
+    ('上周不良有哪些', 'finished.defects', '成品入库', False),
+    ('上周成品入库不良有哪些', 'finished.defects', '成品入库', True),
+])
+async def test_defect_scope_planner_sees_server_descriptions(monkeypatch, analysis_cache, question, family, expected, legacy):
+    from datetime import datetime, timezone
+    from smartbi.services import external_production
+
+    async def reports(_factory, start, end, **_kwargs):
+        return external_production.ExternalProduction(
+            datetime(2026, 11, 27, tzinfo=timezone.utc),
+            [r for r in _rows() if (not start or r['report_date'] >= start) and (not end or r['report_date'] <= end)])
+
+    monkeypatch.setattr(external_production, 'business_today', lambda: date(2026, 11, 27))
+    monkeypatch.setattr(external_production, 'load_external_production', reports)
+    monkeypatch.setattr(blacklake_cost, 'load', AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(blacklake_cost, 'load_issues', AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr('smartbi.services.factory_charts.blacklake_gaps.coverage_notice', AsyncMock(return_value=''))
+    seen = []
+
+    async def provider(_slot, payload, **_kwargs):
+        body = json.loads(payload['messages'][1]['content'])
+        if isinstance(body, list):
+            return {'choices': [{'message': {'content': json.dumps({'rankings': [
+                {'id': item['id'], 'reason_code': item['allowed_reason_codes'][0]} for item in body]})}}]}
+        by_family = {item['familyId'].split('blacklake-production.')[-1]: item for item in body['catalog']}
+        seen.append(by_family)
+        # Replay the observed wrong selection when the catalogue loses its
+        # scope descriptions; with them, return the requested structured plan.
+        selected_family = family
+        if family == 'process.defects' and '全部工序' not in by_family[family]['metric']:
+            selected_family = 'finished.defects'
+        item = by_family[selected_family]
+        return {'choices': [{'message': {'content': json.dumps({'selected_ids': [item['id']], 'reason': '按工序范围选择'})}}]}
+
+    monkeypatch.setattr('common.llm_router.call_chain', provider)
+    old = conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
+    app = FastAPI()
+    @app.middleware('http')
+    async def identity(request: Request, call_next):
+        request.state.factory_id, request.state.user_id, request.state.role = 'TEST', 1, 'factory_super_admin'
+        request.state.configured_blacklake_catalogue = True
+        return await call_next(request)
+    app.include_router(api.router)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+            data = (await client.post('/factory-analysis', json={'question': question})).json()['data']
+        assert data['status'] == 'answered', data
+        assert expected in data['answer']
+        if not legacy:
+            assert data.get('plannerMode', {}).get('mode') == 'ai', data
+            assert seen and '全部工序' in seen[0]['process.defects']['metric']
+            assert '仅成品入库' in seen[0]['finished.defects']['metric']
+            assert all(item['analysis']['familyId'].endswith(family) for item in data['recommendations'])
+        if family == 'process.defects':
+            assert '523' in data['answer'] and '仅纳入成品入库工序的报工' not in data['answer']
+        else:
+            assert '砍排修油' not in data['answer'] and '523' not in data['answer']
+    finally:
+        conversation_store.set_store_for_tests(old)
