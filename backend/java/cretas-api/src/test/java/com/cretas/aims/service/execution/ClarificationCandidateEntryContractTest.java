@@ -124,7 +124,7 @@ class ClarificationCandidateEntryContractTest {
         Harness h = new Harness(entry);
         h.deny("FINANCE_REPORT");
         IntentExecuteResponse response = h.selectedRead("FINANCE_REPORT");
-        assertEquals("NO_PERMISSION", response.getStatus());
+        assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
     }
 
     // ------------------------------------------------------------------ 候选预算
