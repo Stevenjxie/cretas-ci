@@ -151,13 +151,16 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
-    void typedPlatformAuditorCrossesBothFactoryChecks() throws Exception {
+    void typedPlatformAuditorPassesTenantCheckButNotFactoryValidator() throws Exception {
         when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
         when(jwt.getRoleFromToken("platform")).thenReturn("auditor");
+        // JWT 租户检查：已验证的平台主体可进入 URL 工厂（下游再做遮蔽/拒绝）。
         mvc.perform(get("/api/mobile/F002/inventory/by-warehouse?warehouseId=wh")
                 .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+        // FactoryAccessValidator：auditor 无跨厂旁路，直接拒绝且不拿平台 ID 查 users。
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002")
-                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
+        verify(users, never()).findById(anyLong());
     }
 
     @Test
