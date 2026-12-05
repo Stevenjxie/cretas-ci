@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -138,6 +139,35 @@ class ClarificationCandidateServiceContractTest {
         assertThat(service.buildCandidateActions(candidates("FOREIGN_QUERY"), FACTORY, 7L, "manager", "READ"))
                 .extracting(IntentExecuteResponse.SuggestedAction::getActionCode)
                 .containsExactly("REPHRASE");
+    }
+
+    @Test
+    void deniedRecognizedTopWriteDoesNotExposeUnrelatedChoices() {
+        AIIntentConfig write = config("WORK_PROCESS_TASK_COMPLETE", "完成工序", "production:read_write", "FACTORY");
+        AIIntentConfig read = config("PROCESS_TASK_QUERY", "任务查询", null, "FACTORY");
+        whenConfig(write, read);
+        when(accessModeFilter.isWriteIntent(same(write))).thenReturn(true);
+        when(permissionGate.check(same(write), eq(7L), eq("manager")))
+                .thenReturn(IntentPermissionGate.PermissionCheck.denied("production:read_write"));
+
+        var result = service.clarify(candidates("WORK_PROCESS_TASK_COMPLETE", "PROCESS_TASK_QUERY"),
+                FACTORY, 7L, "manager", "OPERATE");
+        assertThat(result.status()).isEqualTo("PERMISSION_DENIED");
+        assertThat(result.message()).doesNotContain("production:read_write");
+    }
+
+    @Test
+    void deniedTopReadStillClarifiesAndPermittedTopWriteStillClarifies() {
+        AIIntentConfig write = config("WORK_PROCESS_TASK_COMPLETE", "完成工序", "production:read_write", "FACTORY");
+        AIIntentConfig read = config("PROCESS_TASK_QUERY", "任务查询", "production:read", "FACTORY");
+        whenConfig(write, read);
+        when(accessModeFilter.isWriteIntent(same(write))).thenReturn(true);
+        when(permissionGate.check(same(read), eq(7L), eq("manager")))
+                .thenReturn(IntentPermissionGate.PermissionCheck.denied("production:read"));
+        assertThat(service.clarify(candidates("PROCESS_TASK_QUERY", "WORK_PROCESS_TASK_COMPLETE"),
+                FACTORY, 7L, "manager", "OPERATE").status()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(service.clarify(candidates("WORK_PROCESS_TASK_COMPLETE", "PROCESS_TASK_QUERY"),
+                FACTORY, 7L, "manager", "OPERATE").status()).isEqualTo("NEED_CLARIFICATION");
     }
 
     private AIIntentConfig config(String code, String name, String permission, String businessType) {
