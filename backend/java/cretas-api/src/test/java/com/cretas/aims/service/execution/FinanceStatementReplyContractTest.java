@@ -156,6 +156,7 @@ class FinanceStatementReplyContractTest {
         PermissionRepositoryFixtures.installSuccessfulEmpty(permissions);
         for (Caller caller : Caller.values()) {
             when(users.findById(caller.userId)).thenReturn(Optional.of(user(caller.userId, caller.role)));
+            when(users.findByIdAndFactoryId(caller.userId, FACTORY)).thenReturn(Optional.of(user(caller.userId, caller.role)));
         }
         FactoryModuleConfig config = new FactoryModuleConfig();
         config.setFactoryId(FACTORY);
@@ -181,7 +182,10 @@ class FinanceStatementReplyContractTest {
 
         amountAccess = new StatementAmountAccess(permissions, users);
         ReflectionTestUtils.setField(formatter, "statementAmountAccess", amountAccess);
-        assertThat(priceView.showsSpec(Caller.PROCUREMENT.userId, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).isTrue();
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.FACTORY_USER, Caller.PROCUREMENT.userId, FACTORY, Caller.PROCUREMENT.role))) {
+            assertThat(priceView.showsSpec(Caller.PROCUREMENT.userId, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).isTrue();
+        }
         assertThat(amountAccess.canView(FACTORY, Caller.PROCUREMENT.userId)).isFalse();
         assertThat(amountAccess.canView(FACTORY, Caller.DISPATCHER.userId)).isTrue();
 
