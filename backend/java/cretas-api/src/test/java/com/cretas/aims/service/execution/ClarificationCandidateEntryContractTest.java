@@ -90,14 +90,13 @@ class ClarificationCandidateEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
-    void topDeniedIsReportedEvenWithAllowedAlternatives(Entry entry) throws Exception {
+    void topDeniedLeavesAllowedAlternatives(Entry entry) throws Exception {
         Harness h = new Harness(entry);
         h.configService.getIntentByCode(FACTORY, "FINANCE_REPORT").orElseThrow().setRequiredPermission("finance:read");
         h.deny("FINANCE_REPORT");
         IntentExecuteResponse response = h.clarify("FINANCE_REPORT", "ORDER_LIST", "SHIPMENT_QUERY");
-        assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
-        assertThat(response.getMessage()).contains("需要的权限", "财务").doesNotContain("仓储主管");
-        assertThat(selectable(response)).doesNotContain("FINANCE_REPORT");
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "SHIPMENT_QUERY");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -131,13 +130,12 @@ class ClarificationCandidateEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
-    void preservesFiveRankedBusinessChoices(Entry entry) throws Exception {
+    void preservesRankedBusinessChoicesWithinMainCap(Entry entry) throws Exception {
         Harness h = new Harness(entry);
         IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
                 "REPORT_INVENTORY", "REPORT_PRODUCTION");
-        assertThat(selectable(response)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
-                "REPORT_INVENTORY", "REPORT_PRODUCTION");
-        assertThat(response.getMessage()).contains("库存报表", "生产报表");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY");
+        assertThat(response.getMessage()).doesNotContain("库存报表", "生产报表");
     }
 
     @Test
@@ -149,7 +147,7 @@ class ClarificationCandidateEntryContractTest {
     }
 
     @Test
-    void choiceSessionRetainsAllFiveDisplayedOptions() throws Exception {
+    void choiceSessionRetainsDisplayedOptionsWithinMainCap() throws Exception {
         Harness h = new Harness(Entry.ORDINARY);
         IntentExecuteResponse response = h.clarify("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
                 "REPORT_INVENTORY", "REPORT_PRODUCTION");
@@ -162,8 +160,7 @@ class ClarificationCandidateEntryContractTest {
                     return "choice-session";
                 });
         ClarificationCandidateService.attachChoiceSession(conversation, response, FACTORY, USER, INPUT);
-        assertThat(saved).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY",
-                "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(saved).containsExactly("ORDER_LIST", "FINANCE_REPORT", "SHIPMENT_QUERY");
     }
 
     @ParameterizedTest(name = "{0}")

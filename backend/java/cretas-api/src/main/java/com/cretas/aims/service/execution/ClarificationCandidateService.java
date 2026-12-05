@@ -35,7 +35,7 @@ public class ClarificationCandidateService {
             "(上个月|上月|本月|这个月|本周|上周|昨天|今天)?\\h*(?:一共|总共)?\\h*用(?:掉|了)?\\h*多少\\h*(公斤|千克|kg)[？?。]?",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    private static final int MAX_BUSINESS_CHOICES = 5;
+    private static final int MAX_BUSINESS_CHOICES = 3;
     /**
      * 不是业务目标的选项: 「其他 / 域外」「能力不支持」「继续上次 / 翻页」。它们可以出现在澄清里,
      * 但不占业务候选的名额, 也不能单独构成一次澄清 (INTENT-DISTILL D2)。
@@ -133,7 +133,7 @@ public class ClarificationCandidateService {
     public record Clarification(List<IntentExecuteResponse.SuggestedAction> actions, String message, String status) { }
 
     /**
-     * 候选 + 话术 + 状态。<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
+     * 候选 + 话术 + 状态。业务候选一个都没剩、且<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
      * (状态 PERMISSION_DENIED, 文案就是它在执行期会得到的那句: 工具 RBAC / 意图权限码 / 旧角色串 / 一线写门 / Skill 预检)。
      * 只看排名最高的那个 (#1788 审查 L1): 排在后面的低置信候选因权限被滤掉时不报权限, 免得点名一个与问题无关的功能。
@@ -144,8 +144,9 @@ public class ClarificationCandidateService {
         String[] topPermissionDenial = new String[1];
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
-        if (topPermissionDenial[0] != null) {
-            return new Clarification(rephraseOnly(), topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
+        if (noBusinessChoice && topPermissionDenial[0] != null) {
+            return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
@@ -257,7 +258,7 @@ public class ClarificationCandidateService {
         }
         // 会话类选项只排在业务候选之后、补剩余名额
         for (IntentExecuteResponse.SuggestedAction option : conversationOptions) {
-            if (actions.size() >= 3) break;
+            if (actions.size() >= MAX_BUSINESS_CHOICES) break;
             actions.add(option);
         }
 
@@ -274,7 +275,7 @@ public class ClarificationCandidateService {
      * 没有它, 用户回「1」「完成工序」时服务端不知道「1」是哪一项 (prod 2026-11-13: 首轮澄清不建会话,
      * 回复「1」被当成新话走了闲聊)。普通入口与 SSE 共用这一个方法。
      *
-     * <p>选项顺序 = {@link #choicesLine} 里用户看到的序号 (只有 SELECT_INTENT、最多 5 个)。
+     * <p>选项顺序 = {@link #choicesLine} 里用户看到的序号 (只有 SELECT_INTENT、最多 3 个)。
      * 响应里已经带了会话 id (旧的 LLM 多轮会话) / 没有可选项 / 缺身份 / 建不出来 ⇒ 原样返回、不带会话。
      */
     static IntentExecuteResponse attachChoiceSession(
@@ -297,7 +298,7 @@ public class ClarificationCandidateService {
             }
             options.add(com.cretas.aims.service.ConversationService.CandidateInfo.builder()
                     .intentCode(code).intentName(action.getActionName()).build());
-            if (options.size() >= MAX_BUSINESS_CHOICES) {
+            if (options.size() >= 3) {
                 break;
             }
         }
@@ -398,7 +399,7 @@ public class ClarificationCandidateService {
                 continue;
             }
             line.append(index++).append(". ").append(action.getActionName()).append("\n");
-            if (index > MAX_BUSINESS_CHOICES) {
+            if (index > 3) {
                 break;
             }
         }
