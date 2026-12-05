@@ -86,6 +86,12 @@ public class SelfApprovalPolicy {
                                       ApprovalWorkflowInstance instance,
                                       Long actorId,
                                       String actorRole) {
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                || actorId == null || !actorId.equals(actor.id())
+                || factoryId == null || !factoryId.equals(actor.factoryId())) {
+            return false;
+        }
         return isExplicitCurrentNodeApprover(factoryId, instance, actorId)
                 || isSoleEligibleApprover(factoryId, instance, actorId, actorRole);
     }
@@ -139,8 +145,12 @@ public class SelfApprovalPolicy {
             if (userRepository == null) {
                 return false;
             }
-            // SEC-APPROVAL-NODE-1201 R3: 按编号查后立即按工厂 + 在职过滤 (下一行), 别厂同号账号得不到角色, 不必改查询
-            role = userRepository.findById(actorId)
+            var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+            if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                    || !actorId.equals(actor.id()) || actor.factoryId() == null || actor.factoryId().isBlank()) {
+                return false;
+            }
+            role = userRepository.findByIdAndFactoryId(actorId, actor.factoryId())
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive())
                             && factoryId != null && factoryId.equals(user.getFactoryId()))
                     .map(user -> user.getRoleCode())

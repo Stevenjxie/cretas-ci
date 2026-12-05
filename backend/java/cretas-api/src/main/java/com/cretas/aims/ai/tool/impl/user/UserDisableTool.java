@@ -227,7 +227,11 @@ public class UserDisableTool extends AbstractBusinessTool {
         if (actorId == null) {
             throw denied("无法确认当前操作者");
         }
-        User actor = userRepository.findById(actorId).orElse(null);
+        var identity = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        User actor = identity != null
+                && identity.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                && actorId.equals(identity.id()) && identity.factoryId() != null && !identity.factoryId().isBlank()
+                ? userRepository.findByIdAndFactoryId(actorId, identity.factoryId()).orElse(null) : null;
         try {
             if (actor == null || !Boolean.TRUE.equals(actor.getIsActive())
                     || !factoryId.equals(actor.getFactoryId())

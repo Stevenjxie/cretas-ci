@@ -30,6 +30,14 @@ import static org.mockito.Mockito.when;
 @DisplayName("OA 自审例外跟随节点配置 (SelfApprovalPolicy / TransferServiceImpl)")
 class SelfApprovalOaConfigContractTest {
 
+    private boolean allowed(String factory, ApprovalWorkflowInstance instance, Long id, String role) {
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, id, factory, role);
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+            return policy.allowsSelfApproval(factory, instance, id, role);
+        }
+    }
+
     private static final String F = "F-SELF";
     private static final Long ACTOR = 500L;
 
@@ -75,7 +83,7 @@ class SelfApprovalOaConfigContractTest {
         nodeRoles(List.of("finance_manager"));
         when(users.findByFactoryIdAndRoleCode(F, "finance_manager")).thenReturn(List.of(user(ACTOR, true, "finance_manager")));
 
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "finance_manager")).isTrue();
+        assertThat(allowed(F, instance(), ACTOR, "finance_manager")).isTrue();
     }
 
     @Test
@@ -85,7 +93,7 @@ class SelfApprovalOaConfigContractTest {
         when(users.findByFactoryIdAndRoleCode(F, "finance_manager"))
                 .thenReturn(List.of(user(ACTOR, true, "finance_manager"), user(501L, true, "finance_manager")));
 
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "finance_manager")).isFalse();
+        assertThat(allowed(F, instance(), ACTOR, "finance_manager")).isFalse();
     }
 
     @Test
@@ -93,23 +101,67 @@ class SelfApprovalOaConfigContractTest {
     void roleNotNamedByTheNodeIsNotExcused() {
         nodeRoles(List.of("finance_manager"));
 
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "sales_manager")).isFalse();
+        assertThat(allowed(F, instance(), ACTOR, "sales_manager")).isFalse();
     }
 
     @Test
     @DisplayName("actorRole 缺失时回落查库: 库里是该节点点名的岗位 ⇒ 放行; 账号停用 / 别的厂 ⇒ 不放行")
     void missingActorRoleFallsBackToTheDatabase() {
         nodeRoles(List.of("finance_manager"));
-        when(users.findById(ACTOR)).thenReturn(Optional.of(user(ACTOR, true, "finance_manager")));
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isTrue();
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, ACTOR, F, null))) {
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(user(ACTOR, true, "finance_manager")));
+        assertThat(allowed(F, instance(), ACTOR, null)).isTrue();
 
-        when(users.findById(ACTOR)).thenReturn(Optional.of(user(ACTOR, false, "finance_manager")));
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(user(ACTOR, false, "finance_manager")));
+        assertThat(allowed(F, instance(), ACTOR, null)).isFalse();
 
         User otherFactory = user(ACTOR, true, "finance_manager");
         otherFactory.setFactoryId("F-OTHER");
-        when(users.findById(ACTOR)).thenReturn(Optional.of(otherFactory));
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+        when(users.findByIdAndFactoryId(ACTOR, F)).thenReturn(Optional.of(otherFactory));
+        assertThat(allowed(F, instance(), ACTOR, null)).isFalse();
+        }
+    }
+
+    @Test
+    void collidingPlatformAndOtherFactoryCannotBorrowApprovalRole() {
+        nodeRoles(List.of("finance_manager"));
+        User borrowed = user(ACTOR, true, "finance_manager");
+        when(users.findById(ACTOR)).thenReturn(Optional.of(borrowed));
+        for (var actor : List.of(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, ACTOR, null, "platform_admin"),
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, ACTOR, F, null))) {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+                assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void collidingPlatformCannotMatchNamedApproverOrFactorySuperAdmin() {
+        ApprovalWorkflow workflow = new ApprovalWorkflow();
+        workflow.setNodesJson("[]");
+        when(workflows.getById(anyString(), anyString())).thenReturn(Optional.of(workflow));
+        when(workflows.deserializeNodes(any())).thenReturn(List.of(ApprovalWorkflowNode.builder()
+                .id("n1").type("approval").config(Map.of("approverUserIds", List.of(ACTOR))).build()));
+        when(users.findByFactoryIdAndRoleCode(F, "factory_super_admin"))
+                .thenReturn(List.of(user(ACTOR, true, "factory_super_admin")));
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, ACTOR, null, "platform_admin");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, null)).isFalse();
+        }
+    }
+
+    @Test
+    void collidingPlatformCannotBorrowFactorySuperAdmin() {
+        when(users.findByFactoryIdAndRoleCode(F, "factory_super_admin"))
+                .thenReturn(List.of(user(ACTOR, true, "factory_super_admin")));
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, ACTOR, null, "platform_admin");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(platform)) {
+            assertThat(policy.allowsSelfApproval(F, null, ACTOR, null)).isFalse();
+        }
     }
 
     @Test
@@ -117,14 +169,14 @@ class SelfApprovalOaConfigContractTest {
     void factoryHeadLegacyBehaviourIsPreserved() {
         nodeRoles(List.of("finance_manager"));
 
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "factory_super_admin")).isTrue();
+        assertThat(allowed(F, instance(), ACTOR, "factory_super_admin")).isTrue();
     }
 
     @Test
     @DisplayName("读不到节点配置时仍只放行厂长 (没有配置可跟随), 其它岗位不因本次改动被放宽")
     void unreadableNodeConfigStillOnlyExcusesTheFactoryHead() {
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "finance_manager")).isFalse();
-        assertThat(policy.allowsSelfApproval(F, instance(), ACTOR, "factory_super_admin")).isTrue();
+        assertThat(allowed(F, instance(), ACTOR, "finance_manager")).isFalse();
+        assertThat(allowed(F, instance(), ACTOR, "factory_super_admin")).isTrue();
     }
 
     // ── 调拨单提交时的同一条例外 ──

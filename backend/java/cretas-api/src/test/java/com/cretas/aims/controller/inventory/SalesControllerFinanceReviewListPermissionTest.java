@@ -41,10 +41,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("SalesController finance-review list permission contract")
 class SalesControllerFinanceReviewListPermissionTest {
 
-    @Mock private SalesService salesService;
-    @Mock private MobileService mobileService;
-    @Mock private PermissionService permissionService;
-    @Mock private UserRepository userRepository;
+    @Mock SalesService salesService;
+    @Mock MobileService mobileService;
+    @Mock PermissionService permissionService;
+    @Mock UserRepository userRepository;
     @Mock private SalesOrderRepository salesOrderRepository;
     @Mock private BusinessLinkRepository businessLinkRepository;
     @Mock private ProductTypeRepository productTypeRepository;
@@ -54,7 +54,7 @@ class SalesControllerFinanceReviewListPermissionTest {
     @Mock private SalesPriceAdjustmentService priceAdjustmentService;
     @Mock private ProductPackagingSpecService productPackagingSpecService;
 
-    private SalesController buildController() {
+    SalesController buildController() {
         return new SalesController(
                 salesService,
                 mobileService,
@@ -87,6 +87,7 @@ class SalesControllerFinanceReviewListPermissionTest {
 
     private void stubTokenUser(User user, boolean firstGate, boolean financeReviewGate) {
         when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(user.getId(), "F006")).thenReturn(Optional.of(user));
         when(mobileService.getUserFromToken("test-token"))
                 .thenReturn(UserDTO.builder().id(user.getId()).factoryId("F006").build());
         when(permissionService.hasAnyPermission(eq(user), any(String[].class))).thenReturn(firstGate);
@@ -105,6 +106,8 @@ class SalesControllerFinanceReviewListPermissionTest {
                         .param("page", "1")
                         .param("size", "20")
                         .header("Authorization", "Bearer test-token")
+                        .requestAttr(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, financeManager.getId(), "F006", null))
                         .requestAttr("userId", financeManager.getId()))
                 .andExpect(status().isOk());
     }
@@ -113,16 +116,20 @@ class SalesControllerFinanceReviewListPermissionTest {
     @DisplayName("finance:read alone is insufficient when the independent review gate rejects")
     void financeReadWithoutReviewAuthorityStillGets403() throws Exception {
         User outsider = user(1552L, "viewer");
-        when(userRepository.findById(outsider.getId())).thenReturn(Optional.of(outsider));
+        when(userRepository.findByIdAndFactoryId(outsider.getId(), "F006")).thenReturn(Optional.of(outsider));
         when(mobileService.getUserFromToken("test-token"))
                 .thenReturn(UserDTO.builder().id(outsider.getId()).factoryId("F006").build());
         when(permissionService.hasPermission(outsider, PermissionServiceImpl.FINANCE_REVIEW_VIEW_PERMISSION))
                 .thenReturn(false);
 
-        BusinessException error = assertThrows(BusinessException.class, () ->
+        BusinessException error;
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, outsider.getId(), "F006", null))) {
+        error = assertThrows(BusinessException.class, () ->
                 buildController().listOrdersByStatus(
                         "F006", SalesOrderStatus.PENDING_FINANCE_REVIEW, null, null, null, 1, 20,
                         "Bearer test-token"));
+        }
         assertEquals(403, error.getCode());
     }
 

@@ -70,9 +70,12 @@ class UserDisableConfirmationContractTest {
     private UserDisableTool tool;
     private User actor;
     private User target;
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
 
     @BeforeEach
     void setUp() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "F-CONFIRM", null));
         tool = new UserDisableTool();
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(tool, "userService", userService);
@@ -85,12 +88,33 @@ class UserDisableConfirmationContractTest {
         target = user(11L, "F-CONFIRM", "target", "operator", true);
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void closeActorScope() { actorScope.close(); }
+
     @Test
     void previewUsesMandatoryTargetIdAndPerformsNoBusinessWrite() throws Exception {
         stubValidActor();
         String response = tool.preview(call("{\"targetUserId\":11}"), context(10L));
 
         assertThat(response).contains("\"success\":true", "\"status\":\"PREVIEW\"", "\"targetUserId\":11");
+        verifyNoInteractions(userService);
+        verify(userRepository, never()).deactivateIfEligible(anyString(), anyLong(), any());
+    }
+
+    @Test
+    void collidingPlatformAndWrongFactoryCannotBorrowHrGrant() throws Exception {
+        org.mockito.Mockito.lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(factoryConfig.isModuleEnabled("F-CONFIRM", "hr_employee")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userModuleAccess.canAccessModule(actor, "hr_employee")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(permissionService.hasAnyPermission(actor, "hr:read_write")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(11L, "F-CONFIRM")).thenReturn(Optional.of(target));
+        for (var identity : java.util.List.of(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 10L, null, "platform_admin"),
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 10L, "F-OTHER", null))) {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(identity)) {
+                assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L))).contains("\"success\":false");
+            }
+        }
         verifyNoInteractions(userService);
         verify(userRepository, never()).deactivateIfEligible(anyString(), anyLong(), any());
     }
@@ -149,7 +173,7 @@ class UserDisableConfirmationContractTest {
         assertThat(response.getStatus()).isEqualTo("PREVIEW");
         assertThat(response.getConfirmableAction()).isNotNull();
         assertThat(response.getMessage()).contains("targetUserId");
-        verify(userRepository).findById(10L);
+        verify(userRepository).findByIdAndFactoryId(10L, "F-CONFIRM");
         verify(userRepository).findByIdAndFactoryId(11L, "F-CONFIRM");
         verify(userService, never()).deactivateUser(anyString(), anyLong());
         verify(userRepository, never()).deactivateIfEligible(anyString(), anyLong(), any());
@@ -168,7 +192,7 @@ class UserDisableConfirmationContractTest {
             assertThat(tool.preview(call(arguments), context(10L)))
                     .contains("\"success\":false");
         }
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(longThat(id -> id != 10L), anyString());
         verifyNoInteractions(userService);
     }
 
@@ -198,7 +222,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userModuleAccess, userService, userRepository);
         stubValidActor();
@@ -207,7 +231,7 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.preview(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userModuleAccess, userService, userRepository);
         stubValidActor();
@@ -215,16 +239,16 @@ class UserDisableConfirmationContractTest {
         assertThat(tool.execute(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userService, userRepository);
-        when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(10L, "F-CONFIRM")).thenReturn(Optional.of(actor));
         when(permissionService.hasAnyPermission(actor, "hr:read_write"))
                 .thenThrow(new IllegalStateException("permission backend unavailable"));
         assertThat(tool.preview(call("{\"targetUserId\":11}"), context(10L)))
                 .contains("\"success\":false");
         verifyNoInteractions(userService);
-        verify(userRepository, never()).findByIdAndFactoryId(anyLong(), anyString());
+        verify(userRepository, never()).findByIdAndFactoryId(eq(11L), anyString());
 
         reset(permissionService, userService, userRepository);
         stubValidActor();
@@ -454,7 +478,7 @@ class UserDisableConfirmationContractTest {
     }
 
     private void stubValidActor() {
-        when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(10L, "F-CONFIRM")).thenReturn(Optional.of(actor));
         when(userRepository.findByIdAndFactoryId(11L, "F-CONFIRM")).thenReturn(Optional.of(target));
         when(factoryConfig.isModuleEnabled("F-CONFIRM", "hr_employee")).thenReturn(true);
         when(userModuleAccess.canAccessModule(actor, "hr_employee")).thenReturn(true);

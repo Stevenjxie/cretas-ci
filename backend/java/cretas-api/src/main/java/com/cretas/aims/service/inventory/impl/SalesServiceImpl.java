@@ -205,7 +205,12 @@ public class SalesServiceImpl implements SalesService {
         if (userId == null || permissionService == null || userRepository == null) {
             return false;
         }
-        return userRepository.findById(userId)
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                || !userId.equals(actor.id()) || actor.factoryId() == null || actor.factoryId().isBlank()) {
+            return false;
+        }
+        return userRepository.findByIdAndFactoryId(userId, actor.factoryId())
                 .map(u -> permissionService.hasPermission(u,
                         com.cretas.aims.service.PermissionService.CREDIT_OVERRIDE_PERMISSION))
                 .orElse(false);
