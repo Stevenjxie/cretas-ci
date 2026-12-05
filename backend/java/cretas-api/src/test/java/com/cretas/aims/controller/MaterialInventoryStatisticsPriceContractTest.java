@@ -3,6 +3,8 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.MaterialBatchService;
@@ -58,6 +60,8 @@ class MaterialInventoryStatisticsPriceContractTest {
 
     private MockMvc mockMvc;
     private ObjectMapper objectMapper;
+    /** Typed identity JwtAuthInterceptor binds for the same token in production; null = none bound. */
+    private AuthenticatedActor requestActor;
 
     @BeforeEach
     void setUp() {
@@ -174,7 +178,8 @@ class MaterialInventoryStatisticsPriceContractTest {
         UserDTO caller = org.mockito.Mockito.mock(UserDTO.class);
         when(mobileService.getUserFromToken("unknown-token")).thenReturn(caller);
         when(caller.getId()).thenReturn(82L);
-        when(userRepository.findById(82L)).thenReturn(Optional.empty());
+        requestActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 82L, "F006", "viewer");
+        when(userRepository.findByIdAndFactoryId(82L, "F006")).thenReturn(Optional.empty());
 
         JsonNode data = perform("unknown-token");
 
@@ -222,8 +227,26 @@ class MaterialInventoryStatisticsPriceContractTest {
         assertTrue(source.containsKey("totalValue"));
     }
 
+    @Test
+    @DisplayName("platform actor sharing the factory user's numeric id cannot borrow the price grant")
+    void sameNumberedPlatformActorMasksPrice() throws Exception {
+        when(materialBatchService.getInventoryStatistics("F006")).thenReturn(immutableStatistics());
+        UserDTO caller = org.mockito.Mockito.mock(UserDTO.class);
+        when(caller.getId()).thenReturn(86L);
+        when(mobileService.getUserFromToken("platform-token")).thenReturn(caller);
+        requestActor = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 86L, null, "platform_admin");
+
+        JsonNode data = perform("platform-token");
+
+        assertFalse(data.has("totalValue"));
+        assertCommonStatistics(data);
+        org.mockito.Mockito.verifyNoInteractions(userRepository);
+    }
+
     private JsonNode perform(String token) throws Exception {
-        String body = mockMvc.perform(get(URL).header("Authorization", "Bearer " + token))
+        var request = get(URL).header("Authorization", "Bearer " + token);
+        if (requestActor != null) request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, requestActor);
+        String body = mockMvc.perform(request)
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return objectMapper.readTree(body).get("data");
@@ -241,7 +264,8 @@ class MaterialInventoryStatisticsPriceContractTest {
         when(caller.getId()).thenReturn(userId);
         when(mobileService.getUserFromToken(token)).thenReturn(caller);
         User user = user(userId);
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        requestActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", "viewer");
+        when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
         // S5-12: 库存总价值按「采购读 或 财务读」(配置) 判, 不再按 procurement:price:view 名单
         when(permissionService.hasConfiguredPermission(
                 org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.eq("procurement:read"),

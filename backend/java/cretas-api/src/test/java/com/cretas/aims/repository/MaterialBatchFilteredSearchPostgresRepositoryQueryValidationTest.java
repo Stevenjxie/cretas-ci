@@ -215,6 +215,7 @@ class MaterialBatchFilteredSearchPostgresRepositoryQueryValidationTest {
             user.setRoleCode(role);
             user.setIsActive(true);
             when(users.findById(7L)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(7L, FACTORY)).thenReturn(Optional.of(user));
             for (int page : List.of(1, 2)) {
                 String args = mapper.writeValueAsString(Map.of("page", page, "size", 2));
                 com.fasterxml.jackson.databind.JsonNode result;
