@@ -86,6 +86,12 @@ public class SelfApprovalPolicy {
                                       ApprovalWorkflowInstance instance,
                                       Long actorId,
                                       String actorRole) {
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                || actorId == null || !actorId.equals(actor.id())
+                || factoryId == null || !factoryId.equals(actor.factoryId())) {
+            return false;
+        }
         return isExplicitCurrentNodeApprover(factoryId, instance, actorId)
                 || isSoleEligibleApprover(factoryId, instance, actorId, actorRole);
     }

@@ -403,9 +403,14 @@ class PurchaseServiceOaSubmissionTest {
                         .createdAt(java.time.LocalDateTime.now())
                         .build()));
 
-        PurchaseOrder result = service.applyWorkflowAction(
-                "F006", "po-1", "instance-1",
-                1309L, "finance_manager", HistoryAction.APPROVE, null);
+        PurchaseOrder result;
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1309L, "F006", "finance_manager"))) {
+            result = service.applyWorkflowAction(
+                    "F006", "po-1", "instance-1",
+                    1309L, "finance_manager", HistoryAction.APPROVE, null);
+        }
 
         assertThat(result.getStatus()).isEqualTo(PurchaseOrderStatus.FINANCE_APPROVED);
         assertThat(result.getApprovedBy()).isEqualTo(1309L);
