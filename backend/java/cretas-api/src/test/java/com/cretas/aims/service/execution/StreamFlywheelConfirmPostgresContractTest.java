@@ -8,6 +8,7 @@ import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.intent.flywheel.FlywheelTextProtector;
 import com.cretas.aims.service.intent.flywheel.IntentFlywheelRecorder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -22,7 +23,12 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** The emitted card reference must identify the row written by the actual streaming entry. */
+/**
+ * The emitted card reference must identify the row written by the actual streaming entry.
+ * Real PostgreSQL only: listed in scripts/ci/java-gate-pg-tests.txt; without CRETAS_WORKFLOW_PG_URL
+ * (e.g. the fast-contracts shard) the class is skipped instead of failing.
+ */
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_URL", matches = ".+")
 class StreamFlywheelConfirmPostgresContractTest extends WriteOutcomeUnknownRealToolPostgresContractTest {
     @Test
     void streamedCardReferenceSurvivesPreviewAndConfirm() throws Exception {
