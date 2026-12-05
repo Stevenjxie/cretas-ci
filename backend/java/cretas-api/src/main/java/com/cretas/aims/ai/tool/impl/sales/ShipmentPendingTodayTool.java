@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.sales;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.TimeRangeFilter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import java.util.List;
@@ -24,7 +25,8 @@ public class ShipmentPendingTodayTool extends AbstractBusinessTool {
         return java.util.Set.of("sales:read", "sales:read_write", "finance:read", "procurement:read");
     }
     @Override public Map<String,Object> getParametersSchema() {
-        return Map.of("type", "object", "properties", Map.of(), "required", List.of(), "additionalProperties", false);
+        return Map.of("type", "object", "properties", Map.of(), "required", List.of(), "additionalProperties", false,
+                TimeRangeFilter.NOTICE, "今日待发包含今天和之前已逾期、还没发完的订单，不能按其它日期单独查。");
     }
     @Override protected List<String> getRequiredParameters() { return List.of(); }
     @Override protected Map<String,Object> doExecute(String factoryId, Map<String,Object> params, Map<String,Object> context) {
