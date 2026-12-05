@@ -52,18 +52,18 @@ public class NotificationController {
 
     /**
      * 该用户在本工厂的角色码, 用来过滤「发给某个角色」的通知 (userId 为空且 targetRole 有值的行)。
-     * 身份不匹配或账号不存在时拒绝访问，不能借用同号账号的角色。
+     * 身份不匹配或账号不存在时隐藏角色定向通知，不能借用同号账号的角色。
      */
     private String roleCodeOf(String factoryId, Long userId) {
         var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
         if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
                 || userId == null || !userId.equals(actor.id()) || factoryId == null
                 || !factoryId.equals(actor.factoryId())) {
-            throw new com.cretas.aims.exception.BusinessException(403, "只能查看本厂当前用户的通知");
+            return "";
         }
         return userRepository.findByIdAndFactoryId(userId, factoryId)
                 .map(u -> u.getRoleCode() == null ? "" : u.getRoleCode())
-                .orElseThrow(() -> new com.cretas.aims.exception.BusinessException(403, "当前工厂账号不可用"));
+                .orElse("");
     }
 
     /**

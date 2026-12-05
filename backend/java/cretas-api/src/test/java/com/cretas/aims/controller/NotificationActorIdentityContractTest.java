@@ -2,6 +2,9 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.Notification;
+import org.springframework.data.domain.PageImpl;
+import java.util.List;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.NotificationRepository;
@@ -31,6 +34,14 @@ class NotificationActorIdentityContractTest {
         when(users.findById(42L)).thenReturn(Optional.of(row));
         when(users.findByIdAndFactoryId(42L, "F006")).thenReturn(Optional.of(row));
         when(notifications.countUnreadForUser("F006", 42L, "warehouse_manager")).thenReturn(3L);
+        when(notifications.countUnreadForUser("F006", 42L, "")).thenReturn(2L);
+        var self = new Notification(); self.setId(1L); self.setUserId(42L);
+        var broadcast = new Notification(); broadcast.setId(2L);
+        var targeted = new Notification(); targeted.setId(3L); targeted.setTargetRole("warehouse_manager");
+        when(notifications.findForUserUnreadFirst(eq("F006"), eq(42L), eq(""), any()))
+                .thenReturn(new PageImpl<>(List.of(self, broadcast)));
+        when(notifications.findForUserUnreadFirst(eq("F006"), eq(42L), eq("warehouse_manager"), any()))
+                .thenReturn(new PageImpl<>(List.of(self, broadcast, targeted)));
         var auth = new JwtAuthInterceptor();
         ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
         ReflectionTestUtils.setField(auth, "userRepository", users);
@@ -42,10 +53,19 @@ class NotificationActorIdentityContractTest {
         String factory = jwt.generateToken(42L, "F006", "factory", "warehouse_manager");
         String other = jwt.generateToken(42L, "F999", "other", "warehouse_manager");
         mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
-                .header("Authorization", "Bearer " + platform)).andExpect(status().isForbidden());
+                .header("Authorization", "Bearer " + platform)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(2));
         mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
                 .header("Authorization", "Bearer " + other)).andExpect(status().isForbidden());
-        verifyNoInteractions(notifications);
+        mvc.perform(get("/api/mobile/F006/notifications").param("userId", "42")
+                .header("Authorization", "Bearer " + platform)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(2))
+                .andExpect(jsonPath("$.data.content[0].id").value(1))
+                .andExpect(jsonPath("$.data.content[1].id").value(2));
+        mvc.perform(get("/api/mobile/F006/notifications").param("userId", "42")
+                .header("Authorization", "Bearer " + factory)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(3))
+                .andExpect(jsonPath("$.data.content[2].id").value(3));
         mvc.perform(get("/api/mobile/F006/notifications/unread-count").param("userId", "42")
                 .header("Authorization", "Bearer " + factory)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.count").value(3));

@@ -96,6 +96,7 @@ class ChatPurchasePriceParityContractTest {
     private PriceFieldResponseAdvice advice;
     private ToolDispatchService dispatch;
     private PurchaseOrderListTool tool;
+    private PurchaseService purchases;
 
     @BeforeEach
     void setUp() {
@@ -132,7 +133,7 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
 
-        PurchaseService purchases = mock(PurchaseService.class);
+        purchases = mock(PurchaseService.class);
         when(purchases.searchPurchaseOrdersForChat(anyString(), isNull(), isNull(), isNull(), isNull(),
                 org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
                 .thenAnswer(inv -> PageResponse.of(List.of(order()), 1, 10, 1L));
@@ -202,6 +203,32 @@ class ChatPurchasePriceParityContractTest {
     void aRoleWithoutThePurchasePricePermissionStillGetsNull() throws Exception {
         assertThat(chatSeesTotalAmount("sales_manager")).isFalse();
         assertThat(restSeesTotalAmount("sales_manager")).isFalse();
+    }
+
+    @Test
+    void legacyDispatchDoesNotBorrowCollidingFactoryUsersPricePermission() {
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", null);
+        var hidden = new java.util.ArrayList<Boolean>();
+        when(purchases.searchPurchaseOrdersForChat(anyString(), isNull(), isNull(), isNull(), isNull(),
+                org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt())).thenAnswer(inv -> {
+            hidden.add(PriceSensitiveContext.shouldHide(com.cretas.aims.security.PriceSensitive.PURCHASE));
+            return PageResponse.of(List.of(order()), 1, 10, 1L);
+        });
+        long id = idOf.get("procurement_manager");
+        var intent = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_LIST")
+                .intentCategory("PROCUREMENT").intentName("采购订单查询").toolName("purchase_order_list").build();
+        for (var actor : List.of(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, "procurement_manager"),
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, id, null, "platform_admin"),
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, "F999", "procurement_manager"))) {
+            try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+                 var userId = com.cretas.aims.utils.SecurityUtils.trustedUserIdScope(id)) {
+                var response = dispatch.executeWithTool(tool, F, IntentExecuteRequest.builder()
+                        .userInput("查询采购单").build(), intent, id, actor.role(), null);
+                assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+            }
+        }
+        assertThat(hidden).containsExactly(false, true, true);
     }
 
     // ------------------------------------------------------------------ the two paths

@@ -1025,7 +1025,7 @@ public class ToolDispatchService {
                     // 价格字段按调用者的权限配置隐藏, 与 Gateway 路径 / REST 列表同一口径 (S5-12):
                     // 直调分支以前不设价格上下文, 工具序列化出来的采购价对无采购价权限的角色也照样带着
                     // (响应层的 Map 剥离只认价格容器路径, 不认 content 里的实体字段)。
-                    try (var legacyPrices = access == null || access.price() == null ? priceScopeFor(userId) : null;
+                    try (var legacyPrices = access == null || access.price() == null ? priceScopeFor(factoryId, userId) : null;
                          var readAccess = access == null ? null : access.bind()) {
                         com.cretas.aims.security.PriceSensitiveContext.startRecordingVisible();
                         try {
@@ -2687,12 +2687,17 @@ public class ToolDispatchService {
      * 默认价格权限、采购价 (按权限配置, S5-12)、采购或财务价。用户查不到 ⇒ 全部隐藏 (fail closed)。
      * 两个依赖没装配 (切片测试) 时不改上下文。
      */
-    com.cretas.aims.security.PriceSensitiveContext.Scope priceScopeFor(Long userId) {
+    com.cretas.aims.security.PriceSensitiveContext.Scope priceScopeFor(String factoryId, Long userId) {
         if (priceUserRepository == null || pricePermissionService == null) {
             return () -> { };
         }
         java.util.Set<String> hidden = new java.util.HashSet<>();
-        com.cretas.aims.entity.User user = userId == null ? null : priceUserRepository.findById(userId).orElse(null);
+        var actor = AuthenticatedActor.fromCurrentExecution().filter(a ->
+                a.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                        && java.util.Objects.equals(a.id(), userId)
+                        && factoryId != null && factoryId.equals(a.factoryId())).orElse(null);
+        com.cretas.aims.entity.User user = actor == null ? null
+                : priceUserRepository.findByIdAndFactoryId(userId, factoryId).orElse(null);
         com.cretas.aims.security.PriceVisibility visibility =
                 new com.cretas.aims.security.PriceVisibility(pricePermissionService);
         if (user == null || !pricePermissionService.hasPermission(user,
