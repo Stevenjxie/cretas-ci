@@ -1587,8 +1587,17 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
             return _daily_scope_refusal(locale, selected_calendar, "no_records")
         return RowLevelOutcome("text_listing", message("no_values"))
     if ambiguous is not None and len(source) > 1 and source.index.isin(ambiguous[0]).any():
-        # 降本40: an ambiguous total-like row computed together with other rows; alone or left out, it answers
-        return ambiguous[1]
+        # Only independent time buckets can isolate an ambiguous summary row;
+        # dimension groups may present it as a peer and rank it against details.
+        keys = None
+        if (bucket is not None and daily_mean and not total
+                and (re.fullmatch(_MONTH_GROUP, bucket) or re.fullmatch(_WEEK_GROUP, bucket))):
+            keys, _, _ = _grouped_day_keys(bucket, source, group, roles, dates[detail], locale)
+        if keys is None or any(
+            (source.index.isin(ambiguous[0]) & keys.eq(key).to_numpy()).any()
+            for key in keys[keys.duplicated(keep=False)].unique()
+        ):
+            return ambiguous[1]
     if daily and not daily_mean and not planned and not dates[detail].duplicated().any():
         return None  # The existing daily path already handles one observation per day.
 
