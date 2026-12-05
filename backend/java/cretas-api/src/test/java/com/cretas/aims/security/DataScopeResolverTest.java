@@ -27,6 +27,9 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -79,6 +82,27 @@ class DataScopeResolverTest {
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, "LIUSHANMEN", null))) {
             return target.resolve(id);
         }
+    }
+
+    @Test
+    @DisplayName("已验证的类型化主体按主体本人解析, 不借线程上的另一个身份; 同编号平台主体解析不到")
+    void resolveForSubjectUsesTheVerifiedSubjectNotTheThreadActor() {
+        when(userRepository.findByIdAndFactoryId(2L, "LIUSHANMEN")).thenReturn(Optional.of(userWith(2L, "sales_manager")));
+        when(roleDefinitionRepository.findByRoleCode("sales_manager")).thenReturn(Optional.of(
+                RoleDefinition.builder().roleCode("sales_manager").dataScope("SELF").build()));
+        var colleague = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 2L, "LIUSHANMEN", "sales_manager");
+        var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 2L, null, "platform_admin");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "LIUSHANMEN", "factory_super_admin"))) {
+            DataScopeContext ctx = resolver.resolveForSubject(colleague);
+            assertThat(ctx).isNotNull();
+            assertThat(ctx.getUserId()).isEqualTo(2L);
+            assertThat(ctx.getFactoryId()).isEqualTo("LIUSHANMEN");
+            assertThat(ctx.getScope()).isEqualTo(DataScope.SELF);
+            assertThat(resolver.resolveForSubject(platform)).isNull();
+            assertThat(resolver.resolveForSubject(null)).isNull();
+        }
+        verify(userRepository, never()).findById(any());
     }
 
     private List<ILoggingEvent> warnEvents() {
