@@ -386,7 +386,8 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
                 ? java.util.Optional.of(explicit)
                 : com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution();
         if (actor.isEmpty() || actor.get().type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
-                || !userId.equals(actor.get().id()) || actor.get().factoryId() == null) {
+                || !userId.equals(actor.get().id()) || actor.get().factoryId() == null
+                || factoryId == null || !factoryId.equals(actor.get().factoryId())) {
             return false;
         }
         return userRepository.findByIdAndFactoryId(userId, actor.get().factoryId())

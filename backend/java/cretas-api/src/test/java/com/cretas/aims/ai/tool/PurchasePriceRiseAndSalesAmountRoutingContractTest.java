@@ -144,7 +144,22 @@ class PurchasePriceRiseAndSalesAmountRoutingContractTest {
         when(pv.canViewPurchasePrices(platformUser)).thenReturn(true);
         var platformFactoryUser = new com.cretas.aims.security.AuthenticatedActor(
                 com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "PLATFORM", "admin");
-        assertFalse(runAs(t, platformFactoryUser).contains("403"));
+        assertTrue(runAs(t, platformFactoryUser).contains("403"));
+    }
+
+    @Test
+    void priceHistoryRefusesPermittedF2UserForF1() throws Exception {
+        PriceHistoryQueryTool t = tool(List.of(), Map.of(), true);
+        UserRepository repo = mock(UserRepository.class);
+        User user = new User();
+        when(repo.findByIdAndFactoryId(1L, "F2")).thenReturn(Optional.of(user));
+        PriceVisibility pv = mock(PriceVisibility.class);
+        when(pv.canViewPurchasePrices(user)).thenReturn(true);
+        ReflectionTestUtils.setField(t, "userRepository", repo);
+        ReflectionTestUtils.setField(t, "priceVisibility", pv);
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, "F2", "procurement_manager");
+        assertTrue(runAs(t, actor).contains("403"));
     }
 
     @Test

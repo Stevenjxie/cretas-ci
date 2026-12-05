@@ -4044,7 +4044,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
         boolean allowed = settledBy != null && com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
                 .filter(actor -> actor.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
-                        && settledBy.equals(actor.id()) && actor.factoryId() != null)
+                        && settledBy.equals(actor.id()) && actor.factoryId() != null
+                        && factoryId != null && factoryId.equals(actor.factoryId()))
                 .flatMap(actor -> userRepository.findByIdAndFactoryId(settledBy, actor.factoryId()))
                 .map(user -> permissionService.hasPermission(user, "production:read_write"))
                 .orElse(false);
