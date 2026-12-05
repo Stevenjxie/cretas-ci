@@ -505,9 +505,7 @@ class Orchestrator:
 
         if result is not None and purpose == RequestPurpose.CURRENT:
             result.questionType = QuestionType.OPERATIONAL_COMMAND
-        if (result is not None and timing.get("decisionNone")
-                and not (purpose == RequestPurpose.CURRENT and choice == NONE_KEY and codes
-                         and result.conversationMessage != CANCEL_REPLY)):
+        if result is not None and timing.get("decisionNone"):
             return result
 
         if selected is None:
