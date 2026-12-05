@@ -357,6 +357,22 @@ class StatementAmountAccessContractTest {
     }
 
     @Test
+    void statementHttpEntryResolvesTypedFactoryUserInOwnFactory() throws Exception {
+        long id = actors.get(MANAGER).getId();
+        var statementLookup = new java.util.concurrent.atomic.AtomicBoolean();
+        when(users.findByIdAndFactoryId(id, FACTORY)).thenAnswer(invocation -> {
+            if (java.util.Arrays.stream(Thread.currentThread().getStackTrace())
+                    .anyMatch(frame -> frame.getClassName().equals(StatementAmountAccess.class.getName())
+                            && frame.getMethodName().equals("canView"))) {
+                statementLookup.set(true);
+            }
+            return Optional.of(actors.get(MANAGER));
+        });
+        assertHttp(MANAGER, true);
+        assertThat(statementLookup).isTrue();
+    }
+
+    @Test
     void monthCloseAndPeriodEndpointsKeepAuditFieldsAndGateTheFrozenIncomeStatement() throws Exception {
         for (String role : List.of(CASHIER, MANAGER)) {
             boolean allowed = role.equals(MANAGER);
