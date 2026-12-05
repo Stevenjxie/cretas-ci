@@ -39,7 +39,7 @@ class MaterialBatchInventorySiblingDataScopeContractTest {
     @BeforeEach
     void setUp() {
         actor = user(101L, "F006", "RAW", null);
-        when(scopeUsers.findById(101L)).thenReturn(java.util.Optional.of(actor));
+        when(scopeUsers.findByIdAndFactoryId(101L, "F006")).thenReturn(java.util.Optional.of(actor));
         definition = new com.cretas.aims.entity.config.RoleDefinition();
         definition.setRoleCode("warehouse_worker"); definition.setDataScope("SELF");
         when(scopeRoles.findByRoleCode(org.mockito.ArgumentMatchers.anyString()))

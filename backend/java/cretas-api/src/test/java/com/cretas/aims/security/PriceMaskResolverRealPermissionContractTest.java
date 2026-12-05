@@ -23,6 +23,17 @@ import static org.mockito.Mockito.when;
  */
 class PriceMaskResolverRealPermissionContractTest {
 
+    private AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.BeforeEach
+    void bindActor() {
+        actorScope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F-A", "operator"));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void unbindActor() { actorScope.close(); }
+
     private PriceMaskResolver resolverFor(String roleCode, boolean tokenResolvable) {
         MobileService mobile = mock(MobileService.class);
         UserRepository users = mock(UserRepository.class);
@@ -34,7 +45,7 @@ class PriceMaskResolverRealPermissionContractTest {
             u.setId(7L);
             u.setFactoryId("F-A");
             u.setRoleCode(roleCode);
-            when(users.findById(7L)).thenReturn(Optional.of(u));
+            when(users.findByIdAndFactoryId(7L, "F-A")).thenReturn(Optional.of(u));
         } else {
             when(mobile.getUserFromToken(anyString())).thenThrow(new IllegalStateException("bad token"));
         }

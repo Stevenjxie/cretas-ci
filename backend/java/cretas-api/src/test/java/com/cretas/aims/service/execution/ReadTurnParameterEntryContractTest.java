@@ -1080,6 +1080,8 @@ class ReadTurnParameterEntryContractTest {
             // A platform id can coincide with that of a factory director.
             user.setRoleCode("platform_admin".equals(role) ? ROLE : executionRole);
             when(users.findById(USER)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(USER, FACTORY)).thenReturn(
+                    "no_factory".equals(role) ? Optional.empty() : Optional.of(user));
             currentActor = new AuthenticatedActor("platform_admin".equals(role)
                     ? AuthenticatedActorType.PLATFORM_ADMIN : AuthenticatedActorType.FACTORY_USER,
                     USER, user.getFactoryId(), executionRole);

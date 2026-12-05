@@ -217,6 +217,7 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
         user.setFactoryId("F001");
         user.setIsActive(true);
         when(userRepository.findById(FACTORY_USER_ID)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(FACTORY_USER_ID, "F001")).thenReturn(Optional.of(user));
         when(userRepository.countByFactoryIdAndRoleCodeIn(anyString(), any())).thenReturn(3L);
         when(dataScopeResolver.resolve(FACTORY_USER_ID)).thenReturn(
                 DataScopeContext.builder().factoryId("F001").scope(DataScope.ALL).build());

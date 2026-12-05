@@ -190,6 +190,7 @@ class FactoryRouteGateEmbeddedTomcatContractTest {
         user.setFactoryId("F001");
         user.setIsActive(true);
         when(userRepository.findById(FACTORY_USER_ID)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(FACTORY_USER_ID, "F001")).thenReturn(Optional.of(user));
         when(dataScopeResolver.resolve(FACTORY_USER_ID)).thenReturn(
                 DataScopeContext.builder().factoryId("F001").scope(DataScope.ALL).build());
         ShipmentRecord row = new ShipmentRecord();
@@ -342,6 +343,7 @@ class FactoryRouteGateEmbeddedTomcatContractTest {
         user.setIsActive(true);
         user.setRoleCode(role);
         when(userRepository.findById(FACTORY_USER_ID)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(FACTORY_USER_ID, "F001")).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "quality:read_write", "quality:read"))
                 .thenReturn(hasQualityPermission);
         when(factoryConfigService.isModuleEnabled("F001", "quality_inspection")).thenReturn(true);

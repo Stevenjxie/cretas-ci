@@ -86,7 +86,6 @@ class SalesControllerFinanceReviewListPermissionTest {
     }
 
     private void stubTokenUser(User user, boolean firstGate, boolean financeReviewGate) {
-        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
         when(userRepository.findByIdAndFactoryId(user.getId(), "F006")).thenReturn(Optional.of(user));
         when(mobileService.getUserFromToken("test-token"))
                 .thenReturn(UserDTO.builder().id(user.getId()).factoryId("F006").build());

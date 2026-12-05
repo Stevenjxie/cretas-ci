@@ -117,7 +117,7 @@ public class BusinessRowScope {
             if (actor.hasFactoryBypass()) return null;
             if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
                 throw new BusinessException(403,"无权访问其他工厂数据");
-            return factoryContext(actor.id(), factoryId, resolver);
+            return subjectContext(actor, factoryId, resolver);
         }
         // No typed actor on this thread: a platform admin id may collide with a factory user id, so the
         // bound role must be the stored role of that factory user.
@@ -144,7 +144,7 @@ public class BusinessRowScope {
         if (subject.hasFactoryBypass()) return null;
         if (subject.isPlatformAdmin() || !factoryId.equals(subject.factoryId()))
             throw new BusinessException(403, "无权访问其他工厂数据");
-        return recordCreatorsForContext(factoryContext(subject.id(), factoryId, resolver));
+        return recordCreatorsForContext(subjectContext(subject, factoryId, resolver));
     }
 
     static final String SHIPMENT_OWNER_SQL = """
@@ -168,7 +168,19 @@ public class BusinessRowScope {
         if (actor.hasFactoryBypass()) return null;
         if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
             throw new BusinessException(403,"无权访问其他工厂数据");
-        return forContext(factoryContext(actor.id(), factoryId, resolver), factoryId, resolver, jdbc);
+        return forContext(subjectContext(actor, factoryId, resolver), factoryId, resolver, jdbc);
+    }
+
+    /** Scope of a verified typed factory subject, which need not be the actor bound to this thread. */
+    private static DataScopeContext subjectContext(AuthenticatedActor subject, String factoryId,
+                                                   DataScopeResolver resolver) {
+        // The thread's own actor keeps the ordinary entry; a verified subject that is not the thread actor
+        // (digital-crew colleague, record scope outside a request) resolves from the subject itself.
+        DataScopeContext context = resolver.resolve(subject.id());
+        if (context == null) context = resolver.resolveForSubject(subject);
+        if (context == null || !subject.id().equals(context.getUserId()) || !factoryId.equals(context.getFactoryId()))
+            throw new BusinessException(403,"无有效工厂数据身份");
+        return context;
     }
 
     private static DataScopeContext factoryContext(Long userId, String factoryId, DataScopeResolver resolver) {

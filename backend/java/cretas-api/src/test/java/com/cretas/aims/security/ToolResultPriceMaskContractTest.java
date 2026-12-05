@@ -172,6 +172,7 @@ class ToolResultPriceMaskContractTest {
         user.setFactoryId("TEST-FACTORY");
         user.setRoleCode("factory_super_admin");
         org.mockito.Mockito.when(users.findById(7L)).thenReturn(java.util.Optional.of(user));
+        org.mockito.Mockito.when(users.findByIdAndFactoryId(7L, "TEST-FACTORY")).thenReturn(java.util.Optional.of(user));
         var advice = new PriceFieldResponseAdvice();
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", users);
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService",
@@ -200,6 +201,7 @@ class ToolResultPriceMaskContractTest {
         user.setRoleCode("viewer");
         user.setIsActive(true);
         org.mockito.Mockito.when(users.findById(31L)).thenReturn(java.util.Optional.of(user));
+        org.mockito.Mockito.when(users.findByIdAndFactoryId(31L, "TEST-FACTORY")).thenReturn(java.util.Optional.of(user));
         var advice = new PriceFieldResponseAdvice();
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", users);
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);

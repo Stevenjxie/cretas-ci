@@ -136,6 +136,7 @@ class FinanceReportLlmPromptPriceContractTest {
             u.setRoleCode(role);
             u.setIsActive(true);
             when(users.findById(id)).thenReturn(Optional.of(u));
+            when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
             idOf.put(role, id);
         }
         ObjectMapper json = new ObjectMapper();
@@ -204,6 +205,7 @@ class FinanceReportLlmPromptPriceContractTest {
     @ParameterizedTest(name = "{0}: 发给模型的提示词里没有被遮的数")
     @ValueSource(strings = {"production_manager", "sales_manager", "procurement_manager", "department_admin"})
     void nonFinanceCaller_theLlmNeverSeesTheMaskedValues(String role) {
+        bindReportCaller(role);
         IntentExecuteResponse response = OrdinaryEntryPipeline.execute(orchestrator, F,
                 IntentExecuteRequest.builder().userInput(QUESTION).build(), idOf.get(role), role);
 
@@ -225,6 +227,7 @@ class FinanceReportLlmPromptPriceContractTest {
     /** Skill 组合结果里的子工具结果是 JsonNode (线上形状): 一样先遮再交给模型。 */
     @Test
     void skillResultAsJsonNode_isMaskedBeforeTheLlmToo() throws Exception {
+        bindReportCaller("production_manager");
         // 用不会与日期 / 计数撞的金额; JsonNode 进提示词时数字写法会变 (3.00 → 3.0), 所以按数值匹配, 不按字面
         when(toolDispatch.executeWithTool(any(), eq(F), any(), any(), any(), any(), any())).thenAnswer(inv -> {
             IntentExecuteResponse r = financeResult();
@@ -257,6 +260,7 @@ class FinanceReportLlmPromptPriceContractTest {
     @ParameterizedTest(name = "{0}: 照常看得到 (对照)")
     @ValueSource(strings = {"finance_manager", "factory_super_admin"})
     void financeOrAdmin_stillGetsTheValues(String role) {
+        bindReportCaller(role);
         IntentExecuteResponse response = OrdinaryEntryPipeline.execute(orchestrator, F,
                 IntentExecuteRequest.builder().userInput(QUESTION).build(), idOf.get(role), role);
 

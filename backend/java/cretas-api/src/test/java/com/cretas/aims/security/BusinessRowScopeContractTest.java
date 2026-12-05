@@ -23,6 +23,11 @@ class BusinessRowScopeContractTest {
     private final DataScopeResolver resolver=mock(DataScopeResolver.class);
     private final JdbcTemplate jdbc=mock(JdbcTemplate.class);
     private final BusinessRowScope scope=new BusinessRowScope(resolver,jdbc);
+    {
+        // Verified typed subjects resolve through resolveForSubject (identity rules pinned in DataScopeResolverTest);
+        // this policy-level fixture routes them to the same per-id scope stubs.
+        when(resolver.resolveForSubject(any())).thenAnswer(call -> resolver.resolve(call.<AuthenticatedActor>getArgument(0).id()));
+    }
     @AfterEach void clear() { RequestContextHolder.resetRequestAttributes(); }
 
     @ParameterizedTest @EnumSource(value=DataScope.class,names={"SELF","SELF_AND_BELOW","DEPT_AND_BELOW"})

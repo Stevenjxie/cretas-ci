@@ -55,6 +55,7 @@ class ShortageReschedulePermissionContractTest {
         u.setId(7L);
         u.setFactoryId("F1");
         when(users.findById(7L)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(7L, "F1")).thenReturn(Optional.of(u));
         when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenAnswer(i -> {
             List<String> asked = new ArrayList<>();
             for (Object a : Arrays.copyOfRange(i.getArguments(), 1, i.getArguments().length)) {

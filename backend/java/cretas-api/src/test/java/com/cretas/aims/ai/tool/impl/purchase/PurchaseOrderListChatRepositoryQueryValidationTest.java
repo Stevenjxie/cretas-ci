@@ -128,8 +128,8 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
         UserRepository users = mock(UserRepository.class);
         User buyer = user(BUYER, "procurement_manager");
         User viewer = user(VIEWER, "viewer");
-        when(users.findById(BUYER)).thenReturn(Optional.of(buyer));
-        when(users.findById(VIEWER)).thenReturn(Optional.of(viewer));
+        when(users.findByIdAndFactoryId(BUYER, F)).thenReturn(Optional.of(buyer));
+        when(users.findByIdAndFactoryId(VIEWER, F)).thenReturn(Optional.of(viewer));
         PermissionService permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(buyer), anyString(), any())).thenReturn(true);
         when(permissions.hasPermission(eq(buyer), anyString())).thenReturn(true);

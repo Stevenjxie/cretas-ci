@@ -10,17 +10,22 @@ import static org.mockito.Mockito.*;
 
 class PaymentTrustedUserDataScopeContractTest {
     @Test void rehydratedScopeChecksFactoryOwnerAndUnknownIdentityWithoutServlet() {
-        var resolver=spy(new DataScopeResolver(mock(UserRepository.class),mock(RoleDefinitionRepository.class)));
-        var self=DataScopeContext.builder().factoryId("F1").userId(56L).scope(DataScope.SELF).build();
-        doReturn(self).when(resolver).resolve(56L);
+        var users=mock(UserRepository.class);
+        var roles=mock(RoleDefinitionRepository.class);
+        var user=new com.cretas.aims.entity.User();
+        user.setId(56L); user.setFactoryId("F1"); user.setRoleCode("sales_manager");
+        when(users.findByIdAndFactoryId(56L,"F1")).thenReturn(java.util.Optional.of(user));
+        var definition=new com.cretas.aims.entity.config.RoleDefinition();
+        definition.setRoleCode("sales_manager"); definition.setDataScope("SELF");
+        when(roles.findByRoleCode("sales_manager")).thenReturn(java.util.Optional.of(definition));
+        var resolver=new DataScopeResolver(users,roles);
         var actor=new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","sales_manager");
         resolver.assertActorCanAccess("F1",56L,actor);
         assertDenied(() -> resolver.assertActorCanAccess("F1",66L,actor));
         assertDenied(() -> resolver.assertActorCanAccess("F1",null,actor));
         assertDenied(() -> resolver.assertActorCanAccess("F2",56L,actor));
         assertDenied(() -> resolver.assertActorCanAccess("F1",56L,new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,999L,"F1","sales_manager")));
-        doReturn(DataScopeContext.builder().factoryId("F1").userId(56L).scope(DataScope.ALL).build())
-                .when(resolver).resolve(56L);
+        definition.setDataScope("ALL");
         resolver.assertActorCanAccess("F1",66L,actor);
         assertDenied(() -> resolver.assertActorCanAccess("F2",66L,actor));
     }

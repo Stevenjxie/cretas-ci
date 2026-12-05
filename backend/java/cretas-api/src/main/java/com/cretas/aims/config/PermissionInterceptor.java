@@ -276,7 +276,8 @@ public class PermissionInterceptor implements HandlerInterceptor {
             if (typed.isPlatformAdmin()) return null;
             userId = typed.id();
         }
-        User user = userRepository.findById(userId).orElse(null);
+        User user = (typed == null ? userRepository.findById(userId)
+                : userRepository.findByIdAndFactoryId(userId, typed.factoryId())).orElse(null);
         if (typed != null && (user == null || !java.util.Objects.equals(typed.factoryId(), user.getFactoryId()))) return null;
         return user;
     }

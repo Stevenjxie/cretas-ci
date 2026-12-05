@@ -79,8 +79,10 @@ class MaterialIssueEntryGateContractTest {
     private final ProductionBatchRepository productionBatches = mock(ProductionBatchRepository.class);
     private final RawMaterialTypeRepository materialTypes = mock(RawMaterialTypeRepository.class);
 
-    /** 数据范围: 真实的 assertCanAccess / assertActorCanAccess 判定逻辑, 只把「查用户角色」这一步桩掉。 */
-    private final DataScopeResolver scopeResolver = mock(DataScopeResolver.class, Mockito.CALLS_REAL_METHODS);
+    private final com.cretas.aims.repository.UserRepository scopeUsers = mock(com.cretas.aims.repository.UserRepository.class);
+    private final com.cretas.aims.repository.RoleDefinitionRepository scopeRoles = mock(com.cretas.aims.repository.RoleDefinitionRepository.class);
+    private final com.cretas.aims.entity.config.RoleDefinition scopeDefinition = new com.cretas.aims.entity.config.RoleDefinition();
+    private final DataScopeResolver scopeResolver = new DataScopeResolver(scopeUsers, scopeRoles);
     private static final AuthenticatedActor AI_CALLER =
             new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, F, "warehouse_manager");
     private AuthenticatedActor.ActorScope actorScope;
@@ -89,9 +91,7 @@ class MaterialIssueEntryGateContractTest {
     private ProductionPlan companyPlan;
 
     private void scopeOf42(DataScope scope) {
-        Mockito.doReturn(DataScopeContext.builder().userId(42L).factoryId(F).roleCode("warehouse_manager")
-                .scope(scope).column("created_by").build()).when(scopeResolver).resolve(42L);
-        Mockito.doReturn(List.of(42L)).when(scopeResolver).resolveCreatedByChain(any());
+        scopeDefinition.setDataScope(scope.name());
     }
 
     @AfterEach
@@ -116,6 +116,11 @@ class MaterialIssueEntryGateContractTest {
         batch.setStatus(MaterialBatchStatus.AVAILABLE);
         batch.setOwnership(InventoryOwnership.COMPANY_OWNED);
         batch.setCreatedBy(7L);
+        var scopeUser = new com.cretas.aims.entity.User();
+        scopeUser.setId(42L); scopeUser.setFactoryId(F); scopeUser.setRoleCode("warehouse_manager");
+        when(scopeUsers.findByIdAndFactoryId(42L, F)).thenReturn(Optional.of(scopeUser));
+        scopeDefinition.setRoleCode("warehouse_manager");
+        when(scopeRoles.findByRoleCode("warehouse_manager")).thenReturn(Optional.of(scopeDefinition));
         // 默认: AI 异步线程上绑定了调用者 42, 全厂数据范围 (仓管主管) —— 其余用例不受数据范围影响
         scopeOf42(DataScope.ALL);
         actorScope = AuthenticatedActor.trustedAsyncScope(AI_CALLER);

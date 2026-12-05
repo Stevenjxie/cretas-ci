@@ -52,14 +52,16 @@ public class NotificationController {
 
     /**
      * 该用户在本工厂的角色码, 用来过滤「发给某个角色」的通知 (userId 为空且 targetRole 有值的行)。
-     * 查不到这个用户 / 用户不属于本工厂 ⇒ 空串: 只看得到发给自己的和没指定角色的通知, 看不到发给别的角色的。
+     * 身份不匹配或账号不存在时隐藏角色定向通知，不能借用同号账号的角色。
      */
     private String roleCodeOf(String factoryId, Long userId) {
-        if (userRepository == null || userId == null) {
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor == null || actor.type() != com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                || userId == null || !userId.equals(actor.id()) || factoryId == null
+                || !factoryId.equals(actor.factoryId())) {
             return "";
         }
-        return userRepository.findById(userId)
-                .filter(u -> factoryId != null && factoryId.equals(u.getFactoryId()))
+        return userRepository.findByIdAndFactoryId(userId, factoryId)
                 .map(u -> u.getRoleCode() == null ? "" : u.getRoleCode())
                 .orElse("");
     }

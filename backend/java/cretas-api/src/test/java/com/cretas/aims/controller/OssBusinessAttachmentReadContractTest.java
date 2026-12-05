@@ -200,6 +200,7 @@ class OssBusinessAttachmentReadContractTest {
         when(user.getRoleCode()).thenReturn("operator");
         when(user.getFactoryId()).thenReturn(FACTORY);
         when(users.findById(42L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(42L, FACTORY)).thenReturn(Optional.of(user));
         var rowScope = new DataScopeResolver(users, mock(RoleDefinitionRepository.class));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, FACTORY, "operator");
         var requirements = mock(SalesOrderSuppliedMaterialRequirementRepository.class);

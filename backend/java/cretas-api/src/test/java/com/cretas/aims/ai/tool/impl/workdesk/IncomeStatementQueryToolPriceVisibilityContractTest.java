@@ -83,6 +83,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         u.setFactoryId("F1");
         u.setRoleCode("whatever_role_name_is_not_the_criterion");
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, "F1")).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);

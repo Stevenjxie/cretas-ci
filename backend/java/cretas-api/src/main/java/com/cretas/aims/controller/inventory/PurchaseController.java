@@ -830,7 +830,7 @@ public class PurchaseController {
             if (userId == null) {
                 return null;
             }
-            return userRepository.findById(userId).orElse(null);
+            return com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, userId).orElse(null);
         } catch (Exception e) {
             log.debug("resolveCurrentUser failed: {}", e.getMessage());
             return null;
@@ -855,7 +855,7 @@ public class PurchaseController {
         Object raw = request.getAttribute("userId");
         Long id = raw instanceof Long l ? l : raw instanceof Integer i ? i.longValue()
                 : raw instanceof String s && !s.isBlank() ? Long.valueOf(s) : null;
-        return id == null ? null : userRepository.findById(id).orElse(null);
+        return com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, id).orElse(null);
     }
 
     private boolean canViewPurchasePrices(jakarta.servlet.http.HttpServletRequest request) {

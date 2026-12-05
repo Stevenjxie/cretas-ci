@@ -17,6 +17,8 @@ import com.cretas.aims.repository.indicator.IndicatorTreeNodeRepository;
 import com.cretas.aims.repository.indicator.IndicatorVersionRepository;
 import com.cretas.aims.repository.lineage.BatchLineageClosureRepository;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator;
@@ -63,6 +65,11 @@ class IndicatorMoneyValueVisibilityContractTest {
 
     private static final long USER_ID = 11L;
     private static final String F = "F006";
+    /** Typed identity production binds (JwtAuthInterceptor on Web, trusted async scope on the AI tool gateway). */
+    private static final AuthenticatedActor ACTOR =
+            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, F, "operator");
+    private static final AuthenticatedActor SAME_ID_PLATFORM =
+            new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, USER_ID, null, "platform_admin");
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
     enum Account {
@@ -97,6 +104,7 @@ class IndicatorMoneyValueVisibilityContractTest {
         u.setFactoryId(F);
         u.setRoleCode("operator");
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, F)).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
@@ -177,8 +185,15 @@ class IndicatorMoneyValueVisibilityContractTest {
     }
 
     private JsonNode execute(AbstractBusinessTool tool, String args) throws Exception {
-        JsonNode r = mapper.readTree(tool.execute(ToolCall.of("t1", tool.getToolName(), args),
-                Map.of("factoryId", F, "userId", USER_ID)));
+        return execute(tool, args, ACTOR);
+    }
+
+    private JsonNode execute(AbstractBusinessTool tool, String args, AuthenticatedActor actor) throws Exception {
+        String raw;
+        try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
+            raw = tool.execute(ToolCall.of("t1", tool.getToolName(), args), Map.of("factoryId", F, "userId", USER_ID));
+        }
+        JsonNode r = mapper.readTree(raw);
         assertTrue(r.get("success").asBoolean(), r.toString());
         return r.get("data");
     }
@@ -194,7 +209,12 @@ class IndicatorMoneyValueVisibilityContractTest {
     }
 
     private JsonNode webGet(MockMvc mvc, String path) throws Exception {
-        String body = mvc.perform(get("/api/mobile/" + F + "/canvas-indicators" + path).requestAttr("userId", USER_ID))
+        return webGet(mvc, path, ACTOR);
+    }
+
+    private JsonNode webGet(MockMvc mvc, String path, AuthenticatedActor actor) throws Exception {
+        String body = mvc.perform(get("/api/mobile/" + F + "/canvas-indicators" + path).requestAttr("userId", USER_ID)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
                 .andReturn().getResponse().getContentAsString();
         JsonNode r = mapper.readTree(body);
         assertTrue(r.get("success").asBoolean(), body);
@@ -331,6 +351,15 @@ class IndicatorMoneyValueVisibilityContractTest {
         boolean web = webGet(web(priceView), "/ind-rdm").has("lastValue");
         assertEquals(web, ai, account.name());
         assertEquals(account.sees, ai, account.name());
+    }
+
+    @Test
+    @DisplayName("同编号平台主体不能借工厂账号的价格查看: web 与 AI 都不给毛利率数值")
+    void sameNumberedPlatformActorCannotBorrowFactoryPriceView() throws Exception {
+        PriceFieldResponseAdvice priceView = priceViewFor(Account.PRICE_VIEW.held);
+        assertFalse(webGet(web(priceView), "/ind-rdm", SAME_ID_PLATFORM).has("lastValue"));
+        assertFalse(execute(wire(new IndicatorQueryTool(), priceView), "{\"indicator_code\":\"RESTAURANT_DISH_MARGIN\"}",
+                SAME_ID_PLATFORM).get("data").has("currentValue"));
     }
 
     @Test

@@ -1348,6 +1348,7 @@ class SupplierComparisonDispatchContractTest {
         account.setRoleCode("procurement_manager");
         account.setIsActive(true);
         when(users.findById(42L)).thenReturn(Optional.of(account));
+        when(users.findByIdAndFactoryId(42L, "F006")).thenReturn(Optional.of(account));
         var permissions = mock(PermissionService.class);
         when(permissions.hasPermission(account, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
         var advice = new PriceFieldResponseAdvice();

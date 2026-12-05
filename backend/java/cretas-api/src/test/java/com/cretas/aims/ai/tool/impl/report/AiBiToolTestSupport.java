@@ -6,6 +6,8 @@ import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.PermissionService;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -56,6 +58,7 @@ final class AiBiToolTestSupport {
         u.setFactoryId("F1");
         u.setRoleCode("production_manager");
         when(users.findById(9601L)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(9601L, "F1")).thenReturn(Optional.of(u));
         when(permissions.hasAnyPermission(any(), any(String[].class))).thenAnswer(call -> {
             Set<String> asked = new HashSet<>();
             Object[] args = call.getArguments();
@@ -69,6 +72,8 @@ final class AiBiToolTestSupport {
         ctx.put("factoryId", "F1");
         ctx.put("userId", 9601L);
         ctx.put("userRole", "production_manager");
-        return enforcer.check(tool, ctx).isAllowed();
+        try (var s = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 9601L, "F1", "production_manager"))) {
+            return enforcer.check(tool, ctx).isAllowed();
+        }
     }
 }

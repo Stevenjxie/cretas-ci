@@ -85,8 +85,17 @@ class GrossMarginVisibilityCrossToolContractTest {
         }
     }
 
+    private com.cretas.aims.security.AuthenticatedActor.ActorScope actorScope;
+
+    @org.junit.jupiter.api.BeforeEach
+    void bindFactoryActor() {
+        actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, "F1", null));
+    }
+
     @AfterEach
     void priceContextMustNotLeak() {
+        actorScope.close();
         assertFalse(AiBiToolTestSupport.clearPriceContextReportingLeak(), "测试后价格可见性上下文仍是隐藏态 = 泄漏");
     }
 
@@ -103,6 +112,7 @@ class GrossMarginVisibilityCrossToolContractTest {
         u.setFactoryId("F1");
         u.setRoleCode("whatever_role_name_is_not_the_criterion");
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, "F1")).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);

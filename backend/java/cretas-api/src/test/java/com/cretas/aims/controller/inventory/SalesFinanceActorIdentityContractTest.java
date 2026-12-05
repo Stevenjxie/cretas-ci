@@ -23,6 +23,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class SalesFinanceActorIdentityContractTest extends SalesControllerFinanceReviewListPermissionTest {
     @Test
+    void mismatchedActorFactoryCannotUseReviewPermissionWhenControllerIsCalledDirectly() {
+        User row = new User();
+        row.setId(41L);
+        row.setFactoryId("F006");
+        lenient().when(userRepository.findByIdAndFactoryId(41L, "F006")).thenReturn(Optional.of(row));
+        lenient().when(permissionService.hasPermission(row, PermissionServiceImpl.FINANCE_REVIEW_VIEW_PERMISSION)).thenReturn(true);
+        when(mobileService.getUserFromToken("token")).thenReturn(UserDTO.builder().id(41L).build());
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 41L, "F999", null))) {
+            org.junit.jupiter.api.Assertions.assertEquals(403,
+                    org.junit.jupiter.api.Assertions.assertThrows(com.cretas.aims.exception.BusinessException.class,
+                            () -> buildController().listOrdersByStatus("F006",
+                                    com.cretas.aims.entity.enums.SalesOrderStatus.PENDING_FINANCE_REVIEW,
+                                    null, null, null, 1, 20, "Bearer token")).getCode());
+        }
+        verifyNoInteractions(salesService);
+    }
+
+    @Test
     void otherFactoryUserWithSameIdIsNotUsedForReview() {
         User row = new User();
         row.setId(41L);
@@ -70,6 +90,10 @@ class SalesFinanceActorIdentityContractTest extends SalesControllerFinanceReview
         when(mobileService.getUserFromToken(factory)).thenReturn(UserDTO.builder().id(41L).factoryId("F006").build());
         mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
                 .header("Authorization", "Bearer " + platform)).andExpect(status().isForbidden());
+        String other = jwt.generateToken(41L, "F999", "other", "finance_manager");
+        mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
+                .header("Authorization", "Bearer " + other)).andExpect(status().isUnauthorized());
+        verify(mobileService, never()).getUserFromToken(other);
         verifyNoInteractions(salesService);
         mvc.perform(get("/api/mobile/F006/sales/orders/by-status").param("status", "PENDING_FINANCE_REVIEW")
                 .header("Authorization", "Bearer " + factory)).andExpect(status().isOk());

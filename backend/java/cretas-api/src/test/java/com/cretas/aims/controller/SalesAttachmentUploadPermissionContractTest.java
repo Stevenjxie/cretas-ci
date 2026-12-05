@@ -128,6 +128,7 @@ class SalesAttachmentUploadPermissionContractTest {
         user.setRoleCode(role);
         user.setIsActive(true);
         when(users.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(USER_ID, FACTORY)).thenReturn(Optional.of(user));
         when(jwt.validateToken("test-access")).thenReturn(true);
         when(jwt.getUserIdFromToken("test-access")).thenReturn(USER_ID);
         when(jwt.getUsernameFromToken("test-access")).thenReturn(role);

@@ -173,6 +173,9 @@ class ToolDispatchServiceExecutionContextSecurityTest {
         Map<Long, User> accounts = new HashMap<>();
         var users = mock(UserRepository.class);
         when(users.findById(anyLong())).thenAnswer(call -> Optional.ofNullable(accounts.get(call.getArgument(0))));
+        when(users.findByIdAndFactoryId(anyLong(), anyString())).thenAnswer(call ->
+                Optional.ofNullable(accounts.get(call.getArgument(0)))
+                        .filter(user -> user.getFactoryId().equals(call.getArgument(1))));
         var permissions = mock(PermissionService.class);
         when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenAnswer(call -> "procurement_manager".equals(call.getArgument(0, User.class).getRoleCode()));

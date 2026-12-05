@@ -118,7 +118,7 @@ class ChatReplyPriceTextContractTest {
         }
 
         IntentExecuteResponse response = financeReport();
-        formatter.formatAndSet(response, userId);
+        formatAs(response, userId);
         String text = response.getFormattedText();
         // 必然产出: 回复照样渲染出来了 (不是因为没渲染才没金额)
         assertThat(text).as("role=%s 的回复文字", role).isNotBlank();
@@ -144,7 +144,7 @@ class ChatReplyPriceTextContractTest {
         assertThat(fields.path("totalProfit").decimalValue()).isEqualByComparingTo("-3.00");
 
         IntentExecuteResponse response = financeReport();
-        formatter.formatAndSet(response, userId);
+        formatAs(response, userId);
         assertThat(response.getFormattedText())
                 .contains("净利润: ¥-3.00")
                 .contains("设备¥2.00")
@@ -172,7 +172,11 @@ class ChatReplyPriceTextContractTest {
         Map<String, Object> context = Map.of("userId", userId);
 
         boolean fieldVisible = restFields(userId).path("totalCost").isNumber();
-        String text = tool.reply(context);
+        String text;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, role))) {
+            text = tool.reply(context);
+        }
         assertThat(text.contains("¥3.00")).as("role=%s 文字 (%s) 与 totalCost 字段可见性 (%s) 一致", role, text, fieldVisible)
                 .isEqualTo(fieldVisible);
         boolean finance = role.equals("finance_manager") || role.equals("factory_super_admin");
@@ -237,6 +241,13 @@ class ChatReplyPriceTextContractTest {
     }
 
     /** 字段: 与 /execute 同一条 HTTP 响应层 (ApiResponse → PriceFieldResponseAdvice)。 */
+    private void formatAs(IntentExecuteResponse response, long userId) {
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, null))) {
+            formatter.formatAndSet(response, userId);
+        }
+    }
+
     private JsonNode restFields(long userId) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute("userId", userId);
@@ -260,7 +271,9 @@ class ChatReplyPriceTextContractTest {
                 }
             }
         };
-        try (SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId)) {
+        try (SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId);
+             var actor = AuthenticatedActor.trustedAsyncScope(
+                     new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, null))) {
             sse.sendSseEvent(emitter, "result", response);
         } finally {
             sse.destroy();
