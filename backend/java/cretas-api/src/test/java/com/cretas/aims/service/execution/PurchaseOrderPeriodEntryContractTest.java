@@ -84,7 +84,7 @@ class PurchaseOrderPeriodEntryContractTest {
         user.setFactoryId(actor.factoryId());
         user.setRoleCode(actor.role());
         var users = mock(UserRepository.class);
-        when(users.findById(actor.id())).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(actor.id(), actor.factoryId())).thenReturn(Optional.of(user));
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(user), eq(PriceSensitive.PURCHASE), any()))
                 .thenAnswer(call -> canViewPurchasePrices);

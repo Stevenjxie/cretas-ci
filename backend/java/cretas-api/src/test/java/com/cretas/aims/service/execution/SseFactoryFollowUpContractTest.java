@@ -175,6 +175,7 @@ class SseFactoryFollowUpContractTest {
             this.role = role;
             User user = new User(); user.setId(7L); user.setFactoryId("F006"); user.setRoleCode(role);
             when(users.findById(7L)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(7L, "F006")).thenReturn(Optional.of(user));
             FactoryRepository factories = mock(FactoryRepository.class);
             Factory factory = new Factory(); factory.setId("F006"); factory.setType(FactoryType.FACTORY);
             when(factories.findById("F006")).thenReturn(Optional.of(factory));

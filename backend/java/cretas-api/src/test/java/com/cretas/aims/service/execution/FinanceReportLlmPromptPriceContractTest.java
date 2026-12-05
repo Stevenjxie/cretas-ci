@@ -136,6 +136,7 @@ class FinanceReportLlmPromptPriceContractTest {
             u.setRoleCode(role);
             u.setIsActive(true);
             when(users.findById(id)).thenReturn(Optional.of(u));
+            when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
             idOf.put(role, id);
         }
         ObjectMapper json = new ObjectMapper();
