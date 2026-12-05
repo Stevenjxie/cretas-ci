@@ -39,7 +39,7 @@ public class FactoryAccessValidator {
 
         // 平台身份可访问所有工厂。平台账号的 id 与 users.id 是两个命名空间, 不能拿它查 users。
         if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
-                .filter(com.cretas.aims.security.AuthenticatedActor::hasFactoryBypass).isPresent()) {
+                .filter(com.cretas.aims.security.AuthenticatedActor::isPlatformAdmin).isPresent()) {
             return;
         }
 

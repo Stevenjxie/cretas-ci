@@ -149,6 +149,16 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
+    void typedPlatformAuditorCrossesBothFactoryChecks() throws Exception {
+        when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
+        when(jwt.getRoleFromToken("platform")).thenReturn("auditor");
+        mvc.perform(get("/api/mobile/F002/inventory/by-warehouse?warehouseId=wh")
+                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+        mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002")
+                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
+    }
+
+    @Test
     void typedPlatformStillCrossesFactories() throws Exception {
         when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
         when(jwt.getRoleFromToken("platform")).thenReturn("platform_admin");
