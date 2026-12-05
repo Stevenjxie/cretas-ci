@@ -5,7 +5,7 @@
   combo       并行: 阿里云 decision-model-preview 选意图 ‖ qwen 读概率判对话动作, 动作答案里 NEED_CLARIFY 的
               概率 = 「是否先问」; 两边合成后按 v3 口径 (只读题按默认值直接办) 用 ``decide_v3`` 定结论。
   qwen_only   阿里云 Choice 没配 / 失败 ⇒ 用 A/C 免费模型读 logprobs，分别判意图和动作。
-  intent_ask  有意图分布但没有动作 (qwen 动作失败) ⇒ 保守先问: 一律出按钮, ⛔ 不直接执行。
+  intent_ask  有意图分布但没有动作 (qwen 动作失败) ⇒ 先问；编排器可在目的为 CURRENT 且唯一高置信只读时放行。
   buttons     意图一边也拿不到 ⇒ 候选原样做成按钮让用户点 (置信度记 0, ⛔ 不编概率)。
 
 ⛔ 不回到旧向量 / 关键词出口: 每一跳的结论都来自决策模型的概率, 或者交给用户点。
@@ -110,6 +110,9 @@ def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent:
     return dict(outcome='CLARIFY', intent=top, top=top_codes, act=act, reason='low_choice')
 
 
+_unavailable_action_threshold_invalid = False
+
+
 @dataclass(frozen=True)
 class FallbackThresholds:
     # 2026-11-25 (B467) 换成 A、C 免费额度模型后重新量过: 0.3 时链头漏问 1/33, 0.2 时 33/33 全抓到, 误问 12/71
@@ -118,6 +121,7 @@ class FallbackThresholds:
     read: float = 0.05     # 只读目标首选 >= 此值 ⇒ 按默认值直接办 (同上)
     margin: float = 0.3    # 或首选领先第二名 >= 此值 (decide_v3 缺省, 未单独校准)
     write: float = 0.4     # 写目标首选 >= 此值 ⇒ 交写确认, 否则先问 (decide_v3 缺省, 未单独校准)
+    unavailable_action_read: float = 0.5  # 标注集 choice 精度校准，见 B429 r5 回执
     aliyun_timeout_s: float = 2.0
     qwen_timeout_s: float = 3.0
 
@@ -128,10 +132,23 @@ class FallbackThresholds:
                 return float(os.environ.get(name, str(default)))
             except ValueError:
                 return default
+        global _unavailable_action_threshold_invalid
+        try:
+            threshold = float(os.environ.get("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.5"))
+            if not 0.5 <= threshold <= 1.0:
+                raise ValueError("outside calibrated range")
+        except ValueError:
+            if not _unavailable_action_threshold_invalid:
+                logger.warning("Invalid unavailable-action READ threshold; promotion disabled for this process")
+            _unavailable_action_threshold_invalid = True
+            threshold = float("inf")
+        if _unavailable_action_threshold_invalid:
+            threshold = float("inf")
         return cls(clarify=f("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", 0.2),
                    read=f("AI_DECISION_FALLBACK_READ_THRESHOLD", 0.05),
                    margin=f("AI_DECISION_FALLBACK_MARGIN", 0.3),
                    write=f("AI_DECISION_FALLBACK_WRITE_THRESHOLD", 0.4),
+                   unavailable_action_read=threshold,
                    aliyun_timeout_s=f("AI_DECISION_FALLBACK_ALIYUN_TIMEOUT_S", 2.0),
                    qwen_timeout_s=f("AI_DECISION_FALLBACK_QWEN_TIMEOUT_S", 3.0))
 

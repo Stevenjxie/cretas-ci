@@ -97,6 +97,8 @@ class LegacyMustNotRun:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, egress_as_factory_request):
     registry.set_registry(registry.RegistrySnapshot())
+    monkeypatch.setattr(fc, "_unavailable_action_threshold_invalid", False)
+    monkeypatch.delenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", raising=False)
     for k in ("LLM_EGRESS_PROXY", "LLM_OPENAI_API_KEY", "LLM_ANTHROPIC_API_KEY", "LLM_PAID_GENERATIVE",
               "AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", "AI_DECISION_FALLBACK_READ_THRESHOLD",
               "AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES"):
@@ -149,9 +151,128 @@ def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
                                   phrase_candidate_codes=hints))
 
 
+def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
+                                         "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})
+    matcher = ScriptedMatcher(act={"NEW_TASK": 0.99}, qwen_intent={})
+    result = _run(matcher)
+    assert result.bestMatch is None
+    assert result.requiresConfirmation
+    assert [c.intentCode for c in result.topCandidates] == ["ORDER_STATUS", "ORDER_LIST", "RETURN_ORDER_CREATE"]
+    assert result.timingMs["purposeConfirmationOnly"] == 1
+
+
+def test_abstention_explains_available_data_without_inventing_amount(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
+                                         "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})
+    rows = [dict(row) for row in ROWS]
+    rows[1].update(intent_name="生产耗料查询", description="查询生产消耗的原料")
+    result = _run(ScriptedMatcher(act={"NEW_TASK": 0.99}, qwen_intent={}),
+                  query="贵厂本月直接材料是多少", rows=rows)
+    assert result.bestMatch is None
+    assert "生产耗料查询" in result.clarificationQuestion
+    assert "查询" in result.clarificationQuestion and "数值" in result.clarificationQuestion
+    assert not any(ch.isdigit() for ch in result.clarificationQuestion)
+
+
+def test_fallback_prompt_uses_current_candidate_description(monkeypatch, _isolate):
+    class OneCandidate(ScriptedMatcher):
+        async def shortlist(self, query, role, visible, history=None):
+            return ["MATERIAL_BATCH_QUERY"]
+
+    rows = [{**ROWS[0], "intent_code": "MATERIAL_BATCH_QUERY", "intent_name": "原料批次查询",
+             "description": "查询原料批次明细列表和状态"}]
+    _aliyun(monkeypatch, _isolate, dist={"MATERIAL_BATCH_QUERY": 0.9, NONE_KEY: 0.1})
+    _run(OneCandidate(act={"NEW_TASK": 0.99}, qwen_intent={}), rows=rows)
+    assert "查询原料批次明细列表和状态" in _isolate["aliyun_state"]
+    assert "查原料或批次还剩多少" in _isolate["aliyun_state"]
+
+
 NEW = {"NEW_TASK": 0.9, "NEED_CLARIFY": 0.05, "CHANGE_PARAM": 0.05}
 ALI_READ = {"ORDER_LIST": 0.7, "ORDER_STATUS": 0.2, NONE_KEY: 0.05, CLARIFY_KEY: 0.05}
 QWEN_READ = {"ORDER_STATUS": 0.6, "ORDER_LIST": 0.3, NONE_KEY: 0.05, CLARIFY_KEY: 0.05}
+
+
+def test_unavailable_action_confident_read_runs_through_orchestrator(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, "ORDER_STATUS": 0.05, NONE_KEY: 0.05})
+    before = _v('intent_decision_fallback_total', hop='unavailable_action_read', outcome='EXECUTE')
+    original = _v('intent_decision_fallback_total', hop='intent_ask', outcome='CLARIFY')
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert _v('intent_decision_fallback_total', hop='unavailable_action_read', outcome='EXECUTE') == before + 1
+    assert _v('intent_decision_fallback_total', hop='intent_ask', outcome='CLARIFY') == original + 1
+    assert result.timingMs['fallbackUnavailableActionRead'] == 1
+    assert result.bestMatch is not None and result.bestMatch.intentCode == 'ORDER_LIST'
+    assert not result.requiresConfirmation
+    assert result.timingMs['purposeReadOnly'] == 1
+
+
+def test_unavailable_action_low_read_still_asks(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.4, "ORDER_STATUS": 0.3, NONE_KEY: 0.2})
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.requiresConfirmation
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "NaN"])
+def test_invalid_threshold_disables_promotion_and_warns_once(monkeypatch, _isolate, caplog, value):
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", value)
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, NONE_KEY: 0.1})
+    before = _v("intent_decision_fallback_total", hop="unavailable_action_read", outcome="EXECUTE")
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
+    assert _v("intent_decision_fallback_total", hop="unavailable_action_read", outcome="EXECUTE") == before
+    assert sum("Invalid unavailable-action READ threshold" in r.message for r in caplog.records) == 1
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.7")
+    assert _run(ScriptedMatcher(act=_boom('quota_skip'))).requiresConfirmation
+
+
+def test_valid_threshold_promotes(monkeypatch, _isolate):
+    monkeypatch.setenv("AI_DECISION_UNAVAILABLE_ACTION_READ_THRESHOLD", "0.7")
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, NONE_KEY: 0.1})
+    assert _run(ScriptedMatcher(act=_boom('quota_skip'))).bestMatch.intentCode == "ORDER_LIST"
+
+
+def test_unavailable_action_qwen_source_never_promotes(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, enabled=False)
+    result = _run(ScriptedMatcher(act=_boom('quota_skip'), qwen_intent={"ORDER_LIST": 0.9, NONE_KEY: 0.1}))
+    assert result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
+
+
+def test_unavailable_action_none_winner_never_promotes(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.8, "ORDER_LIST": 0.2})
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.bestMatch is None or result.requiresConfirmation
+    assert "fallbackUnavailableActionRead" not in result.timingMs
+
+
+def test_unavailable_action_tied_read_still_asks(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.5, "ORDER_STATUS": 0.5})
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.requiresConfirmation
+
+
+def test_unavailable_action_write_never_executes(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"RETURN_ORDER_CREATE": 0.9, "ORDER_LIST": 0.05, NONE_KEY: 0.05})
+    result = _run(ScriptedMatcher(act=_boom('quota_skip')))
+    assert result.requiresConfirmation
+
+
+def test_available_action_still_clarifies(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, "ORDER_STATUS": 0.05, NONE_KEY: 0.05})
+    result = _run(ScriptedMatcher(act={"NEED_CLARIFY": 0.9, "NEW_TASK": 0.1}))
+    assert result.requiresConfirmation
+
+
+@pytest.mark.parametrize('purpose', [RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL, None])
+def test_unavailable_action_noncurrent_purpose_does_not_execute(monkeypatch, _isolate, purpose):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.9, "ORDER_STATUS": 0.05, NONE_KEY: 0.05})
+    matcher = ScriptedMatcher(act=_boom('quota_skip'))
+    async def classified(*args, **kwargs):
+        return purpose
+    matcher.request_purpose = classified
+    result = _run(matcher)
+    assert result.bestMatch is None or result.requiresConfirmation
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -303,12 +424,11 @@ def test_aliyun_not_configured_is_qwen_only_but_not_an_alarm_hit(monkeypatch, _i
 
 
 # ── 跳 3: qwen 动作挂了 → 阿里云意图 + 保守先问 ─────────────────────────────────────────────────────────
-def test_qwen_act_failure_uses_aliyun_intent_but_always_asks(monkeypatch, _isolate):
+def test_qwen_act_timeout_uses_confident_aliyun_read(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": 0.97, "ORDER_STATUS": 0.01, NONE_KEY: 0.01, CLARIFY_KEY: 0.01})
     m = ScriptedMatcher(act=_boom("timeout"), qwen_intent=QWEN_READ)
     res = _run(m)
-    # 把握 0.97 的只读意图也不直接办: 不知道这是不是续句 / 取消 / 该先问
-    assert res.requiresConfirmation is True and res.bestMatch.intentCode == "ORDER_LIST"
+    assert res.requiresConfirmation is False and res.bestMatch.intentCode == "ORDER_LIST"
     assert res.timingMs["fallbackHop"] == 3 and res.timingMs["fallbackFail_qwen_act"] == 1
     assert m.calls["qwen_intent"] == 0
 

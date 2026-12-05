@@ -100,9 +100,58 @@ class AIIntentServiceImplFlywheelTraceContractTest {
         py.setTimingMs(Map.of("purposeReadOnly", 1L));
         set("accessModeFilter", accessModeFilter);
         when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
-        when(accessModeFilter.isWriteIntent(py.getBestMatch())).thenReturn(false);
+        when(accessModeFilter.isWriteIntent(anyString(), anyString())).thenReturn(false);
         assertThat(service.recognizeIntentWithConfidence("柚香鸡片成本怎么构成", "F006", 3, 22L, "admin", null)
                 .getBestMatch().getIntentCode()).isEqualTo("COST_QUERY");
+    }
+
+    @Test
+    void unavailableActionReadMarkerRejectsActualWriteToolDeclaration() throws Exception {
+        IntentMatchResult py = match("PRINT_TEMPLATE_CREATE_FROM_AI");
+        py.getBestMatch().setToolName("print_template_create_from_ai");
+        py.getBestMatch().setSensitivityLevel("LOW");
+        py.setTimingMs(Map.of("purposeReadOnly", 1L));
+        var registry = mock(com.cretas.aims.ai.tool.ToolRegistry.class);
+        var tool = mock(com.cretas.aims.ai.tool.impl.print.PrintTemplateCreateFromAITool.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS);
+        when(registry.getExecutor("print_template_create_from_ai")).thenReturn(java.util.Optional.of(tool));
+        set("accessModeFilter", new IntentAccessModeFilter(configService,
+                new com.cretas.aims.ai.tool.WriteGuardService(), registry));
+        when(configService.getIntentByCode("F006", "PRINT_TEMPLATE_CREATE_FROM_AI")).thenReturn(java.util.Optional.of(py.getBestMatch()));
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
+        IntentMatchResult result = service.recognizeIntentWithConfidence("生成打印模板", "F006", 3, 22L, "admin", null);
+        assertThat(result.getBestMatch()).isNull();
+        assertThat(result.getRequiresConfirmation()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void purposeReadOnlyUsesFactoryToolDeclaration(boolean write) throws Exception {
+        IntentMatchResult py = match("SAMPLE_OPERATION");
+        py.setTimingMs(Map.of("purposeReadOnly", 1L));
+        AIIntentConfig catalog = new AIIntentConfig();
+        catalog.setIntentCode("SAMPLE_OPERATION");
+        catalog.setSensitivityLevel("LOW");
+        catalog.setToolName("sample_tool");
+        var tool = mock(com.cretas.aims.ai.tool.ToolExecutor.class);
+        when(tool.getAccessMode()).thenReturn(write ? com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE
+                : com.cretas.aims.ai.tool.ToolExecutor.AccessMode.READ);
+        when(tool.getActionType()).thenReturn(com.cretas.aims.ai.tool.ToolExecutor.ActionType.READ);
+        when(tool.getRiskLevel()).thenReturn(com.cretas.aims.ai.tool.ToolExecutor.RiskLevel.LOW);
+        when(tool.getDomainTags()).thenReturn(java.util.Set.of());
+        var registry = new com.cretas.aims.ai.tool.ToolRegistry();
+        assertThat(registry.registerExternal("sample_tool", tool)).isTrue();
+        when(configService.getIntentByCode("F006", "SAMPLE_OPERATION")).thenReturn(java.util.Optional.of(catalog));
+        set("accessModeFilter", new IntentAccessModeFilter(configService,
+                new com.cretas.aims.ai.tool.WriteGuardService(), registry));
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
+        IntentMatchResult result = service.recognizeIntentWithConfidence("测试操作", "F006", 3, 22L, "admin", null);
+        if (write) {
+            assertThat(result.getBestMatch()).isNull();
+            assertThat(result.getRequiresConfirmation()).isTrue();
+        } else {
+            assertThat(result.getBestMatch().getIntentCode()).isEqualTo("SAMPLE_OPERATION");
+        }
     }
 
     @ParameterizedTest
@@ -112,7 +161,7 @@ class AIIntentServiceImplFlywheelTraceContractTest {
         py.setTimingMs(Map.of("purposeReadOnly", 1L));
         py.setDecisionTrace(Map.of("decisionAttempts", java.util.List.of(Map.of("choice", "TOOL_DECLARED_WRITE"))));
         set("accessModeFilter", accessModeFilter);
-        when(accessModeFilter.isWriteIntent(py.getBestMatch())).thenReturn(true);
+        when(accessModeFilter.isWriteIntent(anyString(), anyString())).thenReturn(true);
         if (cacheHit) {
             when(cache.get(anyString(), anyString(), anyString(), anyString())).thenReturn(py);
         } else {
@@ -174,7 +223,7 @@ class AIIntentServiceImplFlywheelTraceContractTest {
         set("accessModeFilter", accessModeFilter);
         var cached = match("TOOL_DECLARED_WRITE");
         cached.setTimingMs(Map.of("purposeReadOnly", 1L));
-        when(accessModeFilter.isWriteIntent(cached.getBestMatch())).thenReturn(true);
+        when(accessModeFilter.isWriteIntent(anyString(), anyString())).thenReturn(true);
         when(cache.get(anyString(), anyString(), anyString(), anyString())).thenReturn(cached);
         var fallback = IntentMatchResult.empty("查询采购");
         var evidence = Map.of("actualLevel", "legacy", "reason", "config_unavailable", "turnId", "fixture");

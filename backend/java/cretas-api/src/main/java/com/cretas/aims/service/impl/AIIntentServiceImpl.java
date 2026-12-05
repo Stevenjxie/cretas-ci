@@ -459,7 +459,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                         recordStageHit("PYTHON_CACHE_HIT");
                         exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                         return applyAccessModeFilter(
-                                applyRoleRepick(enforcePythonPurposeReadOnly(cached), userInput, factoryId, userId, userRole),
+                                applyRoleRepick(enforcePythonPurposeReadOnly(cached, factoryId), userInput, factoryId, userId, userRole),
                                 factoryId, mode, userPermissions);
                     }
                 }
@@ -548,7 +548,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                             || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
                     if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
-                        cached = enforcePythonPurposeReadOnly(withCatalogAccess(cached, factoryId));
+                        cached = enforcePythonPurposeReadOnly(withCatalogAccess(cached, factoryId), factoryId);
                         if (!needsAuthorizedReadDecision(cached, userId, userRole)) {
                             recordStageHit("PYTHON_CACHE_HIT");
                             return applyAccessModeFilter(
@@ -563,7 +563,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                     pyResult.setVerifiedUploadSourceId(verifiedUploadId);
                 }
                 if (pyResult != null) {
-                    pyResult = restorePythonMatch(pyResult, userInput, redacted);
+                    pyResult = restorePythonMatch(pyResult, userInput, redacted, factoryId);
                 }
                 if (pyResult != null && pyResult.getReadOnlyWriteRequest() != null && "READ".equalsIgnoreCase(mode)) {
                     return pyResult;
@@ -761,7 +761,7 @@ public class AIIntentServiceImpl implements AIIntentService {
             }
             return roleRepicker.authorizedRead(factoryId, code, userId, userRole)
                     .map(selected -> RoleAwareIntentRepicker.markRepicked(
-                            restorePythonMatch(retry.toBuilder().bestMatch(selected).build(), userInput, redacted)))
+                            restorePythonMatch(retry.toBuilder().bestMatch(selected).build(), userInput, redacted, factoryId)))
                     .orElse(original);
         } catch (RuntimeException e) {
             log.warn("权限过滤后的读意图重选失败: factoryId={}, errorType={}", factoryId, e.getClass().getSimpleName());
@@ -770,12 +770,12 @@ public class AIIntentServiceImpl implements AIIntentService {
     }
 
     private IntentMatchResult restorePythonMatch(IntentMatchResult result, String userInput,
-                                                 LlmEgressRedactor.Result redacted) {
+                                                 LlmEgressRedactor.Result redacted, String factoryId) {
         result.setUserInput(userInput);
         result.setClarificationQuestion(redacted.restore(result.getClarificationQuestion()));
         result.setConversationMessage(redacted.restore(result.getConversationMessage()));
         result.setTargetEntity(redacted.restore(result.getTargetEntity()));
-        return enforcePythonPurposeReadOnly(result);
+        return enforcePythonPurposeReadOnly(result, factoryId);
     }
 
     /**
@@ -795,12 +795,12 @@ public class AIIntentServiceImpl implements AIIntentService {
     }
 
     /** A purpose-conflicted Python result is eligible only for a read, as declared by Java's tool registry. */
-    private IntentMatchResult enforcePythonPurposeReadOnly(IntentMatchResult result) {
+    private IntentMatchResult enforcePythonPurposeReadOnly(IntentMatchResult result, String factoryId) {
         if (result.getBestMatch() == null || result.getTimingMs() == null
                 || !Long.valueOf(1L).equals(result.getTimingMs().get("purposeReadOnly"))) {
             return result;
         }
-        if (accessModeFilter != null && !accessModeFilter.isWriteIntent(result.getBestMatch())) {
+        if (accessModeFilter != null && !accessModeFilter.isWriteIntent(factoryId, result.getBestMatch().getIntentCode())) {
             return result;
         }
         Map<String, Long> timing = new LinkedHashMap<>(result.getTimingMs());
