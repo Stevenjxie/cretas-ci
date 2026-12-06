@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.quality;
 
+import com.cretas.aims.security.QualityReadAccess;
 import java.time.LocalDate;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.ai.tool.StatusFilter;
@@ -41,6 +42,12 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private MaterialBatchRepository materialBatchRepository;
+
+    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

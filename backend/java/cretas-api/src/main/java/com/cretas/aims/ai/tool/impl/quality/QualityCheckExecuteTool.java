@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.quality;
 
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.QualityInspection;
 import com.cretas.aims.repository.QualityInspectionRepository;
@@ -29,6 +30,12 @@ public class QualityCheckExecuteTool extends AbstractBusinessTool {
 
     @Autowired
     private QualityInspectionRepository qualityInspectionRepository;
+
+    /** SEC-QUALITY-READS-REST-1206: write tool, quality:read_write only (same as the App's quality writes). */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.WRITE_PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

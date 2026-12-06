@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.annotation.RequireModule;
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.dto.quality.*;
 import com.cretas.aims.entity.QualityInspection;
 import com.cretas.aims.entity.DecisionAuditLog;
@@ -215,7 +216,7 @@ public class QualityDispositionController {
     /**
      * 已放行、但所在计划还有成品在隔离的批次 (Owner 2026-11-09)。web 端只给这些批次显示「重新核对并放行成品」。
      */
-    @RequirePermission({"quality:read", "quality:read_write"})
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @RequireModule("quality_inspection")
     @GetMapping("/held-goods-batches")
     @Operation(summary = "成品仍在隔离的已放行批次")
@@ -364,6 +365,7 @@ public class QualityDispositionController {
      * 获取处置历史
      * 优化：使用批量查询避免 N+1 问题
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/history/{batchId}")
     @Operation(summary = "获取处置历史", description = "获取指定批次的质检处置历史记录")
     public ApiResponse<List<DispositionHistoryDTO>> getDispositionHistory(
@@ -541,6 +543,7 @@ public class QualityDispositionController {
      * 获取待处置列表
      * 返回所有需要审批或处理的质检记录
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/pending")
     @Operation(summary = "获取待处置列表", description = "获取所有待处理的质检处置请求")
     public ApiResponse<List<PendingDispositionDTO>> getPendingDispositions(
