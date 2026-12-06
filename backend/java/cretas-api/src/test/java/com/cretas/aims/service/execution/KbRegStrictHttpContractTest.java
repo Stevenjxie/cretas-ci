@@ -44,6 +44,12 @@ class KbRegStrictHttpContractTest {
     }
 
     @Test
+    void bossBusinessQuestionWithoutRegulationHitUsesMini() throws Exception {
+        run("F006", "factory_super_admin", false, "boss_nohit");
+        run("F006", "factory_super_admin", true, "boss_nohit");
+    }
+
+    @Test
     void realClientTimeoutDoesNotFallBack() throws Exception {
         run("F006", "viewer", false, "timeout");
     }
@@ -98,7 +104,8 @@ class KbRegStrictHttpContractTest {
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
+            String input = scenario.equals("boss_nohit") ? "这个月我们厂毛利多少"
+                    : scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
                     .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0)
                     .questionType(QuestionType.GENERAL_QUESTION)
@@ -139,6 +146,7 @@ class KbRegStrictHttpContractTest {
                 assertThat(legacyCalls.get()).isEqualTo(1);
             } else {
                 assertThat(miniCalls.get()).isEqualTo(1);
+                assertThat(legacyCalls.get()).isZero();
                 assertThat(output).contains("洗手并擦干");
             }
             assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") ? 0 : 1);

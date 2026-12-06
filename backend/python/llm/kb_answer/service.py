@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -44,6 +45,8 @@ SYSTEM_PROMPT = (
 )
 
 _CITE = re.compile(r"\[(\d+)\]")
+_ARTICLE = re.compile(r"第[零〇一二三四五六七八九十百千万两0-9]+条")
+request_route = contextvars.ContextVar("kb_answer_route", default=None)
 
 
 @dataclass
@@ -69,6 +72,7 @@ class KbAnswer:
     hit: bool                      # 检索是否命中条目
     grounded: bool                 # 回答是否有依据 (False = 答的是「没有依据」)
     citations: List[Dict[str, Any]] = field(default_factory=list)
+    cited_articles: List[str] = field(default_factory=list)
     reason: str = ""               # no_hits / model_no_basis / no_valid_citation / numbers_not_in_sources / ok
     provider: Optional[str] = None
     model: Optional[str] = None
@@ -153,9 +157,10 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
         return _no_basis("numbers_not_in_sources", **common)
 
     citations = [{"id": c, "title": by_id[c].title, "source": by_id[c].source} for c in cited_ids]
+    articles = list(dict.fromkeys(a for c in cited_ids for a in _ARTICLE.findall(by_id[c].content[:MAX_DOC_CHARS])))
     footer = "\n依据：" + "；".join(f"[{c['id']}]《{c['title']}》" for c in citations)
     return KbAnswer(
-        answer=text + footer, hit=True, grounded=True, citations=citations, reason="ok",
+        answer=text + footer, hit=True, grounded=True, citations=citations, cited_articles=articles, reason="ok",
         provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
         output_tokens=reply.output_tokens, retrieved_ids=[d.id for d in docs],
         retrieval_ms=retrieval_ms, llm_ms=llm_ms, total_ms=int((time.monotonic() - started) * 1000))
@@ -169,6 +174,9 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
     from common.llm_redactor import utterance_egress
 
     served = begin_served_capture()
+    route = request_route.get()
+    if route is not None:
+        route["slot"] = "CHAT"
     payload = {"messages": [{"role": "system", "content": system},
                             {"role": "user", "content": user}],
                "temperature": 0.1, "max_tokens": 512}
@@ -176,6 +184,8 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
         body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
                                 timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
     provider, separator, model = served.get("served_by", "").partition("/")
+    if route is not None and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", provider) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", model):
+        route.update(provider=provider, model=model)
     if not separator or not provider or not model:
         raise RuntimeError("router did not report the served model")
     assert_model_allowed(provider, model)
@@ -190,7 +200,11 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
 async def configured_chat(system: str, user: str, shadow: bool = False) -> LlmReply:
     backend = os.getenv("KB_ANSWER_MODEL_BACKEND", "cloud").strip().lower()
     if backend == "local_27b":
-        return await local_27b_chat(system, user, shadow=shadow)
+        reply = await local_27b_chat(system, user, shadow=shadow)
+        route = request_route.get()
+        if route is not None:
+            route.update(provider=reply.provider, model=reply.model)
+        return reply
     if backend != "cloud":
         raise ValueError("invalid KB_ANSWER_MODEL_BACKEND")
     if shadow:

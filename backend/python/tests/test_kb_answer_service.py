@@ -1,6 +1,8 @@
 """⑥ 通用问答 = 大模型 + 知识库检索: 引用、无依据、数字出处。检索用真实条目文本, 模型是桩。"""
 import asyncio
 import importlib.util
+import json
+import logging
 import sys
 from pathlib import Path
 
@@ -302,6 +304,45 @@ def test_cloud_rejects_router_reported_forbidden_model(monkeypatch):
     monkeypatch.setattr(llm_router, "call_chain", call)
     with pytest.raises(ValueError, match="model not allowed"):
         run(service.cloud_chat("s", "u"))
+
+
+@pytest.mark.parametrize("model,expected_status,outcome,reason,ids,articles", [
+    ("kimi-k3.1-pro", 200, "grounded", "ok", [101], ["第十一条", "第十五条"]),
+    ("qwen3.8-flash", 502, "cannot_confirm", "ValueError", [], []),
+])
+def test_endpoint_logs_one_safe_result_with_actual_route_and_cited_articles(
+        monkeypatch, caplog, model, expected_status, outcome, reason, ids, articles):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from common import llm_router
+    from llm.api.kb_answer import router
+
+    doc = KbDoc(101, "法规", "第十一条 应当执行。第十五条 应当记录。")
+    uncited = KbDoc(102, "其他", "第十二条 不应出现在日志。")
+    monkeypatch.setattr(service, "food_kb_retrieve", retrieve_returning(doc, uncited))
+    monkeypatch.delenv("KB_ANSWER_MODEL_BACKEND", raising=False)
+    holder = {}
+    monkeypatch.setattr(llm_router, "begin_served_capture", lambda: holder)
+    async def call(*args, **kwargs):
+        holder["served_by"] = "aliyun_a_vl/" + model
+        return {"choices": [{"message": {"content": "应当执行[101]。"}, "finish_reason": "stop"}]}
+    monkeypatch.setattr(llm_router, "call_chain", call)
+    app = FastAPI()
+    @app.middleware("http")
+    async def internal(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+    app.include_router(router, prefix="/api/llm")
+    with caplog.at_level(logging.INFO, logger="llm.api.kb_answer"):
+        response = TestClient(app).post("/api/llm/kb-answer", json={"question": "私密问题第九十九条"})
+    assert response.status_code == expected_status
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("kb_answer_result ")]
+    assert len(lines) == 1
+    assert "私密问题" not in lines[0] and "第九十九条" not in lines[0]
+    assert json.loads(lines[0].removeprefix("kb_answer_result ")) == {
+        "outcome": outcome, "reason": reason, "slot": "CHAT", "provider": "aliyun_a_vl",
+        "model": model, "cited_document_ids": ids, "cited_article_numbers": articles,
+    }
 
 
 def test_total_deadline_returns_http_error(monkeypatch):

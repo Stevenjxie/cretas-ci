@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
@@ -33,18 +34,31 @@ async def kb_answer(body: KbQuestion, request: Request):
     async def chat(system: str, user: str):
         return await service.configured_chat(system, user, shadow=body.shadow)
 
+    route = {"slot": None, "provider": None, "model": None}
+    token = service.request_route.set(route)
+    result = None
+    reason = "unknown"
     try:
         async with asyncio.timeout(service.TOTAL_TIMEOUT_S):
             result = await service.answer_question(body.question, service.food_kb_retrieve, chat)
+        reason = result.reason
     except shadow_gate.ShadowSkipped as exc:
+        reason = "shadow_skipped"
         raise HTTPException(status_code=409, detail="shadow skipped",
                             headers={"X-Kb-Outcome": "skipped_busy"}) from exc
     except shadow_gate.ShadowPreempted as exc:
+        reason = "shadow_preempted"
         raise HTTPException(status_code=409, detail="shadow preempted",
                             headers={"X-Kb-Outcome": "preempted"}) from exc
     except Exception as exc:  # 检索器未就绪 / 模型失败或超时: 502, Java 返回无法确认
-        logger.warning("kb_answer failed reason=%s", type(exc).__name__)
+        reason = type(exc).__name__
         raise HTTPException(status_code=502, detail="kb answer unavailable") from exc
-    logger.info("kb_answer hit=%s grounded=%s reason=%s model=%s retrieval_ms=%s llm_ms=%s",
-                result.hit, result.grounded, result.reason, result.model, result.retrieval_ms, result.llm_ms)
+    finally:
+        logger.info("kb_answer_result %s", json.dumps({
+            "outcome": "grounded" if result and result.grounded else "cannot_confirm",
+            "reason": reason, **route,
+            "cited_document_ids": [c["id"] for c in result.citations] if result else [],
+            "cited_article_numbers": result.cited_articles if result else [],
+        }, ensure_ascii=False))
+        service.request_route.reset(token)
     return result.to_dict()
