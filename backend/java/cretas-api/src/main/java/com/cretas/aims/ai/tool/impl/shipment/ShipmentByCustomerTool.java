@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.shipment;
 
 import com.cretas.aims.ai.tool.StatusFilter;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.security.ShipmentRecordReadAccess;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.service.ShipmentRecordService;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,11 @@ public class ShipmentByCustomerTool extends AbstractBusinessTool {
     private ShipmentRecordService shipmentRecordService;
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return ShipmentRecordReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

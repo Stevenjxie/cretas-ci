@@ -30,6 +30,8 @@ for candidate in python3 python; do
 done
 [ -n "$PY" ] || { echo "SKIPPED: 没有 Python 3.8+"; exit 77; }
 
+"$PY" -X utf8 "$ROOT_DIR/scripts/ai-live-probe/test_intent_gate.py" || fail "intent gate unit tests"
+
 # 只用一条只读 case, 让桩保持小; 真套件的 cases.json 另做结构校验 (见 D)。
 cat >"$TMP/cases.json" <<'EOF'
 {"cases": [{"id": "inventory_both_entries", "entries": ["execute", "stream"], "same_intent_across_entries": true,
