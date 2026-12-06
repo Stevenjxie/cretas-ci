@@ -67,6 +67,7 @@ CLARIFY_RULES_V3 = (
 META_CONTINUE = {'PAGINATION_PREVIOUS', 'PAGINATION_NEXT', 'CONTEXT_CONTINUE'}
 
 HOPS = ('combo', 'qwen_only', 'intent_ask', 'buttons')
+F2P_MIN_LEAD = 0.25
 
 
 def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent: Optional[str] = None,
@@ -120,6 +121,8 @@ class FallbackThresholds:
     clarify: float = 0.2   # P(NEED_CLARIFY) >= 此值 ⇒ 先问
     read: float = 0.05     # 只读目标首选 >= 此值 ⇒ 按默认值直接办 (同上)
     margin: float = 0.3    # 或首选领先第二名 >= 此值 (decide_v3 缺省, 未单独校准)
+    f2p_min_lead: float = F2P_MIN_LEAD
+    f2p_enabled: bool = True
     write: float = 0.4     # 写目标首选 >= 此值 ⇒ 交写确认, 否则先问 (decide_v3 缺省, 未单独校准)
     unavailable_action_read: float = 0.5  # 标注集 choice 精度校准，见 B429 r5 回执
     aliyun_timeout_s: float = 2.0
@@ -147,6 +150,8 @@ class FallbackThresholds:
         return cls(clarify=f("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", 0.2),
                    read=f("AI_DECISION_FALLBACK_READ_THRESHOLD", 0.05),
                    margin=f("AI_DECISION_FALLBACK_MARGIN", 0.3),
+                   f2p_min_lead=f("AI_DECISION_F2P_MIN_LEAD", F2P_MIN_LEAD),
+                   f2p_enabled=os.environ.get("AI_DECISION_F2P_ENABLED", "1").strip().lower() in ("1", "true", "yes", "on"),
                    write=f("AI_DECISION_FALLBACK_WRITE_THRESHOLD", 0.4),
                    unavailable_action_read=threshold,
                    aliyun_timeout_s=f("AI_DECISION_FALLBACK_ALIYUN_TIMEOUT_S", 2.0),

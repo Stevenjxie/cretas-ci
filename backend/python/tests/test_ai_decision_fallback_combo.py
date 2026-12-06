@@ -195,6 +195,66 @@ def test_decision_log_once_contains_distribution_without_sentence(monkeypatch, _
     assert 'SENTINEL_PRIVATE_SENTENCE' not in lines[0]
 
 
+@pytest.mark.parametrize('case', ['positive', 'conservative', 'none', 'lead', 'write',
+                                 'unresolved', 'unavailable', 'a_clarify', 'different', 'disabled',
+                                 'configured_lead', 'configured_clarify'])
+def test_f2p_real_entry_and_decision_log(monkeypatch, _isolate, caplog, case):
+    import logging
+    from types import SimpleNamespace
+    from ai import api, orchestrator
+    from ai.dto import IntentMatchRequest, QuestionType
+
+    target, second, third = 'QUALITY_DEFECT_QUERY', 'REPORT_QUALITY', 'REPORT_ANOMALY'
+    dist = {target: .31, second: .02, third: .01, NONE_KEY: .29, CLARIFY_KEY: .36}
+    if case == 'none':
+        dist.update({NONE_KEY: .37, CLARIFY_KEY: .28})
+    if case == 'lead':
+        dist[second] = .07
+    rows = [dict(ROWS[0], id=code, intent_code=code, intent_name=code,
+                 sensitivity_level='HIGH' if case == 'write' and code == target else 'LOW')
+            for code in (target, second, third)]
+    matcher = ScriptedMatcher()
+    async def shortlist(*args):
+        return [target, second, third]
+    async def purpose(*args):
+        return {'unresolved': RequestPurpose.UNRESOLVED, 'unavailable': None}.get(case, RequestPurpose.CURRENT)
+    async def fallback(*args, **kwargs):
+        return fc.FallbackDecision(hop='combo', outcome='EXECUTE', intent=second if case == 'different' else target,
+                                   top=[target, second, third], intent_probs=dist, choice_probs=dist,
+                                   clarify_a=.25 if case == 'a_clarify' else .01, intent_source='aliyun')
+    matcher.shortlist = shortlist
+    matcher.request_purpose = purpose
+    monkeypatch.setattr(orchestrator, 'run_fallback', fallback)
+    monkeypatch.setenv('AI_DECISION_F2P_ENABLED', 'false' if case == 'disabled' else 'true')
+    monkeypatch.setenv('AI_DECISION_F2P_MIN_LEAD', '.30' if case == 'configured_lead' else '.25')
+    if case == 'configured_clarify':
+        monkeypatch.setenv('AI_DECISION_FALLBACK_CLARIFY_THRESHOLD', '.005')
+    orch = Orchestrator(FakeSemantic(), FakeSemantic(), LegacyMustNotRun(), decision_matcher=matcher,
+                        candidate_retriever=FakeSemantic(), config=CFG)
+    async def do_match(_request, body):
+        return await orch.match(query=body.query, factoryId=FACTORY, businessType='FACTORY', userId='u',
+                                role='operator', visible_intents=rows, history=[], min_confidence=.7,
+                                ask_policy='CONSERVATIVE' if case == 'conservative' else 'AGGRESSIVE')
+    monkeypatch.setattr(api, '_do_match', do_match)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method='internal', factory_id=FACTORY), headers={})
+    body = IntentMatchRequest(query='test', factoryId=FACTORY, userId='u', role='operator', businessType='FACTORY')
+    with caplog.at_level(logging.INFO, logger='ai.api'):
+        response = asyncio.run(api.match_intent(request, body))
+    assert response['success']
+    result = response['data']
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith('intent_decision_result ')]
+    assert len(lines) == 1
+    if case == 'positive':
+        assert result['bestMatch']['intentCode'] == target and not result['requiresConfirmation']
+        assert result['questionType'] == QuestionType.OPERATIONAL_COMMAND
+        assert result['timingMs']['decisionF2pExecute'] == 1 and result['timingMs']['purposeReadOnly'] == 1
+        assert 'f2_prime=1' in lines[0] and 'final=EXECUTE' in lines[0]
+    else:
+        assert result['bestMatch'] is None or result['requiresConfirmation']
+        assert 'decisionF2pExecute' not in result['timingMs']
+        assert 'f2_prime=0' in lines[0]
+
+
 def test_abstention_explains_available_data_without_inventing_amount(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
                                          "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})

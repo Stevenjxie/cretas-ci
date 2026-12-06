@@ -45,7 +45,7 @@ from ai.matcher.decision import (ASK_KEY, ASK_UNAVAILABLE_KEY, CLARIFY_KEY, DIAL
                                  NONE_KEY, NON_INTENT_KEYS, RequestPurpose, WriteRequest,
                                  intent_text, is_unique_choice_winner)
 from ai.matcher.fallback_combo import HOPS, FallbackDecision, FallbackThresholds, run_fallback
-from ai.ask_policy import AskTier, resolve as resolve_ask_tier
+from ai.ask_policy import AGGRESSIVE, AskTier, resolve as resolve_ask_tier
 
 # 判「以上都不是」时给用户的话: 不执行, 并告诉他怎么继续 (说「帮助」走 SYSTEM_HELP)。
 NONE_REPLY = "这句话我没对上系统里的功能，所以先不做任何操作。可以换个说法，或者说「帮助」看看我能做什么。"
@@ -65,6 +65,23 @@ CANCEL_REPLY = "好的，这件事先不办了。需要时再告诉我。"
 PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS = frozenset({"WORK_PROCESS_TASK_COMPLETE"})
 
 logger = logging.getLogger(__name__)
+
+
+def decision_f2p_execute(probabilities, by_code, fallback, ask_tier, purpose, thresholds):
+    """Allow the fallback's read only for the narrowly calibrated B distribution."""
+    if not (thresholds.f2p_enabled and fallback is not None and fallback.intent_source == 'aliyun'
+            and ask_tier is not None and ask_tier.name == AGGRESSIVE
+            and purpose == RequestPurpose.CURRENT and fallback.outcome == 'EXECUTE'
+            and fallback.clarify_a is not None and fallback.clarify_a < thresholds.clarify):
+        return False
+    model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
+    if CLARIFY_KEY not in model_probs or not is_unique_choice_winner(CLARIFY_KEY, model_probs):
+        return False
+    ranked = sorted(((k, v) for k, v in model_probs.items() if k in by_code), key=lambda item: -item[1])
+    if not ranked or fallback.intent != ranked[0][0] or _is_write_row(by_code[ranked[0][0]]):
+        return False
+    second = ranked[1][1] if len(ranked) > 1 else 0.0
+    return ranked[0][1] - second >= thresholds.f2p_min_lead
 
 
 class Orchestrator:
@@ -454,11 +471,11 @@ class Orchestrator:
             result, fallback.choice_probs if fallback is not None else (probs or {}),
             codes, by_code, query, timing, t0, state, purpose,
             purpose_enabled=special, purpose_ms=timing.get("requestPurposeMs"),
-            fallback=fallback,
+            fallback=fallback, ask_tier=ask_tier,
         )
 
     def _resolve_decision(self, result, probabilities, codes, by_code, query, timing, t0, state,
-                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None):
+                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None, ask_tier=None):
         # Presentation candidates are not decisions. A business intent is selected
         # only when it wins the model's full distribution and actually reaches the result.
         model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
@@ -469,6 +486,15 @@ class Orchestrator:
         unique_business_winner = winner in by_code and is_unique_choice_winner(winner, model_probs)
         selected = (winner if unique_business_winner and result is not None and result.bestMatch is not None
                     and result.bestMatch.intentCode == winner and result.confidence else None)
+        f2_prime = (result is not None and result.bestMatch is not None and not result.requiresConfirmation
+                    and fallback is not None and result.bestMatch.intentCode == fallback.intent
+                    and decision_f2p_execute(probabilities, by_code, fallback, ask_tier, purpose,
+                                             FallbackThresholds.from_env()))
+        if f2_prime:
+            selected = fallback.intent
+            result.timingMs['decisionF2pExecute'] = 1
+            # Java's live registry can classify additional tools as writes.
+            result.timingMs['purposeReadOnly'] = 1
         trace = exit_metrics.get_decision_trace()
         if trace is not None:
             trace['_decision_log'] = {
@@ -478,6 +504,7 @@ class Orchestrator:
                 'clarify_a': fallback.clarify_a if fallback is not None else None,
                 'fallback_outcome': fallback.outcome if fallback is not None else None,
                 'fallback_intent': fallback.intent if fallback is not None else None,
+                'f2_prime': int(f2_prime),
                 'gate': ('pass' if selected else 'fail:no_signal' if winner is None else
                          'fail:special_winner' if winner not in by_code else
                          'fail:tie' if not unique_business_winner else 'fail:not_selected'),
