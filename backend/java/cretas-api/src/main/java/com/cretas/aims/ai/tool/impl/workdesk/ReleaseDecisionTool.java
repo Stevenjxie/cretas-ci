@@ -91,10 +91,10 @@ public class ReleaseDecisionTool extends AbstractBusinessTool {
     @Autowired
     private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository processTimeLimitEventRepository;
 
-    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    /** SEC-QUALITY-READS-REST-1206: write tool, quality:read_write only (same as the App's quality writes). */
     @Override
     public java.util.Set<String> getRequiredPermissions() {
-        return QualityReadAccess.PERMISSIONS;
+        return QualityReadAccess.WRITE_PERMISSIONS;
     }
 
     @Override

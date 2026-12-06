@@ -2814,7 +2814,7 @@ descriptors:
     riskLevel: HIGH
     supportsPreview: true
     requiresPermission: false
-    requiredPermissions: ["quality:read", "quality:read_write"]
+    requiredPermissions: ["quality:read_write"]
     version: "1.0.0"
     domainTags: ["release"]
     overrideFlags:
@@ -4154,7 +4154,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: ["quality:read", "quality:read_write"]
+    requiredPermissions: ["quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:

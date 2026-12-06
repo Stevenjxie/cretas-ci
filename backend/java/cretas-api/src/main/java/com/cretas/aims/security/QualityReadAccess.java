@@ -13,6 +13,8 @@ public final class QualityReadAccess {
     public static final String READ_WRITE = "quality:read_write";
     /** Any-of set for AI tools ({@code getRequiredPermissions}); same pair as the HTTP annotations. */
     public static final java.util.Set<String> PERMISSIONS = java.util.Set.of(READ, READ_WRITE);
+    /** AI write tools on quality data (release / execute inspection): read_write only, same as the App's quality writes. */
+    public static final java.util.Set<String> WRITE_PERMISSIONS = java.util.Set.of(READ_WRITE);
 
     private QualityReadAccess() {
     }

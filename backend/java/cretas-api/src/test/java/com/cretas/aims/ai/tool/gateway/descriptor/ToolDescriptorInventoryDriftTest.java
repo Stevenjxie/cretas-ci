@@ -477,6 +477,9 @@ class ToolDescriptorInventoryDriftTest {
             if (body.trim().equals("return QualityReadAccess.PERMISSIONS;")) {
                 return com.cretas.aims.security.QualityReadAccess.PERMISSIONS;
             }
+            if (body.trim().equals("return QualityReadAccess.WRITE_PERMISSIONS;")) {
+                return com.cretas.aims.security.QualityReadAccess.WRITE_PERMISSIONS;
+            }
             Matcher matcher = STRING_LITERAL.matcher(body);
             Set<String> values = new LinkedHashSet<>();
             while (matcher.find()) {

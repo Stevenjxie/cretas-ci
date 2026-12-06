@@ -172,9 +172,10 @@ class ToolDescriptorCatalogTest {
                 "shipment_stats_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
                 "query_transport_line", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS);
         // SEC-QUALITY-READS-REST-1206: quality-data tools declare the same quality read pair as the App's quality reads.
-        Set<String> qualityReadGated = Set.of("approval_record_query", "quality_check_execute", "quality_check_query",
-                "quality_disposition_evaluate", "quality_record_query", "quality_stats_query", "quality_check_summary",
-                "release_decision");
+        Set<String> qualityReadGated = Set.of("approval_record_query", "quality_check_query",
+                "quality_disposition_evaluate", "quality_record_query", "quality_stats_query", "quality_check_summary");
+        // The two quality write tools require quality:read_write only.
+        Set<String> qualityWriteGated = Set.of("quality_check_execute", "release_decision");
         assertThat(catalog.inventory().descriptors())
                 .filteredOn(entry -> entry.provenance() == DescriptorProvenance.LEGACY_INFERRED)
                 .allSatisfy(entry -> {
@@ -201,6 +202,8 @@ class ToolDescriptorCatalogTest {
                                 legacyDeclaredAfterDisciplineAudit.get(entry.toolName()));
                     } else if (qualityReadGated.contains(entry.toolName())) {
                         assertThat(entry.requiredPermissions()).containsExactlyInAnyOrder("quality:read", "quality:read_write");
+                    } else if (qualityWriteGated.contains(entry.toolName())) {
+                        assertThat(entry.requiredPermissions()).containsExactly("quality:read_write");
                     } else if (s6Declared.containsKey(entry.toolName())) {
                         assertThat(entry.requiredPermissions()).containsExactlyInAnyOrderElementsOf(
                                 s6Declared.get(entry.toolName()));
