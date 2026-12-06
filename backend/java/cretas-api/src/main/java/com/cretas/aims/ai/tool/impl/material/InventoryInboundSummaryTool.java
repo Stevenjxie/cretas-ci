@@ -3,11 +3,16 @@ package com.cretas.aims.ai.tool.impl.material;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.entity.FactorySettings;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.service.inventory.InventoryInboundSummaryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -25,6 +30,8 @@ import java.util.Set;
 public class InventoryInboundSummaryTool extends AbstractBusinessTool {
 
     private final InventoryInboundSummaryService inboundSummaryService;
+    private final FactorySettingsRepository factorySettingsRepository;
+    private final Clock productionReadClock;
 
     @Override
     public String getToolName() {
@@ -49,12 +56,12 @@ public class InventoryInboundSummaryTool extends AbstractBusinessTool {
         properties.put("startDate", TimeRangeFilter.dateProperty("入库时间开始（含）"));
         properties.put("endDate", TimeRangeFilter.dateProperty("入库时间结束（含）"));
         properties.put("inboundType", inboundType);
-        return Map.of("type", "object", "properties", properties, "required", getRequiredParameters());
+        return Map.of("type", "object", "properties", properties, TimeRangeFilter.DEFAULT_RECENT_DAYS, 7, "required", getRequiredParameters());
     }
 
     @Override
     protected List<String> getRequiredParameters() {
-        return List.of("startDate", "endDate");
+        return List.of();
     }
 
     @Override
@@ -90,11 +97,27 @@ public class InventoryInboundSummaryTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         LocalDate from = TimeRangeFilter.parseDate(params.get("startDate"), "startDate");
         LocalDate to = TimeRangeFilter.parseDate(params.get("endDate"), "endDate");
+        boolean defaultWindow = from == null && to == null;
+        if (defaultWindow) {
+            String zone = factorySettingsRepository.findByFactoryId(factoryId)
+                    .map(FactorySettings::getTimezone).filter(value -> !value.isBlank()).orElse("Asia/Shanghai");
+            try {
+                to = LocalDate.now(productionReadClock.withZone(ZoneId.of(zone.trim())));
+            } catch (DateTimeException e) {
+                throw new BusinessException(400, "工厂时区无效，请检查工厂设置");
+            }
+            from = to.minusDays(6);
+        }
         if (from == null || to == null || from.isAfter(to)) {
             throw new BusinessException(400, "请输入有效的入库日期范围（开始日期不晚于结束日期）");
         }
         InventoryInboundSummaryService.Scope scope = scopeOf(params.get("inboundType"));
         Map<String, Object> result = new LinkedHashMap<>(inboundSummaryService.summarize(factoryId, from, to, scope));
+        if (defaultWindow) {
+            result.put("message", "默认按最近 7 天（" + from + " 至 " + to + "）统计。\n" + result.get("message"));
+        } else if (!Boolean.TRUE.equals(params.get(TimeRangeFilter.DEFAULT_WINDOW))) {
+            result.put("message", "统计区间 " + from + " 至 " + to + "。\n" + result.get("message"));
+        }
         result.put(TimeRangeFilter.APPLIED, Map.of("from", from.toString(), "to", to.toString()));
         return result;
     }
