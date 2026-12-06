@@ -13,6 +13,8 @@ import com.cretas.aims.service.intent.IntentConfigManagementService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,6 +32,7 @@ import java.util.Set;
  * returns only actions that the current caller may select.</p>
  */
 @Service
+@Slf4j
 public class ClarificationCandidateService {
     private static final java.util.regex.Pattern UNSPECIFIED_CONSUMPTION_WEIGHT = java.util.regex.Pattern.compile(
             "(上个月|上月|本月|这个月|本周|上周|昨天|今天)?\\h*(?:一共|总共)?\\h*用(?:掉|了)?\\h*多少\\h*(公斤|千克|kg)[？?。]?",
@@ -160,6 +163,20 @@ public class ClarificationCandidateService {
                         .actionCode("REPHRASE").actionName("补充要统计的物料").build();
                 return new Clarification(List.of(rephrase), question, STATUS_NEED_CLARIFICATION);
             }
+        }
+        List<String> codes = actions.stream()
+                .filter(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()) && a.getParameters() != null)
+                .map(a -> a.getParameters().get("intentCode"))
+                .filter(v -> v instanceof String && ((String) v).matches("[A-Za-z0-9_]{1,80}"))
+                .map(Object::toString).toList();
+        if (codes.size() >= 2) {
+            String corr = MDC.get("correlationId");
+            String safeCorr = corr != null && corr.matches("[A-Za-z0-9_-]{1,80}") ? corr : "-";
+            String safeFactory = factoryId != null && factoryId.matches("[A-Za-z0-9_-]{1,80}") ? factoryId : "-";
+            boolean python = matchResult.getTimingMs() != null && Long.valueOf(1L).equals(matchResult.getTimingMs().get("purposeConfirmationOnly"));
+            log.info("intent_clarify_built corr={} factory={} source={} cands={} reason={}",
+                    safeCorr, safeFactory, python ? "python_candidates" : "java_threshold", codes,
+                    python ? "purpose_confirmation_only" : "recognition_uncertain");
         }
         return new Clarification(actions, clarificationMessage(actions), STATUS_NEED_CLARIFICATION);
     }

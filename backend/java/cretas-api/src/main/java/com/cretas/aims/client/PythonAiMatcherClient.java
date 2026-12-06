@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
@@ -138,6 +139,10 @@ public class PythonAiMatcherClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-Internal-Secret", internalSecret);
         headers.set("X-Factory-Id", request.getFactoryId());
+        String correlationId = MDC.get("correlationId");
+        if (correlationId != null && !correlationId.isBlank()) {
+            headers.set("X-Correlation-ID", correlationId);
+        }
         if (levelPolicy != null && levelPolicy.bypassLegacyCache(request.getFactoryId())) {
             if (request.getUserId() != null) {
                 headers.set("X-User-Id", request.getUserId());

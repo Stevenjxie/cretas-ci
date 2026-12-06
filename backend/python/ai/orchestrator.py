@@ -407,6 +407,17 @@ class Orchestrator:
         timing["decisionMs"] = int((time.time() - t) * 1000)
         purpose = await purpose_task if purpose_task is not None else None
         if isinstance(purpose, WriteRequest):
+            trace = exit_metrics.get_decision_trace()
+            if trace is not None:
+                trace['_decision_log'] = {
+                    'probabilities': fallback.choice_probs if fallback is not None else (probs or {}),
+                    'codes': codes or [], 'purpose': 'WRITE_REQUEST',
+                    'b_available': fallback is not None and fallback.intent_source == 'aliyun',
+                    'clarify_a': fallback.clarify_a if fallback is not None else None,
+                    'fallback_outcome': fallback.outcome if fallback is not None else None,
+                    'fallback_intent': fallback.intent if fallback is not None else None,
+                    'gate': 'not_evaluated',
+                }
             return self._blocked_write_result(query, timing, t0, state, purpose)
         if not special:
             purpose = None
@@ -460,6 +471,17 @@ class Orchestrator:
                     and result.bestMatch.intentCode == winner and result.confidence else None)
         trace = exit_metrics.get_decision_trace()
         if trace is not None:
+            trace['_decision_log'] = {
+                'probabilities': probabilities, 'codes': codes or [],
+                'b_available': fallback is not None and fallback.intent_source == 'aliyun',
+                'purpose': purpose.value if purpose is not None else ('UNAVAILABLE' if purpose_enabled else 'DISABLED'),
+                'clarify_a': fallback.clarify_a if fallback is not None else None,
+                'fallback_outcome': fallback.outcome if fallback is not None else None,
+                'fallback_intent': fallback.intent if fallback is not None else None,
+                'gate': ('pass' if selected else 'fail:no_signal' if winner is None else
+                         'fail:special_winner' if winner not in by_code else
+                         'fail:tie' if not unique_business_winner else 'fail:not_selected'),
+            }
             attempt = {
                 "choice": choice, "selectedIntent": selected, "candidateCodes": codes,
                 "probabilities": probabilities, "decisionMs": timing["decisionMs"],

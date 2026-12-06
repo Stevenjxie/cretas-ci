@@ -162,6 +162,39 @@ def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _is
     assert result.timingMs["purposeConfirmationOnly"] == 1
 
 
+def test_decision_log_once_contains_distribution_without_sentence(monkeypatch, _isolate, caplog):
+    import logging
+    from types import SimpleNamespace
+    from ai import api
+    from ai.dto import IntentMatchRequest
+
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: .4, CLARIFY_KEY: .1,
+                                         "ORDER_STATUS": .3, "ORDER_LIST": .2})
+    matcher = ScriptedMatcher(act={"NEW_TASK": .99, "NEED_CLARIFY": .01}, qwen_intent={})
+    orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(),
+                        llm_matcher=LegacyMustNotRun(), decision_matcher=matcher,
+                        candidate_retriever=FakeSemantic(), config=CFG)
+    async def do_match(_request, body):
+        return await orch.match(query=body.query, factoryId=FACTORY, businessType="FACTORY", userId="u",
+                                role="operator", visible_intents=ROWS, history=[], min_confidence=.7)
+    monkeypatch.setattr(api, '_do_match', do_match)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method='internal', factory_id=FACTORY),
+                              headers={'X-Correlation-ID': 'corr-123'})
+    body = IntentMatchRequest(query='SENTINEL_PRIVATE_SENTENCE', factoryId=FACTORY, userId='u',
+                              role='operator', businessType='FACTORY')
+    with caplog.at_level(logging.INFO, logger='ai.api'):
+        response = asyncio.run(api.match_intent(request, body))
+    assert response['success']
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith('intent_decision_result ')]
+    assert len(lines) == 1
+    for field in ('corr=corr-123', 'factory=F_FB_COMBO', 'purpose=CURRENT', 'cands=3',
+                  'ORDER_STATUS:0.3000', 'none=0.4000', 'clarify_b=0.1000', 'clarify_a=0.0100',
+                  'fallback=EXECUTE/ORDER_STATUS', 'gate=fail:', 'final=CLARIFY_CANDIDATES',
+                  'returned_cands=[ORDER_STATUS,ORDER_LIST]', 'history_turns=0'):
+        assert field in lines[0]
+    assert 'SENTINEL_PRIVATE_SENTENCE' not in lines[0]
+
+
 def test_abstention_explains_available_data_without_inventing_amount(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
                                          "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})
