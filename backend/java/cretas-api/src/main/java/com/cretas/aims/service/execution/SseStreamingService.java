@@ -873,6 +873,10 @@ public class SseStreamingService {
                     }
                     streamTerminalResponse(emitter, clarification, startTime);
                 } else {
+                    if (strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
+                            userInput, matchResult.getQuestionType(), startTime)) {
+                        return;
+                    }
                     if (!negationVetoWrite && turnSteps != null
                             && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())) {
@@ -2201,6 +2205,35 @@ public class SseStreamingService {
     /**
      * 流式生成对话回复
      */
+    /** Strict ON check precedes all early GENERAL routing; false means explicit no-hit or disabled. */
+    private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
+                                     String sessionId, String userInput, QuestionType questionType,
+                                     long startTime) throws IOException {
+        if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) return false;
+        String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
+        if (kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
+        var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
+        var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
+                : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
+        if (answer.isPresent() && !answer.get().hit() && "no_hits".equals(answer.get().reason())) return false;
+        var result = answer.orElse(null);
+        boolean supported = result != null && result.hit() && result.grounded()
+                && result.citations() != null && !result.citations().isEmpty();
+        String content = supported ? redacted.restore(result.answer())
+                : "法规知识库暂时无法确认，请查阅官方原文。";
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("path", "kb-answer");
+        source.put("grounded", supported);
+        source.put("citations", supported ? result.citations() : java.util.List.of());
+        source.put("provider", result == null ? null : result.provider());
+        source.put("model", result == null ? null : result.model());
+        streamTerminalResponse(emitter, IntentExecuteResponse.builder()
+                .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
+                .message(content).formattedText(content).resultData(source)
+                .executedAt(LocalDateTime.now()).build(), startTime);
+        return true;
+    }
+
     private void streamConversationalResponse(SseEmitter emitter, String factoryId,
                                                Long userId, String userRole, String sessionId,
                                                String userInput, QuestionType questionType,
@@ -2220,31 +2253,12 @@ public class SseStreamingService {
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
             return;
         }
-        // 问题里的号码 / 人名 / 公司名换代号再发给新路径；脱敏不了时 on 拒答，shadow 跳过。
-        var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
         if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) {
-            var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
-                    : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
-            if (answer.isEmpty() || answer.get().hit() || !"no_hits".equals(answer.get().reason())) {
-                var result = answer.orElse(null);
-                boolean supported = result != null && result.hit() && result.grounded()
-                        && result.citations() != null && !result.citations().isEmpty();
-                String content = supported ? redacted.restore(result.answer())
-                        : "法规知识库暂时无法确认，请查阅官方原文。";
-                Map<String, Object> source = new LinkedHashMap<>();
-                source.put("path", "kb-answer");
-                source.put("grounded", supported);
-                source.put("citations", supported ? result.citations() : java.util.List.of());
-                source.put("provider", result == null ? null : result.provider());
-                source.put("model", result == null ? null : result.model());
-                streamTerminalResponse(emitter, IntentExecuteResponse.builder()
-                        .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
-                        .message(content).formattedText(content)
-                        .resultData(source).executedAt(LocalDateTime.now()).build(), startTime);
-                return;
-            }
-            // 只有检索明确没有公共法规命中，才继续原聊天路径。
+            streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
+                    questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
+            return;
         }
+        var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
         try {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);

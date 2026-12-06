@@ -32,7 +32,7 @@ class KbAnswerSwitchTest {
 
     @Test
     @DisplayName("发货配置: 默认 on")
-    void shippedDefaultIsOff() throws Exception {
+    void shippedDefaultIsOn() throws Exception {
         java.util.Properties props = new java.util.Properties();
         try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream("application.properties")) {
             assertThat(in).as("application.properties on classpath").isNotNull();

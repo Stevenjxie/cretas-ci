@@ -63,7 +63,7 @@ public class KbAnswerPath {
         try {
             return Optional.of(client.ask(factoryId, userId, role, question));
         } catch (Exception e) {
-            log.warn("KB_ANSWER_UNAVAILABLE factory={} reason={}", factoryId, e.getClass().getSimpleName());
+            log.warn("KB_ANSWER_UNAVAILABLE outcome=cannot_confirm factory={} reason={}", factoryId, e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

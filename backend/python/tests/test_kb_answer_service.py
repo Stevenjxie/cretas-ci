@@ -363,3 +363,23 @@ def test_total_deadline_returns_http_error(monkeypatch):
     response = TestClient(app).post("/api/llm/kb-answer", json={"question": "q"})
     assert response.status_code == 502
     assert response.json() == {"detail": "kb answer unavailable"}
+
+
+def test_endpoint_logs_no_hits_distinctly(monkeypatch, caplog):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from llm.api.kb_answer import router
+    monkeypatch.setattr(service, "food_kb_retrieve", retrieve_returning())
+    app = FastAPI()
+    @app.middleware("http")
+    async def internal(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+    app.include_router(router, prefix="/api/llm")
+    with caplog.at_level(logging.INFO, logger="llm.api.kb_answer"):
+        response = TestClient(app).post("/api/llm/kb-answer", json={"question": "私密问题"})
+    assert response.status_code == 200
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("kb_answer_result ")]
+    assert len(lines) == 1 and "私密问题" not in lines[0]
+    record = json.loads(lines[0].removeprefix("kb_answer_result "))
+    assert record["outcome"] == "no_hits" and record["reason"] == "no_hits"

@@ -55,7 +55,7 @@ async def kb_answer(body: KbQuestion, request: Request):
         raise HTTPException(status_code=502, detail="kb answer unavailable") from exc
     finally:
         logger.info("kb_answer_result %s", json.dumps({
-            "outcome": "grounded" if result and result.grounded else "cannot_confirm",
+            "outcome": "grounded" if result and result.grounded else "no_hits" if result and result.reason == "no_hits" else "cannot_confirm",
             "reason": reason, **route,
             "cited_document_ids": [c["id"] for c in result.citations] if result else [],
             "cited_article_numbers": result.cited_articles if result else [],

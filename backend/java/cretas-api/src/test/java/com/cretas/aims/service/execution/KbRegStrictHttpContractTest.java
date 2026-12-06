@@ -50,6 +50,17 @@ class KbRegStrictHttpContractTest {
     }
 
     @Test
+    void realRoutersCannotInterceptStrictAnswersOrEmitSearchPlaceholders() throws Exception {
+        for (boolean stream : new boolean[]{false, true}) {
+            run("F007", "viewer", stream, "gb_hit");
+            run("F007", "viewer", stream, "law_hit");
+            run("F007", "viewer", stream, "analysis_hit");
+            run("F007", "viewer", stream, "standard_nohit");
+            run("F007", "viewer", stream, "refused");
+        }
+    }
+
+    @Test
     void realClientTimeoutDoesNotFallBack() throws Exception {
         run("F006", "viewer", false, "timeout");
     }
@@ -65,7 +76,7 @@ class KbRegStrictHttpContractTest {
                 try { Thread.sleep(66_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
             String body = switch (scenario) {
-                case "hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
+                case "hit", "gb_hit", "law_hit", "analysis_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
                 case "insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
@@ -104,13 +115,40 @@ class KbRegStrictHttpContractTest {
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.equals("boss_nohit") ? "这个月我们厂毛利多少"
+            String input = scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
+                    : scenario.equals("law_hit") ? "食品安全法规定召回要多久"
+                    : scenario.equals("analysis_hit") ? "生产情况的法规规定是什么"
+                    : scenario.equals("standard_nohit") ? "这个标准是什么"
+                    : scenario.equals("refused") ? "GB 2760 规定是什么"
+                    : scenario.equals("boss_nohit") ? "这个月我们厂毛利多少"
                     : scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
                     .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0)
                     .questionType(QuestionType.GENERAL_QUESTION)
                     .timingMs(Map.of("requestPurposeConsultation", 1L)).build());
             var facade = h.facade();
+            if (scenario.matches("gb_hit|law_hit|analysis_hit|standard_nohit|refused")) {
+                var rag = new com.cretas.aims.service.impl.AgenticRAGRouterServiceImpl();
+                var analysis = new com.cretas.aims.service.impl.AnalysisRouterServiceImpl(
+                        mock(com.cretas.aims.service.ToolRouterService.class), mock(PythonLLMClient.class),
+                        mock(com.cretas.aims.config.IndustryKnowledgeConfig.class), h.knowledgeBase);
+                ReflectionTestUtils.setField(h.orchestrator, "agenticRAGRouterService", rag);
+                ReflectionTestUtils.setField(h.orchestrator, "analysisRouterService", analysis);
+                if (scenario.equals("analysis_hit")) {
+                    assertThat(analysis.isAnalysisRequest(input, QuestionType.GENERAL_QUESTION)).isTrue();
+                }
+                if (scenario.equals("standard_nohit")) {
+                    assertThat(rag.route(input).getConsultationType())
+                            .isEqualTo(com.cretas.aims.dto.ai.ConsultationType.KNOWLEDGE_SEARCH);
+                }
+                if (scenario.equals("refused")) {
+                    var guard = mock(com.cretas.aims.service.consent.LlmEgressGuard.class);
+                    var refusal = mock(com.cretas.aims.service.consent.LlmEgressRedactor.Result.class);
+                    when(refusal.refused()).thenReturn(true);
+                    when(guard.texts(anyString(), anyString(), any(String[].class))).thenReturn(refusal);
+                    ReflectionTestUtils.setField(h.sse, "llmEgressGuard", guard);
+                }
+            }
             var mapper = new ObjectMapper().findAndRegisterModules();
             var http = new OkHttpClient();
             var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") ? "off" : "on", ""),
@@ -134,11 +172,12 @@ class KbRegStrictHttpContractTest {
             if (stream) result = mvc.perform(asyncDispatch(result)).andReturn();
             assertThat(result.getResponse().getStatus()).isEqualTo(200);
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
-            if (scenario.equals("hit")) {
+            assertThat(output).doesNotContain("GB 14881", "示例数据");
+            if (scenario.equals("hit") || scenario.endsWith("_hit")) {
                 assertThat(output).contains("法规答案", "42108");
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
-            } else if (scenario.equals("failure") || scenario.equals("insufficient") || scenario.equals("timeout")) {
+            } else if (scenario.equals("failure") || scenario.equals("insufficient") || scenario.equals("timeout") || scenario.equals("refused")) {
                 assertThat(output).contains("无法确认").doesNotContain("72小时", "第12号", "笔误");
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
@@ -149,7 +188,7 @@ class KbRegStrictHttpContractTest {
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(output).contains("洗手并擦干");
             }
-            assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") ? 0 : 1);
+            assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") || scenario.equals("refused") ? 0 : 1);
         } finally {
             server.stop(0);
         }
