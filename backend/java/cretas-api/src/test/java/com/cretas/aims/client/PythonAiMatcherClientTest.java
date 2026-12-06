@@ -71,7 +71,9 @@ class PythonAiMatcherClientTest {
                 .businessType("FACTORY")
                 .build();
 
-        IntentMatchResult result = client.match(req);
+        org.slf4j.MDC.put("correlationId", "corr-123");
+        IntentMatchResult result;
+        try { result = client.match(req); } finally { org.slf4j.MDC.remove("correlationId"); }
 
         assertNotNull(result);
         verify(restTemplate).exchange(
@@ -80,7 +82,8 @@ class PythonAiMatcherClientTest {
                 argThat(entity -> {
                     HttpEntity<?> e = (HttpEntity<?>) entity;
                     return "test-secret".equals(e.getHeaders().getFirst("X-Internal-Secret"))
-                            && "F001".equals(e.getHeaders().getFirst("X-Factory-Id"));
+                            && "F001".equals(e.getHeaders().getFirst("X-Factory-Id"))
+                            && "corr-123".equals(e.getHeaders().getFirst("X-Correlation-ID"));
                 }),
                 eq(PythonIntentMatchResponse.class)
         );

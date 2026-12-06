@@ -163,6 +163,8 @@ class FallbackDecision:
     reason: str = ''
     intent_probs: Dict[str, float] = field(default_factory=dict)   # 按钮排序用, 不含 NONE/CLARIFY
     clarify_p: Optional[float] = None
+    clarify_a: Optional[float] = None
+    intent_source: Optional[str] = None
     failures: Dict[str, str] = field(default_factory=dict)         # 哪一边、为什么失败 (计数用)
     timing: Dict[str, int] = field(default_factory=dict)
     choice_probs: Dict[str, float] = field(default_factory=dict)   # 原完整分布，包含特殊选项
@@ -355,8 +357,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             failures.setdefault('qwen_act', _reason(ex))
             logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
 
+    act_clarify = act.get('NEED_CLARIFY', 0.0) if act_source == 'qwen_act' and isinstance(act, dict) else None
+
     def done(fd: FallbackDecision) -> FallbackDecision:
         fd.failures, fd.timing = failures, timing
+        fd.clarify_a = act_clarify
+        fd.intent_source = source if intent is not None else None
         fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd
