@@ -348,6 +348,27 @@ class StreamTurnCollectorEntryParityContractTest {
     }
 
     @Test
+    void knowledgeSearchWithKbPathAbsentContinuesToConversation() throws Exception {
+        String input = "请解释食品安全标准";
+        RAGRouteResult knowledge = RAGRouteResult.builder()
+                .consultationType(com.cretas.aims.dto.ai.ConsultationType.KNOWLEDGE_SEARCH)
+                .confidence(0.9).matchedKeywords(List.of()).build();
+        Map<Entry, Harness> runs = runAll(h -> {
+            h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
+            when(h.rag.route(input)).thenReturn(knowledge);
+            h.chatReplies("请查看官方标准。");
+        }, req(input));
+        for (Harness h : runs.values()) {
+            assertThat(h.shown.getStatus()).isEqualTo("COMPLETED");
+            assertThat(h.shown.getFormattedText()).contains("官方标准");
+            assertThat(h.recognitionCalls()).isEqualTo(1);
+            assertThat(h.llmChatCalls()).isEqualTo(1);
+            verify(h.rag).route(input);
+            verify(h.rag, org.mockito.Mockito.never()).executeKnowledgeSearch(input, knowledge);
+        }
+    }
+
+    @Test
     void consultationTraceabilityCannotDispatchAWriteSuggestedByRag() throws Exception {
         String input = "请解释批次追溯的流程";
         RAGRouteResult route = RAGRouteResult.builder()

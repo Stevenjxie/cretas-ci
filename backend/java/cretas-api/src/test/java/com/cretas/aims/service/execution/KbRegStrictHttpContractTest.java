@@ -61,6 +61,20 @@ class KbRegStrictHttpContractTest {
     }
 
     @Test
+    void confirmationNeverCallsKbOnEitherEntry() throws Exception {
+        for (boolean stream : new boolean[]{false, true}) {
+            run("F007", "viewer", stream, "confirmation");
+        }
+    }
+
+    @Test
+    void rejectionNeverCallsKbOnEitherEntry() throws Exception {
+        for (boolean stream : new boolean[]{false, true}) {
+            run("F007", "viewer", stream, "rejected");
+        }
+    }
+
+    @Test
     void realClientTimeoutDoesNotFallBack() throws Exception {
         run("F006", "viewer", false, "timeout");
     }
@@ -123,7 +137,9 @@ class KbRegStrictHttpContractTest {
                     : scenario.equals("boss_nohit") ? "这个月我们厂毛利多少"
                     : scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
-                    .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0)
+                    .matchMethod(scenario.equals("rejected") ? IntentMatchResult.MatchMethod.REJECTED : IntentMatchResult.MatchMethod.NONE).confidence(0.0)
+                    .requiresConfirmation(scenario.equals("confirmation"))
+                    .clarificationQuestion(scenario.equals("confirmation") ? "请确认您的问题" : scenario.equals("rejected") ? "请确认是否取消" : null)
                     .questionType(QuestionType.GENERAL_QUESTION)
                     .timingMs(Map.of("requestPurposeConsultation", 1L)).build());
             var facade = h.facade();
@@ -181,6 +197,11 @@ class KbRegStrictHttpContractTest {
                 assertThat(output).contains("无法确认").doesNotContain("72小时", "第12号", "笔误");
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
+            } else if (scenario.equals("confirmation") || scenario.equals("rejected")) {
+                assertThat(output).contains("NEED_CLARIFICATION", scenario.equals("confirmation") ? "请确认您的问题" : "请确认是否取消")
+                        .doesNotContain("无法确认");
+                assertThat(legacyCalls.get()).isZero();
+                assertThat(miniCalls.get()).isZero();
             } else if (role.equals("viewer")) {
                 assertThat(legacyCalls.get()).isEqualTo(1);
             } else {
@@ -188,7 +209,7 @@ class KbRegStrictHttpContractTest {
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(output).contains("洗手并擦干");
             }
-            assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") || scenario.equals("refused") ? 0 : 1);
+            assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") || scenario.equals("refused") || scenario.equals("confirmation") || scenario.equals("rejected") ? 0 : 1);
         } finally {
             server.stop(0);
         }

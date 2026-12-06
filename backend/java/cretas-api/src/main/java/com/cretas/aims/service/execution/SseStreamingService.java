@@ -873,8 +873,11 @@ public class SseStreamingService {
                     }
                     streamTerminalResponse(emitter, clarification, startTime);
                 } else {
-                    if (strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                            userInput, matchResult.getQuestionType(), startTime)) {
+                    if (!negationVetoWrite
+                            && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                            && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
+                            && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
+                                    userInput, matchResult.getQuestionType(), startTime)) {
                         return;
                     }
                     if (!negationVetoWrite && turnSteps != null
@@ -2248,12 +2251,8 @@ public class SseStreamingService {
         // 到这里「是通用问答」已由决策层判完; 这里只按开关 ai.llm-path.kb 选新旧路径, 不看句子内容
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         var mode = kbAnswerPath.mode(factoryId, entry);
-        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.OFF) {
-            streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
-                    questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
-            return;
-        }
-        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) {
+        // ON is handled earlier in strictKbAnswered.
+        if (mode != com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
             return;
