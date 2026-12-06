@@ -1,6 +1,7 @@
 package com.cretas.aims.controller;
 
 import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.security.ShipmentRecordReadAccess;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.service.ShipmentRecordService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,9 +29,6 @@ import com.cretas.aims.annotation.RequireModule;
  * @version 1.0.0
  * @since 2025-01-09
  */
-/**
- * Bug #318 fix: method-level @RequirePermission on write methods only.
- */
 @Slf4j
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/shipments")
@@ -53,6 +51,8 @@ public class ShipmentController {
     /**
      * 获取出货记录列表（分页）
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping
     @Operation(summary = "获取出货记录列表", description = "分页查询指定工厂的出货记录，支持按状态筛选。返回分页信息和出货记录列表")
     public ResponseEntity<?> getShipments(
@@ -93,6 +93,8 @@ public class ShipmentController {
     /**
      * 按客户查询出货记录
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/customer/{customerId}")
     @Operation(summary = "按客户查询出货记录", description = "根据客户ID查询该客户的所有出货记录，用于查看特定客户的发货历史")
     public ResponseEntity<?> getByCustomer(
@@ -116,6 +118,8 @@ public class ShipmentController {
     /**
      * 按日期范围查询
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/date-range")
     @Operation(summary = "按日期范围查询出货记录", description = "根据日期范围查询出货记录，用于统计分析和报表生成")
     public ResponseEntity<?> getByDateRange(
@@ -140,6 +144,8 @@ public class ShipmentController {
     /**
      * 物流追踪查询
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/tracking/{trackingNumber}")
     @Operation(summary = "物流追踪查询", description = "根据物流追踪号查询出货记录，用于客户查询物流状态或内部追踪货物")
     public ResponseEntity<?> getByTrackingNumber(
@@ -164,6 +170,8 @@ public class ShipmentController {
     /**
      * 获取出货统计
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/stats")
     @Operation(summary = "获取出货统计", description = "获取工厂出货统计数据，包括各状态（待发货、已发货、已送达、已退货）的出货数量汇总")
     public ResponseEntity<?> getStats(@PathVariable @Parameter(description = "工厂ID", example = "F001", required = true) String factoryId) {
@@ -191,6 +199,8 @@ public class ShipmentController {
     /**
      * 获取最近出货记录
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/recent")
     @Operation(summary = "获取最近出货记录", description = "获取最近N条出货记录，按创建时间倒序排列，用于首页快速查看或仪表盘展示")
     public ResponseEntity<?> getRecentShipments(
@@ -218,6 +228,8 @@ public class ShipmentController {
     /**
      * 获取单个出货记录
      */
+    @RequirePermission({ShipmentRecordReadAccess.SALES_WRITE, ShipmentRecordReadAccess.SALES_READ,
+            ShipmentRecordReadAccess.WAREHOUSE_WRITE, ShipmentRecordReadAccess.WAREHOUSE_READ})
     @GetMapping("/{id}")
     @Operation(summary = "获取出货记录详情", description = "根据ID获取单个出货记录的详细信息，包括客户信息、物流追踪号、发货状态等")
     public ResponseEntity<?> getShipment(

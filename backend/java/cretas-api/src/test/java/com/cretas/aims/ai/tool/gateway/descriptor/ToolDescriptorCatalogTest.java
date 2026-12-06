@@ -165,7 +165,11 @@ class ToolDescriptorCatalogTest {
         // (0c0121765c 对齐 App 端 SKU 组装接口的权限门, 清册 yaml 已补, DriftTest 逐字段一致)。同样按精确码登记。
         Map<String, Set<String>> legacyDeclaredAfterDisciplineAudit = Map.of(
                 "order_approval", Set.of("approval_quality_disposition:approve"),
-                "sku_assemble", Set.of("production:read_write", "rd:read_write"));
+                "sku_assemble", Set.of("production:read_write", "rd:read_write"),
+                "shipment_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
+                "shipment_by_customer", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
+                "shipment_by_date", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
+                "shipment_stats_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS);
         assertThat(catalog.inventory().descriptors())
                 .filteredOn(entry -> entry.provenance() == DescriptorProvenance.LEGACY_INFERRED)
                 .allSatisfy(entry -> {

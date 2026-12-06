@@ -3954,7 +3954,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["sales:read_write", "sales:read", "warehouse:read_write", "warehouse:read"]
     version: "1.0.0"
     domainTags: ["shipment"]
     overrideFlags:
@@ -3963,7 +3963,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -3974,7 +3974,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["sales:read_write", "sales:read", "warehouse:read_write", "warehouse:read"]
     version: "1.0.0"
     domainTags: ["shipment"]
     overrideFlags:
@@ -3983,7 +3983,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -3994,7 +3994,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["sales:read_write", "sales:read", "warehouse:read_write", "warehouse:read"]
     version: "1.0.0"
     domainTags: ["shipment"]
     overrideFlags:
@@ -4003,7 +4003,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -4114,7 +4114,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["sales:read_write", "sales:read", "warehouse:read_write", "warehouse:read"]
     version: "1.0.0"
     domainTags: ["shipment"]
     overrideFlags:
@@ -4123,7 +4123,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
