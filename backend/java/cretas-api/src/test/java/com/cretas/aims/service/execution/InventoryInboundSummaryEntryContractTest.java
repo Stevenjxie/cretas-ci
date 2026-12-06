@@ -9,8 +9,6 @@ import com.cretas.aims.config.PriceSensitiveJacksonConfig;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
-import com.cretas.aims.entity.FactorySettings;
-import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.config.UnitOfMeasurementRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsInboundLedgerRepository;
@@ -69,7 +67,6 @@ class InventoryInboundSummaryEntryContractTest {
     private MockMvc mvc;
     private AIIntentConfig summary;
     private InventoryInboundSummaryTool tool;
-    private final FactorySettingsRepository factorySettings = mock(FactorySettingsRepository.class);
 
     @BeforeEach
     void setUp() throws Exception {
@@ -79,7 +76,7 @@ class InventoryInboundSummaryEntryContractTest {
         PriceFieldResponseAdvice priceAdvice = new PriceFieldResponseAdvice();
         tool = new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
                 new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null)),
-                factorySettings, Clock.systemUTC());
+                Clock.systemUTC());
         summary = register("INVENTORY_INBOUND_PERIOD_SUMMARY", tool, priceAdvice);
         var jwt = mock(JwtUtil.class);
         when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
@@ -165,7 +162,7 @@ class InventoryInboundSummaryEntryContractTest {
         InventoryInboundSummaryService summaryService = mock(InventoryInboundSummaryService.class);
         when(summaryService.summarize(eq(actor.factoryId()), any(), any(), any()))
                 .thenReturn(Map.of("message", "成品入库 130 kg"));
-        tool = new InventoryInboundSummaryTool(summaryService, factorySettings, Clock.systemUTC());
+        tool = new InventoryInboundSummaryTool(summaryService, Clock.systemUTC());
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "priceView", new PriceFieldResponseAdvice());
         JsonNode response = runTool(Map.of("startDate", "2026-02-01", "endDate", "2026-02-03"));
@@ -173,19 +170,16 @@ class InventoryInboundSummaryEntryContractTest {
         assertThat(response.at("/data/message").asText()).contains("2026-02-01", "2026-02-03", "130 kg");
     }
     @Test
-    void toolExecuteDefaultsUsingFactoryDateAndStatesRange() throws Exception {
-        FactorySettings settings = new FactorySettings();
-        settings.setTimezone("America/Los_Angeles");
-        when(factorySettings.findByFactoryId(actor.factoryId())).thenReturn(Optional.of(settings));
+    void toolExecuteDefaultsUsingShanghaiDateAndStatesRange() throws Exception {
         tool = new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
                 new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null)),
-                factorySettings, Clock.fixed(Instant.parse("2026-12-06T01:00:00Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-05T17:30:00Z"), ZoneOffset.UTC));
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "priceView", new PriceFieldResponseAdvice());
         JsonNode response = runTool(Map.of());
         assertThat(response.path("success").asBoolean()).as(response.toString()).isTrue();
-        assertThat(finishedRange()).containsExactly(LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 5));
-        assertThat(response.at("/data/message").asText()).contains("默认", "最近 7 天", "2026-11-29", "2026-12-05", "130 kg");
+        assertThat(finishedRange()).containsExactly(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 12, 6));
+        assertThat(response.at("/data/message").asText()).contains("默认", "最近 7 天", "2026-11-30", "2026-12-06", "130 kg");
     }
 
     @Test

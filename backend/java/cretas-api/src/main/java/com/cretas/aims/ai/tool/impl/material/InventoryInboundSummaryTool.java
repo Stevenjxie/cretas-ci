@@ -3,16 +3,13 @@ package com.cretas.aims.ai.tool.impl.material;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.entity.FactorySettings;
-import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.ai.tool.impl.production.ProductionReadWindow;
 import com.cretas.aims.service.inventory.InventoryInboundSummaryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.Clock;
-import java.time.DateTimeException;
-import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +27,6 @@ import java.util.Set;
 public class InventoryInboundSummaryTool extends AbstractBusinessTool {
 
     private final InventoryInboundSummaryService inboundSummaryService;
-    private final FactorySettingsRepository factorySettingsRepository;
     private final Clock productionReadClock;
 
     @Override
@@ -99,13 +95,7 @@ public class InventoryInboundSummaryTool extends AbstractBusinessTool {
         LocalDate to = TimeRangeFilter.parseDate(params.get("endDate"), "endDate");
         boolean defaultWindow = from == null && to == null;
         if (defaultWindow) {
-            String zone = factorySettingsRepository.findByFactoryId(factoryId)
-                    .map(FactorySettings::getTimezone).filter(value -> !value.isBlank()).orElse("Asia/Shanghai");
-            try {
-                to = LocalDate.now(productionReadClock.withZone(ZoneId.of(zone.trim())));
-            } catch (DateTimeException e) {
-                throw new BusinessException(400, "工厂时区无效，请检查工厂设置");
-            }
+            to = ProductionReadWindow.today(productionReadClock);
             from = to.minusDays(6);
         }
         if (from == null || to == null || from.isAfter(to)) {
