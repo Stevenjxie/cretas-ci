@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.dataop;
 
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.quality.SpecialApprovalDTO;
 import com.cretas.aims.service.SpecialApprovalService;
@@ -25,6 +26,12 @@ public class ApprovalRecordQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private SpecialApprovalService specialApprovalService;
+
+    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

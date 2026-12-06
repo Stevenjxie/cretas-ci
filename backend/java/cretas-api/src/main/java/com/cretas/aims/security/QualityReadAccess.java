@@ -11,6 +11,8 @@ public final class QualityReadAccess {
 
     public static final String READ = "quality:read";
     public static final String READ_WRITE = "quality:read_write";
+    /** Any-of set for AI tools ({@code getRequiredPermissions}); same pair as the HTTP annotations. */
+    public static final java.util.Set<String> PERMISSIONS = java.util.Set.of(READ, READ_WRITE);
 
     private QualityReadAccess() {
     }

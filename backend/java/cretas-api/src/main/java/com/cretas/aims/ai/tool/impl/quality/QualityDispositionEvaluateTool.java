@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.quality;
 
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.QualityInspection;
 import com.cretas.aims.repository.QualityInspectionRepository;
@@ -31,6 +32,12 @@ public class QualityDispositionEvaluateTool extends AbstractBusinessTool {
 
     @Autowired
     private QualityDispositionRuleService qualityDispositionRuleService;
+
+    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

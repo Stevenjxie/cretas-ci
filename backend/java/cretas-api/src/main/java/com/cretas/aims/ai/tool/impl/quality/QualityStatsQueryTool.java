@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.quality;
 
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.repository.QualityInspectionRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,12 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
     /** 测试可覆盖; 生产用服务器本地日期。 */
     protected LocalDate today() {
         return LocalDate.now();
+    }
+
+    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.PERMISSIONS;
     }
 
     @Override

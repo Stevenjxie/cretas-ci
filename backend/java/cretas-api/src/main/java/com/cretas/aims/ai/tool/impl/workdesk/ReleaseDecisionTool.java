@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.workdesk;
 
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.entity.MaterialBatch;
@@ -89,6 +90,12 @@ public class ReleaseDecisionTool extends AbstractBusinessTool {
     /** 工序超时复检判废同样不能经本工具放回可用 (与质检放行记录一起进 MaterialQcRejectionGuard)。必注入。 */
     @Autowired
     private com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository processTimeLimitEventRepository;
+
+    /** SEC-QUALITY-READS-REST-1206: same quality read pair as the App's quality reads. */
+    @Override
+    public java.util.Set<String> getRequiredPermissions() {
+        return QualityReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {

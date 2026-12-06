@@ -622,7 +622,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -631,7 +631,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -662,7 +662,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -671,7 +671,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -722,7 +722,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -731,7 +731,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -942,7 +942,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -951,7 +951,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -2534,7 +2534,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -2543,7 +2543,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -2814,7 +2814,7 @@ descriptors:
     riskLevel: HIGH
     supportsPreview: true
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["release"]
     overrideFlags:
@@ -2823,7 +2823,7 @@ descriptors:
       supportsPreview: true
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -4154,7 +4154,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["quality"]
     overrideFlags:
@@ -4163,7 +4163,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
@@ -4194,7 +4194,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["approval"]
     overrideFlags:
@@ -4203,7 +4203,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
