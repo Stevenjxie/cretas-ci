@@ -11,7 +11,7 @@
 #   前台只打一行数量/超限提示就返回, 回收在后台跑, 日志 <git-common-dir>/worktree-hygiene.log; gh 不可用则不回收。
 #
 # --apply 的处理 (每个 worktree 独立判断, 分支一律保留, 不删本地分支, 不 push):
-#   保留: 主仓库 / 当前所在 worktree / .codex/worktrees 下的(Codex 的) / --keep 指定的(调用方先用 list_sessions 把 isRunning 的 cwd 传进来)
+#   保留: 主仓库 / 当前所在 worktree / .codex/worktrees 下的(Codex 的) / cretas-deploy-* 发布目录(三种模式都保留, 12-06) / --keep 指定的(调用方先用 list_sessions 把 isRunning 的 cwd 传进来)
 #         / locked 的 / 近 120 分钟内 HEAD 动过的(提交/切分支 = 多半有人在用; WH_NO_RECENT=1 可关闭)
 #   其余: 有未提交改动 -> 先在它自己的分支上 WIP commit (detached 且有改动 -> 跳过并报告, 不替它建分支)
 #         -> 摘 junction (只摘链接) -> git worktree remove (⛔ 绝不加 --force) -> 删不掉就报告, 不强删
@@ -111,6 +111,9 @@ is_keep() {
   [ "$p" = "$(norm "$main_wt")" ] && return 0
   [ "$p" = "$(norm "$here")" ] && return 0
   [ "$mode" != "--auto" ] && case "$p" in */.codex/worktrees/*) return 0;; esac   # Codex 自己的 worktree: --check/--apply 不管; --auto 按完成判据管
+  # 发布目录 (cretas-deploy-*): 停在 main、干净、detached, 看着像「已完成」, 其实是发布线在等着用。
+  # 三种模式都保留。12-06 15:4x 误收 D:/cretas-deploy-1206a, 18:00 那班 CD_FAIL 没发出去 (Steve 12-06 定加排除)。
+  case "$p" in */cretas-deploy-*) return 0;; esac
   for k in "${keeps[@]:-}"; do [ -n "$k" ] && [ "$p" = "$(norm "$k")" ] && return 0; done
   return 1
 }
