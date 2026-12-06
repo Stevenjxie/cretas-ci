@@ -1,6 +1,7 @@
 """Internal route: 通用问答 (大模型 + 知识库检索)。只收 Java 内部调用 (X-Internal-Secret)。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
@@ -30,17 +31,18 @@ async def kb_answer(body: KbQuestion, request: Request):
     if getattr(request.state, "auth_method", None) != "internal":
         raise HTTPException(status_code=401, detail="Internal authentication required")
     async def chat(system: str, user: str):
-        return await service.local_27b_chat(system, user, shadow=body.shadow)
+        return await service.configured_chat(system, user, shadow=body.shadow)
 
     try:
-        result = await service.answer_question(body.question, service.food_kb_retrieve, chat)
+        async with asyncio.timeout(service.TOTAL_TIMEOUT_S):
+            result = await service.answer_question(body.question, service.food_kb_retrieve, chat)
     except shadow_gate.ShadowSkipped as exc:
         raise HTTPException(status_code=409, detail="shadow skipped",
                             headers={"X-Kb-Outcome": "skipped_busy"}) from exc
     except shadow_gate.ShadowPreempted as exc:
         raise HTTPException(status_code=409, detail="shadow preempted",
                             headers={"X-Kb-Outcome": "preempted"}) from exc
-    except Exception as exc:  # 检索器未就绪 / 本地模型忙或连不上: 502, Java 返回无法确认
+    except Exception as exc:  # 检索器未就绪 / 模型失败或超时: 502, Java 返回无法确认
         logger.warning("kb_answer failed reason=%s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="kb answer unavailable") from exc
     logger.info("kb_answer hit=%s grounded=%s reason=%s model=%s retrieval_ms=%s llm_ms=%s",

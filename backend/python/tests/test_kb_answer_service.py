@@ -237,3 +237,88 @@ def test_race_fix_number_forms_that_are_unsupported_are_blocked(answer, source, 
 def test_race_fix_citation_bracket_before_punctuation_is_still_a_citation():
     assert first_unsupported("见条目[24]。", "保质期12个月", {24}) is None
     assert first_unsupported("见条目[24]，", "保质期12个月", {24}) is None
+
+
+def test_default_cloud_routes_and_checks_actual_model(monkeypatch):
+    from common import llm_router
+    monkeypatch.delenv('KB_ANSWER_MODEL_BACKEND', raising=False)
+    seen, holder, checked = {}, {}, []
+    async def unexpected_local(*args, **kwargs):
+        raise AssertionError('default must use cloud')
+    monkeypatch.setattr(service, 'local_27b_chat', unexpected_local)
+    monkeypatch.setattr(llm_router, 'begin_served_capture', lambda: holder)
+    async def call(slot, payload, **kwargs):
+        seen.update(slot=slot, **kwargs)
+        holder['served_by'] = 'aliyun_a_vl/kimi-k3.1-pro'
+        return {'choices': [{'message': {'content': '依据[101]'}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 3, 'completion_tokens': 4}}
+    monkeypatch.setattr(llm_router, 'call_chain', call)
+    monkeypatch.setattr(service, 'assert_model_allowed', lambda p, m: checked.append((p, m)))
+    reply = run(service.configured_chat('system', 'user'))
+    assert seen == {'slot': llm_router.SLOT.CHAT, 'chain': ['aliyun_a_vl', 'aliyun_c_vl'], 'timeout': 25, 'total_timeout': 45}
+    assert checked == [('aliyun_a_vl', 'kimi-k3.1-pro')]
+    assert (reply.provider, reply.model, reply.input_tokens, reply.output_tokens) == ('aliyun_a_vl', 'kimi-k3.1-pro', 3, 4)
+
+
+def test_explicit_local_rollback_and_cloud_shadow_skip(monkeypatch):
+    async def local(system, user, shadow=False):
+        return LlmReply('local', 'mac-mini', 'qwen3.8:27b')
+    monkeypatch.setattr(service, 'local_27b_chat', local)
+    monkeypatch.setenv('KB_ANSWER_MODEL_BACKEND', 'local_27b')
+    assert run(service.configured_chat('s', 'u')).text == 'local'
+    monkeypatch.setenv('KB_ANSWER_MODEL_BACKEND', 'cloud')
+    with pytest.raises(service.shadow_gate.ShadowSkipped):
+        run(service.configured_chat('s', 'u', shadow=True))
+
+
+@pytest.mark.parametrize('error', [RuntimeError('router failed'), TimeoutError()])
+def test_router_failure_returns_http_error_for_strict_java_path(monkeypatch, error):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from common import llm_router
+    from llm.api.kb_answer import router
+    monkeypatch.delenv('KB_ANSWER_MODEL_BACKEND', raising=False)
+    monkeypatch.setattr(service, 'food_kb_retrieve', retrieve_returning(RECALL_DOC))
+    async def fail(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(llm_router, 'call_chain', fail)
+    app = FastAPI()
+    @app.middleware('http')
+    async def internal(request: Request, call_next):
+        request.state.auth_method = 'internal'
+        return await call_next(request)
+    app.include_router(router, prefix='/api/llm')
+    response = TestClient(app).post('/api/llm/kb-answer', json={'question': 'q'})
+    assert response.status_code == 502
+    assert response.json() == {'detail': 'kb answer unavailable'}
+
+
+def test_cloud_rejects_router_reported_forbidden_model(monkeypatch):
+    from common import llm_router
+    holder = {}
+    monkeypatch.setattr(llm_router, "begin_served_capture", lambda: holder)
+    async def call(*args, **kwargs):
+        holder["served_by"] = "aliyun_a_vl/qwen3.8-flash"
+        return {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}]}
+    monkeypatch.setattr(llm_router, "call_chain", call)
+    with pytest.raises(ValueError, match="model not allowed"):
+        run(service.cloud_chat("s", "u"))
+
+
+def test_total_deadline_returns_http_error(monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from llm.api.kb_answer import router
+    monkeypatch.setattr(service, "TOTAL_TIMEOUT_S", 0.01)
+    async def slow_retrieve(question):
+        await asyncio.sleep(1)
+        return []
+    monkeypatch.setattr(service, "food_kb_retrieve", slow_retrieve)
+    app = FastAPI()
+    @app.middleware("http")
+    async def internal(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+    app.include_router(router, prefix="/api/llm")
+    response = TestClient(app).post("/api/llm/kb-answer", json={"question": "q"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "kb answer unavailable"}

@@ -7,7 +7,7 @@
   4. 校验: 至少一个引用且引用的 id 必须是检索到的; 回答里的每个数字必须能在被引用条目原文里找到,
      否则整条作废, 回「知识库里没有依据」(宁可不答, 不编数字)。
 
-模型: 默认本地 27B (与 F006 老板问答同一 Aurora 通道); 备选只允许 `DECISION_ALIYUN_ALLOWLIST`
+模型: 默认云端路由; 配置可回退本地 27B。云端只允许 `DECISION_ALIYUN_ALLOWLIST`
 里的免费型号, ⛔ qwen3.8-flash、⛔ A 账号付费型号、⛔ OpenAI。
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -29,6 +30,9 @@ NO_BASIS_TEXT = "知识库里没有依据，无法回答这个问题。"
 NO_BASIS_MARK = "NO_BASIS"
 TOP_K = 5
 MAX_DOC_CHARS = 1500
+TOTAL_TIMEOUT_S = 55
+ROUTER_TOTAL_TIMEOUT_S = 45
+ROUTER_PROVIDER_TIMEOUT_S = 25
 
 SYSTEM_PROMPT = (
     "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
@@ -157,7 +161,42 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
         retrieval_ms=retrieval_ms, llm_ms=llm_ms, total_ms=int((time.monotonic() - started) * 1000))
 
 
-# ── 生产接线: 检索 = food_kb 检索器; 模型 = 本地 27B (Aurora 通道, 与 F006 老板问答同一把锁) ──
+# ── 生产接线 ──
+
+async def cloud_chat(system: str, user: str) -> LlmReply:
+    from common.llm_router import SLOT, begin_served_capture, call_chain
+    from common.llm_metrics import llm_caller_context
+    from common.llm_redactor import utterance_egress
+
+    served = begin_served_capture()
+    payload = {"messages": [{"role": "system", "content": system},
+                            {"role": "user", "content": user}],
+               "temperature": 0.1, "max_tokens": 512}
+    with llm_caller_context("kb_answer"), utterance_egress():
+        body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
+                                timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
+    provider, separator, model = served.get("served_by", "").partition("/")
+    if not separator or not provider or not model:
+        raise RuntimeError("router did not report the served model")
+    assert_model_allowed(provider, model)
+    choice = body["choices"][0]
+    if choice.get("finish_reason") != "stop":
+        raise RuntimeError("incomplete answer")
+    usage = body.get("usage") or {}
+    return LlmReply(choice["message"]["content"], provider, model,
+                    usage.get("prompt_tokens"), usage.get("completion_tokens"))
+
+
+async def configured_chat(system: str, user: str, shadow: bool = False) -> LlmReply:
+    backend = os.getenv("KB_ANSWER_MODEL_BACKEND", "cloud").strip().lower()
+    if backend == "local_27b":
+        return await local_27b_chat(system, user, shadow=shadow)
+    if backend != "cloud":
+        raise ValueError("invalid KB_ANSWER_MODEL_BACKEND")
+    if shadow:
+        raise shadow_gate.ShadowSkipped()
+    return await cloud_chat(system, user)
+
 
 async def food_kb_retrieve(question: str) -> List[KbDoc]:
     from food_kb.services.knowledge_retriever import get_knowledge_retriever
