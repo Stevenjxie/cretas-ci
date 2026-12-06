@@ -139,9 +139,19 @@ class InventoryInboundSummaryEntryContractTest {
         JsonNode response = execute("最近的入库记录", Map.of());
         LocalDate[] range = finishedRange();
         assertThat(range).containsExactly(today.minusDays(6), today);
-        assertThat(bodyText(response)).contains("默认", "最近 7 天", range[0].toString(), range[1].toString(), "130 kg");
+        assertThat(bodyText(response)).contains(range[0].toString(), range[1].toString(), "130 kg")
+                .doesNotContain("NEED_MORE_INFO");
     }
 
+    @Test
+    void inboundWithoutTimeAtEntryUsesDispatcherDefault() throws Exception {
+        LocalDate today = LocalDate.now();
+        JsonNode response = execute("入库汇总", Map.of());
+        LocalDate[] range = finishedRange();
+        assertThat(range).containsExactly(today.minusDays(6), today);
+        assertThat(bodyText(response)).contains("没说时间，按最近 7 天", range[0].toString(), range[1].toString(), "130 kg")
+                .doesNotContain("NEED_MORE_INFO", "请问要统计哪段时间", "默认按最近 7 天");
+    }
     @Test
     void toolExecuteUsesExplicitDatesWithoutDefaultNotice() throws Exception {
         JsonNode response = runTool(Map.of("startDate", "2026-02-01", "endDate", "2026-02-03"));
@@ -150,6 +160,18 @@ class InventoryInboundSummaryEntryContractTest {
         assertThat(response.at("/data/message").asText()).contains("130 kg").doesNotContain("默认");
     }
 
+    @Test
+    void toolMessageStatesAppliedRangeEvenWhenSummaryOnlyHasTotals() throws Exception {
+        InventoryInboundSummaryService summaryService = mock(InventoryInboundSummaryService.class);
+        when(summaryService.summarize(eq(actor.factoryId()), any(), any(), any()))
+                .thenReturn(Map.of("message", "成品入库 130 kg"));
+        tool = new InventoryInboundSummaryTool(summaryService, factorySettings, Clock.systemUTC());
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "priceView", new PriceFieldResponseAdvice());
+        JsonNode response = runTool(Map.of("startDate", "2026-02-01", "endDate", "2026-02-03"));
+        assertThat(response.path("success").asBoolean()).isTrue();
+        assertThat(response.at("/data/message").asText()).contains("2026-02-01", "2026-02-03", "130 kg");
+    }
     @Test
     void toolExecuteDefaultsUsingFactoryDateAndStatesRange() throws Exception {
         FactorySettings settings = new FactorySettings();

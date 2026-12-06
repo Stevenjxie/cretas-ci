@@ -56,7 +56,7 @@ public class InventoryInboundSummaryTool extends AbstractBusinessTool {
         properties.put("startDate", TimeRangeFilter.dateProperty("入库时间开始（含）"));
         properties.put("endDate", TimeRangeFilter.dateProperty("入库时间结束（含）"));
         properties.put("inboundType", inboundType);
-        return Map.of("type", "object", "properties", properties, "required", getRequiredParameters());
+        return Map.of("type", "object", "properties", properties, TimeRangeFilter.DEFAULT_RECENT_DAYS, 7, "required", getRequiredParameters());
     }
 
     @Override
@@ -115,6 +115,8 @@ public class InventoryInboundSummaryTool extends AbstractBusinessTool {
         Map<String, Object> result = new LinkedHashMap<>(inboundSummaryService.summarize(factoryId, from, to, scope));
         if (defaultWindow) {
             result.put("message", "默认按最近 7 天（" + from + " 至 " + to + "）统计。\n" + result.get("message"));
+        } else if (!Boolean.TRUE.equals(params.get(TimeRangeFilter.DEFAULT_WINDOW))) {
+            result.put("message", "统计区间 " + from + " 至 " + to + "。\n" + result.get("message"));
         }
         result.put(TimeRangeFilter.APPLIED, Map.of("from", from.toString(), "to", to.toString()));
         return result;
