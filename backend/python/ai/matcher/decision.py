@@ -22,6 +22,8 @@ import asyncio
 import json
 import logging
 import math
+import os
+from contextvars import ContextVar
 import random
 import re
 from enum import Enum
@@ -380,6 +382,9 @@ class RequestPurpose(str, Enum):
     UNRESOLVED = "UNRESOLVED"
 
 
+PURPOSE_LABEL_ALIASES = {"CLARIFY": "UNRESOLVED", "NEED_CLARIFY": "UNRESOLVED"}
+PURPOSE_PARSE = ContextVar("purpose_parse", default="fail")
+
 PURPOSE_OPTIONS = (
     "CURRENT=请求查询现有业务事实/状态或实际办理操作，含委婉请求和已明确要办但缺参数的情况；"
     "CONSULTATION=要方法、建议、知识、解释原因或分析趋势，不是查询一个现有指标或要求执行操作；"
@@ -424,6 +429,7 @@ def _unfenced(content: str) -> str:
 
 def parse_request_purpose(content: str, write_options: Optional[Dict[str, str]] = None
                           ) -> Optional[Union[RequestPurpose, WriteRequest]]:
+    PURPOSE_PARSE.set("fail")
     try:
         value = json.loads(_unfenced(content))
         if not isinstance(value, dict):
@@ -431,12 +437,23 @@ def parse_request_purpose(content: str, write_options: Optional[Dict[str, str]] 
         if set(value) <= {"purpose", "write_intent_code"}:
             write = _write_request(value, write_options)
             if write is not None:
+                PURPOSE_PARSE.set("strict")
                 return write
         keys = set(value)
         if write_options is not None and value.get("write_intent_code", "absent") is None:
             # 带写操作目录的轮次, 非写请求附带 "write_intent_code": null 与只有 purpose 等价; 其余多余字段照旧无效。
             keys.discard("write_intent_code")
-        return RequestPurpose(value["purpose"]) if keys == {"purpose"} else None
+        if keys != {"purpose"} or not isinstance(value.get("purpose"), str):
+            return None
+        label = value["purpose"]
+        if os.getenv("REQUEST_PURPOSE_LABEL_ALIAS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"):
+            alias = PURPOSE_LABEL_ALIASES.get(label.strip().upper())
+            if alias is not None:
+                PURPOSE_PARSE.set("alias")
+                return RequestPurpose(alias)
+        result = RequestPurpose(label)
+        PURPOSE_PARSE.set("strict")
+        return result
     except (ValueError, TypeError):
         return None
 
@@ -448,7 +465,8 @@ def build_purpose_messages(query: str, role: Optional[str],
               "礼貌、委婉和间接表达的实际办理请求仍是 CURRENT；已经确定办理意愿但缺少业务参数也仍是 CURRENT。"
               "只有对象和事情都清楚，且只是讲述已完成的事或致谢，才不是再次办理。"
               "简短状态回复若没有可用上文、无法判断在说哪件事，属于 UNRESOLVED，不能认定为单纯汇报。"
-              "只输出 JSON，默认只有 purpose 字段：" + PURPOSE_OPTIONS + _write_purpose_options(write_options))
+              "只输出 JSON，默认只有 purpose 字段：" + PURPOSE_OPTIONS + _write_purpose_options(write_options) +
+              "只允许使用上述列出的目的值，需要澄清时使用 UNRESOLVED。")
     return [{"role":"system", "content":system},
             {"role":"user", "content":f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
 
@@ -662,6 +680,7 @@ class DecisionMatcher:
         The function chooser owns reads and its explicit no-action decision.
         This independent signal can restrict writes and protect no-signal fallback.
         """
+        PURPOSE_PARSE.set("fail")
         def valid(content):
             return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
         if write_options is None:
@@ -670,6 +689,7 @@ class DecisionMatcher:
             # 选择题形状装不下 ⇒ 直接走 DECISION 链。动作 / 先问判断题仍只走 logprobs 链 (HOTFIX2)。
             purpose = await self._request_purpose_workspace(query, role, history)
             if purpose is not None:
+                PURPOSE_PARSE.set("strict")
                 return purpose
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
                    "max_tokens": 64 if write_options is not None else 32}
@@ -678,6 +698,7 @@ class DecisionMatcher:
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             return parse_request_purpose(content, write_options)
         except Exception as ex:  # noqa: BLE001
+            PURPOSE_PARSE.set("fail")
             logger.warning("request purpose unavailable: %s",str(ex)[:200])
             return None
 

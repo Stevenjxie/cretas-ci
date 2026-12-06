@@ -220,8 +220,9 @@ def _log_decision(request, body, result, detail):
              'CLARIFY_CANDIDATES' if getattr(result, 'requiresConfirmation', False) and returned else
              'CLARIFY' if getattr(result, 'requiresConfirmation', False) else
              'EXECUTE' if getattr(result, 'bestMatch', None) is not None else 'NONE')
-    logger.info('intent_decision_result corr=%s factory=%s purpose=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s final=%s returned_cands=[%s] history_turns=%s',
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s final=%s returned_cands=[%s] history_turns=%s',
                 token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
+                detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
                 number(b_probs.get('__NONE__')), number(b_probs.get('__CLARIFY__')), number(detail.get('clarify_a')),
                 token(detail.get('fallback_outcome')), token(detail.get('fallback_intent')),
