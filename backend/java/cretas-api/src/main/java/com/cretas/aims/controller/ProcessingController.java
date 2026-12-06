@@ -21,6 +21,7 @@ import com.cretas.aims.service.quality.InspectionStageService;
 import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.repository.QualityInspectionRepository;
 import com.cretas.aims.security.ActorIdentityGuard;
+import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.service.AIEnterpriseService;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.ProcessingService;
@@ -58,9 +59,6 @@ import com.cretas.aims.util.ErrorSanitizer;
 @Tag(name = "生产加工管理")
 @RequireModule("production_plan")
 public class ProcessingController {
-
-    private static final String QUALITY_READ = "quality:read";
-    private static final String QUALITY_READ_WRITE = "quality:read_write";
 
     private final ProcessingService processingService;
     private final MobileService mobileService;
@@ -480,7 +478,7 @@ public class ProcessingController {
     /**
      * 获取质检记录
      */
-    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/inspections")
     @Operation(summary = "获取质检记录", description = "分页获取质检记录")
     public ApiResponse<PageResponse<Map<String, Object>>> getInspections(
@@ -504,7 +502,7 @@ public class ProcessingController {
                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateFrom,
                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateTo) {}
 
-    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping(value = "/quality/inspections", params = "stage")
     public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsByStage(
             @PathVariable String factoryId, @ModelAttribute StageListQuery query,
@@ -513,7 +511,7 @@ public class ProcessingController {
                 query.keyword(), query.batchNos(), query.dateFrom(), query.dateTo(), stage, includeStageCounts);
     }
 
-    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping(value = "/quality/inspections", params = {"!stage", "includeStageCounts=true"})
     public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsWithStageCounts(
             @PathVariable String factoryId, @ModelAttribute StageListQuery query) {
@@ -564,7 +562,7 @@ public class ProcessingController {
     /**
      * 获取质检详情
      */
-    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/inspections/{inspectionId}")
     @Operation(summary = "获取质检详情", description = "根据ID获取质检记录详情")
     public ApiResponse<Map<String, Object>> getInspectionById(
@@ -578,6 +576,7 @@ public class ProcessingController {
     /**
      * 获取质量统计
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/statistics")
     @Operation(summary = "质量统计", description = "获取质量统计数据")
     public ApiResponse<Map<String, Object>> getQualityStatistics(
@@ -594,6 +593,7 @@ public class ProcessingController {
     /**
      * 获取质量趋势
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/trends")
     @Operation(summary = "质量趋势", description = "获取质量趋势分析")
     public ApiResponse<List<Map<String, Object>>> getQualityTrends(
@@ -776,6 +776,7 @@ public class ProcessingController {
     /**
      * 获取待审批列表
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/approvals/pending")
     @Operation(summary = "待审批列表", description = "获取质检特批待审批列表")
     public ApiResponse<List<SpecialApprovalDTO>> getPendingApprovals(
@@ -788,6 +789,7 @@ public class ProcessingController {
     /**
      * 获取审批详情
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/approvals/{approvalId}")
     @Operation(summary = "审批详情", description = "获取特批申请详情")
     public ApiResponse<SpecialApprovalDTO> getApprovalById(
@@ -831,6 +833,7 @@ public class ProcessingController {
     /**
      * 获取我的申请记录
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/approvals/my-requests")
     @Operation(summary = "我的申请", description = "获取当前用户的特批申请记录")
     public ApiResponse<List<SpecialApprovalDTO>> getMyRequests(
@@ -862,6 +865,7 @@ public class ProcessingController {
     /**
      * 获取我的审批记录
      */
+    @RequirePermission({QualityReadAccess.READ, QualityReadAccess.READ_WRITE})
     @GetMapping("/quality/approvals/my-decisions")
     @Operation(summary = "我的审批", description = "获取当前用户处理过的审批记录")
     public ApiResponse<List<SpecialApprovalDTO>> getMyApprovals(
