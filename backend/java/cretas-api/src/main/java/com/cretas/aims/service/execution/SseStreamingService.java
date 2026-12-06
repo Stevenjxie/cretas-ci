@@ -873,11 +873,11 @@ public class SseStreamingService {
                     }
                     streamTerminalResponse(emitter, clarification, startTime);
                 } else {
-                    if (!negationVetoWrite
-                            && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                    boolean[] kbAttempted = {false};
+                    if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
                             && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                                    userInput, matchResult.getQuestionType(), startTime)) {
+                                    userInput, matchResult.getQuestionType(), startTime, kbAttempted, false)) {
                         return;
                     }
                     if (!negationVetoWrite && turnSteps != null
@@ -893,7 +893,7 @@ public class SseStreamingService {
                     if (IntentTurnSharedSteps.answersGeneralQuestionDirectly(matchResult, userInput)) {
                         streamConversationalResponse(emitter, factoryId, userId, userRole,
                                 request.getSessionId(), userInput, matchResult.getQuestionType(),
-                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation);
+                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation, kbAttempted);
                     } else {
                         IntentExecuteResponse noMatchResponse = buildNoMatchResponseForStream(matchResult, factoryId);
                         sendSseEvent(emitter, "result", noMatchResponse);
@@ -2211,10 +2211,11 @@ public class SseStreamingService {
     /** Strict ON check precedes all early GENERAL routing; false means explicit no-hit or disabled. */
     private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                      String sessionId, String userInput, QuestionType questionType,
-                                     long startTime) throws IOException {
+                                     long startTime, boolean[] kbAttempted, boolean forceOn) throws IOException {
         if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) return false;
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
-        if (kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
+        if (!forceOn && kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
+        kbAttempted[0] = true;
         var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
         var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
                 : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
@@ -2242,7 +2243,8 @@ public class SseStreamingService {
                                                String userInput, QuestionType questionType,
                                                Boolean enableThinking, Integer thinkingBudget,
                                                long startTime,
-                                               com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation) throws IOException {
+                                               com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation,
+                                               boolean[] kbAttempted) throws IOException {
         if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
@@ -2251,7 +2253,9 @@ public class SseStreamingService {
         // 到这里「是通用问答」已由决策层判完; 这里只按开关 ai.llm-path.kb 选新旧路径, 不看句子内容
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         var mode = kbAnswerPath.mode(factoryId, entry);
-        // ON is handled earlier in strictKbAnswered.
+        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !kbAttempted[0]
+                && strictKbAnswered(emitter, factoryId, userId, userRole, sessionId, userInput,
+                        questionType, startTime, kbAttempted, true)) return;
         if (mode != com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);

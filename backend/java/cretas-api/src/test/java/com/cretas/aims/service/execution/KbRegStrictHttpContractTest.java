@@ -75,6 +75,15 @@ class KbRegStrictHttpContractTest {
     }
 
     @Test
+    void vetoWriteAndSwitchChangeRespectStrictKbOnBothEntries() throws Exception {
+        for (boolean stream : new boolean[]{false, true}) {
+            for (String scenario : new String[]{"veto_hit", "veto_nohit", "veto_switch_hit", "switch_hit"}) {
+                run("F007", "viewer", stream, scenario);
+            }
+        }
+    }
+
+    @Test
     void realClientTimeoutDoesNotFallBack() throws Exception {
         run("F006", "viewer", false, "timeout");
     }
@@ -90,7 +99,7 @@ class KbRegStrictHttpContractTest {
                 try { Thread.sleep(66_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
             String body = switch (scenario) {
-                case "hit", "gb_hit", "law_hit", "analysis_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
+                case "hit", "gb_hit", "law_hit", "analysis_hit", "veto_hit", "veto_switch_hit", "switch_hit", "confirmation", "rejected" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
                 case "insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
@@ -129,13 +138,18 @@ class KbRegStrictHttpContractTest {
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
+            String input = scenario.startsWith("veto_") ? "不用登记，食品安全法规定召回要多久"
+                    : scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
                     : scenario.equals("law_hit") ? "食品安全法规定召回要多久"
                     : scenario.equals("analysis_hit") ? "生产情况的法规规定是什么"
                     : scenario.equals("standard_nohit") ? "这个标准是什么"
                     : scenario.equals("refused") ? "GB 2760 规定是什么"
                     : scenario.equals("boss_nohit") ? "这个月我们厂毛利多少"
                     : scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
+            if (scenario.startsWith("veto_")) {
+                when(h.preprocessor.detectNegationVeto(eq(input), any()))
+                        .thenReturn(com.cretas.aims.service.QueryPreprocessorService.NegationKind.VETO_WRITE);
+            }
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
                     .matchMethod(scenario.equals("rejected") ? IntentMatchResult.MatchMethod.REJECTED : IntentMatchResult.MatchMethod.NONE).confidence(0.0)
                     .requiresConfirmation(scenario.equals("confirmation"))
@@ -169,6 +183,15 @@ class KbRegStrictHttpContractTest {
             var http = new OkHttpClient();
             var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") ? "off" : "on", ""),
                     new KbAnswerClient(url, "test", http, mapper), mapper);
+            if (scenario.equals("switch_hit")) {
+                kb = spy(kb);
+                doReturn(KbAnswerMode.OFF, KbAnswerMode.ON).when(kb).mode(anyString(), anyString());
+            } else if (scenario.equals("veto_switch_hit")) {
+                kb = spy(kb);
+                doAnswer(invocation -> java.util.Arrays.stream(Thread.currentThread().getStackTrace())
+                        .anyMatch(frame -> frame.getMethodName().equals("strictKbAnswered"))
+                        ? KbAnswerMode.ON : KbAnswerMode.OFF).when(kb).mode(anyString(), anyString());
+            }
             ReflectionTestUtils.setField(h.sse, "kbAnswerPath", kb);
             ReflectionTestUtils.setField(h.sse, "f006BossQuestionClient",
                     new F006BossQuestionClient(url, "test", true, http, mapper));
@@ -199,11 +222,12 @@ class KbRegStrictHttpContractTest {
                 assertThat(miniCalls.get()).isZero();
             } else if (scenario.equals("confirmation") || scenario.equals("rejected")) {
                 assertThat(output).contains("NEED_CLARIFICATION", scenario.equals("confirmation") ? "请确认您的问题" : "请确认是否取消")
-                        .doesNotContain("无法确认");
+                        .doesNotContain("无法确认", "法规答案");
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
             } else if (role.equals("viewer")) {
                 assertThat(legacyCalls.get()).isEqualTo(1);
+                if (scenario.equals("veto_nohit")) assertThat(output).contains(LEGACY);
             } else {
                 assertThat(miniCalls.get()).isEqualTo(1);
                 assertThat(legacyCalls.get()).isZero();
