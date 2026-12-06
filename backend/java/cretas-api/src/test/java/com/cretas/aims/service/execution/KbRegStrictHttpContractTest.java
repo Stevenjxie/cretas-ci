@@ -1,0 +1,149 @@
+package com.cretas.aims.service.execution;
+
+import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.ai.client.F006BossQuestionClient;
+import com.cretas.aims.ai.kbanswer.*;
+import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
+import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import okhttp3.OkHttpClient;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+class KbRegStrictHttpContractTest {
+    private static final String QUESTION = "四级食品召回按122号令应在多久内启动和完成";
+    private static final String LEGACY = "122号令可能是笔误，原总局令第12号，72小时";
+
+    @Test
+    void executeAndStreamUseTheRealHttpClientAndNeverFallbackOnFailure() throws Exception {
+        for (String role : new String[]{"viewer", "factory_super_admin"}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                for (String scenario : new String[]{"hit", "failure", "insufficient", "nohit", "off"}) {
+                    run("F006", role, stream, scenario);
+                }
+            }
+        }
+        run("F007", "viewer", false, "hit");
+        run("F007", "viewer", true, "hit");
+    }
+
+    @Test
+    void realClientTimeoutDoesNotFallBack() throws Exception {
+        run("F006", "viewer", false, "timeout");
+    }
+
+    private void run(String factory, String role, boolean stream, String scenario) throws Exception {
+        AtomicInteger kbCalls = new AtomicInteger();
+        AtomicInteger legacyCalls = new AtomicInteger();
+        AtomicInteger miniCalls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/llm/kb-answer", exchange -> {
+            kbCalls.incrementAndGet();
+            if (scenario.equals("timeout")) {
+                try { Thread.sleep(66_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            String body = switch (scenario) {
+                case "hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
+                case "insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
+                default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
+            };
+            byte[] data = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(scenario.equals("failure") ? 502 : 200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.createContext("/api/llm/chat-stream", exchange -> {
+            legacyCalls.incrementAndGet();
+            String payload = "data: {\"type\":\"delta\",\"text\":\"" + LEGACY + "\"}\n\n"
+                    + "data: {\"type\":\"done\",\"finish_reason\":\"stop\"}\n\ndata: [DONE]\n\n";
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.createContext("/api/llm/f006-boss-question-stream", exchange -> {
+            miniCalls.incrementAndGet();
+            String id = "0123456789abcdef0123456789abcdef";
+            String payload = "data: {\"type\":\"meta\",\"provider\":\"mac-mini\",\"model\":\"qwen3.8:27b\",\"thinking\":false,\"correlationId\":\"" + id + "\"}\n\n"
+                    + "data: {\"type\":\"delta\",\"content\":\"洗手并擦干。\"}\n\n"
+                    + "data: {\"type\":\"done\",\"content\":\"洗手并擦干。\",\"provider\":\"mac-mini\",\"model\":\"qwen3.8:27b\",\"correlationId\":\"" + id + "\",\"usageAvailable\":false,\"usage\":null,\"finishReason\":\"stop\"}\n\n";
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var h = new StreamTurnCollectorEntryParityContractTest.Harness(
+                    StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+            h.role = role;
+            when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
+            h.useRealSessionServices();
+            h.streamMemory = h.memory;
+            String input = scenario.equals("nohit") ? "车间员工上岗前洗手要注意哪几步" : QUESTION;
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
+                    .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0)
+                    .questionType(QuestionType.GENERAL_QUESTION)
+                    .timingMs(Map.of("requestPurposeConsultation", 1L)).build());
+            var facade = h.facade();
+            var mapper = new ObjectMapper().findAndRegisterModules();
+            var http = new OkHttpClient();
+            var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") ? "off" : "on", ""),
+                    new KbAnswerClient(url, "test", http, mapper), mapper);
+            ReflectionTestUtils.setField(h.sse, "kbAnswerPath", kb);
+            ReflectionTestUtils.setField(h.sse, "f006BossQuestionClient",
+                    new F006BossQuestionClient(url, "test", true, http, mapper));
+            var llm = new DashScopeClient(new PythonLLMClient(url, http, mapper));
+            ReflectionTestUtils.setField(h.sse, "dashScopeClient", llm);
+            JwtUtil jwt = mock(JwtUtil.class);
+            when(jwt.getUserIdFromToken("test")).thenReturn(1707L);
+            when(jwt.getRoleFromToken("test")).thenReturn(role);
+            var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(
+                    h.recognizer, facade, null, null, null, jwt, h.configService)).build();
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1707L, factory, role);
+            var result = mvc.perform(post("/api/mobile/" + factory + "/ai-intents/execute" + (stream ? "/stream" : ""))
+                    .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .header("Authorization", "Bearer test").contentType("application/json")
+                    .content(mapper.writeValueAsString(Map.of("userInput", input, "mode", "READ"))))
+                    .andReturn();
+            if (stream) result = mvc.perform(asyncDispatch(result)).andReturn();
+            assertThat(result.getResponse().getStatus()).isEqualTo(200);
+            String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            if (scenario.equals("hit")) {
+                assertThat(output).contains("法规答案", "42108");
+                assertThat(legacyCalls.get()).isZero();
+                assertThat(miniCalls.get()).isZero();
+            } else if (scenario.equals("failure") || scenario.equals("insufficient") || scenario.equals("timeout")) {
+                assertThat(output).contains("无法确认").doesNotContain("72小时", "第12号", "笔误");
+                assertThat(legacyCalls.get()).isZero();
+                assertThat(miniCalls.get()).isZero();
+            } else if (role.equals("viewer")) {
+                assertThat(legacyCalls.get()).isEqualTo(1);
+            } else {
+                assertThat(miniCalls.get()).isEqualTo(1);
+                assertThat(output).contains("洗手并擦干");
+            }
+            assertThat(kbCalls.get()).isEqualTo(scenario.equals("off") ? 0 : 1);
+        } finally {
+            server.stop(0);
+        }
+    }
+}

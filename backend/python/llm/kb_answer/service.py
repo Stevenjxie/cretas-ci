@@ -164,7 +164,8 @@ async def food_kb_retrieve(question: str) -> List[KbDoc]:
     retriever = get_knowledge_retriever()
     if not retriever.is_ready():
         raise RuntimeError("knowledge retriever not ready")
-    rows = await retriever.retrieve(query=question, top_k=TOP_K)
+    rows = await retriever.retrieve(query=question, top_k=TOP_K, similarity_threshold=0.55,
+                                    public_regulations_only=True)
     return [KbDoc(id=int(r.id), title=r.title or "", content=r.content or "", source=r.source or "")
             for r in rows if r.id is not None]
 
@@ -210,7 +211,7 @@ async def local_27b_chat(system: str, user: str, shadow: bool = False) -> LlmRep
     """本地 27B 一次调用 (与 F006 老板问答同一把锁、同一个主机租约)。
 
     shadow=True: 抢不到锁/租约就跳过 (ShadowSkipped), 不排队; 持有期间被真实请求要求让路 (ShadowPreempted)。
-    shadow=False (on 模式主路径): 遇忙先请影子让路; 仍忙才报忙, Java 回旧路径。
+    shadow=False (on 模式主路径): 遇忙先请影子让路; 仍忙则报忙，Java 返回无法确认。
     """
     from llm import f006_mini_provider as mini
     from llm.f006_mini_lease import MiniBusy, acquire_host_lease

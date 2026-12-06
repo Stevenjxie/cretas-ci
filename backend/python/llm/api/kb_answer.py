@@ -40,7 +40,7 @@ async def kb_answer(body: KbQuestion, request: Request):
     except shadow_gate.ShadowPreempted as exc:
         raise HTTPException(status_code=409, detail="shadow preempted",
                             headers={"X-Kb-Outcome": "preempted"}) from exc
-    except Exception as exc:  # 检索器未就绪 / 本地模型忙或连不上: 502, Java 回旧路径
+    except Exception as exc:  # 检索器未就绪 / 本地模型忙或连不上: 502, Java 返回无法确认
         logger.warning("kb_answer failed reason=%s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="kb answer unavailable") from exc
     logger.info("kb_answer hit=%s grounded=%s reason=%s model=%s retrieval_ms=%s llm_ms=%s",

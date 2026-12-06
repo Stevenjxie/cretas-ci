@@ -117,6 +117,38 @@ def test_route_is_internal_only_and_registered():
     assert TestClient(app).post("/api/llm/kb-answer", json={"question": "x"}).status_code == 401
 
 
+def test_endpoint_uses_public_regulation_threshold_and_reports_no_hit(monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from food_kb.services import knowledge_retriever
+    from llm.api.kb_answer import router
+
+    calls = []
+
+    class Retriever:
+        def is_ready(self):
+            return True
+
+        async def retrieve(self, **kwargs):
+            calls.append(kwargs)
+            return []
+
+    monkeypatch.setattr(knowledge_retriever, "get_knowledge_retriever", lambda: Retriever())
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def internal(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+
+    app.include_router(router, prefix="/api/llm")
+    response = TestClient(app).post("/api/llm/kb-answer", json={"question": "普通问题"})
+    assert response.status_code == 200
+    assert response.json()["reason"] == "no_hits"
+    assert calls == [{"query": "普通问题", "top_k": 5, "similarity_threshold": 0.55,
+                      "public_regulations_only": True}]
+
+
 # ── N1 / N2: 数字校验 (中文数字、负号、数字+单位、方括号) ──
 
 COLD_DOC = KbDoc(id=103, title="冷链运输温度要求", content="冷冻食品运输温度应不高于-18℃，冷藏食品为0-4℃；保质期三十天。")

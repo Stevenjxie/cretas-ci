@@ -15,7 +15,7 @@ import java.nio.file.Path;
 /**
  * {@code ai.llm-path.kb = off|shadow|on}, 按工厂、按入口, 热更新 (不发版)。
  *
- * <p>全局默认来自属性 {@code ai.llm-path.kb} (缺省 off: 影子让路未在真实 27B 实测前不默认开, 按工厂在配置文件里开 shadow)。覆盖写在 JSON 文件
+ * <p>全局默认来自属性 {@code ai.llm-path.kb} (缺省 on)。覆盖写在 JSON 文件
  * ({@code ai.llm-path.config-file}), 每次取值时看文件修改时间, 变了才重读:
  * <pre>{"kb": {"default": "shadow",
  *            "factories": {"F006": {"default": "on", "execute": "off"}}}}</pre>
@@ -33,9 +33,9 @@ public class KbAnswerSwitch {
     private JsonNode kbNode = null;
 
     @Autowired
-    public KbAnswerSwitch(@Value("${ai.llm-path.kb:off}") String property,
+    public KbAnswerSwitch(@Value("${ai.llm-path.kb:on}") String property,
                           @Value("${ai.llm-path.config-file:}") String configFile) {
-        this.propertyDefault = KbAnswerMode.parse(property, KbAnswerMode.OFF);
+        this.propertyDefault = KbAnswerMode.parse(property, KbAnswerMode.ON);
         this.file = configFile == null || configFile.isBlank() ? null : Path.of(configFile);
     }
 

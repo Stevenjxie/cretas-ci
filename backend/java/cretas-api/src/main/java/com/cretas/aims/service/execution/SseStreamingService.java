@@ -2220,25 +2220,30 @@ public class SseStreamingService {
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
             return;
         }
-        // 问题里的号码 / 人名 / 公司名换代号再发给新路径; 脱敏不了就不发 (on 回旧路径, shadow 跳过)
+        // 问题里的号码 / 人名 / 公司名换代号再发给新路径；脱敏不了时 on 拒答，shadow 跳过。
         var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
-        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !redacted.refused()) {
-            var answer = kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
-            if (answer.isPresent()) {
-                String content = redacted.restore(answer.get().answer());
+        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) {
+            var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
+                    : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
+            if (answer.isEmpty() || answer.get().hit() || !"no_hits".equals(answer.get().reason())) {
+                var result = answer.orElse(null);
+                boolean supported = result != null && result.hit() && result.grounded()
+                        && result.citations() != null && !result.citations().isEmpty();
+                String content = supported ? redacted.restore(result.answer())
+                        : "法规知识库暂时无法确认，请查阅官方原文。";
                 Map<String, Object> source = new LinkedHashMap<>();
                 source.put("path", "kb-answer");
-                source.put("grounded", answer.get().grounded());
-                source.put("citations", answer.get().citations());
-                source.put("provider", answer.get().provider());
-                source.put("model", answer.get().model());
+                source.put("grounded", supported);
+                source.put("citations", supported ? result.citations() : java.util.List.of());
+                source.put("provider", result == null ? null : result.provider());
+                source.put("model", result == null ? null : result.model());
                 streamTerminalResponse(emitter, IntentExecuteResponse.builder()
                         .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
                         .message(content).formattedText(content)
                         .resultData(source).executedAt(LocalDateTime.now()).build(), startTime);
                 return;
             }
-            // 新路径失败 / 超时: 落到旧路径
+            // 只有检索明确没有公共法规命中，才继续原聊天路径。
         }
         try {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
