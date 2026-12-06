@@ -59,6 +59,9 @@ import com.cretas.aims.util.ErrorSanitizer;
 @RequireModule("production_plan")
 public class ProcessingController {
 
+    private static final String QUALITY_READ = "quality:read";
+    private static final String QUALITY_READ_WRITE = "quality:read_write";
+
     private final ProcessingService processingService;
     private final MobileService mobileService;
     private final AIEnterpriseService aiEnterpriseService;
@@ -477,6 +480,7 @@ public class ProcessingController {
     /**
      * 获取质检记录
      */
+    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
     @GetMapping("/quality/inspections")
     @Operation(summary = "获取质检记录", description = "分页获取质检记录")
     public ApiResponse<PageResponse<Map<String, Object>>> getInspections(
@@ -500,7 +504,7 @@ public class ProcessingController {
                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateFrom,
                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateTo) {}
 
-    @RequirePermission({"quality:read", "quality:read_write"})
+    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
     @GetMapping(value = "/quality/inspections", params = "stage")
     public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsByStage(
             @PathVariable String factoryId, @ModelAttribute StageListQuery query,
@@ -509,7 +513,7 @@ public class ProcessingController {
                 query.keyword(), query.batchNos(), query.dateFrom(), query.dateTo(), stage, includeStageCounts);
     }
 
-    @RequirePermission({"quality:read", "quality:read_write"})
+    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
     @GetMapping(value = "/quality/inspections", params = {"!stage", "includeStageCounts=true"})
     public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsWithStageCounts(
             @PathVariable String factoryId, @ModelAttribute StageListQuery query) {
@@ -560,6 +564,7 @@ public class ProcessingController {
     /**
      * 获取质检详情
      */
+    @RequirePermission({QUALITY_READ, QUALITY_READ_WRITE})
     @GetMapping("/quality/inspections/{inspectionId}")
     @Operation(summary = "获取质检详情", description = "根据ID获取质检记录详情")
     public ApiResponse<Map<String, Object>> getInspectionById(
