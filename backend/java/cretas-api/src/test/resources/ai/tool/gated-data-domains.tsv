@@ -20,7 +20,7 @@ source-individuals	GATE	SourceIndividualRepository	SourceIndividualController#li
 menu-permissions	GATE	UserMenuPermissionRepository	UserMenuPermissionController#list	用户菜单权限只给管理员与权限管理员
 smartbi-config	GATE	SmartBiDictionaryRepository|SmartBiSkillRepository	SmartBIConfigController#listFieldMappings	SmartBI 字典 (字段映射) 在 App 里按 analytics:read 给到; SmartBI 技能同属 SmartBI 配置
 bom	OPEN	BomExpansionService|BomVersionRepository	BomVersionController#getCurrent	BOM 版本与展开在 App 里对工厂用户开放
-shipments	OPEN	ShipmentRecordRepository	ShipmentController#getShipments	出货记录在 App 的出货页对工厂用户开放 (溯源/召回也要用)
+shipments	GATE	ShipmentRecordRepository|ShipmentRecordService	ShipmentController#getShipments	出货记录只给有销售或仓库查看权限的人 (Steve 12-06 选 A)；溯源/召回走各自入口
 devices	OPEN	DahuaDeviceService|DahuaDeviceRepository|IsapiDeviceRepository	DahuaDeviceController#listDevices,IsapiDeviceController#getDevice	摄像头设备在 App 里对工厂用户开放
 scale-protocols	OPEN	ScaleProtocolAdapterService|ScaleProtocolConfigRepository	ScaleProtocolController#getProtocols	秤协议目录在 App 里开放
 lowcode	OPEN	LowcodeComponentDefinitionRepository|LowcodePageConfigRepository	LowcodeController#getPages	低代码页面与组件定义在 App 里开放

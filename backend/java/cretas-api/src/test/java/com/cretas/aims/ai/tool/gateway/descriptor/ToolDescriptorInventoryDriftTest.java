@@ -221,8 +221,8 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-12-01: sku_assemble declares production:read_write | rd:read_write (same gate as
         // ProductTypeController#assembleSku, commit 0c0121765c) → 199 → 200.
         // 2026-12-02 B291: inventory_inbound_summary declares its read permission → 200 → 201.
-        // Four shipment-record readers now declare the shared read gate.
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(205);
+        // Five shipment-record readers now declare the shared read gate.
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(206);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(27);
         assertThat(countOverride(tools, flags -> flags.domainTags())).isEqualTo(41);

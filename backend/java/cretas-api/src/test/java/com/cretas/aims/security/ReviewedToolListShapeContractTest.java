@@ -55,6 +55,7 @@ class ReviewedToolListShapeContractTest {
     static final Actor WAREHOUSE = new Actor("warehouse", 3L, "warehouse_manager", AuthenticatedActorType.FACTORY_USER);
     static final Actor VIEWER = new Actor("viewer", 4L, "viewer", AuthenticatedActorType.FACTORY_USER);
     static final Actor CONFIGURED = new Actor("configured", 5L, "viewer", AuthenticatedActorType.FACTORY_USER);
+    static final Actor SALES = new Actor("sales", 6L, "sales_manager", AuthenticatedActorType.FACTORY_USER);
 
     record Case(String path, String label, String args, String variant) {
         Case(String path) { this(path, "", "{}", ""); }
@@ -117,7 +118,7 @@ class ReviewedToolListShapeContractTest {
 
     @BeforeAll
     static void configure() throws Exception {
-        for (Actor a : List.of(ADMIN, FINANCE, WAREHOUSE, VIEWER, CONFIGURED)) {
+        for (Actor a : List.of(ADMIN, FINANCE, WAREHOUSE, VIEWER, CONFIGURED, SALES)) {
             var user = new User();
             user.setId(a.id());
             user.setFactoryId(FACTORY);
@@ -541,9 +542,9 @@ class ReviewedToolListShapeContractTest {
     }
 
     static Stream<Case> legacyPlatformReads() {
+        // SEC-SHIPMENT-READ-GATE-1206: gated, platform actor fail-closed.
         var paths = Set.of("processing.ProcessingBatchDetail", "crm.SupplierList", "crm.SupplierActive",
-                "crm.SupplierByCategory", "crm.SupplierSearch", "crm.SupplierRanking",
-                "shipment.ShipmentQuery", "shipment.ShipmentByCustomer");
+                "crm.SupplierByCategory", "crm.SupplierSearch", "crm.SupplierRanking");
         return CASES.stream().filter(scenario -> scenario.label().isEmpty() && paths.contains(scenario.path()));
     }
 
@@ -583,5 +584,52 @@ class ReviewedToolListShapeContractTest {
                     .isTrue();
         }
         verify(users, never()).findById(distinctPlatformId);
+    }
+
+    static Stream<Case> shipmentCases() {
+        return CASES.stream().filter(scenario -> scenario.path().startsWith("shipment."));
+    }
+
+    @ParameterizedTest
+    @MethodSource("shipmentCases")
+    void shipmentReadsFailClosedForPlatformAndAllowFactorySales(Case scenario) throws Exception {
+        var tool = create(scenario);
+        String name = tool.getToolName();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getExecutor(name)).thenReturn(Optional.of(tool));
+        when(registry.isToolEnabledForFactory(FACTORY, name)).thenReturn(true);
+        var router = new com.cretas.aims.service.impl.ToolRouterServiceImpl();
+        inject(router, "toolRegistry", registry);
+        inject(router, "objectMapper", mapper);
+        inject(router, "writeGuardService", new WriteGuardService());
+        inject(router, "toolPermissionChain", chain());
+        var selection = com.cretas.aims.service.ToolRouterService.SelectedTools.builder()
+                .tools(List.of(com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder()
+                        .toolName(name).order(0).build())).build();
+        Map<String, Object> context = mapper.readValue(scenario.args(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        context.put("factoryId", FACTORY);
+        context.put("userId", 99L);
+        context.put("userRole", "platform_admin");
+        JsonNode denied;
+        try (var scope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 99L, null, "platform_admin"))) {
+            denied = mapper.valueToTree(router.executeToolChain(selection, context));
+        }
+        JsonNode result = denied.path(name);
+        assertThat(result.path("success").asBoolean()).as("%s: %s", name, denied).isFalse();
+        assertThat(result.toString()).doesNotContain("SH-2180");
+        for (String field : List.of("unitPrice", "totalAmount")) {
+            assertThat(result.findValues(field)).allSatisfy(value -> assertThat(value.isNumber()).isFalse());
+        }
+        verify(users, never()).findById(99L);
+
+        context.put("userId", SALES.id());
+        context.put("userRole", SALES.role());
+        JsonNode allowed;
+        try (var scope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(SALES.type(), SALES.id(), FACTORY, SALES.role()))) {
+            allowed = mapper.valueToTree(router.executeToolChain(selection, context));
+        }
+        assertThat(allowed.path(name).path("success").asBoolean()).as("%s: %s", name, allowed).isTrue();
     }
 }

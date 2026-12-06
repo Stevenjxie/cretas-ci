@@ -169,7 +169,8 @@ class ToolDescriptorCatalogTest {
                 "shipment_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
                 "shipment_by_customer", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
                 "shipment_by_date", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
-                "shipment_stats_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS);
+                "shipment_stats_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
+                "query_transport_line", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS);
         assertThat(catalog.inventory().descriptors())
                 .filteredOn(entry -> entry.provenance() == DescriptorProvenance.LEGACY_INFERRED)
                 .allSatisfy(entry -> {

@@ -41,7 +41,7 @@ class ShipmentRecordReadAccessContractTest {
     private MockMvc mvc;
     private ToolPermissionChain chain;
     private static final List<ToolExecutor> TOOLS = List.of(new ShipmentQueryTool(), new ShipmentByCustomerTool(),
-            new ShipmentByDateTool(), new ShipmentStatsQueryTool());
+            new ShipmentByDateTool(), new ShipmentStatsQueryTool(), new QueryTransportLineTool());
 
     @BeforeEach
     void setup() {

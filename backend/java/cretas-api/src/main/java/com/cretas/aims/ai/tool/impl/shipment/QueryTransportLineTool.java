@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.shipment;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ShipmentRecord;
+import com.cretas.aims.security.ShipmentRecordReadAccess;
 import com.cretas.aims.service.ShipmentRecordService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,11 @@ public class QueryTransportLineTool extends AbstractBusinessTool {
 
     @Autowired
     private ShipmentRecordService shipmentRecordService;
+
+    @Override
+    public Set<String> getRequiredPermissions() {
+        return ShipmentRecordReadAccess.PERMISSIONS;
+    }
 
     @Override
     public String getToolName() {
