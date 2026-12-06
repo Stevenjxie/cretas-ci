@@ -102,7 +102,19 @@ public class SseStreamingService {
         @Override
         public void execute(Runnable work) {
             // AI-LLM-TOOLS-P01-1130 INT: tools / model calls on this worker go into the submitter's turn
-            Runnable traced = com.cretas.aims.ai.audit.AiTurnContext.propagate(work);
+            String correlationId = org.slf4j.MDC.get("correlationId");
+            Runnable correlated = () -> {
+                String previous = org.slf4j.MDC.get("correlationId");
+                try {
+                    if (correlationId == null) org.slf4j.MDC.remove("correlationId");
+                    else org.slf4j.MDC.put("correlationId", correlationId);
+                    work.run();
+                } finally {
+                    if (previous == null) org.slf4j.MDC.remove("correlationId");
+                    else org.slf4j.MDC.put("correlationId", previous);
+                }
+            };
+            Runnable traced = com.cretas.aims.ai.audit.AiTurnContext.propagate(correlated);
             super.execute(arApAmountAccess == null ? traced : arApAmountAccess.capture(traced));
         }
     }

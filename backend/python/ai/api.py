@@ -196,6 +196,38 @@ def attach_decision_trace(result, trace) -> None:
         logger.debug("attach decision trace failed", exc_info=True)
 
 
+def _log_decision(request, body, result, detail):
+    """Log only bounded identifiers and numeric model output, never request text."""
+    import math
+    import re
+
+    def token(value):
+        value = str(value or '-')
+        return value if re.fullmatch(r'[A-Za-z0-9_-]{1,80}', value) else '-'
+
+    def number(value):
+        return ('%.4f' % value) if isinstance(value, (int, float)) and math.isfinite(value) else '-'
+
+    detail = detail or {}
+    probs = detail.get('probabilities') or {}
+    b_probs = probs if detail.get('b_available') else {}
+    ranked = sorted(((token(k), v) for k, v in b_probs.items()
+                     if k not in ('__NONE__', '__CLARIFY__', '__ASK__', '__ASK_UNAVAILABLE__') and token(k) != '-'
+                     and isinstance(v, (int, float)) and math.isfinite(v)), key=lambda x: -x[1])[:5]
+    candidates = getattr(result, 'topCandidates', None) or []
+    returned = [token(getattr(c, 'intentCode', None)) for c in candidates]
+    final = ('NONE' if result is None else
+             'CLARIFY_CANDIDATES' if getattr(result, 'requiresConfirmation', False) and returned else
+             'CLARIFY' if getattr(result, 'requiresConfirmation', False) else
+             'EXECUTE' if getattr(result, 'bestMatch', None) is not None else 'NONE')
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s final=%s returned_cands=[%s] history_turns=%s',
+                token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
+                len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
+                number(b_probs.get('__NONE__')), number(b_probs.get('__CLARIFY__')), number(detail.get('clarify_a')),
+                token(detail.get('fallback_outcome')), token(detail.get('fallback_intent')),
+                detail.get('gate', 'not_evaluated'), int(detail.get('f2_prime', 0)), final, ','.join(returned), len(body.history or []))
+
+
 # ======================================================================
 # POST /api/ai/intent/match
 # ======================================================================
@@ -234,6 +266,7 @@ async def match_intent(request: Request, body: IntentMatchRequest):
             403,
         )
 
+    trace = {}
     try:
         # _do_match is the mockable seam — handles orchestrator resolution
         # + DB read + match. Tests patch `ai.api._do_match` directly to
@@ -245,12 +278,22 @@ async def match_intent(request: Request, body: IntentMatchRequest):
         if level is not None:
             trace["aiLevel"] = level
         result = await _do_match(request, body)
+        detail = trace.pop('_decision_log', None)
         attach_decision_trace(result, trace)
-        return ApiResponse.ok(
+        response = ApiResponse.ok(
             data=result.model_dump(mode="json"),
             message="OK",
         ).model_dump()
+        try:
+            _log_decision(request, body, result, detail)
+        except Exception:  # logging must never change the decision
+            logger.warning('intent decision logging failed')
+        return response
     except Exception:  # pragma: no cover — defensive top-level handler
+        try:
+            _log_decision(request, body, None, trace.pop('_decision_log', None))
+        except Exception:
+            logger.warning('intent decision logging failed')
         logger.exception("Intent match failed for query=%r factory=%s",
                          body.query[:80], body.factoryId)
         return _err("INTERNAL_ERROR", "Intent matching failed", 500)
