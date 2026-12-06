@@ -437,6 +437,35 @@ def run_case(http: Http, token: str, case: Dict[str, Any], entry: str) -> Dict[s
             "final_status": turns[-1]["status"] if turns else None, "turns": turns}
 
 
+def check_intent_gate(http: Http, token: str, role: str, gate: dict, rec: dict) -> None:
+    """Verify configuration and this turn's runtime denial; legacy role lookup is informational.
+
+    The /permission endpoint checks the legacy role list, not requiredPermission
+    or the runtime IntentPermissionGate, so its answer cannot decide this gate.
+    """
+    intent = gate["intent"]
+    path = f"/api/mobile/{FACTORY_ID}/ai-intents/{intent}"
+    try:
+        code, config = http.json("GET", path, token=token)
+        data = config.get("data") or {}
+        gate_ok = (code == 200 and config.get("success") is True
+                   and data.get("requiredPermission") == gate["permission"]
+                   and rec.get("final_status") == "NO_PERMISSION"
+                   and rec.get("final_intent") == intent)
+    except Exception:
+        gate_ok = False
+    try:
+        query = urllib.parse.urlencode({"userRole": role})
+        code, response = http.json("GET", path + "/permission?" + query, token=token)
+        rec["legacy_role_check"] = {"http": code, "success": response.get("success"),
+                                    "hasPermission": (response.get("data") or {}).get("hasPermission")}
+    except Exception:
+        rec["legacy_role_check"] = {"error": "unavailable"}
+    if not gate_ok:
+        rec["result"] = FAIL
+        rec["problems"] = (rec.get("problems") or []) + ["意图权限门配置或账号拒绝未得到验证"]
+
+
 # ───────────────────────────── 写入真跑 ─────────────────────────────
 
 def _wechat_list(http: Http, token: str, customer_id: str) -> List[Dict[str, Any]]:
@@ -747,27 +776,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 rec = run_case(http, accounts[acct]["token"], case, entry)
                 gate = case.get("required_intent_gate")
                 if gate:
-                    intent = gate["intent"]
-                    token = accounts[acct]["token"]
-                    role = accounts[acct]["role"]
-                    try:
-                        path = f"/api/mobile/{FACTORY_ID}/ai-intents/{intent}"
-                        config_code, config = http.json("GET", path, token=token)
-                        role_query = urllib.parse.urlencode({"userRole": role})
-                        permission_code, permission = http.json("GET", path + "/permission?" + role_query, token=token)
-                        config_data = config.get("data") or {}
-                        permission_data = permission.get("data") or {}
-                        gate_ok = (config_code == 200 and config.get("success") is True
-                                   and config_data.get("requiredPermission") == gate["permission"]
-                                   and permission_code == 200 and permission.get("success") is True
-                                   and permission_data.get("intentCode") == intent
-                                   and permission_data.get("userRole") == role
-                                   and permission_data.get("hasPermission") is False)
-                    except Exception:
-                        gate_ok = False
-                    if not gate_ok:
-                        rec["result"] = FAIL
-                        rec["problems"] = (rec.get("problems") or []) + ["意图权限门配置或账号拒绝未得到验证"]
+                    check_intent_gate(http, accounts[acct]["token"], accounts[acct]["role"], gate, rec)
                 rec["account"] = accounts[acct]["username"]
                 per_entry[entry] = rec
                 emit(rec)
