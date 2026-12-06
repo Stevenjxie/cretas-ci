@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
  * 通用问答新路径 (大模型 + 知识库检索) 的开关、调用和影子对比。
  *
  * <ul>
- *   <li>on: {@link #ask} 返回新答案; 出错 / 超时返回空, 调用方回旧路径;</li>
+ *   <li>on: {@link #ask} 返回新答案; 出错 / 超时返回空，调用方拒绝凭记忆回答;</li>
  *   <li>shadow: 旧路径答完后 {@link #shadow} 在单线程有界队列里跑新路径 (不与旧路径抢本地模型, 队列满直接丢),
  *       用户只看旧答案, 差异写一行 {@code KB_ANSWER_SHADOW} 日志;</li>
  *   <li>off: 什么都不做。</li>
@@ -58,12 +58,12 @@ public class KbAnswerPath {
         return kbSwitch.mode(factoryId, entry);
     }
 
-    /** on 模式: 新答案, 任何失败返回空 (调用方回旧路径)。 */
+    /** on 模式: 新答案，任何失败返回空，调用方不得回旧路径。 */
     public Optional<KbAnswerClient.Result> ask(String factoryId, Long userId, String role, String question) {
         try {
             return Optional.of(client.ask(factoryId, userId, role, question));
         } catch (Exception e) {
-            log.warn("KB_ANSWER_FALLBACK factory={} reason={}", factoryId, e.getClass().getSimpleName());
+            log.warn("KB_ANSWER_UNAVAILABLE outcome=cannot_confirm factory={} reason={}", factoryId, e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

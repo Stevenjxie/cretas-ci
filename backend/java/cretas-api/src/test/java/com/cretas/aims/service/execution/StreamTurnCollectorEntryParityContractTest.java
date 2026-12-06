@@ -327,7 +327,7 @@ class StreamTurnCollectorEntryParityContractTest {
     }
 
     @Test
-    void recordedConsultationCanReachRagWebSearch() throws Exception {
+    void recordedWebSearchClassificationContinuesToConversation() throws Exception {
         String input = "哪里可以查阅食品安全公告";
         RAGRouteResult web = RAGRouteResult.builder()
                 .consultationType(com.cretas.aims.dto.ai.ConsultationType.WEB_SEARCH)
@@ -335,14 +335,36 @@ class StreamTurnCollectorEntryParityContractTest {
         Map<Entry, Harness> runs = runAll(h -> {
             h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
             when(h.rag.route(input)).thenReturn(web);
-            when(h.rag.executeWebSearch(input, web)).thenReturn("请查阅监管部门公告。");
+            h.chatReplies("请查看官方渠道。");
         }, req(input));
         for (Harness h : runs.values()) {
-            assertThat(h.shown.getStatus()).isEqualTo("RAG_COMPLETED");
-            assertThat(h.shown.getMessage()).contains("监管部门公告");
+            assertThat(h.shown.getStatus()).isEqualTo("COMPLETED");
+            assertThat(h.shown.getFormattedText()).contains("官方渠道");
             assertThat(h.recognitionCalls()).isEqualTo(1);
-            assertThat(h.llmChatCalls()).isZero();
-            verify(h.rag).executeWebSearch(input, web);
+            assertThat(h.llmChatCalls()).isEqualTo(1);
+            verify(h.rag).route(input);
+            verify(h.rag, org.mockito.Mockito.never()).executeWebSearch(input, web);
+        }
+    }
+
+    @Test
+    void knowledgeSearchWithKbPathAbsentContinuesToConversation() throws Exception {
+        String input = "请解释食品安全标准";
+        RAGRouteResult knowledge = RAGRouteResult.builder()
+                .consultationType(com.cretas.aims.dto.ai.ConsultationType.KNOWLEDGE_SEARCH)
+                .confidence(0.9).matchedKeywords(List.of()).build();
+        Map<Entry, Harness> runs = runAll(h -> {
+            h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
+            when(h.rag.route(input)).thenReturn(knowledge);
+            h.chatReplies("请查看官方标准。");
+        }, req(input));
+        for (Harness h : runs.values()) {
+            assertThat(h.shown.getStatus()).isEqualTo("COMPLETED");
+            assertThat(h.shown.getFormattedText()).contains("官方标准");
+            assertThat(h.recognitionCalls()).isEqualTo(1);
+            assertThat(h.llmChatCalls()).isEqualTo(1);
+            verify(h.rag).route(input);
+            verify(h.rag, org.mockito.Mockito.never()).executeKnowledgeSearch(input, knowledge);
         }
     }
 

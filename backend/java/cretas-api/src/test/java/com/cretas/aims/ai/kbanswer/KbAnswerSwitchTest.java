@@ -22,26 +22,26 @@ class KbAnswerSwitchTest {
     }
 
     @Test
-    @DisplayName("属性值 shadow/ON 照用; 认不出 -> off; 属性为空 -> off (缺省 off)")
+    @DisplayName("属性值 shadow/ON 照用; 认不出 -> off; 属性为空 -> on")
     void propertyDefaults() {
         assertThat(new KbAnswerSwitch("shadow", "").mode("F006", "stream")).isEqualTo(KbAnswerMode.SHADOW);
-        assertThat(new KbAnswerSwitch("", "").mode("F006", "stream")).as("缺省 off").isEqualTo(KbAnswerMode.OFF);
+        assertThat(new KbAnswerSwitch("", "").mode("F006", "stream")).as("缺省 on").isEqualTo(KbAnswerMode.ON);
         assertThat(new KbAnswerSwitch("ON", "").mode("F006", "stream")).isEqualTo(KbAnswerMode.ON);
         assertThat(new KbAnswerSwitch("enabled", "").mode("F006", "stream")).as("认不出的值按 off").isEqualTo(KbAnswerMode.OFF);
     }
 
     @Test
-    @DisplayName("发货配置: application.properties 里 ai.llm-path.kb=off, 注解缺省也是 off")
-    void shippedDefaultIsOff() throws Exception {
+    @DisplayName("发货配置: 默认 on")
+    void shippedDefaultIsOn() throws Exception {
         java.util.Properties props = new java.util.Properties();
         try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream("application.properties")) {
             assertThat(in).as("application.properties on classpath").isNotNull();
             props.load(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
         }
-        assertThat(props.getProperty("ai.llm-path.kb")).isEqualTo("off");
+        assertThat(props.getProperty("ai.llm-path.kb")).isEqualTo("on");
         org.springframework.beans.factory.annotation.Value v = KbAnswerSwitch.class.getConstructor(String.class, String.class)
                 .getParameters()[0].getAnnotation(org.springframework.beans.factory.annotation.Value.class);
-        assertThat(v.value()).isEqualTo("${ai.llm-path.kb:off}");
+        assertThat(v.value()).isEqualTo("${ai.llm-path.kb:on}");
     }
 
     @Test

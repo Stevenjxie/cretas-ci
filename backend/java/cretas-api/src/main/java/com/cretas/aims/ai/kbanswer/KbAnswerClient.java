@@ -59,7 +59,7 @@ public class KbAnswerClient {
         }
     }
 
-    /** on 模式主路径。失败 (含超时 / 非 2xx / 内容不合格式) 一律抛 IOException, 调用方回旧路径。 */
+    /** on 模式主路径。失败 (含超时 / 非 2xx / 内容不合格式) 一律抛 IOException。 */
     public Result ask(String factoryId, Long userId, String role, String question) throws IOException {
         return call(factoryId, userId, role, question, false);
     }

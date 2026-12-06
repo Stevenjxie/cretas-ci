@@ -1177,11 +1177,9 @@ public class IntentExecutionOrchestrator {
         if (ragRouteResult != null && ragRouteResult.getConsultationType() != null) {
             switch (ragRouteResult.getConsultationType()) {
                 case KNOWLEDGE_SEARCH:
-                    String knowledgeResponse = agenticRAGRouterService.executeKnowledgeSearch(userInput, ragRouteResult);
-                    return buildRAGResponse(knowledgeResponse, ragRouteResult, "KNOWLEDGE_SEARCH");
                 case WEB_SEARCH:
-                    String webSearchResponse = agenticRAGRouterService.executeWebSearch(userInput, ragRouteResult);
-                    return buildRAGResponse(webSearchResponse, ragRouteResult, "WEB_SEARCH");
+                    // Classification is retained, but placeholder search results are not answers.
+                    break;
                 case TRACEABILITY:
                     if (ragRouteResult.shouldConvertToIntent() && ragRouteResult.isHighConfidence()) {
                         if (ragRouteResult.isNeedsClarification()) {

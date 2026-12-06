@@ -45,7 +45,7 @@ import static org.mockito.Mockito.when;
  * 桩: 识别层结果、旧路径聊天模型、Python 知识库问答 HTTP 客户端 (真实检索 / 引用校验见 Python 的
  * test_kb_answer_service.py)。
  */
-@DisplayName("通用问答新路径: ai.llm-path.kb off / shadow / on 三态 + 失败回旧路径")
+@DisplayName("通用问答新路径: ai.llm-path.kb off / shadow / on 三态 + 失败拒答")
 class KbAnswerPathEntryContractTest {
 
     private static final String INPUT = "一级召回多久内要启动";
@@ -177,18 +177,19 @@ class KbAnswerPathEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
-    @DisplayName("on 但新路径出错/超时: 自动回旧路径, 用户仍得到旧答案")
-    void onFallsBackToLegacyWhenNewPathFails(Entry entry) throws Exception {
+    @DisplayName("on 但新路径出错/超时: 无法确认，不回旧路径")
+    void onRefusesWhenNewPathFails(Entry entry) throws Exception {
         KbAnswerClient client = mock(KbAnswerClient.class);
         when(client.ask(anyString(), anyLong(), anyString(), anyString()))
                 .thenThrow(new java.net.SocketTimeoutException("timeout"));
         Harness h = harness(entry, path(client, "on", ""));
+        h.chatReplies("122号令可能是笔误，原总局令第12号，72小时");
 
         IntentExecuteResponse shown = h.send(INPUT);
 
         verify(client, times(1)).ask(anyString(), anyLong(), anyString(), anyString());
-        assertThat(shown.getFormattedText()).isEqualTo(LEGACY);
-        assertThat(h.chatCalls()).isEqualTo(1);
+        assertThat(shown.getFormattedText()).contains("无法确认").doesNotContain("72小时", "第12号", "笔误");
+        assertThat(h.chatCalls()).isZero();
     }
 
     @ParameterizedTest(name = "{0}")

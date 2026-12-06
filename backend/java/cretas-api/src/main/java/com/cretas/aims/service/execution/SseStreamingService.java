@@ -885,6 +885,13 @@ public class SseStreamingService {
                     }
                     streamTerminalResponse(emitter, clarification, startTime);
                 } else {
+                    boolean[] kbAttempted = {false};
+                    if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                            && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
+                            && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
+                                    userInput, matchResult.getQuestionType(), startTime, kbAttempted, false)) {
+                        return;
+                    }
                     if (!negationVetoWrite && turnSteps != null
                             && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())) {
@@ -898,7 +905,7 @@ public class SseStreamingService {
                     if (IntentTurnSharedSteps.answersGeneralQuestionDirectly(matchResult, userInput)) {
                         streamConversationalResponse(emitter, factoryId, userId, userRole,
                                 request.getSessionId(), userInput, matchResult.getQuestionType(),
-                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation);
+                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation, kbAttempted);
                     } else {
                         IntentExecuteResponse noMatchResponse = buildNoMatchResponseForStream(matchResult, factoryId);
                         sendSseEvent(emitter, "result", noMatchResponse);
@@ -2213,12 +2220,43 @@ public class SseStreamingService {
     /**
      * 流式生成对话回复
      */
+    /** Strict ON check precedes all early GENERAL routing; false means explicit no-hit or disabled. */
+    private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
+                                     String sessionId, String userInput, QuestionType questionType,
+                                     long startTime, boolean[] kbAttempted, boolean forceOn) throws IOException {
+        if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) return false;
+        String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
+        if (!forceOn && kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
+        kbAttempted[0] = true;
+        var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
+        var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
+                : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
+        if (answer.isPresent() && !answer.get().hit() && "no_hits".equals(answer.get().reason())) return false;
+        var result = answer.orElse(null);
+        boolean supported = result != null && result.hit() && result.grounded()
+                && result.citations() != null && !result.citations().isEmpty();
+        String content = supported ? redacted.restore(result.answer())
+                : "法规知识库暂时无法确认，请查阅官方原文。";
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("path", "kb-answer");
+        source.put("grounded", supported);
+        source.put("citations", supported ? result.citations() : java.util.List.of());
+        source.put("provider", result == null ? null : result.provider());
+        source.put("model", result == null ? null : result.model());
+        streamTerminalResponse(emitter, IntentExecuteResponse.builder()
+                .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
+                .message(content).formattedText(content).resultData(source)
+                .executedAt(LocalDateTime.now()).build(), startTime);
+        return true;
+    }
+
     private void streamConversationalResponse(SseEmitter emitter, String factoryId,
                                                Long userId, String userRole, String sessionId,
                                                String userInput, QuestionType questionType,
                                                Boolean enableThinking, Integer thinkingBudget,
                                                long startTime,
-                                               com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation) throws IOException {
+                                               com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation,
+                                               boolean[] kbAttempted) throws IOException {
         if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
@@ -2227,31 +2265,15 @@ public class SseStreamingService {
         // 到这里「是通用问答」已由决策层判完; 这里只按开关 ai.llm-path.kb 选新旧路径, 不看句子内容
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         var mode = kbAnswerPath.mode(factoryId, entry);
-        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.OFF) {
+        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !kbAttempted[0]
+                && strictKbAnswered(emitter, factoryId, userId, userRole, sessionId, userInput,
+                        questionType, startTime, kbAttempted, true)) return;
+        if (mode != com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
             return;
         }
-        // 问题里的号码 / 人名 / 公司名换代号再发给新路径; 脱敏不了就不发 (on 回旧路径, shadow 跳过)
         var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
-        if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !redacted.refused()) {
-            var answer = kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
-            if (answer.isPresent()) {
-                String content = redacted.restore(answer.get().answer());
-                Map<String, Object> source = new LinkedHashMap<>();
-                source.put("path", "kb-answer");
-                source.put("grounded", answer.get().grounded());
-                source.put("citations", answer.get().citations());
-                source.put("provider", answer.get().provider());
-                source.put("model", answer.get().model());
-                streamTerminalResponse(emitter, IntentExecuteResponse.builder()
-                        .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
-                        .message(content).formattedText(content)
-                        .resultData(source).executedAt(LocalDateTime.now()).build(), startTime);
-                return;
-            }
-            // 新路径失败 / 超时: 落到旧路径
-        }
         try {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);

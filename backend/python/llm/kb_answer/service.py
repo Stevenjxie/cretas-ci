@@ -7,14 +7,16 @@
   4. 校验: 至少一个引用且引用的 id 必须是检索到的; 回答里的每个数字必须能在被引用条目原文里找到,
      否则整条作废, 回「知识库里没有依据」(宁可不答, 不编数字)。
 
-模型: 默认本地 27B (与 F006 老板问答同一 Aurora 通道); 备选只允许 `DECISION_ALIYUN_ALLOWLIST`
+模型: 默认云端路由; 配置可回退本地 27B。云端只允许 `DECISION_ALIYUN_ALLOWLIST`
 里的免费型号, ⛔ qwen3.8-flash、⛔ A 账号付费型号、⛔ OpenAI。
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -29,6 +31,9 @@ NO_BASIS_TEXT = "知识库里没有依据，无法回答这个问题。"
 NO_BASIS_MARK = "NO_BASIS"
 TOP_K = 5
 MAX_DOC_CHARS = 1500
+TOTAL_TIMEOUT_S = 55
+ROUTER_TOTAL_TIMEOUT_S = 45
+ROUTER_PROVIDER_TIMEOUT_S = 25
 
 SYSTEM_PROMPT = (
     "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
@@ -40,6 +45,8 @@ SYSTEM_PROMPT = (
 )
 
 _CITE = re.compile(r"\[(\d+)\]")
+_ARTICLE = re.compile(r"第[零〇一二三四五六七八九十百千万两0-9]+条")
+request_route = contextvars.ContextVar("kb_answer_route", default=None)
 
 
 @dataclass
@@ -65,6 +72,7 @@ class KbAnswer:
     hit: bool                      # 检索是否命中条目
     grounded: bool                 # 回答是否有依据 (False = 答的是「没有依据」)
     citations: List[Dict[str, Any]] = field(default_factory=list)
+    cited_articles: List[str] = field(default_factory=list)
     reason: str = ""               # no_hits / model_no_basis / no_valid_citation / numbers_not_in_sources / ok
     provider: Optional[str] = None
     model: Optional[str] = None
@@ -149,22 +157,68 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
         return _no_basis("numbers_not_in_sources", **common)
 
     citations = [{"id": c, "title": by_id[c].title, "source": by_id[c].source} for c in cited_ids]
+    articles = list(dict.fromkeys(a for c in cited_ids for a in _ARTICLE.findall(by_id[c].content[:MAX_DOC_CHARS])))
     footer = "\n依据：" + "；".join(f"[{c['id']}]《{c['title']}》" for c in citations)
     return KbAnswer(
-        answer=text + footer, hit=True, grounded=True, citations=citations, reason="ok",
+        answer=text + footer, hit=True, grounded=True, citations=citations, cited_articles=articles, reason="ok",
         provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
         output_tokens=reply.output_tokens, retrieved_ids=[d.id for d in docs],
         retrieval_ms=retrieval_ms, llm_ms=llm_ms, total_ms=int((time.monotonic() - started) * 1000))
 
 
-# ── 生产接线: 检索 = food_kb 检索器; 模型 = 本地 27B (Aurora 通道, 与 F006 老板问答同一把锁) ──
+# ── 生产接线 ──
+
+async def cloud_chat(system: str, user: str) -> LlmReply:
+    from common.llm_router import SLOT, begin_served_capture, call_chain
+    from common.llm_metrics import llm_caller_context
+    from common.llm_redactor import utterance_egress
+
+    served = begin_served_capture()
+    route = request_route.get()
+    if route is not None:
+        route["slot"] = "CHAT"
+    payload = {"messages": [{"role": "system", "content": system},
+                            {"role": "user", "content": user}],
+               "temperature": 0.1, "max_tokens": 512}
+    with llm_caller_context("kb_answer"), utterance_egress():
+        body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
+                                timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
+    provider, separator, model = served.get("served_by", "").partition("/")
+    if route is not None and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", provider) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", model):
+        route.update(provider=provider, model=model)
+    if not separator or not provider or not model:
+        raise RuntimeError("router did not report the served model")
+    assert_model_allowed(provider, model)
+    choice = body["choices"][0]
+    if choice.get("finish_reason") != "stop":
+        raise RuntimeError("incomplete answer")
+    usage = body.get("usage") or {}
+    return LlmReply(choice["message"]["content"], provider, model,
+                    usage.get("prompt_tokens"), usage.get("completion_tokens"))
+
+
+async def configured_chat(system: str, user: str, shadow: bool = False) -> LlmReply:
+    backend = os.getenv("KB_ANSWER_MODEL_BACKEND", "cloud").strip().lower()
+    if backend == "local_27b":
+        reply = await local_27b_chat(system, user, shadow=shadow)
+        route = request_route.get()
+        if route is not None:
+            route.update(provider=reply.provider, model=reply.model)
+        return reply
+    if backend != "cloud":
+        raise ValueError("invalid KB_ANSWER_MODEL_BACKEND")
+    if shadow:
+        raise shadow_gate.ShadowSkipped()
+    return await cloud_chat(system, user)
+
 
 async def food_kb_retrieve(question: str) -> List[KbDoc]:
     from food_kb.services.knowledge_retriever import get_knowledge_retriever
     retriever = get_knowledge_retriever()
     if not retriever.is_ready():
         raise RuntimeError("knowledge retriever not ready")
-    rows = await retriever.retrieve(query=question, top_k=TOP_K)
+    rows = await retriever.retrieve(query=question, top_k=TOP_K, similarity_threshold=0.55,
+                                    public_regulations_only=True)
     return [KbDoc(id=int(r.id), title=r.title or "", content=r.content or "", source=r.source or "")
             for r in rows if r.id is not None]
 
@@ -210,7 +264,7 @@ async def local_27b_chat(system: str, user: str, shadow: bool = False) -> LlmRep
     """本地 27B 一次调用 (与 F006 老板问答同一把锁、同一个主机租约)。
 
     shadow=True: 抢不到锁/租约就跳过 (ShadowSkipped), 不排队; 持有期间被真实请求要求让路 (ShadowPreempted)。
-    shadow=False (on 模式主路径): 遇忙先请影子让路; 仍忙才报忙, Java 回旧路径。
+    shadow=False (on 模式主路径): 遇忙先请影子让路; 仍忙则报忙，Java 返回无法确认。
     """
     from llm import f006_mini_provider as mini
     from llm.f006_mini_lease import MiniBusy, acquire_host_lease
