@@ -1,6 +1,7 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.impl.material.InventoryInboundSummaryTool;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
@@ -8,6 +9,8 @@ import com.cretas.aims.config.PriceSensitiveJacksonConfig;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.FactorySettings;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.config.UnitOfMeasurementRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsInboundLedgerRepository;
@@ -32,6 +35,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,6 +68,8 @@ class InventoryInboundSummaryEntryContractTest {
     private AuthenticatedActor actor;
     private MockMvc mvc;
     private AIIntentConfig summary;
+    private InventoryInboundSummaryTool tool;
+    private final FactorySettingsRepository factorySettings = mock(FactorySettingsRepository.class);
 
     @BeforeEach
     void setUp() throws Exception {
@@ -69,10 +77,10 @@ class InventoryInboundSummaryEntryContractTest {
         harness = new IntentRetest1124EntryContractTest().harness();
         actor = harness.actor();
         PriceFieldResponseAdvice priceAdvice = new PriceFieldResponseAdvice();
-        summary = register("INVENTORY_INBOUND_PERIOD_SUMMARY",
-                new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
-                        new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null))),
-                priceAdvice);
+        tool = new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
+                new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null)),
+                factorySettings, Clock.systemUTC());
+        summary = register("INVENTORY_INBOUND_PERIOD_SUMMARY", tool, priceAdvice);
         var jwt = mock(JwtUtil.class);
         when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
         when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
@@ -123,6 +131,63 @@ class InventoryInboundSummaryEntryContractTest {
         assertThat(text).contains("145.5 kg", "10 箱", "共 4 批").doesNotContain("155.5", "批次号");
         assertThat(response.at("/resultData/appliedTimeRange/from").asText())
                 .isEqualTo(response.at("/resultData/appliedTimeRange/to").asText().substring(0, 8) + "01");
+    }
+
+    @Test
+    void recentInboundAtEntryUsesAndStatesDefaultWeek() throws Exception {
+        LocalDate today = LocalDate.now();
+        JsonNode response = execute("最近的入库记录", Map.of());
+        LocalDate[] range = finishedRange();
+        assertThat(range).containsExactly(today.minusDays(6), today);
+        assertThat(bodyText(response)).contains("默认", "最近 7 天", range[0].toString(), range[1].toString(), "130 kg");
+    }
+
+    @Test
+    void toolExecuteUsesExplicitDatesWithoutDefaultNotice() throws Exception {
+        JsonNode response = runTool(Map.of("startDate", "2026-02-01", "endDate", "2026-02-03"));
+        assertThat(response.path("success").asBoolean()).isTrue();
+        assertThat(finishedRange()).containsExactly(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 2, 3));
+        assertThat(response.at("/data/message").asText()).contains("130 kg").doesNotContain("默认");
+    }
+
+    @Test
+    void toolExecuteDefaultsUsingFactoryDateAndStatesRange() throws Exception {
+        FactorySettings settings = new FactorySettings();
+        settings.setTimezone("America/Los_Angeles");
+        when(factorySettings.findByFactoryId(actor.factoryId())).thenReturn(Optional.of(settings));
+        tool = new InventoryInboundSummaryTool(new InventoryInboundSummaryService(materialBatches, ledger,
+                new UnitContractServiceImpl(mock(UnitOfMeasurementRepository.class), null, null, null)),
+                factorySettings, Clock.fixed(Instant.parse("2026-12-06T01:00:00Z"), ZoneOffset.UTC));
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "priceView", new PriceFieldResponseAdvice());
+        JsonNode response = runTool(Map.of());
+        assertThat(response.path("success").asBoolean()).as(response.toString()).isTrue();
+        assertThat(finishedRange()).containsExactly(LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 5));
+        assertThat(response.at("/data/message").asText()).contains("默认", "最近 7 天", "2026-11-29", "2026-12-05", "130 kg");
+    }
+
+    @Test
+    void toolExecuteRejectsInvalidExplicitDate() throws Exception {
+        JsonNode response = runTool(Map.of("startDate", "not-a-date"));
+        assertThat(response.path("success").asBoolean()).isFalse();
+        assertThat(response.path("error").asText()).contains("无法识别的日期 startDate");
+        verify(ledger, never()).sumBySourceAndUnit(any(), any(), any());
+    }
+
+    @Test
+    void toolExecuteRejectsEitherIncompleteRange() throws Exception {
+        for (Map<String, Object> args : List.<Map<String, Object>>of(
+                Map.of("startDate", "2026-02-01"), Map.of("endDate", "2026-02-03"))) {
+            JsonNode response = runTool(args);
+            assertThat(response.path("success").asBoolean()).isFalse();
+            assertThat(response.path("error").asText()).contains("请输入有效的入库日期范围");
+        }
+        verify(ledger, never()).sumBySourceAndUnit(any(), any(), any());
+    }
+
+    private JsonNode runTool(Map<String, Object> args) throws Exception {
+        return mapper.readTree(tool.execute(ToolCall.of("t1", tool.getToolName(), mapper.writeValueAsString(args)),
+                Map.of("factoryId", actor.factoryId(), "userId", actor.id())));
     }
 
     private LocalDate[] finishedRange() {
