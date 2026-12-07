@@ -109,9 +109,15 @@ def test_local_failure_is_chained(harness):
     harness["cloud_error"] = exhausted(QUOTA)
     local_error = ValueError("local failed")
     harness["local_error"] = local_error
-    with pytest.raises(RuntimeError, match="知识库问答暂不可用：云端聊天模型额度已用完，本地模型也未能回答，请稍后再试。") as caught:
-        asyncio.run(service.cloud_chat("s", "u"))
+    route = {}
+    token = service.request_route.set(route)
+    try:
+        with pytest.raises(RuntimeError, match="知识库问答暂不可用：云端聊天模型额度已用完，本地模型也未能回答，请稍后再试。") as caught:
+            asyncio.run(service.cloud_chat("s", "u"))
+    finally:
+        service.request_route.reset(token)
     assert caught.value.__cause__ is local_error
+    assert route == {"slot": "CHAT", "fallback_reason": "quota_exhausted", "local_fallback": "failed"}
 
 
 def test_cloud_success(harness):
@@ -126,7 +132,7 @@ def test_cb_open_with_quota_marks_falls_back(harness, monkeypatch, tmp_path):
     monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
     for account in ("fake_a", "fake_b"):
         llm_router._quota_record_exhausted(f"{account}/fake_model")
-    harness["cloud_error"] = exhausted(["fake_a: cb_open", "fake_b: cb_open"])
+    harness["cloud_error"] = exhausted(["fake_a/fake_model: cb_open", "fake_b/fake_model: cb_open"])
     reply = asyncio.run(service.cloud_chat("s", "u"))
     assert len(harness["calls"]) == 2
     assert harness["calls"][1][2]["chain"] == ["local_canada"]
