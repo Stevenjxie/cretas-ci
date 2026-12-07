@@ -1477,7 +1477,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected)
+    facts = conversation.facts_for(selected, summarize=True)
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):

@@ -44,7 +44,8 @@ def build(frame, cols, request, can_price, source):
                     line['smooth'] = False
                     option['yAxis'][1]['max'] = math.ceil(round(max(120, max(line['data']) * 1.1), 8) / 10) * 10
             option['legend']['data'] = ['计划' if n == '预算' else n for n in option['legend']['data']]
-            s = Series(f'production.plan@{unit}', '计划与实际产量', '生产', str(unit), actual, source)
+            s = Series(f'production.plan@{unit}', '计划与实际产量', '生产', str(unit), actual, source,
+                       metric_name='实际产量')
             c = candidate(s, 'budget_comparison', option)
             target, achieved = M.total(v for _, v in planned), M.total(v for _, v in actual)
             rate = M.ratio(achieved, target).value
@@ -70,7 +71,8 @@ def build(frame, cols, request, can_price, source):
                 # Ten equal gauge intervals must not expose floating-point tails.
                 gauge['series'][0]['max'] = math.ceil(round(max(100, rate * 1.1), 8) / 10) * 10
                 gauge['series'][0]['detail']['formatter'] = '{value}%'
-                rate_series = Series(f'production.plan-rate@{unit}', '累计计划达成率', '生产', '%', [('累计', rate)], source, 'ratio', achieved, target)
+                rate_series = Series(f'production.plan-rate@{unit}', '累计计划达成率', '生产', '%', [('累计', rate)],
+                                     source, 'ratio', achieved, target, metric_name='计划达成率')
                 c = candidate(rate_series, 'gauge', gauge)
                 # The chart displays %, while detail rows must be filtered by
                 # the unit of the actual/planned denominator.
@@ -98,7 +100,8 @@ def build(frame, cols, request, can_price, source):
             for heatmap_series in option.get('series', []):
                 heatmap_series.setdefault('labelLayout', {})['hideOverlap'] = True
             points = [(f'{r[cols["date"]]} / {r[dim]}', r[cols['output']]) for _, r in work.iterrows()]
-            s = Series(f'production.heatmap@{unit}', '日期与工序/产品产量', '生产', str(unit), points, source)
+            s = Series(f'production.heatmap@{unit}', '日期与工序/产品产量', '生产', str(unit), points, source,
+                       metric_name='产量')
             charts.append(candidate(s, 'heatmap', option))
             if request.include_optional and work[dim].nunique() >= 3 and work[cols['date']].nunique() >= 3:
                 import copy
@@ -138,7 +141,8 @@ def build(frame, cols, request, can_price, source):
             divisor = detect_value_scale([v for _, v in points])['divisor']
             option['xAxis']['data'].append('期末')
             for i, series in enumerate(option['series']): series['data'].append(vals[3]/divisor if i == 1 else 0)
-            s = Series('stock.balance', '库存收发余额核对', '库存', str(row[cols['unit']]), points+[('期末', vals[3])], source, 'balance')
+            s = Series('stock.balance', '库存收发余额核对', '库存', str(row[cols['unit']]),
+                       points+[('期末', vals[3])], source, 'balance', metric_name='库存余额')
             charts.append(candidate(s, 'waterfall', option))
         else:
             gaps.append({'id': 'stock.balance', 'title': '库存收发余额', 'missing': ['期初+入库-出库=期末，且单位一致']})
@@ -154,7 +158,9 @@ def build(frame, cols, request, can_price, source):
             if cost.isna().any() or qty.isna().any() or (qty <= 0).any() or (cost < 0).any(): continue
             values = [M.ratio(c, q, 1).value for c, q in zip(cost, qty)]
             data = pd.DataFrame({'批次': group['批次'].astype(str).tolist(), f'产量（{unit}）': qty.tolist(), f'单位成本（元/{unit}）': values})
-            s = Series(f'cost.scatter@{sku}@{unit}', f'{sku}批次产量与单位成本', '成本', f'元/{unit}', list(zip(data['批次'], values)), source, 'unit_cost', M.total(cost), M.total(qty))
+            s = Series(f'cost.scatter@{sku}@{unit}', f'{sku}批次产量与单位成本', '成本', f'元/{unit}',
+                       list(zip(data['批次'], values)), source, 'unit_cost', M.total(cost), M.total(qty),
+                       metric_name=f'{sku}批次单位成本')
             option = get_strategy('scatter').build(data, data.columns[1], [data.columns[2]])
             c = candidate(s, 'scatter', option)
             c['priority'] = 'optional'

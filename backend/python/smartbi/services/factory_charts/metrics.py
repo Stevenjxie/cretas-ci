@@ -55,6 +55,7 @@ class Series:
     denominator: Optional[float] = None
     quantity_places: int = 2
     quantity_total: Decimal | None = None
+    metric_name: str | None = None
 
     def display(self, value: Decimal | float) -> str:
         return display(value, places=self.quantity_places)
@@ -86,20 +87,21 @@ class Series:
             result.append(None if r is None else round(r, 1))
         return result
 
-    def findings(self):
+    def findings(self, *, include_summary=True):
         out = {'good': [], 'attention': [], 'suggestions': []}
         if not self.points:
             return out
         high = max(self.points, key=lambda p: p[1])
         low = min(self.points, key=lambda p: p[1])
-        if self.total is not None:
+        if include_summary and self.total is not None:
+            metric = self.metric_name or self.title
             # A recorded total is neutral: larger cost, defects or expiry is not success.
             if self.aggregate == 'balance':
-                out['attention'].append(f'{self.title}期末 {self.display(self.total)}{self.unit}')
+                out['attention'].append(f'{metric}期末 {self.display(self.total)}{self.unit}')
             elif self.aggregate == 'sum':
-                out['attention'].append(f'{self.title}合计 {self.display(self.total)}{self.unit}')
+                out['attention'].append(f'{metric}合计 {self.display(self.total)}{self.unit}')
             else:
-                out['attention'].append(f'整体{self.title} {self.display(self.total)}{self.unit}')
+                out['attention'].append(f'整体{metric} {self.display(self.total)}{self.unit}')
         out['attention'].append(f'最高为{high[0]} {self.display(high[1])}{self.unit}；最低为{low[0]} {self.display(low[1])}{self.unit}')
         action = ('核查不良记录、检验数量和对应批次' if self.domain == '质量' else
                   '核查成本归集、对应产量和计价单位' if self.domain == '成本' else

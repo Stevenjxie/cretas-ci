@@ -16,6 +16,7 @@ from smartbi.services.factory_charts import blacklake_cost, conversation_store, 
 
 PATH = '/api/smartbi/financial-dashboard/factory-analysis'
 COMPARE = '11月16日到22日和11月23日到29日的产量对比一下'
+OVERVIEW = '帮我分析一下黑湖整体表现'
 DECISIONS = {
     '总成本合计': 'blacklake-cost.work-order-total.total',
     '按产品对比工单总成本': 'blacklake-cost.work-order-total.product',
@@ -29,7 +30,7 @@ DECISIONS = {
 
 
 @pytest.fixture
-async def blacklake_route(monkeypatch):
+async def blacklake_route(monkeypatch, request):
     stamp = datetime.now(timezone.utc)
     production = [
         dict(report_date=date(2026, 11, day), product_code=code, product_name=label,
@@ -56,16 +57,21 @@ async def blacklake_route(monkeypatch):
             if (start is None or start <= row['cost_date']) and (end is None or row['cost_date'] <= end)],
                                snapshots={'project_cost': stamp}, issues=[])
 
-    async def decision(slot, request, *, content_validator, **kwargs):
-        payload = json.loads(request['messages'][-1]['content'])
+    async def decision(slot, model_request, *, content_validator, **kwargs):
+        payload = json.loads(model_request['messages'][-1]['content'])
         question = payload['question']
-        family = DECISIONS[question]
-        matches = [item for item in payload['catalog'] if item['familyId'] == family]
-        if question == '按产品对比工单总成本' and not matches:
-            matches = [item for item in payload['catalog'] if item['familyId'] == DECISIONS['总成本合计']]
-        match, = matches
-        content = json.dumps({'selected_ids': [match['id']], 'reason': 'fixture decision'})
-        content_validator(content)
+        families = (f'blacklake-cost.work-order-total.{request.param}', DECISIONS['不良率趋势']) if question == OVERVIEW else (
+            DECISIONS[question],
+        )
+        selected = []
+        for family in families:
+            matches = [item for item in payload['catalog'] if item['familyId'] == family]
+            if question == '按产品对比工单总成本' and not matches:
+                matches = [item for item in payload['catalog'] if item['familyId'] == DECISIONS['总成本合计']]
+            match, = matches
+            selected.append(match['id'])
+        content = json.dumps({'selected_ids': selected, 'reason': 'fixture decision'})
+        assert content_validator(content) is None
         return {'choices': [{'message': {'content': content}}]}
 
     monkeypatch.setattr('common.llm_router.call_chain', decision)
@@ -95,13 +101,35 @@ async def blacklake_route(monkeypatch):
         yield client, orders, overview
 
 
-async def ask(client, question, **scope):
-    response = await client.post(PATH, json={'question': question, **scope})
+async def ask(client, question, *, locale='zh-CN', **scope):
+    response = await client.post(PATH, json={'question': question, **scope}, headers={'Accept-Language': locale})
     assert response.status_code == 200, response.text
     result = response.json()['data']
     assert result['status'] == 'answered', result
     assert result['plannerMode']['mode'] == 'ai', result
     return result
+
+
+@pytest.mark.parametrize(('blacklake_route', 'view', 'locale', 'cost', 'defects'), [
+    ('trend', '趋势', 'zh-CN', '黑湖工单总成本合计为50元', '成品入库报工不良率（累计口径）为25%'),
+    ('product', '对比', 'zh-CN', '黑湖工单总成本合计为50元', '成品入库报工不良率（累计口径）为25%'),
+    ('trend', '趋势', 'en-US', 'Blacklake work order cost, total: 50 CNY.',
+     'Reported defect rate at finished goods receipt, cumulative value: 25%.'),
+    ('trend', '趋势', 'it-IT', 'Costo degli ordini di produzione Blacklake, totale: 50 CNY.',
+     "Tasso di difettosità dichiarato all'ingresso dei prodotti finiti, valore cumulativo: 25%."),
+], indirect=['blacklake_route'])
+async def test_blacklake_overview_names_aggregate_metrics(blacklake_route, view, locale, cost, defects):
+    client, _, _ = blacklake_route
+    result = await ask(client, OVERVIEW, locale=locale)
+    charts = {chart['analysis']['familyId']: chart for chart in result['recommendations']}
+    cost_family = DECISIONS['查看每日工单总成本趋势' if view == '趋势' else '按产品对比工单总成本']
+    assert set(charts) == {cost_family, DECISIONS['不良率趋势']}
+    assert view in charts[cost_family]['title']
+    assert '趋势' in charts[DECISIONS['不良率趋势']]['title']
+    assert {(fact['label'], fact['value']) for fact in result['facts']} == {('合计', '50'), ('累计口径', '25')}
+    answer = result['answer']
+    assert cost in answer and defects in answer
+    assert not any(word in answer for word in ('趋势（合计）', '对比（合计）', '趋势（累计口径）', '趋势合计'))
 
 
 @pytest.mark.asyncio
@@ -116,6 +144,8 @@ async def test_blacklake_cost_comparison_trend_and_total(blacklake_route):
         assert [row['label'] for row in followup['facts']] == list(labels)
         assert '合计' not in followup['answer']
         assert all(label in followup['answer'] for label in labels)
+    assert '最高为2026-11-18 30元' in followup['answer']
+    assert '最低为2026-11-17 20元' in followup['answer']
 
 
 @pytest.mark.asyncio

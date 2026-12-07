@@ -143,7 +143,8 @@ def build(dataset):
             gaps.append({"id": f"work-order-total.{key}", "title": title, "missing": [gap]})
             continue
         if len(points) >= 2:
-            series = Series(f"work-order-total.{key}", title, "成本", "元", points, dataset.source, "nonadditive")
+            series = Series(f"work-order-total.{key}", title, "成本", "元", points, dataset.source,
+                            metric_name="黑湖工单总成本")
             dimension = "按产品分别对比工单总成本" if key == "product" else "按日查看工单总成本趋势"
             candidates.append(point_candidate(series, kind, dimension, _LIMITS))
     candidates.extend(build_output(frame, dataset.source))
@@ -151,11 +152,14 @@ def build(dataset):
 
 
 def point_candidate(series, kind, description, limitations):
-    """Expose the actual ordered points as answer facts, separate from chart findings."""
+    """Keep ordered point facts and the series summary available to the analysis route."""
     candidate = series_candidate(series, kind)
     candidate["aiMetric"] = description
     candidate["engine"] = {"pointDrilldown": False}
     candidate["findings"] = {"limitations": list(limitations)}
+    if candidate["kpis"]:
+        candidate["summaryKpis"] = candidate["kpis"]
+        candidate["findings"]["attention"] = series.findings(include_summary=False)["attention"]
     candidate["kpis"] = [{"label": label, "value": series.display(value), "unit": series.unit}
                          for label, value in series.points[:8]]
     return candidate

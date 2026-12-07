@@ -108,10 +108,11 @@ def build(dataset):
     gaps = [{"id": "inputs", "title": "黑湖出成率和生产成本", "missing": [UNAVAILABLE_MESSAGE]}]
 
     def add(key, title, unit, points, kind, *, scope, source_unit=None,
-            aggregate="sum", weights=(None, None)):
+            aggregate="sum", weights=(None, None), metric_name=None):
         if not points:
             return
-        series = Series(key, title, "生产", unit, points, dataset.source, aggregate, *weights)
+        series = Series(key, title, "生产", unit, points, dataset.source, aggregate, *weights,
+                        metric_name=metric_name)
         candidate = series_candidate(series, kind)
         if key.startswith("process.defects@"):
             candidate['aiMetric'] = '全部工序的不良数量明细；未指定工序时用于查询不良有哪些，逐工序列示，不跨工序相加'
@@ -158,14 +159,14 @@ def build(dataset):
         for metric, key in (("良品数", "good"), ("不良数", "defects")):
             add(f"finished.{key}@{unit}", f"成品入库每日{metric}", unit,
                 [(day, float(qty)) for day, qty in daily[metric].items()],
-                "line", scope="仅纳入成品入库工序的报工")
+                "line", scope="仅纳入成品入库工序的报工", metric_name=f"成品入库{metric}")
         if not daily.empty:
             good, defect = daily["良品数"].sum(), daily["不良数"].sum()
             add(f"finished.defect_rate@{unit}", "成品入库报工不良率趋势", "%",
                 [(day, float(rate)) for day, row in daily.iterrows()
                  if (rate := defect_rate(row["良品数"], row["不良数"])) is not None],
                 "line", scope=f"仅纳入成品入库工序，按 {unit} 计算不良÷（良品＋不良）", source_unit=unit,
-                aggregate="ratio", weights=(float(defect), float(good + defect)))
+                aggregate="ratio", weights=(float(defect), float(good + defect)), metric_name="成品入库报工不良率")
             if (rate := defect_rate(good, defect)) is not None:
                 series = Series(f"finished.defect_rate.total@{unit}", f"成品入库总体不良率（{unit}）", "质量", "%",
                                 [("成品入库总体不良率", float(rate))], dataset.source, "nonadditive")
@@ -177,7 +178,7 @@ def build(dataset):
         points = [(f"{names[code]} · {code}" if names[code] != code else code, float(qty))
                   for code, qty in ranking.sort_values(ascending=False, kind="stable").items()]
         add(f"finished.ranking@{unit}", "成品入库良品排行", unit, points, "bar_horizontal",
-            scope="按产品编码汇总成品入库良品；无编码记录不参与排行")
+            scope="按产品编码汇总成品入库良品；无编码记录不参与排行", metric_name="成品入库良品数")
         product_rows = finished[finished["产品编码"].ne("")].groupby("产品编码")[["良品数", "不良数"]].sum()
         rates = []
         for code, row in product_rows.iterrows():
@@ -193,7 +194,7 @@ def build(dataset):
             limits = [f"仅成品入库报工，按产品编码汇总后以良品数÷（良品数＋不良数）计算；按 {unit} 分开排序"]
             if len(rates) > 100:
                 limits.append("按良品率降序显示前100个产品")
-            candidate = point_candidate(series, "bar_horizontal", "产品良品率降序排序，成品入库良品数占比", limits)
+            candidate = point_candidate(series, "bar_horizontal", "产品良品率降序排序，成品入库报工的通过比例", limits)
             candidate["engine"]["sourceQuantityUnit"] = unit
             candidates.append(candidate)
     if frame["单位"].eq("").any():

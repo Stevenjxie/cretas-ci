@@ -477,7 +477,7 @@ def _option(series, kind):
 def series_candidate(series, kind, optional=False):
     total = series.total
     candidate = {'id': f'{series.key}:{kind}', 'title': series.title,
-        'metric': series.title, 'domain': series.domain,
+        'metric': series.metric_name or series.title, 'domain': series.domain,
         'priority': 'optional' if optional else 'required',
         'reason': f'看{series.title}（{series.unit}）的变化，点图可查看原始明细',
         'source': series.source, 'unit': series.unit, 'findings': series.findings(),
@@ -559,7 +559,7 @@ def factory_candidates(dataset, request, can_price):
     if frame.empty:
         return [], [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有记录']}]
 
-    def add(key, title, domain, value_key, dimension_key, unit, kinds, denominator_key=''):
+    def add(key, title, domain, value_key, dimension_key, unit, kinds, denominator_key='', *, metric_name=None):
         value, dim = cols.get(value_key), cols.get(dimension_key)
         denominator = cols.get(denominator_key) if denominator_key else None
         missing = [ALIASES[k][0] for k in (value_key, dimension_key) if not cols.get(k)]
@@ -584,7 +584,7 @@ def factory_candidates(dataset, request, can_price):
             s = Series(f'{key}@{actual_unit}', title, domain, str(actual_unit), points, dataset.source,
                        'ratio' if denominator else 'sum',
                        M.total(group[value].map(number)) if denominator else None,
-                       M.total(group[denominator].map(number)) if denominator else None)
+                       M.total(group[denominator].map(number)) if denominator else None, metric_name=metric_name)
             for kind, optional in kinds:
                 if optional and not request.include_optional:
                     continue
@@ -601,7 +601,8 @@ def factory_candidates(dataset, request, can_price):
                 else:
                     gaps.append({'id': f'{s.key}:{kind}', 'title': title, 'missing': ['至少两个有效分组；结构图还需非负值和有效总额，饼图最多六类']})
 
-    add('production.output', '产量趋势', '生产', 'output', 'date', 'quantity', [('line', False), ('area', True)])
+    add('production.output', '产量趋势', '生产', 'output', 'date', 'quantity', [('line', False), ('area', True)],
+        metric_name='产量')
     add('production.products', '产品产量', '生产', 'output', 'product', 'quantity', [('bar_horizontal', False)])
     # Unit grouping precedes rates, so kg and boxes never share a denominator.
     for value_key, denominator_key, key, title in [
@@ -627,16 +628,21 @@ def factory_candidates(dataset, request, can_price):
             points = grouped(group, cols['product'], cols['defect'], ratio_denominator=defect_base)
             if points and len(points) >= 2:
                 s = Series(f'quality.counts@{u}', f'不良率排名（{u}口径）', '质量', '%', points, dataset.source,
-                           'ratio', M.total(group[cols['defect']].map(number)), M.total(group[defect_base].map(number)))
+                           'ratio', M.total(group[cols['defect']].map(number)), M.total(group[defect_base].map(number)),
+                           metric_name='不良率')
                 candidate = series_candidate(s, 'bar_horizontal')
                 candidate.setdefault('engine', {})['sourceQuantityUnit'] = str(u).strip()
                 eligible.append(candidate)
                 defect_rate_added = True
     if not defect_rate_added:
-        add('quality.counts', '不良数量排名', '质量', 'defect', 'product', 'quantity', [('bar_horizontal', False), ('pareto', False)])
-    add('sales.trend', '销售金额趋势', '销售', 'sales', 'date', '元', [('line', False), ('area', True)])
-    add('sales.products', '产品销售结构', '销售', 'sales', 'product', '元', [('bar_horizontal', False), ('donut', False), ('pie', True)])
-    add('purchase.trend', '采购入库金额趋势', '采购', 'purchase', 'date', '元', [('line', False)])
+        add('quality.counts', '不良数量排名', '质量', 'defect', 'product', 'quantity',
+            [('bar_horizontal', False), ('pareto', False)], metric_name='不良数量')
+    add('sales.trend', '销售金额趋势', '销售', 'sales', 'date', '元', [('line', False), ('area', True)],
+        metric_name='销售金额')
+    add('sales.products', '产品销售结构', '销售', 'sales', 'product', '元',
+        [('bar_horizontal', False), ('donut', False), ('pie', True)], metric_name='销售金额')
+    add('purchase.trend', '采购入库金额趋势', '采购', 'purchase', 'date', '元', [('line', False)],
+        metric_name='采购入库金额')
     add('purchase.suppliers', '供应商入库金额', '采购', 'purchase', 'supplier', '元', [('bar_horizontal', False), ('pareto', False)])
     add('purchase.quantity', '采购入库数量', '采购', 'inflow', 'date', 'quantity', [('line', False)])
     add('stock.materials', '可用库存数量', '库存', 'stock', 'material', 'quantity', [('bar_horizontal', False)])
@@ -647,7 +653,8 @@ def factory_candidates(dataset, request, can_price):
         total = M.total(v for _, v in values)
         recorded = M.total(frame[cols['cost']].map(number)) if cols['cost'] and frame[cols['cost']].map(number).notna().all() else None
         if recorded is not None and abs(recorded - total) <= max(0.01, abs(total) * 1e-6) and all(v >= 0 for _, v in values) and total > 0:
-            s = Series('cost.structure', '生产成本结构', '成本', '元', values, dataset.source)
+            s = Series('cost.structure', '生产成本结构', '成本', '元', values, dataset.source,
+                       metric_name='生产成本')
             eligible += [series_candidate(s, 'donut'), series_candidate(s, 'pareto')]
         else:
             gaps.append({'id': 'cost.structure', 'title': '生产成本结构', 'missing': ['非负分项与总成本对账一致']})

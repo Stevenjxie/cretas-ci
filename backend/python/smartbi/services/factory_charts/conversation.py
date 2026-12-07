@@ -548,13 +548,15 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     return selected, mode
 
 
-def facts_for(selected: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def facts_for(selected: Sequence[Mapping[str, Any]], *, summarize: bool = False) -> list[dict[str, Any]]:
     """Render facts from trusted candidate KPIs, never from the planner."""
     facts: list[dict[str, Any]] = []
     for candidate in selected:
         candidate_id = str(candidate.get("id", ""))
         source = str(candidate.get("source", ""))
-        kpis = candidate.get("kpis") if isinstance(candidate.get("kpis"), list) else []
+        kpis = candidate.get("summaryKpis") if summarize else None
+        if not isinstance(kpis, list):
+            kpis = candidate.get("kpis") if isinstance(candidate.get("kpis"), list) else []
         for index, kpi in enumerate(kpis):
             if not isinstance(kpi, Mapping) or "value" not in kpi:
                 continue
@@ -684,16 +686,19 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
             number = number.translate(str.maketrans(".,", ",."))
         return f"{number}{' ' if unit and unit != '%' else ''}{unit}"
 
-    titles = {str(item.get("id", "")): str(item.get("title") or item.get("metric") or "") for item in selected}
+    candidates = _catalog_by_id(selected)
     lines = []
     for fact in facts:
         value = fact["value"]
         if value is None or value == "" or re.search(r"[\u3400-\u9fff]", str(value)):
             continue
-        chart = label(titles.get(fact["candidateId"]), text["selectedChart"])
+        candidate = candidates.get(fact["candidateId"], {})
+        aggregate = fact["label"] in {"合计", "累计口径"}
+        name = (label(candidate.get("metric"), text["indicator"].capitalize()) if aggregate
+                else label(candidate.get("title") or candidate.get("metric"), text["selectedChart"]))
         metric = label(fact["label"], text["indicator"])
         unit = label(fact["unit"], text["unitFallback"]) if fact["unit"] else ""
-        lines.append(f"{chart}, {metric}: {amount(value, unit)}.")
+        lines.append(f"{name}, {metric}: {amount(value, unit)}.")
         if len(lines) == 8:
             break
     if daily:
@@ -740,16 +745,17 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
     if locale != DEFAULT_AI_LOCALE:
         return _render_foreign_facts(selected, facts, limitations, locale, daily)
 
-    titles = {str(item.get("id", "")): item.get("title") or item.get("metric") for item in selected}
+    candidates = _catalog_by_id(selected)
     readings = []
     for fact in facts:
         value = fact["value"]
         if value is None or value == "":
             continue
         label = fact["label"]
-        title = titles.get(fact["candidateId"])
-        if title and label in {"合计", "累计口径"}:
-            label = f"{title}（{label}）"
+        if label in {"合计", "累计口径"}:
+            metric = candidates.get(fact["candidateId"], {}).get("metric")
+            if metric:
+                label = f"{metric}合计" if label == "合计" else f"{metric}（{label}）"
         readings.append(f"{label}为{value}{fact['unit']}")
     lines = ["；".join(readings[:8]) + "。" if readings else "暂无可直接汇总的数值，请查看下方图表明细。"]
     if compact and readings:
@@ -775,7 +781,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
                 for value in values:
                     if not value or value in limitations or value in grouped[bucket]:
                         continue
-                    if bucket == "attention" and candidate["id"] in quantity_ids and value.startswith(f"{candidate['title']}合计 "):
+                    if bucket == "attention" and candidate["id"] in quantity_ids and value.startswith(f"{candidate.get('metric')}合计 "):
                         continue
                     grouped[bucket].append(value)
                 continue
