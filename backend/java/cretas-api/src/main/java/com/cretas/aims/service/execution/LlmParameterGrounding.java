@@ -3,6 +3,7 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.service.entity.EntityKind;
 import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.ai.tool.StatusFilter;
+import com.cretas.aims.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -157,7 +158,13 @@ public final class LlmParameterGrounding {
 
             if (prop.get(StatusFilter.WORDS) instanceof Map<?, ?>
                     && value instanceof String && !value.equals(existing.get(key))) {
-                var said = StatusFilter.fromSentence(prop, userInput);
+                java.util.Optional<String> said;
+                try {
+                    said = StatusFilter.fromSentence(prop, userInput);
+                } catch (BusinessException e) {
+                    dropped.put(key, "状态说法需由工具确认");
+                    continue;
+                }
                 if (said.isEmpty()) {
                     dropped.put(key, "状态不在用户原话中");
                 } else {

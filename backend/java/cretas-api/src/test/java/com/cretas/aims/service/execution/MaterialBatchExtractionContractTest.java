@@ -166,6 +166,62 @@ class MaterialBatchExtractionContractTest {
         assertThat(new ResultFormatterServiceImpl().format(result)).contains("QA-ACC1204-B290-RAW-OK", "QA-ACC1204-B290-RAW-CCP");
     }
 
+    @Test void ambiguousStatusesReachToolWithClearMessage() throws Exception {
+        returns("{\"status\":\"EXPIRED\"}");
+        for (String input : List.of("快过期的原料批次", "已用完和已过期的批次")) {
+            var result = run(input);
+            String shown = String.valueOf(result.getMessage()) + " " + String.valueOf(result.getFormattedText());
+            assertThat(shown).doesNotContain("请稍后重试");
+            assertThat(shown).containsAnyOf("没认出", "请分开问");
+        }
+        verifyNoInteractions(batches);
+    }
+
+    @Test void unspokenRealMaterialInBatchNumberIsNotMoved() throws Exception {
+        when(directory.findMaterialRows("F006")).thenReturn(Collections.singletonList(
+                new Object[]{"M1", "青豆", "M001", "肉类", "kg", true}));
+        returns("{\"batchNumber\":\"青豆\"}");
+        run("查询原料批次");
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "青豆".equals(p.getKeyword())),
+                argThat(f -> f.materialTypeId() == null));
+    }
+
+    @Test void existingStatusSurvivesDifferentUnspokenModelStatus() throws Exception {
+        returns("{\"status\":\"EXPIRED\"}");
+        var intent = AIIntentConfig.builder().intentCode("MATERIAL_BATCH_QUERY").intentCategory("QUERY")
+                .intentName("原料批次").toolName(tool.getToolName()).build();
+        dispatch.executeWithTool(tool, "F006", IntentExecuteRequest.builder().userInput("查询原料批次")
+                .context(Map.of("status", "USED_UP")).build(), intent, 1L, "factory_super_admin", null);
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "USED_UP".equals(p.getStatus())), any());
+    }
+
+    @Test void criticCorrectionDropsAmbiguousStatusWithoutThrowing() {
+        var params = new HashMap<String, Object>();
+        params.put("userInput", "快过期的原料批次");
+        ReflectionTestUtils.invokeMethod(dispatch, "replaceWithGroundedCorrection", params,
+                Map.of("status", "EXPIRED"), tool, "F006", 1L, "factory_super_admin");
+        assertThat(params).doesNotContainKey("status");
+    }
+
+    @Test void skillGlobalAndPlanGroundingDropAmbiguousStatus() throws Exception {
+        var registry = mock(ToolRegistry.class);
+        String name = "cold_chain_temp_query";
+        when(registry.getExecutor(name)).thenReturn(Optional.of(tool));
+        when(registry.hasExecutor(name)).thenReturn(true);
+        var skill = com.cretas.aims.dto.skill.SkillDefinition.builder()
+                .name("cold-chain-monitoring").tools(List.of(name)).build();
+        var context = com.cretas.aims.dto.skill.SkillContext.builder()
+                .factoryId("F006").userId("1").userRole("factory_super_admin")
+                .userQuery("快过期的原料批次").build();
+        var executor = new com.cretas.aims.service.skill.impl.SkillExecutorImpl(registry, llm, mapper);
+        var plans = mapper.readTree("[{\"tool_name\":\"cold_chain_temp_query\",\"params\":{\"status\":\"EXPIRED\"}}]");
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(executor, "groundSkillParameters", skill,
+                context, Map.of("status", "EXPIRED", "_tools_to_execute", plans), Map.of());
+        assertThat(result).doesNotContainKey("status");
+        assertThat(((com.fasterxml.jackson.databind.JsonNode) result.get("_tools_to_execute"))
+                .get(0).path("params").has("status")).isFalse();
+    }
+
     @Test void realBatchNumberAndExplicitStatusRemainFilters() throws Exception {
         returns("{\"batchNumber\":\"BN-001\",\"status\":\"USED_UP\"}");
         run("查询批号BN-001已用完的批次");

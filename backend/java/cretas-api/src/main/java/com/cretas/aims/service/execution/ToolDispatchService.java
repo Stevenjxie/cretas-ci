@@ -2859,7 +2859,9 @@ public class ToolDispatchService {
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")
                                     && !grounded.accepted().containsKey("materialName")
-                                    && extractedParams.get("batchNumber") instanceof String batch && !batch.isBlank()) {
+                                    && extractedParams.get("batchNumber") instanceof String batch && !batch.isBlank()
+                                    && userInput != null && FactoryEntityResolver.fullKey(userInput)
+                                            .contains(FactoryEntityResolver.fullKey(batch))) {
                                 var exact = factoryEntityResolver.materialReadCatalog(factoryId).resolveExact(batch.trim());
                                 if (exact.status() == FactoryEntityResolver.Status.UNIQUE) {
                                     extractedParams.remove("batchNumber");
