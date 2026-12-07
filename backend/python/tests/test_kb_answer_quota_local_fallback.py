@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -117,3 +118,37 @@ def test_cloud_success(harness):
     reply = asyncio.run(service.cloud_chat("s", "u"))
     assert len(harness["calls"]) == 1
     assert (reply.provider, reply.model) == ("aliyun_c_vl", "kimi-k3.1-pro")
+
+
+def test_cb_open_with_quota_marks_falls_back(harness, monkeypatch, tmp_path):
+    monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", {})
+    monkeypatch.setattr(llm_router, "_QUOTA_STRIKES", {})
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    for account in ("fake_a", "fake_b"):
+        llm_router._quota_record_exhausted(f"{account}/fake_model")
+    harness["cloud_error"] = exhausted(["fake_a: cb_open", "fake_b: cb_open"])
+    reply = asyncio.run(service.cloud_chat("s", "u"))
+    assert len(harness["calls"]) == 2
+    assert harness["calls"][1][2]["chain"] == ["local_canada"]
+    assert reply.provider == "mac-mini"
+
+
+def test_cb_open_without_quota_mark_reraises(harness, monkeypatch):
+    monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", {})
+    error = exhausted(["fake_a: cb_open"])
+    harness["cloud_error"] = error
+    with pytest.raises(llm_router.LLMChainExhausted) as caught:
+        asyncio.run(service.cloud_chat("s", "u"))
+    assert caught.value is error
+    assert len(harness["calls"]) == 1
+
+
+def test_quota_mark_helper_read_only_and_expiry(monkeypatch):
+    now = time.time()
+    marks = {"fake_a/expired": now - 10, "fake_ab/live": now + 100,
+             "fake_b/live": now + 100}
+    monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", marks)
+    before = marks.copy()
+    assert not llm_router.quota_marked_for_account("fake_a")
+    assert llm_router.quota_marked_for_account("fake_b")
+    assert marks == before

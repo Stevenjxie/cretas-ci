@@ -1421,6 +1421,14 @@ def _quota_load_state() -> None:
         pass
 
 
+def quota_marked_for_account(account: str) -> bool:
+    """Read whether any model for this account has an unexpired quota mark."""
+    with _QUOTA_LOCK:
+        now = time.time()
+        return any(key.startswith(f"{account}/") and until > now
+                   for key, until in _QUOTA_EXHAUSTED_UNTIL.items())
+
+
 def _quota_should_skip(cb_key: str) -> bool:
     """True if this (account,model) returned a quota signal within its skip window.
 

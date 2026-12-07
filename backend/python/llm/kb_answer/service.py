@@ -169,8 +169,11 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
 # ── 生产接线 ──
 
 def _all_quota_failures(errors: list[str]) -> bool:
+    from common.llm_router import quota_marked_for_account
+
     return bool(errors) and all(
         bool(re.fullmatch(r"quota_skip|quota [0-9]+|quota_error_body", error.partition(": ")[2]))
+        or (error.partition(": ")[2] == "cb_open" and quota_marked_for_account(error.partition(": ")[0]))
         for error in errors
     )
 
