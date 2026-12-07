@@ -148,7 +148,7 @@ class PurchasePriceVisibilityConfigContractTest {
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         priceRoles = "procurement_manager,department_admin";
-        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW), isNull()))
+        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
                 .thenAnswer(inv -> priceRoles);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
         override.put("procurement_manager", new HashMap<>(Map.of("procurement", "rw")));
@@ -430,9 +430,9 @@ class PurchasePriceVisibilityConfigContractTest {
         for (long role : new long[] {N_WAREHOUSE, N_DISPATCHER, N_PRODUCTION, N_FINANCE}) {
             assertThat(supplierPrice(role, NO_CFG)).as("fallback role=%s", role).isNull();
             MvcResult r = call(role, get(base + "/purchase/orders/PO-1"));
-            if (r.getResponse().getStatus() == 200 && role == N_WAREHOUSE) {
+            if (r.getResponse().getStatus() == 200) {
                 assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                        .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isTrue();
+                        .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isEqualTo(role == N_WAREHOUSE);
             }
         }
         // 财务在审批速览上看得到 (兜底只认财务岗)
