@@ -1421,6 +1421,20 @@ def _quota_load_state() -> None:
         pass
 
 
+def quota_marked_for_account(account: str) -> bool:
+    """Read whether any model for this account has an unexpired quota mark."""
+    with _QUOTA_LOCK:
+        now = time.time()
+        return any(key.startswith(f"{account}/") and until > now
+                   for key, until in _QUOTA_EXHAUSTED_UNTIL.items())
+
+
+def quota_marked_for_model(account: str, model: str) -> bool:
+    """Read the unexpired quota mark for the exact circuit-breaker key."""
+    with _QUOTA_LOCK:
+        return _QUOTA_EXHAUSTED_UNTIL.get(f"{account}/{model}", 0.0) > time.time()
+
+
 def _quota_should_skip(cb_key: str) -> bool:
     """True if this (account,model) returned a quota signal within its skip window.
 
@@ -3174,7 +3188,7 @@ async def _call_chain_attempts(
                 f"[llm_router] slot={slot.value} skipping {account}/{model} "
                 f"(circuit breaker open, cooldown {CB_COOLDOWN}s)"
             )
-            errors.append(f"{account}: cb_open")
+            errors.append(f"{cb_key}: cb_open")
             continue
 
         # Quota-exhaustion skip — a model known free-quota-exhausted is skipped
