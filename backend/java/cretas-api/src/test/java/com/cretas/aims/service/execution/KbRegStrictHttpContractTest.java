@@ -43,6 +43,15 @@ class KbRegStrictHttpContractTest {
     }
 
     @Test
+    void conflictingNoneAndClarifyTriesGroundedKbOnBothEntries() throws Exception {
+        for (boolean stream : new boolean[]{false, true}) {
+            for (String scenario : new String[]{"conflict_hit", "conflict_nohit", "conflict_insufficient", "conflict_failure"}) {
+                run("F006", "factory_super_admin", stream, scenario);
+            }
+        }
+    }
+
+    @Test
     void executeAndStreamUseTheRealHttpClientAndNeverFallbackOnFailure() throws Exception {
         for (String role : new String[]{"viewer", "factory_super_admin"}) {
             for (boolean stream : new boolean[]{false, true}) {
@@ -112,12 +121,12 @@ class KbRegStrictHttpContractTest {
                 try { Thread.sleep(66_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
             String body = switch (scenario) {
-                case "hit", "gb_hit", "law_hit", "analysis_hit", "veto_hit", "veto_switch_hit", "switch_hit", "confirmation", "rejected", "abstain_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
-                case "insufficient", "abstain_insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
+                case "hit", "gb_hit", "law_hit", "analysis_hit", "veto_hit", "veto_switch_hit", "switch_hit", "confirmation", "rejected", "abstain_hit", "conflict_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
+                case "insufficient", "abstain_insufficient", "conflict_insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
             byte[] data = body.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(scenario.equals("failure") || scenario.equals("abstain_failure") ? 502 : 200, data.length);
+            exchange.sendResponseHeaders(scenario.equals("failure") || scenario.equals("abstain_failure") || scenario.equals("conflict_failure") ? 502 : 200, data.length);
             exchange.getResponseBody().write(data);
             exchange.close();
             kbCalled.countDown();
@@ -148,11 +157,15 @@ class KbRegStrictHttpContractTest {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             var h = new StreamTurnCollectorEntryParityContractTest.Harness(
                     StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+            if (scenario.startsWith("conflict_")) {
+                when(h.priceView.maskedViewFor(any(), any())).thenAnswer(inv -> inv.getArgument(0));
+            }
             h.role = role;
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.startsWith("veto_") ? "不用登记，食品安全法规定召回要多久"
+            String input = scenario.startsWith("conflict_") ? "一级召回多久内启动、多久完成"
+                    : scenario.startsWith("veto_") ? "不用登记，食品安全法规定召回要多久"
                     : scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
                     : scenario.equals("law_hit") ? "食品安全法规定召回要多久"
                     : scenario.equals("analysis_hit") ? "生产情况的法规规定是什么"
@@ -165,7 +178,8 @@ class KbRegStrictHttpContractTest {
                         .thenReturn(com.cretas.aims.service.QueryPreprocessorService.NegationKind.VETO_WRITE);
             }
             boolean abstainCase = scenario.startsWith("abstain_");
-            boolean confirmation = scenario.equals("confirmation") || scenario.equals("abstain_confirmation");
+            boolean conflict = scenario.startsWith("conflict_");
+            boolean confirmation = scenario.equals("confirmation") || scenario.equals("abstain_confirmation") || conflict;
             boolean rejected = scenario.equals("rejected") || scenario.equals("abstain_rejected");
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
                     .matchMethod(rejected ? IntentMatchResult.MatchMethod.REJECTED : IntentMatchResult.MatchMethod.NONE)
@@ -174,8 +188,9 @@ class KbRegStrictHttpContractTest {
                     .requiresConfirmation(confirmation || scenario.equals("abstain_write"))
                     .clarificationQuestion(confirmation ? "请确认您的问题" : rejected ? "请确认是否取消" : null)
                     .conversationMessage(abstainCase ? (scenario.equals("abstain_cancel") ? "好的，这件事先不办了。需要时再告诉我。" : NONE) : null)
-                    .questionType(abstainCase ? QuestionType.OPERATIONAL_COMMAND : QuestionType.GENERAL_QUESTION)
-                    .timingMs(!abstainCase ? Map.of("requestPurposeConsultation", 1L)
+                    .questionType(abstainCase || conflict ? QuestionType.OPERATIONAL_COMMAND : QuestionType.GENERAL_QUESTION)
+                    .timingMs(conflict ? Map.of("purposeConfirmationOnly", 1L, "kbClarificationNoneWinner", 1L)
+                            : !abstainCase ? Map.of("requestPurposeConsultation", 1L)
                             : !scenario.equals("abstain_cancel") && !scenario.equals("abstain_unavailable")
                             ? Map.of("decisionNone", 1L, "decisionModelAbstained", 1L) : Map.of("decisionNone", 1L)).build());
             var facade = h.facade();
@@ -237,6 +252,15 @@ class KbRegStrictHttpContractTest {
             if (stream) result = mvc.perform(asyncDispatch(result)).andReturn();
             assertThat(result.getResponse().getStatus()).isEqualTo(200);
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            if (conflict) {
+                if (scenario.equals("conflict_hit")) assertThat(output).contains("法规答案", "42108", "kb-answer");
+                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案");
+                assertThat(kbCalls.get()).isEqualTo(1);
+                assertThat(legacyCalls.get()).isZero();
+                assertThat(miniCalls.get()).isZero();
+                assertThat(h.toolLayerCalls()).isZero();
+                return;
+            }
             if (abstainCase) {
                 if (scenario.equals("abstain_hit")) assertThat(output).contains("法规答案", "42108");
                 else if (scenario.equals("abstain_cancel")) assertThat(output).contains("好的，这件事先不办了");

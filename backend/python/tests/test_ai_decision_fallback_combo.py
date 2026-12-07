@@ -564,6 +564,30 @@ def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
         em._decision_trace.set(None)
 
 
+def test_none_winner_with_clarification_preserves_both_signals(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: .77, CLARIFY_KEY: .15,
+                                          "ORDER_LIST": .04, "ORDER_STATUS": .04})
+    asking = {"NEW_TASK": .59, "NEED_CLARIFY": .41}
+    result = _run(ScriptedMatcher(act=asking, qwen_intent=QWEN_READ),
+                  query="一级召回多久内启动、多久完成")
+    assert result.requiresConfirmation and result.bestMatch is None
+    assert result.timingMs["kbClarificationNoneWinner"] == 1
+
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .77, NONE_KEY: .08,
+                                          "ORDER_STATUS": .1, CLARIFY_KEY: .05})
+    business = _run(ScriptedMatcher(act=asking, qwen_intent=QWEN_READ), query="查询订单状态")
+    assert "kbClarificationNoneWinner" not in business.timingMs
+
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: .77, CLARIFY_KEY: .15,
+                                          "ORDER_LIST": .04, "ORDER_STATUS": .04})
+    class Restricted(ScriptedMatcher):
+        async def request_purpose(self, *args):
+            return RequestPurpose.UNRESOLVED
+
+    restricted = _run(Restricted(act=asking, qwen_intent=QWEN_READ))
+    assert "kbClarificationNoneWinner" not in restricted.timingMs
+
+
 def test_abstention_marker_excludes_cancel_and_purpose_restriction(monkeypatch, _isolate):
     supplied = {NONE_KEY: .9, "ORDER_LIST": .1}
     _aliyun(monkeypatch, _isolate, dist=supplied)

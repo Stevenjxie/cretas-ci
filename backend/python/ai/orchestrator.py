@@ -596,6 +596,12 @@ class Orchestrator:
                     clarification.topCandidates = candidates
                     clarification.timingMs["purposeConfirmationOnly"] = 1
                     clarification.timingMs["decisionMultiChoiceOnly"] = 1
+                    # Preserve both model signals: the ask predicate still owns the
+                    # clarification, but a decisive NONE vote can try grounded KB first.
+                    if (purpose == RequestPurpose.CURRENT and fallback_asks
+                            and winner == NONE_KEY and model_probs.get(NONE_KEY, 0) >= 0.5
+                            and is_unique_choice_winner(NONE_KEY, model_probs)):
+                        clarification.timingMs["kbClarificationNoneWinner"] = 1
                     if restricted:
                         clarification.timingMs["requestPurposeUnresolved"] = 1
                         clarification.timingMs["purposeUnresolvedButtons"] = 1
