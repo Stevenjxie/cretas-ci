@@ -885,6 +885,11 @@ public class ToolDispatchService {
                         .intentCode(intent.getIntentCode()).status("NEED_MORE_INFO")
                         .message("原料批次查询条件暂时无法识别，未执行查询，请稍后重试。")
                         .executedAt(LocalDateTime.now()).build();
+            } catch (CustomerParameterExtractionException failure) {
+                return IntentExecuteResponse.builder().intentRecognized(true)
+                        .intentCode(intent.getIntentCode()).status("NEED_MORE_INFO")
+                        .message("客户查询条件暂时无法识别，未执行查询，请稍后重试。")
+                        .executedAt(LocalDateTime.now()).build();
             }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
             if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
@@ -2733,6 +2738,7 @@ public class ToolDispatchService {
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
 
     private static final class MaterialParameterExtractionException extends RuntimeException { }
+    private static final class CustomerParameterExtractionException extends RuntimeException { }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
@@ -2747,11 +2753,14 @@ public class ToolDispatchService {
                                                  Map<String, Object> existingParams) {
         Map<String, Object> extractedParams = new HashMap<>();
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
+        boolean strictCustomer = "customer_search".equals(tool.getToolName())
+                && (existingParams.get("keyword") == null || existingParams.get("keyword").toString().isBlank());
         boolean extractedSuccessfully = false;
         try {
             Map<String, Object> parametersSchema = tool.getParametersSchema();
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
 
@@ -2767,6 +2776,7 @@ public class ToolDispatchService {
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
             Collection<String> candidates = optionalOnly
@@ -2817,6 +2827,7 @@ public class ToolDispatchService {
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
             if (redacted.refused()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
             ChatCompletionResponse response = strictMaterial
@@ -2855,6 +2866,9 @@ public class ToolDispatchService {
                             if (strictMaterial && grounded.dropped().containsKey("materialName")) {
                                 throw new MaterialParameterExtractionException();
                             }
+                            if (strictCustomer && grounded.dropped().containsKey("keyword")) {
+                                throw new CustomerParameterExtractionException();
+                            }
                             extractedParams.putAll(grounded.accepted());
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")
@@ -2884,9 +2898,11 @@ public class ToolDispatchService {
             }
         } catch (Exception e) {
             if (strictMaterial) throw new MaterialParameterExtractionException();
+            if (strictCustomer) throw new CustomerParameterExtractionException();
             log.error("LLM 参数提取异常: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
         }
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
+        if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
         return extractedParams;
     }
 
