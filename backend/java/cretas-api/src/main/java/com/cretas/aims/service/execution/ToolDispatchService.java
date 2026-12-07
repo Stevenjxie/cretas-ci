@@ -879,16 +879,14 @@ public class ToolDispatchService {
             // 整句入库日和明确损耗区间已经绑定参数。
             boolean previouslyBound = boundConfirmation || purchaseListReplay
                     || explicitLossWindow != null || datedBatch;
-            boolean extractBoundRead = readTurn && readExtractionInScope(tool, parametersSchema);
-            Map<String, Object> llmExtractedParams = previouslyBound && !extractBoundRead
+            Map<String, Object> llmExtractedParams = previouslyBound
                     ? new HashMap<>()
                     : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
             llmExtractedParams = new HashMap<>(llmExtractedParams);
-            Object extractedUnsupported = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
-            if (previouslyBound && extractBoundRead) {
-                llmExtractedParams.keySet().removeIf(key -> params.get(key) != null);
-            }
+            boolean guardUnsupported = unsupportedConditionsEnabled && readTurn
+                    && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+            Object extractedUnsupported = guardUnsupported ? llmExtractedParams.remove(UNSUPPORTED_CONDITIONS) : null;
             if (!llmExtractedParams.isEmpty() && isFollowUpConfirmation(request)) {
                 // 追问确认按钮带来的参数是用户在按钮上看见并点了的 (「领用 30 公斤」);
                 // 补缺参时 LLM 从原话「再加十公斤」里读出的 10 不许把它改掉。
@@ -901,7 +899,7 @@ public class ToolDispatchService {
 
             }
 
-            if (readTurn) {
+            if (guardUnsupported) {
                 List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params);
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
@@ -1589,6 +1587,17 @@ public class ToolDispatchService {
             try {
                 Map<String, Object> llmExtractedParams =
                         extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
+                Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
+                if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
+                        && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
+                    Map<String, Object> candidate = new HashMap<>(params);
+                    candidate.putAll(llmExtractedParams);
+                    List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate);
+                    if (!unsupported.isEmpty()) {
+                        return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
+                                + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    }
+                }
                 if (!llmExtractedParams.isEmpty()) {
                     params.putAll(llmExtractedParams);
                     log.info("Preview 路径 LLM 抽取参数: {}", llmExtractedParams.keySet());
@@ -2740,14 +2749,6 @@ public class ToolDispatchService {
     /** 工具 schema 顶层开关: 只有可选参数的工具要不要在执行前让大模型抽可选参数 (默认不抽)。 */
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
 
-    private boolean readExtractionInScope(ToolExecutor tool, Map<String, Object> schema) {
-        if (tool.getAccessMode() != ToolExecutor.AccessMode.READ || schema == null) return false;
-        if (GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName()) && !unsupportedConditionsEnabled) return false;
-        return schema.get("required") instanceof Collection<?> required && !required.isEmpty()
-                || Boolean.TRUE.equals(schema.get(EXTRACT_OPTIONAL_FLAG))
-                || !ToolParameterGroups.groups(schema).isEmpty();
-    }
-
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
         return extractParametersWithLLM(null, userInput, tool, existingParams);
@@ -2782,7 +2783,7 @@ public class ToolDispatchService {
                 return extractedParams;
             }
             boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
-                    && (!guardedOptional || unsupportedConditionsEnabled);
+                    && guardedOptional && unsupportedConditionsEnabled;
             if (addUnsupported) {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 properties = new java.util.LinkedHashMap<>(properties);
@@ -2908,18 +2909,32 @@ public class ToolDispatchService {
                 Object field = params.get(key);
                 if (field == null) return false;
                 String text = LlmParameterGrounding.normalizeText(String.valueOf(field));
-                return !text.isEmpty() && (text.equals(normalized) || text.contains(normalized));
+                return !text.isEmpty() && (text.equals(normalized) || (normalized.length() > 1 && text.contains(normalized)));
             });
-            if (!carried && properties.containsKey("startDate") && properties.containsKey("endDate")
-                    && params.get("startDate") != null && params.get("endDate") != null) {
+            if (!carried) {
                 var parsed = new TimeNormalizationRules().extractAndReplace(condition, LocalDateTime.now());
                 var period = parsed.getFirstRange();
                 var formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-                carried = period.isPresent()
+                boolean purePeriod = period.isPresent()
                         && parsed.getProcessedText().equals("[" + period.get().getStart().format(formatter)
-                                + " 至 " + period.get().getEnd().format(formatter) + "]")
-                        && period.get().getStart().toLocalDate().toString().equals(String.valueOf(params.get("startDate")))
-                        && period.get().getEnd().toLocalDate().toString().equals(String.valueOf(params.get("endDate")));
+                                + " 至 " + period.get().getEnd().format(formatter) + "]");
+                if (purePeriod) {
+                    String start = period.get().getStart().toLocalDate().toString();
+                    String end = period.get().getEnd().toLocalDate().toString();
+                    carried = properties.keySet().stream().anyMatch(key -> {
+                        String name = String.valueOf(key).toLowerCase(java.util.Locale.ROOT);
+                        Object field = params.get(key);
+                        if (field == null || !(name.contains("date") || name.contains("period") || name.contains("time"))) return false;
+                        String text = String.valueOf(field);
+                        return (start.equals(end) && start.equals(text))
+                                || (text.contains(start) && text.contains(end));
+                    });
+                    for (String[] pair : List.of(new String[]{"startDate", "endDate"}, new String[]{"dateFrom", "dateTo"})) {
+                        if (properties.containsKey(pair[0]) && properties.containsKey(pair[1])
+                                && start.equals(String.valueOf(params.get(pair[0])))
+                                && end.equals(String.valueOf(params.get(pair[1])))) carried = true;
+                    }
+                }
             }
             if (!carried) remaining.add(condition);
         }

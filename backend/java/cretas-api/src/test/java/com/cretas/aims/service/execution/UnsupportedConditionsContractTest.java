@@ -85,12 +85,84 @@ class UnsupportedConditionsContractTest {
         when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("1", "extract_parameters",
                 "{\"materialName\":\"青豆\",\"unsupportedConditions\":[\"一号仓库\"]}"));
         var tool = mock(ToolExecutor.class);
-        when(tool.getToolName()).thenReturn("material_query_example");
+        when(tool.getToolName()).thenReturn("material_low_stock_alert");
         when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
         when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "x-llm-extract-optional", true,
                 "properties", Map.of("materialName", Map.of("type", "string")), "required", List.of()));
         var extracted = dispatch.extractParametersWithLLM("F006", "查一号仓库的青豆", tool, Map.of());
         assertThat(extracted.get("unsupportedConditions")).isEqualTo(List.of("一号仓库"));
         verifyNoInteractions(resolver);
+    }
+
+    @Test void requiredReadToolOutsideOptInNeverAddsProperty() {
+        var llm = mock(DashScopeClient.class);
+        var dispatch = new ToolDispatchService(mock(ToolRegistry.class), new ObjectMapper(), llm,
+                mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
+                mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
+                mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn("outside_read");
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties",
+                Map.of("name", Map.of("type", "string")), "required", List.of("name")));
+        for (boolean enabled : List.of(true, false)) {
+            ReflectionTestUtils.setField(dispatch, "unsupportedConditionsEnabled", enabled);
+            clearInvocations(llm);
+            dispatch.extractParametersWithLLM("查询名称", tool, Map.of());
+            var captor = ArgumentCaptor.forClass(List.class);
+            verify(llm).chatWithTools(anyString(), anyString(), captor.capture());
+            Tool schema = (Tool) captor.getValue().get(0);
+            assertThat(((Map<?, ?>) schema.getFunction().getParameters().get("properties"))
+                    .containsKey("unsupportedConditions")).isFalse();
+        }
+    }
+
+    @Test void todayIsCarriedByDateAndShortConditionIsNotContainedInDate() {
+        var schema = Map.<String, Object>of("properties", Map.of("date", Map.of("type", "string", "format", "date")));
+        var params = Map.<String, Object>of("date", java.time.LocalDate.now().toString());
+        List<String> remaining = ReflectionTestUtils.invokeMethod(ToolDispatchService.class,
+                "remainingUnsupportedConditions", List.of("今天", "2"), schema, params);
+        assertThat(remaining).containsExactly("2");
+    }
+
+    @Test void unsupportedConditionGroundsEquivalentNumerals() {
+        var schema = Map.<String, Object>of("properties", Map.of("unsupportedConditions", Map.of("type", "array")));
+        var result = LlmParameterGrounding.ground(Map.of("unsupportedConditions", List.of("三号产线", "1号仓库")),
+                Map.of(), "查询3号产线和一号仓库", schema);
+        assertThat(result.accepted().get("unsupportedConditions")).isEqualTo(List.of("三号产线", "1号仓库"));
+    }
+
+    @Test void previewRefusesGroundedConditionAndStripsEmptyMarker() throws Exception {
+        var mapper = new ObjectMapper();
+        var llm = mock(DashScopeClient.class);
+        var dispatch = new ToolDispatchService(mock(ToolRegistry.class), mapper, llm,
+                mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
+                mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
+                mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn("report_production");
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "x-llm-extract-optional", true,
+                "properties", Map.of("period", Map.of("type", "string")), "required", List.of()));
+        when(tool.preview(any(), anyMap())).thenReturn("{\"success\":true}");
+        var request = com.cretas.aims.dto.ai.IntentExecuteRequest.builder().userInput("查询3号产线").build();
+        var intent = com.cretas.aims.entity.config.AIIntentConfig.builder().intentCode("REPORT_PRODUCTION").build();
+        when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("1", "extract_parameters",
+                "{\"unsupportedConditions\":[\"3号产线\"]}"));
+        com.cretas.aims.dto.ai.IntentExecuteResponse refused = ReflectionTestUtils.invokeMethod(dispatch,
+                "executeToolPreviewBody", tool, "F006", request, intent, 1L, "factory_admin");
+        assertThat(refused.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verify(tool, never()).preview(any(), anyMap());
+        when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("1", "extract_parameters",
+                "{\"unsupportedConditions\":[]}"));
+        ReflectionTestUtils.invokeMethod(dispatch, "executeToolPreviewBody", tool, "F006", request, intent, 1L, "factory_admin");
+        var captor = ArgumentCaptor.forClass(ToolCall.class);
+        verify(tool).preview(captor.capture(), anyMap());
+        assertThat(captor.getValue().getFunction().getArguments()).doesNotContain("unsupportedConditions");
     }
 }

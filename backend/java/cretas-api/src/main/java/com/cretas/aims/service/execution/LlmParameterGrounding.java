@@ -169,7 +169,8 @@ public final class LlmParameterGrounding {
                 for (Object item : conditions) {
                     if (item instanceof String condition) {
                         String normalized = normalizeText(condition);
-                        if (!normalized.isEmpty() && HAS_WORD.matcher(normalized).find() && textCorpus.contains(normalized)) {
+                        if (!normalized.isEmpty() && HAS_WORD.matcher(normalized).find()
+                                && numeralEquivalent(textCorpus).contains(numeralEquivalent(normalized))) {
                             groundedConditions.add(condition);
                         }
                     }
@@ -524,5 +525,11 @@ public final class LlmParameterGrounding {
 
     static String normalizeText(String s) {
         return s == null ? "" : NOT_TEXT.matcher(s).replaceAll("").toLowerCase(Locale.ROOT);
+    }
+
+    private static String numeralEquivalent(String text) {
+        return text.replace('零', '0').replace('〇', '0').replace('一', '1').replace('二', '2')
+                .replace('两', '2').replace('三', '3').replace('四', '4').replace('五', '5')
+                .replace('六', '6').replace('七', '7').replace('八', '8').replace('九', '9');
     }
 }
