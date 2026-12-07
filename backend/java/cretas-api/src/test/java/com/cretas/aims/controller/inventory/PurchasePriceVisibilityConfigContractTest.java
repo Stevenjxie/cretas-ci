@@ -451,6 +451,13 @@ class PurchasePriceVisibilityConfigContractTest {
         String trend = "/api/mobile/" + F + "/purchase/price-trend";
         assertThat(poListAmountOrForbidden(CASHIER)).isNull();
         assertThat(poDetailUnitPriceOrForbidden(CASHIER)).isNull();
+        assertThat(supplierPrice(CASHIER)).isNull();
+        assertThat(body(CASHIER, "/api/mobile/" + F + "/purchase/statistics", 200)
+                .at("/data/monthlyPurchaseAmount").isNull()).isTrue();
+        assertThat(call(CASHIER, get("/api/mobile/" + F + "/purchase/orders/PO-1/price-comparison"))
+                .getResponse().getStatus()).isEqualTo(403);
+        assertThat(call(CASHIER, get("/api/mobile/" + F + "/purchase/materials/MAT-A/price-info"))
+                .getResponse().getStatus()).isEqualTo(403);
         assertThat(poDetailUnitPrice(FACTORY_ADMIN)).isEqualTo("1.50");
         assertThat(call(CASHIER, get(trend).param("from", "2026-10-01").param("to", "2026-10-31"))
                 .getResponse().getStatus()).isEqualTo(403);
