@@ -917,6 +917,10 @@ class SseConversationPaginationContractTest {
         }
 
         private void execute(IntentExecuteRequest request, Long userId) throws Exception {
+            // Pagination fixtures replay the initial read in the same explicitly named session.
+            if (request.getSessionId() == null && request.getIntentCode() != null && userId != null) {
+                request.setSessionId(SESSION);
+            }
             if (userId == null) {
                 ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", emitter, FACTORY, request,
                         null, ROLE);
