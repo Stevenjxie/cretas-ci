@@ -2,6 +2,9 @@ package com.cretas.aims.service.execution;
 
 import com.cretas.aims.service.entity.EntityKind;
 import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.ai.tool.StatusFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -45,12 +48,14 @@ import java.util.regex.Pattern;
  * NEED_MORE_INFO 追问。
  *
  * <p>⚠️ 已知不覆盖: 「没做出来 / 一个都没有」这种语义上的 0 不算出处 (会追问一次);
- * 字符串型的非数字参数 (编号、状态、日期) 不在本规则内。
+ * 普通字符串型的非数字参数 (如编号) 不在本规则内。
  *
  * <p>⚠️ 自由文本按<b>参数名</b>判定是代理判据: 本仓 Tool schema 没有「这是自由文本」的声明位。
  * 名字表只有一处 ({@link #FREE_TEXT_NAME_SUFFIXES}), 要扩就扩这里。
  */
 public final class LlmParameterGrounding {
+
+    private static final Logger log = LoggerFactory.getLogger(LlmParameterGrounding.class);
 
     private LlmParameterGrounding() {
     }
@@ -149,6 +154,20 @@ public final class LlmParameterGrounding {
             String type = prop.get("type") instanceof String t ? t.toLowerCase(Locale.ROOT) : null;
             boolean hasEnum = prop.get("enum") instanceof Collection<?>;
             boolean numericType = "integer".equals(type) || "number".equals(type);
+
+            if (prop.get(StatusFilter.WORDS) instanceof Map<?, ?>
+                    && value instanceof String && !value.equals(existing.get(key))) {
+                var said = StatusFilter.fromSentence(prop, userInput);
+                if (said.isEmpty()) {
+                    dropped.put(key, "状态不在用户原话中");
+                } else {
+                    if (!said.get().equals(value)) {
+                        log.info("状态以用户原话为准: parameter={}, model={}, user={}", key, value, said.get());
+                    }
+                    accepted.put(key, said.get());
+                }
+                continue;
+            }
 
             // Relative periods belong to the tool's calendar logic, not invented LLM dates.
             if ("date".equals(prop.get("format")) && value instanceof String date

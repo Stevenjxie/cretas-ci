@@ -140,6 +140,51 @@ class MaterialBatchExtractionContractTest {
         assertThat(String.valueOf(result.getResultData())).contains("B1", "B2");
     }
 
+    @Test void materialNameMisplacedInBatchNumberUsesExactFactoryMasterData() throws Exception {
+        when(directory.findMaterialRows("F006")).thenReturn(Collections.singletonList(
+                new Object[]{"M1", "QA-ACC1204-B290-原料", "M001", "肉类", "kg", true}));
+        var rows = List.of(MaterialBatchDTO.builder().batchNumber("QA-ACC1204-B290-RAW-OK").build(),
+                MaterialBatchDTO.builder().batchNumber("QA-ACC1204-B290-RAW-CCP").build());
+        when(batches.getMaterialBatchList(eq("F006"), any(), any())).thenReturn(PageResponse.of(rows, 1, 10, 2L));
+        returns("{\"batchNumber\":\"QA-ACC1204-B290-原料\"}");
+        var result = run("查询QA-ACC1204-B290-原料的批次");
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
+                argThat(f -> "M1".equals(f.materialTypeId())));
+        assertThat(String.valueOf(result.getResultData())).contains("QA-ACC1204-B290-RAW-OK", "QA-ACC1204-B290-RAW-CCP", "materialName");
+    }
+
+    @Test void productionBadExtractionMustNotInventStatus() throws Exception {
+        when(directory.findMaterialRows("F006")).thenReturn(Collections.singletonList(
+                new Object[]{"M1", "QA-ACC1204-B290-原料", "M001", "肉类", "kg", true}));
+        var rows = List.of(MaterialBatchDTO.builder().batchNumber("QA-ACC1204-B290-RAW-OK").build(),
+                MaterialBatchDTO.builder().batchNumber("QA-ACC1204-B290-RAW-CCP").build());
+        when(batches.getMaterialBatchList(eq("F006"), any(), any())).thenReturn(PageResponse.of(rows, 1, 10, 2L));
+        returns("{\"batchNumber\":\"QA-ACC1204-B290-原料\",\"status\":\"IN_STOCK\"}");
+        var result = run("查询QA-ACC1204-B290-原料的批次");
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
+                argThat(f -> "M1".equals(f.materialTypeId())));
+        assertThat(new ResultFormatterServiceImpl().format(result)).contains("QA-ACC1204-B290-RAW-OK", "QA-ACC1204-B290-RAW-CCP");
+    }
+
+    @Test void realBatchNumberAndExplicitStatusRemainFilters() throws Exception {
+        returns("{\"batchNumber\":\"BN-001\",\"status\":\"USED_UP\"}");
+        run("查询批号BN-001已用完的批次");
+        verify(batches).getMaterialBatchList(eq("F006"),
+                argThat(p -> "BN-001".equals(p.getKeyword()) && "USED_UP".equals(p.getStatus())), any());
+    }
+
+    @Test void spokenStatusOverridesDifferentModelStatus() throws Exception {
+        returns("{\"status\":\"IN_STOCK\"}");
+        run("查询已用完的原料批次");
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "USED_UP".equals(p.getStatus())), any());
+    }
+
+    @Test void statusDescriptionForbidsDefaults() {
+        var properties = (Map<?, ?>) tool.getParametersSchema().get("properties");
+        var status = (Map<?, ?>) properties.get("status");
+        assertThat(String.valueOf(status.get("description"))).contains("未提及状态必须省略", "不得默认或推测状态");
+    }
+
     @Test void duplicateExtractedNamesAskForOneMaterial() throws Exception {
         when(directory.findMaterialRows("F006")).thenReturn(Arrays.asList(
                 new Object[]{"M1", "青豆", "M001", "肉类", "kg", true},

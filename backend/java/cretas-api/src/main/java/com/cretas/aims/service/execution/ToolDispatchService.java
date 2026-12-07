@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.service.entity.FactoryEntityResolver;
+
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.ToolReadAccess;
@@ -2854,6 +2856,17 @@ public class ToolDispatchService {
                                 throw new MaterialParameterExtractionException();
                             }
                             extractedParams.putAll(grounded.accepted());
+                            if (strictMaterial && factoryEntityResolver != null && factoryId != null
+                                    && !given.test("batchNumber") && !given.test("materialName")
+                                    && !grounded.accepted().containsKey("materialName")
+                                    && extractedParams.get("batchNumber") instanceof String batch && !batch.isBlank()) {
+                                var exact = factoryEntityResolver.materialReadCatalog(factoryId).resolveExact(batch.trim());
+                                if (exact.status() == FactoryEntityResolver.Status.UNIQUE) {
+                                    extractedParams.remove("batchNumber");
+                                    extractedParams.put("materialName", batch.trim());
+                                    log.info("抽取的批次号精确匹配本厂唯一原料名，改按原料查询: factoryId={}, materialName={}", factoryId, batch.trim());
+                                }
+                            }
                             if (queryScope != null) extractedParams.put("queryScope", queryScope);
                             extractedSuccessfully = true;
                             if (!grounded.dropped().isEmpty()) {
