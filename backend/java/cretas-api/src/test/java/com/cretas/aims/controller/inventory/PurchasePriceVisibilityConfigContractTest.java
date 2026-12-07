@@ -137,6 +137,8 @@ class PurchasePriceVisibilityConfigContractTest {
     /** 与 F006 验收时读到的一致: procurement 只有超管 / 采购经理 rw, 其余角色「-」。 */
     private final Map<String, Map<String, String>> override = new HashMap<>();
     private PermissionServiceImpl permissions;
+    // Steve 尚未确定最终默认名单；null 表示使用服务端当前默认。
+    private static final String DEFAULT_PRICE_ROLES_PENDING_DECISION = null;
     private String priceRoles;
     private MockMvc mvc;
 
@@ -445,7 +447,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void purchasePricesFollowIndependentFactoryPriceGrant() throws Exception {
-        priceRoles = null; // production default role list
+        priceRoles = DEFAULT_PRICE_ROLES_PENDING_DECISION;
         String trend = "/api/mobile/" + F + "/purchase/price-trend";
         assertThat(poListAmountOrForbidden(CASHIER)).isNull();
         assertThat(poDetailUnitPriceOrForbidden(CASHIER)).isNull();

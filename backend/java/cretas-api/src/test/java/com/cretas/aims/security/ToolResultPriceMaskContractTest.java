@@ -192,6 +192,29 @@ class ToolResultPriceMaskContractTest {
     }
 
     @Test
+    void fullAccessToolDecisionKeepsOriginalObjectShape() {
+        var users = org.mockito.Mockito.mock(com.cretas.aims.repository.UserRepository.class);
+        var user = new com.cretas.aims.entity.User();
+        user.setId(71L);
+        user.setFactoryId("TEST-FACTORY");
+        user.setRoleCode("factory_super_admin");
+        user.setIsActive(true);
+        org.mockito.Mockito.when(users.findByIdAndFactoryId(71L, "TEST-FACTORY"))
+                .thenReturn(java.util.Optional.of(user));
+        var advice = new PriceFieldResponseAdvice();
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", users);
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService",
+                new com.cretas.aims.service.impl.PermissionServiceImpl());
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 71L, "TEST-FACTORY", "factory_super_admin");
+        var decision = advice.toolPriceDecision(actor);
+        assertThat(decision.canView(PriceSensitive.PURCHASE_PRICE)).isTrue();
+        var original = List.of(new NewToolRow(new BigDecimal("12.34"), 2));
+        try (var bound = decision.bind()) {
+            assertThat(advice.maskedViewFor(original, 71L)).isSameAs(original);
+        }
+    }
+
+    @Test
     void sameActorGrantChangeProducesADifferentCacheFingerprint() {
         var users = org.mockito.Mockito.mock(com.cretas.aims.repository.UserRepository.class);
         var permissions = org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
