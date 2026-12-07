@@ -23,6 +23,23 @@ public final class ToolReadPermissionRegistry {
     private ToolReadPermissionRegistry() {
     }
 
+    // B567: tool-level read declarations for tools whose existing central RBAC
+    // map or a same-domain sibling establishes the permission set. Any-of.
+    private static final Set<String> CUSTOMER_READ = Set.of(
+            "sales:read", "sales:read_write", "finance:read", "finance:read_write");
+    private static final Set<String> PRODUCTION_READ = Set.of("production:read", "production:read_write");
+    private static final Set<String> MATERIAL_READ = Set.of(
+            "inventory:read", "inventory:read_write", "warehouse:read", "warehouse:read_write");
+    static final Map<String, Set<String>> TOOL_DECLARATIONS = Map.of(
+            "customer_by_type", CUSTOMER_READ,
+            "customer_list", CUSTOMER_READ,
+            "customer_priority_query", CUSTOMER_READ,
+            "customer_purchase_history", CUSTOMER_READ,
+            "production_batch_count", PRODUCTION_READ,
+            "production_plan_open_list", PRODUCTION_READ,
+            "material_catalog_search", MATERIAL_READ);
+
+
     /** 读工具权限声明。toolPermissions 任一满足即可调用 (空 = 只声明字段, 工具级不另设门槛)。 */
     public record ToolReadPermission(Set<String> toolPermissions, Set<SensitiveField> fields) {
         public ToolReadPermission {
@@ -62,6 +79,7 @@ public final class ToolReadPermissionRegistry {
         if (declared != null) {
             toolPermissions.addAll(declared);
         }
+        toolPermissions.addAll(TOOL_DECLARATIONS.getOrDefault(tool.getToolName(), Set.of()));
         Set<SensitiveField> fields = FIELD_DECLARATIONS.get(tool.getToolName());
         if (toolPermissions.isEmpty() && fields == null) {
             return Optional.empty();
