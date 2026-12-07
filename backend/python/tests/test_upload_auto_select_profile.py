@@ -72,6 +72,7 @@ class Pg:
     async def fetch(self, sql, *args):
         self.sql.append(sql)
         assert "jsonb_each_text" in sql and args[0] == "FOOD_0000_001"
+        assert "d.factory_id = $1" in sql and "u.factory_id = $1" in sql     # 租户条件走 smart_bi_dynamic_data 自己的列
         return profile_rows(self.tables)
 
 
@@ -111,6 +112,13 @@ def evidence_model(needle):
     return choose
 
 
+@pytest.fixture(autouse=True)
+def _fresh_profile_cache():
+    upload_auto_select._PROFILE_CACHE.clear()
+    yield
+    upload_auto_select._PROFILE_CACHE.clear()
+
+
 @pytest.fixture
 def decision(monkeypatch):
     from common import llm_router
@@ -126,7 +134,7 @@ def decision(monkeypatch):
 
 async def test_q11_picks_the_table_whose_values_hold_the_asked_rows(decision):
     model = decision("计划外")
-    selection = await decide_upload(Q11, await profiled())
+    selection = await decide_upload(Q11, await profiled(), allow_numeric=True)
     assert selection.candidate is not None and selection.candidate.upload_id == DETAIL, selection
     table = next(t for t in model.seen[0]["context"]["tables"].values() if "计划vs实产" in t["table"])
     assert table["rows"] == 12 and "计划外生产" in table["values"]["结论"]["values"]
@@ -191,6 +199,110 @@ async def test_profile_failure_falls_back_to_names_only(decision, caplog):
     assert all("values" not in t and "rows" in t for t in model.seen[0]["context"]["tables"].values())
 
 
+# ---------- H / M1: 敏感列、金额列不外发 ----------
+
+PEOPLE_FIELDS = [("日期", False, False, True), ("客户简称", False, True, False), ("联系人", False, True, False),
+                 ("销售额文本", False, False, False), ("结论", True, False, False)]
+PEOPLE_ROWS = [{"日期": "2026-10-01", "客户简称": "华润万家", "联系人": "张三丰", "销售额文本": "¥12,800",
+                "结论": "计划外生产"},
+               {"日期": "2026-10-02", "客户简称": "永辉超市", "联系人": "李四光", "销售额文本": "3.5万元",
+                "结论": "按计划产出"}]
+
+
+def people_candidate():
+    return UploadCandidate(7001, "客户订单", "a.xlsx", 2, [f[0] for f in PEOPLE_FIELDS],
+                           measure_names=("销售额文本",))
+
+
+async def sent_prompt(allow_numeric):
+    from common import llm_router
+
+    cand = people_candidate()
+    await load_profiles(Pg({7001: (PEOPLE_ROWS, PEOPLE_FIELDS)}), "FOOD_0000_001", [cand])
+    sent = []
+
+    async def capture(messages, choices, *, name):
+        sent.append(json.dumps(messages, ensure_ascii=False))
+        return {k: 0.01 for k, _ in choices}
+
+    original = llm_router.call_decision_choice
+    llm_router.call_decision_choice = capture
+    try:
+        await decide_upload("有哪些计划外生产？", [cand], allow_numeric=allow_numeric)
+    finally:
+        llm_router.call_decision_choice = original
+    return cand, sent[0]
+
+
+@pytest.mark.parametrize("allow_numeric", [False, True])
+async def test_person_and_customer_columns_are_never_sent(allow_numeric):
+    cand, prompt = await sent_prompt(allow_numeric)
+    for original in ("华润万家", "永辉超市", "张三丰", "李四光"):
+        assert original not in prompt
+    assert "客户简称" not in cand.profile and "联系人" not in cand.profile      # 取值阶段就不留
+    assert "计划外生产" in prompt                                                   # 非敏感列照常给
+
+
+@pytest.mark.parametrize("allow_numeric", [False, True])
+async def test_amount_text_column_values_are_never_sent(allow_numeric):
+    _cand, prompt = await sent_prompt(allow_numeric)
+    assert "12,800" not in prompt and "3.5万元" not in prompt
+
+
+async def test_amount_like_text_in_unflagged_column_is_dropped_without_price_permission():
+    cand = UploadCandidate(7002, "t", "b.xlsx", 2, ["备注"], profile={"备注": {"kind": "text", "values": ["¥99", "3万元"]}})
+    assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=False)
+    assert upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)["values"]["备注"]["values"]
+
+
+async def test_numeric_permission_defaults_to_denied(decision):
+    model = decision("计划外")
+    await decide_upload(Q11, await profiled())
+    detail = next(t for t in model.seen[0]["context"]["tables"].values() if "计划vs实产" in t["table"])
+    assert "实产良品kg" not in detail["values"]
+
+
+# ---------- M3: 缓存 ----------
+
+async def test_profile_is_cached_per_upload_and_invalidated_by_a_new_version():
+    pg = Pg(TABLES)
+    cands = fresh_candidates()
+    for c in cands:
+        c.version = (c.row_count, "t1")
+    await load_profiles(pg, "FOOD_0000_001", cands)
+    again = fresh_candidates()
+    for c in again:
+        c.version = (c.row_count, "t1")
+    await load_profiles(pg, "FOOD_0000_001", again)
+    assert len(pg.sql) == 1 and again[2].profile == cands[2].profile                  # 数据没变: 不再查库
+    changed = fresh_candidates()
+    for c in changed:
+        c.version = (c.row_count, "t2")                                                # 上传更新: 重新取
+    await load_profiles(pg, "FOOD_0000_001", changed)
+    assert len(pg.sql) == 2
+
+
+async def test_cache_is_scoped_by_factory():
+    pg = Pg(TABLES)
+    c1 = fresh_candidates()
+    await load_profiles(pg, "FOOD_0000_001", c1)
+    assert upload_auto_select._profile_cache_get("OTHER", c1[2]) is None
+
+
+# ---------- L: 解析失败要有 warning ----------
+
+async def test_unparseable_profile_rows_are_counted_not_silently_skipped(caplog):
+    class Bad:
+        async def fetch(self, sql, *args):
+            return [{"upload_id": DETAIL, "col": "结论", "n": "x", "nd": 1, "num_n": 0, "date_n": 0, "sample": []}]
+
+    cands = fresh_candidates()
+    with caplog.at_level(logging.WARNING):
+        await load_profiles(Bad(), "FOOD_0000_001", cands)
+    assert "unparseable" in caplog.text and "1 of 1" in caplog.text
+    assert upload_auto_select._profile_cache_get("FOOD_0000_001", cands[2]) is None    # 不缓存残缺结果
+
+
 # ---------- 观察点: 每个候选的分数和决定 ----------
 
 async def test_decision_is_logged_with_every_score_and_no_row_values(decision, caplog):
@@ -202,7 +314,8 @@ async def test_decision_is_logged_with_every_score_and_no_row_values(decision, c
     event = json.loads(lines[0].split(" ", 1)[1])
     assert event["decision"] == "upload_table" and event["picked"] == "table_3"
     assert set(event["scores"]) == {"table_1", "table_2", "table_3", "none"}
-    assert event["scores"]["table_3"] == 0.9 and set(event["labels"]) == {"table_1", "table_2", "table_3"}
+    assert event["scores"]["table_3"] == 0.9 and event["tables"] == {"table_1": MACHINE, "table_2": DAY, "table_3": DETAIL}
+    assert "计划vs实产" not in lines[0] and "07.xlsx" not in lines[0]       # 表名 / 文件名不进日志
     assert "计划外生产" not in lines[0] and "4708" not in lines[0]
 
 
