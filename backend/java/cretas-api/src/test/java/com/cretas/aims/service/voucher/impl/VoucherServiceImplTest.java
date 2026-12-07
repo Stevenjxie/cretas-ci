@@ -83,6 +83,8 @@ class VoucherServiceImplTest {
     @Mock private jakarta.persistence.EntityManager entityManager;
     @Mock private com.cretas.aims.repository.DisposalRecordRepository disposalRecordRepo;
     @Mock private com.cretas.aims.service.finance.AccountingPeriodService accountingPeriodService;
+    /** VOUCHER-OA-GATE-1207: 本类只测生成/过账机制, 审批闸默认放行; 闸本身由 VoucherSalesApprovalGatePostgresContractTest 测。 */
+    @Mock private com.cretas.aims.service.voucher.SalesOrderVoucherApprovalGate salesOrderVoucherApprovalGate;
 
     private Voucher disposalVoucher() {
         var record=new com.cretas.aims.entity.DisposalRecord();record.setId(5L);record.setFactoryId("F001");
@@ -143,6 +145,7 @@ class VoucherServiceImplTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "arApTransactionRepo", arApTransactionRepo);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"disposalRecordRepo",disposalRecordRepo);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"accountingPeriodService",accountingPeriodService);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"salesOrderVoucherApprovalGate",salesOrderVoucherApprovalGate);
     }
 
     @Test

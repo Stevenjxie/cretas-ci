@@ -116,6 +116,14 @@
           </el-text>
         </div>
       </el-form-item>
+      <el-form-item :label="t('factory.settings_panel.voucherOaGateLabel')">
+        <div class="reporting-mode-setting">
+          <el-switch v-model="form.blockVoucherBeforeSalesApproval" data-testid="voucher-oa-gate-switch" />
+          <el-text type="info" size="small">
+            {{ t('factory.settings_panel.voucherOaGateHint') }}
+          </el-text>
+        </div>
+      </el-form-item>
       <el-form-item :label="t('factory.settings_panel.wipOverflowLabel')">
         <div class="reporting-mode-setting">
           <el-switch v-model="form.wipOverflowOffsetsOtherOrders" data-testid="wip-overflow-switch" />
@@ -184,6 +192,7 @@ const form = reactive<FactorySettings>({
   skipProcessReportingDefault: false,
   requireRequisitionBeforeReport: false,
   blockStartOnOpenShortage: false,
+  blockVoucherBeforeSalesApproval: true,
   wipOverflowOffsetsOtherOrders: false,
   allowSelfApproval: false,
   priceDecreaseApprovalPct: 10,
