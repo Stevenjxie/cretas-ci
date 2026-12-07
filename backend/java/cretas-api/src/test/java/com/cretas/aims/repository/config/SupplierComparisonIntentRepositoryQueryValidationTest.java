@@ -58,7 +58,7 @@ class SupplierComparisonIntentRepositoryQueryValidationTest {
         var constraints = entityManager.createNativeQuery("SELECT tc.constraint_name FROM information_schema.table_constraints tc "
                 + "JOIN information_schema.key_column_usage kc ON tc.constraint_name=kc.constraint_name "
                 + "AND tc.table_schema=kc.table_schema AND tc.table_name=kc.table_name "
-                + "WHERE LOWER(tc.table_name)='ai_intent_configs' AND tc.constraint_type='UNIQUE' "
+                + "WHERE tc.table_schema=current_schema() AND LOWER(tc.table_name)='ai_intent_configs' AND tc.constraint_type='UNIQUE' "
                 + "GROUP BY tc.constraint_name HAVING COUNT(*)=1 AND LOWER(MAX(kc.column_name))='intent_code'").getResultList();
         for (Object constraint : constraints) {
             String name = constraint.toString();
