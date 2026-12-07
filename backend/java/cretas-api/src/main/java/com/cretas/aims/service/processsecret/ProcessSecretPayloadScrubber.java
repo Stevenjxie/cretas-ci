@@ -78,7 +78,10 @@ public class ProcessSecretPayloadScrubber {
             // 换料影响: 配方成本差额 ÷ 单价差 = 该料的单位用量
             "oldRecipeMaterialCost", "newRecipeMaterialCost", "costDelta",
             // 计划标准成本快照 (缺口 09): 锁定配方的出成率与标准用量系数
-            "rawYieldRate", "standardRate");
+            "rawYieldRate", "standardRate",
+            // 包材行「每成品单位要几个」的自然用量: standardQuantity = naturalQuantity ÷ 规格换算系数, 同一个单位用量
+            // (B104 2026-12-07: 配方明细与工艺图 packagingBindings 里都带着它)
+            "naturalQuantity");
 
     /*
      * 实测出成 / 损耗 / 超投 / 实际配比份额 (Steve 2026-10-26 第三问 = A「单批可看、汇总不给」):
@@ -213,6 +216,67 @@ public class ProcessSecretPayloadScrubber {
         run.walk(tree, null);
         run.flushAudits();
         return run.changed;
+    }
+
+    /** 裁剪后的工具结果写不出来时的替代结果 (不能退回原文: 原文含配比)。 */
+    public static final String TOOL_RESULT_UNAVAILABLE = "{\"success\":false,\"error\":\"该产品工艺已设为保密，结果无法显示\"}";
+
+    /**
+     * AI 工具结果 (JSON 字符串) 按当前调用者裁剪: 工具出口 ({@code ProcessSecretToolOutputAspect}) 与工具结果缓存
+     * 命中后的重放 (ToolDispatchService, 同步与 SSE 共用) 走同一个方法 (终审 H1)。裁剪幂等, 已裁过的结果再裁不变。
+     * 不是 JSON 的结果原样返回 (工具自己的错误文本里没有配方数值); 裁剪后写不出来返回 {@link #TOOL_RESULT_UNAVAILABLE}。
+     */
+    public String scrubToolResult(String raw, com.fasterxml.jackson.databind.ObjectMapper mapper,
+                                  AuthenticatedActor actor, String factoryId, String toolName,
+                                  Set<ProcessSecretReadTracker.Read> reads) {
+        if (raw == null || raw.isBlank()) return raw;
+        JsonNode tree;
+        try {
+            tree = mapper.readTree(raw);
+        } catch (Exception notJson) {
+            return raw;
+        }
+        // 单据类工具 (显式名单) 按单据视图; 其余 AI 回答按汇总视图 (Steve 第三问 A: 汇总不给)
+        boolean aggregateView = !com.cretas.aims.aspect.ProcessSecretToolOutputAspect.DOCUMENT_VIEW_TOOLS
+                .contains(toolName);
+        boolean changed = scrub(tree, actor, factoryId, reads == null ? Set.of() : reads,
+                "AI tool " + toolName, aggregateView);
+        if (!changed) return raw;
+        try {
+            return mapper.writeValueAsString(tree);
+        } catch (Exception e) {
+            return TOOL_RESULT_UNAVAILABLE;
+        }
+    }
+
+    /**
+     * 工具结果缓存键里的工艺保密状态指纹 (终审 H1 / L4): 调用者在本次工厂 (及自身工厂) 下, 对每个生效保密产品的
+     * 判定档位, 加上归属不清内容的档位。工艺保密开关、策略增删 / 存储档、负责人、授权签发 / 撤销 / 到期任一变化,
+     * 指纹就变, 旧缓存不会再被命中。没有生效保密产品的工厂只读缓存名单, 不查库。
+     */
+    public String toolCacheFingerprint(AuthenticatedActor actor, String factoryId) {
+        java.util.TreeSet<String> factories = new java.util.TreeSet<>();
+        if (factoryId != null && !factoryId.isBlank()) factories.add(factoryId);
+        if (actor != null && actor.factoryId() != null && !actor.factoryId().isBlank()) factories.add(actor.factoryId());
+        StringBuilder state = new StringBuilder("v1|").append(actor == null ? "-" : actor.type() + ":" + actor.id());
+        for (String factory : factories) {
+            java.util.TreeSet<String> productIds = new java.util.TreeSet<>(accessService.protectedProductTypeIds(factory));
+            state.append('|').append(factory).append('{');
+            if (!productIds.isEmpty()) {
+                state.append("*=").append(accessService.degradedLevel(actor, factory));
+                for (String productTypeId : productIds) {
+                    state.append(';').append(productTypeId).append('=').append(levelOf(actor, factory, productTypeId));
+                }
+            }
+            state.append('}');
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(state.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest, 0, 16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
@@ -521,9 +585,12 @@ public class ProcessSecretPayloadScrubber {
                 Key effective = own != null ? own : inherited;
                 scrubObject(object, effective, own != null, derived);
                 boolean childrenDerived = derived || isRecipeDerived(object) || isReworkDeduction(object);
-                List<JsonNode> children = new ArrayList<>();
-                object.elements().forEachRemaining(children::add);
-                for (JsonNode child : children) walk(child, effective, childrenDerived);
+                List<Map.Entry<String, JsonNode>> children = new ArrayList<>();
+                object.fields().forEachRemaining(children::add);
+                for (Map.Entry<String, JsonNode> child : children) {
+                    walk(child.getValue(), effective, childrenDerived, object, child.getKey());
+                }
+                walkEmbeddedJson(object, effective, childrenDerived);
             } else if (node instanceof ArrayNode array) {
                 boolean automaticSibling = false;
                 for (JsonNode child : array) {
@@ -536,7 +603,125 @@ public class ProcessSecretPayloadScrubber {
                     if (automaticSibling && child instanceof ObjectNode o) sharesWithAutomaticSiblings.add(o);
                     walk(child, inherited, derived);
                 }
+                walkEmbeddedJsonElements(array, inherited, derived, host, hostField);
             }
+        }
+
+        /** 数组的宿主对象与字段名 (数组里的字符串被置空时, 保密标记打在宿主对象上)。 */
+        ObjectNode host;
+        String hostField;
+
+        void walk(JsonNode node, Key inherited, boolean derived, ObjectNode hostObject, String field) {
+            if (!(node instanceof ArrayNode)) {
+                walk(node, inherited, derived);
+                return;
+            }
+            ObjectNode previousHost = host;
+            String previousField = hostField;
+            host = hostObject;
+            hostField = field;
+            try {
+                walk(node, inherited, derived);
+            } finally {
+                host = previousHost;
+                hostField = previousField;
+            }
+        }
+
+        /**
+         * 字符串字段里装着的 JSON (配方 / 计划上的工艺图快照 {@code workflowNodesSnapshotJson}、落库的行快照等):
+         * 字段词表只认 JSON 树里的键, 整段字符串原样发出就把里面的单位用量带出去了 (B104 2026-12-07:
+         * 未授权账号的 AI 响应里 packagingBindings.standardQuantity 随快照返回)。解析出来按所在对象的归属同样裁剪,
+         * 有改动才写回字符串; 不是 JSON 的文字不动。受限上下文里解析不了 / 超长 / JSON 后面接文字的, 置空并标记
+         * (fail-closed, 不原样发出); 非受限上下文原样不动。
+         */
+        void walkEmbeddedJson(ObjectNode object, Key effective, boolean derived) {
+            List<String> names = new ArrayList<>();
+            object.fieldNames().forEachRemaining(names::add);
+            for (String name : names) {
+                if (MARKER.equals(name)) continue;
+                JsonNode value = object.get(name);
+                Embedded outcome = embedded(value, effective, derived);
+                if (outcome == null) continue;
+                if (outcome.rewritten() != null) {
+                    object.put(name, outcome.rewritten());
+                } else {
+                    hide(object, List.of(name), outcome.level(), auditKeyOf(effective));
+                }
+            }
+        }
+
+        /** 数组里的字符串元素 (如 {@code "snapshots": ["{...}"]}、根节点就是字符串数组) 同样处理 (终审 M1)。 */
+        void walkEmbeddedJsonElements(ArrayNode array, Key effective, boolean derived,
+                                      ObjectNode hostObject, String field) {
+            for (int i = 0; i < array.size(); i++) {
+                Embedded outcome = embedded(array.get(i), effective, derived);
+                if (outcome == null) continue;
+                if (outcome.rewritten() != null) {
+                    array.set(i, com.fasterxml.jackson.databind.node.TextNode.valueOf(outcome.rewritten()));
+                    continue;
+                }
+                String label = (field != null ? field : "") + "[" + i + "]";
+                if (hostObject != null) {
+                    array.set(i, com.fasterxml.jackson.databind.node.NullNode.getInstance());
+                    marker(hostObject, outcome.level()).withArray("hiddenFields").add(label);
+                } else {
+                    // 没有宿主对象 (根数组): 元素本身换成保密标记
+                    ObjectNode placeholder = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+                    marker(placeholder, outcome.level()).withArray("hiddenFields").add(label);
+                    array.set(i, placeholder);
+                }
+                changed = true;
+                recordHidden(auditKeyOf(effective), List.of(label));
+            }
+        }
+
+        /** 一段字符串的处理结果: rewritten 非空 = 裁剪后写回; 否则按 level 置空。null = 原样不动。 */
+        record Embedded(String rewritten, Level level) { }
+
+        Embedded embedded(JsonNode value, Key effective, boolean derived) {
+            if (value == null || !value.isTextual()) return null;
+            String text = value.asText();
+            if (!looksLikeJson(text)) return null;
+            Level restricted = restrictedLevel(effective);
+            if (text.length() > maxEmbeddedJsonChars) {
+                // 超长 (终审 L2): 不解析; 受限上下文按保密置空
+                return restricted != null ? new Embedded(null, restricted) : null;
+            }
+            JsonNode parsed = parseEmbeddedJsonStrict(text);
+            if (parsed == null) {
+                // 解析失败 / JSON 后接文字 (终审 M2): 受限上下文不原样发出, 也不只写回前半段
+                return restricted != null ? new Embedded(null, restricted) : null;
+            }
+            boolean before = changed;
+            changed = false;
+            walk(parsed, effective, derived, null, null);
+            boolean embeddedChanged = changed;
+            changed = before || embeddedChanged;
+            if (!embeddedChanged) return null;
+            try {
+                return new Embedded(EMBEDDED_JSON.writeValueAsString(parsed), null);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                // 写不回去: 不能留原文 (原文含用量)
+                return new Embedded(null, restricted != null ? restricted
+                        : fallback != null ? fallback : Level.TOTALS_ONLY);
+            }
+        }
+
+        /** 这个归属对当前调用者是否受限 (受限则给出档位, 否则 null); 与 scrubObject 的判法一致。 */
+        Level restrictedLevel(Key key) {
+            if (key != null && !distrustAttribution) {
+                if (planSiblings.contains(key) && (!isProtected(key) || level(key) == Level.FULL)) return fallback;
+                if (!isProtected(key)) return null;
+                Level level = level(key);
+                return level == Level.FULL ? null : level;
+            }
+            return fallback;
+        }
+
+        Key auditKeyOf(Key effective) {
+            return effective != null && !distrustAttribution && isProtected(effective)
+                    && effective.productTypeId() != null ? effective : null;
         }
 
         /**
@@ -730,6 +915,10 @@ public class ProcessSecretPayloadScrubber {
                     ? existingNames : marker.putArray("hiddenFields");
             hidden.forEach(names::add);
             changed = true;
+            recordHidden(auditKey, hidden);
+        }
+
+        void recordHidden(Key auditKey, List<String> hidden) {
             if (auditKey != null) {
                 hiddenByKey.computeIfAbsent(auditKey, k -> new LinkedHashSet<>()).addAll(hidden);
             } else {
@@ -757,6 +946,49 @@ public class ProcessSecretPayloadScrubber {
                     resourceRef));
         }
     }
+
+    /** 只解析树、不绑定类型; 小数按 BigDecimal 读写, 写回时数值原样不变。 */
+    private static final com.fasterxml.jackson.databind.ObjectMapper EMBEDDED_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+
+    /** 内嵌 JSON 字符串的默认解析上限 (字符数, 1MB); 超过的在受限上下文按保密置空 (终审 L2)。 */
+    public static final int DEFAULT_MAX_EMBEDDED_JSON_CHARS = 1 << 20;
+
+    private int maxEmbeddedJsonChars = DEFAULT_MAX_EMBEDDED_JSON_CHARS;
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${cretas.process-secret.embedded-json-max-chars:" + DEFAULT_MAX_EMBEDDED_JSON_CHARS + "}")
+    public void setMaxEmbeddedJsonChars(int maxEmbeddedJsonChars) {
+        this.maxEmbeddedJsonChars = maxEmbeddedJsonChars > 0 ? maxEmbeddedJsonChars : DEFAULT_MAX_EMBEDDED_JSON_CHARS;
+    }
+
+    /** 去掉前导空白后以左花括号或左方括号开头的字符串: 可能是内嵌 JSON。 */
+    static boolean looksLikeJson(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            return (c == '{' || c == '[') && text.length() - i >= 2;
+        }
+        return false;
+    }
+
+    /**
+     * 整段解析成对象 / 数组; 解析失败、或 JSON 后面还有内容 (FAIL_ON_TRAILING_TOKENS) 返回 null ——
+     * 不再只取第一段 (写回时会丢掉后面的文字, 后面的第二段 JSON 也漏裁; 终审 M2)。
+     */
+    static JsonNode parseEmbeddedJsonStrict(String text) {
+        try {
+            JsonNode parsed = EMBEDDED_JSON_READER.readTree(text);
+            return parsed != null && (parsed.isObject() || parsed.isArray()) ? parsed : null;
+        } catch (java.io.IOException notJson) {
+            return null;
+        }
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectReader EMBEDDED_JSON_READER = EMBEDDED_JSON.reader()
+            .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     static boolean isRatioField(String name) {
         if (RATIO_FIELDS.contains(name) || AGGREGATE_ACTUAL_FIELDS.contains(name)) return true;

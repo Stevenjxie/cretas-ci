@@ -1006,21 +1006,35 @@ public class ToolDispatchService {
                     : new ToolReadPriceGuard(access, () -> toolReadAccess(factoryId, userId, userRole, true),
                             decision -> executeWithTool(tool, factoryId, request, intent, userId, userRole, matchResult, decision));
             var accessFingerprint = access == null ? List.of() : access.fingerprint();
-            var cacheParams = priceScopedCacheParams(params, accessFingerprint);
             // Session/parameter keys do not carry the current row scope, which can change between turns.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !ROW_SCOPED_READ_TOOLS.contains(tool.getToolName());
+            // 工艺保密状态 (开关 / 策略 / 调用者授权) 进缓存键 (B104 终审 H1 / L4): 状态一变, 旧结果不再命中。
+            String processSecretState = null;
+            if (cacheableRead) {
+                try {
+                    processSecretState = processSecretCacheState(factoryId);
+                } catch (RuntimeException unknownSecretState) {
+                    log.warn("[process-secret] cache state unavailable; tool result cache bypassed: tool={}",
+                            tool.getToolName(), unknownSecretState);
+                    cacheableRead = false;
+                }
+            }
+            var cacheParams = priceScopedCacheParams(params, accessFingerprint, processSecretState);
             if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {
                 var cachedResult = redundancyService.getCachedResult(sessionId, tool.getToolName(), cacheParams)
                         .map(json -> PriceScopedToolResult.read(objectMapper, json));
-                if (cachedResult.isPresent()) {
+                // 命中后按当前调用者再裁一遍 (同步与 SSE 都经过这里); 不能证明安全就当没命中、真实执行
+                String cachedPayload = cachedResult
+                        .map(entry -> rescrubCachedToolResult(entry, factoryId, tool.getToolName())).orElse(null);
+                if (cachedPayload != null) {
                     log.info("检测到冗余调用，跳过执行: tool={}, session={}", tool.getToolName(), sessionId);
                     // Sprint 12: parse cached JSON to extract message + data, don't leak raw JSON as message text.
                     var cached = cachedResult.get();
-                    IntentExecuteResponse parsed = parseToolResultToResponse(cached.payload(), intent);
+                    IntentExecuteResponse parsed = parseToolResultToResponse(cachedPayload, intent);
                     com.cretas.aims.security.PriceSensitiveContext.approveKeys(parsed.getResultData(), cached.visiblePriceKeys());
                     String parsedMsg = parsed.getMessage() != null ? parsed.getMessage() : "操作已完成。";
                     Map<String, Object> cachedMetadata = new HashMap<>();
@@ -1051,6 +1065,7 @@ public class ToolDispatchService {
             String resultJson = null;
             // 工具里按口径判定为可见、已写出的价格属性 (响应层对这一份结果不再按键名剥, 见 PriceSensitiveContext)
             java.util.Set<String> visiblePriceKeys = java.util.Set.of();
+            java.util.Set<com.cretas.aims.service.processsecret.ProcessSecretReadTracker.Read> toolSecretReads = null;
             Exception lastException = null;
             int retryCount = 0;
             long totalExecutionTime = 0;
@@ -1073,7 +1088,10 @@ public class ToolDispatchService {
                     // 直调分支以前不设价格上下文, 工具序列化出来的采购价对无采购价权限的角色也照样带着
                     // (响应层的 Map 剥离只认价格容器路径, 不认 content 里的实体字段)。
                     try (var legacyPrices = access == null || access.price() == null ? priceScopeFor(factoryId, userId) : null;
-                         var readAccess = access == null ? null : access.bind()) {
+                         var readAccess = access == null ? null : access.bind();
+                         // 可缓存的读: 记下工具读过的工艺内容, 缓存命中重放时按同样的读数再裁剪 (B104 终审 H1)
+                         var secretReadScope = cacheableRead
+                                 ? com.cretas.aims.service.processsecret.ProcessSecretReadTracker.open() : null) {
                         com.cretas.aims.security.PriceSensitiveContext.startRecordingVisible();
                         try {
                             // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 上面的一线门 / W0 / 旧角色 / RBAC 是给用户的卡片式
@@ -1088,6 +1106,8 @@ public class ToolDispatchService {
                                                     toolRbacEnforcer, tool, wgCtx)));
                         } finally {
                             visiblePriceKeys = com.cretas.aims.security.PriceSensitiveContext.stopRecordingVisible();
+                            toolSecretReads = secretReadScope == null ? null
+                                    : com.cretas.aims.service.processsecret.ProcessSecretReadTracker.reads();
                         }
                     }
                     long executionTime = System.currentTimeMillis() - startTime;
@@ -1106,7 +1126,8 @@ public class ToolDispatchService {
                     try {
                         // A retry may have replaced the actual tool parameters. Keep its cache key
                         // and audit hash aligned with what executed under the same price and ledger scope.
-                        var executionCacheParams = cacheableRead ? priceScopedCacheParams(params, accessFingerprint) : params;
+                        var executionCacheParams = cacheableRead
+                                ? priceScopedCacheParams(params, accessFingerprint, processSecretState) : params;
                         ToolCallRecord record = ToolCallRecord.builder()
                                 .sessionId(sessionId)
                                 .factoryId(factoryId)
@@ -1123,9 +1144,11 @@ public class ToolDispatchService {
                                 .recovered(attempt > 1)
                                 .build();
                         ToolCallRecord savedRecord = redundancyService.recordToolCall(record);
-                        if (cacheableRead && toolSucceeded && savedRecord != null && resultJson != null) {
+                        if (cacheableRead && toolSucceeded && savedRecord != null && resultJson != null
+                                && toolSecretReads != null) {
                             String cacheValue = objectMapper.writeValueAsString(
-                                    new PriceScopedToolResult(resultJson, visiblePriceKeys));
+                                    new PriceScopedToolResult(resultJson, visiblePriceKeys,
+                                            PriceScopedToolResult.secretReadsOf(toolSecretReads)));
                             if (cacheValue.length() <= 16384) {
                                 redundancyService.cacheResult(sessionId, tool.getToolName(), executionCacheParams,
                                         cacheValue, savedRecord.getId());
@@ -2724,10 +2747,57 @@ public class ToolDispatchService {
     @Autowired(required = false)
     private ArApAmountAccess arApAmountAccess;
 
+    /**
+     * 工艺保密裁剪器 (B104 终审 H1): 工具结果缓存命中后按当前调用者重新裁剪, 缓存键带保密状态指纹。
+     * 生产上它是 {@code @Component}, 且 {@code ProcessSecretToolOutputAspect} 构造注入它 —— 缺了应用起不来;
+     * 只有不装配它的单元测试为 null (此时缓存行为与之前相同)。
+     */
+    @Autowired(required = false)
+    private com.cretas.aims.service.processsecret.ProcessSecretPayloadScrubber processSecretScrubber;
+
     private static Map<String, Object> priceScopedCacheParams(Map<String, Object> params, List<?> fingerprint) {
         Map<String, Object> scopedParams = new HashMap<>(params);
         scopedParams.put("__serverToolPriceScope", fingerprint);
         return scopedParams;
+    }
+
+    private static Map<String, Object> priceScopedCacheParams(Map<String, Object> params, List<?> fingerprint,
+                                                              String processSecretState) {
+        Map<String, Object> scopedParams = priceScopedCacheParams(params, fingerprint);
+        if (processSecretState != null) scopedParams.put("__serverToolProcessSecretState", processSecretState);
+        return scopedParams;
+    }
+
+    /** 当前调用者 (与工具出口同一个取法)。 */
+    private static AuthenticatedActor processSecretActor() {
+        return AuthenticatedActor.fromCurrentExecution().orElse(null);
+    }
+
+    /**
+     * 缓存键里的工艺保密状态; 没有裁剪器时为 null (不加键)。算不出来 (查库失败) 抛出, 调用方据此不用缓存。
+     */
+    private String processSecretCacheState(String factoryId) {
+        if (processSecretScrubber == null) return null;
+        return processSecretScrubber.toolCacheFingerprint(processSecretActor(), factoryId);
+    }
+
+    /**
+     * 缓存命中的工具结果按当前调用者重新裁剪 (同步 / SSE 共用 executeWithTool, 两个出口都经过这里)。
+     * 返回 null 表示不能证明安全 (旧条目没记读数 / 裁剪出错), 调用方改为真实执行。
+     */
+    private String rescrubCachedToolResult(PriceScopedToolResult cached, String factoryId, String toolName) {
+        if (processSecretScrubber == null) return cached.payload();
+        var reads = cached.secretReads();
+        if (reads == null) return null;
+        try {
+            String out = processSecretScrubber.scrubToolResult(cached.payload(), objectMapper,
+                    processSecretActor(), factoryId, toolName, reads);
+            return com.cretas.aims.service.processsecret.ProcessSecretPayloadScrubber.TOOL_RESULT_UNAVAILABLE.equals(out)
+                    ? null : out;
+        } catch (RuntimeException e) {
+            log.warn("[process-secret] cached tool result could not be re-scrubbed, re-executing: tool={}", toolName, e);
+            return null;
+        }
     }
 
     private ToolReadAccess toolReadAccess(String factoryId, Long userId, String userRole, boolean refreshLedger) {
