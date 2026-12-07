@@ -598,7 +598,7 @@ def _analysis_response(data: dict[str, Any], *, factory_id: str, source: str,
     }, 'message': answer if status != 'answered' else '工厂分析完成'})
 
 
-def _configured_blacklake_response(request, factory_id, context, result):
+def _configured_blacklake_response(request, factory_id, context, result, locale):
     ids = [chart['id'] for chart in result.charts]
     catalog = conversation.semantic_catalog(result.catalog_charts)
     conversation.touch_context(context, request.question, ids, scope=result.scope,
@@ -611,7 +611,9 @@ def _configured_blacklake_response(request, factory_id, context, result):
         status=result.status, answer=result.text, selected_ids=ids, recommendations=result.charts,
         catalog=catalog, facts=conversation.facts_for(result.charts),
         limitations=conversation.limitations_for(result.charts, catalog, request.question), context_id=context.context_id,
-        subjects=result.subjects or [], follow_up_questions=[], planner_mode={'mode': 'rule'},
+        subjects=result.subjects or [],
+        follow_up_questions=blacklake_ask.follow_up_questions(result.catalog_charts, ids, locale),
+        planner_mode=result.planner_mode or {'mode': 'rule'},
     )
 
 
@@ -721,7 +723,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         context = None
         try:
             context = await conversation.create_shared_context(owner, source, upload_id, result.scope)
-            response = _configured_blacklake_response(request, factory_id, context, result)
+            response = _configured_blacklake_response(request, factory_id, context, result, request_ai_locale(http_request))
             await conversation.save_shared_context(context)
             return response
         except Exception as exc:
@@ -746,7 +748,9 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         if bound is not None:
             return bound
     subjects = list(recommendation_data.get('subjects') or [])
-    resolved_subject, subject_error = conversation.resolve_subject(request.question, subjects, request.analysis_subject)
+    configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
+    resolved_subject, subject_error = conversation.resolve_subject(
+        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
     # Natural-language scope applies on the first turn as well as follow-ups.
     # Resolve it against the fresh authorized catalogue before returning or
     # invoking the planner; otherwise "去年/上个月" silently stayed current/all.
@@ -852,9 +856,10 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
             require_subject=context.unresolved_product,
             pending_period=context.period_error if context.unresolved_period else None,
             scope_error=scope_error,
+            history=context.history,
         )
         if result is not None:
-            return _configured_blacklake_response(request, factory_id, context, result)
+            return _configured_blacklake_response(request, factory_id, context, result, request_ai_locale(http_request))
     locale = request_ai_locale(http_request)
     had_stock = context.source == 'business' and bool(base_scope.get(native_period.STOCK_KEY))
     allow_stock = native_period.requests_stock_snapshot(request.question)
@@ -883,16 +888,19 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
     if context.scope.get('analysis_subject') and context.scope.get('analysis_subject') not in current_subject_ids:
         context.scope = {**context.scope, 'analysis_subject': None, 'guided': True}
         context.unresolved_product = True
+    configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
     scope, _, period_error = conversation.scope_for_context(
         context, request.question, request.analysis_subject, subjects,
         exact_ranges=getattr(http_request.state, 'configured_blacklake_date_ranges', False),
+        defer_bare_subject=configured_blacklake,
         year=request.year, period_type=request.period_type,
         start_month=request.start_month, end_month=request.end_month)
     if not allow_stock:
         scope.pop(native_period.STOCK_KEY, None)
     # Resolve against the current authorized product catalogue, never a stale
     # context copy.  An unresolved turn cannot fall back to factory scope.
-    _, subject_error = conversation.resolve_subject(request.question, subjects, request.analysis_subject)
+    _, subject_error = conversation.resolve_subject(
+        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
     if period_error:
         conversation.touch_context(context, request.question, [], unresolved_product=False,
                                     unresolved_period=True, period_error=period_error)
@@ -1284,6 +1292,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 return False
             return native_period.has_object_evidence(objects, (candidates_by_id[i] for i in ids if i in candidates_by_id))
 
+        configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
+        if configured_blacklake:
+            product_scope = 'selected product' if effective_scope.get('analysis_subject') else 'all products'
+            planning_catalog = [{**item, 'productScope': product_scope} for item in planning_catalog]
         selected_ids, planner_mode = await conversation.plan(
             request.question, planning_catalog, context.history, factory_id=factory_id,
             authorized_subjects=subjects,
@@ -1298,6 +1310,9 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 'sourceErrors': recommendation_data.get('sourceErrors'),
                 **({'nativeWindowVersion': native_period.WINDOW_CACHE_VERSION} if window else {}),
             })
+        if configured_blacklake and planner_mode.get('mode') == 'rule':
+            selected_ids = []
+            planner_mode = {'mode': 'unavailable', 'reason': '暂时无法完成黑湖分析选项匹配'}
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     listing_mode = (requested_listing if focus_stock and
@@ -1462,7 +1477,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected)
+    facts = conversation.facts_for(selected, summarize=True)
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
@@ -1509,7 +1524,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     conversation.touch_context(context, request.question, selected_ids, unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)
     follow_up_questions = factory_analysis_prompts(locale, 'quality', 'dimension', 'charts')
-    if history_prompt:
+    if getattr(http_request.state, 'configured_blacklake_catalogue', False):
+        follow_up_questions = blacklake_ask.follow_up_questions(
+            recommendation_data.get('recommendations') or [], selected_ids, locale)
+    elif history_prompt:
         follow_up_questions = [history_prompt]
     elif stock_analysis:
         follow_up_questions = []

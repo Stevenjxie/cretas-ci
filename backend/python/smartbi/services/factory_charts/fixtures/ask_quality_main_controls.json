@@ -18,7 +18,7 @@
   },
   "产量和库存": {
     "status": "answered",
-    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
+    "answer": "可用库存数量合计为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
     "selectedIds": [
       "inventory.stock.materials@4a707f38c725"
     ],
@@ -35,7 +35,7 @@
   },
   "库存和成本": {
     "status": "answered",
-    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
+    "answer": "可用库存数量合计为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
     "selectedIds": [
       "inventory.stock.materials@4a707f38c725"
     ],
@@ -52,7 +52,7 @@
   },
   "Come è organizzato il magazzino?": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "answer": "Quantità prodotta, totale: 1.220 sacchetti.",
     "selectedIds": [
       "production.production.products@0785f07990fd"
     ],

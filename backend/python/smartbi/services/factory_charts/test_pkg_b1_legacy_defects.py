@@ -21,18 +21,27 @@ def test_explicit_finished_scope_is_retained():
     assert "成品入库不良数量：0 KG" in answer
 
 
-def test_zero_defect_rate_is_not_flagged_as_attention():
+def test_zero_defect_rate_findings_report_count_without_extrema_or_suggestions():
     rows = [{**row, "defect_qty": 0} for row in _rows()]
     dataset = blacklake_production.dataset_for(SimpleNamespace(
         collected_at=datetime(2026, 11, 27, tzinfo=timezone.utc), stale=False), rows)
     charts, _ = blacklake_production.build(dataset)
     rates = [chart for chart in charts if ".defect_rate@" in chart["id"]]
     assert rates
-    assert all(not chart["findings"]["attention"] and not chart["findings"]["suggestions"] for chart in rates)
+    for chart in rates:
+        count_unit = "天" if chart["id"].startswith("finished.") else "个点"
+        assert chart["findings"]["attention"] == [
+            f'{chart["metric"]}全部为 0（共 {len(chart["tableData"])} {count_unit}）'
+        ]
+        assert not chart["findings"].get("suggestions")
     positive = blacklake_production.dataset_for(SimpleNamespace(
         collected_at=datetime(2026, 11, 27, tzinfo=timezone.utc), stale=False), _rows())
     charts, _ = blacklake_production.build(positive)
-    assert any(chart["findings"]["attention"] for chart in charts if ".defect_rate@" in chart["id"])
+    assert any(
+        "最高为" in line and "最低为" in line
+        for chart in charts if ".defect_rate@" in chart["id"]
+        for line in chart["findings"]["attention"]
+    )
 
 
 def test_snapshot_cross_stage_candidate_exposes_defects_and_zero_stages():

@@ -11,13 +11,13 @@
     "sources": [
       "finance · fixture"
     ],
-    "answer": "品类毛利额（合计）为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细"
+    "answer": "品类毛利额合计为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细"
   },
   "confronta costi e vendite": {
     "status": "answered",
     "sources": [
       "production · 已完成生产批次"
     ],
-    "answer": "Grafico selezionato, valore cumulativo: 0,06 nell'unità del grafico."
+    "answer": "Costo unitario del prodotto, valore cumulativo: 0,06 nell'unità del grafico."
   }
 }

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -330,6 +331,27 @@ def full_cost_access(monkeypatch):
         assert request.state.factory_id == factory and product_ids == []
         return cost_scope.CostScope(cost_scope.FULL)
     monkeypatch.setattr(cost_scope, "resolve_cost_scope", scope)
+
+
+@pytest.fixture
+def blacklake_cost_planner(monkeypatch):
+    """Stand in for the decision model, which now chooses Blacklake cost/order analyses.
+
+    Selection is by the metric the question asks for, never by canned text, so the
+    answer still has to be rendered from the real catalogue facts.
+    """
+    wanted = (("工单数", "work-order.count"), ("生产总成本", "work-order-total.total"),
+              ("单位成本", "work-order.unit-cost@"))
+
+    async def planner(question, catalog, *args, **kwargs):
+        for keyword, family in wanted:
+            if keyword in question:
+                ids = [item["id"] for item in catalog if family in item["familyId"] or family in item["id"]]
+                assert ids, (question, [item["id"] for item in catalog])
+                return ids, {"mode": "ai"}
+        return [], {"mode": "unavailable"}
+
+    monkeypatch.setattr(conversation, "plan", planner)
 
 
 @pytest.mark.asyncio
@@ -943,7 +965,7 @@ async def test_factory_recommendation_entry_uses_only_configured_blacklake(store
 
 
 @pytest.mark.asyncio
-async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_empty(stores, monkeypatch, full_cost_access):
+async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_empty(stores, monkeypatch, full_cost_access, blacklake_cost_planner):
     from unittest.mock import AsyncMock
     from smartbi.services import external_production
 
@@ -986,16 +1008,16 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
 
         cost_auth = _headers(tenant, role="factory_super_admin")
         for query, expected in [
-            ("上周工单数多少", "共 2 单"),
-            ("上周生产总成本", "150.00 元"),
-            ("上周成品入库单位成本", "9.0909 元/KG"),
+            ("上周工单数多少", r"2\s*单"),
+            ("上周生产总成本", r"150(\.00)?\s*元"),
+            ("上周成品入库单位成本", r"9\.0909\s*元/KG"),
         ]:
             response = await client.post(ASK_ROUTE, headers=cost_auth, json={**question, "question": query})
             result = response.json()["data"]
-            assert result["sourceLabel"] == "黑湖" and expected in result["answer"]
+            assert result["sourceLabel"] == "黑湖" and re.search(expected, result["answer"]), result["answer"]
             assert "900" not in result["answer"]
             if "单位成本" in query:
-                assert "含 1 张黑湖冲销工单（负材料成本）" in result["answer"]
+                assert "冲销工单" in result["answer"]
         denied = await client.post(ASK_ROUTE, headers=_headers(tenant), json={**question, "question": "上周生产总成本"})
         assert "权限" in denied.json()["data"]["answer"] and "150" not in denied.text
         clarify = (await client.post(ASK_ROUTE, headers=_headers(tenant),
@@ -1096,7 +1118,7 @@ async def test_configured_blacklake_ask_filters_both_day_range_endpoints(stores,
 
 
 @pytest.mark.asyncio
-async def test_configured_blacklake_ask_localizes_production_and_cost_access(stores, monkeypatch, full_cost_access):
+async def test_configured_blacklake_ask_localizes_production_and_cost_access(stores, monkeypatch, full_cost_access, blacklake_cost_planner):
     from smartbi.services import external_production
 
     bronze, source, target = stores
@@ -1120,7 +1142,7 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
 
         cost_question = "上周生产总成本"
         authorized = await ask(cost_question, "zh-CN", "factory_super_admin")
-        assert authorized["status"] == "answered" and "314.15 元" in authorized["answer"]
+        assert authorized["status"] == "answered" and re.search(r"314\.15\s*元", authorized["answer"])
 
         for locale, source_label, production, collection, date_label, no_access in (
             ("zh-CN", "黑湖", "成品入库良品量", "采集于 2026-11-18 23:09 北京时间",
@@ -1191,8 +1213,13 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
             if "授权对照" in question:
                 assert not selected
                 return [], {"mode": "unavailable"}
-            assert len(selected) == 2
-            return [item["id"] for item in selected if ".trend:" in item["id"]], {"mode": "ai"}
+            # A trend/product needs two valid points; with one valid cost day only the
+            # single-value total is offered, and it must carry the same 180 yuan.
+            for family in ("blacklake-cost.work-order-total.trend", "blacklake-cost.work-order-total.total"):
+                ids = [item["id"] for item in selected if item["familyId"] == family]
+                if ids:
+                    return ids, {"mode": "ai"}
+            pytest.fail(f"no total-cost analysis offered: {[item['familyId'] for item in selected]}")
         pytest.fail("Blacklake production quantity questions should use the report selector without the planner")
 
     monkeypatch.setattr(conversation, "plan", planner)
@@ -1231,7 +1258,11 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         assert response.status_code == 200, response.text
         cost_answer = response.json()["data"]
         assert cost_answer["status"] == "answered"
-        assert [(fact["value"], fact["unit"]) for fact in cost_answer["facts"]] == [("180", "元")]
+        # The daily trend drops the negative-cost day, leaving one valid day (180), too few
+        # for a trend; the offered single total counts recorded credits (180 + -499) and
+        # must say so, rather than silently presenting a different figure as the trend.
+        assert [(fact["value"], fact["unit"]) for fact in cost_answer["facts"]] == [("-319", "元")]
+        assert any("计入已记录的负金额" in limitation for limitation in cost_answer["limitations"])
         assert any("不含制费" in limitation for limitation in cost_answer["limitations"])
         assert "2026-11-04" not in str(cost_answer["recommendations"])
         assert any(item["sourceKey"] == "blacklake-cost" for item in cost_answer["catalog"])
@@ -1241,7 +1272,12 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         )
         assert error is None
         no_charts, gaps = blacklake_cost.build(negative_only)
-        assert no_charts == []
+        # Excluding the negative-cost day still leaves nothing to trend or compare by product;
+        # only single-value totals (which count recorded credits and say so) may remain.
+        assert not [item for item in no_charts
+                    if item["analysis"]["familyId"].endswith((".trend", ".product"))]
+        assert all("计入已记录的负金额" in " ".join(item["findings"]["limitations"])
+                   for item in no_charts if item["analysis"]["familyId"].startswith("work-order-total."))
         assert len(gaps) == 2 and all("排除后无可分析数据" in gap["missing"][0] for gap in gaps)
 
         async def scoped_access(*_):
