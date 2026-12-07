@@ -44,7 +44,11 @@ export function getUnreadCount(factoryId: string, userId?: number) {
   return request.get<ApiResponse<{ count: number }>>(`${base(factoryId)}/unread-count${q}`)
 }
 
-/** 最近 10 条通知 (factory-wide, 不区分 read/unread) — bell 下拉预览用. */
+/**
+ * 最近 10 条通知 — bell 下拉预览用.
+ * 工厂账号: 只含本人 + 广播/本角色通知, 未读优先再按时间倒序 (B008-NOTIFY-1207);
+ * 平台账号: 全厂最近 10 条, 按时间倒序.
+ */
 export function getRecentNotifications(factoryId: string) {
   return request.get<ApiResponse<AppNotification[]>>(`${base(factoryId)}/recent`)
 }
