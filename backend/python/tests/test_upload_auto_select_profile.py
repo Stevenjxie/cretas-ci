@@ -176,10 +176,11 @@ async def test_new_sample_values_go_through_the_egress_redaction():
     original = llm_router.call_decision_choice
     llm_router.call_decision_choice = capture
     try:
-        await decide_upload(Q11, cands)
+        await decide_upload(Q11, cands, allow_numeric=True)
     finally:
         llm_router.call_decision_choice = original
-    assert SECRET_PRODUCT in sent[-1]["content"] and "13812345678" in sent[-1]["content"]   # 新增样例确实在外发内容里
+    assert SECRET_PRODUCT in sent[-1]["content"]          # 保密产品名由出站脱敏器按名单处理, 新增样例确实在外发内容里
+    assert "13812345678" not in sent[-1]["content"]       # 电话本模块发送前就已脱敏
     redacted, _meta = redact_payload_for_egress({"model": "m", "messages": sent}, [SECRET_PRODUCT])
     text = json.dumps(redacted, ensure_ascii=False)
     assert SECRET_PRODUCT not in text and "13812345678" not in text, text
@@ -249,10 +250,33 @@ async def test_amount_text_column_values_are_never_sent(allow_numeric):
     assert "12,800" not in prompt and "3.5万元" not in prompt
 
 
-async def test_amount_like_text_in_unflagged_column_is_dropped_without_price_permission():
-    cand = UploadCandidate(7002, "t", "b.xlsx", 2, ["备注"], profile={"备注": {"kind": "text", "values": ["¥99", "3万元"]}})
-    assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=False)
-    assert upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)["values"]["备注"]["values"]
+AMOUNT_FORMATS = ["¥12,800", "3.5万元", "1,234.50", "1.2千元", "3亿", "5美元", "RMB 100", "人民币100", "100k", "35.20"]
+
+
+@pytest.mark.parametrize("value", AMOUNT_FORMATS)
+async def test_every_amount_format_in_an_unflagged_text_column_is_withheld_without_price_permission(value):
+    cand = UploadCandidate(7002, "t", "b.xlsx", 2, ["备注"], profile={"备注": {"kind": "text", "values": [value, "无"]}})
+    state = upload_auto_select._table_state(cand, with_profile=True, allow_numeric=False)
+    assert "values" not in state and value not in json.dumps(state, ensure_ascii=False)
+
+
+async def test_mixed_column_with_a_dash_and_plain_numbers_is_withheld_without_price_permission():
+    """「单价」夹「—」: 不是纯数值列 (num_n != n), 走文本分支, 纯数字不能当枚举值发出。"""
+    rows = [{"单价": "—"}, {"单价": "35.2"}, {"单价": "41"}]
+    cand = UploadCandidate(7003, "t", "c.xlsx", 3, ["单价"])
+    await load_profiles(Pg({7003: (rows, [("单价", False, False, False)])}), "FOOD_0000_001", [cand])
+    assert cand.profile["单价"]["kind"] == "text"                                   # 确实落在文本分支
+    denied = upload_auto_select._table_state(cand, with_profile=True, allow_numeric=False)
+    assert "values" not in denied and "35.2" not in json.dumps(denied)
+    allowed = upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)
+    assert "35.2" in allowed["values"]["单价"]["values"]
+
+
+async def test_text_enum_values_pass_the_egress_scrubber_before_sending():
+    cand = UploadCandidate(7004, "t", "d.xlsx", 2, ["备注"],
+                           profile={"备注": {"kind": "text", "values": ["联系13812345678", "正常"]}})
+    state = upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)
+    assert "13812345678" not in json.dumps(state, ensure_ascii=False)
 
 
 async def test_numeric_permission_defaults_to_denied(decision):
@@ -260,6 +284,25 @@ async def test_numeric_permission_defaults_to_denied(decision):
     await decide_upload(Q11, await profiled())
     detail = next(t for t in model.seen[0]["context"]["tables"].values() if "计划vs实产" in t["table"])
     assert "实产良品kg" not in detail["values"]
+
+
+# ---------- H: 表头名单补全 ----------
+
+NEW_HEADERS = ["Client", "Vendor", "Name", "Operator", "Staff", "机长", "班长", "操作人", "制单人", "质检员",
+               "司机", "所属公司", "收货单位", "对方单位", "简称"]
+
+
+@pytest.mark.parametrize("header", NEW_HEADERS)
+async def test_person_and_party_headers_are_sensitive_and_never_profiled(header):
+    from common.llm_redactor import sensitive_type_for_column
+
+    assert sensitive_type_for_column(header), header
+    rows = [{header: "张三"}, {header: "李四"}]
+    cand = UploadCandidate(7005, "t", "e.xlsx", 2, [header])
+    await load_profiles(Pg({7005: (rows, [(header, False, False, False)])}), "FOOD_0000_001", [cand])
+    assert header not in cand.profile
+    cand.profile = {header: {"kind": "text", "values": ["张三", "李四"]}}              # 即使概况被别处塞进来
+    assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)
 
 
 # ---------- M3: 缓存 ----------

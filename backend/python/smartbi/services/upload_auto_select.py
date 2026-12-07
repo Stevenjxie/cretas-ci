@@ -200,8 +200,8 @@ _PROFILE_TTL_S = 6 * 3600
 _PROFILE_CACHE_MAX = 256
 # (factory, upload_id) -> (version, expires_at, profile)
 _PROFILE_CACHE: dict = {}
-# 文本里带货币符号 / 金额单位的取值 (无价格权限时整列不外发)
-_AMOUNT_TEXT = re.compile(r"[¥￥$€£]|[0-9][0-9,，.]*\s*(?:元|万元|万|块|USD|RMB|CNY|EUR)", re.IGNORECASE)
+# 文本取值里只要有数字串 (金额写法千奇百怪: 1,234.50 / 1.2千元 / 3亿 / RMB 100 ...), 无价格权限时整列不外发
+_HAS_DIGIT = re.compile(r"[0-9０-９]")
 _PICK_MIN_PROB = 0.5
 _PICK_MIN_LEAD = 0.2
 _LIST_MIN_PROB = 0.15
@@ -308,8 +308,14 @@ def _column_profile(table, col: str, item: dict, *, allow_numeric: bool):
         if col.strip() in measures:
             return None
         values = item.get("values", [])
-        if not allow_numeric and any(_AMOUNT_TEXT.search(str(v)) for v in values):
+        if not allow_numeric and any(_HAS_DIGIT.search(str(v)) for v in values):
             return None
+        # 发送前再过一次出站脱敏器 (人名 / 单位 / 电话等换代号; 脱不干净整列不发)
+        from common.llm_egress_text import redact_texts
+        result = redact_texts([str(v) for v in values], None, None, True)
+        if result.refusal is not None:
+            return None
+        return {**item, "values": list(result.texts)}
     return item
 
 
