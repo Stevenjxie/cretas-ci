@@ -315,6 +315,8 @@ class LocalePostgresRepositoryQueryValidationTest {
         // Hibernate-built schema has no DB defaults; prod gets this one from V20261201_40 (B285-N1). The locale
         // migration inserts settings rows for factories that have none, so mirror the production default here.
         jdbc.execute("ALTER TABLE factory_settings ALTER COLUMN wip_overflow_offsets_other_orders SET DEFAULT FALSE");
+        // Same for VOUCHER-OA-GATE-1207: prod gets DEFAULT TRUE from V20261207_60.
+        jdbc.execute("ALTER TABLE factory_settings ALTER COLUMN block_voucher_before_sales_approval SET DEFAULT TRUE");
         String localeMigrationVersion = "20261122.01";
         var result = Flyway.configure().dataSource(dataSource).schemas(SCHEMA)
                 .locations("classpath:db/flyway").baselineOnMigrate(true).baselineVersion("20261121.02")
