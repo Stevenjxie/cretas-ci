@@ -1,5 +1,5 @@
 """Configured Blacklake question and follow-up contracts through FastAPI."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
 from types import SimpleNamespace
@@ -130,19 +130,28 @@ async def test_blacklake_single_product_day_suppresses_comparison_cards(blacklak
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('coverage', ['normal', 'missing', 'repeated', 'outside_window'])
-async def test_blacklake_period_comparison(blacklake_route, coverage):
+@pytest.mark.parametrize('coverage, zero_expected', [
+    ('normal', True), ('missing', False), ('repeated', True), ('outside_window', False),
+    ('repeated_after_last_report', True), ('stale_repeated_after_last_report', False),
+])
+async def test_blacklake_period_comparison(blacklake_route, coverage, zero_expected):
     client, _, overview = blacklake_route
+    collected_at = overview['snapshotCollectedAt'].astimezone(timezone(timedelta(hours=8)))
     if coverage == 'missing':
         overview['snapshotCollectedAt'] = None
     elif coverage == 'repeated':
         overview['repeatedSnapshot'] = True
     elif coverage == 'outside_window':
-        overview['snapshotReportEnd'] = date(2026, 11, 22)
+        overview['snapshotReportStart'] = date(2026, 11, 30)
+    elif coverage in ('repeated_after_last_report', 'stale_repeated_after_last_report'):
+        overview.update(snapshotReportEnd=date(2026, 11, 18), repeatedSnapshot=True,
+                        stale=coverage == 'stale_repeated_after_last_report')
     result = await ask(client, COMPARE, year=2026)
     assert '2026-11-16 至 2026-11-22：15 KG' in result['answer']
-    if coverage == 'normal':
-        assert '该时段无报工记录，按 0 计' in result['answer']
+    assert f'依据：报工快照采集时间 {collected_at.isoformat(timespec="minutes")}' in result['answer']
+    if zero_expected:
+        assert '2026-11-23 至 2026-11-29：该时段无报工记录，按 0 计' in result['answer']
+        assert '该时段数据有缺口' not in result['answer']
         assert '后段减前段' in result['answer'] and 'KG -15' in result['answer']
     else:
         assert '2026-11-23 至 2026-11-29：该时段数据有缺口' in result['answer']

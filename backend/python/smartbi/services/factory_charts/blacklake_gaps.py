@@ -85,15 +85,14 @@ async def coverage_notice(factory_id, start, end, tr):
 
 
 def comparison_covered(period, snapshot, overview, now):
-    """Prove an empty period from the same fresh, non-repeated report snapshot."""
+    """Use the earliest report in the current snapshot as the coverage start."""
     if not snapshot or not overview or not snapshot.collected_at:
         return False
     collected = snapshot.collected_at
-    earliest, latest = overview.get('snapshotReportStart'), overview.get('snapshotReportEnd')
-    return bool(earliest and latest and overview.get('snapshotCollectedAt') == collected
-                and overview.get('repeatedSnapshot') is False
+    earliest = overview.get('snapshotReportStart')
+    return bool(earliest and overview.get('snapshotCollectedAt') == collected
                 and overview.get('stale') is False
-                and earliest <= period[0] <= period[1] <= latest
+                and earliest <= period[0] <= period[1]
                 and period[1] < collected.astimezone(now.tzinfo).date() <= now.date())
 
 
@@ -143,9 +142,9 @@ def compare_output(periods, snapshot, overview, rows, tr):
         lines.append(tr('已列出可用产量，两段没有可直接计算差额的同单位数据。',
                         'Available quantities are shown; there are no comparable units for a difference.',
                         'Sono riportate le quantità disponibili; mancano unità confrontabili per il calcolo della differenza.'))
-    if 'zero' in statuses:
-        collected = overview['snapshotCollectedAt'].astimezone(now.tzinfo).isoformat(timespec='minutes')
-        lines.append(tr(f'依据：报工快照 {collected} 覆盖该时段，且未标记为重复采集。',
-                        f'Report snapshot {collected} covers the period and is not marked as repeated.',
-                        f'Lo snapshot {collected} copre il periodo e non risulta ripetuto.'))
+    if snapshot and snapshot.collected_at:
+        collected = snapshot.collected_at.astimezone(now.tzinfo).isoformat(timespec='minutes')
+        lines.append(tr(f'依据：报工快照采集时间 {collected}。',
+                        f'Basis: report snapshot collected at {collected}.',
+                        f'Fonte: snapshot dei rapporti acquisito il {collected}.'))
     return '\n'.join(lines), bool(first or second or 'zero' in statuses)
