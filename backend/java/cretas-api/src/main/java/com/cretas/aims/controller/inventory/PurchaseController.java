@@ -863,7 +863,9 @@ public class PurchaseController {
     }
 
     private boolean canViewPurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
-        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
+        User user = requestUser(request);
+        return priceVisibility().canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE)
+                && priceVisibility().canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
