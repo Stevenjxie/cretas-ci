@@ -4,7 +4,6 @@ import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.processsecret.ProcessSecretPayloadScrubber;
 import com.cretas.aims.service.processsecret.ProcessSecretReadTracker;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -67,27 +66,16 @@ public class ProcessSecretToolOutputAspect {
     }
 
     String scrub(String raw, ProceedingJoinPoint pjp) {
-        JsonNode tree;
-        try {
-            tree = objectMapper.readTree(raw);
-        } catch (Exception notJson) {
-            return raw;
-        }
         String factoryId = factoryOf(pjp.getArgs());
         String toolName = pjp.getTarget() instanceof ToolExecutor tool ? tool.getToolName() : "unknown";
         AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
-        // 单据类工具 (显式名单) 按单据视图; 其余 AI 回答按汇总视图: 单批实测出成也不给无权的人 (Steve 第三问 A: 汇总不给)
-        boolean aggregateView = !DOCUMENT_VIEW_TOOLS.contains(toolName);
-        boolean changed = scrubber.scrub(tree, actor, factoryId, ProcessSecretReadTracker.reads(),
-                "AI tool " + toolName, aggregateView);
-        if (!changed) return raw;
-        try {
-            return objectMapper.writeValueAsString(tree);
-        } catch (Exception e) {
-            // 裁剪后的树写不出来: 不能退回原文 (原文含配比)
+        // 与工具结果缓存命中后的重放同一个方法 (ToolDispatchService; 终审 H1)
+        String out = scrubber.scrubToolResult(raw, objectMapper, actor, factoryId, toolName,
+                ProcessSecretReadTracker.reads());
+        if (ProcessSecretPayloadScrubber.TOOL_RESULT_UNAVAILABLE.equals(out) && !out.equals(raw)) {
             log.error("[process-secret] scrubbed tool output could not be serialized: {}", toolName);
-            return "{\"success\":false,\"error\":\"该产品工艺已设为保密，结果无法显示\"}";
         }
+        return out;
     }
 
     @SuppressWarnings("unchecked")

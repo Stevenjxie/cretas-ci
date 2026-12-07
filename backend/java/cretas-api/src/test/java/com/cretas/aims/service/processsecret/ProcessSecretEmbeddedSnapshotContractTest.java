@@ -211,4 +211,100 @@ class ProcessSecretEmbeddedSnapshotContractTest {
         String owner = json.writeValueAsString(viaHttpExit(OWNER));
         assertThat(owner).contains(SAMPLE);
     }
+
+    // ---------------- 终审 M1 / M2 / L1 / L2 ----------------
+
+    static final String SNAPSHOT_WITH_SAMPLE =
+            "{\"packagingBindings\":[{\"materialName\":\"PACK\",\"standardQuantity\":" + SAMPLE + "}]}";
+
+    /** 直接调裁剪器 (与工具出口 / HTTP 出口同一个 scrub 入口)。 */
+    com.fasterxml.jackson.databind.JsonNode scrubAs(long userId, String payload) throws Exception {
+        com.fasterxml.jackson.databind.JsonNode tree = json.readTree(payload);
+        scrubber.scrub(tree, actor(userId), F, java.util.Set.of(), "test", true);
+        return tree;
+    }
+
+    static String obj(Map<String, Object> data) throws Exception {
+        return new ObjectMapper().writeValueAsString(Map.of("success", true, "data", data));
+    }
+
+    @Test
+    @DisplayName("M1: 数组里的 JSON 字符串 (字段数组与根数组) 同样裁剪; 负责人原样")
+    void embeddedJsonInsideArraysIsScrubbed() throws Exception {
+        String payload = obj(new LinkedHashMap<>(Map.of("productTypeId", SECRET,
+                "snapshots", List.of(SNAPSHOT_WITH_SAMPLE, "普通文字"))));
+        com.fasterxml.jackson.databind.JsonNode locked = scrubAs(QUALITY_MANAGER, payload);
+        assertThat(json.writeValueAsString(locked)).doesNotContain(SAMPLE);
+        assertThat(locked.at("/data/snapshots/0").asText()).contains("PACK", "processSecret");
+        assertThat(locked.at("/data/snapshots/1").asText()).isEqualTo("普通文字");
+        assertThat(json.writeValueAsString(scrubAs(OWNER, payload))).isEqualTo(json.writeValueAsString(json.readTree(payload)));
+
+        String rootArray = new ObjectMapper().writeValueAsString(List.of(new ObjectMapper().writeValueAsString(
+                Map.of("productTypeId", SECRET, "standardQuantity", new java.math.BigDecimal(SAMPLE)))));
+        assertThat(json.writeValueAsString(scrubAs(QUALITY_MANAGER, rootArray))).doesNotContain(SAMPLE);
+        assertThat(json.writeValueAsString(scrubAs(OWNER, rootArray))).contains(SAMPLE);
+    }
+
+    @Test
+    @DisplayName("M2: 受保护产品下解析不了 / JSON 后接文字的字符串置空并标记, 不原样发出; 负责人原样")
+    void unparseableOrTrailingTextInProtectedContextFailsClosed() throws Exception {
+        String truncated = "{\"standardQuantity\": " + SAMPLE + ", \"materialName\": \"PA";
+        String trailing = SNAPSHOT_WITH_SAMPLE + " 备注: 以上为包材 " + SAMPLE;
+        String payload = obj(new LinkedHashMap<>(Map.of("productTypeId", SECRET,
+                "workflowNodesSnapshotJson", truncated, "rowSnapshotJson", trailing)));
+        com.fasterxml.jackson.databind.JsonNode locked = scrubAs(QUALITY_MANAGER, payload);
+        assertThat(json.writeValueAsString(locked)).doesNotContain(SAMPLE);
+        assertThat(locked.at("/data/workflowNodesSnapshotJson").isNull()).isTrue();
+        assertThat(locked.at("/data/rowSnapshotJson").isNull()).isTrue();
+        assertThat(json.writeValueAsString(locked.at("/data/processSecret/hiddenFields")))
+                .contains("workflowNodesSnapshotJson", "rowSnapshotJson");
+
+        com.fasterxml.jackson.databind.JsonNode owner = scrubAs(OWNER, payload);
+        assertThat(owner.at("/data/workflowNodesSnapshotJson").asText()).isEqualTo(truncated);
+        assertThat(owner.at("/data/rowSnapshotJson").asText()).isEqualTo(trailing);   // 后面的文字没丢
+    }
+
+    @Test
+    @DisplayName("L1 阴性对照: 普通文本、不属于受保护产品的 JSON 字段 (含解析不了的) 原样不动")
+    void plainTextAndUnprotectedJsonStayUntouched() throws Exception {
+        String brokenJson = "{\"standardQuantity\": " + SAMPLE + " 未闭合";
+        Map<String, Object> openRow = new LinkedHashMap<>();
+        openRow.put("productTypeId", "P-OPEN");
+        openRow.put("noteJson", SNAPSHOT_WITH_SAMPLE);
+        openRow.put("brokenJson", brokenJson);
+        openRow.put("aiText", SNAPSHOT_WITH_SAMPLE + " 后面接文字");
+        Map<String, Object> secretRow = new LinkedHashMap<>();
+        secretRow.put("productTypeId", SECRET);
+        secretRow.put("remark", "普通文本 " + SAMPLE + " 公斤");
+        secretRow.put("edgesJson", "[{\"id\":\"e1\",\"source\":\"a\",\"target\":\"b\"}]");
+        String payload = obj(new LinkedHashMap<>(Map.of("rows", List.of(openRow, secretRow))));
+        com.fasterxml.jackson.databind.JsonNode locked = scrubAs(QUALITY_MANAGER, payload);
+        assertThat(locked.at("/data/rows/0/noteJson").asText()).isEqualTo(SNAPSHOT_WITH_SAMPLE);
+        assertThat(locked.at("/data/rows/0/brokenJson").asText()).isEqualTo(brokenJson);
+        assertThat(locked.at("/data/rows/0/aiText").asText()).isEqualTo(SNAPSHOT_WITH_SAMPLE + " 后面接文字");
+        assertThat(locked.at("/data/rows/0/processSecret").isMissingNode()).isTrue();
+        assertThat(locked.at("/data/rows/1/remark").asText()).isEqualTo("普通文本 " + SAMPLE + " 公斤");
+        assertThat(locked.at("/data/rows/1/edgesJson").asText())
+                .isEqualTo("[{\"id\":\"e1\",\"source\":\"a\",\"target\":\"b\"}]");
+    }
+
+    @Test
+    @DisplayName("L2: 超过长度上限的内嵌 JSON 在受保护上下文置空并标记; 不受保护的原样")
+    void oversizedEmbeddedJsonFailsClosedOnlyInProtectedContext() throws Exception {
+        scrubber.setMaxEmbeddedJsonChars(64);
+        try {
+            String big = "[{\"id\":\"e1\",\"source\":\"aaaaaaaaaaaaaaaa\",\"target\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]";
+            assertThat(big.length()).isGreaterThan(64);
+            Map<String, Object> openRow = new LinkedHashMap<>(Map.of("productTypeId", "P-OPEN", "edgesJson", big));
+            Map<String, Object> secretRow = new LinkedHashMap<>(Map.of("productTypeId", SECRET, "edgesJson", big));
+            String payload = obj(new LinkedHashMap<>(Map.of("rows", List.of(openRow, secretRow))));
+            com.fasterxml.jackson.databind.JsonNode locked = scrubAs(QUALITY_MANAGER, payload);
+            assertThat(locked.at("/data/rows/0/edgesJson").asText()).isEqualTo(big);
+            assertThat(locked.at("/data/rows/1/edgesJson").isNull()).isTrue();
+            assertThat(json.writeValueAsString(locked.at("/data/rows/1/processSecret/hiddenFields"))).contains("edgesJson");
+            assertThat(scrubAs(OWNER, payload).at("/data/rows/1/edgesJson").asText()).isEqualTo(big);
+        } finally {
+            scrubber.setMaxEmbeddedJsonChars(ProcessSecretPayloadScrubber.DEFAULT_MAX_EMBEDDED_JSON_CHARS);
+        }
+    }
 }
