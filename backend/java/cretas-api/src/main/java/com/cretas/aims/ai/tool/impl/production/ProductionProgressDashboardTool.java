@@ -48,6 +48,8 @@ public class ProductionProgressDashboardTool extends AbstractBusinessTool {
         return List.of();
     }
 
+    @Override protected boolean rejectUnknownReadFilters() { return true; }
+
     @Override
     public ActionType getActionType() {
         return ActionType.READ;

@@ -65,6 +65,8 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
         return Collections.emptyList();
     }
 
+    @Override protected boolean rejectUnknownReadFilters() { return true; }
+
     @Override
     protected List<String> validateRequiredParams(Map<String, Object> params) {
         for (String key : List.of("materialName", "warehouseId", "supplierId")) {

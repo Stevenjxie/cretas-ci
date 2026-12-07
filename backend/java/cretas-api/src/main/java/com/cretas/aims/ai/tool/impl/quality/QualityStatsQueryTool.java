@@ -117,6 +117,8 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
         return Collections.emptyList();
     }
 
+    @Override protected boolean rejectUnknownReadFilters() { return true; }
+
     @Override
     protected List<String> validateRequiredParams(Map<String, Object> params) {
         if (params.containsKey("productTypeId")) return List.of("productTypeId");
@@ -132,6 +134,7 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
         }
         boolean hasStart = params.containsKey("startDate") || params.containsKey("dateFrom");
         boolean hasEnd = params.containsKey("endDate") || params.containsKey("dateTo");
+        if ("custom".equals(period) && !hasStart && !hasEnd) return List.of("dateFrom", "dateTo");
         if (hasStart != hasEnd) return List.of(hasStart ? "dateTo" : "dateFrom");
         if (params.containsKey("dateFrom") && params.containsKey("startDate") && !params.get("dateFrom").equals(params.get("startDate"))) return List.of("startDate");
         if (params.containsKey("dateTo") && params.containsKey("endDate") && !params.get("dateTo").equals(params.get("endDate"))) return List.of("endDate");
@@ -174,8 +177,6 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
 
         // 基础统计
         long totalCount = qualityInspectionRepository.findByFactoryIdAndDateRange(factoryId, startDate, endDate).size();
-        long passCountNum = qualityInspectionRepository.countByFactoryIdAndResult(factoryId, "PASS");
-        long failCountNum = qualityInspectionRepository.countByFactoryIdAndResult(factoryId, "FAIL");
 
         // 使用 Repository 的统计方法
         BigDecimal totalSampleSize = qualityInspectionRepository.calculateTotalSampleSize(factoryId, startDate, endDate);

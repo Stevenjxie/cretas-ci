@@ -79,6 +79,11 @@ public abstract class AbstractBusinessTool extends AbstractTool {
             // 1. 解析参数
             Map<String, Object> params = parseArguments(toolCall);
             String factoryId = getFactoryId(context);
+            if (rejectUnknownReadFilters() && hasUnsupportedReadFilter(params)) {
+                String message = "此查询暂不支持指定的筛选条件，请改用支持该条件的查询。";
+                return objectMapper.writeValueAsString(Map.of("success", false, "status", "NEED_MORE_INFO",
+                        "needMoreInfo", true, "message", message, "error", message));
+            }
             // 1.5 用户在对话里说的状态 → status (工具在 schema 里声明了状态词表时; 见 StatusFilter)
             StatusFilter.apply(getParametersSchema(), params);
             TimeRangeFilter.prepare(getParametersSchema(), params);
@@ -179,6 +184,25 @@ public abstract class AbstractBusinessTool extends AbstractTool {
                 .filter(p -> !params.containsKey(p) || params.get(p) == null ||
                              (params.get(p) instanceof String && ((String) params.get(p)).trim().isEmpty()))
                 .collect(Collectors.toList());
+    }
+
+    /** Only tools that explicitly opt in use the read-filter allowlist. Check before preprocessing can remove a filter. */
+    protected boolean rejectUnknownReadFilters() { return false; }
+
+    public static final Set<String> READ_INTERNAL_MARKERS = Set.of(
+            // ToolDispatchService: original utterance, intent and correction telemetry.
+            "userInput", "originalUserInput", "intentCode", "_correctionStrategy", "_retryAttempt", "_validationIssue", "_confidence",
+            // TimeRangeFilter markers written by ToolDispatchService.
+            TimeRangeFilter.SAID, TimeRangeFilter.DEFAULT_WINDOW,
+            // TrustedExecutionContext.enforcePrincipal binds these aliases into dispatch params.
+            "factoryId", "factory_id", "tenantId", "tenant_id", "userId", "user_id",
+            "actorUserId", "actor_user_id", "userRole", "user_role", "role");
+
+    private boolean hasUnsupportedReadFilter(Map<String, Object> params) {
+        Object declared = getParametersSchema().get("properties");
+        Map<?, ?> properties = declared instanceof Map<?, ?> map ? map : Map.of();
+        return params.keySet().stream().anyMatch(key -> key != null && !key.isBlank()
+                && !properties.containsKey(key) && !READ_INTERNAL_MARKERS.contains(key));
     }
 
     /**
