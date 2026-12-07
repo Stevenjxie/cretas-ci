@@ -127,10 +127,6 @@ def build(dataset):
         elif key.startswith("finished.defect_rate@"):
             candidate = point_candidate(series, kind, '成品入库每日不良率趋势，逐日展示',
                                         [scope, '缺报工或分母为零的日期无不良率'])
-        if key.startswith(("process.defect_rate@", "finished.defect_rate@")) and all(value == 0 for _, value in points):
-            # A recorded zero rate is neutral, not an exceptional high point.
-            candidate["findings"]["attention"] = []
-            candidate["findings"]["suggestions"] = []
         candidate["engine"] = {"pointDrilldown": False}
         if source_unit:
             candidate["engine"]["sourceQuantityUnit"] = source_unit

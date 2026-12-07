@@ -30,12 +30,19 @@ DECISIONS = {
 
 
 @pytest.fixture
-async def blacklake_route(monkeypatch, request):
+def defect_quantities():
+    return (4, 1)
+
+
+@pytest.fixture
+async def blacklake_route(monkeypatch, request, defect_quantities):
     stamp = datetime.now(timezone.utc)
     production = [
         dict(report_date=date(2026, 11, day), product_code=code, product_name=label,
              process_name='成品入库', unit='KG', good_qty=Decimal(good), defect_qty=Decimal(defect))
-        for day, code, label, good, defect in [(17, 'A', '甲', 6, 4), (18, 'B', '乙', 9, 1)]
+        for (day, code, label, good), defect in zip(
+            [(17, 'A', '甲', 6), (18, 'B', '乙', 9)], defect_quantities
+        )
     ]
     orders = [
         dict(work_order_code=code, product_code=sku, product_name=label, output_unit='KG',
@@ -206,3 +213,21 @@ async def test_blacklake_product_good_rate_sort_and_defect_trend(blacklake_route
     trend = await ask(client, '不良率趋势', contextId=ranked['contextId'])
     assert trend['recommendations'][0]['chart']['chartType'] == 'line'
     assert [point['value'] for point in trend['recommendations'][0]['tableData']] == [40, 10]
+
+
+@pytest.mark.parametrize('defect_quantities', [
+    pytest.param((0, 0), id='all-zero'),
+    pytest.param((0, 1), id='partly-zero'),
+])
+async def test_blacklake_defect_trend_zero_findings(blacklake_route, defect_quantities):
+    client, _, _ = blacklake_route
+    trend = await ask(client, '不良率趋势')
+    assert trend['recommendations'][0]['chart']['chartType'] == 'line'
+    answer = trend['answer']
+    if defect_quantities == (0, 0):
+        assert '成品入库报工不良率全部为 0（共 2 天）' in answer
+        assert all(text not in answer for text in ('最高为', '最低为', '先回查'))
+    else:
+        assert '最高为2026-11-18 10%' in answer
+        assert '最低为2026-11-17 0%' in answer
+        assert '全部为 0' not in answer

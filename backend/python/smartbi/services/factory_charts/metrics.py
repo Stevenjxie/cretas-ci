@@ -91,10 +91,14 @@ class Series:
         out = {'good': [], 'attention': [], 'suggestions': []}
         if not self.points:
             return out
+        metric = self.metric_name or self.title
+        if all(value == 0 for _, value in self.points):
+            count_unit = '天' if all(re.fullmatch(r'\d{4}-\d{2}-\d{2}', label) for label, _ in self.points) else '个点'
+            out['attention'].append(f'{metric}全部为 0（共 {len(self.points)} {count_unit}）')
+            return out
         high = max(self.points, key=lambda p: p[1])
         low = min(self.points, key=lambda p: p[1])
         if include_summary and self.total is not None:
-            metric = self.metric_name or self.title
             # A recorded total is neutral: larger cost, defects or expiry is not success.
             if self.aggregate == 'balance':
                 out['attention'].append(f'{metric}期末 {self.display(self.total)}{self.unit}')
