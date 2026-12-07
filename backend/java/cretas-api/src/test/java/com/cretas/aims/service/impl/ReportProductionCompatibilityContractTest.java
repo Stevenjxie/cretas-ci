@@ -58,7 +58,7 @@ class ReportProductionCompatibilityContractTest {
         if (line != null) expectedConditions.put("productionLineId", line);
         assertThat(result.get("queryConditions")).isEqualTo(expectedConditions);
         assertThat(((Map<?, ?>) report.getParametersSchema().get("properties")).keySet())
-                .anyMatch("productionLineId"::equals);
+                .noneMatch("productionLineId"::equals);
         assertThat(report.getRequiredPermissions()).containsExactlyInAnyOrder(
                 "dashboard:read", "dashboard:read_write", "finance:read", "finance:read_write",
                 "inventory:read", "inventory:read_write", "procurement:price:view", "production:read",

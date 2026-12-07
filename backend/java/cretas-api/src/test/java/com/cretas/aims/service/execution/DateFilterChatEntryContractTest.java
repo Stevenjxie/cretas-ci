@@ -1057,6 +1057,8 @@ class DateFilterChatEntryContractTest {
     })
     void explicitLossAnomalyDatesReachTheEmptyWindowQuery(String sentence, LocalDate start, LocalDate end)
             throws Exception {
+        DashScopeClient extractionClient = mock(DashScopeClient.class);
+        ReflectionTestUtils.setField(dispatch, "dashScopeClient", extractionClient);
         ProductionReportRepository reports = mock(ProductionReportRepository.class);
         AIIntentService recognizer = mock(AIIntentService.class);
         // 前两条的截止日在今天之前，日期丢失而默认取今天时断言会失败。
@@ -1066,6 +1068,7 @@ class DateFilterChatEntryContractTest {
         when(recognizer.recognizeIntentWithConfidence(eq(sentence), eq(F), eq(3), eq(1L), eq(ROLE),
                 isNull(), eq("READ"), any(), eq(List.of()))).thenReturn(selected);
         IntentExecuteResponse response = executeSse(recognizer, initializedKnowledge(), sentence, true);
+        verify(extractionClient, never()).chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList());
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).as(sentence).isEqualTo("REPORT_BATCH_YIELD_RANK");
