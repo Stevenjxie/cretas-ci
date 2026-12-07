@@ -76,6 +76,7 @@ public class CustomerSearchTool extends AbstractBusinessTool {
 
         schema.put("properties", properties);
         schema.put("required", Collections.emptyList());
+        schema.put("x-llm-extract-optional", true);
 
         return schema;
     }
