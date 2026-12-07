@@ -119,6 +119,12 @@ public final class LlmParameterGrounding {
         return ground(llmValues, existingParams, userInput, parametersSchema, null);
     }
 
+    /** Preliminary evidence for a refusal only; never use this result to execute a tool. */
+    static Result groundForRefusalOnly(Map<String, Object> values, Map<String, Object> existing,
+                                       String input, Map<String, Object> schema) {
+        return ground(values, existing, input, schema, null);
+    }
+
     /** 同 {@link #ground(Map, Map, String, Map)}, 另按 {@code entities} 做实体名落地 (规则 3)。 */
     @SuppressWarnings("unchecked")
     public static Result ground(Map<String, Object> llmValues, Map<String, Object> existingParams,
@@ -158,6 +164,19 @@ public final class LlmParameterGrounding {
                 continue;
             }
 
+            if ("unsupportedConditions".equals(key) && value instanceof Collection<?> conditions) {
+                List<String> groundedConditions = new ArrayList<>();
+                for (Object item : conditions) {
+                    if (item instanceof String condition) {
+                        String normalized = normalizeText(condition);
+                        if (!normalized.isEmpty() && HAS_WORD.matcher(normalized).find() && textCorpus.contains(normalized)) {
+                            groundedConditions.add(condition);
+                        }
+                    }
+                }
+                accepted.put(key, groundedConditions);
+                continue;
+            }
             if (value == null || value instanceof Boolean || value instanceof Map || value instanceof Collection) {
                 accepted.put(key, value);
                 continue;
@@ -503,7 +522,7 @@ public final class LlmParameterGrounding {
         return false;
     }
 
-    private static String normalizeText(String s) {
+    static String normalizeText(String s) {
         return s == null ? "" : NOT_TEXT.matcher(s).replaceAll("").toLowerCase(Locale.ROOT);
     }
 }

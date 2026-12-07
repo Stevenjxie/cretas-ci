@@ -58,6 +58,7 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put("x-llm-extract-optional", true);
 
         Map<String, Object> properties = new HashMap<>();
 

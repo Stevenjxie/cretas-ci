@@ -36,6 +36,7 @@ public class ProductionProgressDashboardTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         return Map.of(
             "type", "object",
+            "x-llm-extract-optional", true,
             "properties", Map.of(
                 "date", Map.of("type", "string", "description", "yyyy-MM-dd, 为空则当天")
             ),

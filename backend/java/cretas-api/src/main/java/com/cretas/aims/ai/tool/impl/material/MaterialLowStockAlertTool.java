@@ -47,6 +47,7 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put("x-llm-extract-optional", true);
         schema.put("description", "仅全厂汇总，不支持指定原料、仓库或供应商；有这些条件时不要调用。");
 
         // 无参数
