@@ -880,6 +880,15 @@ public class SseStreamingService {
                             emitter, buildFactoryPackNoMatch(factoryPackRoute, reason), startTime);
                 } else if (matchResult.getTimingMs() != null
                         && Long.valueOf(1L).equals(matchResult.getTimingMs().get("purposeConfirmationOnly"))) {
+                    // Only a grounded, cited KB answer may precede this model-requested
+                    // clarification. No hit or any failure leaves the original choices intact.
+                    if (!negationVetoWrite && !"off".equalsIgnoreCase(kbAbstain)
+                            && Long.valueOf(1L).equals(matchResult.getTimingMs().get("kbClarificationNoneWinner"))
+                            && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                            && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
+                                    userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true)) {
+                        return;
+                    }
                     IntentExecuteResponse clarification = buildClarificationResponseForStream(
                             matchResult, factoryId, userId, userRole, request.getMode());
                     if (trustedFactoryActor) {
