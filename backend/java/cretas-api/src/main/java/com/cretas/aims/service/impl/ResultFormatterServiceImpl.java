@@ -1554,7 +1554,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
         if (content == null || content.isEmpty()) {
             if (total != null && total > 0) {
-                return String.format("客户列表查询完成，共 %d 位客户（详情请在客户管理页面查看）", total);
+                return String.format("客户列表（共 %d 位客户）\n另有 %d 位未列出，请加条件缩小或到客户管理页查看", total, total);
             }
             return "客户列表查询完成，暂无客户数据。请先在客户管理中添加客户信息。";
         }
@@ -1564,14 +1564,16 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
         int count = 0;
         for (Map<String, Object> customer : content) {
-            if (count >= 5) break;
             String name = getString(customer, "name");
             String contact = getString(customer, "contactPerson");
             String phone = getString(customer, "phone");
             sb.append(String.format("%d. %s", ++count, name != null ? name : "未知客户"));
-            if (contact != null) sb.append(String.format(" | 联系人：%s", contact));
-            if (phone != null) sb.append(String.format(" | %s", phone));
+            if (contact != null && !contact.isBlank()) sb.append(String.format(" | 联系人：%s", contact));
+            if (phone != null && !phone.isBlank()) sb.append(String.format(" | %s", phone));
             sb.append("\n");
+        }
+        if (total != null && total > count) {
+            sb.append(String.format("另有 %d 位未列出，请加条件缩小或到客户管理页查看", total - count));
         }
         return sb.toString();
     }
