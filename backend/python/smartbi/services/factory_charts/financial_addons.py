@@ -170,6 +170,7 @@ def _cash_trend(frame, source, request, gaps):
     points = [(str(k),float(v)) for k,v in work.groupby('_month',sort=True)['_v'].sum().items()]
     candidate = _candidate('finance.cashflow_trend', '现金流趋势分析', 'cashflow_trend', points, '元', source,
                        reason='按日期汇总真实现金流金额；缺期不补零')
+    candidate['metric'] = '现金流净额'
     labels = pd.period_range(points[0][0],points[-1][0],freq='M').astype(str).tolist()
     if len(labels)>120:
         gaps.append(_gap('finance.cashflow_trend','现金流趋势','最多120个月，请缩小期间')); return []

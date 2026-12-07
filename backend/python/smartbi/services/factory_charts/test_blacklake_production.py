@@ -219,7 +219,8 @@ async def test_blacklake_decimal_quantities_through_both_routes(blacklake_app, m
     charts = reco.json()["data"]["recommendations"]
     external = [item for item in charts if item["id"].startswith("blacklake-production.")]
     assert {item["unit"] for item in external if ".process.good" in item["id"]} == {"KG", "盒"}
-    assert {item["unit"] for item in external if ".finished.good" in item["id"]} == (
+    assert {item["unit"] for item in external
+            if item["analysis"]["familyId"] == "blacklake-production.finished.good"} == (
         {"KG"} if with_finished else set()
     )
     assert ask.status_code == 200, ask.text
@@ -281,7 +282,9 @@ def test_blacklake_float_daily_product_and_stage_totals_match_baseline():
         "finished.good@KG:line": [12.5, 3.5],
         "finished.defects@KG:line": [1.0, 0.5],
         "finished.defect_rate@KG:line": [7.407407407407407, 12.5],
+        "finished.defect_rate.total@KG:bar_horizontal": [8.571428571428571],
         "finished.ranking@KG:bar_horizontal": [12.5, 3.5],
+        "finished.good_rate.ranking@KG:bar_horizontal": [92.5925925925926, 87.5],
         "process.good@盒:bar_horizontal": [4.0],
         "process.defects@盒:bar_horizontal": [1.0],
         "process.defect_rate@盒:bar_horizontal": [20.0],

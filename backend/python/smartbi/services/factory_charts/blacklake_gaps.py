@@ -1,8 +1,12 @@
 """Production reporting coverage, independent of the requested metric."""
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
+from decimal import Decimal
 
 from smartbi import config
+from smartbi.services import external_production
+
+from . import metrics
 
 
 def classify(start, end, counts, collected_at, now, latest_day):
@@ -78,3 +82,69 @@ async def coverage_notice(factory_id, start, end, tr):
         return tr(' 数据缺口：无法核实黑湖报工覆盖情况。',
                   ' Data gaps: Blacklake reporting coverage could not be verified.',
                   ' Dati mancanti: impossibile verificare la copertura delle registrazioni Blacklake.')
+
+
+def comparison_covered(period, snapshot, overview, now):
+    """Use the earliest report in the current snapshot as the coverage start."""
+    if not snapshot or not overview or not snapshot.collected_at:
+        return False
+    collected = snapshot.collected_at
+    earliest = overview.get('snapshotReportStart')
+    return bool(earliest and overview.get('snapshotCollectedAt') == collected
+                and overview.get('stale') is False
+                and earliest <= period[0] <= period[1]
+                and period[1] < collected.astimezone(now.tzinfo).date() <= now.date())
+
+
+def compare_output(periods, snapshot, overview, rows, tr):
+    now = datetime.now(timezone(timedelta(hours=8)))
+    totals, statuses, lines = [], [], []
+    for start, end in periods:
+        data = defaultdict(Decimal)
+        reports = [row for row in rows if start <= row['report_date'] <= end
+                   and row['process_name'] == external_production.FINISHED_PROCESS]
+        for row in reports:
+            if row['unit']:
+                data[row['unit']] += row['good_qty']
+        covered = comparison_covered((start, end), snapshot, overview, now)
+        missing_unit = any(not row['unit'] for row in reports)
+        label = tr(f'{start} 至 {end}', f'{start} to {end}', f'Dal {start} al {end}')
+        detail = ', '.join(f'{metrics.display(value)} {unit}' for unit, value in sorted(data.items()))
+        if covered and not reports:
+            status = 'zero'
+            detail = tr('该时段无报工记录，按 0 计', 'No reports in this period, counted as 0',
+                        'Nessuna registrazione nel periodo, conteggiata come 0')
+        elif not covered or missing_unit:
+            status = 'gap'
+            warning = tr('该时段数据有缺口，缺口不计为 0', 'This period has data gaps, which are not counted as 0',
+                         'Il periodo presenta dati mancanti, non conteggiati come 0')
+            detail = f'{detail} · {warning}' if detail else warning
+        else:
+            status = 'complete'
+        totals.append(data)
+        statuses.append(status)
+        lines.append(f'{label}：{detail}。')
+    first, second = totals
+    comparable = first.keys() & second.keys()
+    if statuses[0] == 'zero':
+        comparable = second.keys()
+    if statuses[1] == 'zero':
+        comparable = first.keys()
+    changes = ', '.join(f'{unit} {metrics.display(second.get(unit, 0) - first.get(unit, 0))}' for unit in sorted(comparable))
+    if changes:
+        basis = (tr('已记录产量差额', 'Difference in recorded quantities', 'Differenza tra le quantità registrate')
+                 if 'gap' in statuses else tr('同单位对比', 'Change by unit', 'Variazione per unità'))
+        lines.append(tr(f'{basis}（后段减前段）：{changes}。', f'{basis} (second minus first): {changes}.',
+                        f'{basis} (secondo periodo meno il primo): {changes}.'))
+    elif statuses == ['zero', 'zero']:
+        lines.append(tr('两段产量均为 0。', 'Both periods show zero production.', 'Entrambi i periodi mostrano produzione zero.'))
+    else:
+        lines.append(tr('已列出可用产量，两段没有可直接计算差额的同单位数据。',
+                        'Available quantities are shown; there are no comparable units for a difference.',
+                        'Sono riportate le quantità disponibili; mancano unità confrontabili per il calcolo della differenza.'))
+    if snapshot and snapshot.collected_at:
+        collected = snapshot.collected_at.astimezone(now.tzinfo).isoformat(timespec='minutes')
+        lines.append(tr(f'依据：报工快照采集时间 {collected}。',
+                        f'Basis: report snapshot collected at {collected}.',
+                        f'Fonte: snapshot dei rapporti acquisito il {collected}.'))
+    return '\n'.join(lines), bool(first or second or 'zero' in statuses)

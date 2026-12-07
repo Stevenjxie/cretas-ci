@@ -10,6 +10,18 @@ def all_text(findings):
     return ' '.join(text for items in findings.values() for text in items)
 
 
+@pytest.mark.parametrize('labels, count_unit', [
+    (('2026-01-01', '2026-01-03'), '天'),
+    (('原料', '出料'), '个点'),
+])
+def test_all_zero_findings_only_report_metric_and_point_count(labels, count_unit):
+    series = Series('quality.defect', '不良率趋势', '质量', '%',
+                    [(labels[0], 0), (labels[1], 0.0)], 'fixture', metric_name='不良率')
+    assert series.findings() == {
+        'good': [], 'attention': [f'不良率全部为 0（共 2 {count_unit}）'], 'suggestions': [],
+    }
+
+
 def test_totals_are_not_unearned_success_and_domain_actions_are_specific():
     for key,domain,title,unit in [('cost.unit','成本','单位成本','元/kg'),
             ('quality.defect','质量','不良率','%'),('stock.expiry','库存','临期批次','批')]:

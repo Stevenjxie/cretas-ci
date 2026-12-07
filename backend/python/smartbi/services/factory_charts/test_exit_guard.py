@@ -221,6 +221,7 @@ async def test_r2_joint_wording_matches_main(choose):
                               encoding="utf-8", newline="\n")
         return
     fixture = Path(__file__).with_name("fixtures") / "exit_guard_r2_joint_main.json"
+    # The recorded sources and status still apply with the current aggregate labels.
     assert result == json.loads(fixture.read_text(encoding="utf-8"))
 
 

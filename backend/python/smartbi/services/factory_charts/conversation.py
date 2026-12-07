@@ -28,6 +28,7 @@ from common.smartbi_analysis_cache import AnalysisScope, analysis_result, normal
 from smartbi.services.insights.answer_language import ANSWER_TERMS as _ANSWER_TERMS
 from . import native_period
 from .blacklake_ask import UNIT_COST_LIMIT as _BLACKLAKE_UNIT_COST_GAP
+from .blacklake_ask import explicit_code as blacklake_explicit_code
 from .planner_catalog import catalog_limit, rule_selection, shortlist
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v3"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v4"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -362,6 +363,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     "最多选择4个不同familyId，selected_ids中每一项的familyId必须互异。只返回JSON对象："
                     '{"selected_ids":["目录中的id"],"reason":"简短规划理由"}。'
                     "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
+                    "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
+                    "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
+                    "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
                     "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
                     "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     "不要计算数值，不要输出事实、SQL、表名或因果结论。"
@@ -544,13 +548,15 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     return selected, mode
 
 
-def facts_for(selected: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def facts_for(selected: Sequence[Mapping[str, Any]], *, summarize: bool = False) -> list[dict[str, Any]]:
     """Render facts from trusted candidate KPIs, never from the planner."""
     facts: list[dict[str, Any]] = []
     for candidate in selected:
         candidate_id = str(candidate.get("id", ""))
         source = str(candidate.get("source", ""))
-        kpis = candidate.get("kpis") if isinstance(candidate.get("kpis"), list) else []
+        kpis = candidate.get("summaryKpis") if summarize else None
+        if not isinstance(kpis, list):
+            kpis = candidate.get("kpis") if isinstance(candidate.get("kpis"), list) else []
         for index, kpi in enumerate(kpis):
             if not isinstance(kpi, Mapping) or "value" not in kpi:
                 continue
@@ -680,16 +686,19 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
             number = number.translate(str.maketrans(".,", ",."))
         return f"{number}{' ' if unit and unit != '%' else ''}{unit}"
 
-    titles = {str(item.get("id", "")): str(item.get("title") or item.get("metric") or "") for item in selected}
+    candidates = _catalog_by_id(selected)
     lines = []
     for fact in facts:
         value = fact["value"]
         if value is None or value == "" or re.search(r"[\u3400-\u9fff]", str(value)):
             continue
-        chart = label(titles.get(fact["candidateId"]), text["selectedChart"])
+        candidate = candidates.get(fact["candidateId"], {})
+        aggregate = fact["label"] in {"合计", "累计口径"}
+        name = (label(candidate.get("metric"), text["indicator"].capitalize()) if aggregate
+                else label(candidate.get("title") or candidate.get("metric"), text["selectedChart"]))
         metric = label(fact["label"], text["indicator"])
         unit = label(fact["unit"], text["unitFallback"]) if fact["unit"] else ""
-        lines.append(f"{chart}, {metric}: {amount(value, unit)}.")
+        lines.append(f"{name}, {metric}: {amount(value, unit)}.")
         if len(lines) == 8:
             break
     if daily:
@@ -736,16 +745,17 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
     if locale != DEFAULT_AI_LOCALE:
         return _render_foreign_facts(selected, facts, limitations, locale, daily)
 
-    titles = {str(item.get("id", "")): item.get("title") or item.get("metric") for item in selected}
+    candidates = _catalog_by_id(selected)
     readings = []
     for fact in facts:
         value = fact["value"]
         if value is None or value == "":
             continue
         label = fact["label"]
-        title = titles.get(fact["candidateId"])
-        if title and label in {"合计", "累计口径"}:
-            label = f"{title}（{label}）"
+        if label in {"合计", "累计口径"}:
+            metric = candidates.get(fact["candidateId"], {}).get("metric")
+            if metric:
+                label = f"{metric}合计" if label == "合计" else f"{metric}（{label}）"
         readings.append(f"{label}为{value}{fact['unit']}")
     lines = ["；".join(readings[:8]) + "。" if readings else "暂无可直接汇总的数值，请查看下方图表明细。"]
     if compact and readings:
@@ -771,7 +781,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
                 for value in values:
                     if not value or value in limitations or value in grouped[bucket]:
                         continue
-                    if bucket == "attention" and candidate["id"] in quantity_ids and value.startswith(f"{candidate['title']}合计 "):
+                    if bucket == "attention" and candidate["id"] in quantity_ids and value.startswith(f"{candidate.get('metric')}合计 "):
                         continue
                     grouped[bucket].append(value)
                 continue
@@ -832,7 +842,8 @@ def joint_family_requirement(question: str) -> str:
     return next(iter(families)) if len(families) == 1 else ""
 
 
-def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explicit: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explicit: Optional[str] = None,
+                    *, defer_bare: bool = False) -> tuple[Optional[str], Optional[str]]:
     """Resolve only an exact/unique authorized product; unknown is clarification."""
     entries = [(str(item.get("id")), str(item.get("label"))) for item in subjects if item.get("id") and item.get("label")]
     if explicit:
@@ -868,6 +879,10 @@ def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explic
             return None, "产品名称对应多个授权产品，请选择明确的产品"
         if len(base_matches) == 1:
             return base_matches[0][0], None
+        if defer_bare and marker.group(0).startswith("产品") and not blacklake_explicit_code(question):
+            # Blacklake's planner interprets unbound product wording. A bare
+            # marker can refer to the grouping axis instead of naming an SKU.
+            return None, None
         return None, "问题中的产品不在当前工厂授权数据目录中"
     return None, None
 
@@ -962,10 +977,10 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
                       subjects: Sequence[Mapping[str, Any]] = (),
                       *, year: Optional[int] = None, period_type: Optional[str] = None,
                       start_month: Optional[int] = None, end_month: Optional[int] = None,
-                      exact_ranges: bool = False) -> tuple[dict[str, Any], Optional[str], Optional[str]]:
+                      exact_ranges: bool = False, defer_bare_subject: bool = False) -> tuple[dict[str, Any], Optional[str], Optional[str]]:
     from . import native_period
 
-    subject, subject_error = resolve_subject(question, subjects, explicit_subject)
+    subject, subject_error = resolve_subject(question, subjects, explicit_subject, defer_bare=defer_bare_subject)
     period_question = question
     if subject:
         for item in subjects:

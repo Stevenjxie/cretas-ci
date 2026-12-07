@@ -141,11 +141,12 @@ async def test_legacy_planner_record_remains_a_hit(provider, analysis_cache, cap
 
 
 @pytest.mark.asyncio
-async def test_planner_key_matches_base_snapshot(provider, analysis_cache):
+async def test_planner_key_matches_v4_snapshot(provider, analysis_cache):
     await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
     field = next(iter(await _records(analysis_cache)))
-    # Snapshot of result_key at base dc3b962614 for this exact planner input.
-    assert field.split(":")[-1] == "fda312af0ca88a2864540ffadd9cb4503f9425eb66a76d3808f8970408b61c48"
+    # B619-R1 bumped the prompt version, invalidating the v3 digest.
+    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v4"
+    assert field.split(":")[-1] == "78ee69e12eb7baf6c678b7608fafdff1a6cbaf1ea63086de142726e4cf2718de"
 
 
 @pytest.mark.asyncio
