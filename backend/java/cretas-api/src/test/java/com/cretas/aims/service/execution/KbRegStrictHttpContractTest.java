@@ -34,7 +34,7 @@ class KbRegStrictHttpContractTest {
     @Test
     void modelAbstentionUsesStrictKbOnBothHttpEntries() throws Exception {
         for (boolean stream : new boolean[]{false, true}) {
-            for (String scenario : new String[]{"abstain_hit", "abstain_nohit", "abstain_insufficient",
+            for (String scenario : new String[]{"abstain_hit", "abstain_nohit", "abstain_insufficient", "abstain_failure", "abstain_refused", "abstain_route_off",
                     "abstain_cancel", "abstain_unavailable", "abstain_rejected", "abstain_confirmation",
                     "abstain_off", "abstain_shadow", "abstain_read", "abstain_write"}) {
                 run("F007", "viewer", stream, scenario);
@@ -117,7 +117,7 @@ class KbRegStrictHttpContractTest {
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
             byte[] data = body.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(scenario.equals("failure") ? 502 : 200, data.length);
+            exchange.sendResponseHeaders(scenario.equals("failure") || scenario.equals("abstain_failure") ? 502 : 200, data.length);
             exchange.getResponseBody().write(data);
             exchange.close();
             kbCalled.countDown();
@@ -193,14 +193,15 @@ class KbRegStrictHttpContractTest {
                     assertThat(rag.route(input).getConsultationType())
                             .isEqualTo(com.cretas.aims.dto.ai.ConsultationType.KNOWLEDGE_SEARCH);
                 }
-                if (scenario.equals("refused")) {
+            }
+            if (scenario.equals("refused") || scenario.equals("abstain_refused")) {
                     var guard = mock(com.cretas.aims.service.consent.LlmEgressGuard.class);
                     var refusal = mock(com.cretas.aims.service.consent.LlmEgressRedactor.Result.class);
                     when(refusal.refused()).thenReturn(true);
                     when(guard.texts(anyString(), anyString(), any(String[].class))).thenReturn(refusal);
                     ReflectionTestUtils.setField(h.sse, "llmEgressGuard", guard);
-                }
             }
+            if (scenario.equals("abstain_route_off")) ReflectionTestUtils.setField(h.sse, "kbAbstain", "off");
             var mapper = new ObjectMapper().findAndRegisterModules();
             var http = new OkHttpClient();
             var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") || scenario.equals("abstain_off") ? "off" : scenario.equals("abstain_shadow") ? "shadow" : "on", ""),
@@ -238,10 +239,9 @@ class KbRegStrictHttpContractTest {
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
             if (abstainCase) {
                 if (scenario.equals("abstain_hit")) assertThat(output).contains("法规答案", "42108");
-                else if (scenario.equals("abstain_insufficient")) assertThat(output).contains("无法确认");
                 else if (scenario.equals("abstain_cancel")) assertThat(output).contains("好的，这件事先不办了");
                 else if (!scenario.equals("abstain_read") && !scenario.equals("abstain_write")) assertThat(output).contains(NONE);
-                if (scenario.matches("abstain_nohit|abstain_unavailable|abstain_off|abstain_shadow|abstain_confirmation|abstain_rejected")) {
+                if (scenario.matches("abstain_nohit|abstain_insufficient|abstain_failure|abstain_refused|abstain_route_off|abstain_unavailable|abstain_off|abstain_shadow|abstain_confirmation|abstain_rejected")) {
                     com.fasterxml.jackson.databind.JsonNode response;
                     if (stream) {
                         String resultLine = output.lines().filter(line -> line.startsWith("data:") && line.contains("intentRecognized"))
@@ -257,7 +257,7 @@ class KbRegStrictHttpContractTest {
                     assertThat(kbCalled.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                 }
                 assertThat(legacyCalls.get()).isZero();
-                assertThat(kbCalls.get()).isEqualTo(scenario.matches("abstain_hit|abstain_nohit|abstain_insufficient|abstain_shadow") ? 1 : 0);
+                assertThat(kbCalls.get()).isEqualTo(scenario.matches("abstain_hit|abstain_nohit|abstain_insufficient|abstain_failure|abstain_shadow") ? 1 : 0);
                 if (!scenario.equals("abstain_read")) {
                     assertThat(h.toolLayerCalls()).isZero();
                     assertThat(h.toolPreviewCalls()).isZero();

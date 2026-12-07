@@ -242,6 +242,9 @@ public class SseStreamingService {
     @Autowired(required = false)
     private com.cretas.aims.ai.kbanswer.KbAnswerPath kbAnswerPath;
 
+    @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
+    private String kbAbstain = "on";
+
     /** 追问解读规则表 (纯函数, 无依赖)。 */
     private final FollowUpResolver followUpResolver = new FollowUpResolver();
 
@@ -913,9 +916,8 @@ public class SseStreamingService {
                                 && matchResult.getBestMatch() == null
                                 && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
                                 && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
-                                && !Long.valueOf(1L).equals(matchResult.getTimingMs().get("mergedCancel"))
-                                && !"好的，这件事先不办了。需要时再告诉我。".equals(matchResult.getConversationMessage());
-                        if (abstained && kbAnswerPath != null && !kbAttempted[0]) {
+                                && !Long.valueOf(1L).equals(matchResult.getTimingMs().get("mergedCancel"));
+                        if (abstained && !"off".equalsIgnoreCase(kbAbstain) && kbAnswerPath != null && !kbAttempted[0]) {
                             String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
                             var mode = kbAnswerPath.mode(factoryId, entry);
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON
@@ -2258,7 +2260,9 @@ public class SseStreamingService {
         boolean supported = result != null && result.hit() && result.grounded()
                 && result.citations() != null && !result.citations().isEmpty();
         if (abstained) log.info("intent_kb_on_abstain corr={} factory={} outcome={}",
-                org.slf4j.MDC.get("correlationId"), factoryId, supported ? "grounded" : "cannot_confirm");
+                org.slf4j.MDC.get("correlationId"), factoryId, supported ? "grounded"
+                        : redacted.refused() ? "refused" : result == null ? "error" : "cannot_confirm");
+        if (abstained && !supported) return false;
         String content = supported ? redacted.restore(result.answer())
                 : "法规知识库暂时无法确认，请查阅官方原文。";
         Map<String, Object> source = new LinkedHashMap<>();
