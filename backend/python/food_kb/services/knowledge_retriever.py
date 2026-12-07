@@ -33,9 +33,10 @@ TOOL_SIMILARITY_THRESHOLD = 0.55
 # Mini only covers the B037 documents on this release allowlist. Future public
 # regulations and standards require a trusted publication workflow or review
 # of their exact document IDs and UTF-8 body versions.
+# TODO B042-HASH-CLEANUP: remove old hashes after data cutover and verification.
 _MINI_PUBLIC_DOCUMENT_SHA256 = {
-    42106: "d55ac79ff266b9ce70ca0ed186cf28fa3a489224924f7aa20c44b8e6683bc737",
-    42108: "de596565ff5e440f1d46ebeb075562357852d8619fdf67890d074d19b44583a8",
+    42106: ("d55ac79ff266b9ce70ca0ed186cf28fa3a489224924f7aa20c44b8e6683bc737", "612ae1e8339dd4dfc0a79c8c5a80d509b3c23b4f1c7c85b565faf14baa9d7fc9"),
+    42108: ("de596565ff5e440f1d46ebeb075562357852d8619fdf67890d074d19b44583a8", "f0f3a7b81dcf83e484769272b9795b0a3104cdd05a1fc65b2fff095af9bb2de0"),
 }
 
 
@@ -70,15 +71,18 @@ class FoodKnowledgeUnavailable(RuntimeError):
 
 
 def _public_regulation_predicate(params: list) -> str:
-    params.extend([list(_MINI_PUBLIC_DOCUMENT_SHA256), list(_MINI_PUBLIC_DOCUMENT_SHA256.values())])
+    pairs = [(doc_id, digest) for doc_id, hashes in _MINI_PUBLIC_DOCUMENT_SHA256.items() for digest in hashes]
+    params.extend([[doc_id for doc_id, _ in pairs], [digest for _, digest in pairs]])
     id_param, sha_param = len(params) - 1, len(params)
     return f"""
         AND metadata->>'factory_id' IS NULL
         AND subcategory IS NULL
         AND category = 'regulation'
-        AND id = ANY(${id_param}::bigint[])
-        AND encode(sha256(convert_to(content, 'UTF8')), 'hex') =
-            (${sha_param}::text[])[array_position(${id_param}::bigint[], id::bigint)]
+        AND EXISTS (
+            SELECT 1 FROM unnest(${id_param}::bigint[], ${sha_param}::text[]) AS approved(doc_id, digest)
+            WHERE approved.doc_id = id
+              AND approved.digest = encode(sha256(convert_to(content, 'UTF8')), 'hex')
+        )
     """
 
 
