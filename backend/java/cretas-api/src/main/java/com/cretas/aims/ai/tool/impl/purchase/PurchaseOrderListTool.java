@@ -104,7 +104,7 @@ public class PurchaseOrderListTool extends AbstractBusinessTool {
         PageResponse<PurchaseOrder> result = purchaseService.searchPurchaseOrdersForChat(factoryId, status, from, to,
                 access.creatorIds(), excludePendingFinanceReview, page, size);
         List<PurchaseOrder> orders = result.getContent() != null ? result.getContent() : List.of();
-        boolean showPrice = access.factoryUser() && replyShowsPriceSpec(context, PriceSensitive.PURCHASE);
+        boolean showPrice = access.factoryUser() && replyShowsPriceSpec(context, PriceSensitive.PURCHASE_PRICE);
         List<?> rows = showPrice ? orders : orders.stream().map(PurchaseOrderListTool::withoutPrices).toList();
         Map<String, Object> data = buildPageResult(rows, result);
         if (from != null && to != null) {

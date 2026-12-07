@@ -325,7 +325,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     private static final List<String> KNOWN_SPECS = List.of(
             PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.PURCHASE_PRICE, PriceSensitive.PURCHASE_OR_FINANCE, PriceSensitive.SALES);
     private static final List<String> TOOL_PRICE_GRANTS = List.of(
-            PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.SALES,
+            PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.PURCHASE_PRICE, PriceSensitive.SALES,
             PriceSensitive.FINANCE, FINANCE_READ_PERMISSION);
     private static final ThreadLocal<ToolPriceDecision> TOOL_PRICE = new ThreadLocal<>();
 

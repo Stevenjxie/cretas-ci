@@ -113,7 +113,7 @@ public class ToolPrincipalPolicy {
             com.cretas.aims.security.PriceVisibility visibility =
                     new com.cretas.aims.security.PriceVisibility(permissionService);
             context.put("canViewPurchasePrices", visibility.canView(
-                    user, com.cretas.aims.security.PriceSensitive.PURCHASE));
+                    user, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE));
             context.put("canViewPurchaseOrFinancePrices", visibility.canView(
                     user, com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE));
             return Optional.of(new RehydratedPrincipal(current, Map.copyOf(context)));

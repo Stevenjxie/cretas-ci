@@ -554,7 +554,7 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
         java.util.Set<String> hidden = new java.util.HashSet<>();
         if (!canViewPrices(current)) hidden.add(com.cretas.aims.security.PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
         if (!Boolean.TRUE.equals(current.executionContext().get("canViewPurchasePrices"))) {
-            hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE);
+            hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
         }
         if (!Boolean.TRUE.equals(current.executionContext().get("canViewPurchaseOrFinancePrices"))) {
             hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE);
