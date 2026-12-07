@@ -555,6 +555,8 @@ public class DefaultToolExecutionGateway implements ToolExecutionGateway {
         if (!canViewPrices(current)) hidden.add(com.cretas.aims.security.PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
         if (!Boolean.TRUE.equals(current.executionContext().get("canViewPurchasePrices"))) {
             hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
+            // Existing purchase DTO fields retain PURCHASE for approval remapping.
+            hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE);
         }
         if (!Boolean.TRUE.equals(current.executionContext().get("canViewPurchaseOrFinancePrices"))) {
             hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE);
