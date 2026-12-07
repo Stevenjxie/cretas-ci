@@ -130,6 +130,95 @@ class UnsupportedConditionsEntryContractTest {
             verify(h.llm).chatWithTools(anyString(), anyString(), anyList());
         } finally { h.sse.destroy(); }
     }
+    @Test void normalizedTimeSurvivesBothEntriesAndMissingModelOutput() throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
+        var service = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
+        var tool = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "dashboardService", service);
+        var yesterday = java.time.LocalDate.now().minusDays(1);
+        when(service.getDashboard(anyString(), any())).thenReturn(Map.of("date", yesterday.toString(), "summary", Map.of()));
+        var intent = h.intent("PRODUCTION_PROGRESS_DASHBOARD", "生产进度", tool.getToolName(), ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        String input = "昨天的生产进度";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+        var completion = mock(ChatCompletionResponse.class);
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+        when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters", "{}"));
+        var actor = h.actor();
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+        try {
+            for (int scenario = 0; scenario < 3; scenario++) {
+                ReflectionTestUtils.setField(h.toolDispatch, "unsupportedConditionsEnabled", scenario != 0);
+                when(h.llm.hasToolCalls(completion)).thenReturn(scenario == 1);
+                clearInvocations(service);
+                byte[] body = mapper.writeValueAsBytes(Map.of("userInput", input));
+                var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                        .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(mapper.readTree(response.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+                var async = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute/stream", actor.factoryId())
+                        .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(request().asyncStarted()).andReturn();
+                async.getAsyncResult(5000);
+                assertThat(mvc.perform(asyncDispatch(async)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("SUCCESS");
+                verify(service, times(2)).getDashboard(actor.factoryId(), yesterday);
+            }
+        } finally { h.sse.destroy(); }
+    }
+
+    @Test void unsupportedTimeOnStockIsDisclosedAndDashboardRangeIsRefused() throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(h.toolDispatch, "unsupportedConditionsEnabled", false);
+        var stockService = mock(MaterialBatchService.class);
+        when(stockService.assessLowStock(anyString(), isNull())).thenReturn(new MaterialBatchService.LowStockAssessment(0, List.of(), List.of()));
+        var stock = new MaterialLowStockAlertTool();
+        ReflectionTestUtils.setField(stock, "objectMapper", mapper);
+        ReflectionTestUtils.setField(stock, "materialBatchService", stockService);
+        var dashboardService = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
+        var dashboard = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        ReflectionTestUtils.setField(dashboard, "objectMapper", mapper);
+        ReflectionTestUtils.setField(dashboard, "dashboardService", dashboardService);
+        var actor = h.actor();
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+        try {
+            for (var item : List.of(new Object[]{stock, "今天的原料低库存预警"}, new Object[]{dashboard, "这周的生产进度"})) {
+                ToolExecutor tool = (ToolExecutor) item[0];
+                String input = (String) item[1];
+                var intent = h.intent("TEST_TIME", "查询", tool.getToolName(), ToolExecutor.AccessMode.READ);
+                when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+                h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                        .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+                byte[] body = mapper.writeValueAsBytes(Map.of("userInput", input));
+                var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                        .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse();
+                String wire = response.getContentAsString(StandardCharsets.UTF_8);
+                if (tool == stock) assertThat(wire).contains("SUCCESS", "timeRangeNotApplied");
+                else assertThat(wire).contains("时间范围", "单日");
+                var async = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute/stream", actor.factoryId())
+                        .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(request().asyncStarted()).andReturn();
+                async.getAsyncResult(5000);
+                String stream = mvc.perform(asyncDispatch(async)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+                if (tool == stock) assertThat(stream).contains("SUCCESS", "timeRangeNotApplied");
+                else assertThat(stream).contains("时间范围", "单日");
+            }
+            verify(stockService, times(2)).assessLowStock(actor.factoryId(), null);
+            verifyNoInteractions(dashboardService);
+        } finally { h.sse.destroy(); }
+    }
+
     @Test void dashboardTodayIsCarriedThroughExecuteEntry() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
         var mapper = new ObjectMapper().findAndRegisterModules();

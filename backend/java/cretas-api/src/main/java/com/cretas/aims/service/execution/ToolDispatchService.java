@@ -824,15 +824,20 @@ public class ToolDispatchService {
                         && !datedBatch && pq.hasTimeRange()
                         && com.cretas.aims.ai.tool.TimeRangeFilter.mentionsTime(request.getUserInput())) {
                     TimeNormalizationRules.TimeRange timeRange = pq.getPrimaryTimeRange();
-                    if (timeRange != null && timeRange.isValid()
-                            && !("production_progress_dashboard".equals(tool.getToolName())
-                            && timeRange.getStart().toLocalDate().equals(timeRange.getEnd().toLocalDate()))) {
+                    if (timeRange != null && timeRange.isValid()) {
+                        if ("production_progress_dashboard".equals(tool.getToolName())
+                                && timeRange.getStart().toLocalDate().equals(timeRange.getEnd().toLocalDate())) {
+                            params.put("date", timeRange.getStart().toLocalDate().toString());
+                            normalizedPeriod = params.get("date") + "~" + params.get("date");
+                            params.put(TimeRangeFilter.SAID, normalizedPeriod);
+                        } else {
                         params.put("startDate", timeRange.getStart().toLocalDate().toString());
                         params.put("endDate", timeRange.getEnd().toLocalDate().toString());
                         // 标记这是用户说的时间: 工具不支持按时间筛时, 回复要说出来 (见 TimeRangeFilter)
                         normalizedPeriod = params.get("startDate") + "~" + params.get("endDate");
                         params.put(TimeRangeFilter.SAID, normalizedPeriod);
                         log.info("从预处理结果提取时间范围: {} ~ {}", timeRange.getStart(), timeRange.getEnd());
+                        }
                     }
                 }
             }
@@ -886,6 +891,8 @@ public class ToolDispatchService {
                     : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
             llmExtractedParams = new HashMap<>(llmExtractedParams);
+            if ("production_progress_dashboard".equals(tool.getToolName()) && params.containsKey(TimeRangeFilter.SAID)
+                    && params.containsKey("date")) llmExtractedParams.remove("date");
             boolean guardUnsupported = unsupportedConditionsEnabled && readTurn
                     && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
             Object extractedUnsupported = guardUnsupported ? llmExtractedParams.remove(UNSUPPORTED_CONDITIONS) : null;

@@ -79,8 +79,17 @@ public abstract class AbstractBusinessTool extends AbstractTool {
             // 1. 解析参数
             Map<String, Object> params = parseArguments(toolCall);
             String factoryId = getFactoryId(context);
+            Object declared = getParametersSchema().get("properties");
+            Map<?, ?> properties = declared instanceof Map<?, ?> map ? map : Map.of();
+            if (!properties.containsKey("date") && !properties.containsKey("startDate")
+                    && !properties.containsKey("endDate") && !properties.containsKey("dateFrom")
+                    && !properties.containsKey("dateTo") && !properties.containsKey("period")) {
+                TimeRangeFilter.prepare(getParametersSchema(), params);
+            }
             if (rejectUnknownReadFilters() && hasUnsupportedReadFilter(params)) {
-                String message = "此查询暂不支持指定的筛选条件，请改用支持该条件的查询。";
+                String message = "production_progress_dashboard".equals(getToolName()) && params.containsKey(TimeRangeFilter.SAID)
+                        ? "生产进度暂不支持按该时间范围筛选，请查询单日，例如：昨天的生产进度。"
+                        : "此查询暂不支持指定的筛选条件，请改用支持该条件的查询。";
                 return objectMapper.writeValueAsString(Map.of("success", false, "status", "NEED_MORE_INFO",
                         "needMoreInfo", true, "message", message, "error", message));
             }
