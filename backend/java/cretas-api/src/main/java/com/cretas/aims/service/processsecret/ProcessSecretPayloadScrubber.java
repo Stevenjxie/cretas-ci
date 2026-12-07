@@ -78,7 +78,10 @@ public class ProcessSecretPayloadScrubber {
             // 换料影响: 配方成本差额 ÷ 单价差 = 该料的单位用量
             "oldRecipeMaterialCost", "newRecipeMaterialCost", "costDelta",
             // 计划标准成本快照 (缺口 09): 锁定配方的出成率与标准用量系数
-            "rawYieldRate", "standardRate");
+            "rawYieldRate", "standardRate",
+            // 包材行「每成品单位要几个」的自然用量: standardQuantity = naturalQuantity ÷ 规格换算系数, 同一个单位用量
+            // (B104 2026-12-07: 配方明细与工艺图 packagingBindings 里都带着它)
+            "naturalQuantity");
 
     /*
      * 实测出成 / 损耗 / 超投 / 实际配比份额 (Steve 2026-10-26 第三问 = A「单批可看、汇总不给」):
@@ -524,6 +527,7 @@ public class ProcessSecretPayloadScrubber {
                 List<JsonNode> children = new ArrayList<>();
                 object.elements().forEachRemaining(children::add);
                 for (JsonNode child : children) walk(child, effective, childrenDerived);
+                walkEmbeddedJson(object, effective, childrenDerived);
             } else if (node instanceof ArrayNode array) {
                 boolean automaticSibling = false;
                 for (JsonNode child : array) {
@@ -535,6 +539,36 @@ public class ProcessSecretPayloadScrubber {
                 for (JsonNode child : array) {
                     if (automaticSibling && child instanceof ObjectNode o) sharesWithAutomaticSiblings.add(o);
                     walk(child, inherited, derived);
+                }
+            }
+        }
+
+        /**
+         * 字符串字段里装着的 JSON (配方 / 计划上的工艺图快照 {@code workflowNodesSnapshotJson}、落库的行快照等):
+         * 字段词表只认 JSON 树里的键, 整段字符串原样发出就把里面的单位用量带出去了 (B104 2026-12-07:
+         * 未授权账号的 AI 响应里 packagingBindings.standardQuantity 随快照返回)。解析出来按所在对象的归属同样裁剪,
+         * 有改动才写回字符串; 不是 JSON 的文字不动。
+         */
+        void walkEmbeddedJson(ObjectNode object, Key effective, boolean derived) {
+            List<String> names = new ArrayList<>();
+            object.fieldNames().forEachRemaining(names::add);
+            for (String name : names) {
+                if (MARKER.equals(name)) continue;
+                JsonNode embedded = parseEmbeddedJson(object.get(name));
+                if (embedded == null) continue;
+                boolean before = changed;
+                changed = false;
+                walk(embedded, effective, derived);
+                boolean embeddedChanged = changed;
+                changed = before || embeddedChanged;
+                if (!embeddedChanged) continue;
+                try {
+                    object.put(name, EMBEDDED_JSON.writeValueAsString(embedded));
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    // 写不回去: 不能留原文 (原文含用量)
+                    object.putNull(name);
+                    marker(object, fallback != null ? fallback : Level.TOTALS_ONLY)
+                            .withArray("hiddenFields").add(name);
                 }
             }
         }
@@ -755,6 +789,26 @@ public class ProcessSecretPayloadScrubber {
                     (level(key) == Level.NONE ? "无权查看，已隐藏" : "降级为物料与本单总量，已隐藏")
                             + String.join(",", hidden),
                     resourceRef));
+        }
+    }
+
+    /** 只解析树、不绑定类型; 小数按 BigDecimal 读写, 写回时数值原样不变。 */
+    private static final com.fasterxml.jackson.databind.ObjectMapper EMBEDDED_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+
+    /** 以左花括号或左方括号开头、且能整段解析成对象 / 数组的字符串; 其余返回 null。 */
+    static JsonNode parseEmbeddedJson(JsonNode value) {
+        if (value == null || !value.isTextual()) return null;
+        String text = value.asText().trim();
+        if (text.length() < 2) return null;
+        char first = text.charAt(0);
+        if (first != '{' && first != '[') return null;
+        try {
+            JsonNode parsed = EMBEDDED_JSON.readTree(text);
+            return parsed != null && (parsed.isObject() || parsed.isArray()) ? parsed : null;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException notJson) {
+            return null;
         }
     }
 
