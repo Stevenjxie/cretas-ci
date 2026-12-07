@@ -689,7 +689,7 @@ def test_refusal_fallback_explicit_clarification_ranks_real_buttons(
 @pytest.mark.parametrize("aliyun_ok", [True, False], ids=["combo", "qwen_only"])
 @pytest.mark.parametrize("clarify_p", [0.05, 0.5], ids=["act_new", "act_clarify"])
 def test_write_intent_goes_to_java_unless_act_asks(monkeypatch, _isolate, aliyun_ok, clarify_p):
-    write = {"RETURN_ORDER_CREATE": 0.95, "ORDER_LIST": 0.03, NONE_KEY: 0.01, CLARIFY_KEY: 0.01}
+    write = {"RETURN_ORDER_CREATE": 0.8, "ORDER_LIST": 0.1, NONE_KEY: 0.05, CLARIFY_KEY: 0.05}
     if aliyun_ok:
         _aliyun(monkeypatch, _isolate, dist=write)
     else:

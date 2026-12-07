@@ -184,6 +184,7 @@ def test_merged_read_with_conflicting_purpose_keeps_target(monkeypatch):
         assert attempt["choice"] == attempt["selectedIntent"] == "ORDER_LIST"
         assert attempt["probabilities"] == {"ORDER_LIST": 0.95}
         assert attempt["purpose"] == purpose.value
+        assert trace["_decision_log"]["purposeSource"] == "generative"
         assert attempt["understanding"]["target"] == "ORDER_LIST"
         return result
 
