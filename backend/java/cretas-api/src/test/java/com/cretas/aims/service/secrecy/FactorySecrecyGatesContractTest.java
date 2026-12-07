@@ -100,6 +100,8 @@ class FactorySecrecyGatesContractTest {
             // F006 Mini 回答引用公开法规摘录前先过出口脱敏 (sec-foodkb-stats)
             Map.entry("llm/f006_mini_provider.py", Set.of("EGRESS_REDACTION")),
             Map.entry("efficiency_recognition/services/video_analyzer.py", Set.of("EGRESS_REDACTION")),
+            // 上传选表: 列取值发给模型前过 redact_texts (味美 Q11, WEIMEI-ASK-SRC-1208)
+            Map.entry("smartbi/services/upload_auto_select.py", Set.of("EGRESS_REDACTION")),
             // 以下三份在 #1377 里 (训练数据过滤 d 的 Python 接线留到 PR-2): 名单 SQL 只在 process_secret_sql 一处
             // (process_secret_names 经它取, 不再直接写 SQL); 别名解析; 离线重放工具的 --live-lists
             Map.entry("common/process_secret_sql.py", Set.of("TRAINING_FILTER", "EGRESS_REDACTION")),
