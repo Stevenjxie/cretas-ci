@@ -863,7 +863,7 @@ public class PurchaseController {
     }
 
     private boolean canViewPurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
-        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
+        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -892,7 +892,7 @@ public class PurchaseController {
             @RequestParam(required = false) String materialTypeId,
             @RequestParam(required = false) String supplierId,
             jakarta.servlet.http.HttpServletRequest httpRequest) {
-        requirePurchasePrices(httpRequest);
+        requireConfiguredPurchasePrice(httpRequest);
         return ApiResponse.success("查询成功", scopedPriceTrend(factoryId, from, to, materialTypeId, supplierId));
     }
 
@@ -907,7 +907,7 @@ public class PurchaseController {
             @RequestParam(required = false) String materialTypeId,
             @RequestParam(required = false) String supplierId,
             jakarta.servlet.http.HttpServletRequest httpRequest) {
-        requirePurchasePrices(httpRequest);
+        requireConfiguredPurchasePrice(httpRequest);
         var rows = scopedPriceTrend(factoryId, from, to, materialTypeId, supplierId);
         byte[] csv = requireTrendService().exportCsv(rows);
         return org.springframework.http.ResponseEntity.ok()
@@ -932,6 +932,13 @@ public class PurchaseController {
     /** 只返回价格的入口: 看不到采购价就整个 403, 不返回一堆 null。 */
     private void requirePurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
         if (!canViewPurchasePrices(request)) {
+            throw new BusinessException(403, "当前角色在权限配置里没有采购读权限，看不到采购价")
+                    .withHint("请管理员在角色权限配置里给该角色开采购模块读权限");
+        }
+    }
+
+    private void requireConfiguredPurchasePrice(jakarta.servlet.http.HttpServletRequest request) {
+        if (!priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)) {
             throw new BusinessException(403, "当前用户没有采购价查看权限")
                     .withHint("请管理员配置采购价查看权限");
         }

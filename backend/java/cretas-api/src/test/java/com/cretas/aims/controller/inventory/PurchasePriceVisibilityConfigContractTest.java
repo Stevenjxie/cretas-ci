@@ -147,7 +147,7 @@ class PurchasePriceVisibilityConfigContractTest {
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
-        priceRoles = "procurement_manager,department_admin";
+        priceRoles = null;
         when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
                 .thenAnswer(inv -> priceRoles);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
@@ -347,6 +347,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void procurementModuleRead_isTheOnlyThingThatShowsPurchasePrices() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         assertThat(supplierPrice(PROCUREMENT)).isEqualTo("20.00");
         assertThat(poListAmount(PROCUREMENT)).isEqualTo("150.00");
         assertThat(poDetailUnitPrice(PROCUREMENT)).isEqualTo("1.50");
@@ -363,6 +364,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void priceTraceMetadataUsesTheSameVisibilityAsPurchasePrice() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         String url = "/api/mobile/" + F + "/purchase/orders/PO-1";
         JsonNode visible = body(PROCUREMENT, url, 200).at("/data/items/0");
         JsonNode masked = body(FINANCE, url, 200).at("/data/items/0");
@@ -377,6 +379,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void financeSeesPurchaseAmountsOnFinanceSurfacesOnly() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         // 三单核对 / 收票 (财务入口, 裁定 a): 发票金额与由采购单价推出的应开数都可见
         JsonNode views = body(FINANCE, "/api/mobile/" + F + "/invoices/views?poId=PO-1", 200);
         assertThat(views.at("/data/0/amount").decimalValue()).isEqualByComparingTo("1130.00");
@@ -728,6 +731,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void priceTrendAndCsvUseConfiguredProcurementVisibility() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         String url = "/api/mobile/" + F + "/purchase/price-trend";
         when(priceTrend.exportCsv(List.of())).thenReturn("sentinel".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
