@@ -335,14 +335,18 @@ class Orchestrator:
         # Determine the speech act separately from choosing a related function.
         # This generates a semantic disposition, not confidence or execution permission.
         # organizer 2026-10-09: 与候选召回、决策选择并行跑 (串行时 p50 684→1124ms); 只在用到结论时才 await。
-        purpose_meta = {"parse": "fail"}
+        purpose_meta = {"parse": "fail", "source": "none"}
         async def measure_purpose():
-            from ai.matcher.decision import PURPOSE_PARSE
+            from ai.matcher.decision import PURPOSE_PARSE, PURPOSE_SOURCE
             PURPOSE_PARSE.set("fail")
+            PURPOSE_SOURCE.set("none")
             started = time.perf_counter()
             purpose = await self.decision_matcher.request_purpose(
                 query, role, history, **({"write_options": write_options} if write_options is not None else {}))
             purpose_meta["parse"] = PURPOSE_PARSE.get()
+            purpose_meta["source"] = PURPOSE_SOURCE.get()
+            if purpose_meta["source"] == "workspace_decision_fallback":
+                timing["purposeSourceWorkspaceFallback"] = 1
             timing["requestPurposeMs"] = int((time.perf_counter() - started) * 1000)
             return purpose
 
@@ -432,7 +436,7 @@ class Orchestrator:
             if trace is not None:
                 trace['_decision_log'] = {
                     'probabilities': fallback.choice_probs if fallback is not None else (probs or {}),
-                    'codes': codes or [], 'purpose': 'WRITE_REQUEST', 'purpose_parse': purpose_meta['parse'],
+                    'codes': codes or [], 'purpose': 'WRITE_REQUEST', 'purpose_parse': purpose_meta['parse'], 'purposeSource': purpose_meta['source'],
                     'b_available': fallback is not None and fallback.intent_source == 'aliyun',
                     'clarify_a': fallback.clarify_a if fallback is not None else None,
                     'fallback_outcome': fallback.outcome if fallback is not None else None,
@@ -475,11 +479,11 @@ class Orchestrator:
             result, fallback.choice_probs if fallback is not None else (probs or {}),
             codes, by_code, query, timing, t0, state, purpose,
             purpose_enabled=special, purpose_ms=timing.get("requestPurposeMs"),
-            fallback=fallback, ask_tier=ask_tier, purpose_parse=purpose_meta["parse"],
+            fallback=fallback, ask_tier=ask_tier, purpose_parse=purpose_meta["parse"], purpose_source=purpose_meta["source"],
         )
 
     def _resolve_decision(self, result, probabilities, codes, by_code, query, timing, t0, state,
-                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None, ask_tier=None, purpose_parse="fail"):
+                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None, ask_tier=None, purpose_parse="fail", purpose_source="none"):
         # Presentation candidates are not decisions. A business intent is selected
         # only when it wins the model's full distribution and actually reaches the result.
         model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
@@ -506,7 +510,7 @@ class Orchestrator:
         trace = exit_metrics.get_decision_trace()
         if trace is not None:
             trace['_decision_log'] = {
-                'probabilities': probabilities, 'codes': codes or [], 'purpose_parse': purpose_parse,
+                'probabilities': probabilities, 'codes': codes or [], 'purpose_parse': purpose_parse, 'purposeSource': purpose_source,
                 'b_available': fallback is not None and fallback.intent_source == 'aliyun',
                 'purpose': purpose.value if purpose is not None else ('UNAVAILABLE' if purpose_enabled else 'DISABLED'),
                 'clarify_a': fallback.clarify_a if fallback is not None else None,

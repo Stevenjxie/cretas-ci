@@ -29,7 +29,7 @@ class Retriever:
         return [SimpleNamespace(intentCode=r['intent_code']) for r in ROWS]
 
 
-def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='ok'):
+def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='ok', router_failure=False, details=None):
     assert _is_write_row(ROWS[0]) and _is_write_row(ROWS[1]) and not _is_write_row(ROWS[2])
     monkeypatch.setattr(api, 'get_current_snapshot', lambda: IntentSnapshot(rows=ROWS))
     monkeypatch.setattr(registry, 'get_registry', lambda: registry.RegistrySnapshot())
@@ -65,7 +65,24 @@ def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='o
 
     monkeypatch.setattr(llm_router, 'decision_choice_available', lambda: False)
     monkeypatch.setattr(llm_router, 'call_aliyun_decision_choice', workspace)
-    monkeypatch.setattr(matcher, '_call', call)
+    if router_failure:
+        async def exhausted(slot, payload, **kwargs):
+            assert slot == llm_router.SLOT.DECISION
+            raise LLMChainExhausted('decision', [
+                'aliyun_b_vl/qwen4-max: quota_exhausted',
+                'aliyun_b_vl/deepseek-v4.1-flash-1017: quota_exhausted',
+                'aliyun_b_vl/kimi-k3.1-pro: quota_exhausted',
+                'aliyun_c_vl/kimi: quota_exhausted', 'aliyun_a_vl/kimi: quota_exhausted',
+                'aliyun_c_vl/qwen3.8-max-0902: expired'])
+        monkeypatch.setattr(llm_router, 'call_chain', exhausted)
+    else:
+        monkeypatch.setattr(matcher, '_call', call)
+    if details is not None:
+        original_log = api._log_decision
+        def capture(request, body, result, detail):
+            details.update(detail or {})
+            return original_log(request, body, result, detail)
+        monkeypatch.setattr(api, '_log_decision', capture)
     monkeypatch.setattr(matcher, 'shortlist', shortlist)
     monkeypatch.setattr(matcher, 'choose_luna', luna)
     monkeypatch.setattr(fc, 'aliyun_intent', intent)
@@ -121,12 +138,29 @@ def test_switch_off(monkeypatch):
     assert data['requiresConfirmation'] and data['timingMs'].get('decisionClarify') == 1
 
 
+def test_decisive_margin_env_and_switch_off(monkeypatch):
+    monkeypatch.delenv('AI_DECISION_DECISIVE_WRITE_MARGIN', raising=False)
+    assert entry(monkeypatch, {WRITE: .92, READ: .5}, query='创建客户需求')['bestMatch']['intentCode'] == WRITE
+    monkeypatch.setenv('AI_DECISION_DECISIVE_WRITE_MARGIN', '.5')
+    assert entry(monkeypatch, {WRITE: .92, READ: .5}, query='创建客户需求')['requiresConfirmation']
+    monkeypatch.setenv('AI_DECISION_DECISIVE_WRITE_SKIPS_ASK', '0')
+    first = entry(monkeypatch, {WRITE: .92, READ: .5}, query='创建客户需求')
+    monkeypatch.setenv('AI_DECISION_DECISIVE_WRITE_MARGIN', '.01')
+    second = entry(monkeypatch, {WRITE: .92, READ: .5}, query='创建客户需求')
+    assert first['requiresConfirmation'] and second['requiresConfirmation']
+    assert first['bestMatch'] == second['bestMatch'] and first['topCandidates'] == second['topCandidates']
+
+
 @pytest.mark.parametrize('purpose', ['fail', 'bad_json'])
 def test_read_purpose_fallback(monkeypatch, caplog, purpose):
+    details = {}
     with caplog.at_level(logging.INFO):
-        data = entry(monkeypatch, {READ: .99}, query='最近的入库记录', mode='READ', act=.01, purpose=purpose)
+        data = entry(monkeypatch, {READ: .99}, query='最近的入库记录', mode='READ', act=.01, purpose=purpose, details=details)
     assert data['bestMatch']['intentCode'] == READ
     assert 'purpose_parse=workspace_fallback' in caplog.text
+    assert any('purpose_source=workspace_decision_fallback' in r.message for r in caplog.records if r.message.startswith('intent_decision_result '))
+    assert details['purposeSource'] == 'workspace_decision_fallback'
+    assert data['timingMs']['purposeSourceWorkspaceFallback'] == 1
     assert 'request purpose generative unavailable; used workspace purpose' in caplog.text
     assert sum('request purpose generative unavailable; used workspace purpose' in r.message for r in caplog.records) == 1
 
@@ -134,6 +168,34 @@ def test_read_purpose_fallback(monkeypatch, caplog, purpose):
 def test_read_purpose_both_fail(monkeypatch):
     data = entry(monkeypatch, {READ: .99}, query='最近的入库记录', mode='READ', act=.01, purpose='both_fail')
     assert '系统暂时无法确认您的请求' in str(data)
+
+
+def test_generative_source(monkeypatch, caplog):
+    details = {}
+    with caplog.at_level(logging.INFO):
+        data = entry(monkeypatch, {READ: .99}, query='查询客户优先级', mode='READ', act=.01, details=details)
+    assert details['purposeSource'] == 'generative'
+    assert 'purposeSourceWorkspaceFallback' not in data['timingMs']
+    assert any('purpose_source=generative' in r.message for r in caplog.records if r.message.startswith('intent_decision_result '))
+
+
+@pytest.mark.parametrize('purpose,source', [('fail', 'workspace_decision_fallback'), ('both_fail', 'none')])
+def test_dead_generative_chain_real_entry(monkeypatch, caplog, purpose, source):
+    import sys
+    inventory = 'MATERIAL_BATCH_QUERY'
+    monkeypatch.setattr(sys.modules[__name__], 'ROWS', [*ROWS[:2], dict(ROWS[2], intent_code=inventory,
+                        intent_name='原料批次查询', description='查原料库存')])
+    details = {}
+    with caplog.at_level(logging.INFO):
+        data = entry(monkeypatch, {inventory: .99}, query='今天原料库存多少', mode='READ', act=.01,
+                     purpose=purpose, router_failure=True, details=details)
+    assert details['purposeSource'] == source
+    assert any('purpose_source=' + source in r.message for r in caplog.records if r.message.startswith('intent_decision_result '))
+    if purpose == 'fail':
+        assert data['bestMatch']['intentCode'] == inventory and not data['requiresConfirmation']
+        assert '系统暂时无法确认您的请求' not in str(data)
+    else:
+        assert '系统暂时无法确认您的请求' in str(data)
 
 
 def test_read_purpose_fallback_never_returns_write(monkeypatch):

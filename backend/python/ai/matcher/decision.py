@@ -384,6 +384,7 @@ class RequestPurpose(str, Enum):
 
 PURPOSE_LABEL_ALIASES = {"CLARIFY": "UNRESOLVED", "NEED_CLARIFY": "UNRESOLVED"}
 PURPOSE_PARSE = ContextVar("purpose_parse", default="fail")
+PURPOSE_SOURCE = ContextVar("purpose_source", default="none")
 
 PURPOSE_OPTIONS = (
     "CURRENT=请求查询现有业务事实/状态或实际办理操作，含委婉请求和已明确要办但缺参数的情况；"
@@ -681,6 +682,7 @@ class DecisionMatcher:
         This independent signal can restrict writes and protect no-signal fallback.
         """
         PURPOSE_PARSE.set("fail")
+        PURPOSE_SOURCE.set("none")
         def valid(content):
             return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
         if write_options is None:
@@ -690,6 +692,7 @@ class DecisionMatcher:
             purpose = await self._request_purpose_workspace(query, role, history)
             if purpose is not None:
                 PURPOSE_PARSE.set("strict")
+                PURPOSE_SOURCE.set("workspace")
                 return purpose
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
                    "max_tokens": 64 if write_options is not None else 32}
@@ -699,6 +702,7 @@ class DecisionMatcher:
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             parsed = parse_request_purpose(content, write_options)
             if parsed is not None:
+                PURPOSE_SOURCE.set("generative")
                 return parsed
         except Exception as ex:  # noqa: BLE001
             PURPOSE_PARSE.set("fail")
@@ -707,7 +711,8 @@ class DecisionMatcher:
             purpose = await self._request_purpose_workspace(query, role, history)
             if isinstance(purpose, RequestPurpose):
                 PURPOSE_PARSE.set("workspace_fallback")
-                logger.warning("request purpose generative unavailable; used workspace purpose")
+                PURPOSE_SOURCE.set("workspace_decision_fallback")
+                logger.warning("request purpose generative unavailable; used workspace purpose purpose_source=workspace_decision_fallback")
                 return purpose
         if failure is not None:
             logger.warning("request purpose unavailable: %s", str(failure)[:200])

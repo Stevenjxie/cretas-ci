@@ -72,7 +72,8 @@ F2P_MIN_LEAD = 0.25
 
 def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent: Optional[str] = None,
               modes: Optional[Dict[str, str]] = None, margin_t: float = 0.3, write_t: float = 0.4,
-              decisive_write_t: Optional[float] = None) -> Dict[str, Any]:
+              decisive_write_t: Optional[float] = None,
+              decisive_write_margin_t: Optional[float] = None) -> Dict[str, Any]:
     """Steve 2026-11-12 policy (rubric v3). Differs from ``nogen_pipeline.decide`` in two places only:
 
     - the clarify signal is the v3 Predicate (asks only for write-or-read / two-way target / unknown referent /
@@ -96,7 +97,7 @@ def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent:
     if cp >= clarify_t:
         # 12-07 事故：clarify_a 0.3775 但 SALES_NEED_CREATE 0.99；写目标交 Java 补字段并提交前确认。
         if (decisive_write_t is not None and top is not None and modes.get(top, 'READ') not in ('READ', 'NO_TOOL')
-                and p_top >= decisive_write_t and p_top - p_second >= margin_t and p_top > p_clar
+                and p_top >= decisive_write_t and p_top - p_second >= (margin_t if decisive_write_margin_t is None else decisive_write_margin_t) and p_top > p_clar
                 and p_top > p_none and act != 'CANCEL' and not (prev_intent and act in ('PAGE', 'CHANGE_PARAM'))):
             return dict(outcome='EXECUTE', intent=top, top=top_codes, act=act, reason='write_decisive_to_confirm')
         return dict(outcome='CLARIFY', intent=top, top=top_codes, act=act, reason='clarify_signal')
@@ -131,6 +132,7 @@ class FallbackThresholds:
     f2p_enabled: bool = True
     write: float = 0.4     # 写目标首选 >= 此值 ⇒ 交写确认, 否则先问 (decide_v3 缺省, 未单独校准)
     decisive_write: Optional[float] = 0.9
+    decisive_write_margin: float = 0.3
     unavailable_action_read: float = 0.5  # 标注集 choice 精度校准，见 B429 r5 回执
     aliyun_timeout_s: float = 2.0
     qwen_timeout_s: float = 3.0
@@ -163,6 +165,7 @@ class FallbackThresholds:
                    decisive_write=(f("AI_DECISION_DECISIVE_WRITE_THRESHOLD", 0.9)
                                    if os.environ.get("AI_DECISION_DECISIVE_WRITE_SKIPS_ASK", "1").strip().lower()
                                    in ("1", "true", "on") else None),
+                   decisive_write_margin=f("AI_DECISION_DECISIVE_WRITE_MARGIN", 0.3),
                    unavailable_action_read=threshold,
                    aliyun_timeout_s=f("AI_DECISION_FALLBACK_ALIYUN_TIMEOUT_S", 2.0),
                    qwen_timeout_s=f("AI_DECISION_FALLBACK_QWEN_TIMEOUT_S", 3.0))
@@ -418,7 +421,8 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         logger.info('decision fallback askSource=%s askThreshold=%s', ask_source, clarify_t)
     sig: Dict[str, Any] = dict(intent=intent, act=act, clarify_p=clarify_p)
     d = decide_v3(sig, clarify_t, thresholds.read, prev_intent=prev_intent, modes=modes,
-                  margin_t=thresholds.margin, write_t=thresholds.write, decisive_write_t=thresholds.decisive_write)
+                  margin_t=thresholds.margin, write_t=thresholds.write, decisive_write_t=thresholds.decisive_write,
+                  decisive_write_margin_t=thresholds.decisive_write_margin)
     if d['outcome'] == 'CLARIFY':
         d = dict(d, intent=clarify_intent, top=clarify_options)
     return done(FallbackDecision(hop='combo' if source == 'aliyun' else 'qwen_only', outcome=d['outcome'],
