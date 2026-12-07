@@ -118,6 +118,7 @@ public class PurchaseController {
     //   能读全厂采购单列表, 而 AI 对话按 App 权限拒绝了同一个列表 (#932 要求两边一致)。
     //   不带 salesOrderId 要采购读权限; 带了也只返回调用者本厂、且在其数据范围内那张销售单关联的采购单。
     @GetMapping("/orders")
+    @com.cretas.aims.security.PriceScope(value = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE, purchase = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)
     @Operation(summary = "采购订单列表", description = "支持可选 salesOrderId 过滤 (W-12 fix: SO 详情页'关联采购' tab 依赖); 只有销售读权限时必须带 salesOrderId")
     @RequirePermission({"procurement:read_write", "procurement:read", "sales:read"})
     public ApiResponse<PageResponse<PurchaseOrder>> listOrders(
@@ -182,6 +183,7 @@ public class PurchaseController {
             + "需要处理全工厂收货，请工厂总监在网页后台「角色权限 → 数据范围」把本岗位改为「全工厂」。";
 
     @GetMapping("/orders/by-status")
+    @com.cretas.aims.security.PriceScope(value = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE, purchase = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)
     @com.cretas.aims.security.RowScopeSupported
     @Operation(summary = "按状态查询采购订单")
     // 仓库员(warehouse_worker)收货前必须能浏览"待收货"采购单列表 (APPROVED/FINANCE_APPROVED/
@@ -241,6 +243,7 @@ public class PurchaseController {
     }
 
     @GetMapping("/orders/{orderId}")
+    @com.cretas.aims.security.PriceScope(value = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE, purchase = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)
     @Operation(summary = "采购订单详情")
     // 同上 listOrdersByStatus 理由: 仓库员选中一张待收货采购单后, RN WHReceiptCreateScreen
     // 用本接口拉订单明细预填收货行 — 收货流程必经读取, 加 warehouse:read(_write) 替代分支。
@@ -292,6 +295,7 @@ public class PurchaseController {
     }
 
     @GetMapping("/orders/by-number/{orderNumber}")
+    @com.cretas.aims.security.PriceScope(value = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE, purchase = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)
     @Operation(summary = "按订单号查采购单详情 (PDF QR 扫码场景)",
             description = "PDF 二维码内容 = orderNumber (纯文本, 如 PO-20260514-001). " +
                     "仓管员扫 QR → 调本接口拿订单 + 关联明细 → 跳入库收货页. " +
@@ -338,7 +342,7 @@ public class PurchaseController {
         // 把 user 看不见的字段在 PDF 渲染入口替换为 "—".
         User currentUser = resolveCurrentUser(authorization);
         boolean maskPriceByPermission = currentUser == null
-                || !priceVisibility().canView(currentUser, com.cretas.aims.security.PriceSensitive.PURCHASE); // S5-12: 采购价按配置的采购读
+                || !priceVisibility().canView(currentUser, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
         boolean maskPrice = external || maskPriceByPermission;
 
         byte[] pdfBytes = purchaseOrderPdfService.generatePurchaseOrderPdf(factoryId, orderId, maskPrice, external);
@@ -859,7 +863,7 @@ public class PurchaseController {
     }
 
     private boolean canViewPurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
-        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE);
+        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -877,6 +881,7 @@ public class PurchaseController {
     private com.cretas.aims.service.inventory.PurchasePriceTrendService priceTrendService;
 
     @GetMapping("/price-trend")
+    @com.cretas.aims.security.PriceScope(value = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE, purchase = com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)
     @com.cretas.aims.security.RowScopeSupported
     @Operation(summary = "采购均价趋势 (原料×月份加权均价, 服务端聚合)")
     @RequirePermission({"procurement:read_write", "procurement:read"})
@@ -927,8 +932,8 @@ public class PurchaseController {
     /** 只返回价格的入口: 看不到采购价就整个 403, 不返回一堆 null。 */
     private void requirePurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
         if (!canViewPurchasePrices(request)) {
-            throw new BusinessException(403, "当前角色在权限配置里没有采购读权限，看不到采购价")
-                    .withHint("请管理员在角色权限配置里给该角色开采购模块读权限");
+            throw new BusinessException(403, "当前用户没有采购价查看权限")
+                    .withHint("请管理员配置采购价查看权限");
         }
     }
 }
