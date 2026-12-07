@@ -8,6 +8,11 @@ import java.util.List;
 
 /** Selects names using the current read catalog or a syntactically delimited target. */
 public record NamedReadQuery(boolean archive, List<Resolution> targets) {
+    public static boolean hasArchiveTarget(String input, NamedReadPhrases.Domain domain) {
+        return input != null && (NamedReadPhrases.archiveTarget(input, domain).isPresent()
+                || input.contains("档案") || input.contains("资料"));
+    }
+
     public static NamedReadQuery resolve(String input, NamedReadPhrases.Domain domain, ReadCatalog catalog) {
         var archiveTarget = NamedReadPhrases.archiveTarget(input, domain);
         if (archiveTarget.isPresent()) {

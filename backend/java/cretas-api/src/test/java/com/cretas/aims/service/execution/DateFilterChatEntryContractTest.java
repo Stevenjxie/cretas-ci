@@ -153,14 +153,12 @@ class DateFilterChatEntryContractTest {
         registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
         DashScopeClient llm = mock(DashScopeClient.class);
-        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
-        when(llm.hasToolCalls(extraction)).thenReturn(true);
-        when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("call", "extract_parameters", "{}"));
+        CustomerExtractionModelStub.install(llm);
         dispatch = new ToolDispatchService(registry, mapper, llm,
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        CustomerExtractionModelStub.allowOriginalText(dispatch);
         org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());

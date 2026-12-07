@@ -502,12 +502,9 @@ class IntentRetest1124EntryContractTest {
     StreamTurnCollectorEntryParityContractTest.Harness harness() {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.STREAM);
         h.useRealDispatch();
+        CustomerExtractionModelStub.allowOriginalText(h.toolDispatch);
         var llm = (com.cretas.aims.ai.client.DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
-        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList())).thenReturn(extraction);
-        when(llm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
-        when(llm.hasToolCalls(extraction)).thenReturn(true);
-        when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("call", "extract_parameters", "{}"));
+        CustomerExtractionModelStub.install(llm);
         when(h.priceView.maskedViewFor(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
         var rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());

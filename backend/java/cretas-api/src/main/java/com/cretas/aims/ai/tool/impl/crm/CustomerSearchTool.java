@@ -65,6 +65,8 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         keyword.put("description", "搜索关键词，用于匹配客户名称");
         properties.put("keyword", keyword);
 
+        properties.put("listAll", Map.of("type", "boolean", "description", "用户要列出全部客户、句子里没有任何客户名时为 true"));
+
         // limit: 返回数量限制（可选，默认20）
         Map<String, Object> limit = new HashMap<>();
         limit.put("type", "integer");
@@ -104,9 +106,10 @@ public class CustomerSearchTool extends AbstractBusinessTool {
                 ? request.getUserInput() : getString(params, "originalUserInput", getString(params, "userInput"));
         int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
         String keyword = getString(params, "keyword", "");
+        boolean archiveInput = NamedReadQuery.hasArchiveTarget(input, NamedReadPhrases.Domain.CUSTOMER);
         List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
-                keyword.isBlank() ? null : keyword);
-        if (keyword.isBlank() && input != null && !input.isBlank()) {
+                keyword.isBlank() || archiveInput ? null : keyword);
+        if ((keyword.isBlank() || archiveInput) && input != null && !input.isBlank()) {
             var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
                     entityResolver.customerReadCatalog(customers));
             boolean archive = query.archive();
@@ -114,6 +117,9 @@ public class CustomerSearchTool extends AbstractBusinessTool {
             if (targets.size() > 1) {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
+            }
+            if (targets.isEmpty() && !keyword.isBlank() && archiveInput) {
+                customers = customerService.searchCustomersInActorScope(factoryId, keyword);
             }
             if (!targets.isEmpty()) {
                 var named = targets.get(0);

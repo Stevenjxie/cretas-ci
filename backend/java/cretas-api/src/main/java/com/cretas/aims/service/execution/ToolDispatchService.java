@@ -2900,7 +2900,12 @@ public class ToolDispatchService {
                                     && !customerKeywordGrounded(kw, userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
+                            if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())
+                                    && !Boolean.TRUE.equals(raw.get("listAll"))) {
+                                throw new CustomerParameterExtractionException();
+                            }
                             extractedParams.putAll(grounded.accepted());
+                            if ("customer_search".equals(tool.getToolName())) extractedParams.remove("listAll");
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")
                                     && !grounded.accepted().containsKey("materialName")

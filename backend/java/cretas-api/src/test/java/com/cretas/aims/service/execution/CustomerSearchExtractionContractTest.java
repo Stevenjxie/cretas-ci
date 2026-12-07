@@ -71,7 +71,7 @@ class CustomerSearchExtractionContractTest {
     void dispatchExtractsOptionalCustomerNameAndPreservesUnfilteredListing() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
         var llm = llm(h);
-        stubToolCalls(llm, "{\"keyword\":\"新世纪集团\"}", "{}", "{\"keyword\":\"海桐\"}");
+        stubToolCalls(llm, "{\"keyword\":\"新世纪集团\"}", "{\"listAll\":true}", "{\"keyword\":\"海桐\"}");
         var service = filteringService();
         var tool = tool(service);
 
@@ -138,7 +138,7 @@ class CustomerSearchExtractionContractTest {
         assertThat(missing.path("customers").size()).isZero();
         assertThat(missing.toString()).doesNotContain("海桐", "远山");
         verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
-        verify(service, never()).searchCustomersInActorScope("F006", null);
+        verify(service).searchCustomersInActorScope("F006", null);
     }
 
     /** 审查 M2: 模型编出原话里没有的 keyword → 抽取失败, 一次都不查客户。 */
@@ -154,18 +154,30 @@ class CustomerSearchExtractionContractTest {
         verifyNoInteractions(service);
     }
 
-    /** 阳性对照: 全量列举, 模型 (强制抽取) 答 {} → 照常列出全部。 */
+    /** 阳性对照: 全量列举, 模型 (强制抽取) 答 listAll=true → 照常列出全部。 */
     @Test
     void listingEveryCustomerStillListsAll() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
         var llm = llm(h);
-        stubToolCalls(llm, "{}");
+        stubToolCalls(llm, "{\"listAll\":true}");
         var service = filteringService();
         var all = run(h.toolDispatch, tool(service), "列出本厂所有客户");
         assertThat(all.path("count").asInt()).isEqualTo(2);
         assertThat(all.toString()).contains("海桐", "远山");
         verify(service).searchCustomersInActorScope("F006", null);
         verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{}", "{\"keyword\":\"   \"}", "{\"keyword\":\"\"}"})
+    void emptyExtractionNeverCallsCustomerService(String json) {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        stubToolCalls(llm(h), json);
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询新世纪集团客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verifyNoInteractions(service);
     }
 
     /** 没有权限且模型不可用: 仍是 PERMISSION_DENIED (权限门先于严格抽取), 模型和客户服务都不碰。 */
