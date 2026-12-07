@@ -436,7 +436,8 @@ class ClarificationToolRbacParityContractTest {
      * 工厂关掉的工具 (M1)、供应商比价身份门 (L1): 两边共用 {@link ToolExecutionAdmission#refusal}。
      * 供应商比价和财务三表跳过会话结果缓存，仍会执行工具。财务三表按调用者范围取数，受限账号仍可查授权凭证。
      * 治理不可用 (DENIED) / 写确认 / 预览不支持 / FAILED 不是「这个人能不能用」。
-     * NEED_MORE_INFO 是原料参数抽取失败，执行时才知道，不是权限门，候选阶段没有可过滤的依据。
+     * NEED_MORE_INFO 是严格参数抽取失败 (原料批次 / 客户按名查询共用一个出口, B200)，执行时才知道，
+     * 不是权限门，候选阶段没有可过滤的依据 —— 登记为已知不同步到候选侧。
      * 执行期新增一道拒绝门 ⇒ 这里的计数变 ⇒ 红: 先决定候选侧要不要跟, 再改这张表。
      */
     @Test
@@ -468,6 +469,13 @@ class ClarificationToolRbacParityContractTest {
                         "PERMISSION_DENIED", 2, "FORBIDDEN", 1, "TOOL_DISABLED", 1, "READ_MODE_WRITE_BLOCKED", 1,
                         "DENIED", 1, "WRITE_CONFIRM_REQUIRED", 2, "PREVIEW_UNSUPPORTED", 1, "FAILED", 3,
                         "NEED_MORE_INFO", 1)));
+        assertThat(count(executeBody, "catch (StrictParameterExtractionException failure)"))
+                .as("唯一的 NEED_MORE_INFO 出口是已登记的严格参数抽取失败").isEqualTo(1);
+        int rbacAt = executeBody.indexOf("toolRbacEnforcer.check(");
+        int strictCatchAt = executeBody.indexOf("catch (StrictParameterExtractionException failure)");
+        assertThat(rbacAt).as("执行出口有中央 RBAC 检查").isNotNegative();
+        assertThat(strictCatchAt).as("严格抽取失败出口在中央 RBAC 之后: 没权限的人拿到的是 PERMISSION_DENIED")
+                .isGreaterThan(rbacAt);
         // 缓存读写共用一次比价工具排除判断。
         String supplierCacheCheck = "!SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())";
         assertThat(count(executeBody, supplierCacheCheck)).as("执行期共用的供应商比价缓存排除条件").isEqualTo(1);
