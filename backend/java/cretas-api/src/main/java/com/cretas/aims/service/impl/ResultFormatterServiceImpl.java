@@ -434,7 +434,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             String materialName = getString(item, "materialName");
             BigDecimal quantity = getBigDecimal(item, "currentQuantity");
             if (quantity == null) quantity = getBigDecimal(item, "remainingQuantity");
-            if (quantity == null) quantity = getBigDecimal(item, "quantity");
+            if (quantity == null && !item.containsKey("currentQuantity")) quantity = getBigDecimal(item, "quantity");
             boolean receiptOnly = quantity == null;
             if (receiptOnly) quantity = getBigDecimal(item, "receiptQuantity");
             String unit = getString(item, "quantityUnit");

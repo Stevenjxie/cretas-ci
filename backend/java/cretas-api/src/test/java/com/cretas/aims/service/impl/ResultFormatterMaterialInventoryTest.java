@@ -63,7 +63,7 @@ class ResultFormatterMaterialInventoryTest {
     @Test void absentOrNullQuantityIsExplicitAndNotFabricated() {
         var row = batch();
         row.put("currentQuantity", null);
-        assertTrue(format(row).contains("账面数量 99kg"));
+        assertTrue(format(row).contains("数量未提供"));
         row.remove("currentQuantity");
         row.remove("quantity");
         assertTrue(format(row).contains("数量未提供"));
