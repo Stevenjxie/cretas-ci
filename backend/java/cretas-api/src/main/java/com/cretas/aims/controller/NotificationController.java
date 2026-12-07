@@ -6,8 +6,12 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.notification.CreateNotificationRequest;
 import com.cretas.aims.entity.Notification;
 import com.cretas.aims.entity.enums.NotificationType;
+import com.cretas.aims.exception.AuthorizationException;
+import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -66,6 +70,71 @@ public class NotificationController {
                 .orElse("");
     }
 
+    /*
+     * B008-NOTIFY-1207: 通知按「登录身份」取范围, 不信请求参数里的 userId。
+     *   - 工厂用户 (FACTORY_USER): 只能读写本人的通知 + 本人能看的广播/角色通知。
+     *     传别人的 userId -> 403; 不传 -> 本人; 详情/已读/删除别人的通知 -> 404 (不暴露是否存在)。
+     *     「全部已读」(mark-all-read) 只作用于本人可见范围, 不再改全厂。
+     *   - 平台账号 (PLATFORM_ADMIN, 能进到这里的只有带工厂旁路的平台角色): 行为不变,
+     *     不传 userId 仍是全厂视图 (平台运维/排查用), 传 userId 时不借用工厂角色。
+     *   - 没有认证主体: 拒绝 (生产上 JwtAuthInterceptor 必定写入主体, 缺失即异常)。
+     * 跨厂由 JwtAuthInterceptor 拦, 这里对工厂用户再核一次 factoryId, 不放宽。
+     */
+
+    private static AuthenticatedActor requireActor() {
+        return AuthenticatedActor.fromCurrentExecution()
+                .orElseThrow(() -> new AuthorizationException("未识别登录身份，不能访问通知"));
+    }
+
+    private static boolean isFactoryUser(AuthenticatedActor actor) {
+        return actor.type() == AuthenticatedActorType.FACTORY_USER;
+    }
+
+    /**
+     * 解析本次请求可作用的 userId。工厂用户恒为本人 (传了别人的直接 403);
+     * 平台账号原样返回请求值 (null = 全厂视图)。
+     */
+    private static Long resolveUserScope(String factoryId, Long requestedUserId) {
+        AuthenticatedActor actor = requireActor();
+        if (!isFactoryUser(actor)) {
+            return requestedUserId;
+        }
+        if (factoryId == null || !factoryId.equals(actor.factoryId())) {
+            throw new AuthorizationException("无权访问其他工厂的通知");
+        }
+        if (requestedUserId != null && !requestedUserId.equals(actor.id())) {
+            throw new AuthorizationException("只能查看本人的通知");
+        }
+        return actor.id();
+    }
+
+    /**
+     * 单条通知: 工厂用户只能动发给本人的, 或本人能看的广播/角色通知 (与 findForUserUnreadFirst 的条件一致)。
+     * 看不到的一律按不存在处理。
+     */
+    private Notification loadVisibleNotification(String factoryId, Long id) {
+        AuthenticatedActor actor = requireActor();
+        // 工厂用户先核工厂 (resolveUserScope 对别厂直接 403), 再查库, 不给跨厂探测留 404/403 差异
+        Long self = isFactoryUser(actor) ? resolveUserScope(factoryId, null) : null;
+        Notification notification = notificationRepository.findByFactoryIdAndId(factoryId, id)
+                .orElseThrow(() -> new ResourceNotFoundException("通知不存在: " + id));
+        if (!isFactoryUser(actor)) {
+            return notification;
+        }
+        if (!visibleToUser(notification, self, roleCodeOf(factoryId, self))) {
+            throw new ResourceNotFoundException("通知不存在: " + id);
+        }
+        return notification;
+    }
+
+    private static boolean visibleToUser(Notification n, Long userId, String roleCode) {
+        if (n.getUserId() != null) {
+            return n.getUserId().equals(userId);
+        }
+        String target = n.getTargetRole();
+        return target == null || target.equalsIgnoreCase(roleCode == null ? "" : roleCode);
+    }
+
     /**
      * 获取通知列表
      * <p>When userId is supplied, returns notifications targeted at that user
@@ -84,11 +153,18 @@ public class NotificationController {
         log.debug("获取通知列表: factoryId={}, userId={}, page={}, size={}, type={}, isRead={}",
                   factoryId, userId, page, size, type, isRead);
 
+        userId = resolveUserScope(factoryId, userId);
         Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdAt"));
 
         Page<Notification> pageResult;
-        if (userId != null) {
-            // User-scoped: their own notifications + broadcasts, unread first
+        boolean factoryScoped = isFactoryUser(requireActor());
+        if (userId != null && factoryScoped && type != null) {
+            // 工厂用户: 本人可见范围内再按类型筛 (NotificationCenter 的类型标签)
+            pageResult = notificationRepository.findForUserByType(factoryId, userId, roleCodeOf(factoryId, userId), type, pageable);
+        } else if (userId != null && factoryScoped && isRead != null) {
+            pageResult = notificationRepository.findForUserByIsRead(factoryId, userId, roleCodeOf(factoryId, userId), isRead, pageable);
+        } else if (userId != null) {
+            // User-scoped: their own notifications + broadcasts, unread first (平台账号传 userId 时维持原行为)
             pageResult = notificationRepository.findForUserUnreadFirst(factoryId, userId, roleCodeOf(factoryId, userId), pageable);
         } else if (type != null) {
             pageResult = notificationRepository.findByFactoryIdAndTypeOrderByCreatedAtDesc(factoryId, type, pageable);
@@ -119,6 +195,7 @@ public class NotificationController {
 
         log.debug("获取未读通知数量: factoryId={}, userId={}", factoryId, userId);
 
+        userId = resolveUserScope(factoryId, userId);
         long count;
         if (userId != null) {
             count = notificationRepository.countUnreadForUser(factoryId, userId, roleCodeOf(factoryId, userId));
@@ -142,7 +219,11 @@ public class NotificationController {
 
         log.debug("获取最近通知: factoryId={}", factoryId);
 
-        List<Notification> notifications = notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId);
+        Long self = resolveUserScope(factoryId, null);
+        List<Notification> notifications = self != null
+                ? notificationRepository.findForUserUnreadFirst(
+                        factoryId, self, roleCodeOf(factoryId, self), PageRequest.of(0, 10)).getContent()
+                : notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId);
 
         return ApiResponse.success(notifications);
     }
@@ -158,8 +239,7 @@ public class NotificationController {
 
         log.debug("获取通知详情: factoryId={}, id={}", factoryId, id);
 
-        Notification notification = notificationRepository.findByFactoryIdAndId(factoryId, id)
-                .orElseThrow(() -> new RuntimeException("通知不存在: " + id));
+        Notification notification = loadVisibleNotification(factoryId, id);
 
         return ApiResponse.success(notification);
     }
@@ -176,8 +256,7 @@ public class NotificationController {
 
         log.info("标记通知为已读: factoryId={}, id={}", factoryId, id);
 
-        Notification notification = notificationRepository.findByFactoryIdAndId(factoryId, id)
-                .orElseThrow(() -> new RuntimeException("通知不存在: " + id));
+        Notification notification = loadVisibleNotification(factoryId, id);
 
         if (!notification.getIsRead()) {
             notification.setIsRead(true);
@@ -199,7 +278,10 @@ public class NotificationController {
 
         log.info("标记所有通知为已读: factoryId={}", factoryId);
 
-        int count = notificationRepository.markAllAsRead(factoryId, LocalDateTime.now());
+        Long self = resolveUserScope(factoryId, null);
+        int count = self != null
+                ? notificationRepository.markAllAsReadForUser(factoryId, self, roleCodeOf(factoryId, self), LocalDateTime.now())
+                : notificationRepository.markAllAsRead(factoryId, LocalDateTime.now());
 
         Map<String, Integer> result = new HashMap<>();
         result.put("updatedCount", count);
@@ -218,6 +300,8 @@ public class NotificationController {
             @RequestParam @Parameter(description = "用户ID", example = "22") Long userId) {
 
         log.info("标记用户所有通知为已读: factoryId={}, userId={}", factoryId, userId);
+
+        userId = resolveUserScope(factoryId, userId);
 
         int count = notificationRepository.markAllAsReadForUser(factoryId, userId, roleCodeOf(factoryId, userId), LocalDateTime.now());
 
@@ -309,8 +393,7 @@ public class NotificationController {
 
         log.info("删除通知: factoryId={}, id={}", factoryId, id);
 
-        Notification notification = notificationRepository.findByFactoryIdAndId(factoryId, id)
-                .orElseThrow(() -> new RuntimeException("通知不存在: " + id));
+        Notification notification = loadVisibleNotification(factoryId, id);
 
         notificationRepository.delete(notification);
 
