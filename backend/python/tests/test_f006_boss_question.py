@@ -668,7 +668,7 @@ async def pg_knowledge(monkeypatch):
             "SELECT id, content FROM food_knowledge_documents WHERE id NOT IN (4, 12)"
         )
         monkeypatch.setattr(kb, "_MINI_PUBLIC_DOCUMENT_SHA256", {
-            row["id"]: hashlib.sha256(row["content"].encode("utf-8")).hexdigest()
+            row["id"]: (hashlib.sha256(row["content"].encode("utf-8")).hexdigest(),)
             for row in pinned_rows
         })
 
@@ -691,6 +691,23 @@ async def pg_knowledge(monkeypatch):
         yield connection, retriever
     finally:
         await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_postgres_public_regulation_accepts_two_versions_per_id(monkeypatch, pg_knowledge):
+    connection, _ = pg_knowledge
+    old, new = "原正文", "更新正文"
+    digest = lambda body: hashlib.sha256(body.encode("utf-8")).hexdigest()
+    monkeypatch.setattr(kb, "_MINI_PUBLIC_DOCUMENT_SHA256", {1: (digest(old), digest(new))})
+    predicate_params = []
+    predicate = kb._public_regulation_predicate(predicate_params)
+    for doc_id, body, expected in [(1, old, True), (1, new, True),
+                                   (1, new + "字", False), (2, new, False)]:
+        actual = await connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM (SELECT $3::bigint AS id, $4::text AS content, "
+            "'{}'::jsonb AS metadata, NULL::text AS subcategory, 'regulation'::text AS category) d "
+            "WHERE TRUE " + predicate + ")", *predicate_params, doc_id, body)
+        assert actual is expected
 
 
 @pytest.mark.asyncio
