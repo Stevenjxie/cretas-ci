@@ -182,8 +182,13 @@ class VoucherSalesApprovalGatePostgresContractTest {
         batch.setBusinessType("SALES_ORDER");
         ResponseEntity<?> response = controller().batchGenerate(f.factory(), batch);
         assertThat(countIn(response)).isEqualTo(0);
+        assertThat(batchData(response).get("skippedPendingApproval")).isEqualTo(1);
         Map<String, Object> toolResult = invokeTool(batchTool(), f.factory(), Map.of("businessType", "SALES_ORDER"));
-        assertThat(toolResult.toString()).contains("count=0").doesNotContain("count=1");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> toolData = (Map<String, Object>) toolResult.get("data");
+        assertThat(toolData.get("count")).isEqualTo(0);
+        assertThat(toolData.get("skippedPendingApproval")).isEqualTo(1);
+        assertThat(String.valueOf(toolResult.get("message"))).contains("1 张销售单还没通过审批");
         assertThat(voucherRows(f.factory())).isEqualTo(before);
         // 被闸拦的单不标 FAILED (否则审批通过后监听器会跳过它)。
         assertThat(salesOrders.findById(batchOrder).orElseThrow().getVflag()).isEqualTo(VoucherFlag.UNCREATED);
@@ -315,6 +320,10 @@ class VoucherSalesApprovalGatePostgresContractTest {
 
         running.setStatus(InstanceStatus.APPROVED);
         instances.saveAndFlush(running);
+        // OA 通过时订单同一事务进入 FINANCE_APPROVED (approveFinanceForOrder); 只改实例不改订单仍然拦
+        assertThatThrownBy(() -> controller().post(f.factory(), draft.getId(), f.user()))
+                .isInstanceOf(BusinessException.class);
+        markStatus(order, SalesOrderStatus.FINANCE_APPROVED);
         controller().post(f.factory(), draft.getId(), f.user());
         assertThat(status(draft.getId())).isEqualTo("POSTED");
     }
@@ -333,13 +342,76 @@ class VoucherSalesApprovalGatePostgresContractTest {
         assertThat(voucherRows(f.factory())).isEqualTo(before);
 
         Fixture created = fixture(Boolean.TRUE);
-        var row = new FactorySettings();
-        row.setFactoryId(created.factory() + "-x");
-        assertThat(row.getBlockVoucherBeforeSalesApproval()).isTrue();
         Boolean persisted = jdbc.queryForObject(
                 "select block_voucher_before_sales_approval from factory_settings where factory_id = ?",
                 Boolean.class, created.factory());
         assertThat(persisted).isTrue();
+    }
+
+    // ==================== B622 终审 H1/M1: 以订单状态为权威判据, 最近一次 RUNNING 双保险 ====================
+
+    @Test
+    void draftOrderWithoutAnyOaInstanceIsBlockedOnEveryEntryAndPost() {
+        Fixture f = fixture(Boolean.TRUE);
+        String draft = order(f, SalesOrderStatus.DRAFT, "111.00");
+        long before = voucherRows(f.factory());
+        assertGenerateRejected(() -> controller().generate(f.factory(), generateRequest(draft)));
+        assertGenerateRejected(() -> invokeTool(generateTool(), f.factory(),
+                Map.of("businessType", "SALES_ORDER", "businessId", draft)));
+        assertThat(voucherRows(f.factory())).isEqualTo(before);
+
+        // 开关关时生成的草稿凭证, 打开开关后不能过账 (过账同一判据)
+        setSwitch(f.factory(), false);
+        Voucher legacy = voucherService.createFromBusiness(f.factory(), "SALES_ORDER", draft);
+        setSwitch(f.factory(), true);
+        assertThatThrownBy(() -> controller().post(f.factory(), legacy.getId(), f.user()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessage()).isEqualTo(SalesOrderVoucherApprovalGate.POST_MESSAGE));
+        assertThat(status(legacy.getId())).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void confirmedOrderNotYetInOaIsBlocked() {
+        Fixture f = fixture(Boolean.TRUE);
+        String confirmed = order(f, SalesOrderStatus.CONFIRMED, "111.00");
+        long before = voucherRows(f.factory());
+        assertGenerateRejected(() -> controller().generate(f.factory(), generateRequest(confirmed)));
+        assertGenerateRejected(() -> voucherService.createFromBusiness(f.factory(), "SALES_ORDER", confirmed));
+        assertThat(voucherRows(f.factory())).isEqualTo(before);
+    }
+
+    @Test
+    void staleRejectedInstanceDoesNotLockAnOrderThatWasLaterApproved() {
+        Fixture f = fixture(Boolean.TRUE);
+        String order = order(f, SalesOrderStatus.FINANCE_APPROVED, "111.00");
+        instance(f, order, InstanceStatus.REJECTED, 0);
+        String cancelled = order(f, SalesOrderStatus.FINANCE_APPROVED, "112.00");
+        instance(f, cancelled, InstanceStatus.CANCELLED, 0);
+        long before = voucherRows(f.factory());
+
+        Voucher generated = voucherOf(controller().generate(f.factory(), generateRequest(order)));
+        controller().post(f.factory(), generated.getId(), f.user());
+        assertThat(status(generated.getId())).isEqualTo("POSTED");
+        approvedListener.onFinanceApproved(new SalesOrderFinanceApprovedEvent(this, f.factory(), cancelled, f.user()));
+        assertThat(salesOrders.findById(cancelled).orElseThrow().getVflag()).isEqualTo(VoucherFlag.CREATED);
+        assertThat(voucherRows(f.factory())).isEqualTo(before + 2);
+    }
+
+    @Test
+    void latestRunningInstanceBlocksEvenWhenOrderStatusLooksBookable() {
+        Fixture f = fixture(Boolean.TRUE);
+        String odd = order(f, SalesOrderStatus.COMPLETED, "111.00");
+        instance(f, odd, InstanceStatus.APPROVED, 10);
+        instance(f, odd, InstanceStatus.RUNNING, 0);
+        // 发起时间相同时按 id 倒序取最近一次 (L1)
+        String tie = order(f, SalesOrderStatus.FINANCE_APPROVED, "112.00");
+        LocalDateTime same = LocalDateTime.now().withNano(0);
+        instanceAt(f, tie, InstanceStatus.APPROVED, same, "00000000-0000-0000-0000-000000000001");
+        instanceAt(f, tie, InstanceStatus.RUNNING, same, "ffffffff-ffff-ffff-ffff-ffffffffffff");
+        long before = voucherRows(f.factory());
+        assertGenerateRejected(() -> controller().generate(f.factory(), generateRequest(odd)));
+        assertGenerateRejected(() -> controller().generate(f.factory(), generateRequest(tie)));
+        assertThat(voucherRows(f.factory())).isEqualTo(before);
     }
 
     /** 迁移本身: 旧行补默认 true, 新插入不写这列也是 true。 */
@@ -430,6 +502,24 @@ class VoucherSalesApprovalGatePostgresContractTest {
 
     private String status(String voucherId) {
         return jdbc.queryForObject("select status from vouchers where id = ?", String.class, voucherId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> batchData(ResponseEntity<?> response) {
+        return (Map<String, Object>) ((Map<String, Object>) response.getBody()).get("data");
+    }
+
+    private void markStatus(String orderId, SalesOrderStatus status) {
+        var order = salesOrders.findById(orderId).orElseThrow();
+        order.setStatus(status);
+        salesOrders.saveAndFlush(order);
+    }
+
+    private void instanceAt(Fixture f, String orderId, InstanceStatus status, LocalDateTime at, String id) {
+        instances.saveAndFlush(ApprovalWorkflowInstance.builder()
+                .id(id).factoryId(f.factory()).workflowId(UUID.randomUUID().toString())
+                .moduleCode("SALES_ORDER").businessEntityId(orderId).status(status)
+                .initiatedBy(f.user()).initiatedAt(at).build());
     }
 
     private void setSwitch(String factory, boolean on) {

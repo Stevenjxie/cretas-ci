@@ -133,7 +133,7 @@ public class VoucherServiceImpl implements VoucherService {
 
         // VOUCHER-OA-GATE-1207: 手工生成 / 批量补单 / AI 工具 / 财审通过自动生成全部经过这里。
         if (com.cretas.aims.service.voucher.SalesOrderVoucherApprovalGate.SALES_ORDER.equals(businessType)) {
-            requireSalesOrderVoucherApprovalGate().assertGenerateAllowed(factoryId, businessId);
+            requireSalesOrderVoucherApprovalGate().assertGenerateAllowed(factoryId, (SalesOrder) entity);
         }
 
         // 3. Find generator
@@ -225,12 +225,18 @@ public class VoucherServiceImpl implements VoucherService {
      */
     @Override
     public int batchCreateForFactory(String factoryId, String businessType) {
+        return batchCreateWithSkips(factoryId, businessType).created();
+    }
+
+    @Override
+    public BatchCreateResult batchCreateWithSkips(String factoryId, String businessType) {
         List<String> ids = findUncreatedIds(factoryId, businessType);
         // 每单独立事务: 一单违反约束只回滚它自己, 不会把整批的 DB 会话弄脏。
         TransactionTemplate tt = new TransactionTemplate(transactionManager);
         tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
         int count = 0;
+        int skippedPendingApproval = 0;
         for (String id : ids) {
             try {
                 tt.execute(status -> {
@@ -245,6 +251,7 @@ public class VoucherServiceImpl implements VoucherService {
                     // VOUCHER-OA-GATE-1207: 审批没通过只是「还不能补」, 不标 FAILED ——
                     // 否则审批通过后的自动生成监听器会把 FAILED 当终态跳过, 这张单就永远不出凭证。
                     log.info("Batch generate skipped (销售单审批未通过): {}/{}", businessType, id);
+                    skippedPendingApproval++;
                     continue;
                 }
                 log.warn("Batch generate failed: {}/{} — {}", businessType, id, e.getMessage());
@@ -260,7 +267,7 @@ public class VoucherServiceImpl implements VoucherService {
                 }
             }
         }
-        return count;
+        return new BatchCreateResult(count, skippedPendingApproval);
     }
 
     @Override
@@ -1022,14 +1029,9 @@ public class VoucherServiceImpl implements VoucherService {
      */
     // package-private: 让同包单测直接调真方法断言判定表 (测试里再抄一份表就是恒真式)
     boolean isBookableSalesStatus(com.cretas.aims.entity.enums.SalesOrderStatus status) {
-        if (status == null) return false;
-        return switch (status) {
-            // R44 (2026-09-04): SHORT_CLOSED 只能从 PARTIAL_DELIVERED 显式关闭进入, 已发货部分
-            // 的凭证/AR 在结案前就已经存在 —— 镜像采购侧 CLOSED 同样是可入账状态 (见下方
-            // isBookablePurchaseStatus), 结案不该把已经产生的会计影响判定成"不可入账"。
-            case FINANCE_APPROVED, PROCESSING, PARTIAL_DELIVERED, COMPLETED, SHORT_CLOSED -> true;
-            default -> false;
-        };
+        // 唯一一份可入账状态在凭证审批闸里 (VOUCHER-OA-GATE-1207), 批量补单扫描范围与生成/过账判据共用。
+        // R44 (2026-09-04): SHORT_CLOSED 可入账 —— 镜像采购侧 CLOSED (见下方 isBookablePurchaseStatus)。
+        return com.cretas.aims.service.voucher.SalesOrderVoucherApprovalGate.isBookableSalesStatus(status);
     }
 
     /**

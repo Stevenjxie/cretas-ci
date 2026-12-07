@@ -116,11 +116,11 @@
           </el-text>
         </div>
       </el-form-item>
-      <el-form-item label="销售单审批通过后才能生成凭证">
+      <el-form-item :label="t('factory.settings_panel.voucherOaGateLabel')">
         <div class="reporting-mode-setting">
           <el-switch v-model="form.blockVoucherBeforeSalesApproval" data-testid="voucher-oa-gate-switch" />
           <el-text type="info" size="small">
-            开启（默认）=销售单在 OA 审批通过之前，不能生成凭证，已生成的凭证也不能过账。没走审批的销售单不受影响，已有凭证不回头处理。关闭=不检查审批。
+            {{ t('factory.settings_panel.voucherOaGateHint') }}
           </el-text>
         </div>
       </el-form-item>

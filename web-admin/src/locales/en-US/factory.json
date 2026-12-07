@@ -138,6 +138,8 @@
   "factory.material_requisitions_list.display_e69ce48f5cf9": "Cancel requisition order {number}",
   "factory.material_returns_list.display_0ad21b62e95f": "Failed to load return records",
   "factory.material_requisitions_list.display_ec0d9bdb00a4": "Unknown status",
+  "factory.settings_panel.voucherOaGateLabel": "Generate vouchers only after sales order approval",
+  "factory.settings_panel.voucherOaGateHint": "On (default) = a sales order that has not passed approval (draft, confirmed, pending or rejected) cannot get a voucher, and existing vouchers for it cannot be posted. Existing vouchers are not changed. Off = approval is not checked.",
   "factory.settings_panel.wipOverflowLabel": "Offset surplus WIP against other orders",
   "factory.settings_panel.wipOverflowHint": "On = in factory-wide shortage queries and start previews, WIP beyond its source order's remaining demand offsets other orders. Off (default) = WIP only offsets its own source order. Accounts limited to their own data are not affected."
 }

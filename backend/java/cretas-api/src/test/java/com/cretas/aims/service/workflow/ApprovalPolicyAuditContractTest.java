@@ -56,9 +56,27 @@ class ApprovalPolicyAuditContractTest {
         service.saveSettings(FACTORY, on);
 
         verify(operationLog).recordDiff(eq(FACTORY), eq(ApprovalPolicyAudit.MODULE), eq("FactorySettings"), eq(FACTORY),
-                eq(Map.of("allowSelfApproval", false, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20")),
-                eq(Map.of("allowSelfApproval", true, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20")),
+                eq(Map.of("allowSelfApproval", false, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20",
+                        "blockVoucherBeforeSalesApproval", true)),
+                eq(Map.of("allowSelfApproval", true, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20",
+                        "blockVoucherBeforeSalesApproval", true)),
                 eq("打开「允许本人审批」"));
+    }
+
+    @Test
+    @DisplayName("VOUCHER-OA-GATE-1207: 关闭「销售单审批通过后才能生成凭证」记一条改前 true / 改后 false 的操作日志")
+    void turningTheVoucherApprovalGateOffIsRecorded() {
+        FactorySettingsDTO off = new FactorySettingsDTO();
+        off.setBlockVoucherBeforeSalesApproval(false);
+        service.saveSettings(FACTORY, off);
+
+        assertThat(row.getBlockVoucherBeforeSalesApproval()).isFalse();
+        verify(operationLog).recordDiff(eq(FACTORY), eq(ApprovalPolicyAudit.MODULE), eq("FactorySettings"), eq(FACTORY),
+                eq(Map.of("allowSelfApproval", false, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20",
+                        "blockVoucherBeforeSalesApproval", true)),
+                eq(Map.of("allowSelfApproval", false, "priceDecreaseApprovalPct", "10", "priceIncreaseApprovalPct", "20",
+                        "blockVoucherBeforeSalesApproval", false)),
+                eq("关闭「销售单审批通过后才能生成凭证」"));
     }
 
     @Test
