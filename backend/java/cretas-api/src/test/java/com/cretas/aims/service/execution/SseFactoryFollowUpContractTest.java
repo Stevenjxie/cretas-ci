@@ -245,7 +245,12 @@ class SseFactoryFollowUpContractTest {
             ToolCallRecordRepository calls = mock(ToolCallRecordRepository.class);
             when(calls.save(any(com.cretas.aims.entity.calibration.ToolCallRecord.class))).thenAnswer(call -> call.getArgument(0));
             var redundancy = new ToolCallRedundancyServiceImpl(calls, mock(ToolCallCacheRepository.class), mapper);
-            ToolDispatchService dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class),
+            var extractionLlm = mock(DashScopeClient.class);
+            var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+            when(extractionLlm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+            when(extractionLlm.hasToolCalls(extraction)).thenReturn(true);
+            when(extractionLlm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
+            ToolDispatchService dispatch = new ToolDispatchService(registry, mapper, extractionLlm,
                     redundancy, null, null, null, null, null);
             org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);

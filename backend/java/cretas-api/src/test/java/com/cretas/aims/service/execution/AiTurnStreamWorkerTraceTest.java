@@ -6,6 +6,9 @@ import com.cretas.aims.ai.audit.AiTurnLlmUsage;
 import com.cretas.aims.ai.audit.AiTurnToolTrace;
 import com.cretas.aims.ai.audit.AiTurnTraceCleanupFilter;
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
@@ -39,7 +42,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -70,8 +75,13 @@ class AiTurnStreamWorkerTraceTest {
         AiTurnLlmUsage.clear();
         ToolRegistry registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
+        DashScopeClient llm = mock(DashScopeClient.class);
+        ChatCompletionResponse extraction = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(extraction);
+        when(llm.hasToolCalls(extraction)).thenReturn(true);
+        when(llm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("call", "extract_parameters", "{}"));
         dispatch = new ToolDispatchService(registry, new ObjectMapper(),
-                mock(DashScopeClient.class),
+                llm,
                 mock(com.cretas.aims.service.calibration.ToolCallRedundancyService.class),
                 mock(com.cretas.aims.service.calibration.SelfCorrectionService.class),
                 mock(com.cretas.aims.service.calibration.CorrectionAgentService.class),
@@ -116,6 +126,9 @@ class AiTurnStreamWorkerTraceTest {
             when(tool.getToolName()).thenReturn(toolName);
             when(tool.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
             when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+            if ("material_batch_query".equals(toolName)) {
+                when(tool.getParametersSchema()).thenReturn(new MaterialBatchQueryTool().getParametersSchema());
+            }
             when(tool.execute(any(), any())).thenReturn("{\"success\":true,\"message\":\"共 3 批\"}");
             AIIntentConfig intent = AIIntentConfig.builder().intentCode("MATERIAL_BATCH_QUERY")
                     .intentName("查物料批次").intentCategory("QUERY").sensitivityLevel("LOW")
@@ -124,6 +137,7 @@ class AiTurnStreamWorkerTraceTest {
                     .userInput("查一下物料批次").context(new HashMap<>()).build();
             dispatch.executeWithTool(tool, FACTORY, request, intent, USER_ID, ROLE,
                     (com.cretas.aims.dto.intent.IntentMatchResult) null);
+            verify(tool).execute(any(), any());
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

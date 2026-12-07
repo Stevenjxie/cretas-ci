@@ -128,6 +128,27 @@ class TestWiredIntoEndpoints:
         )
         assert "get_inventory_stats" in resp.text
 
+    def test_extraction_choice_passes_through(self, monkeypatch) -> None:
+        from llm.api import endpoints
+
+        observed = {}
+
+        async def fake_chain(slot, payload):
+            observed.update(payload)
+            return {"choices": []}
+
+        monkeypatch.setattr(endpoints, "call_chain", fake_chain)
+        choice = {"type": "function", "function": {"name": "extract_parameters"}}
+        body = self._body(choice)
+        body["tools"][0]["function"]["name"] = "extract_parameters"
+        resp = self._client().post("/api/llm/tool-call", json=body)
+        assert resp.status_code == 200
+        assert observed["tool_choice"] == choice
+
+    def test_extraction_choice_with_a_different_tool_is_rejected(self) -> None:
+        choice = {"type": "function", "function": {"name": "extract_parameters"}}
+        assert self._client().post("/api/llm/tool-call", json=self._body(choice)).status_code == 400
+
     def test_chat_endpoint_rejects_named_tool(self) -> None:
         resp = self._client().post(
             "/api/llm/chat", json=self._body("get_inventory_stats")

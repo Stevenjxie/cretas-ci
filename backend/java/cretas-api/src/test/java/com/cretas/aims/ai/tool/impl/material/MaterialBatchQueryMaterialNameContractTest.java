@@ -70,7 +70,8 @@ class MaterialBatchQueryMaterialNameContractTest {
     @DisplayName("本厂没有这种原料 → 说没有, 不查全部批次")
     void unknownMaterialDoesNotListEverything() throws Exception {
         Map<String, Object> result = run("羊排");
-        verify(service, never()).getMaterialBatchList(any(), any(), any());
-        assertThat(String.valueOf(result.get("message"))).contains("羊排").contains("没有");
+        verify(service).getMaterialBatchList(eq(FACTORY), org.mockito.ArgumentMatchers.argThat(p -> "羊排".equals(p.getKeyword())), any());
+        assertThat(result.get("queryConditions")).isEqualTo(Map.of("materialName", "羊排"));
+        assertThat(result.get("totalElements")).isEqualTo(0L);
     }
 }
