@@ -854,7 +854,7 @@ class Orchestrator:
         写目标 (decide_v3 的 write_to_confirm) 与读目标一样只交一个意图给 Java, 不在这里转按钮
         (AI-DECISION-FIX4-1130: 转按钮让「我要报工」拿不到 Java 的工序追问 / 写确认卡, viewer 也拿不到 NO_PERMISSION)。
         「交给 Java」不等于写入: Java 执行期先过意图权限闸 (无权 ⇒ NO_PERMISSION), 写意图再出显式写确认卡,
-        未确认不调写工具; 缺字段由 Java 写流程追问。act 判「要先问」(clarify_signal) 的写请求仍是 CLARIFY, 不在此放行。
+        未确认不调写工具; 缺字段由 Java 写流程追问。弱写目标在 act 判「要先问」时仍是 CLARIFY。
         """
         timing.update(fb.timing)
         timing["fallbackHop"] = HOPS.index(fb.hop) + 1  # 1 combo / 2 qwen_only / 3 intent_ask / 4 buttons

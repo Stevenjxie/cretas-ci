@@ -693,14 +693,26 @@ class DecisionMatcher:
                 return purpose
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
                    "max_tokens": 64 if write_options is not None else 32}
+        failure = None
         try:
             body=await self._call(payload,content_validator=valid)
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            return parse_request_purpose(content, write_options)
+            parsed = parse_request_purpose(content, write_options)
+            if parsed is not None:
+                return parsed
         except Exception as ex:  # noqa: BLE001
             PURPOSE_PARSE.set("fail")
-            logger.warning("request purpose unavailable: %s",str(ex)[:200])
-            return None
+            failure = ex
+        if write_options is not None:
+            purpose = await self._request_purpose_workspace(query, role, history)
+            if isinstance(purpose, RequestPurpose):
+                PURPOSE_PARSE.set("workspace_fallback")
+                logger.warning("request purpose generative unavailable; used workspace purpose")
+                return purpose
+        if failure is not None:
+            logger.warning("request purpose unavailable: %s", str(failure)[:200])
+        PURPOSE_PARSE.set("fail")
+        return None
 
     async def _request_purpose_workspace(self, query, role, history) -> Optional[RequestPurpose]:
         from common.llm_metrics import llm_caller_context  # type: ignore
