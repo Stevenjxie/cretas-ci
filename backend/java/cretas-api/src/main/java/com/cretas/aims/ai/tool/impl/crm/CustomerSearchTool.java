@@ -85,6 +85,11 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         return Collections.emptyList();
     }
 
+    @Override
+    public Set<String> getRequiredPermissions() {
+        return Set.of("sales:read", "sales:read_write", "finance:read", "finance:read_write");
+    }
+
     public boolean matchesArchiveTarget(String factoryId, String name) {
         return !entityResolver.customerReadCatalog(customerService.searchCustomersInActorScope(factoryId, null))
                 .resolveExact(name).matches().isEmpty();

@@ -6398,7 +6398,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: false
-    requiredPermissions: []
+    requiredPermissions: ["finance:read", "finance:read_write", "sales:read", "sales:read_write"]
     version: "1.0.0"
     domainTags: ["customer"]
     overrideFlags:
@@ -6407,7 +6407,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: false
       hasPermission: false
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
