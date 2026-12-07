@@ -28,6 +28,7 @@ import com.cretas.aims.ai.tool.impl.material.MaterialExpiringAlertTool;
 import com.cretas.aims.ai.tool.impl.report.ReportBatchYieldRankTool;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.BusinessQueryPhrases;
+import com.cretas.aims.config.NamedReadPhrases;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dev.faultinjection.ToolExecutionFaultInjector;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
@@ -894,10 +895,11 @@ public class ToolDispatchService {
                 llmExtractedParams = !materialQuery && previouslyBound
                         ? new HashMap<>()
                         : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
-            } catch (MaterialParameterExtractionException failure) {
+            } catch (StrictParameterExtractionException failure) {
+                // 原料批次 / 客户按名查询的条件抽取失败: 同一个出口 (执行时才知道, 不是权限门)。
                 return IntentExecuteResponse.builder().intentRecognized(true)
                         .intentCode(intent.getIntentCode()).status("NEED_MORE_INFO")
-                        .message("原料批次查询条件暂时无法识别，未执行查询，请稍后重试。")
+                        .message(failure.userMessage())
                         .executedAt(LocalDateTime.now()).build();
             }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
@@ -908,7 +910,8 @@ public class ToolDispatchService {
                     && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
             Object extractedUnsupported = guardUnsupported ? llmExtractedParams.remove(UNSUPPORTED_CONDITIONS) : null;
             if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
-                    || "material_batch_query".equals(tool.getToolName()))) {
+                    || "material_batch_query".equals(tool.getToolName())
+                    || "customer_search".equals(tool.getToolName()))) {
                 // 追问确认按钮带来的参数是用户在按钮上看见并点了的 (「领用 30 公斤」);
                 // 补缺参时 LLM 从原话「再加十公斤」里读出的 10 不许把它改掉。
                 llmExtractedParams.keySet().removeIf(key -> params.get(key) != null
@@ -2844,7 +2847,32 @@ public class ToolDispatchService {
     /** 工具 schema 顶层开关: 只有可选参数的工具要不要在执行前让大模型抽可选参数 (默认不抽)。 */
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
 
-    private static final class MaterialParameterExtractionException extends RuntimeException { }
+    private abstract static class StrictParameterExtractionException extends RuntimeException {
+        abstract String userMessage();
+    }
+    private static final class MaterialParameterExtractionException extends StrictParameterExtractionException {
+        @Override String userMessage() { return "原料批次查询条件暂时无法识别，未执行查询，请稍后重试。"; }
+    }
+    private static final class CustomerParameterExtractionException extends StrictParameterExtractionException {
+        @Override String userMessage() { return "客户查询条件暂时无法识别，未执行查询，请稍后重试。"; }
+    }
+
+    /**
+     * 原话里已有确定的客户名 (档案目标 / 明确点名): 由工具自己的按名档案读取 (NamedReadQuery) 负责,
+     * 不再让大模型抽 keyword —— 抽出的 keyword 会把档案读取换成模糊搜索, 丢掉「名称正好是」的口径。
+     */
+    private static boolean customerNameAlreadyStructured(String userInput) {
+        // 与 NamedReadQuery.resolve 同一判据: 只有查不到也会如实回「没有」的名字才算已结构化;
+        // canReportMissing 为假的档案句式查不到时 resolve 给空目标, 工具会拿空 keyword 列全表, 必须走严格抽取。
+        return com.cretas.aims.ai.tool.NamedReadQuery.reportsMissingTarget(userInput, NamedReadPhrases.Domain.CUSTOMER);
+    }
+
+    /** 严格客户抽取给出的 keyword (规整后) 必须是用户原话的子串, 否则是模型编的, 视为抽取失败。 */
+    private static boolean customerKeywordGrounded(String keyword, String userInput) {
+        if (userInput == null) return false;
+        String key = FactoryEntityResolver.fullKey(keyword);
+        return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
+    }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
@@ -2859,11 +2887,19 @@ public class ToolDispatchService {
                                                  Map<String, Object> existingParams) {
         Map<String, Object> extractedParams = new HashMap<>();
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
+        boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
+                && (existingParams.get("keyword") == null || existingParams.get("keyword").toString().isBlank());
+        if (blankCustomerSearch && customerNameAlreadyStructured(userInput)) {
+            // 已点名 → 工具按名档案读取, 不需要模型。
+            return extractedParams;
+        }
+        boolean strictCustomer = blankCustomerSearch;
         boolean extractedSuccessfully = false;
         try {
             Map<String, Object> parametersSchema = tool.getParametersSchema();
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
 
@@ -2881,6 +2917,7 @@ public class ToolDispatchService {
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
             boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
@@ -2941,9 +2978,11 @@ public class ToolDispatchService {
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
             if (redacted.refused()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
+                if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
-            ChatCompletionResponse response = strictMaterial
+            // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
+            ChatCompletionResponse response = strictMaterial || strictCustomer
                     ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
                             Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
                     : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
@@ -2993,7 +3032,22 @@ public class ToolDispatchService {
                             if (strictMaterial && grounded.dropped().containsKey("materialName")) {
                                 throw new MaterialParameterExtractionException();
                             }
+                            // LlmParameterGrounding 不丢 keyword (自由文本直接放行), 这里自己核:
+                            // 非空但不在原话里 (模型编的) 算抽取失败; 全空白当作没给。
+                            if (strictCustomer && raw.get("keyword") instanceof String kw && !kw.isBlank()
+                                    && !customerKeywordGrounded(kw, userInput)) {
+                                throw new CustomerParameterExtractionException();
+                            }
+                            if (strictCustomer && Boolean.TRUE.equals(raw.get("listAll"))
+                                    && !java.util.Objects.equals(redacted.text(1), userInput)) {
+                                throw new CustomerParameterExtractionException();
+                            }
+                            if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())
+                                    && !Boolean.TRUE.equals(raw.get("listAll"))) {
+                                throw new CustomerParameterExtractionException();
+                            }
                             extractedParams.putAll(grounded.accepted());
+                            if ("customer_search".equals(tool.getToolName())) extractedParams.remove("listAll");
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")
                                     && !grounded.accepted().containsKey("materialName")
@@ -3022,9 +3076,11 @@ public class ToolDispatchService {
             }
         } catch (Exception e) {
             if (strictMaterial) throw new MaterialParameterExtractionException();
+            if (strictCustomer) throw new CustomerParameterExtractionException();
             log.error("LLM 参数提取异常: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
         }
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
+        if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
         return extractedParams;
     }
 

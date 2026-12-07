@@ -65,6 +65,8 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         keyword.put("description", "搜索关键词，用于匹配客户名称");
         properties.put("keyword", keyword);
 
+        properties.put("listAll", Map.of("type", "boolean", "description", "用户要列出全部客户、句子里没有任何客户名时为 true"));
+
         // limit: 返回数量限制（可选，默认20）
         Map<String, Object> limit = new HashMap<>();
         limit.put("type", "integer");
@@ -76,6 +78,7 @@ public class CustomerSearchTool extends AbstractBusinessTool {
 
         schema.put("properties", properties);
         schema.put("required", Collections.emptyList());
+        schema.put("x-llm-extract-optional", true);
 
         return schema;
     }
@@ -103,9 +106,14 @@ public class CustomerSearchTool extends AbstractBusinessTool {
                 ? request.getUserInput() : getString(params, "originalUserInput", getString(params, "userInput"));
         int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
         String keyword = getString(params, "keyword", "");
+        boolean archiveInput = NamedReadQuery.hasArchiveTarget(input, NamedReadPhrases.Domain.CUSTOMER);
+        boolean suppliedKeyword = context.get("request") instanceof IntentExecuteRequest request
+                && request.getContext() != null && request.getContext().get("keyword") instanceof String supplied
+                && !supplied.isBlank();
+        boolean resolveInput = (archiveInput || !suppliedKeyword) && input != null && !input.isBlank();
         List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
-                keyword.isBlank() ? null : keyword);
-        if (keyword.isBlank() && input != null && !input.isBlank()) {
+                resolveInput || keyword.isBlank() ? null : keyword);
+        if (resolveInput) {
             var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
                     entityResolver.customerReadCatalog(customers));
             boolean archive = query.archive();
@@ -114,7 +122,12 @@ public class CustomerSearchTool extends AbstractBusinessTool {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
             }
-            if (!targets.isEmpty()) {
+            if (!keyword.isBlank() && !archiveInput) {
+                customers = customerService.searchCustomersInActorScope(factoryId, keyword);
+            } else if (targets.isEmpty() && !keyword.isBlank()) {
+                customers = customerService.searchCustomersInActorScope(factoryId, keyword);
+            }
+            if (!targets.isEmpty() && (keyword.isBlank() || archiveInput)) {
                 var named = targets.get(0);
                 if (archive || named.status() != FactoryEntityResolver.Status.UNIQUE) {
                     if (named.status() == FactoryEntityResolver.Status.MULTIPLE || !named.suggestions().isEmpty()) {
