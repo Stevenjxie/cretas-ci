@@ -790,7 +790,12 @@ class SseConversationPaginationContractTest {
         }
 
         private ToolDispatchService realDispatch() {
-            var dispatch = new ToolDispatchService(toolRegistry, mapper, mock(DashScopeClient.class),
+            var extractionLlm = mock(DashScopeClient.class);
+            var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+            when(extractionLlm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+            when(extractionLlm.hasToolCalls(extraction)).thenReturn(true);
+            when(extractionLlm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
+            var dispatch = new ToolDispatchService(toolRegistry, mapper, extractionLlm,
                     mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                     mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                     mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));

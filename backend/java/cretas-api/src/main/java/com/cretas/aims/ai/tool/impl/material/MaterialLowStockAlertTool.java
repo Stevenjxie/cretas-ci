@@ -40,13 +40,14 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
     public String getDescription() {
         return "查询低库存预警。返回所有低于安全库存水平的原材料列表，包括原材料名称、" +
                 "当前库存量、安全库存量、缺口数量等。适用于采购计划制定、库存补货提醒、" +
-                "供应链管理等场景。";
+                "供应链管理等场景。仅支持全厂汇总，不支持按特定原料、仓库或供应商筛选；用户指定这些条件时不要调用本工具。";
     }
 
     @Override
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put("description", "仅全厂汇总，不支持指定原料、仓库或供应商；有这些条件时不要调用。");
 
         // 无参数
         Map<String, Object> properties = new HashMap<>();
@@ -62,6 +63,19 @@ public class MaterialLowStockAlertTool extends AbstractBusinessTool {
     protected List<String> getRequiredParameters() {
         // 无必需参数
         return Collections.emptyList();
+    }
+
+    @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        for (String key : List.of("materialName", "warehouseId", "supplierId")) {
+            if (params.containsKey(key)) return List.of(key);
+        }
+        return List.of();
+    }
+
+    @Override
+    protected String getParameterQuestion(String paramName) {
+        return "低库存预警暂不支持按指定原料、仓库或供应商筛选，请改用支持该条件的查询。";
     }
 
     @Override

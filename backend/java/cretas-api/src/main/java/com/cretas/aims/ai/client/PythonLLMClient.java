@@ -318,7 +318,7 @@ public class PythonLLMClient {
     public ChatCompletionResponse chatCompletionWithTools(
             List<ChatMessage> messages,
             List<Tool> tools,
-            String toolChoice) {
+            Object toolChoice) {
 
         // 序列化 messages 和 tools 到 Map 形式
         List<Object> messagesRaw;
@@ -485,11 +485,17 @@ public class PythonLLMClient {
             String userInput,
             List<Tool> tools) {
 
+        return chatWithTools(systemPrompt, userInput, tools, "auto");
+    }
+
+    public ChatCompletionResponse chatWithTools(
+            String systemPrompt, String userInput, List<Tool> tools, Object toolChoice) {
+
         List<ChatMessage> messages = List.of(
                 ChatMessage.system(systemPrompt),
                 ChatMessage.user(userInput)
         );
-        return chatCompletionWithTools(messages, tools, "auto");
+        return chatCompletionWithTools(messages, tools, toolChoice);
     }
 
     // ══════════════════════════════════════════════════════════════

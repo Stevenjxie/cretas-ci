@@ -436,6 +436,7 @@ class ClarificationToolRbacParityContractTest {
      * 工厂关掉的工具 (M1)、供应商比价身份门 (L1): 两边共用 {@link ToolExecutionAdmission#refusal}。
      * 供应商比价和财务三表跳过会话结果缓存，仍会执行工具。财务三表按调用者范围取数，受限账号仍可查授权凭证。
      * 治理不可用 (DENIED) / 写确认 / 预览不支持 / FAILED 不是「这个人能不能用」。
+     * NEED_MORE_INFO 是原料参数抽取失败，执行时才知道，不是权限门，候选阶段没有可过滤的依据。
      * 执行期新增一道拒绝门 ⇒ 这里的计数变 ⇒ 红: 先决定候选侧要不要跟, 再改这张表。
      */
     @Test
@@ -465,7 +466,8 @@ class ClarificationToolRbacParityContractTest {
         assertThat(statuses).as("执行期拒绝/返回状态清单变了 —— 新门要同步到 ClarificationCandidateService 或登记为已知未做")
                 .isEqualTo(new java.util.TreeMap<>(Map.of(
                         "PERMISSION_DENIED", 2, "FORBIDDEN", 1, "TOOL_DISABLED", 1, "READ_MODE_WRITE_BLOCKED", 1,
-                        "DENIED", 1, "WRITE_CONFIRM_REQUIRED", 2, "PREVIEW_UNSUPPORTED", 1, "FAILED", 3)));
+                        "DENIED", 1, "WRITE_CONFIRM_REQUIRED", 2, "PREVIEW_UNSUPPORTED", 1, "FAILED", 3,
+                        "NEED_MORE_INFO", 1)));
         // 缓存读写共用一次比价工具排除判断。
         String supplierCacheCheck = "!SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())";
         assertThat(count(executeBody, supplierCacheCheck)).as("执行期共用的供应商比价缓存排除条件").isEqualTo(1);

@@ -169,6 +169,13 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
            "OR m.supplierBatchNumber LIKE CONCAT('%', :keyword, '%') ESCAPE '\\' " +
            "OR m.factoryNumber LIKE CONCAT('%', :keyword, '%') ESCAPE '\\')";
 
+    String ADDITIONAL_KEYWORD_MATCH =
+           "(m.batchNumber LIKE CONCAT(:additionalKeyword, '%') ESCAPE '\\' " +
+           "OR mt.name LIKE CONCAT('%', :additionalKeyword, '%') ESCAPE '\\' " +
+           "OR m.contractNumber LIKE CONCAT('%', :additionalKeyword, '%') ESCAPE '\\' " +
+           "OR m.supplierBatchNumber LIKE CONCAT('%', :additionalKeyword, '%') ESCAPE '\\' " +
+           "OR m.factoryNumber LIKE CONCAT('%', :additionalKeyword, '%') ESCAPE '\\')";
+
     /**
      * 批次列表的条件筛选 —— 全部在<b>分页之前</b>由数据库过滤 (ERP-S6-02-STATUS-FILTER-IGNORED-001)。
      *
@@ -188,12 +195,20 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
                                                MaterialBatchStatus status, String materialTypeId,
                                                LocalDate receiptFrom, LocalDate receiptTo, String keyword,
                                                Pageable pageable) {
+        return searchFiltered(factoryId, scoped, createdByList, status, materialTypeId, receiptFrom, receiptTo, keyword, null, pageable);
+    }
+
+    default Page<MaterialBatch> searchFiltered(String factoryId, boolean scoped, Collection<Long> createdByList,
+                                               MaterialBatchStatus status, String materialTypeId,
+                                               LocalDate receiptFrom, LocalDate receiptTo, String keyword,
+                                               String additionalKeyword, Pageable pageable) {
         return searchFilteredBound(factoryId, scoped, createdByList,
                 status != null, status != null ? status : MaterialBatchStatus.AVAILABLE,
                 materialTypeId != null, materialTypeId != null ? materialTypeId : "",
                 receiptFrom != null, receiptFrom != null ? receiptFrom : LocalDate.of(1970, 1, 1),
                 receiptTo != null, receiptTo != null ? receiptTo : LocalDate.of(9999, 12, 31),
                 keyword != null, keyword != null ? keyword : "",
+                additionalKeyword != null, additionalKeyword != null ? additionalKeyword : "",
                 pageable);
     }
 
@@ -207,7 +222,8 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
            "AND (:byMaterialType = false OR m.materialTypeId = :materialTypeId) " +
            "AND (:byReceiptFrom = false OR m.receiptDate >= :receiptFrom) " +
            "AND (:byReceiptTo = false OR m.receiptDate <= :receiptTo) " +
-           "AND (:byKeyword = false OR " + KEYWORD_MATCH + ")")
+           "AND (:byKeyword = false OR " + KEYWORD_MATCH + ") " +
+           "AND (:byAdditionalKeyword = false OR " + ADDITIONAL_KEYWORD_MATCH + ")")
     Page<MaterialBatch> searchFilteredBound(@Param("factoryId") String factoryId,
                                             @Param("scoped") boolean scoped,
                                             @Param("createdByList") Collection<Long> createdByList,
@@ -221,6 +237,8 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
                                             @Param("receiptTo") LocalDate receiptTo,
                                             @Param("byKeyword") boolean byKeyword,
                                             @Param("keyword") String keyword,
+                                            @Param("byAdditionalKeyword") boolean byAdditionalKeyword,
+                                            @Param("additionalKeyword") String additionalKeyword,
                                             Pageable pageable);
 
     /**

@@ -484,6 +484,10 @@ class Orchestrator:
         # only when it wins the model's full distribution and actually reaches the result.
         model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
         choice = max(model_probs, key=model_probs.get) if any(v > 0 for v in model_probs.values()) else None
+        # Only a returned model NONE, never cancellation or a purpose restriction.
+        if (result is not None and timing.get("decisionModelAbstained")
+                and purpose_enabled and purpose != RequestPurpose.CURRENT):
+            timing.pop("decisionModelAbstained", None)
         winner = choice
         if merged is not None and (merged.act == "NEED_CLARIFY" or timing.get("mergedClarify")):
             winner = CLARIFY_KEY
@@ -792,6 +796,7 @@ class Orchestrator:
             timing["decisionClarifyP"] = int(round(p_clarify * 1000))
         # 「以上都不是」最大且过半 → 明确判无对应功能: 不执行、不回落旧路径猜一个 (Java 认 decisionNone)
         if special and p_none >= 0.5 and p_none > top_real and p_none >= p_clarify:
+            timing["decisionModelAbstained"] = 1
             return self._none_result(query, timing, t0)
         # 「需要先问清楚」最大 → 一律出按钮 (不管真实第一名的概率是多少)
         force_clarify = bool(timing.get("lunaPredicateUnavailable")) or (
@@ -860,6 +865,8 @@ class Orchestrator:
         if fb.act in DIALOGUE_ACTS:
             timing["fallbackAct"] = DIALOGUE_ACTS.index(fb.act)
         if fb.outcome == "NONE":
+            if fb.reason == "choice_none" and fb.choice_probs and max(fb.choice_probs, key=fb.choice_probs.get) == NONE_KEY:
+                timing["decisionModelAbstained"] = 1
             return self._none_result(query, timing, t0, CANCEL_REPLY if fb.reason == "act_cancel" else NONE_REPLY)
         if fb.outcome == "EXECUTE" and fb.intent in by_code:
             row = by_code[fb.intent]

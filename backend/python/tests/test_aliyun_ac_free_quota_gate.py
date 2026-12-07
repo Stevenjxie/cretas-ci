@@ -43,6 +43,7 @@ ALLOWED = {
     # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 阿里云参数表(关思考、去 json_object、kimi 温度)要登记 B,
     # 否则 B 的请求从不下发 enable_thinking=false。型号仍只能来自 DECISION_ALIYUN_ALLOWLIST。
     ("common/llm_router.py", "_ALIYUN_ACCOUNTS"),
+    ("llm/kb_answer/service.py", "cloud_chat"),  # KB uses the existing CHAT free-quota pool
 }
 
 

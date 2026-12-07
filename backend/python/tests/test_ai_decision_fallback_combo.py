@@ -543,6 +543,7 @@ def test_all_models_unavailable_do_not_promote_the_first_coarse_write(monkeypatc
     assert res.bestMatch is None and not res.topCandidates
     assert res.clarificationQuestion
     assert res.timingMs["fallbackHop"] == 4 and res.timingMs["fallbackNoSignal"] == 1
+    assert "decisionModelAbstained" not in res.timingMs
     assert "decisionFallback" not in res.timingMs  # 没有回落旧四级 (LegacyMustNotRun 也会炸)
 
 
@@ -554,12 +555,43 @@ def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
     try:
         result = _run(ScriptedMatcher(act=NEW, qwen_intent=QWEN_READ), query="No action on the order.")
         assert result.bestMatch is None and result.timingMs["decisionNone"] == 1
+        assert result.timingMs["decisionModelAbstained"] == 1
         assert trace["fallback"]["outcome"] == "NONE"
         attempt, = trace["decisionAttempts"]
         assert attempt["choice"] == NONE_KEY and attempt["selectedIntent"] is None
         assert attempt["probabilities"] == supplied
     finally:
         em._decision_trace.set(None)
+
+
+def test_abstention_marker_excludes_cancel_and_purpose_restriction(monkeypatch, _isolate):
+    supplied = {NONE_KEY: .9, "ORDER_LIST": .1}
+    _aliyun(monkeypatch, _isolate, dist=supplied)
+    cancel = _run(ScriptedMatcher(act={"CANCEL": 1.0}, qwen_intent=QWEN_READ))
+    assert cancel.conversationMessage == CANCEL_REPLY
+    assert "decisionModelAbstained" not in cancel.timingMs
+
+    class Restricted(ScriptedMatcher):
+        async def request_purpose(self, *args):
+            return RequestPurpose.INFORMATION_ONLY
+
+    restricted = _run(Restricted(act=NEW, qwen_intent=QWEN_READ))
+    assert "decisionModelAbstained" not in restricted.timingMs
+
+
+def test_direct_none_marker_and_clarification(monkeypatch, _isolate):
+    class Direct(ScriptedMatcher):
+        async def choose_luna(self, *args, **kwargs):
+            return self.distribution
+
+    matcher = Direct(act=NEW, qwen_intent=QWEN_READ)
+    matcher.distribution = {NONE_KEY: .8, "ORDER_LIST": .2}
+    result = _run(matcher)
+    assert result.timingMs["decisionModelAbstained"] == 1
+    matcher.distribution = {CLARIFY_KEY: .8, "ORDER_LIST": .2}
+    result = _run(matcher)
+    assert result.requiresConfirmation
+    assert "decisionModelAbstained" not in result.timingMs
 
 
 @pytest.mark.parametrize("which,hint,wanted,confirmation", [

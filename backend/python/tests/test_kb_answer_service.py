@@ -256,7 +256,7 @@ def test_default_cloud_routes_and_checks_actual_model(monkeypatch):
     monkeypatch.setattr(llm_router, 'call_chain', call)
     monkeypatch.setattr(service, 'assert_model_allowed', lambda p, m: checked.append((p, m)))
     reply = run(service.configured_chat('system', 'user'))
-    assert seen == {'slot': llm_router.SLOT.CHAT, 'chain': ['aliyun_a_vl', 'aliyun_c_vl'], 'timeout': 25, 'total_timeout': 45}
+    assert seen == {'slot': llm_router.SLOT.CHAT, 'chain': ['aliyun_a_vl', 'aliyun_c_vl', 'aliyun_b_vl'], 'ordered_accounts': True, 'timeout': 25, 'total_timeout': 45}
     assert checked == [('aliyun_a_vl', 'kimi-k3.1-pro')]
     assert (reply.provider, reply.model, reply.input_tokens, reply.output_tokens) == ('aliyun_a_vl', 'kimi-k3.1-pro', 3, 4)
 
@@ -383,3 +383,53 @@ def test_endpoint_logs_no_hits_distinctly(monkeypatch, caplog):
     assert len(lines) == 1 and "私密问题" not in lines[0]
     record = json.loads(lines[0].removeprefix("kb_answer_result "))
     assert record["outcome"] == "no_hits" and record["reason"] == "no_hits"
+
+
+def test_cloud_falls_back_to_allowed_b_after_a_and_c(monkeypatch, egress_as_factory_request):
+    from datetime import date
+
+    import httpx
+    from common import llm_router, ai_level_context
+
+    monkeypatch.setattr(llm_router, "_today", lambda: date(2026, 12, 7))
+    # Deliberately reverse the router pool: the KB account order must still win.
+    monkeypatch.setattr(llm_router, "SLOT_MODELS", {llm_router.SLOT.CHAT: [
+        ("aliyun_b_vl", "deepseek-v4.1-flash"),
+        ("aliyun_c_vl", "kimi-k3.1-pro"),
+        ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ]})
+    monkeypatch.setattr(ai_level_context, "configured_chain", lambda slot: None)
+    monkeypatch.setattr(llm_router, "_provider_config", lambda account: ("https://example.invalid/" + account, "stub"))
+    monkeypatch.setattr(llm_router, "_cb_should_skip", lambda key: False)
+    monkeypatch.setattr(llm_router, "_quota_should_skip", lambda key: False)
+    monkeypatch.setattr(llm_router, "_quota_record_exhausted", lambda key: None)
+    monkeypatch.setattr(llm_router, "_cb_record_failure", lambda key: None)
+    monkeypatch.setattr(llm_router, "_cb_record_success", lambda key: None)
+    monkeypatch.setattr(llm_router, "_log_cache_and_record_budget", lambda *args: None)
+    attempted = []
+
+    class StubClient:
+        async def post(self, url, **kwargs):
+            account = url.split("/")[-3]
+            attempted.append(account)
+            if account != "aliyun_b_vl":
+                return httpx.Response(403, json={"error": {"code": "insufficient_quota"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "依据知识库条目回答[101]。"}, "finish_reason": "stop"}]})
+
+    monkeypatch.setattr(llm_router, "_client_for", lambda account: StubClient())
+    reply = run(service.cloud_chat("system", "user"))
+    assert attempted == ["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"]
+    assert (reply.provider, reply.model) == ("aliyun_b_vl", "deepseek-v4.1-flash")
+
+
+@pytest.mark.parametrize("model", ["qwen3.8-flash", "decision-model-preview"])
+def test_cloud_rejects_forbidden_model_even_if_b_reports_it(monkeypatch, model):
+    from common import llm_router
+    holder = {}
+    monkeypatch.setattr(llm_router, "begin_served_capture", lambda: holder)
+    async def call(*args, **kwargs):
+        holder["served_by"] = "aliyun_b_vl/" + model
+        return {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}]}
+    monkeypatch.setattr(llm_router, "call_chain", call)
+    with pytest.raises(ValueError):
+        run(service.cloud_chat("system", "user"))
