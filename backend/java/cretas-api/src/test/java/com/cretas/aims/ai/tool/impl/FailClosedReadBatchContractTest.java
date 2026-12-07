@@ -78,16 +78,21 @@ class FailClosedReadBatchContractTest {
         var repo = mock(QualityInspectionRepository.class);
         ReflectionTestUtils.setField(tool, "qualityInspectionRepository", repo);
         execute(tool, "{}");
-        verify(repo).findByFactoryIdAndDateRange("F006", LocalDate.now(), LocalDate.now());
+        var start = org.mockito.ArgumentCaptor.forClass(LocalDate.class);
+        var end = org.mockito.ArgumentCaptor.forClass(LocalDate.class);
+        verify(repo).findByFactoryIdAndDateRange(eq("F006"), start.capture(), end.capture());
+        assertThat(start.getValue()).isEqualTo(end.getValue());
         execute(tool, "{\"period\":\"\"}");
-        verify(repo, times(2)).findByFactoryIdAndDateRange("F006", LocalDate.now(), LocalDate.now());
+        verify(repo, times(2)).findByFactoryIdAndDateRange(eq("F006"), start.capture(), end.capture());
+        assertThat(start.getValue()).isEqualTo(end.getValue());
         assertThat(((Map<?, ?>) tool.getParametersSchema().get("properties")).containsKey("productTypeId")).isFalse();
         execute(tool, "{\"startDate\":\"2026-11-01\",\"endDate\":\"2026-11-10\"}");
         verify(repo).findByFactoryIdAndDateRange("F006", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10));
         clearInvocations(repo);
-        for (String args : List.of("{\"productTypeId\":\"P1\"}", "{\"period\":\"bad\"}", "{\"period\":\"custom\",\"dateFrom\":\"bad\"}"))
+        for (String args : List.of("{\"productTypeId\":\"P1\"}", "{\"productId\":\"P1\"}", "{\"period\":\"custom\"}", "{\"period\":\"bad\"}", "{\"period\":\"custom\",\"dateFrom\":\"bad\"}"))
             assertThat(execute(tool, args)).contains("NEED_MORE_INFO");
         verifyNoInteractions(repo);
+        assertThat(((Map<?, ?>) new ReportProductionTool().getParametersSchema().get("properties")).containsKey("productionLineId")).isFalse();
         for (String key : List.of("dateFrom", "dateTo", "startDate", "endDate")) {
             assertThat(execute(tool, "{\"" + key + "\":\"2026-11-01\"}")).contains("NEED_MORE_INFO");
             verifyNoInteractions(repo);
@@ -141,5 +146,18 @@ class FailClosedReadBatchContractTest {
         dispatch.executeWithTool(tool, "F006", IntentExecuteRequest.builder().userInput(input).build(), intent,
                 1L, "factory_super_admin", IntentMatchResult.builder().preprocessedQuery(preprocessor.preprocessRulesOnly(input)).build());
         verify(service).getProductionReport("F006", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10));
+
+        var quality = new QualityStatsQueryTool();
+        var repo = mock(QualityInspectionRepository.class);
+        ReflectionTestUtils.setField(quality, "objectMapper", mapper);
+        ReflectionTestUtils.setField(quality, "qualityInspectionRepository", repo);
+        var pq = preprocessor.preprocessRulesOnly("这个产品的质检情况");
+        pq.setResolvedReferences(Map.of("这个产品", com.cretas.aims.dto.ai.PreprocessedQuery.ResolvedReference.of("PRODUCT", "P1", "产品", "这个产品")));
+        var qualityIntent = AIIntentConfig.builder().intentCode("QUALITY_STATS_QUERY").intentCategory("QUALITY")
+                .intentName("QUALITY_STATS_QUERY").toolName(quality.getToolName()).build();
+        var response = dispatch.executeWithTool(quality, "F006", IntentExecuteRequest.builder().userInput("这个产品的质检情况").build(), qualityIntent,
+                1L, "factory_super_admin", IntentMatchResult.builder().preprocessedQuery(pq).build());
+        assertThat(mapper.writeValueAsString(response)).contains("不支持指定的筛选条件");
+        verifyNoInteractions(repo);
     }
 }

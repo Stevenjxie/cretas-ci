@@ -193,6 +193,15 @@ class ReadTurnParameterEntryContractTest {
     @EnumSource(Entry.class)
     void exactReceiptReadStillRetriesAndRunsD7WithoutCaching(Entry entry) throws Exception {
         Harness h = new Harness(entry);
+        DashScopeClient extractionClient = mock(DashScopeClient.class);
+        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(extractionClient.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+        when(extractionClient.hasToolCalls(extraction)).thenReturn(true);
+        when(extractionClient.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
+        ReflectionTestUtils.setField(h.dispatch, "dashScopeClient", extractionClient);
+        var extractionSchema = new HashMap<String, Object>(h.materialTool.getParametersSchema());
+        extractionSchema.put("required", List.of("batchNumber"));
+        org.mockito.Mockito.doReturn(extractionSchema).when(h.materialTool).getParametersSchema();
         String text = "今天入库的原料批次";
         h.recognize(text, h.materialBatches);
         var today = LocalDate.now();
@@ -216,6 +225,7 @@ class ReadTurnParameterEntryContractTest {
         when(h.redundancy.getCachedResult(eq(SESSION), eq("material_batch_query"), anyMap()))
                 .thenReturn(java.util.Optional.of("{\"success\":true,\"message\":\"旧的全量批次\"}"));
         var reply = h.say(text);
+        verify(extractionClient).chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any());
         assertThat(h.mapper.writeValueAsString(reply.getResultData())).contains("RECEIPT-TODAY");
         assertThat(reply.getMessage()).doesNotContain("旧的全量批次");
         verify(h.materialTool, times(2)).execute(any(), anyMap());
