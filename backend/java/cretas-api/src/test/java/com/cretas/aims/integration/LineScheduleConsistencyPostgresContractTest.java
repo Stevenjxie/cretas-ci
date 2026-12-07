@@ -97,6 +97,7 @@ class LineScheduleConsistencyPostgresContractTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 21);
     private static final String CONFLICT = "CONFLICT";
+    private static final String NOT_FOUND = "NOT_FOUND";
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
@@ -235,6 +236,37 @@ class LineScheduleConsistencyPostgresContractTest {
         LineScheduleDTO fresh = schedules.updateSchedule(factory, row, quantity(33, first.getVersion()));
         assertThat(fresh.getVersion()).isEqualTo(2L);
         assertThat(plannedQuantity(row)).isEqualTo(33);
+    }
+
+    /**
+     * B074 (12-07 线上 F006 9d53a4f0…): 排程所属的日调度计划已被软删 (deleted_at 有值, SchedulingPlan 带 @Where),
+     * PUT 不论带不带 status / 过期 version, 都在读计划懒代理时抛 jakarta EntityNotFoundException → 500「数据服务暂时不可用」。
+     * 应该按「这条排程不存在」拒绝 (业务 EntityNotFoundException → 404), 行不动; 同工厂活计划下的排程照常可改 (阳性对照)。
+     */
+    @Test
+    void scheduleOfASoftDeletedDayPlanIsNotFoundInsteadOfA500AndStaysUnchanged() {
+        String live = oneGeneratedRow();
+        String orphan = rowOfASoftDeletedDayPlan();
+        int qtyBefore = plannedQuantity(orphan);
+        long versionBefore = version(orphan);
+
+        for (Long sentVersion : new Long[] {999L, null, versionBefore}) {
+            String outcome = run(() -> schedules.updateSchedule(factory, orphan, quantity(77, sentVersion)).getId());
+            System.out.println("LSV_PG_SOFT_DELETED_PLAN version=" + sentVersion + " outcome=" + outcome);
+            assertThat(outcome).as("软删计划下的排程 (version=%s) 应按不存在拒绝, 不是持久化异常", sentVersion)
+                    .isEqualTo(NOT_FOUND);
+        }
+        // getSchedule 不带 @Transactional, 生产靠 OSIV 请求会话读懒关联; 这里用一个事务充当那个会话
+        String readOutcome = tx.execute(s -> run(() -> schedules.getSchedule(factory, orphan).getId()));
+        assertThat(readOutcome).isEqualTo(NOT_FOUND);
+        assertThat(plannedQuantity(orphan)).isEqualTo(qtyBefore);
+        assertThat(version(orphan)).isEqualTo(versionBefore);
+
+        // 阳性对照: 活计划下的排程, 过期 version 仍是 409 排程冲突且不写; 正确 version 照常写
+        assertThat(run(() -> schedules.updateSchedule(factory, live, quantity(44, 999L)).getId())).isEqualTo(CONFLICT);
+        assertThat(version(live)).isZero();
+        assertThat(schedules.updateSchedule(factory, live, quantity(44, 0L)).getVersion()).isEqualTo(1L);
+        assertThat(plannedQuantity(live)).isEqualTo(44);
     }
 
     // ==================== 2. 生成排程锁生产计划 ====================
@@ -516,6 +548,16 @@ class LineScheduleConsistencyPostgresContractTest {
         return jdbc.queryForObject("select id from line_schedules where plan_id = ?", String.class, plan.getId());
     }
 
+    /** 产品 B 在另一天 (日计划按 工厂+日期 唯一) 生成一条排程, 再把它的日调度计划软删 (同线上 9d53a4f0… 的状态)。 */
+    private String rowOfASoftDeletedDayPlan() {
+        GenerateScheduleRequest req = generateFor("B");
+        req.setPlanDate(DAY.plusDays(1));
+        SchedulingPlanDTO plan = generator.generate(factory, req, 2L);
+        assertThat(jdbc.update("update scheduling_plans set deleted_at = now() where id = ? and factory_id = ?",
+                plan.getId(), factory)).isEqualTo(1);
+        return jdbc.queryForObject("select id from line_schedules where plan_id = ?", String.class, plan.getId());
+    }
+
     private String dayPlanIdOf(String rowId) {
         return jdbc.queryForObject("select plan_id from line_schedules where id = ?", String.class, rowId);
     }
@@ -630,6 +672,8 @@ class LineScheduleConsistencyPostgresContractTest {
             return body.get();
         } catch (BusinessException e) {
             return String.valueOf(e.getCode());
+        } catch (com.cretas.aims.exception.EntityNotFoundException e) {
+            return NOT_FOUND; // 全局处理器 → 404
         } catch (RuntimeException e) {
             if (GlobalExceptionHandler.isLineScheduleConflict(e)) {
                 // 真实抛出的异常交给真实的全局处理器: 用户看到的是 409 + 中文一句, 不是 500 / 通用提示
