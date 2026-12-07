@@ -83,7 +83,7 @@ public class DashScopeClient {
     public ChatCompletionResponse chatCompletionWithTools(
             List<ChatMessage> messages,
             List<Tool> tools,
-            String toolChoice) {
+            Object toolChoice) {
         return delegate.chatCompletionWithTools(messages, tools, toolChoice);
     }
 
@@ -92,6 +92,11 @@ public class DashScopeClient {
             String userInput,
             List<Tool> tools) {
         return delegate.chatWithTools(systemPrompt, userInput, tools);
+    }
+
+    public ChatCompletionResponse chatWithTools(
+            String systemPrompt, String userInput, List<Tool> tools, Object toolChoice) {
+        return delegate.chatWithTools(systemPrompt, userInput, tools, toolChoice);
     }
 
     public boolean hasToolCalls(ChatCompletionResponse response) {

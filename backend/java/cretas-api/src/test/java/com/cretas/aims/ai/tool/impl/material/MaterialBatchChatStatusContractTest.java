@@ -115,7 +115,7 @@ class MaterialBatchChatStatusContractTest {
 
         llm = mock(DashScopeClient.class);
         var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(extraction);
         when(llm.hasToolCalls(extraction)).thenReturn(true);
         when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
         ToolRegistry registry = mock(ToolRegistry.class);
@@ -157,7 +157,7 @@ class MaterialBatchChatStatusContractTest {
         assertThat(statuses(data)).isNotEmpty().containsOnly(expected.name());
         assertThat(data.get("queryConditions")).isEqualTo(Map.of("status", expected.name()));
         // 名称由模型抽取，状态仍由工具词表校验。
-        verify(llm).chatWithTools(anyString(), anyString(), anyList());
+        verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
     }
 
     @Test

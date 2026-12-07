@@ -59,7 +59,7 @@ class MaterialBatchExtractionContractTest {
 
     private void returns(String json) {
         var response = mock(ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
         when(llm.hasToolCalls(response)).thenReturn(true);
         when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("call", "extract_parameters", json));
     }
@@ -75,7 +75,7 @@ class MaterialBatchExtractionContractTest {
         returns("{\"materialName\":\"火星牛肉\"}");
         var result = run("查询火星牛肉的原料批次");
         assertThat(result.getStatus()).isEqualTo("SUCCESS");
-        verify(llm).chatWithTools(anyString(), anyString(), anyList());
+        verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
         verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "火星牛肉".equals(p.getKeyword())), any(MaterialBatchListFilter.class));
         assertThat(String.valueOf(result.getResultData())).contains("火星牛肉");
         assertThat(new ResultFormatterServiceImpl().format(result)).contains("没有找到名为 火星牛肉 的原料批次（0 条）");
@@ -83,12 +83,45 @@ class MaterialBatchExtractionContractTest {
 
     @Test void explicitAllUsesUnfilteredList() throws Exception {
         returns("{}");
-        run("列出所有原料批次");
+        run("查询原料批次");
         verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null), eq(MaterialBatchListFilter.NONE));
     }
 
+    @Test void forcedExtractionWithoutToolCallNeverQueries() throws Exception {
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
+        var result = run("查询原料批次");
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.getMessage()).contains("无法识别", "未执行查询");
+        verify(llm).chatWithTools(anyString(), anyString(), anyList(), eq(
+                Map.of("type", "function", "function", Map.of("name", "extract_parameters"))));
+        verifyNoInteractions(batches);
+    }
+
+    @Test void filteredScopeWithoutUsableConditionNeverQueries() throws Exception {
+        returns("{\"queryScope\":\"FILTERED\"}");
+        var result = run("查询有条件的原料批次");
+        assertThat(result.getMessage()).contains("条件无法识别");
+        verifyNoInteractions(batches);
+    }
+
+    @Test void allScopeUsesUnfilteredList() throws Exception {
+        returns("{\"queryScope\":\"ALL\"}");
+        run("查询原料批次");
+        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null), eq(MaterialBatchListFilter.NONE));
+    }
+
+    @Test void zeroResultNamesBothNameAndStatus() {
+        var response = IntentExecuteResponse.builder().status("SUCCESS").intentCode("MATERIAL_BATCH_QUERY")
+                .resultData(Map.of("content", List.of(), "totalElements", 0,
+                        "queryConditions", Map.of("materialName", "青豆", "status", "EXPIRED"),
+                        "appliedStatusFilter", Map.of("code", "EXPIRED", "label", "已过期"))).build();
+        assertThat(new ResultFormatterServiceImpl().format(response))
+                .isEqualTo("没有找到名为 青豆、状态为 已过期 的原料批次（0 条）");
+    }
+
     @Test void extractionFailureNeverQueries() throws Exception {
-        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenThrow(new RuntimeException("timeout"));
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenThrow(new RuntimeException("timeout"));
         var result = run("查询火星牛肉的原料批次");
         assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
         verifyNoInteractions(batches);
@@ -107,14 +140,26 @@ class MaterialBatchExtractionContractTest {
         assertThat(String.valueOf(result.getResultData())).contains("B1", "B2");
     }
 
-    @Test void duplicateNamesUseKeywordWithoutGuessingAnId() throws Exception {
+    @Test void duplicateExtractedNamesAskForOneMaterial() throws Exception {
         when(directory.findMaterialRows("F006")).thenReturn(Arrays.asList(
                 new Object[]{"M1", "青豆", "M001", "肉类", "kg", true},
                 new Object[]{"M2", "青豆", "M002", "肉类", "kg", true}));
         returns("{\"materialName\":\"青豆\"}");
-        run("查询青豆的原料批次");
-        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "青豆".equals(p.getKeyword())),
-                argThat(f -> f.materialTypeId() == null));
+        var result = run("查询青豆的原料批次");
+        assertThat(String.valueOf(result.getResultData())).contains("青豆");
+        assertThat(new ResultFormatterServiceImpl().format(result)).contains("请选一个原料");
+        verifyNoInteractions(batches);
+    }
+
+    @Test void duplicateNamedReadTargetsAskForOneMaterial() throws Exception {
+        when(directory.findMaterialRows("F006")).thenReturn(Arrays.asList(
+                new Object[]{"M1", "青豆", "M001", "肉类", "kg", true},
+                new Object[]{"M2", "青豆", "M002", "肉类", "kg", true}));
+        returns("{}");
+        var result = run("查询青豆的原料批次");
+        assertThat(String.valueOf(result.getResultData())).contains("青豆");
+        assertThat(new ResultFormatterServiceImpl().format(result)).contains("请选一个原料");
+        verifyNoInteractions(batches);
     }
 
     @Test void missingOrInventedModelResultCannotBroadenQuery() throws Exception {
@@ -167,6 +212,6 @@ class MaterialBatchExtractionContractTest {
                 .userInput("查询原料批次").context(Map.of()).build(), intent, 1L, "operator", null);
         assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
         verifyNoInteractions(batches);
-        verify(llm, never()).chatWithTools(anyString(), anyString(), anyList());
+        verify(llm, never()).chatWithTools(anyString(), anyString(), anyList(), any());
     }
 }

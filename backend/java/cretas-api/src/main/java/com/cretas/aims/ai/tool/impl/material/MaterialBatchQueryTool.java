@@ -103,6 +103,9 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
 
         Map<String, Object> properties = new HashMap<>();
 
+        properties.put("queryScope", Map.of("type", "string", "enum", List.of("ALL", "FILTERED"),
+                "description", "ALL only when the user explicitly asks for all or gives no condition; otherwise FILTERED"));
+
         // batchNumber: 批次号（可选）
         Map<String, Object> batchNumber = new HashMap<>();
         batchNumber.put("type", "string");
@@ -206,7 +209,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
                 }
                 if (!query.targets().isEmpty()) {
                     named = query.targets().get(0);
-                    if (query.archive()) {
+                    if (query.archive() && named.status() != FactoryEntityResolver.Status.MULTIPLE) {
                         return SameNameMatches.archiveResult("物料", named, matchesOf(named));
                     }
                     materialName = named.query();
@@ -216,14 +219,18 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         if (named != null) {
             if (named.status() == FactoryEntityResolver.Status.UNIQUE) {
                 materialTypeId = named.unique().orElseThrow().id();
-            } else if (named.status() == FactoryEntityResolver.Status.MULTIPLE && materialName == null) {
+            } else if (named.status() == FactoryEntityResolver.Status.MULTIPLE) {
                 Map<String, Object> result = new LinkedHashMap<>();
                 if (!SameNameMatches.annotateSuggestions(result, "原料", named)) {
                     SameNameMatches.annotate(result, "原料", named, matchesOf(named));
                 }
                 result.put("data", Map.of("materialName", named.query(), "matchCount", named.matches().size(),
                         "suggestionCount", named.suggestions().size()));
-                result.put("message", SameNameMatches.reply(result));
+                String clarification = SameNameMatches.reply(result) + "\n请选一个原料。";
+                @SuppressWarnings("unchecked")
+                Map<String, Object> marker = (Map<String, Object>) result.get(SameNameMatches.KEY);
+                marker.put("clarification", clarification);
+                result.put("message", clarification);
                 return result;
             }
         }
@@ -235,6 +242,13 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // 解析日期参数
         LocalDate startDate = parseDate(startDateStr);
         LocalDate endDate = parseDate(endDateStr);
+        if ("FILTERED".equals(params.get("queryScope"))
+                && (materialName == null || materialName.isBlank())
+                && (materialTypeId == null || materialTypeId.isBlank())
+                && (batchNumber == null || batchNumber.isBlank())
+                && (status == null || status.isBlank()) && startDate == null && endDate == null) {
+            throw new com.cretas.aims.exception.BusinessException(400, "查询条件无法识别，请重新描述条件。");
+        }
         if (startDate != null || endDate != null) {
             log.info("日期过滤条件: {} ~ {}", startDate, endDate);
         }
@@ -276,7 +290,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();
         if (batchNumber != null) queryConditions.put("batchNumber", batchNumber);
-        if (materialTypeId != null) queryConditions.put("materialTypeId", materialTypeId);
+        if (materialTypeId != null && (materialName == null || explicitTypeAndName)) queryConditions.put("materialTypeId", materialTypeId);
         if (materialName != null) queryConditions.put("materialName", materialName);
         if (status != null) queryConditions.put("status", status);
         if (startDate != null) queryConditions.put("startDate", startDate.toString());

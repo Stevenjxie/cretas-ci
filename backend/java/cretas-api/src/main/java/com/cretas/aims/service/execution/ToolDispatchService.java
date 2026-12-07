@@ -885,7 +885,8 @@ public class ToolDispatchService {
                         .executedAt(LocalDateTime.now()).build();
             }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
-            if (!llmExtractedParams.isEmpty() && isFollowUpConfirmation(request)) {
+            if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
+                    || "material_batch_query".equals(tool.getToolName()))) {
                 // 追问确认按钮带来的参数是用户在按钮上看见并点了的 (「领用 30 公斤」);
                 // 补缺参时 LLM 从原话「再加十公斤」里读出的 10 不许把它改掉。
                 llmExtractedParams.keySet().removeIf(key -> params.get(key) != null
@@ -897,8 +898,12 @@ public class ToolDispatchService {
 
                 // 2.9. 从 LLM 提取结果中学习规则（异步）
                 try {
-                    parameterExtractionLearningService.learnFromLLMExtraction(
-                            factoryId, intent.getIntentCode(), userInputToUse, llmExtractedParams);
+                    Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
+                    if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
+                    if (!learnableParams.isEmpty()) {
+                        parameterExtractionLearningService.learnFromLLMExtraction(
+                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
+                    }
                 } catch (Exception e) {
                     log.warn("参数提取规则学习失败: {}", e.getMessage());
                 }
@@ -2812,8 +2817,10 @@ public class ToolDispatchService {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 return extractedParams;
             }
-            ChatCompletionResponse response = dashScopeClient.chatWithTools(
-                    redacted.text(0), redacted.text(1), List.of(extractionTool));
+            ChatCompletionResponse response = strictMaterial
+                    ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
+                            Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
+                    : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
 
             if (dashScopeClient.hasToolCalls(response)) {
                 ToolCall toolCall = dashScopeClient.getFirstToolCall(response);
@@ -2834,6 +2841,10 @@ public class ToolDispatchService {
                                     && (userInput == null || !userInput.contains(id))) {
                                 raw.remove("materialTypeId");
                             }
+                            Object queryScope = strictMaterial ? raw.remove("queryScope") : null;
+                            if (queryScope != null && !List.of("ALL", "FILTERED").contains(queryScope)) {
+                                throw new MaterialParameterExtractionException();
+                            }
                             // LLM 给的数字 / 备注必须在用户原话或上下文里落得了地, 否则丢掉 (参数保持缺失,
                             // 必填的由工具走 NEED_MORE_INFO 追问)。规则只有一份, 见 LlmParameterGrounding。
                             LlmParameterGrounding.Result grounded = LlmParameterGrounding.ground(
@@ -2843,6 +2854,7 @@ public class ToolDispatchService {
                                 throw new MaterialParameterExtractionException();
                             }
                             extractedParams.putAll(grounded.accepted());
+                            if (queryScope != null) extractedParams.put("queryScope", queryScope);
                             extractedSuccessfully = true;
                             if (!grounded.dropped().isEmpty()) {
                                 log.info("LLM 参数未落地, 已丢弃: tool={}, dropped={}",
