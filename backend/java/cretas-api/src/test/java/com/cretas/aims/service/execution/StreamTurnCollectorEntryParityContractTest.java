@@ -953,9 +953,11 @@ class StreamTurnCollectorEntryParityContractTest {
                 .count()).as("也没被改").isZero();
         assertThat(execute.shown.getSessionId()).isNotEqualTo(APP_SESSION);
         assertThat(execute.shown.getStatus()).as("当成独立一问回答").isEqualTo("COMPLETED");
-        // App 流式不带 sessionId 是另一份入口契约 (接上最近会话): 这里只钉 /execute 的独立一问不被接走
+        // App 流式不带 sessionId 建立新会话; 显式查新 ID 是仪器活着的阳性对照。
         assertThat(invocationsOf(runs.get(Entry.STREAM).memoryRepository, "findLatestActiveByFactoryIdAndUserId"))
-                .as("阳性对照: App 流式不带 sessionId 会去接最近会话 (仪器是活的)").isPositive();
+                .as("App 流式不接最近会话").isZero();
+        assertThat(invocationsOf(runs.get(Entry.STREAM).memoryRepository, "findBySessionId"))
+                .as("App 流式建立新会话").isPositive();
     }
 
     @Test
