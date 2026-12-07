@@ -29,12 +29,14 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from common.llm_router import is_complete_finish_reason
+from smartbi.agent.insight_text import dashboard_text
 from smartbi.agent.orchestrator import (
     AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM, compact_data_summary,
     is_unverified_numeric_text,
 )
 from smartbi.api.gold_reads import _apply_rbac_strip
-from smartbi.config import get_pg_pool, get_settings
+from smartbi.config import get_cretas_pool, get_pg_pool, get_settings
+from smartbi_compat.tenant import get_tenant_type
 from common.smartbi_analysis_cache import analysis_result, normalize_question, request_scope, result_key
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 from smartbi.services.insights.answer_language import MESSAGES
@@ -51,8 +53,10 @@ def require_agent_layer() -> None:
 
 DEFAULT_QUESTION = "给我这段时间的经营分析建议，重点关注营业额、门店表现和折扣结构。"
 OPERATIONS_QUESTION = "给我这段时间的经营分析建议，重点关注订单量和门店运营。"
+FACTORY_QUESTION = "请根据所选区间实际可用的销售数据给出经营分析建议。"
+FACTORY_OPERATIONS_QUESTION = "请根据所选区间有记录的订单给出经营分析建议。"
 PRICE_VIEW_HEADER = "X-SmartBI-Price-View"
-PROMPT_VERSION = "dashboard-executive-insight-v2"
+PROMPT_VERSION = "dashboard-executive-insight-v3"
 MODEL_VERSION = "insights-routing-v1"
 
 # POS sales visibility does not grant access to Gold's separate cost/profit facts.
@@ -67,11 +71,28 @@ def _price_visible(request: Request) -> bool:
             and request.headers.get(PRICE_VIEW_HEADER) == "true")
 
 
-def _scope_data(data: dict, price_visible: bool) -> dict:
+async def _is_restaurant(factory_id: str) -> bool:
+    pool = await get_cretas_pool()
+    if pool is not None:
+        async with pool.acquire() as conn:
+            try:
+                return (await get_tenant_type(factory_id, conn)).is_restaurant_tenant
+            except ValueError:
+                logger.warning("Dashboard insight tenant type unverified for %s", factory_id)
+    return False
+
+
+def _scope_data(data: dict, price_visible: bool, restaurant: bool, period) -> dict:
     fields = _OPERATIONAL_FIELDS + _SALES_FIELDS
     finance = {key: data["finance"][key] for key in fields if key in data["finance"]}
+    start, end = period
+    coverage = {"window_days": (end - start).days + 1, "data_days": finance.get("day_count") or 0,
+                "restaurant": restaurant}
+    if not restaurant:
+        finance.pop("store_count", None)
+        finance.pop("top_stores", None)
     if price_visible:
-        return {**data, "finance": finance}
+        return {**data, "finance": finance, "coverage": coverage}
 
     # Omit ranked rows whose ordering is itself price information, then use the
     # Gold finance-summary mask on the remaining aggregate fields.
@@ -81,16 +102,17 @@ def _scope_data(data: dict, price_visible: bool) -> dict:
         "finance": {key: value for key, value in stripped.items() if value is not None},
         "top_products": [],
         "discount_breakdown": [],
+        "coverage": coverage,
     }
 
 
-def _question(question: Optional[str], price_visible: bool) -> str:
+def _question(question: Optional[str], price_visible: bool, restaurant: bool) -> str:
     if question and len(normalize_question(question)) > 500:
         raise HTTPException(status_code=400, detail="question too long (max 500 chars)")
     if price_visible:
-        return normalize_question(question or DEFAULT_QUESTION)
+        return normalize_question(question or (DEFAULT_QUESTION if restaurant else FACTORY_QUESTION))
     if not question or is_unverified_numeric_text(question):
-        return OPERATIONS_QUESTION
+        return OPERATIONS_QUESTION if restaurant else FACTORY_OPERATIONS_QUESTION
     return normalize_question(question)
 
 
@@ -134,12 +156,13 @@ async def get_insights_custom(
         raise HTTPException(status_code=400, detail="start_date > end_date")
 
     price_visible = _price_visible(request)
-    q = _question(question, price_visible)
 
     settings = get_settings()
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="LLM not configured")
 
+    restaurant = await _is_restaurant(factory_id)
+    q = _question(question, price_visible, restaurant)
     pool = await get_pg_pool()
     orch = AgentOrchestrator(
         pool=pool,
@@ -148,17 +171,19 @@ async def get_insights_custom(
         llm_model=settings.llm_insight_model,
         price_visible=price_visible,
         locale=request_ai_locale(request),
+        restaurant=restaurant,
     )
     cache_scope = _dashboard_cache_scope(request)
     started = monotonic()
     period = start, end
-    data = _scope_data(await orch._gather_data(factory_id, period), price_visible)
+    data = _scope_data(await orch._gather_data(factory_id, period), price_visible, restaurant, period)
     async with analysis_result(
         _cache_key(cache_scope, price_visible, q, period, data, settings.llm_insight_model),
     ) as cached:
         if cached.entry.hit:
             budget = await orch._budget.check_budget(factory_id)
-            result = InsightResponse(cached.entry.value["answer"], "cache", 0, budget.tokens_used,
+            result = InsightResponse(dashboard_text(cached.entry.value["answer"], data["coverage"], orch.locale),
+                                     "cache", 0, budget.tokens_used,
                                      budget.tokens_cap, int((monotonic() - started) * 1000), data_summary=data)
         else:
             result = await orch.answer_insight(factory_id, q, period, current_data=data)
@@ -178,10 +203,7 @@ async def get_insights_custom_stream(
     end_date: str = Query(..., description="YYYY-MM-DD inclusive"),
     question: Optional[str] = Query(None, description="User question; defaults to general insight prompt"),
 ):
-    """SSE streaming variant of /custom. Same tenant/budget/cache rules but
-    yields LLM tokens progressively so the frontend can render insights
-    character-by-character. First byte typically lands in 2-3s (vs 5-10s
-    full-response cold start)."""
+    """SSE variant of /custom. Send status first, then validated plain text."""
     factory_id = getattr(request.state, "factory_id", None)
     if not factory_id:
         raise HTTPException(status_code=401, detail="tenant context not set")
@@ -192,13 +214,14 @@ async def get_insights_custom_stream(
         raise HTTPException(status_code=400, detail="start_date > end_date")
 
     price_visible = _price_visible(request)
-    q = _question(question, price_visible)
     locale = request_ai_locale(request)
 
     settings = get_settings()
     if not settings.llm_api_key:
         raise HTTPException(status_code=503, detail="LLM not configured")
 
+    restaurant = await _is_restaurant(factory_id)
+    q = _question(question, price_visible, restaurant)
     pool = await get_pg_pool()
     orch = AgentOrchestrator(
         pool=pool,
@@ -207,6 +230,7 @@ async def get_insights_custom_stream(
         llm_model=settings.llm_insight_model,
         price_visible=price_visible,
         locale=locale,
+        restaurant=restaurant,
     )
 
     async def event_generator():
@@ -214,7 +238,7 @@ async def get_insights_custom_stream(
             cache_scope = _dashboard_cache_scope(request)
             started = monotonic()
             period = start, end
-            data = _scope_data(await orch._gather_data(factory_id, period), price_visible)
+            data = _scope_data(await orch._gather_data(factory_id, period), price_visible, restaurant, period)
             async with analysis_result(
                 _cache_key(cache_scope, price_visible, q, period, data, settings.llm_insight_model),
             ) as cached:
@@ -224,7 +248,7 @@ async def get_insights_custom_stream(
                         {"type": "meta", "source": "cache", "tokens_used_today": budget.tokens_used,
                          "tokens_cap": budget.tokens_cap, "data_summary_compact": compact_data_summary(data),
                          **cached.response_fields},
-                        {"type": "delta", "text": cached.entry.value["answer"]},
+                        {"type": "delta", "text": dashboard_text(cached.entry.value["answer"], data["coverage"], locale)},
                         {"type": "done", "tokens": 0, "elapsed_ms": int((monotonic() - started) * 1000),
                          **cached.response_fields},
                     ]

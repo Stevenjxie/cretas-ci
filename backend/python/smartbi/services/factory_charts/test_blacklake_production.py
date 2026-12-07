@@ -304,7 +304,7 @@ _QUESTIONS = [
 _METRICS = (
     "每日良品量", "良品量最多的产品", "没有成品入库/出料记录", "各工序良品量",
     "各工序不良数量", "各工序不良率", "每日不良率", "没有成品入库/出料记录",
-    "成品入库不良数量最多的日期", "没有成品入库/出料记录", "出成率", "单位成本",
+    "成品入库不良数量有记录的全部为 0", "没有成品入库/出料记录", "出成率", "单位成本",
 )
 _FAMILIES = ("finished.good", "finished.ranking", "", "process.good", "process.defects",
              "process.defect_rate", "finished.defect_rate", "", "finished.defects", "", "", "")
@@ -378,10 +378,12 @@ async def test_blacklake_question_answers_at_http_entry(blacklake_app, monkeypat
         6: ("共 10 个分项，5 项有不良", "砍排修油 2.233%", "砍排修油 3.907%",
             "另有 1 项没有可用的报工数据，未计入「为 0」。", "其余 4 项为 0。"),
         7: ("2 项有不良", "2026-11-18 7.407%", "2026-11-19 12.5%", "其余 5 项为 0。"),
-        9: ("2026-11-12、2026-11-13", "0 盒"),
+        9: ("按盒计", "共 2 天"),
     }
     for text in checks.get(n, ()):
         assert text in answer
+    if n == 9:
+        assert all(day not in answer for day in ("2026-11-12", "2026-11-13"))
     if n in {5, 6}:
         # Zero and no-data entries are counted, never listed by name.
         assert "贴盒签" not in answer
@@ -494,7 +496,10 @@ async def test_offline_dispatch_snapshot_replay(blacklake_app):
                     reading = _expected_quantity(row["good"], row["unit"])
                     assert f"{row['product_name']} · {row['product_code']} {reading}" in unit_lines[row["unit"]]
             if n == 9:
-                assert "2026-11-12" in answer and "0 盒" in answer
+                box_days = [row["report_date"] for row in expected["warehouse_daily_nov"]
+                            if row["unit"] == "盒" and Decimal(str(row["good"])) > 0]
+                assert f"按盒计的成品入库不良数量有记录的全部为 0（共 {len(box_days)} 天）" in answer
+                assert all(day not in answer for day in box_days)
             results.append({"n": n, "after": answer, "pass": True})
             if n in {1, 2, 3, 4, 5, 6}:
                 preview[n] = data
