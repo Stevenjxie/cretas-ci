@@ -220,6 +220,80 @@ class CustomerSearchExtractionContractTest {
         verify(llm).chatWithTools(anyString(), anyString(), anyList());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"查询客户“甲”和“乙”的档案", "查询客户「甲」和「乙」的档案"})
+    void multipleQuotedArchiveNamesRequireClarificationWithoutModel(String input) {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput(input).build(), intent, 42L, "operator", null);
+        var data = mapper.valueToTree(result.getResultData());
+        assertThat(data.path("count").asInt(0)).isNotEqualTo(rows.size());
+        assertThat(data.toString()).doesNotContain("海桐", "远山");
+        verifyNoInteractions(llm(h));
+    }
+
+    @Test
+    void singleCharacterKeywordRequiresClarification() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        stubToolCalls(llm(h), "{\"keyword\":\"的\"}");
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询新世纪集团的客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void redactedCompanyKeywordRestoresAndFindsCustomer() throws Exception {
+        redactedCompanyExtraction(false);
+    }
+
+    @Test
+    void redactedCompanyListAllRequiresClarification() throws Exception {
+        redactedCompanyExtraction(true);
+    }
+
+    private void redactedCompanyExtraction(boolean listAll) throws Exception {
+        String company = "海桐食品有限公司";
+        String input = "查询客户：" + company;
+        var guard = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+        var sample = guard.texts("test", "F006", "", input);
+        String sent = sample.text(1);
+        assertThat(sent).isNotEqualTo(input).doesNotContain(company);
+        String token = sent.substring("查询客户：".length());
+        var answers = Map.of(sent, listAll ? "{\"listAll\":true}" : mapper.writeValueAsString(Map.of("keyword", token)));
+        var h = new IntentRetest1124EntryContractTest().harness();
+        ReflectionTestUtils.setField(h.toolDispatch, "llmEgressGuard", guard);
+        var llm = llm(h);
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(call -> {
+            String actual = call.getArgument(1);
+            assertThat(answers).containsKey(actual);
+            return response;
+        });
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        when(llm.getFirstToolCall(response)).thenAnswer(call -> ToolCall.of("call", "extract_parameters", answers.get(sent)));
+        var service = mock(CustomerService.class);
+        when(service.searchCustomersInActorScope(eq("F006"), any())).thenAnswer(call -> {
+            String keyword = call.getArgument(1);
+            return keyword == null ? rows : keyword.equals(company)
+                    ? List.of(CustomerDTO.builder().id("C3").name(company).customerCode("C-3").build()) : List.of();
+        });
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput(input).build(), intent, 42L, "operator", null);
+        if (listAll) {
+            assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+            verifyNoInteractions(service);
+        } else {
+            assertThat(result.getStatus()).isEqualTo("SUCCESS");
+            var data = mapper.valueToTree(result.getResultData());
+            assertThat(data.path("count").asInt()).isEqualTo(1);
+            assertThat(data.toString()).contains(company).doesNotContain("远山");
+            verify(service).searchCustomersInActorScope("F006", company);
+        }
+    }
+
     private DashScopeClient llm(StreamTurnCollectorEntryParityContractTest.Harness h) {
         return (DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
     }

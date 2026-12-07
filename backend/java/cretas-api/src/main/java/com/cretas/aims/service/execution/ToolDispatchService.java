@@ -2759,7 +2759,7 @@ public class ToolDispatchService {
     private static boolean customerKeywordGrounded(String keyword, String userInput) {
         if (userInput == null) return false;
         String key = FactoryEntityResolver.fullKey(keyword);
-        return key != null && !key.isBlank() && FactoryEntityResolver.fullKey(userInput).contains(key);
+        return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
     }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
@@ -2898,6 +2898,10 @@ public class ToolDispatchService {
                             // 非空但不在原话里 (模型编的) 算抽取失败; 全空白当作没给。
                             if (strictCustomer && raw.get("keyword") instanceof String kw && !kw.isBlank()
                                     && !customerKeywordGrounded(kw, userInput)) {
+                                throw new CustomerParameterExtractionException();
+                            }
+                            if (strictCustomer && Boolean.TRUE.equals(raw.get("listAll"))
+                                    && !java.util.Objects.equals(redacted.text(1), userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())

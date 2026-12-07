@@ -107,9 +107,13 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
         String keyword = getString(params, "keyword", "");
         boolean archiveInput = NamedReadQuery.hasArchiveTarget(input, NamedReadPhrases.Domain.CUSTOMER);
+        boolean suppliedKeyword = context.get("request") instanceof IntentExecuteRequest request
+                && request.getContext() != null && request.getContext().get("keyword") instanceof String supplied
+                && !supplied.isBlank();
+        boolean resolveInput = (archiveInput || !suppliedKeyword) && input != null && !input.isBlank();
         List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
-                keyword.isBlank() || archiveInput ? null : keyword);
-        if ((keyword.isBlank() || archiveInput) && input != null && !input.isBlank()) {
+                resolveInput || keyword.isBlank() ? null : keyword);
+        if (resolveInput) {
             var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
                     entityResolver.customerReadCatalog(customers));
             boolean archive = query.archive();
@@ -118,10 +122,12 @@ public class CustomerSearchTool extends AbstractBusinessTool {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
             }
-            if (targets.isEmpty() && !keyword.isBlank() && archiveInput) {
+            if (!keyword.isBlank() && !archiveInput) {
+                customers = customerService.searchCustomersInActorScope(factoryId, keyword);
+            } else if (targets.isEmpty() && !keyword.isBlank()) {
                 customers = customerService.searchCustomersInActorScope(factoryId, keyword);
             }
-            if (!targets.isEmpty()) {
+            if (!targets.isEmpty() && (keyword.isBlank() || archiveInput)) {
                 var named = targets.get(0);
                 if (archive || named.status() != FactoryEntityResolver.Status.UNIQUE) {
                     if (named.status() == FactoryEntityResolver.Status.MULTIPLE || !named.suggestions().isEmpty()) {
