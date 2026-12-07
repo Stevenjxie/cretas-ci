@@ -181,7 +181,8 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
                             {"role": "user", "content": user}],
                "temperature": 0.1, "max_tokens": 512}
     with llm_caller_context("kb_answer"), utterance_egress():
-        body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
+        body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"],
+                                ordered_accounts=True,
                                 timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
     provider, separator, model = served.get("served_by", "").partition("/")
     if route is not None and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", provider) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", model):
