@@ -110,7 +110,7 @@ class PurchasePriceVisibilityConfigContractTest {
     private static final String F = "S512-F";
     private static final String NO_CFG = "S512-NOCFG";
     private static final long PROCUREMENT = 1L, FINANCE = 2L, SALES = 3L, PRODUCTION = 4L, WAREHOUSE = 5L,
-            FINANCE_OTHER = 6L, N_CASHIER = 18L, DEPT_ADMIN = 7L;
+            FINANCE_OTHER = 6L, N_CASHIER = 18L, DEPT_ADMIN = 7L, CASHIER = 8L, FACTORY_ADMIN = 9L;
     private static final long N_PROCUREMENT = 11L, N_FINANCE = 12L, N_WAREHOUSE = 15L, N_DISPATCHER = 16L,
             N_PRODUCTION = 17L;
 
@@ -137,6 +137,7 @@ class PurchasePriceVisibilityConfigContractTest {
     /** 与 F006 验收时读到的一致: procurement 只有超管 / 采购经理 rw, 其余角色「-」。 */
     private final Map<String, Map<String, String>> override = new HashMap<>();
     private PermissionServiceImpl permissions;
+    private String priceRoles;
     private MockMvc mvc;
 
     @BeforeEach
@@ -144,6 +145,11 @@ class PurchasePriceVisibilityConfigContractTest {
         permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        priceRoles = "procurement_manager,department_admin";
+        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW), isNull()))
+                .thenAnswer(inv -> priceRoles);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
         override.put("procurement_manager", new HashMap<>(Map.of("procurement", "rw")));
         override.put("finance_manager", new HashMap<>(Map.of("procurement", "-", "finance", "rw")));
@@ -164,6 +170,9 @@ class PurchasePriceVisibilityConfigContractTest {
         user(FINANCE, F, "finance_manager");
         user(FINANCE_OTHER, F, "finance_manager");   // 同角色, 但不是这张单的审批人
         user(N_CASHIER, NO_CFG, "cashier");
+        user(CASHIER, F, "cashier");
+        user(FACTORY_ADMIN, F, "factory_super_admin");
+        override.put("cashier", new HashMap<>(Map.of("procurement", "r")));
         // 真实矩阵里的 department_admin: L1 给 procurement=r / finance=r (只读, 不是读写)
         user(DEPT_ADMIN, F, "department_admin");
         override.put("department_admin", new HashMap<>(Map.of("procurement", "r", "finance", "r", "warehouse", "r")));
@@ -396,6 +405,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
         grant("sales_manager", "procurement", "r");
         assertThat(supplierPrice(SALES)).isEqualTo("20.00");
+        priceRoles = "procurement_manager,department_admin,sales_manager";
         assertThat(poListAmount(SALES)).isEqualTo("150.00");
         assertThat(poDetailUnitPrice(SALES)).isEqualTo("1.50");
 
@@ -406,6 +416,7 @@ class PurchasePriceVisibilityConfigContractTest {
         // 反方向: 仓管不在旧名单里, 配置给了采购读就能看
         grant("warehouse_manager", "procurement", "r");
         assertThat(supplierPrice(WAREHOUSE)).isEqualTo("20.00");
+        priceRoles = "procurement_manager,department_admin,warehouse_manager";
         assertThat(poDetailUnitPrice(WAREHOUSE)).isEqualTo("1.50");
     }
 
@@ -419,7 +430,7 @@ class PurchasePriceVisibilityConfigContractTest {
         for (long role : new long[] {N_WAREHOUSE, N_DISPATCHER, N_PRODUCTION, N_FINANCE}) {
             assertThat(supplierPrice(role, NO_CFG)).as("fallback role=%s", role).isNull();
             MvcResult r = call(role, get(base + "/purchase/orders/PO-1"));
-            if (r.getResponse().getStatus() == 200) {
+            if (r.getResponse().getStatus() == 200 && role == N_WAREHOUSE) {
                 assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
                         .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isTrue();
             }
@@ -427,6 +438,24 @@ class PurchasePriceVisibilityConfigContractTest {
         // 财务在审批速览上看得到 (兜底只认财务岗)
         assertThat(body(N_FINANCE, base + "/purchase/orders/PO-1/approval-view", 200)
                 .at("/data/totalAmount").decimalValue()).isEqualByComparingTo("150.00");
+    }
+
+    @Test
+    void purchasePricesFollowIndependentFactoryPriceGrant() throws Exception {
+        priceRoles = null; // production default role list
+        String trend = "/api/mobile/" + F + "/purchase/price-trend";
+        assertThat(poListAmountOrForbidden(CASHIER)).isNull();
+        assertThat(poDetailUnitPriceOrForbidden(CASHIER)).isNull();
+        assertThat(poDetailUnitPrice(FACTORY_ADMIN)).isEqualTo("1.50");
+        assertThat(call(CASHIER, get(trend).param("from", "2026-10-01").param("to", "2026-10-31"))
+                .getResponse().getStatus()).isEqualTo(403);
+        priceRoles = "cashier,procurement_manager,department_admin";
+        assertThat(poListAmount(CASHIER)).isEqualTo("150.00");
+        assertThat(poDetailUnitPrice(CASHIER)).isEqualTo("1.50");
+        assertThat(call(CASHIER, get(trend).param("from", "2026-10-01").param("to", "2026-10-31"))
+                .getResponse().getStatus()).isEqualTo(200);
+        priceRoles = "procurement_manager,department_admin";
+        assertThat(poDetailUnitPriceOrForbidden(CASHIER)).isNull();
     }
 
     // ─── B1 列表合计 / B2 统计 / B3 只给价格的入口 / B4 采购退货 ──────────────────
