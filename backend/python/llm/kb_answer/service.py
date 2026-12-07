@@ -168,8 +168,15 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
 
 # ── 生产接线 ──
 
+def _all_quota_failures(errors: list[str]) -> bool:
+    return bool(errors) and all(
+        bool(re.fullmatch(r"quota_skip|quota [0-9]+|quota_error_body", error.partition(": ")[2]))
+        for error in errors
+    )
+
+
 async def cloud_chat(system: str, user: str) -> LlmReply:
-    from common.llm_router import SLOT, begin_served_capture, call_chain
+    from common.llm_router import SLOT, LLMChainExhausted, begin_served_capture, call_chain
     from common.llm_metrics import llm_caller_context
     from common.llm_redactor import utterance_egress
 
@@ -181,9 +188,25 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
                             {"role": "user", "content": user}],
                "temperature": 0.1, "max_tokens": 512}
     with llm_caller_context("kb_answer"), utterance_egress():
-        body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"],
+        try:
+            body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"],
                                 ordered_accounts=True,
                                 timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
+        except LLMChainExhausted as exc:
+            if not _all_quota_failures(exc.errors) or os.getenv("KB_ANSWER_QUOTA_LOCAL_FALLBACK", "1").strip().lower() in {"0", "false", "off"}:
+                raise
+            logger.warning("kb_answer chat fallback provider=mac-mini model=qwen3:8b fallback_reason=quota_exhausted")
+            served = begin_served_capture()
+            try:
+                body = await call_chain(SLOT.CHAT, payload, chain=["local_canada"],
+                                        ordered_accounts=True,
+                                        timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
+            except Exception as local_exc:
+                raise RuntimeError("知识库问答暂不可用：云端聊天模型额度已用完，本地模型也未能回答，请稍后再试。") from local_exc
+            if served.get("served_by") == "local_canada/qwen3:8b":
+                served["served_by"] = "mac-mini/qwen3:8b"
+                if route is not None:
+                    route["fallback_reason"] = "quota_exhausted"
     provider, separator, model = served.get("served_by", "").partition("/")
     if route is not None and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", provider) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", model):
         route.update(provider=provider, model=model)
