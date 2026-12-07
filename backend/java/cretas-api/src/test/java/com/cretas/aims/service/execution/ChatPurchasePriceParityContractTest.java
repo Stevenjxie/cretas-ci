@@ -98,6 +98,7 @@ class ChatPurchasePriceParityContractTest {
     private ToolDispatchService dispatch;
     private PurchaseOrderListTool tool;
     private PurchaseService purchases;
+    private org.springframework.test.web.servlet.MockMvc restMvc;
 
     @BeforeEach
     void setUp() {
@@ -135,6 +136,13 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(advice, "userRepository", users);
 
         purchases = mock(PurchaseService.class);
+        when(purchases.getPurchaseOrderById(F, "PO-PARITY-1")).thenAnswer(inv -> order());
+        var controller = new com.cretas.aims.controller.inventory.PurchaseController(purchases, null, null, permissions, users, null, null);
+        restMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new com.cretas.aims.config.PriceSensitiveContextFilter())
+                .setControllerAdvice(advice)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
         when(purchases.searchPurchaseOrdersForChat(anyString(), isNull(), isNull(), isNull(), isNull(),
                 org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
                 .thenAnswer(inv -> PageResponse.of(List.of(order()), 1, 10, 1L));
@@ -204,12 +212,19 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(summary, "objectMapper", mapper);
         ReflectionTestUtils.setField(summary, "priceView", advice);
         var engine = mock(com.cretas.aims.service.workflow.WorkflowEngineService.class);
+        var instance = new com.cretas.aims.entity.workflow.ApprovalWorkflowInstance();
+        instance.setId("OA-1");
+        instance.setModuleCode("PURCHASE_ORDER");
+        instance.setBusinessEntityId("PO-PARITY-1");
         when(engine.findPendingForRole(anyString(), anyString(), isNull(), any()))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(instance)));
+        var poRepository = mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
+        when(poRepository.findAllById(any())).thenReturn(List.of(order()));
         var pending = new com.cretas.aims.ai.tool.impl.workflow.ApprovalPendingQueryTool();
         ReflectionTestUtils.setField(pending, "objectMapper", mapper);
         ReflectionTestUtils.setField(pending, "priceView", advice);
         ReflectionTestUtils.setField(pending, "workflowEngine", engine);
+        ReflectionTestUtils.setField(pending, "purchaseOrderRepository", poRepository);
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get("cashier"), F, "cashier");
         var context = Map.<String, Object>of("factoryId", F, "userId", actor.id(), "userRole", actor.role());
         try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
@@ -218,7 +233,7 @@ class ChatPurchasePriceParityContractTest {
                     "{\"startDate\":\"2026-10-01\",\"endDate\":\"2026-10-31\"}"), context);
             assertThat(result).contains("totalElements").doesNotContain("36.00", "orderAmount");
             String approvals = pending.execute(com.cretas.aims.ai.dto.ToolCall.of("pending", pending.getToolName(), "{}"), context);
-            assertThat(approvals).contains("cashier").doesNotContain("36.00");
+            assertThat(approvals).contains("cashier", "PO-1").doesNotContain("36.00");
         }
     }
 
@@ -283,8 +298,13 @@ class ChatPurchasePriceParityContractTest {
 
     private JsonNode restPo(String role) throws Exception {
         try {
-            Object body = ApiResponse.success(PageResponse.of(List.of(order()), 1, 10, 1L));
-            return writeThroughAdvice(body, role).at("/data/content/0");
+            long id = idOf.get(role);
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, role);
+            var response = restMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/api/mobile/" + F + "/purchase/orders/PO-PARITY-1")
+                    .requestAttr("userId", id).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            return mapper.readTree(response.getContentAsByteArray()).at("/data");
         } finally {
             PriceSensitiveContext.clear();
         }
