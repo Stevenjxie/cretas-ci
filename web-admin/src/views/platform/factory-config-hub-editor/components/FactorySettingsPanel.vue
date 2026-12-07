@@ -116,6 +116,14 @@
           </el-text>
         </div>
       </el-form-item>
+      <el-form-item label="销售单审批通过后才能生成凭证">
+        <div class="reporting-mode-setting">
+          <el-switch v-model="form.blockVoucherBeforeSalesApproval" data-testid="voucher-oa-gate-switch" />
+          <el-text type="info" size="small">
+            开启（默认）=销售单在 OA 审批通过之前，不能生成凭证，已生成的凭证也不能过账。没走审批的销售单不受影响，已有凭证不回头处理。关闭=不检查审批。
+          </el-text>
+        </div>
+      </el-form-item>
       <el-form-item :label="t('factory.settings_panel.wipOverflowLabel')">
         <div class="reporting-mode-setting">
           <el-switch v-model="form.wipOverflowOffsetsOtherOrders" data-testid="wip-overflow-switch" />
@@ -184,6 +192,7 @@ const form = reactive<FactorySettings>({
   skipProcessReportingDefault: false,
   requireRequisitionBeforeReport: false,
   blockStartOnOpenShortage: false,
+  blockVoucherBeforeSalesApproval: true,
   wipOverflowOffsetsOtherOrders: false,
   allowSelfApproval: false,
   priceDecreaseApprovalPct: 10,

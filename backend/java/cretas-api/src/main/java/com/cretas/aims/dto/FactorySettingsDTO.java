@@ -144,6 +144,17 @@ public class FactorySettingsDTO {
         this.blockStartOnOpenShortageSpecified = true;
     }
 
+    @Schema(description = "销售单 OA 审批通过前不能生成/过账凭证 (VOUCHER-OA-GATE-1207, 默认 true=拦)", example = "true")
+    private Boolean blockVoucherBeforeSalesApproval;
+
+    @JsonIgnore
+    private boolean blockVoucherBeforeSalesApprovalSpecified;
+
+    public void setBlockVoucherBeforeSalesApproval(Boolean blockVoucherBeforeSalesApproval) {
+        this.blockVoucherBeforeSalesApproval = blockVoucherBeforeSalesApproval;
+        this.blockVoucherBeforeSalesApprovalSpecified = true;
+    }
+
     @Schema(description = "允许本人审批 (纪律排查 B1–B3/B11/B15, 默认 false=四眼; true=提交人可自批但须写原因并留痕)",
             example = "false")
     private Boolean allowSelfApproval;

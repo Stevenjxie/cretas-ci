@@ -347,6 +347,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         settings.setSkipProcessReportingDefault(false);
         settings.setRequireRequisitionBeforeReport(false);
         settings.setBlockStartOnOpenShortage(false);
+        settings.setBlockVoucherBeforeSalesApproval(true);
         settings.setAllowSelfApproval(false);
         settings.setPriceDecreaseApprovalPct(com.cretas.aims.service.inventory.PriceAdjustmentApprovalThresholds.DEFAULT_DECREASE_PCT);
         settings.setPriceIncreaseApprovalPct(com.cretas.aims.service.inventory.PriceAdjustmentApprovalThresholds.DEFAULT_INCREASE_PCT);
@@ -477,6 +478,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
                 .skipProcessReportingDefault(settings.getSkipProcessReportingDefault())
                 .requireRequisitionBeforeReport(settings.getRequireRequisitionBeforeReport())
                 .blockStartOnOpenShortage(settings.getBlockStartOnOpenShortage())
+                .blockVoucherBeforeSalesApproval(settings.getBlockVoucherBeforeSalesApproval())
                 .allowSelfApproval(settings.getAllowSelfApproval())
                 // 审计信息
                 .lastModifiedAt(settings.getLastModifiedAt())
@@ -594,6 +596,10 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         }
         if (dto.isBlockStartOnOpenShortageSpecified()) {
             settings.setBlockStartOnOpenShortage(Boolean.TRUE.equals(dto.getBlockStartOnOpenShortage()));
+        }
+        if (dto.isBlockVoucherBeforeSalesApprovalSpecified()) {
+            // null 不当成关: 只有明确传 false 才关闭 (默认拦)
+            settings.setBlockVoucherBeforeSalesApproval(!Boolean.FALSE.equals(dto.getBlockVoucherBeforeSalesApproval()));
         }
     }
 

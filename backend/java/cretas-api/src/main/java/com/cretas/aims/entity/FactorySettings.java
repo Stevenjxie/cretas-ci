@@ -248,6 +248,16 @@ public class FactorySettings extends BaseEntity {
     private Boolean wipOverflowOffsetsOtherOrders = false;
 
     /**
+     * VOUCHER-OA-GATE-1207 销售单 OA 审批通过前不能生成/过账销售凭证 (V20261207_60, 默认 true = 拦)。
+     *
+     * <p>true → 销售单最近一次统一 OA 审批实例不是 APPROVED 时, 所有生成入口与过账都 409 拒绝
+     * ({@code SalesOrderVoucherApprovalGate}); false → 不校验 (旧行为)。没有审批实例的销售单不受影响。
+     */
+    @Column(name = "block_voucher_before_sales_approval", nullable = false)
+    @Builder.Default
+    private Boolean blockVoucherBeforeSalesApproval = true;
+
+    /**
      * 工厂级「允许本人审批」开关 (纪律排查 B1–B3/B11/B15, V20261110_47)。默认 false = 四眼照旧;
      * true = 提交人可审批自己的报工撤回/盘点差异/质检处置/改价/退款, 必须填原因并留痕。
      */

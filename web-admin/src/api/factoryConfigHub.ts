@@ -171,6 +171,8 @@ export interface FactorySettings {
   requireRequisitionBeforeReport?: boolean
   /** S4-08 缺料时拦开工 (默认 false = 开工照旧) */
   blockStartOnOpenShortage?: boolean
+  /** VOUCHER-OA-GATE-1207 销售单审批通过前不能生成/过账凭证 (默认 true = 拦) */
+  blockVoucherBeforeSalesApproval?: boolean
   /** B285-N1 超出来源订单的在产抵其他订单 (默认 false = 只抵本单; 只影响全厂数据范围) */
   wipOverflowOffsetsOtherOrders?: boolean
   shippedRevenueBasis?: ShippedRevenueBasis
