@@ -166,6 +166,7 @@ class ToolDescriptorCatalogTest {
         Map<String, Set<String>> legacyDeclaredAfterDisciplineAudit = Map.of(
                 "order_approval", Set.of("approval_quality_disposition:approve"),
                 "sku_assemble", Set.of("production:read_write", "rd:read_write"),
+                "customer_search", Set.of("sales:read", "sales:read_write", "finance:read", "finance:read_write"),
                 "shipment_query", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
                 "shipment_by_customer", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,
                 "shipment_by_date", com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS,

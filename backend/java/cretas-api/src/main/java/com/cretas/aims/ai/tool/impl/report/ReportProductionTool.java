@@ -112,7 +112,7 @@ public class ReportProductionTool extends AbstractBusinessTool {
         } catch (RuntimeException e) {
             return List.of("startDate", "endDate");
         }
-        if (params.containsKey("period") && (getString(params, "period") == null || !Set.of("today", "week", "month", "quarter", "year").contains(getString(params, "period"))))
+        if (params.containsKey("period") && (getString(params, "period") == null || (!getString(params, "period").isEmpty() && !Set.of("today", "week", "month", "quarter", "year").contains(getString(params, "period")))))
             return List.of("period");
         return List.of();
     }
@@ -123,6 +123,7 @@ public class ReportProductionTool extends AbstractBusinessTool {
 
         // 解析时间参数
         String period = getString(params, "period", "week");
+        if ("".equals(period)) period = "week";
         String startDateStr = getString(params, "startDate");
         String endDateStr = getString(params, "endDate");
         String productionLineId = getString(params, "productionLineId");

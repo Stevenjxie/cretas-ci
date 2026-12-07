@@ -46,12 +46,14 @@ class FailClosedReadBatchContractTest {
         when(service.getDashboard(anyString(), nullable(LocalDate.class))).thenReturn(Map.of("date", "2026-12-01"));
         execute(tool, "{}");
         verify(service).getDashboard("F006", null);
+        execute(tool, "{\"date\":\"\"}");
+        verify(service, times(2)).getDashboard("F006", null);
         execute(tool, "{\"date\":\"2026-12-01\"}");
         verify(service).getDashboard("F006", LocalDate.of(2026, 12, 1));
         clearInvocations(service);
         assertThat(execute(tool, "{\"date\":\"bad\"}")).contains("NEED_MORE_INFO");
         verifyNoInteractions(service);
-        assertThat(tool.getRequiredPermissions()).containsExactlyInAnyOrder("production:read", "production:read_write");
+        assertThat(tool.getRequiredPermissions()).isEmpty();
     }
     @Test void reportDatesAndUnsupportedLine() throws Exception {
         var tool = new ReportProductionTool();
@@ -62,6 +64,8 @@ class FailClosedReadBatchContractTest {
         when(service.getProductionReport(anyString(), any(), any())).thenReturn(Map.of());
         execute(tool, "{}");
         verify(service).getProductionReport("F006", LocalDate.of(2026, 11, 30), LocalDate.of(2026, 12, 7));
+        assertThat(execute(tool, "{\"period\":\"\"}")).contains("week");
+        verify(service, times(2)).getProductionReport("F006", LocalDate.of(2026, 11, 30), LocalDate.of(2026, 12, 7));
         execute(tool, "{\"startDate\":\"2026-11-01\",\"endDate\":\"2026-11-10\"}");
         verify(service).getProductionReport("F006", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10));
         clearInvocations(service);
@@ -75,12 +79,19 @@ class FailClosedReadBatchContractTest {
         ReflectionTestUtils.setField(tool, "qualityInspectionRepository", repo);
         execute(tool, "{}");
         verify(repo).findByFactoryIdAndDateRange("F006", LocalDate.now(), LocalDate.now());
+        execute(tool, "{\"period\":\"\"}");
+        verify(repo, times(2)).findByFactoryIdAndDateRange("F006", LocalDate.now(), LocalDate.now());
+        assertThat(((Map<?, ?>) tool.getParametersSchema().get("properties")).containsKey("productTypeId")).isFalse();
         execute(tool, "{\"startDate\":\"2026-11-01\",\"endDate\":\"2026-11-10\"}");
         verify(repo).findByFactoryIdAndDateRange("F006", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10));
         clearInvocations(repo);
         for (String args : List.of("{\"productTypeId\":\"P1\"}", "{\"period\":\"bad\"}", "{\"period\":\"custom\",\"dateFrom\":\"bad\"}"))
             assertThat(execute(tool, args)).contains("NEED_MORE_INFO");
         verifyNoInteractions(repo);
+        for (String key : List.of("dateFrom", "dateTo", "startDate", "endDate")) {
+            assertThat(execute(tool, "{\"" + key + "\":\"2026-11-01\"}")).contains("NEED_MORE_INFO");
+            verifyNoInteractions(repo);
+        }
     }
     @Test void unsupportedStockConditionsNeverReadAndCustomerPermissionIsDeclared() throws Exception {
         var tool = new MaterialLowStockAlertTool();

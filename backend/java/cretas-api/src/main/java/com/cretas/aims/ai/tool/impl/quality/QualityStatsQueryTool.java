@@ -95,12 +95,6 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
         dateTo.put("description", "自定义查询结束日期，格式：yyyy-MM-dd（period=custom时使用）");
         properties.put("dateTo", dateTo);
 
-        // productTypeId: 产品类型ID（可选）
-        Map<String, Object> productTypeId = new HashMap<>();
-        productTypeId.put("type", "string");
-        productTypeId.put("description", "产品类型ID，用于筛选特定产品的质检统计");
-        properties.put("productTypeId", productTypeId);
-
         // includeDetails: 是否包含详细数据（可选）
         Map<String, Object> includeDetails = new HashMap<>();
         includeDetails.put("type", "boolean");
@@ -128,6 +122,7 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
         if (params.containsKey("productTypeId")) return List.of("productTypeId");
         if (params.containsKey("period") && params.get("period") == null) return List.of("period");
         String period = getString(params, "period", "today");
+        if ("".equals(period)) period = "today";
         if (period == null || !Set.of("today", "week", "month", "year", "custom").contains(period)) return List.of("period");
         for (String key : List.of("dateFrom", "dateTo", "startDate", "endDate")) {
             if (params.containsKey(key)) {
@@ -135,7 +130,9 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
                 catch (RuntimeException e) { return List.of(key); }
             }
         }
-        if (params.containsKey("endDate") && !params.containsKey("startDate")) return List.of("startDate");
+        boolean hasStart = params.containsKey("startDate") || params.containsKey("dateFrom");
+        boolean hasEnd = params.containsKey("endDate") || params.containsKey("dateTo");
+        if (hasStart != hasEnd) return List.of(hasStart ? "dateTo" : "dateFrom");
         if (params.containsKey("dateFrom") && params.containsKey("startDate") && !params.get("dateFrom").equals(params.get("startDate"))) return List.of("startDate");
         if (params.containsKey("dateTo") && params.containsKey("endDate") && !params.get("dateTo").equals(params.get("endDate"))) return List.of("endDate");
         String from = getString(params, "startDate", getString(params, "dateFrom"));
@@ -150,6 +147,7 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
 
         // 解析参数
         String period = getString(params, "period", "today");
+        if ("".equals(period)) period = "today";
         String dateFromStr = getString(params, "dateFrom");
         String dateToStr = getString(params, "dateTo");
         String saidStart = getString(params, "startDate");
