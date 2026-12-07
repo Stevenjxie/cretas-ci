@@ -152,6 +152,29 @@ async def _yield_ask(app, question, locale="zh-CN", **scope):
     return response.json()["data"]
 
 
+@pytest.mark.parametrize("defects", [0, 7], ids=["all-zero", "has-defects"])
+async def test_q9_finished_defect_peak_at_configured_http_route(cost_ask, defects):
+    app, state = cost_ask
+    state.reports = [
+        _report("2026-11-12", "A", "甲", "成品入库", "盒", 10, 0),
+        _report("2026-11-24", "A", "甲", "成品入库", "盒", 10, defects),
+        _report("2026-11-24", "B", "乙", "成品入库", "KG", 10, 9),
+    ]
+    data = await _yield_ask(app, "11 月按盒计量的成品入库里，哪天不良数量最多？")
+    assert data["status"] == "answered" and data["plannerMode"]["mode"] == "rule", data
+    summary = data["answer"].split("来源：")[0]
+    chart, = data["recommendations"]
+    assert chart["unit"] == "盒"
+    if defects:
+        assert "2026-11-24" in summary and "7 盒" in summary
+        assert "全部为 0" not in summary
+    else:
+        assert "按盒计" in summary and "全部为 0（共 2 天）" in summary
+        assert not re.search(r"\d{4}-\d{2}-\d{2}", summary)
+        assert "全部为 0" in "".join(chart["findings"]["attention"])
+        assert "最高为" not in "".join(chart["findings"]["attention"])
+
+
 @pytest.mark.asyncio
 async def test_short_date_range_through_configured_ask(cost_ask):
     app, _ = cost_ask

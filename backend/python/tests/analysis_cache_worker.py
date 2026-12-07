@@ -408,6 +408,7 @@ async def _serve(channel, redis_keys, signing_key):
     synthesis.get_pg_pool = pool
     # These fixtures exercise the existing restaurant narrative/cache contract.
     from tests.synthesis_tenant_fixtures import restaurant_metadata_pool
+    dashboard.get_cretas_pool = restaurant_metadata_pool
     synthesis_engine.call_chain = route_model
     synthesis_engine.ComprehensiveSynthesisEngine._build_factbook = current_facts
     synthesis_engine.ComprehensiveSynthesisEngine._call_llm = synthesis_model

@@ -338,14 +338,22 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
     if "哪天" in question and "最多" in question:
         readings = []
         for unit, points in rows.items():
-            value = max(row["value"] for row in points)
+            measured = [row for row in points if row["value"] is not None]
+            if not measured:
+                continue
+            if all(row["value"] == 0 for row in measured):
+                subject = tr(f"本期按{shown(unit)}计的成品入库{metric}",
+                             f"{period}{metric} at finished goods receipt in {shown(unit)}",
+                             f"{period}{metric} al carico dei prodotti finiti in {shown(unit)}")
+                readings.append(_all_zero(subject, len(measured), tr, daily=True))
+                continue
+            value = max(row["value"] for row in measured)
             dates = tr("、", ", ", ", ").join(row["label"] for row in points if row["value"] == value)
             amount = value_text(value, unit, intent.metric)
-            readings.append(tr(f"按 {unit} 计是 {dates}，为 {amount}", f"in {shown(unit)}, {dates} ({amount})",
+            readings.append(tr(f"{period}按{shown(unit)}计，成品入库{metric}最多的日期是{dates}，为 {amount}",
+                               f"{period}highest {metric} in {shown(unit)}: {dates} ({amount})",
                                f"in {shown(unit)}, {dates} ({amount})"))
-        headline = tr(f"{period}成品入库不良数量最多的日期", f"{period}dates with the most defects at finished goods receipt",
-                      f"{period}date con più non conformità al carico dei prodotti finiti")
-        return headline + colon + separator.join(readings) + stop if readings else None
+        return separator.join(readings) + stop if readings else None
     if intent.metric == "defect_rate":
         # The chart excludes undefined rate points. The matching count chart
         # identifies the recorded groups for which there is no valid rate.
@@ -379,7 +387,12 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
     unit_count = f"{len(rows)} {'unit' if len(rows) == 1 else 'units'}"
     if intent.metric == "ranking":
         leaders = []
+        zero_units = []
         for unit, points in rows.items():
+            if all(row["value"] == 0 for row in points):
+                subject = tr(f"{unit}组良品量", f"good quantities in {shown(unit)}", f"quantità conformi in {shown(unit)}")
+                zero_units.append(_all_zero(subject, len(points), tr))
+                continue
             top = points[0]["value"]
             names = tr("、", ", ", ", ").join(row["label"].split(" · ", 1)[0]
                                              for row in points if row["value"] == top)
@@ -388,7 +401,10 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
                               f"gruppo {shown(unit)}: {names} ({amount})"))
         headline = tr(f"{period}成品入库良品量最多的产品", f"{period}products with the highest good quantity at receipt",
                       f"{period}prodotti con la maggiore quantità conforme al carico")
-        first = headline + colon + separator.join(leaders) + stop
+        first = headline + colon + separator.join(leaders) + stop if leaders else ""
+        if zero_units:
+            first += separator.join(zero_units) + stop
+        rows = {unit: points for unit, points in rows.items() if any(row["value"] != 0 for row in points)}
     elif intent.kind == "process":
         count = sum(map(len, rows.values()))
         entry_count = f"{count} {'entry' if count == 1 else 'entries'}"
@@ -407,6 +423,14 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
         for unit, points in rows.items()
     ]
     return "\n".join([first, *detail])
+
+
+def _all_zero(subject, count, tr, *, daily=False):
+    zh, en, it = ("天", "days with data", "giorni con dati") if daily else ("项", "entries", "voci")
+    qualifier = "有记录的" if daily else ""
+    return tr(f"{subject}{qualifier}全部为 0（共 {count} {zh}）",
+              f"{subject} is 0 for all {count} {en}",
+              f"{subject} è 0 per tutte le {count} {it}")
 
 
 def _defect_summary(intent, rows, period, locale, label_of):
@@ -453,8 +477,7 @@ def _defect_summary(intent, rows, period, locale, label_of):
                    f"{subject}: all {zero} entries with data are 0.",
                    f"{subject}: tutte le {zero} voci con dati sono 0.")
     elif zero:
-        first = tr(f"{subject}全部为 0（共 {zero} 项）。", f"{subject} is 0 for all {zero} entries.",
-                   f"{subject} è 0 per tutte le {zero} voci.")
+        first = _all_zero(subject, zero, tr) + stop
     else:
         first = tr(f"{subject}：{missing} 项均没有可用的报工数据，无法计算。",
                    f"{subject}: none of the {missing} entries has usable records, so it cannot be calculated.",
