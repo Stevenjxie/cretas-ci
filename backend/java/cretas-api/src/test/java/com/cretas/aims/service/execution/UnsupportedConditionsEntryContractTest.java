@@ -139,7 +139,7 @@ class UnsupportedConditionsEntryContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "dashboardService", service);
         var yesterday = java.time.LocalDate.now().minusDays(1);
-        when(service.getDashboard(anyString(), any())).thenReturn(Map.of("date", yesterday.toString(), "summary", Map.of()));
+        when(service.getDashboard(anyString(), any())).thenAnswer(inv -> Map.of("date", inv.getArgument(1).toString(), "summary", Map.of()));
         var intent = h.intent("PRODUCTION_PROGRESS_DASHBOARD", "生产进度", tool.getToolName(), ToolExecutor.AccessMode.READ);
         when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         String input = "昨天的生产进度";
@@ -154,7 +154,11 @@ class UnsupportedConditionsEntryContractTest {
         when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
         var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
         try {
-            for (int scenario = 0; scenario < 3; scenario++) {
+            for (var day : List.of(yesterday, java.time.LocalDate.now())) {
+              input = day.equals(yesterday) ? "昨天的生产进度" : "今天的生产进度";
+              h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                      .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+              for (int scenario = 0; scenario < 3; scenario++) {
                 ReflectionTestUtils.setField(h.toolDispatch, "unsupportedConditionsEnabled", scenario != 0);
                 when(h.llm.hasToolCalls(completion)).thenReturn(scenario == 1);
                 clearInvocations(service);
@@ -162,13 +166,22 @@ class UnsupportedConditionsEntryContractTest {
                 var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
                         .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse();
-                assertThat(mapper.readTree(response.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+                var result = mapper.readTree(response.getContentAsByteArray()).path("data");
+                assertThat(result.path("status").asText()).isEqualTo("SUCCESS");
+                assertThat(result.toString()).doesNotContain("timeRangeNotApplied");
+                assertThat(result.path("message").asText() + result.path("formattedText").asText())
+                        .contains(day.toString()).doesNotContain("不能按时间筛选", "不限时间的结果");
                 var async = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute/stream", actor.factoryId())
                         .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(request().asyncStarted()).andReturn();
                 async.getAsyncResult(5000);
-                assertThat(mvc.perform(asyncDispatch(async)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("SUCCESS");
-                verify(service, times(2)).getDashboard(actor.factoryId(), yesterday);
+                String stream = mvc.perform(asyncDispatch(async)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+                assertThat(stream).contains("SUCCESS", day.toString()).doesNotContain("timeRangeNotApplied", "不能按时间筛选", "不限时间的结果");
+                var streamResult = streamResult(mapper, stream);
+                assertThat(streamResult.path("message").asText() + streamResult.path("formattedText").asText())
+                        .contains(day.toString()).doesNotContain("不能按时间筛选", "不限时间的结果");
+                verify(service, times(2)).getDashboard(actor.factoryId(), day);
+              }
             }
         } finally { h.sse.destroy(); }
     }
@@ -204,19 +217,38 @@ class UnsupportedConditionsEntryContractTest {
                         .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse();
                 String wire = response.getContentAsString(StandardCharsets.UTF_8);
-                if (tool == stock) assertThat(wire).contains("SUCCESS", "timeRangeNotApplied");
-                else assertThat(wire).contains("时间范围", "单日");
+                if (tool == stock) {
+                    assertThat(wire).contains("SUCCESS", "timeRangeNotApplied");
+                    var stockResult = mapper.readTree(wire).path("data");
+                    assertThat(stockResult.path("message").asText() + stockResult.path("formattedText").asText()).contains("不能按时间筛选");
+                }
+                else assertThat(wire).contains("这周", "单日");
                 var async = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute/stream", actor.factoryId())
                         .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(request().asyncStarted()).andReturn();
                 async.getAsyncResult(5000);
                 String stream = mvc.perform(asyncDispatch(async)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-                if (tool == stock) assertThat(stream).contains("SUCCESS", "timeRangeNotApplied");
-                else assertThat(stream).contains("时间范围", "单日");
+                if (tool == stock) {
+                    assertThat(stream).contains("SUCCESS", "timeRangeNotApplied");
+                    var stockResult = streamResult(mapper, stream);
+                    assertThat(stockResult.path("message").asText() + stockResult.path("formattedText").asText()).contains("不能按时间筛选");
+                }
+                else assertThat(stream).contains("这周", "单日");
             }
             verify(stockService, times(2)).assessLowStock(actor.factoryId(), null);
             verifyNoInteractions(dashboardService);
         } finally { h.sse.destroy(); }
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode streamResult(ObjectMapper mapper, String stream) throws Exception {
+        for (String event : stream.split("\\r?\\n\\r?\\n")) {
+            if (event.contains("event:result")) {
+                for (String line : event.split("\\r?\\n")) {
+                    if (line.startsWith("data:")) return mapper.readTree(line.substring(5));
+                }
+            }
+        }
+        throw new AssertionError("Missing SSE result event: " + stream);
     }
 
     @Test void dashboardTodayIsCarriedThroughExecuteEntry() throws Exception {

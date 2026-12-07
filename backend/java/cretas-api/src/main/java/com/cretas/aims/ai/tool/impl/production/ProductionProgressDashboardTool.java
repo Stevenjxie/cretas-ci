@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.production;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.service.production.ProductionProgressDashboardService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,7 @@ public class ProductionProgressDashboardTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         return Map.of(
             "type", "object",
+            TimeRangeFilter.MODE, TimeRangeFilter.SINGLE_DAY,
             "x-llm-extract-optional", true,
             "properties", Map.of(
                 "date", Map.of("type", "string", "description", "yyyy-MM-dd, 为空则当天")
@@ -79,8 +81,12 @@ public class ProductionProgressDashboardTool extends AbstractBusinessTool {
         String dateStr = getString(params, "date");
         LocalDate date = (dateStr != null && !dateStr.isBlank()) ? LocalDate.parse(dateStr) : null;
         Map<String, Object> data = dashboardService.getDashboard(factoryId, date);
-        Object summary = data.get("summary");
-        return buildSimpleResult("生产进度看板 " + data.get("date"), data);
+        Map<String, Object> result = buildSimpleResult("生产进度看板 " + data.get("date"), data);
+        if (data.get("date") != null) {
+            String appliedDate = data.get("date").toString();
+            result.put(TimeRangeFilter.APPLIED, Map.of("from", appliedDate, "to", appliedDate));
+        }
+        return result;
     }
 
     /** spec §8.2 只读查询, 无副作用 */
