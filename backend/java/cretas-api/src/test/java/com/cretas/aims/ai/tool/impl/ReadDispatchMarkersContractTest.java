@@ -17,7 +17,7 @@ class ReadDispatchMarkersContractTest {
         Set<String> writes = new HashSet<>();
         while (matcher.find()) writes.add(matcher.group(1));
         // These are real business filters, never internal markers: new writes require explicit classification.
-        Set<String> filters = Set.of("status", "startDate", "endDate", "view", "batchId", "batchNumber",
+        Set<String> filters = Set.of("status", "startDate", "endDate", "date", "view", "batchId", "batchNumber",
                 "supplierId", "productId", "store_name", "store_id", "dish_name", "dish_id");
         assertThat(writes).containsAll(filters);
         assertThat(filters).doesNotContainAnyElementsOf(AbstractBusinessTool.READ_INTERNAL_MARKERS);
