@@ -109,7 +109,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // batchNumber: 批次号（可选）
         Map<String, Object> batchNumber = new HashMap<>();
         batchNumber.put("type", "string");
-        batchNumber.put("description", "批次号，支持模糊查询");
+        batchNumber.put("description", "仅填写用户指定的实际批次号，支持模糊查询；原料名称即使包含编码也应填写 materialName，不要填在这里");
         properties.put("batchNumber", batchNumber);
 
         // materialTypeId: 原料类型ID（可选）
@@ -121,7 +121,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // materialName: 用户说的原料名 (2026-11-17 F006「现在牛前腱还有多少库存？」没按物料过滤, 回了全部 84 条)
         Map<String, Object> materialName = new HashMap<>();
         materialName.put("type", "string");
-        materialName.put("description", "原料名称（用户说了哪种原料就填它，如「牛前腱」；按本厂原料主数据解析后筛选）");
+        materialName.put("description", "原料名称（包括含编码或连字符的完整原料名；用户说了哪种原料就填它，不要当作批次号；按本厂原料主数据解析后筛选）");
         properties.put("materialName", materialName);
 
         // status: 状态（可选）
