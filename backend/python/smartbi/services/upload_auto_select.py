@@ -200,6 +200,7 @@ _PROFILE_TTL_S = 6 * 3600
 _PROFILE_CACHE_MAX = 256
 # (factory, upload_id) -> (version, expires_at, profile)
 _PROFILE_CACHE: dict = {}
+_PROFILE_CACHE_VERSION = 2  # v2 records digit presence before truncating enum values
 # 文本取值里只要有数字串 (金额写法千奇百怪: 1,234.50 / 1.2千元 / 3亿 / RMB 100 ...), 无价格权限时整列不外发
 _HAS_DIGIT = re.compile(r"[0-9０-９]")
 _PICK_MIN_PROB = 0.5
@@ -218,7 +219,7 @@ def _skip_column(col) -> bool:
 
 
 def _profile_cache_get(factory_id: str, cand: UploadCandidate):
-    hit = _PROFILE_CACHE.get((factory_id, cand.upload_id))
+    hit = _PROFILE_CACHE.get((_PROFILE_CACHE_VERSION, factory_id, cand.upload_id))
     if hit and hit[0] == getattr(cand, "version", ()) and hit[1] > time.monotonic():
         return hit[2]
     return None
@@ -227,7 +228,7 @@ def _profile_cache_get(factory_id: str, cand: UploadCandidate):
 def _profile_cache_put(factory_id: str, cand: UploadCandidate, profile: dict) -> None:
     if len(_PROFILE_CACHE) >= _PROFILE_CACHE_MAX:
         _PROFILE_CACHE.clear()
-    _PROFILE_CACHE[(factory_id, cand.upload_id)] = (getattr(cand, "version", ()), time.monotonic() + _PROFILE_TTL_S, profile)
+    _PROFILE_CACHE[(_PROFILE_CACHE_VERSION, factory_id, cand.upload_id)] = (getattr(cand, "version", ()), time.monotonic() + _PROFILE_TTL_S, profile)
 
 
 async def load_profiles(conn, factory_id: str, candidates: Sequence[UploadCandidate]) -> None:
@@ -293,8 +294,9 @@ async def load_profiles(conn, factory_id: str, candidates: Sequence[UploadCandid
                 fresh[cand.upload_id][col] = {
                     "kind": "date", "range": [str(r["date_min"])[:10], str(r["date_max"])[:10]]}
             elif int(r["nd"]) <= _PROFILE_MAX_ENUM:
-                fresh[cand.upload_id][col] = {"kind": "text", "values": [
-                    str(v)[:_PROFILE_VALUE_CHARS] for v in (r["sample"] or [])[:_PROFILE_MAX_ENUM]]}
+                samples = [str(v) for v in (r["sample"] or [])[:_PROFILE_MAX_ENUM]]
+                fresh[cand.upload_id][col] = {"kind": "text", "has_digit": any(
+                    _HAS_DIGIT.search(v) for v in samples), "values": [v[:_PROFILE_VALUE_CHARS] for v in samples]}
         except (KeyError, TypeError, ValueError):
             skipped += 1
     if skipped:
@@ -314,17 +316,20 @@ def _column_profile(table, col: str, item: dict, *, allow_numeric: bool):
     if kind == "number":
         return item if allow_numeric else None
     if kind == "text":
-        if col.strip() in measures:
-            return None
         values = item.get("values", [])
-        if not allow_numeric and any(_HAS_DIGIT.search(str(v)) for v in values):
+        has_digit = item.get("has_digit", False) or any(_HAS_DIGIT.search(str(v)) for v in values)
+        # Only low-cardinality text (the loader caps distinct values at 12) may
+        # override a mistaken measure classification; digit-bearing measures stay private.
+        if col.strip() in measures and (not values or len(set(values)) > _PROFILE_MAX_ENUM or has_digit):
+            return None
+        if not allow_numeric and has_digit:
             return None
         # 发送前再过一次出站脱敏器 (人名 / 单位 / 电话等换代号; 脱不干净整列不发)
         from common.llm_egress_text import redact_texts
         result = redact_texts([str(v) for v in values], None, None, True)
         if result.refusal is not None:
             return None
-        return {**item, "values": list(result.texts)}
+        return {"kind": "text", "values": list(result.texts)}
     return item
 
 

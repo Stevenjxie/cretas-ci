@@ -326,6 +326,44 @@ async def test_this_module_still_never_sends_enum_values_for_wide_headers(header
 
 # ---------- M3: 缓存 ----------
 
+async def test_misclassified_measure_enums_and_permission_safe_cached_profile():
+    rows = [
+        {"结论": "按计划产出", "计划内": "是", "实产良品kg": "100", "价格文本": "单价123元", "客户简称": "秘密客户"},
+        {"结论": "计划表缺这一周", "计划内": "是", "实产良品kg": "200", "价格文本": "单价456元", "客户简称": "另一客户"},
+        {"结论": "计划了未生产", "计划内": "是", "实产良品kg": "300", "价格文本": "单价123元", "客户简称": "秘密客户"},
+        {"结论": "计划外生产", "计划内": "否", "实产良品kg": "400", "价格文本": "单价456元", "客户简称": "另一客户"},
+    ]
+    columns = list(rows[0])
+    def candidate(version):
+        c = UploadCandidate(5337, "计划vs实产_品项", "07.xlsx", 4, columns,
+                            measure_names=("结论", "计划内", "实产良品kg", "价格文本"))
+        c.version = version
+        return c
+    pg = Pg({5337: (rows, [])})
+    first, second = candidate((4, "v1")), candidate((4, "v1"))
+    await load_profiles(pg, "FOOD_0000_001", [first])
+    await load_profiles(pg, "FOOD_0000_001", [second])
+    assert len(pg.sql) == 1
+    denied = upload_auto_select._table_state(second, with_profile=True, allow_numeric=False)
+    assert "计划外生产" in denied["values"]["结论"]["values"]
+    assert set(denied["values"]["计划内"]["values"]) == {"是", "否"}
+    assert all(c not in denied.get("values", {}) for c in ("实产良品kg", "价格文本", "客户简称"))
+    assert "秘密客户" not in json.dumps(denied, ensure_ascii=False)
+    allowed = upload_auto_select._table_state(first, with_profile=True, allow_numeric=True)
+    assert allowed["values"]["实产良品kg"]["range"] == [100.0, 400.0]
+    assert "实产良品kg" not in upload_auto_select._table_state(first, with_profile=True, allow_numeric=False)["values"]
+    changed = candidate((4, "v2"))
+    await load_profiles(pg, "FOOD_0000_001", [changed])
+    assert len(pg.sql) == 2
+
+
+async def test_measure_enum_digit_after_truncation_is_never_sent():
+    rows = [{"备注": "甲" * 25 + "1"}, {"备注": "正常"}]
+    cand = UploadCandidate(7010, "t", "f.xlsx", 2, ["备注"], measure_names=("备注",))
+    await load_profiles(Pg({7010: (rows, [])}), "FOOD_0000_001", [cand])
+    assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=False)
+
+
 async def test_profile_is_cached_per_upload_and_invalidated_by_a_new_version():
     pg = Pg(TABLES)
     cands = fresh_candidates()
