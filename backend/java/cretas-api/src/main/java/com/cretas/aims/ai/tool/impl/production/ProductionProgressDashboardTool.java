@@ -54,6 +54,23 @@ public class ProductionProgressDashboardTool extends AbstractBusinessTool {
     }
 
     @Override
+    public Set<String> getRequiredPermissions() {
+        return Set.of("production:read", "production:read_write");
+    }
+
+    @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        if (params.containsKey("date")) {
+            try {
+                LocalDate.parse(getString(params, "date"));
+            } catch (RuntimeException e) {
+                return List.of("date");
+            }
+        }
+        return List.of();
+    }
+
+    @Override
     public Set<String> getDomainTags() {
         return Set.of("production", "dashboard");
     }

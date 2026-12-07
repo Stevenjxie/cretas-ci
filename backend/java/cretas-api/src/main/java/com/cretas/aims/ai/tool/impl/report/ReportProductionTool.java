@@ -101,6 +101,23 @@ public class ReportProductionTool extends AbstractBusinessTool {
     }
 
     @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        if (params.containsKey("productionLineId")) return List.of("productionLineId");
+        boolean start = params.containsKey("startDate");
+        boolean end = params.containsKey("endDate");
+        if (start != end) return List.of(start ? "endDate" : "startDate");
+        try {
+            if (start && LocalDate.parse(getString(params, "startDate")).isAfter(LocalDate.parse(getString(params, "endDate"))))
+                return List.of("startDate", "endDate");
+        } catch (RuntimeException e) {
+            return List.of("startDate", "endDate");
+        }
+        if (params.containsKey("period") && (getString(params, "period") == null || !Set.of("today", "week", "month", "quarter", "year").contains(getString(params, "period"))))
+            return List.of("period");
+        return List.of();
+    }
+
+    @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行生产报表查询 - 工厂ID: {}, 参数: {}", factoryId, params);
 
@@ -193,7 +210,7 @@ public class ReportProductionTool extends AbstractBusinessTool {
             "period", "请问您想查看哪个时间段的生产数据？可选：今日、本周、本月、本季度、本年。",
             "startDate", "请问报表的开始日期是？（格式：yyyy-MM-dd）",
             "endDate", "请问报表的结束日期是？（格式：yyyy-MM-dd）",
-            "productionLineId", "请问要查看哪条生产线的数据？如需全部生产线可不指定。"
+            "productionLineId", "此报表暂不支持按生产线筛选，请改用支持生产线筛选的查询。"
         );
         return questions.get(paramName);
     }

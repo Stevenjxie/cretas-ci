@@ -124,6 +124,27 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
     }
 
     @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        if (params.containsKey("productTypeId")) return List.of("productTypeId");
+        if (params.containsKey("period") && params.get("period") == null) return List.of("period");
+        String period = getString(params, "period", "today");
+        if (period == null || !Set.of("today", "week", "month", "year", "custom").contains(period)) return List.of("period");
+        for (String key : List.of("dateFrom", "dateTo", "startDate", "endDate")) {
+            if (params.containsKey(key)) {
+                try { LocalDate.parse(getString(params, key)); }
+                catch (RuntimeException e) { return List.of(key); }
+            }
+        }
+        if (params.containsKey("endDate") && !params.containsKey("startDate")) return List.of("startDate");
+        if (params.containsKey("dateFrom") && params.containsKey("startDate") && !params.get("dateFrom").equals(params.get("startDate"))) return List.of("startDate");
+        if (params.containsKey("dateTo") && params.containsKey("endDate") && !params.get("dateTo").equals(params.get("endDate"))) return List.of("endDate");
+        String from = getString(params, "startDate", getString(params, "dateFrom"));
+        String to = getString(params, "endDate", getString(params, "dateTo"));
+        if (from != null && to != null && LocalDate.parse(from).isAfter(LocalDate.parse(to))) return List.of("startDate", "endDate");
+        return List.of();
+    }
+
+    @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行质检统计查询 - 工厂ID: {}, 参数: {}", factoryId, params);
 
@@ -133,6 +154,8 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
         String dateToStr = getString(params, "dateTo");
         String saidStart = getString(params, "startDate");
         String saidEnd = getString(params, "endDate");
+        if (dateFromStr != null || dateToStr != null) period = "custom";
+        if (saidEnd != null && !saidEnd.isBlank()) { period = "custom"; dateToStr = saidEnd; }
         if (saidStart != null && !saidStart.isBlank()) {
             period = "custom";
             dateFromStr = saidStart;
@@ -389,7 +412,7 @@ public class QualityStatsQueryTool extends AbstractBusinessTool {
             case "dateTo":
                 return "请问自定义查询的结束日期是？";
             case "productTypeId":
-                return "请问要查询哪种产品类型的统计？";
+                return "质检统计暂不支持按产品类型筛选，请改用支持该条件的查询。";
             default:
                 return super.getParameterQuestion(paramName);
         }
