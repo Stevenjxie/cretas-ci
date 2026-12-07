@@ -535,6 +535,10 @@ class Orchestrator:
                 }
             trace.setdefault("decisionAttempts", []).append(attempt)
 
+        if purpose_parse == "write_choice_fail":
+            state["purposeRestricted"] = True
+            return self._purpose_result(None, query, timing, t0)
+
         # purpose None = 目的这一步没出结果 (失败/空/超时/坏 JSON), 不是「判成不是当前任务」。
         # 只有已选中的报工写意图 (PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS) 不压成澄清, 交给 Java 写确认;
         # 其余意图 (含读意图) 照旧受限: 读走 purposeReadOnly, 写压成澄清, 没选中时保守追问。
@@ -696,11 +700,16 @@ class Orchestrator:
             codes = upload_first(codes, self.config.decision_k)  # 与分开调用同一保证: 上传候选放最前、在截断之内
         timing["decisionMs"] = timing["understandMs"]
         if u.write_request is not None and u.act != "CANCEL":
+            trace = exit_metrics.get_decision_trace()
+            if trace is not None:
+                trace['_decision_log'] = {'probabilities': {}, 'codes': codes, 'purpose': 'WRITE_REQUEST',
+                                          'purpose_parse': 'strict', 'purposeSource': 'generative'}
             return self._blocked_write_result(query, timing, t0, state, u.write_request)
 
         def finish(result, probabilities):
             return self._resolve_decision(result, probabilities, codes, by_code, query, timing, t0, state,
-                                          u.purpose, purpose_ms=timing["understandMs"], merged=u)
+                                          u.purpose, purpose_ms=timing["understandMs"], merged=u,
+                                          purpose_parse="strict", purpose_source="generative")
 
         if u.act == "CANCEL":
             timing["mergedCancel"] = 1

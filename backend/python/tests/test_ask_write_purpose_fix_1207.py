@@ -29,7 +29,7 @@ class Retriever:
         return [SimpleNamespace(intentCode=r['intent_code']) for r in ROWS]
 
 
-def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='ok', router_failure=False, details=None):
+def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='ok', router_failure=False, details=None, workspace_pick='CURRENT', write_pick=PURCHASE, choice_calls=None):
     assert _is_write_row(ROWS[0]) and _is_write_row(ROWS[1]) and not _is_write_row(ROWS[2])
     monkeypatch.setattr(api, 'get_current_snapshot', lambda: IntentSnapshot(rows=ROWS))
     monkeypatch.setattr(registry, 'get_registry', lambda: registry.RegistrySnapshot())
@@ -38,9 +38,15 @@ def entry(monkeypatch, distribution, *, query, mode=None, act=0.3775, purpose='o
     matcher = DecisionMatcher()
 
     async def workspace(state, choices, **kwargs):
+        if choice_calls is not None:
+            choice_calls.append(list(choices))
         if purpose == 'both_fail':
             raise LLMChainExhausted('workspace', ['account/model: quota_skip'])
-        return {value: float(value == 'CURRENT') for value, _ in choices}
+        if kwargs['name'] == 'purpose_write_intent' and write_pick is None:
+            raise LLMChainExhausted('workspace', ['account/model: quota_skip'])
+        picked = write_pick if kwargs['name'] == 'purpose_write_intent' else workspace_pick
+        assert picked in dict(choices)
+        return {value: float(value == picked) for value, _ in choices}
 
     async def call(payload, **kwargs):
         if purpose in ('fail', 'both_fail'):
@@ -198,9 +204,30 @@ def test_dead_generative_chain_real_entry(monkeypatch, caplog, purpose, source):
         assert '系统暂时无法确认您的请求' in str(data)
 
 
-def test_read_purpose_fallback_never_returns_write(monkeypatch):
-    data = entry(monkeypatch, {PURCHASE: .99, READ: .01}, query='帮我建一个采购单', mode='READ', act=.01, purpose='fail')
-    assert PURCHASE not in str(data)
+def test_read_purpose_fallback_never_returns_write(monkeypatch, caplog):
+    details = {}
+    with caplog.at_level(logging.INFO):
+        data = entry(monkeypatch, {PURCHASE: .99, READ: .99}, query='帮我建一个采购单', mode='READ', act=.01,
+                     purpose='fail', router_failure=True, workspace_pick='WRITE_REQUEST', details=details)
+    assert data['readOnlyWriteRequest']['intentCode'] == PURCHASE
+    assert data['bestMatch'] is None
+    assert details['purposeSource'] == 'workspace_decision_fallback'
+    assert any('purpose_source=workspace_decision_fallback' in r.message for r in caplog.records if r.message.startswith('intent_decision_result '))
+
+
+def test_read_purpose_write_choice_failure_is_unresolved(monkeypatch):
+    data = entry(monkeypatch, {READ: .99}, query='帮我建一个采购单', mode='READ', act=.01,
+                 purpose='fail', router_failure=True, workspace_pick='WRITE_REQUEST', write_pick=None)
+    assert '系统暂时无法确认您的请求' in str(data)
+    assert data['bestMatch'] is None
+
+
+def test_workspace_legacy_choices_unchanged(monkeypatch):
+    from ai.matcher.decision import PURPOSE_OPTIONS, RequestPurpose
+    calls = []
+    entry(monkeypatch, {READ: .99}, query='查询客户优先级', act=.01, choice_calls=calls)
+    described = dict(item.split('=', 1) for item in PURPOSE_OPTIONS.rstrip('。').split('；'))
+    assert calls == [[(p.value, described[p.value]) for p in RequestPurpose]]
 
 
 @pytest.mark.parametrize('top,second,none,clar,act,prev,expected', [

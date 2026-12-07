@@ -688,7 +688,7 @@ class DecisionMatcher:
         if write_options is None:
             # AI-DECISION-HOTFIX3-1130: Luna 不可用时先问工作空间决策模型 ①B → ②C (选择题形状, 取最大概率的目的);
             # 生产上 DECISION 链生成目的 JSON 全报 bad_request_purpose_json。带写操作目录的轮次要回写意图码,
-            # 选择题形状装不下 ⇒ 直接走 DECISION 链。动作 / 先问判断题仍只走 logprobs 链 (HOTFIX2)。
+            # 带写操作目录的轮次先走 DECISION 链；失败后用两道工作空间选择题。
             purpose = await self._request_purpose_workspace(query, role, history)
             if purpose is not None:
                 PURPOSE_PARSE.set("strict")
@@ -708,18 +708,19 @@ class DecisionMatcher:
             PURPOSE_PARSE.set("fail")
             failure = ex
         if write_options is not None:
-            purpose = await self._request_purpose_workspace(query, role, history)
-            if isinstance(purpose, RequestPurpose):
+            purpose = await self._request_purpose_workspace(query, role, history, write_options)
+            if isinstance(purpose, (RequestPurpose, WriteRequest)):
                 PURPOSE_PARSE.set("workspace_fallback")
                 PURPOSE_SOURCE.set("workspace_decision_fallback")
                 logger.warning("request purpose generative unavailable; used workspace purpose purpose_source=workspace_decision_fallback")
                 return purpose
         if failure is not None:
             logger.warning("request purpose unavailable: %s", str(failure)[:200])
-        PURPOSE_PARSE.set("fail")
+        if PURPOSE_PARSE.get() != "write_choice_fail":
+            PURPOSE_PARSE.set("fail")
         return None
 
-    async def _request_purpose_workspace(self, query, role, history) -> Optional[RequestPurpose]:
+    async def _request_purpose_workspace(self, query, role, history, write_options=None) -> Optional[Union[RequestPurpose, WriteRequest]]:
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
@@ -730,16 +731,32 @@ class DecisionMatcher:
         # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则
         described = dict(item.split("=", 1) for item in PURPOSE_OPTIONS.rstrip("。").split("；"))
         choices = [(p.value, described[p.value]) for p in RequestPurpose]
+        if write_options:
+            choices.append(("WRITE_REQUEST", "用户要在系统里新建、修改、删除或提交业务数据，而不是查看或咨询"))
         messages = build_purpose_messages(query, role, history)
         state = f"判断用户当前的交际目的，不选业务功能，也不判定操作权限。{REQUEST_PURPOSE_RULES}\n{messages[1]['content']}"
+        if write_options:
+            state += "\n涉及实际业务数据变更时选择 WRITE_REQUEST；CURRENT 用于查询现有业务数据。"
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
                 dist = await call_aliyun_decision_choice(state, choices, name="purpose",
                                                          timeout=min(2.0, self.timeout_s / 2))
+                selected = max(choices, key=lambda c: dist[c[0]])[0]
+                if selected == "WRITE_REQUEST":
+                    write_choices = list(write_options.items())
+                    try:
+                        write_dist = await call_aliyun_decision_choice(
+                            f"选择与用户请求对应的业务数据写操作，不判定权限。\n{messages[1]['content']}",
+                            write_choices, name="purpose_write_intent",
+                            timeout=min(2.0, self.timeout_s / 2))
+                        return WriteRequest(max(write_choices, key=lambda c: write_dist[c[0]])[0])
+                    except Exception:  # noqa: BLE001
+                        PURPOSE_PARSE.set("write_choice_fail")
+                        return None
         except Exception as ex:  # noqa: BLE001
             logger.warning("request purpose workspace fallback unavailable: %s", str(ex)[:200])
             return None
-        return RequestPurpose(max(choices, key=lambda c: dist[c[0]])[0])
+        return RequestPurpose(selected)
 
     async def understand(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
                          history: Optional[List[Dict[str, Any]]] = None,
