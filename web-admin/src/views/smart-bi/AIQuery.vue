@@ -50,7 +50,7 @@ import { listFactoryTemplates, type FactoryTemplate } from '@/api/smartbi/materi
 import { getTemplateTitle } from './composables/useTemplateMap';
 import { ALL_DATA_SOURCE_ID, onlyCompletedUploads, pickInitialDataSourceId } from './composables/useDataSourceSelect';
 import { useBusinessMode } from '@/composables/useBusinessMode';
-import { buildWelcomeText, quickQuestionsFor } from './aiQueryGreeting';
+import { buildWelcomeText, quickQuestionsFor, welcomeSourceLabel } from './aiQueryGreeting';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   ChatDotRound,
@@ -469,6 +469,7 @@ const currentTableType = ref<string>('');
 
 // 数据源：自动加载最新上传作为分析上下文
 const dataSources = ref<UploadHistoryItem[]>([]);
+const dataSourcesLoaded = ref(false);
 const selectedUploadId = ref<number | null>(null);
 const defaultUploadId = ref<number | null>(null);
 // Show the automatic source as the placeholder so choosing that same file is an explicit selection.
@@ -489,11 +490,7 @@ const hasExplicitUpload = computed(() => effectiveUploadId.value !== null && eff
 const hasUploadScope = computed<boolean>(() =>
   Boolean(selectedUploadId.value)
   || (selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0));
-const dataSourceLabel = computed(() => {
-  if (!selectedUploadId.value) return '';
-  const item = dataSources.value.find(d => d.id === selectedUploadId.value);
-  return item ? (item.fileName || item.originalFileName || t('common.ask.upload', { id: item.id })) : '';
-});
+const dataSourceLabel = computed(() => welcomeSourceLabel(dataSourcesLoaded.value, selectedUploadId.value, dataSources.value));
 
 const chatHistory = ref<ChatMessage[]>([]);
 const chatContainerRef = ref<HTMLDivElement | null>(null);
@@ -1114,6 +1111,7 @@ onMounted(async () => {
         selectedUploadId.value = chosenId;
       }
     }
+    if (res.success && Array.isArray(res.data)) dataSourcesLoaded.value = true;
   } catch (e) {
     console.warn('加载上传列表失败:', e);
   }

@@ -1,4 +1,5 @@
 import { i18n } from '@/i18n';
+import { ALL_DATA_SOURCE_ID } from './composables/useDataSourceSelect';
 
 /**
  * AI 问答的问候语与快捷问题 (LSM-COSTBI 第 9 项)。
@@ -65,9 +66,19 @@ export function quickQuestionsFor(businessDomain: BusinessDomain, fileDomain: st
   return FACTORY_QUICK_QUESTIONS[fileDomain] || FACTORY_QUICK_QUESTIONS.default;
 }
 
-export function buildWelcomeText(businessDomain: BusinessDomain, dataSourceLabel: string): string {
+export function welcomeSourceLabel(loaded: boolean, selectedId: number | null, sources: ReadonlyArray<{ id: number; fileName?: string | null; originalFileName?: string | null }>): string | undefined {
+  if (!loaded) return undefined;
+  const { t } = i18n.global;
+  if (selectedId === ALL_DATA_SOURCE_ID && sources.length > 0) {
+    return t('common.ask.welcomeAllSources', { count: sources.length });
+  }
+  const item = sources.find(source => source.id === selectedId);
+  return item ? (item.fileName || item.originalFileName || t('common.ask.upload', { id: item.id })) : sources.length ? undefined : '';
+}
+
+export function buildWelcomeText(businessDomain: BusinessDomain, dataSourceLabel: string | undefined): string {
   const { t } = i18n.global;
   const scope = isRestaurantDomain(businessDomain) ? t('common.ask.welcomeRestaurant') : t('common.ask.welcomeFactory');
-  const hint = dataSourceLabel ? t('common.ask.welcomeSource', { label: dataSourceLabel }) : t('common.ask.welcomeNoSource');
-  return t('common.ask.welcome', { scope }) + '\n\n' + hint;
+  const hint = dataSourceLabel === undefined ? '' : dataSourceLabel ? t('common.ask.welcomeSource', { label: dataSourceLabel }) : t('common.ask.welcomeNoSource');
+  return t('common.ask.welcome', { scope }) + (hint ? '\n\n' + hint : '');
 }
