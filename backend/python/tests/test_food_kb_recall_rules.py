@@ -107,3 +107,18 @@ def test_no_undated_legacy_recall_rules_in_ingestion_documents(documents):
                 # An unrelated date elsewhere in a document does not date an old rule.
                 match = LEGACY_RECALL.search(paragraph)
                 assert not match or LEGACY_MARKER in paragraph, (doc["title"], paragraph)
+
+
+@pytest.mark.parametrize("title", GRADED_DOCUMENTS)
+def test_recall_versions_keep_their_own_deadlines(documents, title):
+    content = next(doc["content"] for doc in documents if doc["title"] == title)
+    old = content.split("【旧版第12号令", 1)[1].split("\n\n", 1)[0]
+    new = content.split("【第十一条：", 1)[1].split("\n\n", 1)[0]
+    assert "2026-12-01起废止" in old
+    assert "一级24小时、二级48小时、三级72小时" in old
+    assert "自公告发布之日起" in old
+    assert "一级10个工作日、二级20个工作日、三级30个工作日" in old
+    assert "二级36小时" not in old and "报送召回计划之日起" not in old
+    assert "一级24小时、二级36小时、三级48小时" in new
+    assert "自报送召回计划之日起" in new
+    assert "一级10日内、二级20日内、三级30日内" in new
