@@ -773,6 +773,9 @@ class SseConversationPaginationContractTest {
             }
             steps = OrdinaryEntryPipeline.attachTurnSteps(service);
             if (!realTools) doNothing().when(service).sendSseEvent(any(), anyString(), any());
+            when(memory.getOrCreateContext(eq(FACTORY), eq(USER), org.mockito.ArgumentMatchers.<String>argThat(id -> id != null && id.matches("[0-9a-f]{8}-[0-9a-f-]{27,}"))))
+                    .thenAnswer(inv -> ConversationContext.builder().sessionId(inv.getArgument(2)).factoryId(FACTORY)
+                            .userId(USER).recentMessages(new ArrayList<>()).build());
             when(memory.getOrCreateContext(eq(FACTORY), eq(USER), isNull())).thenReturn(context);
             when(memory.getOrCreateContext(eq(FACTORY), eq(USER), eq(SESSION))).thenReturn(context);
             when(memory.getContext(SESSION)).thenReturn(context);
@@ -917,6 +920,10 @@ class SseConversationPaginationContractTest {
         }
 
         private void execute(IntentExecuteRequest request, Long userId) throws Exception {
+            // Pagination fixtures replay the initial read in the same explicitly named session.
+            if (request.getSessionId() == null && request.getIntentCode() != null && userId != null) {
+                request.setSessionId(SESSION);
+            }
             if (userId == null) {
                 ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", emitter, FACTORY, request,
                         null, ROLE);

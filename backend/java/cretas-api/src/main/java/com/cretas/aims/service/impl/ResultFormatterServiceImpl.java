@@ -433,14 +433,15 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             String batchNumber = getString(item, "batchNumber");
             String materialName = getString(item, "materialName");
             BigDecimal quantity = getBigDecimal(item, "currentQuantity");
-            if (!item.containsKey("currentQuantity")) {
-                quantity = getBigDecimal(item, "quantity");
-            }
+            if (quantity == null) quantity = getBigDecimal(item, "remainingQuantity");
+            if (quantity == null && !item.containsKey("currentQuantity")) quantity = getBigDecimal(item, "quantity");
+            boolean receiptOnly = quantity == null;
+            if (receiptOnly) quantity = getBigDecimal(item, "receiptQuantity");
             String unit = getString(item, "quantityUnit");
             if (unit == null || unit.isBlank()) unit = getString(item, "unit");
             String status = formatMaterialStatus(getString(item, "status"));
             String quantityText = quantity != null
-                    ? "账面数量 " + QUANTITY_FORMATTER.format(quantity) + (unit != null ? unit : "")
+                    ? (receiptOnly ? "入库数量 " : "账面数量 ") + QUANTITY_FORMATTER.format(quantity) + (unit != null ? unit : "")
                     : "数量未提供";
 
             sb.append(String.format("%d. %s | %s | %s | %s\n",

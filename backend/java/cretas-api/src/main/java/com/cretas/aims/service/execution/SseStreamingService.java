@@ -489,7 +489,7 @@ public class SseStreamingService {
             // factory-scoped actor may establish or access server-owned conversation state.
             // 普通入口 /execute 没带 sessionId = 独立一问 (该入口的契约): 不建立、不接上会话 —— 否则
             // getOrCreateContext(sessionId=null) 会接上本人最近一次 (App) 会话, 「100」被当成那边报工追问的回答
-            // (#1782 终审 中-1)。App 流式不带 sessionId 照旧接上最近会话 (App 的契约)。
+            // (#1782 终审 中-1)。App 流式不带 sessionId 时建立新会话。
             boolean standaloneTurn = !requestNamesSession && StreamTurnCollector.standaloneTurnOnCurrentThread();
             ConversationContext sessionContext = trustedFactoryActor && !standaloneTurn
                     ? establishOwnedSession(factoryId, request, userId)
@@ -1264,8 +1264,11 @@ public class SseStreamingService {
                                                        Long userId) {
         if (conversationMemoryService == null) return null;
         if (request == null || factoryId == null || factoryId.isBlank() || userId == null) return null;
-        ConversationContext context = conversationMemoryService.getOrCreateContext(
-                factoryId, userId, request.getSessionId());
+        String sessionId = request.getSessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            sessionId = java.util.UUID.randomUUID().toString();
+        }
+        ConversationContext context = conversationMemoryService.getOrCreateContext(factoryId, userId, sessionId);
         if (context != null) request.setSessionId(context.getSessionId());
         return context;
     }

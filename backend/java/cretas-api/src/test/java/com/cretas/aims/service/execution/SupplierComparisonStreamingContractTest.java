@@ -774,6 +774,9 @@ class SupplierComparisonStreamingContractTest {
             ConversationContext defaultOwner = ConversationContext.builder()
                     .sessionId(SESSION).factoryId(FACTORY).userId(USER_ID)
                     .recentMessages(new ArrayList<>()).build();
+            when(conversationMemoryService.getOrCreateContext(eq(FACTORY), eq(USER_ID), org.mockito.ArgumentMatchers.<String>argThat(id -> id != null && id.matches("[0-9a-f]{8}-[0-9a-f-]{27,}"))))
+                    .thenAnswer(inv -> ConversationContext.builder().sessionId(inv.getArgument(2)).factoryId(FACTORY)
+                            .userId(USER_ID).recentMessages(new ArrayList<>()).build());
             when(conversationMemoryService.getOrCreateContext(eq(FACTORY), eq(USER_ID), isNull()))
                     .thenReturn(defaultOwner);
             when(conversationMemoryService.getOrCreateContext(eq(FACTORY), eq(USER_ID), eq(SESSION)))
