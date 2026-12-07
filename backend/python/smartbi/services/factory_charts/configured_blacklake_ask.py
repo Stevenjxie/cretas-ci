@@ -574,9 +574,12 @@ async def answer(
         if not metric:
             if guard_fallback:
                 return ask_for_period(scope, unread_period)
-            if not pending_period and not require_subject and not source_pending:
+            if not pending_period and not require_subject and not source_pending and not scope.get("analysis_subject"):
                 # The shared planner understands open questions and follow-ups
-                # from the current authorized Blacklake catalogue.
+                # from the current authorized Blacklake catalogue.  It cannot
+                # carry a Blacklake product subject (the generic path would drop it
+                # and report the product as unresolved), so subject-scoped turns
+                # keep the scoped-conversation reply below.
                 http_request.state.configured_blacklake_date_ranges = True
                 return None
             message = tr("本次对话沿用黑湖生产范围，可查询产量、工单或成本。查看其他业务数据请新开分析。",

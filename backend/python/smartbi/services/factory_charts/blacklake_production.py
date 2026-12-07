@@ -131,7 +131,12 @@ def build(dataset):
         if source_unit:
             candidate["engine"]["sourceQuantityUnit"] = source_unit
             candidate["title"] = f"{title}（{source_unit}）"
-        candidate["findings"].setdefault("limitations", [scope, _STAGE_SCOPE, UNAVAILABLE_MESSAGE])
+        # series_candidate may already carry a limitation (e.g. the missing-day note on
+        # line charts); setdefault would then drop the scope and missing-input notes.
+        if not key.startswith("finished.defect_rate@"):
+            existing = candidate["findings"].get("limitations", [])
+            candidate["findings"]["limitations"] = [
+                *(item for item in (scope, _STAGE_SCOPE, UNAVAILABLE_MESSAGE) if item not in existing), *existing]
         candidates.append(candidate)
 
     for unit, unit_rows in frame[frame["单位"].ne("")].groupby("单位"):
@@ -166,8 +171,10 @@ def build(dataset):
             if (rate := defect_rate(good, defect)) is not None:
                 series = Series(f"finished.defect_rate.total@{unit}", f"成品入库总体不良率（{unit}）", "质量", "%",
                                 [("成品入库总体不良率", float(rate))], dataset.source, "nonadditive")
-                candidates.append(point_candidate(series, "bar_horizontal", "成品入库整段总体不良率，单一汇总值",
-                                                   [f"仅纳入成品入库工序，按 {unit} 计算不良÷（良品＋不良）"]))
+                candidate = point_candidate(series, "bar_horizontal", "成品入库整段总体不良率，单一汇总值",
+                                            [f"仅纳入成品入库工序，按 {unit} 计算不良÷（良品＋不良）"])
+                candidate["engine"]["sourceQuantityUnit"] = unit
+                candidates.append(candidate)
 
         ranking = finished[finished["产品编码"].ne("")].groupby("产品编码")["良品数"].sum(numeric_only=False)
         names = finished.groupby("产品编码")["产品"].first()

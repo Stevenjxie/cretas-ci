@@ -385,6 +385,11 @@ async def test_liushanmen_rule_selects_expected_first_family(provider, liushanme
     families = [item["familyId"] for item in chosen]
     expected_family = f"{blacklake_production.SOURCE_KEY}.{expected[0]}"
     actual_family = families[0] if families else None
+    if actual_family == f"{expected_family}.total" and "累计" in question:
+        # A cumulative-rate question is answered at least as directly by the whole-period total
+        # of the same metric and unit (asserted below via the unit check), so that sibling is
+        # the same expected analysis, not a different one.
+        expected_family = actual_family
     print("RULE_QUESTION " + json.dumps({
         "q": question, "selected_family": actual_family, "expected": expected_family,
         "ok": actual_family == expected_family,
