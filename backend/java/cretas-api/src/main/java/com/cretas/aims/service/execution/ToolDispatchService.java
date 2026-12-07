@@ -890,7 +890,8 @@ public class ToolDispatchService {
             }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
             if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
-                    || "material_batch_query".equals(tool.getToolName()))) {
+                    || "material_batch_query".equals(tool.getToolName())
+                    || "customer_search".equals(tool.getToolName()))) {
                 // 追问确认按钮带来的参数是用户在按钮上看见并点了的 (「领用 30 公斤」);
                 // 补缺参时 LLM 从原话「再加十公斤」里读出的 10 不许把它改掉。
                 llmExtractedParams.keySet().removeIf(key -> params.get(key) != null
@@ -2749,9 +2750,16 @@ public class ToolDispatchService {
      * 不再让大模型抽 keyword —— 抽出的 keyword 会把档案读取换成模糊搜索, 丢掉「名称正好是」的口径。
      */
     private static boolean customerNameAlreadyStructured(String userInput) {
-        if (userInput == null || userInput.isBlank()) return false;
-        return NamedReadPhrases.archiveTarget(userInput, NamedReadPhrases.Domain.CUSTOMER).isPresent()
-                || !NamedReadPhrases.explicitNames(userInput, NamedReadPhrases.Domain.CUSTOMER).isEmpty();
+        // 与 NamedReadQuery.resolve 同一判据: 只有查不到也会如实回「没有」的名字才算已结构化;
+        // canReportMissing 为假的档案句式查不到时 resolve 给空目标, 工具会拿空 keyword 列全表, 必须走严格抽取。
+        return com.cretas.aims.ai.tool.NamedReadQuery.reportsMissingTarget(userInput, NamedReadPhrases.Domain.CUSTOMER);
+    }
+
+    /** 严格客户抽取给出的 keyword (规整后) 必须是用户原话的子串, 否则是模型编的, 视为抽取失败。 */
+    private static boolean customerKeywordGrounded(String keyword, String userInput) {
+        if (userInput == null) return false;
+        String key = FactoryEntityResolver.fullKey(keyword);
+        return key != null && !key.isBlank() && FactoryEntityResolver.fullKey(userInput).contains(key);
     }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
@@ -2770,6 +2778,7 @@ public class ToolDispatchService {
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
                 && (existingParams.get("keyword") == null || existingParams.get("keyword").toString().isBlank());
         if (blankCustomerSearch && customerNameAlreadyStructured(userInput)) {
+            // 已点名 → 工具按名档案读取, 不需要模型。
             return extractedParams;
         }
         boolean strictCustomer = blankCustomerSearch;
@@ -2885,7 +2894,10 @@ public class ToolDispatchService {
                             if (strictMaterial && grounded.dropped().containsKey("materialName")) {
                                 throw new MaterialParameterExtractionException();
                             }
-                            if (strictCustomer && grounded.dropped().containsKey("keyword")) {
+                            // LlmParameterGrounding 不丢 keyword (自由文本直接放行), 这里自己核:
+                            // 非空但不在原话里 (模型编的) 算抽取失败; 全空白当作没给。
+                            if (strictCustomer && raw.get("keyword") instanceof String kw && !kw.isBlank()
+                                    && !customerKeywordGrounded(kw, userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
                             extractedParams.putAll(grounded.accepted());

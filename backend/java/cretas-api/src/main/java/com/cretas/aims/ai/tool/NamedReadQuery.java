@@ -24,4 +24,15 @@ public record NamedReadQuery(boolean archive, List<Resolution> targets) {
                 ? catalog.mentioned(NamedReadPhrases.withoutQuotedValues(input))
                 : explicit.stream().map(catalog::resolveExplicit).toList());
     }
+
+    /**
+     * 原话已给出 {@link #resolve} 不论查没查到都会产出目标的名字: 可报缺失的档案目标, 或明确点名。
+     * 与 {@link #resolve} 同一判据; 不满足时 resolve 查不到会给空目标, 调用方不能指望它挡住「列全表」。
+     */
+    public static boolean reportsMissingTarget(String input, NamedReadPhrases.Domain domain) {
+        if (input == null || input.isBlank()) return false;
+        return NamedReadPhrases.archiveTarget(input, domain)
+                        .filter(NamedReadPhrases.ArchiveTarget::canReportMissing).isPresent()
+                || !NamedReadPhrases.explicitNames(input, domain).isEmpty();
+    }
 }

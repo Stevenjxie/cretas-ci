@@ -471,6 +471,11 @@ class ClarificationToolRbacParityContractTest {
                         "NEED_MORE_INFO", 1)));
         assertThat(count(executeBody, "catch (StrictParameterExtractionException failure)"))
                 .as("唯一的 NEED_MORE_INFO 出口是已登记的严格参数抽取失败").isEqualTo(1);
+        int rbacAt = executeBody.indexOf("toolRbacEnforcer.check(");
+        int strictCatchAt = executeBody.indexOf("catch (StrictParameterExtractionException failure)");
+        assertThat(rbacAt).as("执行出口有中央 RBAC 检查").isNotNegative();
+        assertThat(strictCatchAt).as("严格抽取失败出口在中央 RBAC 之后: 没权限的人拿到的是 PERMISSION_DENIED")
+                .isGreaterThan(rbacAt);
         // 缓存读写共用一次比价工具排除判断。
         String supplierCacheCheck = "!SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())";
         assertThat(count(executeBody, supplierCacheCheck)).as("执行期共用的供应商比价缓存排除条件").isEqualTo(1);

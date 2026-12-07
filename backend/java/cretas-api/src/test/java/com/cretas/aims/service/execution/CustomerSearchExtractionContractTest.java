@@ -4,9 +4,11 @@ import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.NamedReadQuery;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.config.NamedReadPhrases;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.customer.CustomerDTO;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.FactoryEntityDirectoryRepository;
@@ -18,8 +20,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -31,6 +35,8 @@ class CustomerSearchExtractionContractTest {
             CustomerDTO.builder().id("C2").name("远山").customerCode("C-2").build());
     private final FactoryEntityResolver resolver = new FactoryEntityResolver(
             mock(FactoryEntityDirectoryRepository.class), mock(FlywheelMasterDataRepository.class));
+    private final AIIntentConfig intent = AIIntentConfig.builder().intentCode("CUSTOMER_SEARCH").intentName("客户查询")
+            .intentCategory("CRM").toolName("customer_search").build();
 
     @Test
     void missingNameHasNoStructuredTargetInExistingParser() {
@@ -50,14 +56,10 @@ class CustomerSearchExtractionContractTest {
     @Test
     void unavailableExtractionDoesNotListCustomers() {
         var h = new IntentRetest1124EntryContractTest().harness();
-        var llm = (DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
+        var llm = llm(h);
         when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenThrow(new IllegalStateException("unavailable"));
         var service = mock(CustomerService.class);
-        var tool = new CustomerSearchTool();
-        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "customerService", service);
-        var intent = AIIntentConfig.builder().intentCode("CUSTOMER_SEARCH").intentName("客户查询")
-                .intentCategory("CRM").toolName("customer_search").build();
+        var tool = tool(service);
         var result = h.toolDispatch.executeWithTool(tool, "F006", IntentExecuteRequest.builder()
                 .userInput("查询新世纪集团客户").build(), intent, 42L, "operator", null);
         assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
@@ -68,65 +70,44 @@ class CustomerSearchExtractionContractTest {
     @Test
     void dispatchExtractsOptionalCustomerNameAndPreservesUnfilteredListing() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
-        var llm = (DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
-        var response = mock(ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
-        when(llm.hasToolCalls(response)).thenReturn(true);
-        when(llm.getFirstToolCall(response)).thenReturn(
-                ToolCall.of("call", "extract_parameters", "{\"keyword\":\"新世纪集团\"}"),
-                ToolCall.of("call", "extract_parameters", "{}"),
-                ToolCall.of("call", "extract_parameters", "{\"keyword\":\"海桐\"}"));
-        var service = mock(CustomerService.class);
-        when(service.searchCustomersInActorScope(eq("F006"), any())).thenAnswer(call -> {
-            String keyword = call.getArgument(1);
-            return keyword == null ? rows : rows.stream().filter(row -> row.getName().contains(keyword)).toList();
-        });
-        var tool = new CustomerSearchTool();
-        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "customerService", service);
-        ReflectionTestUtils.setField(tool, "entityResolver", resolver);
-        ReflectionTestUtils.setField(tool, "businessRowScope", CustomerScopeTestFixture.unrestricted());
-        var intent = AIIntentConfig.builder().intentCode("CUSTOMER_SEARCH").intentName("客户查询")
-                .intentCategory("CRM").toolName("customer_search").build();
+        var llm = llm(h);
+        stubToolCalls(llm, "{\"keyword\":\"新世纪集团\"}", "{}", "{\"keyword\":\"海桐\"}");
+        var service = filteringService();
+        var tool = tool(service);
 
-        var missing = run(h.toolDispatch, tool, intent, "查询新世纪集团客户");
+        var missing = run(h.toolDispatch, tool, "查询新世纪集团客户");
         assertThat(missing.path("count").asInt(-1)).isZero();
         assertThat(missing.path("customers").size()).isZero();
         assertThat(missing.path("message").asText()).contains("没有找到匹配");
         assertThat(missing.toString()).doesNotContain("海桐", "远山");
 
-        var all = run(h.toolDispatch, tool, intent, "列出所有客户");
+        var all = run(h.toolDispatch, tool, "列出所有客户");
         assertThat(all.path("count").asInt()).isEqualTo(2);
         assertThat(all.toString()).contains("海桐", "远山");
-        var found = run(h.toolDispatch, tool, intent, "查询海桐客户");
+        var found = run(h.toolDispatch, tool, "查询海桐客户");
         assertThat(found.path("count").asInt()).isEqualTo(1);
         assertThat(found.toString()).contains("海桐").doesNotContain("远山");
         verify(llm, times(3)).chatWithTools(anyString(), anyString(), anyList(), any());
     }
 
     /**
-     * 原话已点名客户 (档案目标) 时由工具的按名档案读取负责: 不调大模型抽 keyword, 也不因模型不可用拒答;
-     * 阴性对照: 没点名的「查询新世纪集团客户」仍走大模型, 模型不可用时不列客户。
+     * 原话里已点名客户 (档案目标且查不到也会如实回没有) 时由工具的按名档案读取负责: 不调大模型抽 keyword,
+     * 也不因模型不可用拒答; 阴性对照: 没点名的「查询新世纪集团客户」仍走大模型, 模型不可用时不列客户。
      */
     @Test
     void structuredCustomerNameKeepsArchiveReadAndNeverAsksTheModel() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
-        var llm = (DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
+        var llm = llm(h);
         when(llm.chatWithTools(anyString(), anyString(), anyList(), any()))
                 .thenThrow(new IllegalStateException("unavailable"));
         when(llm.chatWithTools(anyString(), anyString(), anyList()))
                 .thenThrow(new IllegalStateException("unavailable"));
         var service = mock(CustomerService.class);
         when(service.searchCustomersInActorScope(eq("F006"), any())).thenReturn(rows);
-        var tool = new CustomerSearchTool();
-        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "customerService", service);
-        ReflectionTestUtils.setField(tool, "entityResolver", resolver);
-        ReflectionTestUtils.setField(tool, "businessRowScope", CustomerScopeTestFixture.unrestricted());
-        var intent = AIIntentConfig.builder().intentCode("CUSTOMER_SEARCH").intentName("客户查询")
-                .intentCategory("CRM").toolName("customer_search").build();
+        var tool = tool(service);
 
-        var named = run(h.toolDispatch, tool, intent, "查询客户海桐的档案");
+        assertThat(NamedReadQuery.reportsMissingTarget("查一下海桐的客户档案", NamedReadPhrases.Domain.CUSTOMER)).isTrue();
+        var named = run(h.toolDispatch, tool, "查一下海桐的客户档案");
         assertThat(named.toString()).contains("海桐", "C-1").doesNotContain("远山");
         verify(service).searchCustomersInActorScope("F006", null);
         verifyNoInteractions(llm);
@@ -138,11 +119,131 @@ class CustomerSearchExtractionContractTest {
         verifyNoMoreInteractions(service);
     }
 
+    /** 审查 M1: 档案句式但 canReportMissing 为假 (查不到时 NamedReadQuery 给空目标) → 必须走严格抽取, 查不到回 0 条。 */
+    @Test
+    void archivePhraseThatCannotReportMissingUsesStrictExtractionAndNeverListsAll() throws Exception {
+        String input = "查询客户新世纪集团的档案";
+        var target = NamedReadPhrases.archiveTarget(input, NamedReadPhrases.Domain.CUSTOMER);
+        assertThat(target).as("前提: 能匹配档案句式").isPresent();
+        assertThat(target.get().canReportMissing()).as("前提: 查不到时不会如实回没有").isFalse();
+        assertThat(NamedReadPhrases.explicitNames(input, NamedReadPhrases.Domain.CUSTOMER)).isEmpty();
+
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var llm = llm(h);
+        stubToolCalls(llm, "{\"keyword\":\"新世纪集团\"}");
+        var service = filteringService();
+        var missing = run(h.toolDispatch, tool(service), input);
+
+        assertThat(missing.path("count").asInt(-1)).isZero();
+        assertThat(missing.path("customers").size()).isZero();
+        assertThat(missing.toString()).doesNotContain("海桐", "远山");
+        verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
+        verify(service, never()).searchCustomersInActorScope("F006", null);
+    }
+
+    /** 审查 M2: 模型编出原话里没有的 keyword → 抽取失败, 一次都不查客户。 */
+    @Test
+    void fabricatedKeywordIsAnExtractionFailure() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var llm = llm(h);
+        stubToolCalls(llm, "{\"keyword\":\"远山\"}");
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询新世纪集团客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verifyNoInteractions(service);
+    }
+
+    /** 阳性对照: 全量列举, 模型 (强制抽取) 答 {} → 照常列出全部。 */
+    @Test
+    void listingEveryCustomerStillListsAll() throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var llm = llm(h);
+        stubToolCalls(llm, "{}");
+        var service = filteringService();
+        var all = run(h.toolDispatch, tool(service), "列出本厂所有客户");
+        assertThat(all.path("count").asInt()).isEqualTo(2);
+        assertThat(all.toString()).contains("海桐", "远山");
+        verify(service).searchCustomersInActorScope("F006", null);
+        verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
+    }
+
+    /** 没有权限且模型不可用: 仍是 PERMISSION_DENIED (权限门先于严格抽取), 模型和客户服务都不碰。 */
+    @Test
+    void permissionDeniedWinsOverUnavailableExtraction() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var llm = llm(h);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenThrow(new IllegalStateException("unavailable"));
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.deny("没有客户查看权限", Set.of("sales:read")));
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        var service = filteringService();
+        IntentExecuteResponse result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询新世纪集团客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("PERMISSION_DENIED");
+        verifyNoInteractions(llm, service);
+    }
+
+    /** 审查 L: 已带 keyword 的请求为抽 limit 调模型时, 模型抽出的 keyword 不得盖掉已有的。 */
+    @Test
+    void existingKeywordIsNotOverwrittenByTheModel() throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var llm = llm(h);
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        when(llm.getFirstToolCall(response)).thenReturn(
+                ToolCall.of("call", "extract_parameters", "{\"keyword\":\"远山\",\"limit\":5}"));
+        var service = filteringService();
+        var context = new HashMap<String, Object>(Map.of("keyword", "海桐"));
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询海桐客户，不是远山").context(context).build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("SUCCESS");
+        var data = mapper.valueToTree(result.getResultData());
+        assertThat(data.path("count").asInt()).isEqualTo(1);
+        assertThat(data.path("keyword").asText()).isEqualTo("海桐");
+        assertThat(data.path("customers").toString()).contains("海桐").doesNotContain("远山");
+        verify(service).searchCustomersInActorScope("F006", "海桐");
+        verify(service, never()).searchCustomersInActorScope("F006", "远山");
+        verify(llm).chatWithTools(anyString(), anyString(), anyList());
+    }
+
+    private DashScopeClient llm(StreamTurnCollectorEntryParityContractTest.Harness h) {
+        return (DashScopeClient) ReflectionTestUtils.getField(h.toolDispatch, "dashScopeClient");
+    }
+
+    private void stubToolCalls(DashScopeClient llm, String first, String... rest) {
+        var response = mock(ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        ToolCall[] more = java.util.Arrays.stream(rest)
+                .map(args -> ToolCall.of("call", "extract_parameters", args)).toArray(ToolCall[]::new);
+        when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("call", "extract_parameters", first), more);
+    }
+
+    private CustomerService filteringService() {
+        var service = mock(CustomerService.class);
+        when(service.searchCustomersInActorScope(eq("F006"), any())).thenAnswer(call -> {
+            String keyword = call.getArgument(1);
+            return keyword == null ? rows : rows.stream().filter(row -> row.getName().contains(keyword)).toList();
+        });
+        return service;
+    }
+
+    private CustomerSearchTool tool(CustomerService service) {
+        var tool = new CustomerSearchTool();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "customerService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", resolver);
+        ReflectionTestUtils.setField(tool, "businessRowScope", CustomerScopeTestFixture.unrestricted());
+        return tool;
+    }
+
     private com.fasterxml.jackson.databind.JsonNode run(ToolDispatchService dispatch, CustomerSearchTool tool,
-            AIIntentConfig intent, String input) {
+            String input) {
         var result = dispatch.executeWithTool(tool, "F006", IntentExecuteRequest.builder().userInput(input).build(),
                 intent, 42L, "operator", null);
-        assertThat(result.getStatus()).isEqualTo("SUCCESS");
+        assertThat(result.getStatus()).as(input + " → " + result.getMessage()).isEqualTo("SUCCESS");
         return mapper.valueToTree(result.getResultData());
     }
 }
