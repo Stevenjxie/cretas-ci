@@ -143,4 +143,5 @@ async def test_unchanged_answers_against_main(choose):
                               encoding="utf-8", newline="\n")
         return
     baseline = Path(__file__).with_name("fixtures") / "ask_quality_main_controls.json"
+    # Preserve the baseline facts and chart selection with the current aggregate labels.
     assert observed == json.loads(baseline.read_text(encoding="utf-8"))

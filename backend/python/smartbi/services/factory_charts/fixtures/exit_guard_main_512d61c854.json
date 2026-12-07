@@ -1,7 +1,7 @@
 {
   "产量多少": {
     "status": "answered",
-    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
+    "answer": "产品产量合计为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -29,7 +29,7 @@
   },
   "入库多少": {
     "status": "answered",
-    "answer": "采购入库数量（合计）为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
+    "answer": "采购入库数量合计为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
     "sources": [
       "purchase · fixture"
     ],
@@ -43,7 +43,7 @@
   },
   "出库多少": {
     "status": "answered",
-    "answer": "成品批次已记录发货数量（单位守恒）（合计）为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理\n限制：allocation合计必须等于申报发货数量；不做单位换算",
+    "answer": "成品批次已记录发货数量（单位守恒）合计为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理\n限制：allocation合计必须等于申报发货数量；不做单位换算",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -115,7 +115,7 @@
   },
   "采购情况": {
     "status": "answered",
-    "answer": "采购入库数量（合计）为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
+    "answer": "采购入库数量合计为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
     "sources": [
       "purchase · fixture"
     ],
@@ -129,7 +129,7 @@
   },
   "发货情况": {
     "status": "answered",
-    "answer": "成品批次已记录发货数量（单位守恒）（合计）为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理\n限制：allocation合计必须等于申报发货数量；不做单位换算",
+    "answer": "成品批次已记录发货数量（单位守恒）合计为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理\n限制：allocation合计必须等于申报发货数量；不做单位换算",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -157,7 +157,7 @@
   },
   "毛利如何": {
     "status": "answered",
-    "answer": "品类毛利额（合计）为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细",
+    "answer": "品类毛利额合计为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细",
     "sources": [
       "finance · fixture"
     ],
@@ -171,7 +171,7 @@
   },
   "本月产量": {
     "status": "answered",
-    "answer": "统计期间：2026-11-01 至 2026-11-23（上海时区）。产品产量（合计）为1,160袋。\n分析：需关注：产品产量合计 1,160袋；需关注：最高为演示产品A 580袋；最低为演示产品A 580袋；建议：核对批次、报工记录和实际单位",
+    "answer": "统计期间：2026-11-01 至 2026-11-23（上海时区）。产品产量合计为1,160袋。\n分析：需关注：产品产量合计 1,160袋；需关注：最高为演示产品A 580袋；最低为演示产品A 580袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -187,7 +187,7 @@
   },
   "上月产量": {
     "status": "answered",
-    "answer": "统计期间：2026-10-01 至 2026-10-31（上海时区）。产品产量（合计）为40袋。\n分析：需关注：产品产量合计 40袋；需关注：最高为演示产品A 20袋；最低为演示产品A 20袋；建议：核对批次、报工记录和实际单位",
+    "answer": "统计期间：2026-10-01 至 2026-10-31（上海时区）。产品产量合计为40袋。\n分析：需关注：产品产量合计 40袋；需关注：最高为演示产品A 20袋；最低为演示产品A 20袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -203,7 +203,7 @@
   },
   "昨天产量": {
     "status": "answered",
-    "answer": "统计期间：2026-11-22 至 2026-11-22（上海时区）。产品产量（合计）为30袋。\n分析：需关注：产品产量合计 30袋；需关注：最高为演示产品A 15袋；最低为演示产品A 15袋；建议：核对批次、报工记录和实际单位",
+    "answer": "统计期间：2026-11-22 至 2026-11-22（上海时区）。产品产量合计为30袋。\n分析：需关注：产品产量合计 30袋；需关注：最高为演示产品A 15袋；最低为演示产品A 15袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -219,7 +219,7 @@
   },
   "最近7天产量": {
     "status": "answered",
-    "answer": "统计期间：2026-11-17 至 2026-11-23（上海时区）。产品产量（合计）为1,050袋。\n分析：需关注：产品产量合计 1,050袋；需关注：最高为演示产品A 525袋；最低为演示产品A 525袋；建议：核对批次、报工记录和实际单位",
+    "answer": "统计期间：2026-11-17 至 2026-11-23（上海时区）。产品产量合计为1,050袋。\n分析：需关注：产品产量合计 1,050袋；需关注：最高为演示产品A 525袋；最低为演示产品A 525袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -235,7 +235,7 @@
   },
   "10月采购": {
     "status": "answered",
-    "answer": "采购入库数量（合计）为14kg。\n分析：需关注：采购入库数量合计 14kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
+    "answer": "采购入库数量合计为14kg。\n分析：需关注：采购入库数量合计 14kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位\n限制：没有记录的日期不画，不代表停产",
     "sources": [
       "purchase · fixture"
     ],
@@ -249,7 +249,7 @@
   },
   "2026年产量": {
     "status": "answered",
-    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
+    "answer": "产品产量合计为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -263,7 +263,7 @@
   },
   "产量和库存": {
     "status": "answered",
-    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
+    "answer": "可用库存数量合计为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理",
     "sources": [
       "inventory · 物料批次可用库存快照"
     ],
@@ -277,7 +277,7 @@
   },
   "Q3产量": {
     "status": "answered",
-    "answer": "产品产量（合计）为20袋。\n分析：需关注：产品产量合计 20袋；需关注：最高为演示产品A 10袋；最低为演示产品A 10袋；建议：核对批次、报工记录和实际单位",
+    "answer": "产品产量合计为20袋。\n分析：需关注：产品产量合计 20袋；需关注：最高为演示产品A 10袋；最低为演示产品A 10袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -303,7 +303,7 @@
   },
   "2026 新品产量": {
     "status": "answered",
-    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
+    "answer": "产品产量合计为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -317,7 +317,7 @@
   },
   "2026-13-45 的产量": {
     "status": "answered",
-    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
+    "answer": "产品产量合计为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -343,7 +343,7 @@
   },
   "Show output": {
     "status": "answered",
-    "answer": "Selected chart, total: 1,220 bags.",
+    "answer": "Product output, total: 1,220 bags.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -357,7 +357,7 @@
   },
   "Show good yield": {
     "status": "answered",
-    "answer": "Selected chart, cumulative value: 100%.",
+    "answer": "Indicator, cumulative value: 100%.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -371,7 +371,7 @@
   },
   "Inbound receipts": {
     "status": "answered",
-    "answer": "Selected chart, total: 49 kg.\nSee the charts for the limitations of the available data.",
+    "answer": "Purchase receipt quantity, total: 49 kg.\nSee the charts for the limitations of the available data.",
     "sources": [
       "purchase · fixture"
     ],
@@ -385,7 +385,7 @@
   },
   "Outbound shipments": {
     "status": "answered",
-    "answer": "Selected chart, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
+    "answer": "Indicator, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -457,7 +457,7 @@
   },
   "Purchase overview": {
     "status": "answered",
-    "answer": "Selected chart, total: 49 kg.\nSee the charts for the limitations of the available data.",
+    "answer": "Purchase receipt quantity, total: 49 kg.\nSee the charts for the limitations of the available data.",
     "sources": [
       "purchase · fixture"
     ],
@@ -471,7 +471,7 @@
   },
   "Shipments overview": {
     "status": "answered",
-    "answer": "Selected chart, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
+    "answer": "Indicator, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -485,7 +485,7 @@
   },
   "Unit cost": {
     "status": "answered",
-    "answer": "Selected chart, cumulative value: 0.06 in the chart's unit.",
+    "answer": "Product unit cost, cumulative value: 0.06 in the chart's unit.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -499,7 +499,7 @@
   },
   "Gross margin": {
     "status": "answered",
-    "answer": "Selected chart, total: 1,400,000.00 CNY.",
+    "answer": "Category gross profit, total: 1,400,000.00 CNY.",
     "sources": [
       "finance · fixture"
     ],
@@ -513,7 +513,7 @@
   },
   "Output in 2026年": {
     "status": "answered",
-    "answer": "Selected chart, total: 1,220 bags.",
+    "answer": "Product output, total: 1,220 bags.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -597,7 +597,7 @@
   },
   "May I see output for the mar dec set?": {
     "status": "answered",
-    "answer": "Selected chart, total: 1,220 bags.",
+    "answer": "Product output, total: 1,220 bags.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -611,7 +611,7 @@
   },
   "Production and inventory": {
     "status": "answered",
-    "answer": "Selected chart, total: 17,000 kg.",
+    "answer": "Available inventory quantity, total: 17,000 kg.",
     "sources": [
       "inventory · 物料批次可用库存快照"
     ],
@@ -625,7 +625,7 @@
   },
   "Mostra la produzione": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "answer": "Quantità prodotta, totale: 1.220 sacchetti.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -639,7 +639,7 @@
   },
   "Qual è la resa?": {
     "status": "answered",
-    "answer": "Grafico selezionato, valore cumulativo: 100%.",
+    "answer": "Indicatore, valore cumulativo: 100%.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -653,7 +653,7 @@
   },
   "Entrate in magazzino": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "answer": "Quantità di acquisti ricevuti, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
     "sources": [
       "purchase · fixture"
     ],
@@ -667,7 +667,7 @@
   },
   "Uscite dal magazzino": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "answer": "Indicatore, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -739,7 +739,7 @@
   },
   "Riepilogo acquisti": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "answer": "Quantità di acquisti ricevuti, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
     "sources": [
       "purchase · fixture"
     ],
@@ -753,7 +753,7 @@
   },
   "Riepilogo spedizioni": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "answer": "Indicatore, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
     "sources": [
       "finished-goods-shipment · fixture"
     ],
@@ -767,7 +767,7 @@
   },
   "Costo unitario": {
     "status": "answered",
-    "answer": "Grafico selezionato, valore cumulativo: 0,06 nell'unità del grafico.",
+    "answer": "Costo unitario del prodotto, valore cumulativo: 0,06 nell'unità del grafico.",
     "sources": [
       "production · 已完成生产批次"
     ],
@@ -781,7 +781,7 @@
   },
   "Margine lordo": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 1.400.000,00 CNY.",
+    "answer": "Margine lordo per categoria, totale: 1.400.000,00 CNY.",
     "sources": [
       "finance · fixture"
     ],
@@ -837,7 +837,7 @@
   },
   "Produzione e inventario": {
     "status": "answered",
-    "answer": "Grafico selezionato, totale: 17.000 kg.",
+    "answer": "Quantità disponibile a magazzino, totale: 17.000 kg.",
     "sources": [
       "inventory · 物料批次可用库存快照"
     ],

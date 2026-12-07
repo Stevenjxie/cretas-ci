@@ -36,7 +36,7 @@ def build(frame, cols, request, can_price, source):
             costs = [M.ratio(c, v, 1).value for c, v in zip(work[cols['cost']], q)]
             data = pd.DataFrame({'日期': work[cols['date']].astype(str), f'产量（{unit}）': q, f'单位成本（元/{unit}）': costs})
             s = Series(f'cost.dual@{sku}@{unit}', f'{sku}产量与单位成本', '成本', f'元/{unit}', list(zip(data['日期'], costs)), source,
-                       'unit_cost', M.total(work[cols['cost']]), M.total(q))
+                       'unit_cost', M.total(work[cols['cost']]), M.total(q), metric_name=f'{sku}单位成本')
             option = get_strategy('dual_axis').build(data, '日期', list(data.columns[1:]))
             emit(s, 'dual_axis', option, '左右轴单位不同；同一产品同一单位，不推断产量变化是成本变化的原因')
 
@@ -55,7 +55,9 @@ def build(frame, cols, request, can_price, source):
             before, after = list(pivot.columns)
             data.columns = ['产品', '前期', '本期']
             points = list(zip(data['产品'].astype(str), data['本期'].astype(float)))
-            s = Series(f'production.slope@{unit}', f'两期产品比较（{before} / {after}）', '生产', str(unit), points, source)
+            metric = '销售额' if value == cols['sales'] else '产量'
+            s = Series(f'production.slope@{unit}', f'两期产品比较（{before} / {after}）', '生产', str(unit),
+                       points, source, metric_name=f'{metric}（{after}）')
             emit(s, 'slope', get_strategy('slope').build(data, '产品', ['前期', '本期']))
             if (pivot.values >= 0).all() and all(pivot[c].sum() > 0 for c in pivot):
                 option = get_strategy('nested_donut').build(work, cols['date'], [value], cols['product'])
@@ -73,7 +75,7 @@ def build(frame, cols, request, can_price, source):
             values = [M.ratio(c, q, 1).value for c, q in zip(costs, qty)]
             field = f'批次单位成本（元/{unit}）'
             s = Series(f'cost.distribution@{sku}@{unit}', f'{sku}批次单位成本分布', '成本', f'元/{unit}', list(zip(group['批次'].astype(str), values)), source,
-                       'unit_cost', M.total(costs), M.total(qty))
+                       'unit_cost', M.total(costs), M.total(qty), metric_name=f'{sku}批次单位成本')
             emit(s, 'boxplot', get_strategy('boxplot').build(pd.DataFrame({field: values}), y_fields=[field]), f'逐批次样本{len(group)}条；累计KPI按总成本÷总产量计算，箱线展示逐批分布')
 
     # Real task dates. Keep day granularity explicit and avoid unregistered formatter aliases.
@@ -160,7 +162,9 @@ def build(frame, cols, request, can_price, source):
         work = frame[['一级类别', '二级类别', '金额（元）']].copy()
         work['金额（元）'] = work['金额（元）'].map(number)
         if work.notna().all().all() and (work['金额（元）'] >= 0).all() and work['金额（元）'].sum() > 0:
-            s = Series('cost.hierarchy', '真实层级金额结构', '成本', '元', [(f'{r["一级类别"]}/{r["二级类别"]}', r['金额（元）']) for _, r in work.iterrows()], source)
+            s = Series('cost.hierarchy', '真实层级金额结构', '成本', '元',
+                       [(f'{r["一级类别"]}/{r["二级类别"]}', r['金额（元）']) for _, r in work.iterrows()],
+                       source, metric_name='金额')
             option = get_strategy('sunburst').build(work, '一级类别', ['金额（元）'], options={'hierarchy':['一级类别','二级类别']})
             emit(s, 'sunburst', option)
             if len(work) >= 6:
