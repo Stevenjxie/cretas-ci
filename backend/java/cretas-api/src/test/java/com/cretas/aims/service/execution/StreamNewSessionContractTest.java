@@ -80,4 +80,24 @@ class StreamNewSessionContractTest {
         assertThat(h.send(other).getStatus()).isEqualTo("SESSION_OWNERSHIP_DENIED");
         assertThat(rows.get("other").getUserId()).isEqualTo(9999L);
     }
+    @Test
+    void newSessionStillReachesPermissionDenial() throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(
+                StreamTurnCollectorEntryParityContractTest.Entry.STREAM);
+        h.useRealSessionServices();
+        ReflectionTestUtils.setField(h.memory, "windowSize", 6);
+        ReflectionTestUtils.setField(h.memory, "summaryThreshold", 10);
+        ReflectionTestUtils.setField(h.memory, "expireMinutes", 60);
+        when(h.memoryRepository.findBySessionId(anyString())).thenReturn(Optional.empty());
+        when(h.memoryRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(h.permissionGate.check(eq(h.readIntent), anyLong(), anyString()))
+                .thenReturn(IntentPermissionGate.PermissionCheck.denied("dashboard:read"));
+        h.recognizerAnswers(IntentMatchResult.builder().bestMatch(h.readIntent)
+                .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.99)
+                .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+        var response = h.send(IntentExecuteRequest.builder().userInput("查看经营概况").build());
+        assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(response.getMessage()).contains("你没有查看此数据的权限");
+    }
+
 }
