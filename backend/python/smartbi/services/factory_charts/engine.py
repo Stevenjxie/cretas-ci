@@ -1017,7 +1017,7 @@ def _build_dataset(dataset, request, can_price):
 
 
 def build(datasets, request, can_price):
-    from . import blacklake_production
+    from . import blacklake_cost, blacklake_production
 
     candidates, unavailable = [], []
     for dataset in datasets:
@@ -1066,9 +1066,9 @@ def build(datasets, request, can_price):
             family = chart.get('analysis', {}).get('familyId')
             if family and prefix and not str(family).startswith(prefix + '.'):
                 chart['analysis']['familyId'] = f'{prefix}.{family}'
-            # Only the Blacklake builder supplies fixed, server-owned metric descriptions.
+            # The Blacklake builders supply fixed, server-owned metric descriptions.
             # Other sources must not send titles or source-row values to the planner.
-            if source_key != blacklake_production.SOURCE_KEY or not chart.get('aiMetric'):
+            if source_key not in {blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY} or not chart.get('aiMetric'):
                 chart['aiMetric'] = chart['id'].split('@')[0]
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']

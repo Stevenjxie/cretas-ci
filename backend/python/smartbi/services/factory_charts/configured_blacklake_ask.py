@@ -121,6 +121,7 @@ class Answer:
     source_label: str = snapshots.SOURCE_LABEL
     charts: list = field(default_factory=list)
     catalog_charts: list = field(default_factory=list)
+    planner_mode: dict | None = None
     period_error: str | None = None
     subject_pending: bool = False
 
@@ -156,7 +157,7 @@ def _metric(question: str) -> str | None:
         return "orders"
     if "出成率" in question:
         return "yield"
-    if re.search(r"产量|产出|成品入库|良品量|不良数量|不良率", question) or (
+    if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or (
         _foreign_production_period(question) is not None
     ):
         return "production"
@@ -450,7 +451,7 @@ def _report_answer(question, scope, period, snapshot, rows, product, locale, *, 
 
 async def answer(
     request, http_request, factory_id: str, scope: dict, source: str, *, require_subject: bool = False,
-    pending_period: str | None = None, scope_error: str | None = None,
+    pending_period: str | None = None, scope_error: str | None = None, history=(),
 ) -> Answer | None:
     if source != "business":
         return None
@@ -463,7 +464,7 @@ async def answer(
     if not metric and reuse_question and not conversation.is_cancel(request.question):
         metric_question = scope.get("blacklakePendingQuestion", "")
         metric = _metric(metric_question)
-    dated = _has_period_reference(request.question)
+    dated = _has_period_reference(request.question) or blacklake_ask.has_day_range(request.question)
     unread_period = _unconsumed_period(request.question, bounded=True)
     guard_fallback = not metric and (
         unread_period or dated and not _generic_period_is_bounded(request.question, scope)
@@ -528,12 +529,54 @@ async def answer(
         scope = {**scope, "configuredExternalSource": "blacklake"}
         if not was_blacklake and scope.pop("analysis_subject", None):
             require_subject = True
+        periods = blacklake_ask.paired_day_bounds(request.question, scope['year']) if dated else []
+        if periods and not require_subject:
+            if (scope_error or any(start > end or (end - start).days >= 366 for start, end in periods)
+                    or max(end for _, end in periods) - min(start for start, _ in periods) >= timedelta(days=366)):
+                return ask_for_period(scope)
+            explicit_period = request.period_type != 'all' and any(value is not None for value in (
+                request.period_type, request.year, request.start_month, request.end_month))
+            bounds = dates(SimpleNamespace(**scope)) if explicit_period else (None, None)
+            if all(bounds) and not all(bounds[0] <= start <= end <= bounds[1] for start, end in periods):
+                return ask_for_period(scope)
+            selected, mode = await conversation.plan(
+                request.question, [{"id": "blacklake-production.finished.good.compare-periods",
+                                    "familyId": "blacklake-production.finished.good.compare-periods",
+                                    "metric": "对比提问中两个日期区间的成品入库良品产量，按同单位比较",
+                                    "sourceKey": "blacklake-production", "domain": "生产"}],
+                history, factory_id=factory_id, allow_cache=False,
+            )
+            if not selected or mode.get('mode') != 'ai':
+                text = tr('暂时无法选择与这两个日期区间匹配的分析。当前可比较两段成品入库良品产量。',
+                          'No suitable analysis was selected. This comparison supports finished-goods receipt quantities.',
+                          'Nessuna analisi adatta selezionata. Il confronto supporta le quantità conformi al carico.')
+                return respond(scope, period, text, 'unavailable', planner_mode=mode)
+            data = await snapshots.load_external_production(
+                factory_id, min(start for start, _ in periods), max(end for _, end in periods), configured_source=True)
+            rows = data.rows if data else []
+            products = _products(rows)
+            subject, error = conversation.resolve_subject(
+                request.question, products, request.analysis_subject or scope.get('analysis_subject'))
+            if error:
+                return respond(scope, period, error + stop, 'clarification', products, subject_pending=True)
+            if subject:
+                scope['analysis_subject'] = subject
+                sku = next(item['sku'] for item in products if item['id'] == subject)
+                rows = [row for row in rows if row['product_code'] == sku]
+            try:
+                overview = await snapshots.load_external_production_overview(factory_id)
+            except Exception:
+                logger.warning('Could not verify Blacklake collection coverage for %s', factory_id, exc_info=True)
+                overview = None
+            result, answered = blacklake_gaps.compare_output(periods, data, overview, rows, tr)
+            period = {**period, 'label': ' / '.join(f'{start} – {end}' for start, end in periods)}
+            return respond(scope, period, result, 'answered' if answered else 'unavailable', products, planner_mode=mode)
         if not metric:
             if guard_fallback:
                 return ask_for_period(scope, unread_period)
-            if dated and not pending_period and not require_subject:
-                # Let the existing decision model select from the freshly
-                # authorized Blacklake catalogue for this turn.
+            if not pending_period and not require_subject and not source_pending:
+                # The shared planner understands open questions and follow-ups
+                # from the current authorized Blacklake catalogue.
                 http_request.state.configured_blacklake_date_ranges = True
                 return None
             message = tr("本次对话沿用黑湖生产范围，可查询产量、工单或成本。查看其他业务数据请新开分析。",
@@ -592,7 +635,8 @@ async def answer(
 
         products = _products(rows)
         explicit = request.analysis_subject
-        subject, error = conversation.resolve_subject(request.question, products, explicit)
+        subject, error = conversation.resolve_subject(request.question, products, explicit,
+                                                       defer_bare=metric in {"cost", "orders"})
         if not subject and not error and scope.get("analysis_subject"):
             explicit = scope["analysis_subject"]
             subject, error = conversation.resolve_subject(request.question, products, explicit)
@@ -653,16 +697,35 @@ async def answer(
             else:
                 result, charts, catalog = _report_answer(metric_question, scope, period, data, rows,
                                                          product_code, locale)
-        elif metric == "cost":
-            result = _cost_answer(rows, metric_question, tr)
+        elif metric in {"cost", "orders"}:
+            if rows:
+                dataset = blacklake_cost.dataset_for(rows, collected)
+                catalog, _ = engine.build([dataset], SimpleNamespace(**scope), True)
+                semantic = conversation.semantic_catalog(catalog)
+                product_scope = 'selected product' if selected else 'all products'
+                planning_catalog = [{**item, 'productScope': product_scope} for item in semantic]
+                ids, mode = await conversation.plan(
+                    request.question, planning_catalog, history, factory_id=factory_id,
+                    authorized_subjects=products, authorized_recommendations=catalog, allow_cache=False,
+                )
+                if mode.get('mode') == 'ai' and ids:
+                    by_id = conversation._catalog_by_id(catalog)
+                    charts = [by_id[item] for item in ids]
+                    facts = conversation.facts_for(charts)
+                    limits = conversation.limitations_for(charts, semantic, request.question)
+                    text = conversation.render_answer(request.question, charts, facts, limits, locale=locale)
+                    total_family = 'blacklake-cost.work-order-total.total'
+                    families = {item['analysis']['familyId'] for item in catalog}
+                    if (len(charts) == 1 and charts[0]['analysis']['familyId'] == total_family
+                            and not (families & {'blacklake-cost.work-order-total.product', 'blacklake-cost.work-order-total.trend'})):
+                        text = tr('只能给合计：', 'Only a total is available: ', 'È disponibile solo il totale: ') + text
+                    text = period['label'] + tr('：', ': ', ': ') + text
+                    text += _provenance(collected, stale, tr)
+                    return respond(scope, period, text, 'answered', products, selected['label'] if selected else None,
+                                   charts=charts, catalog_charts=catalog, planner_mode=mode)
         elif metric == "yield":
             # Per-stage yield or "input quantity" wording: only whole work orders have a yield.
             result = blacklake_yield.by_stage_text(locale)
-        else:
-            count = len({row["work_order_code"] for row in rows})
-            result = tr(f"按工单成本日期统计，共 {count} 单。",
-                        f"Work orders counted by cost date: {count}.",
-                        f"Ordini di produzione conteggiati per data di costo: {count}.") if count else None
         label = selected["label"] if selected else None
         prefix = f"{period['label']}{f' · {label}' if label else ''}" + tr("：", ": ", ": ")
         if localized_period and result:
@@ -674,18 +737,6 @@ async def answer(
             prefix = ""
             missing = unanswered or blacklake_ask.no_data_answer(
                 blacklake_ask.period_name(period, locale, exact_dates=True), locale)
-        if metric == "cost" and rows and re.search(r"工单总成本.*趋势|每日.*工单总成本", metric_question):
-            dataset = blacklake_cost.dataset_for(rows, collected)
-            candidates, _ = engine.build([dataset], SimpleNamespace(**scope), True)
-            catalog = candidates
-            charts = [item for item in candidates if item["analysis"]["familyId"] == "blacklake-cost.work-order-total.trend"]
-            facts = conversation.facts_for(charts)
-            amount = facts[0]["value"] if facts else None
-            result = tr(
-                f"趋势内工单总成本合计 {amount} 元（排除负成本日期，不含制费）。",
-                f"Total work order cost in the trend: {amount} CNY (excluding dates with negative costs and manufacturing overhead).",
-                f"Costo totale degli ordini di produzione nella serie: {amount} CNY (escluse le date con costi negativi e le spese generali di produzione).",
-            ) if amount is not None else None
         coverage = await blacklake_gaps.coverage_notice(factory_id, start, end, tr) if start and end else ''
         return respond(scope, period, prefix + (result or missing) + _provenance(collected, stale, tr) + coverage,
                        "answered" if result else "unavailable", products, label, charts=charts, catalog_charts=catalog)

@@ -17,6 +17,7 @@ from smartbi.services.external_production import (
 
 from .engine import Dataset, series_candidate
 from .metrics import Series
+from .blacklake_cost import point_candidate
 
 _STAGE_SCOPE = "工序单独统计；同一批物料经过多个工序时，各工序的产量不相加"
 logger = logging.getLogger(__name__)
@@ -122,6 +123,9 @@ def build(dataset):
                 candidate['kpis'].append({'label': '不良数量为零的其余工序', 'value': str(zeros), 'unit': '道'})
         elif key.startswith("finished.defects@"):
             candidate['aiMetric'] = '仅成品入库工序的每日不良数量，不包含其他工序'
+        elif key.startswith("finished.defect_rate@"):
+            candidate = point_candidate(series, kind, '成品入库每日不良率趋势，逐日展示',
+                                        [scope, '缺报工或分母为零的日期无不良率'])
         if key.startswith(("process.defect_rate@", "finished.defect_rate@")) and all(value == 0 for _, value in points):
             # A recorded zero rate is neutral, not an exceptional high point.
             candidate["findings"]["attention"] = []
@@ -130,7 +134,7 @@ def build(dataset):
         if source_unit:
             candidate["engine"]["sourceQuantityUnit"] = source_unit
             candidate["title"] = f"{title}（{source_unit}）"
-        candidate["findings"]["limitations"] = [scope, _STAGE_SCOPE, UNAVAILABLE_MESSAGE]
+        candidate["findings"].setdefault("limitations", [scope, _STAGE_SCOPE, UNAVAILABLE_MESSAGE])
         candidates.append(candidate)
 
     for unit, unit_rows in frame[frame["单位"].ne("")].groupby("单位"):
@@ -162,6 +166,11 @@ def build(dataset):
                  if (rate := defect_rate(row["良品数"], row["不良数"])) is not None],
                 "line", scope=f"仅纳入成品入库工序，按 {unit} 计算不良÷（良品＋不良）", source_unit=unit,
                 aggregate="ratio", weights=(float(defect), float(good + defect)))
+            if (rate := defect_rate(good, defect)) is not None:
+                series = Series(f"finished.defect_rate.total@{unit}", f"成品入库总体不良率（{unit}）", "质量", "%",
+                                [("成品入库总体不良率", float(rate))], dataset.source, "nonadditive")
+                candidates.append(point_candidate(series, "bar_horizontal", "成品入库整段总体不良率，单一汇总值",
+                                                   [f"仅纳入成品入库工序，按 {unit} 计算不良÷（良品＋不良）"]))
 
         ranking = finished[finished["产品编码"].ne("")].groupby("产品编码")["良品数"].sum(numeric_only=False)
         names = finished.groupby("产品编码")["产品"].first()
@@ -169,6 +178,24 @@ def build(dataset):
                   for code, qty in ranking.sort_values(ascending=False, kind="stable").items()]
         add(f"finished.ranking@{unit}", "成品入库良品排行", unit, points, "bar_horizontal",
             scope="按产品编码汇总成品入库良品；无编码记录不参与排行")
+        product_rows = finished[finished["产品编码"].ne("")].groupby("产品编码")[["良品数", "不良数"]].sum()
+        rates = []
+        for code, row in product_rows.iterrows():
+            # Keep the same valid denominator as the report's defect-rate calculation.
+            rate = defect_rate(row["良品数"], row["不良数"])
+            if rate is not None and 0 <= rate <= 100:
+                label = f"{names[code]} · {code}" if names[code] != code else code
+                rates.append((label, 100.0 - float(rate)))
+        if rates:
+            rates.sort(key=lambda item: (-item[1], item[0]))
+            series = Series(f"finished.good_rate.ranking@{unit}", f"产品良品率降序（{unit}）", "质量", "%",
+                            rates[:100], dataset.source, "nonadditive")
+            limits = [f"仅成品入库报工，按产品编码汇总后以良品数÷（良品数＋不良数）计算；按 {unit} 分开排序"]
+            if len(rates) > 100:
+                limits.append("按良品率降序显示前100个产品")
+            candidate = point_candidate(series, "bar_horizontal", "产品良品率降序排序，成品入库良品数占比", limits)
+            candidate["engine"]["sourceQuantityUnit"] = unit
+            candidates.append(candidate)
     if frame["单位"].eq("").any():
         gaps.append({"id": "unit", "title": "黑湖报工单位", "missing": ["未登记单位的记录不参与数量汇总"]})
     return candidates, gaps

@@ -8,7 +8,7 @@ from smartbi.services.external_production import load_external_cost
 
 from . import cost_scope
 from .engine import Dataset, series_candidate
-from .metrics import Series
+from .metrics import Series, number
 
 SOURCE_KEY = "blacklake-cost"
 SOURCE_LABEL = "黑湖工单成本"
@@ -98,7 +98,12 @@ def dataset_for(orders, collected):
             "产品ID": f"blacklake:{row['product_code']}",
             "产品编码": row["product_code"],
             "产品": row["product_name"] or row["product_code"],
+            "工单": row.get("work_order_code"),
+            "产量单位": row.get("output_unit"),
+            "生产数量": row.get("output_qty"),
             "总成本": row["total_cost"],
+            "材料成本": row.get("material_cost"),
+            "人工成本": row.get("labor_cost"),
             "负成本": (row["material_cost"] or 0) < 0 or (row["total_cost"] or 0) < 0,
         }
         for row in orders
@@ -110,6 +115,17 @@ def build(dataset):
     frame = dataset.frame
     candidates = []
     gaps = []
+    for column, key, label in (("总成本", "work-order-total.total", "工单总成本"),
+                               ("材料成本", "work-order-material.total", "工单材料成本"),
+                               ("人工成本", "work-order-labor.total", "工单人工成本")):
+        if column not in frame:
+            continue
+        totals = frame[column].dropna()
+        if not totals.empty:
+            total = Series(key, f"黑湖{label}合计", "成本", "元", [(f"{label}合计", float(totals.sum()))],
+                           dataset.source, "nonadditive")
+            candidates.append(point_candidate(total, "bar_horizontal", f"{label}合计，单一汇总值",
+                                              ["按工单成本日期筛选，计入已记录的负金额，不含制费"]))
     for column, key, title, kind in (
         ("日期", "trend", "黑湖每日工单总成本趋势", "line"),
         ("产品编码", "product", "黑湖产品工单总成本对比", "bar_horizontal"),
@@ -126,9 +142,58 @@ def build(dataset):
                    if excluded else "所选工单未提供黑湖总成本")
             gaps.append({"id": f"work-order-total.{key}", "title": title, "missing": [gap]})
             continue
-        series = Series(f"work-order-total.{key}", title, "成本", "元", points, dataset.source)
-        candidate = series_candidate(series, kind)
-        candidate["engine"] = {"pointDrilldown": False}
-        candidate["findings"].setdefault("limitations", []).extend(_LIMITS)
-        candidates.append(candidate)
+        if len(points) >= 2:
+            series = Series(f"work-order-total.{key}", title, "成本", "元", points, dataset.source, "nonadditive")
+            dimension = "按产品分别对比工单总成本" if key == "product" else "按日查看工单总成本趋势"
+            candidates.append(point_candidate(series, kind, dimension, _LIMITS))
+    candidates.extend(build_output(frame, dataset.source))
     return candidates, gaps
+
+
+def point_candidate(series, kind, description, limitations):
+    """Expose the actual ordered points as answer facts, separate from chart findings."""
+    candidate = series_candidate(series, kind)
+    candidate["aiMetric"] = description
+    candidate["engine"] = {"pointDrilldown": False}
+    candidate["findings"] = {"limitations": list(limitations)}
+    candidate["kpis"] = [{"label": label, "value": series.display(value), "unit": series.unit}
+                         for label, value in series.points[:8]]
+    return candidate
+
+
+def build_output(frame, source):
+    if not {"工单", "产量单位", "生产数量"}.issubset(frame.columns):
+        return []
+    rows = frame.dropna(subset=["工单", "产量单位", "生产数量"]).copy()
+    rows = rows[rows["工单"].ne("") & rows["产量单位"].ne("")]
+    rows["生产数量"] = rows["生产数量"].map(number)
+    rows = rows[rows["生产数量"].ge(0)]
+    candidates = []
+    count = frame["工单"].replace("", None).nunique()
+    if count:
+        series = Series("work-order.count", "黑湖工单数", "生产", "单", [("工单数", count)], source, "nonadditive")
+        candidates.append(point_candidate(series, "bar_horizontal", "工单张数，按工单编号去重",
+                                          ["按黑湖工单成本日期筛选"]))
+    complete = frame[["总成本", "生产数量", "产量单位"]].notna().all(axis=None) and frame["产量单位"].ne("").all()
+    if complete:
+        groups = frame.groupby("产量单位")[["总成本", "生产数量"]].sum()
+        if groups["生产数量"].gt(0).all():
+            for unit, amounts in groups.iterrows():
+                series = Series(f"work-order.unit-cost@{unit}", f"工单单位成本（{unit}）", "成本", f"元/{unit}",
+                                [("工单单位成本", float(amounts["总成本"] / amounts["生产数量"]))],
+                                source, "nonadditive", quantity_places=4)
+                candidates.append(point_candidate(series, "bar_horizontal", "工单单位成本，工单总成本除以实际产出量",
+                                                  ["按产出单位单独计算，计入冲销工单，不含制费"]))
+    for unit, group in rows.groupby("产量单位"):
+        amounts = group.groupby("工单")["生产数量"].sum()
+        ordered = amounts.sort_values(ascending=False, kind="stable")
+        limits = ["使用黑湖工单实际产出数量，按工单成本日期筛选，按原单位分别统计；缺数量或单位的工单未计入"]
+        for key, title, points, description in (
+            ("ranking", "工单生产数量降序", list(ordered.head(100).items()), "按工单实际生产数量降序排序，同单位分别排名"),
+            ("total", "工单生产数量合计", [("生产数量合计", amounts.sum())], "工单实际生产数量合计，同单位分别汇总"),
+        ):
+            series = Series(f"work-order-output.{key}@{unit}", f"{title}（{unit}）", "生产", unit,
+                            points, source, "nonadditive")
+            chart_limits = [*limits, "按产量降序显示前100个工单"] if key == "ranking" and len(ordered) > 100 else limits
+            candidates.append(point_candidate(series, "bar_horizontal", description, chart_limits))
+    return candidates

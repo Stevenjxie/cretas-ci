@@ -1,0 +1,169 @@
+"""Configured Blacklake question and follow-up contracts through FastAPI."""
+from datetime import date, datetime, timezone
+from decimal import Decimal
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
+import pytest
+
+from smartbi.api import financial_dashboard
+from smartbi.services import external_production
+from smartbi.services.factory_charts import blacklake_cost, conversation_store, cost_scope, detail_store
+
+
+PATH = '/api/smartbi/financial-dashboard/factory-analysis'
+COMPARE = '11月16日到22日和11月23日到29日的产量对比一下'
+DECISIONS = {
+    '总成本合计': 'blacklake-cost.work-order-total.total',
+    '按产品对比工单总成本': 'blacklake-cost.work-order-total.product',
+    '查看每日工单总成本趋势': 'blacklake-cost.work-order-total.trend',
+    '工单按生产数量排序': 'blacklake-cost.work-order-output.ranking',
+    '生产数量合计': 'blacklake-cost.work-order-output.total',
+    '产品良品率排序': 'blacklake-production.finished.good_rate.ranking',
+    '不良率趋势': 'blacklake-production.finished.defect_rate',
+    COMPARE: 'blacklake-production.finished.good.compare-periods',
+}
+
+
+@pytest.fixture
+async def blacklake_route(monkeypatch):
+    stamp = datetime.now(timezone.utc)
+    production = [
+        dict(report_date=date(2026, 11, day), product_code=code, product_name=label,
+             process_name='成品入库', unit='KG', good_qty=Decimal(good), defect_qty=Decimal(defect))
+        for day, code, label, good, defect in [(17, 'A', '甲', 6, 4), (18, 'B', '乙', 9, 1)]
+    ]
+    orders = [
+        dict(work_order_code=code, product_code=sku, product_name=label, output_unit='KG',
+             output_qty=Decimal(qty), total_cost=Decimal(cost), material_cost=Decimal(cost),
+             cost_date=date(2026, 11, day))
+        for code, sku, label, qty, cost, day in [('WO-A', 'A', '甲', 4, 20, 17), ('WO-B', 'B', '乙', 12, 30, 18)]
+    ]
+    overview = dict(snapshotCollectedAt=stamp, snapshotReportStart=date(2026, 11, 1),
+                    snapshotReportEnd=date(2026, 11, 30), repeatedSnapshot=False, stale=False)
+
+    async def read_production(factory_id, start, end, *, configured_source):
+        assert factory_id == 'LIUSHANMEN' and configured_source
+        return external_production.ExternalProduction(stamp, [row for row in production
+            if (start is None or start <= row['report_date']) and (end is None or row['report_date'] <= end)])
+
+    async def read_cost(factory_id, start, end, *, configured_source):
+        assert factory_id == 'LIUSHANMEN' and configured_source
+        return SimpleNamespace(work_orders=[row for row in orders
+            if (start is None or start <= row['cost_date']) and (end is None or row['cost_date'] <= end)],
+                               snapshots={'project_cost': stamp}, issues=[])
+
+    async def decision(slot, request, *, content_validator, **kwargs):
+        payload = json.loads(request['messages'][-1]['content'])
+        question = payload['question']
+        family = DECISIONS[question]
+        matches = [item for item in payload['catalog'] if item['familyId'] == family]
+        if question == '按产品对比工单总成本' and not matches:
+            matches = [item for item in payload['catalog'] if item['familyId'] == DECISIONS['总成本合计']]
+        match, = matches
+        content = json.dumps({'selected_ids': [match['id']], 'reason': 'fixture decision'})
+        content_validator(content)
+        return {'choices': [{'message': {'content': content}}]}
+
+    monkeypatch.setattr('common.llm_router.call_chain', decision)
+    monkeypatch.setattr(external_production, 'has_configured_blacklake', AsyncMock(return_value=True))
+    monkeypatch.setattr(external_production, 'load_external_production', read_production)
+    monkeypatch.setattr(external_production, 'load_external_cost', read_cost)
+    monkeypatch.setattr(external_production, 'load_external_production_overview', AsyncMock(return_value=overview))
+    monkeypatch.setattr(blacklake_cost, 'load_external_cost', read_cost)
+    monkeypatch.setattr(cost_scope, 'resolve_cost_scope', AsyncMock(return_value=cost_scope.CostScope(cost_scope.FULL)))
+    monkeypatch.setattr('smartbi.services.factory_charts.blacklake_gaps.coverage_notice', AsyncMock(return_value=''))
+    monkeypatch.setattr(conversation_store, '_STORE', conversation_store.MemoryConversationStore())
+    async def register_detail(candidates, *_args):
+        return candidates
+
+    monkeypatch.setattr(detail_store, 'register_shared', register_detail)
+    app = FastAPI()
+
+    @app.middleware('http')
+    async def identity(request: Request, call_next):
+        request.state.factory_id = 'LIUSHANMEN'
+        request.state.user_id = 42
+        request.state.role = 'factory_super_admin'
+        return await call_next(request)
+
+    app.include_router(financial_dashboard.router, prefix='/api/smartbi/financial-dashboard')
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+        yield client, orders, overview
+
+
+async def ask(client, question, **scope):
+    response = await client.post(PATH, json={'question': question, **scope})
+    assert response.status_code == 200, response.text
+    result = response.json()['data']
+    assert result['status'] == 'answered', result
+    assert result['plannerMode']['mode'] == 'ai', result
+    return result
+
+
+@pytest.mark.asyncio
+async def test_blacklake_cost_comparison_trend_and_total(blacklake_route):
+    client, _, _ = blacklake_route
+    result = await ask(client, '总成本合计')
+    assert result['facts'][0]['value'] == '50'
+    assert '工单总成本合计' in result['answer']
+    assert result['followUpQuestions'] == ['按产品对比工单总成本', '查看每日工单总成本趋势']
+    for card, labels in zip(result['followUpQuestions'], [('甲 · A', '乙 · B'), ('2026-11-17', '2026-11-18')]):
+        followup = await ask(client, card, contextId=result['contextId'])
+        assert [row['label'] for row in followup['facts']] == list(labels)
+        assert '合计' not in followup['answer']
+        assert all(label in followup['answer'] for label in labels)
+
+
+@pytest.mark.asyncio
+async def test_blacklake_single_product_day_suppresses_comparison_cards(blacklake_route):
+    client, orders, _ = blacklake_route
+    orders.pop()
+    result = await ask(client, '总成本合计')
+    assert result['followUpQuestions'] == []
+    fallback = await ask(client, '按产品对比工单总成本', contextId=result['contextId'])
+    assert '只能给合计' in fallback['answer'] and '对比' not in fallback['recommendations'][0]['title']
+    assert '趋势' not in fallback['recommendations'][0]['title']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('coverage', ['normal', 'missing', 'repeated', 'outside_window'])
+async def test_blacklake_period_comparison(blacklake_route, coverage):
+    client, _, overview = blacklake_route
+    if coverage == 'missing':
+        overview['snapshotCollectedAt'] = None
+    elif coverage == 'repeated':
+        overview['repeatedSnapshot'] = True
+    elif coverage == 'outside_window':
+        overview['snapshotReportEnd'] = date(2026, 11, 22)
+    result = await ask(client, COMPARE, year=2026)
+    assert '2026-11-16 至 2026-11-22：15 KG' in result['answer']
+    if coverage == 'normal':
+        assert '该时段无报工记录，按 0 计' in result['answer']
+        assert '后段减前段' in result['answer'] and 'KG -15' in result['answer']
+    else:
+        assert '2026-11-23 至 2026-11-29：该时段数据有缺口' in result['answer']
+        assert '按 0 计' not in result['answer'] and 'KG -15' not in result['answer']
+
+
+@pytest.mark.asyncio
+async def test_blacklake_work_order_sort_and_total(blacklake_route):
+    client, _, _ = blacklake_route
+    ranked = await ask(client, '工单按生产数量排序')
+    assert [(row['label'], row['value']) for row in ranked['facts']] == [('WO-B', '12'), ('WO-A', '4')]
+    total = await ask(client, '生产数量合计', contextId=ranked['contextId'])
+    assert [(row['label'], row['value']) for row in total['facts']] == [('生产数量合计', '16')]
+
+
+@pytest.mark.asyncio
+async def test_blacklake_product_good_rate_sort_and_defect_trend(blacklake_route):
+    client, _, _ = blacklake_route
+    ranked = await ask(client, '产品良品率排序')
+    assert [(row['label'], row['value']) for row in ranked['facts']] == [('乙 · B', '90'), ('甲 · A', '60')]
+    assert '良品数÷（良品数＋不良数）' in ranked['answer']
+    trend = await ask(client, '不良率趋势', contextId=ranked['contextId'])
+    assert trend['recommendations'][0]['chart']['chartType'] == 'line'
+    assert [point['value'] for point in trend['recommendations'][0]['tableData']] == [40, 10]

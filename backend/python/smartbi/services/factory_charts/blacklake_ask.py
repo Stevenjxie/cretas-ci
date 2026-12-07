@@ -14,12 +14,39 @@ UNIT_COST_LIMIT = "黑湖成本不含制造费用"
 
 _CODE = re.compile(r"(?:产品(?:编码)?|SKU)\s*[:：]?\s*([A-Z]+(?: [A-Z]+)?\d{5,})(?![A-Z0-9])")
 _RANGE_SEPARATOR = r"\s*(?:至|到|[-–—~～]|\b(?:to|through|al)\b)\s*"
-CHINESE_EXACT_DAY_RANGE = re.compile(
+_CHINESE_DAY_RANGE = (
     r"(?<!\d)(?:(?P<start_year>\d{4})\s*年\s*)?"
-    r"(?P<start_month>\d{1,2})\s*月\s*(?P<start_day>\d{1,2})\s*[日号](?:\s*起)?"
+    r"(?P<start_month>\d{1,2})\s*月\s*(?P<start_day>\d{1,2})\s*{day_marker}(?:\s*起)?"
     rf"{_RANGE_SEPARATOR}(?:(?:(?P<end_year>\d{{4}})\s*年\s*)?"
     r"(?P<end_month>\d{1,2})\s*月\s*)?(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
 )
+CHINESE_EXACT_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]"))
+_CHINESE_PAIRED_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]?"))
+
+
+def paired_day_bounds(question, reference_year):
+    """Return two written calendar ranges, allowing a shared 日 marker within each range."""
+    matches = list(_CHINESE_PAIRED_DAY_RANGE.finditer(question))
+    if len(matches) == 2:
+        return [chinese_exact_day_bounds(match, reference_year) for match in matches]
+    return []
+
+
+def follow_up_questions(candidates, selected_ids, locale):
+    """Offer explicit questions for supported operations on the current data."""
+    options = {
+        'blacklake-cost.work-order-total.product': ('按产品对比工单总成本', 'Compare work order cost by product',
+                                                   'Confronta il costo degli ordini per prodotto'),
+        'blacklake-cost.work-order-total.trend': ('查看每日工单总成本趋势', 'Show daily work order cost trends',
+                                                 'Mostra la tendenza giornaliera del costo degli ordini'),
+        'blacklake-production.finished.defect_rate': ('查看每日不良率趋势', 'Show finished goods defect rate trends',
+                                                      'Mostra la tendenza del tasso di non conformità dei prodotti finiti'),
+        'blacklake-production.finished.good_rate.ranking': ('按良品率对产品降序排序', 'Rank products by good rate',
+                                                           'Ordina i prodotti per tasso di conformità'),
+    }
+    families = {candidate.get('analysis', {}).get('familyId') for candidate in candidates
+                if candidate['id'] not in selected_ids and len(candidate.get('tableData') or []) >= 2}
+    return [localized_text(locale, *labels) for family, labels in options.items() if family in families][:3]
 
 
 def chinese_exact_day_bounds(match, reference_year):
