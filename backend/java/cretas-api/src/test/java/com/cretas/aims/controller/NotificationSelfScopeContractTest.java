@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.entity.Notification;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.NotificationRepository;
@@ -141,12 +142,20 @@ class NotificationSelfScopeContractTest {
                 .andExpect(jsonPath("$.data.content.length()").value(3))
                 .andExpect(jsonPath("$.data.content[?(@.id == 20)]").isEmpty())
                 .andExpect(jsonPath("$.data.content[?(@.id == 50)]").isEmpty());
+        when(notifications.findForUserByType(eq(F), eq(VIEWER), eq("viewer"), eq(NotificationType.WARNING), any()))
+                .thenReturn(new PageImpl<>(List.of(broadcast)));
+        when(notifications.findForUserByIsRead(eq(F), eq(VIEWER), eq("viewer"), eq(false), any()))
+                .thenReturn(new PageImpl<>(List.of(own, roleViewer)));
         mvc.perform(as(get("/api/mobile/F006/notifications").param("type", "WARNING"), viewer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[?(@.id == 20)]").isEmpty());
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(30));
         mvc.perform(as(get("/api/mobile/F006/notifications").param("isRead", "false"), viewer))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(2))
                 .andExpect(jsonPath("$.data.content[?(@.id == 20)]").isEmpty());
+        verify(notifications).findForUserByType(eq(F), eq(VIEWER), eq("viewer"), eq(NotificationType.WARNING), any());
+        verify(notifications).findForUserByIsRead(eq(F), eq(VIEWER), eq("viewer"), eq(false), any());
         mvc.perform(as(get("/api/mobile/F006/notifications/unread-count"), viewer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.count").value(3));
@@ -155,7 +164,7 @@ class NotificationSelfScopeContractTest {
                 .andExpect(jsonPath("$.data.length()").value(3))
                 .andExpect(jsonPath("$.data[?(@.id == 20)]").isEmpty());
 
-        verify(notifications, times(5)).findForUserUnreadFirst(eq(F), eq(VIEWER), eq("viewer"), any());
+        verify(notifications, times(3)).findForUserUnreadFirst(eq(F), eq(VIEWER), eq("viewer"), any());
         verify(notifications).countUnreadForUser(F, VIEWER, "viewer");
         verify(notifications, never()).findByFactoryIdOrderByCreatedAtDesc(anyString(), any());
         verify(notifications, never()).findByFactoryIdAndTypeOrderByCreatedAtDesc(anyString(), any(), any());
@@ -211,8 +220,19 @@ class NotificationSelfScopeContractTest {
         mvc.perform(as(get("/api/mobile/F006/notifications/20"), platform))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(20));
         mvc.perform(as(put("/api/mobile/F006/notifications/mark-all-read"), platform)).andExpect(status().isOk());
+        mvc.perform(as(get("/api/mobile/F006/notifications").param("userId", String.valueOf(ADMIN))
+                .param("type", "WARNING"), platform)).andExpect(status().isOk());
+        verify(notifications, never()).findForUserByType(anyString(), anyLong(), anyString(), any(), any());
         verify(notifications).markAllAsRead(eq(F), any());
-        verify(notifications).findForUserUnreadFirst(eq(F), eq(ADMIN), eq(""), any());
+        verify(notifications, times(2)).findForUserUnreadFirst(eq(F), eq(ADMIN), eq(""), any());
+    }
+
+    @Test
+    void factoryUserFromAnotherFactoryIsRejectedBeforeAnyLookup() throws Exception {
+        var outsider = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, VIEWER, "F999", "viewer");
+        mvc.perform(as(get("/api/mobile/F006/notifications/20"), outsider)).andExpect(status().isForbidden());
+        mvc.perform(as(get("/api/mobile/F006/notifications/999"), outsider)).andExpect(status().isForbidden());
+        verify(notifications, never()).findByFactoryIdAndId(anyString(), anyLong());
     }
 
     @Test

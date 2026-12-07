@@ -114,12 +114,13 @@ public class NotificationController {
      */
     private Notification loadVisibleNotification(String factoryId, Long id) {
         AuthenticatedActor actor = requireActor();
+        // 工厂用户先核工厂 (resolveUserScope 对别厂直接 403), 再查库, 不给跨厂探测留 404/403 差异
+        Long self = isFactoryUser(actor) ? resolveUserScope(factoryId, null) : null;
         Notification notification = notificationRepository.findByFactoryIdAndId(factoryId, id)
                 .orElseThrow(() -> new ResourceNotFoundException("通知不存在: " + id));
         if (!isFactoryUser(actor)) {
             return notification;
         }
-        Long self = resolveUserScope(factoryId, null);
         if (!visibleToUser(notification, self, roleCodeOf(factoryId, self))) {
             throw new ResourceNotFoundException("通知不存在: " + id);
         }
@@ -156,8 +157,14 @@ public class NotificationController {
         Pageable pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdAt"));
 
         Page<Notification> pageResult;
-        if (userId != null) {
-            // User-scoped: their own notifications + broadcasts, unread first
+        boolean factoryScoped = isFactoryUser(requireActor());
+        if (userId != null && factoryScoped && type != null) {
+            // 工厂用户: 本人可见范围内再按类型筛 (NotificationCenter 的类型标签)
+            pageResult = notificationRepository.findForUserByType(factoryId, userId, roleCodeOf(factoryId, userId), type, pageable);
+        } else if (userId != null && factoryScoped && isRead != null) {
+            pageResult = notificationRepository.findForUserByIsRead(factoryId, userId, roleCodeOf(factoryId, userId), isRead, pageable);
+        } else if (userId != null) {
+            // User-scoped: their own notifications + broadcasts, unread first (平台账号传 userId 时维持原行为)
             pageResult = notificationRepository.findForUserUnreadFirst(factoryId, userId, roleCodeOf(factoryId, userId), pageable);
         } else if (type != null) {
             pageResult = notificationRepository.findByFactoryIdAndTypeOrderByCreatedAtDesc(factoryId, type, pageable);
