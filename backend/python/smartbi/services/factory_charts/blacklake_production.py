@@ -112,6 +112,8 @@ def build(dataset):
             return
         series = Series(key, title, "生产", unit, points, dataset.source, aggregate, *weights)
         candidate = series_candidate(series, kind)
+        if key.startswith("finished.defects@") and all(value == 0 for _, value in points):
+            candidate["findings"]["attention"] = [f"有记录的 {len(points)} 天不良数量全部为 0"]
         if key.startswith("process.defects@"):
             candidate['aiMetric'] = '全部工序的不良数量明细；未指定工序时用于查询不良有哪些，逐工序列示，不跨工序相加'
             nonzero = [(stage, value) for stage, value in points if value != 0]
