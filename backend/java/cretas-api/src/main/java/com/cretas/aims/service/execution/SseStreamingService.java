@@ -242,6 +242,9 @@ public class SseStreamingService {
     @Autowired(required = false)
     private com.cretas.aims.ai.kbanswer.KbAnswerPath kbAnswerPath;
 
+    @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
+    private String kbAbstain = "on";
+
     /** 追问解读规则表 (纯函数, 无依赖)。 */
     private final FollowUpResolver followUpResolver = new FollowUpResolver();
 
@@ -889,7 +892,7 @@ public class SseStreamingService {
                     if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
                             && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                                    userInput, matchResult.getQuestionType(), startTime, kbAttempted, false)) {
+                                    userInput, matchResult.getQuestionType(), startTime, kbAttempted, false, false)) {
                         return;
                     }
                     if (!negationVetoWrite && turnSteps != null
@@ -908,6 +911,24 @@ public class SseStreamingService {
                                 request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation, kbAttempted);
                     } else {
                         IntentExecuteResponse noMatchResponse = buildNoMatchResponseForStream(matchResult, factoryId);
+                        boolean abstained = matchResult.getTimingMs() != null
+                                && Long.valueOf(1L).equals(matchResult.getTimingMs().get("decisionModelAbstained"))
+                                && matchResult.getBestMatch() == null
+                                && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
+                                && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                                && !Long.valueOf(1L).equals(matchResult.getTimingMs().get("mergedCancel"));
+                        if (abstained && !"off".equalsIgnoreCase(kbAbstain) && kbAnswerPath != null && !kbAttempted[0]) {
+                            String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
+                            var mode = kbAnswerPath.mode(factoryId, entry);
+                            if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON
+                                    && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
+                                            userInput, matchResult.getQuestionType(), startTime, kbAttempted, true, true)) return;
+                            if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
+                                var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
+                                if (!redacted.refused()) kbAnswerPath.shadow(factoryId, entry, userId, userRole,
+                                        redacted.text(0), noMatchResponse.getMessage());
+                            }
+                        }
                         sendSseEvent(emitter, "result", noMatchResponse);
                         sendSseEvent(emitter, "complete", Map.of(
                                 "status", noMatchCompleteStatus(matchResult),
@@ -2223,18 +2244,25 @@ public class SseStreamingService {
     /** Strict ON check precedes all early GENERAL routing; false means explicit no-hit or disabled. */
     private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                      String sessionId, String userInput, QuestionType questionType,
-                                     long startTime, boolean[] kbAttempted, boolean forceOn) throws IOException {
-        if (questionType != QuestionType.GENERAL_QUESTION || kbAnswerPath == null) return false;
+                                     long startTime, boolean[] kbAttempted, boolean forceOn, boolean abstained) throws IOException {
+        if ((!abstained && questionType != QuestionType.GENERAL_QUESTION) || kbAnswerPath == null) return false;
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         if (!forceOn && kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
         kbAttempted[0] = true;
         var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
         var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
                 : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
-        if (answer.isPresent() && !answer.get().hit() && "no_hits".equals(answer.get().reason())) return false;
+        if (answer.isPresent() && !answer.get().hit() && "no_hits".equals(answer.get().reason())) {
+            if (abstained) log.info("intent_kb_on_abstain corr={} factory={} outcome=no_hits", org.slf4j.MDC.get("correlationId"), factoryId);
+            return false;
+        }
         var result = answer.orElse(null);
         boolean supported = result != null && result.hit() && result.grounded()
                 && result.citations() != null && !result.citations().isEmpty();
+        if (abstained) log.info("intent_kb_on_abstain corr={} factory={} outcome={}",
+                org.slf4j.MDC.get("correlationId"), factoryId, supported ? "grounded"
+                        : redacted.refused() ? "refused" : result == null ? "error" : "cannot_confirm");
+        if (abstained && !supported) return false;
         String content = supported ? redacted.restore(result.answer())
                 : "法规知识库暂时无法确认，请查阅官方原文。";
         Map<String, Object> source = new LinkedHashMap<>();
@@ -2267,7 +2295,7 @@ public class SseStreamingService {
         var mode = kbAnswerPath.mode(factoryId, entry);
         if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON && !kbAttempted[0]
                 && strictKbAnswered(emitter, factoryId, userId, userRole, sessionId, userInput,
-                        questionType, startTime, kbAttempted, true)) return;
+                        questionType, startTime, kbAttempted, true, false)) return;
         if (mode != com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
             streamConversationalResponseLegacy(emitter, factoryId, userId, userRole, sessionId, userInput,
                     questionType, enableThinking, thinkingBudget, startTime, miniCancellation);
