@@ -39,6 +39,11 @@ _REFUSALS = {
         "{count} tables contain sales revenue fields. Select a table before asking again.",
         "{count} tabelle contengono campi di ricavi. Scegli una tabella prima di ripetere la domanda.",
     ),
+    "choose_upload": (
+        "无法唯一确定哪张上传表最能回答这个问题，可能是：{tables}。请在右上角选一张表后再问。",
+        "I could not pick a single upload for this question. Likely candidates: {tables}. Select one and ask again.",
+        "Non è stato possibile scegliere un solo foglio per la domanda. Candidati probabili: {tables}. Scegline uno e ripeti.",
+    ),
     "upload_catalog_too_large": (
         "有 {count} 张候选表，超出自动选表可比较的范围。请手动选择一张表。",
         "The {count} candidate tables exceed the automatic selection limit. Select a table manually.",
@@ -185,9 +190,10 @@ def refusal_detail(refusal, locale):
                            cells=refusal.get("cells", 0), detail=refusal.get("detail", ""))
 
 
-def unavailable_upload_answer(locale, reason, *, issue=None, refusal=None, candidate_count=0):
+def unavailable_upload_answer(locale, reason, *, issue=None, refusal=None, candidate_count=0, tables=()):
     lang = _LOCALES[locale]
-    text = _REFUSALS[reason][lang].format(count=candidate_count)
+    listed = "、".join(f"「{name}」" for name in tables) if lang == 0 else ", ".join(f"“{name}”" for name in tables)
+    text = _REFUSALS[reason][lang].format(count=candidate_count, tables=listed)
     if issue in _FACT_UNAVAILABLE:
         text = f"{text} {_FACT_UNAVAILABLE[issue][lang]}."
     detail = refusal_detail(refusal, locale)

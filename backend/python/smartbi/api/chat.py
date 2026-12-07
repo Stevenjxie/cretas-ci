@@ -2268,10 +2268,18 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             return _analysis_stream_response(http_request, chart_events(), prelocalized=True)
     automatic_upload = None
+    # One line per stream turn so an answer that skipped automatic selection can be told apart from a refused one.
+    logger.info(
+        "[upload_auto_select] stream_request %s",
+        _json.dumps({"auto_select_upload": bool(request.auto_select_upload), "has_sheet_id": request.sheet_id is not None,
+                    "has_data": bool(request.data), "has_template": bool(request.template_code),
+                    "has_source_scope": bool(request.source_scope),
+                    "allow_tenant_data_fallback": bool(request.allow_tenant_data_fallback)}),
+    )
     if request.auto_select_upload:
         from smartbi.config import get_pg_pool
         from smartbi.services.upload_answer_binding import unavailable_upload_answer
-        from smartbi.services.upload_auto_select import UploadSelection, decide_upload, load_candidates
+        from smartbi.services.upload_auto_select import UploadSelection, decide_upload, load_candidates, load_profiles
 
         if (request.sheet_id is not None or request.upload_explicitly_selected or request.source_scope or request.data
                 or request.template_code or not request.allow_tenant_data_fallback):
@@ -2282,16 +2290,19 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             if pool is not None:
                 async with pool.acquire() as conn:
                     candidates = await load_candidates(conn, trusted_factory_id)
+                    await load_profiles(conn, trusted_factory_id, candidates)
                 history = (request.context or {}).get("history")
                 selection = await decide_upload(
                     request.effective_query, candidates, history=history if isinstance(history, list) else (),
+                    allow_numeric=await can_view_insight_prices(http_request),
                 )
         except Exception:
             logger.warning("Automatic upload source decision failed", exc_info=True)
         automatic_upload = selection.candidate
         if automatic_upload is None:
             async def no_upload_events():
-                answer = unavailable_upload_answer(locale, selection.reason, candidate_count=selection.candidate_count)
+                answer = unavailable_upload_answer(
+                    locale, selection.reason, candidate_count=selection.candidate_count, tables=selection.tables)
                 yield _sse_event("done", {"success": False, "answer": answer.text, "incompleteReason": answer.reason})
 
             return _analysis_stream_response(http_request, no_upload_events(), prelocalized=True)

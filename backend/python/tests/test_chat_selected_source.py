@@ -173,8 +173,10 @@ async def test_auto_upload_sse_obeys_source_decision(route, monkeypatch, decisio
         assert events["done"]["success"] and "酱牛肉" in events["done"]["answer"]
         assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, "F006")}
     else:
-        expected = "provider_incomplete" if decision == "unavailable" else "no_matching_upload"
+        expected = {"unavailable": "provider_incomplete", "tie": "choose_upload"}.get(decision, "no_matching_upload")
         assert events["done"]["success"] is False and events["done"]["incompleteReason"] == expected
+        if decision == "tie":   # 拿不准: 把两张候选表列给用户选, 不是只说「无法确定」
+            assert "产品经营" in events["done"]["answer"] and "工时" in events["done"]["answer"]
         assert "data_source" not in events and not state.reads
 
 
