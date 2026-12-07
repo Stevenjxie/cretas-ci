@@ -28,6 +28,143 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class UnsupportedConditionsEntryContractTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void requiredReadOutsideOptInNeverRefuses(boolean enabled) throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
+        ReflectionTestUtils.setField(h.toolDispatch, "unsupportedConditionsEnabled", enabled);
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn("outside_read");
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties",
+                Map.of("name", Map.of("type", "string")), "required", List.of("name")));
+        when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"data\":{\"marker\":\"ok\"}}");
+        var intent = h.intent("OUTSIDE_READ", "外部读取", tool.getToolName(), ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        String input = "查询青豆一号仓库";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+        var completion = mock(ChatCompletionResponse.class);
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+        when(h.llm.hasToolCalls(completion)).thenReturn(true);
+        when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
+                mapper.writeValueAsString(Map.of("name", "青豆", "unsupportedConditions", List.of("一号仓库")))));
+        var actor = h.actor();
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+        try {
+            var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                    .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            assertThat(mapper.readTree(response.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+            var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+            verify(h.llm).chatWithTools(anyString(), anyString(), captor.capture());
+            var schema = (com.cretas.aims.ai.dto.Tool) captor.getValue().get(0);
+            assertThat(((Map<?, ?>) schema.getFunction().getParameters().get("properties")).containsKey("unsupportedConditions")).isFalse();
+            verify(tool).execute(any(), anyMap());
+        } finally { h.sse.destroy(); }
+    }
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> switchedOffCases() {
+        return java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of(new ReportProductionTool(), "产线", "查询3号产线的生产报表"),
+                org.junit.jupiter.params.provider.Arguments.of(new com.cretas.aims.ai.tool.impl.report.ReportQualityTool(), "产品", "查询青豆产品的质量报表"),
+                org.junit.jupiter.params.provider.Arguments.of(new MaterialLowStockAlertTool(), "仓库", "查询一号仓库的低库存"),
+                org.junit.jupiter.params.provider.Arguments.of(new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool(), "设备", "查询一号设备的生产进度"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("switchedOffCases")
+    void switchedOffToolsDoNotExtractOrRefuse(ToolExecutor declared, String dimension, String input) throws Exception {
+        assertThat(input).contains(dimension);
+        assertThat(((Map<?, ?>) declared.getParametersSchema().get("properties")).containsKey("unsupportedConditions")).isFalse();
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
+        ReflectionTestUtils.setField(h.toolDispatch, "unsupportedConditionsEnabled", false);
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn(declared.getToolName());
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(declared.getParametersSchema());
+        when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"data\":{\"marker\":\"ok\"}}");
+        var intent = h.intent("TEST_" + declared.getToolName().toUpperCase(), dimension, tool.getToolName(), ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+        var actor = h.actor();
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+        try {
+            var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                    .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            assertThat(mapper.readTree(response.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+            verify(h.llm, never()).chatWithTools(anyString(), anyString(), anyList());
+            verify(tool).execute(any(), anyMap());
+            // Force the required-parameter extraction path while the switch is off.
+            // The model may still emit an undeclared marker; it must not trigger the new refusal.
+            var schema = new java.util.HashMap<String, Object>(declared.getParametersSchema());
+            var properties = new java.util.HashMap<String, Object>();
+            properties.putAll((Map<String, Object>) schema.get("properties"));
+            properties.put("probe", Map.of("type", "string"));
+            schema.put("properties", properties);
+            schema.put("required", List.of("probe"));
+            when(tool.getParametersSchema()).thenReturn(schema);
+            var completion = mock(ChatCompletionResponse.class);
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+            when(h.llm.hasToolCalls(completion)).thenReturn(true);
+            when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
+                    mapper.writeValueAsString(Map.of("unsupportedConditions", List.of(dimension)) )));
+            var second = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                    .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            assertThat(mapper.readTree(second.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+            verify(h.llm).chatWithTools(anyString(), anyString(), anyList());
+        } finally { h.sse.destroy(); }
+    }
+    @Test void dashboardTodayIsCarriedThroughExecuteEntry() throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
+        var service = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
+        var tool = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "dashboardService", service);
+        var today = java.time.LocalDate.now();
+        when(service.getDashboard(anyString(), any())).thenReturn(Map.of("date", today.toString(), "summary", Map.of()));
+        var intent = h.intent("PRODUCTION_PROGRESS_DASHBOARD", "生产进度", tool.getToolName(), ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        String input = "今天的生产进度";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+        var completion = mock(ChatCompletionResponse.class);
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+        when(h.llm.hasToolCalls(completion)).thenReturn(true);
+        when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
+                mapper.writeValueAsString(Map.of("date", today.toString(), "unsupportedConditions", List.of("今天")))));
+        var actor = h.actor();
+        var jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+        when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+        var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(
+                h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+        try {
+            var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                    .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            assertThat(mapper.readTree(response.getContentAsByteArray()).path("data").path("status").asText()).isEqualTo("SUCCESS");
+            verify(service).getDashboard(actor.factoryId(), today);
+        } finally { h.sse.destroy(); }
+    }
     @Test void productionConditionsRefuseInBothHttpEntriesBeforeBusinessReads() throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
         var mapper = new ObjectMapper().findAndRegisterModules();
@@ -49,6 +186,8 @@ class UnsupportedConditionsEntryContractTest {
         try {
             for (var item : List.of(
                     new Object[]{report, "REPORT_PRODUCTION", "查询3号产线这周的生产报表", "3号产线"},
+                    new Object[]{report, "REPORT_PRODUCTION", "查询三号产线这周的生产报表", "3号产线"},
+                    new Object[]{report, "REPORT_PRODUCTION", "查询3号产线这周的生产报表", "三号产线"},
                     new Object[]{stock, "MATERIAL_LOW_STOCK_ALERT", "查询一号仓库的原料低库存预警", "一号仓库"})) {
                 ToolExecutor tool = (ToolExecutor) item[0];
                 String code = (String) item[1], input = (String) item[2], condition = (String) item[3];
@@ -103,6 +242,7 @@ class UnsupportedConditionsEntryContractTest {
             for (var item : List.of(
                     new Object[]{"查询生产报表", List.of()},
                     new Object[]{"查询生产报表", List.of("虚构仓库")},
+                    new Object[]{"查询三号产线这周的生产报表", List.of("5号产线")},
                     new Object[]{"本周的生产报表", List.of("本周")},
                     new Object[]{"查询3号产线这周的生产报表", List.of("3号产线"), false})) {
                 String input = (String) item[0];

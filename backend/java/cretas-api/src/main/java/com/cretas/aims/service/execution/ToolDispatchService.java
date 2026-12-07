@@ -824,7 +824,9 @@ public class ToolDispatchService {
                         && !datedBatch && pq.hasTimeRange()
                         && com.cretas.aims.ai.tool.TimeRangeFilter.mentionsTime(request.getUserInput())) {
                     TimeNormalizationRules.TimeRange timeRange = pq.getPrimaryTimeRange();
-                    if (timeRange != null && timeRange.isValid()) {
+                    if (timeRange != null && timeRange.isValid()
+                            && !("production_progress_dashboard".equals(tool.getToolName())
+                            && timeRange.getStart().toLocalDate().equals(timeRange.getEnd().toLocalDate()))) {
                         params.put("startDate", timeRange.getStart().toLocalDate().toString());
                         params.put("endDate", timeRange.getEnd().toLocalDate().toString());
                         // 标记这是用户说的时间: 工具不支持按时间筛时, 回复要说出来 (见 TimeRangeFilter)

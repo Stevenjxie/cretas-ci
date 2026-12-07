@@ -20,6 +20,29 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class UnsupportedConditionsContractTest {
+    @Test void switchControlsPropertyWhenOptedInToolMustExtract() {
+        var llm = mock(DashScopeClient.class);
+        var dispatch = new ToolDispatchService(mock(ToolRegistry.class), new ObjectMapper(), llm,
+                mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
+                mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
+                mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(mock(ChatCompletionResponse.class));
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn("report_production");
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties",
+                Map.of("name", Map.of("type", "string")), "required", List.of("name")));
+        for (boolean enabled : List.of(true, false)) {
+            ReflectionTestUtils.setField(dispatch, "unsupportedConditionsEnabled", enabled);
+            clearInvocations(llm);
+            dispatch.extractParametersWithLLM("查询名称", tool, Map.of());
+            var captor = ArgumentCaptor.forClass(List.class);
+            verify(llm).chatWithTools(anyString(), anyString(), captor.capture());
+            Tool extraction = (Tool) captor.getValue().get(0);
+            assertThat(((Map<?, ?>) extraction.getFunction().getParameters().get("properties"))
+                    .containsKey("unsupportedConditions")).isEqualTo(enabled);
+        }
+    }
     @Test void extractionSchemaAndGroundingAreScoped() {
         var llm = mock(DashScopeClient.class);
         var dispatch = new ToolDispatchService(mock(ToolRegistry.class), new ObjectMapper(), llm,
