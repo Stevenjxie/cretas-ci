@@ -863,7 +863,7 @@ public class PurchaseController {
     }
 
     private boolean canViewPurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
-        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE);
+        return priceVisibility().canView(requestUser(request), com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -932,8 +932,8 @@ public class PurchaseController {
     /** 只返回价格的入口: 看不到采购价就整个 403, 不返回一堆 null。 */
     private void requirePurchasePrices(jakarta.servlet.http.HttpServletRequest request) {
         if (!canViewPurchasePrices(request)) {
-            throw new BusinessException(403, "当前角色在权限配置里没有采购读权限，看不到采购价")
-                    .withHint("请管理员在角色权限配置里给该角色开采购模块读权限");
+            throw new BusinessException(403, "当前用户没有采购价查看权限")
+                    .withHint("请管理员配置采购价查看权限");
         }
     }
 
