@@ -212,6 +212,13 @@ class ToolResultPriceMaskContractTest {
         try (var bound = decision.bind()) {
             assertThat(advice.maskedViewFor(original, 71L)).isSameAs(original);
         }
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+        request.setAttribute("userId", 71L);
+        Object httpResult = advice.beforeBodyWrite(original, null, org.springframework.http.MediaType.APPLICATION_JSON,
+                null, new org.springframework.http.server.ServletServerHttpRequest(request),
+                new org.springframework.http.server.ServletServerHttpResponse(new org.springframework.mock.web.MockHttpServletResponse()));
+        assertThat(httpResult).isSameAs(original);
     }
 
     @Test

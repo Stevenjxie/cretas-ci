@@ -85,7 +85,8 @@ class ChatPurchasePriceParityContractTest {
             "finance_manager", Map.of("procurement", "-", "finance", "rw"),
             "sales_manager", Map.of("procurement", "-", "finance", "-"),
             "warehouse_manager", Map.of("procurement", "r", "finance", "-"),
-            "viewer", Map.of("procurement", "r", "finance", "-"));
+            "viewer", Map.of("procurement", "r", "finance", "-"),
+            "cashier", Map.of("procurement", "r", "finance", "-"));
 
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
             .registerModule(new SimpleModule("PriceSensitiveModule")
@@ -117,7 +118,7 @@ class ChatPurchasePriceParityContractTest {
         });
         long id = 100;
         for (String role : List.of("factory_super_admin", "procurement_manager", "finance_manager",
-                "sales_manager", "warehouse_manager", "viewer")) {
+                "sales_manager", "warehouse_manager", "viewer", "cashier")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -181,6 +182,44 @@ class ChatPurchasePriceParityContractTest {
     void procurementManagerSeesPurchasePricesInChat() throws Exception {
         assertThat(restSeesTotalAmount("procurement_manager")).isTrue();
         assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @Test
+    void cashierWithProcurementReadCannotSeePurchaseAmountThroughRealToolDispatch() throws Exception {
+        assertThat(chatPo("cashier").path("orderNumber").asText()).isEqualTo("PO-1");
+        assertThat(chatSeesTotalAmount("cashier")).isFalse();
+        assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @Test
+    void cashierSummaryAndPendingToolsDoNotExposePurchaseAmount() throws Exception {
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        var ledger = mock(com.cretas.aims.service.listsummary.ListSummaryService.class);
+        when(ledger.summarizePurchaseOrders(anyString(), any(), any(), isNull(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(call -> new com.cretas.aims.service.listsummary.ListSummaryService.PurchaseOrderTotals(1,
+                        call.<Boolean>getArgument(5) ? new BigDecimal("36.00") : null));
+        var summary = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderPeriodSummaryTool(ledger, rowScope);
+        ReflectionTestUtils.setField(summary, "objectMapper", mapper);
+        ReflectionTestUtils.setField(summary, "priceView", advice);
+        var engine = mock(com.cretas.aims.service.workflow.WorkflowEngineService.class);
+        when(engine.findPendingForRole(anyString(), anyString(), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+        var pending = new com.cretas.aims.ai.tool.impl.workflow.ApprovalPendingQueryTool();
+        ReflectionTestUtils.setField(pending, "objectMapper", mapper);
+        ReflectionTestUtils.setField(pending, "priceView", advice);
+        ReflectionTestUtils.setField(pending, "workflowEngine", engine);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get("cashier"), F, "cashier");
+        var context = Map.<String, Object>of("factoryId", F, "userId", actor.id(), "userRole", actor.role());
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var bound = advice.toolPriceDecision(actor).bind()) {
+            String result = summary.execute(com.cretas.aims.ai.dto.ToolCall.of("summary", summary.getToolName(),
+                    "{\"startDate\":\"2026-10-01\",\"endDate\":\"2026-10-31\"}"), context);
+            assertThat(result).contains("totalElements").doesNotContain("36.00", "orderAmount");
+            String approvals = pending.execute(com.cretas.aims.ai.dto.ToolCall.of("pending", pending.getToolName(), "{}"), context);
+            assertThat(approvals).contains("cashier").doesNotContain("36.00");
+        }
     }
 
     /**

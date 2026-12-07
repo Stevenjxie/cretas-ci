@@ -530,6 +530,10 @@ class PurchasePriceVisibilityConfigContractTest {
         assertThat(call(FINANCE_OTHER, get(url)).getResponse().getStatus()).isEqualTo(404);
         // 采购经理不是审批人也走不了这条; 他有自己的详情入口
         assertThat(call(PROCUREMENT, get(url)).getResponse().getStatus()).isEqualTo(404);
+        MvcResult cashierResult = call(CASHIER, get(url));
+        assertThat(cashierResult.getResponse().getStatus()).isIn(403, 404);
+        assertThat(cashierResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .doesNotContain("150.00", "1.50");
         // 已办的人 (操作过) 照样能看
         assertThat(body(N_FINANCE, "/api/mobile/" + NO_CFG + "/purchase/orders/PO-1/approval-view", 200)
                 .at("/data/totalAmount").decimalValue()).isEqualByComparingTo("150.00");
