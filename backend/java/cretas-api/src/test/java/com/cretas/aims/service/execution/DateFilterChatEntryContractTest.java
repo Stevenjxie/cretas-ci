@@ -152,7 +152,12 @@ class DateFilterChatEntryContractTest {
     void setUp() {
         registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
-        dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class),
+        DashScopeClient llm = mock(DashScopeClient.class);
+        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+        when(llm.hasToolCalls(extraction)).thenReturn(true);
+        when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("call", "extract_parameters", "{}"));
+        dispatch = new ToolDispatchService(registry, mapper, llm,
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
@@ -808,6 +813,29 @@ class DateFilterChatEntryContractTest {
         batch.setCurrentQuantity(new BigDecimal("8"));
         batch.setUnit("kg");
         return batch;
+    }
+
+    @Test
+    void extractedDatesCannotOverwritePreboundDates() throws Exception {
+        DashScopeClient llm = (DashScopeClient) ReflectionTestUtils.getField(dispatch, "dashScopeClient");
+        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+        when(llm.hasToolCalls(extraction)).thenReturn(true);
+        when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters",
+                "{\"startDate\":\"2026-11-24\",\"endDate\":\"2026-11-01\"}"));
+        MaterialBatchService service = mock(MaterialBatchService.class);
+        var filter = new MaterialBatchListFilter(null, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 24));
+        when(service.getMaterialBatchList(eq(F), any(PageRequest.class), eq(filter)))
+                .thenReturn(PageResponse.of(List.of(), 1, 20, 0L));
+        MaterialBatchQueryTool tool = withMapper(new MaterialBatchQueryTool());
+        ReflectionTestUtils.setField(tool, "materialBatchService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
+        var response = run(tool, "MATERIAL_BATCH_QUERY", "MATERIAL",
+                "2026-11-01 至 2026-11-24 入库的原料批次", true, ROLE);
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+        verify(service).getMaterialBatchList(eq(F), any(PageRequest.class), eq(filter));
     }
 
     @ParameterizedTest

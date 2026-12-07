@@ -216,6 +216,22 @@ class KbAnswerPathEntryContractTest {
         assertThat(on.send(INPUT).getFormattedText()).as("同一个 KbAnswerPath 实例, 热更新后用新答案").isEqualTo(NEW_ANSWER);
     }
 
+    @org.junit.jupiter.api.Test
+    void unavailableLogsOnlySafeHttpStatus() throws Exception {
+        ListAppender<ILoggingEvent> log = captureLog();
+        KbAnswerClient client = mock(KbAnswerClient.class);
+        when(client.ask(anyString(), anyLong(), anyString(), anyString()))
+                .thenThrow(new IOException("kb answer unavailable: 502"))
+                .thenThrow(new IOException("private question text"));
+        KbAnswerPath path = path(client, "on", "");
+        assertThat(path.ask("F006", 1L, "role", "private question text")).isEmpty();
+        assertThat(path.ask("F006", 1L, "role", "private question text")).isEmpty();
+        assertThat(log.list).extracting(ILoggingEvent::getFormattedMessage)
+                .anyMatch(line -> line.contains("kb answer unavailable: 502"))
+                .noneMatch(line -> line.contains("private question text"));
+        ((Logger) LoggerFactory.getLogger(KbAnswerPath.class)).detachAppender(log);
+    }
+
     private static void write(Path file, String json) throws IOException {
         Files.writeString(file, json);
         // 部分文件系统 mtime 精度 1s: 显式把时间往后推, 保证被识别为「文件变了」

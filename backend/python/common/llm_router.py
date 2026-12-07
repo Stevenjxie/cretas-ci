@@ -3022,6 +3022,7 @@ async def call_chain(
     *,
     chart_background: Optional[bool] = None,
     free_decision_logprobs_only: bool = False,
+    ordered_accounts: bool = False,
 ) -> Dict[str, Any]:
     """见 ``_call_chain_attempts``。先查好本厂工艺保密产品名 (在每次尝试的超时之外, 库慢不会被当成供应商超时
     去熔断健康的供应商; 换下一家重试也不再查库); 查不了抛 EgressRedactionError, 一个字节都不发。"""
@@ -3031,7 +3032,8 @@ async def call_chain(
         body = await _call_chain_attempts(slot, payload, chain, timeout, total_timeout,
                                          content_validator, body_validator,
                                          chart_background=chart_background,
-                                         free_decision_logprobs_only=free_decision_logprobs_only)
+                                         free_decision_logprobs_only=free_decision_logprobs_only,
+                                         ordered_accounts=ordered_accounts)
         observe = _finish_reason_observer.get()
         if observe is not None:
             observe((body.get("choices") or [{}])[0].get("finish_reason"))
@@ -3051,6 +3053,7 @@ async def _call_chain_attempts(
     *,
     chart_background: Optional[bool] = None,
     free_decision_logprobs_only: bool = False,
+    ordered_accounts: bool = False,
 ) -> Dict[str, Any]:
     """
     Call LLM via provider chain with automatic fallback on 403 FreeTierOnly / 429.
@@ -3111,6 +3114,8 @@ async def _call_chain_attempts(
     if chain is not None:
         # Optional account-filter override (legacy callers pass account names).
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
+        if ordered_accounts:
+            slot_chain.sort(key=lambda pair: chain.index(pair[0]))
     if free_decision_logprobs_only:
         if _ACTION_LOGPROB_CONTEXT.get():
             pool = _action_logprob_chain()

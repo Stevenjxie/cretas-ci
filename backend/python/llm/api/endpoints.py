@@ -269,7 +269,13 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     the bare 500 and the user was asked for a task number already given.
     """
     slot = _request_slot(req)
-    _validate_tool_choice(req.tool_choice)
+    forced_extraction = (
+        req.tool_choice == {"type": "function", "function": {"name": "extract_parameters"}}
+        and len(req.tools or []) == 1
+        and (req.tools[0].get("function") or {}).get("name") == "extract_parameters"
+    )
+    if not forced_extraction:
+        _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
     visual = is_vision_request(slot, req.messages)
     if visual and not _egress_factory():

@@ -200,10 +200,10 @@ class NamedReadParameterPrecedenceEntryContractTest {
         assertBatch(batches, "查询板栗库存", Map.of("materialTypeId", "M1"),
                 "SYN-BEAN-1", "M1", null, null, null, null);
         assertBatch(batches, "查询板栗库存", Map.of("materialName", "板栗", "materialTypeId", "M1"),
-                "SYN-BEAN-1", "M1", null, null, null, null);
+                null, "M1", "板栗", null, null, null);
         bothEntries("查一下这种原料的库存", Map.of("materialName", "不存在的原料"), () -> clearInvocations(batches), wire -> {
-            assertThat(wire).contains("本厂没有找到").doesNotContain("SYN-BEAN-1", "SYN-NUT-1");
-            verifyNoInteractions(batches);
+            assertThat(wire).contains("不存在的原料", "0 条").doesNotContain("SYN-BEAN-1", "SYN-NUT-1");
+            verify(batches).getMaterialBatchList(eq(actor.factoryId()), argThat(p -> "不存在的原料".equals(p.getKeyword())), any(MaterialBatchListFilter.class));
         });
         bothEntries("列出所有物料批次", Map.of(), () -> clearInvocations(batches), wire -> {
             assertThat(wire).contains("SYN-BEAN-1", "SYN-NUT-1");
@@ -355,7 +355,7 @@ class NamedReadParameterPrecedenceEntryContractTest {
     private record Batch(String id, String name, String number, String status, LocalDate day) {
         boolean matches(PageRequest request, MaterialBatchListFilter filter) {
             return (filter.materialTypeId() == null || id.equals(filter.materialTypeId()))
-                    && (request.getKeyword() == null || number.contains(request.getKeyword()))
+                    && (request.getKeyword() == null || number.contains(request.getKeyword()) || name.contains(request.getKeyword()))
                     && (request.getStatus() == null || status.equals(request.getStatus()))
                     && (filter.receiptFrom() == null || !day.isBefore(filter.receiptFrom()))
                     && (filter.receiptTo() == null || !day.isAfter(filter.receiptTo()));

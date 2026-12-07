@@ -947,7 +947,12 @@ class ReadTurnParameterEntryContractTest {
                     any(), any(), any())).thenAnswer(call -> matched(call.getArgument(0, String.class)));
 
             when(redundancy.isRedundant(anyString(), anyString(), anyMap())).thenReturn(false);
-            dispatch = org.mockito.Mockito.spy(new ToolDispatchService(registry, mapper, mock(DashScopeClient.class), redundancy,
+            var extractionLlm = mock(DashScopeClient.class);
+            var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+            when(extractionLlm.chatWithTools(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(), any())).thenReturn(extraction);
+            when(extractionLlm.hasToolCalls(extraction)).thenReturn(true);
+            when(extractionLlm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
+            dispatch = org.mockito.Mockito.spy(new ToolDispatchService(registry, mapper, extractionLlm, redundancy,
                     mock(SelfCorrectionService.class), correction, mock(ExternalVerifierService.class), validator,
                     mock(ParameterExtractionLearningService.class)));
             org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));

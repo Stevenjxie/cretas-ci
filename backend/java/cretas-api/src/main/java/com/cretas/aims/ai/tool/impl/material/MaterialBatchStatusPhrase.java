@@ -14,7 +14,7 @@ final class MaterialBatchStatusPhrase {
 
     /** {@link MaterialBatchQueryTool} 的 status 属性 —— 词表、要换个问法的说法、不算状态的固定说法。 */
     static Map<String, Object> property() {
-        return StatusFilter.property("批次状态筛选",
+        return StatusFilter.property("批次状态筛选：只有用户明确提出状态时才填写；未提及状态必须省略，不得默认或推测状态",
             StatusFilter.wordsOf(MaterialBatchStatus.class,
                     // 「库存中」在日常说法里是「在库存里」(「库存中有哪些已过期的」), 不当成 IN_STOCK; 要这个旧状态请说代码。
                     s -> s == MaterialBatchStatus.IN_STOCK ? null : s.getDisplayName(),
