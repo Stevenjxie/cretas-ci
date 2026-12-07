@@ -205,6 +205,7 @@ class OptionalFilterChatEntryContractTest {
 
     @Test
     void theShortcutBranchFillsTheBatchReferenceAndTheTimeRange() throws Exception {
+        materialExtractionSucceedsWithoutAdditionalParameters();
         MaterialBatchService batches = mock(MaterialBatchService.class);
         when(batches.getMaterialBatchList(anyString(), any(), any(MaterialBatchListFilter.class)))
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
@@ -248,6 +249,7 @@ class OptionalFilterChatEntryContractTest {
 
     @Test
     void withoutASessionTheShortcutBranchStillFillsTheTimeRange() throws Exception {
+        materialExtractionSucceedsWithoutAdditionalParameters();
         MaterialBatchService batches = mock(MaterialBatchService.class);
         when(batches.getMaterialBatchList(anyString(), any(), any(MaterialBatchListFilter.class)))
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
@@ -270,6 +272,13 @@ class OptionalFilterChatEntryContractTest {
         verify(batches).getMaterialBatchList(eq(F), any(), filter.capture());
         assertThat(filter.getValue().receiptFrom()).isEqualTo(LocalDate.of(2026, 10, 1));
         verify(preprocessor, never()).resolveReferences(anyString(), any());
+    }
+
+    private void materialExtractionSucceedsWithoutAdditionalParameters() {
+        var response = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        when(llm.getFirstToolCall(response)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
     }
 
     private <T extends ToolExecutor> T withMapper(T tool) {

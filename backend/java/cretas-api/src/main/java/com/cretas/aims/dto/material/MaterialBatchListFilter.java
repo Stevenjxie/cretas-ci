@@ -10,11 +10,16 @@ import java.time.LocalDate;
  * @param receiptFrom    入库日期下限 (含)
  * @param receiptTo      入库日期上限 (含)
  */
-public record MaterialBatchListFilter(String materialTypeId, LocalDate receiptFrom, LocalDate receiptTo) {
+public record MaterialBatchListFilter(String materialTypeId, LocalDate receiptFrom, LocalDate receiptTo, String additionalKeyword) {
+
+    public MaterialBatchListFilter(String materialTypeId, LocalDate receiptFrom, LocalDate receiptTo) {
+        this(materialTypeId, receiptFrom, receiptTo, null);
+    }
 
     public static final MaterialBatchListFilter NONE = new MaterialBatchListFilter(null, null, null);
 
     public boolean isEmpty() {
-        return (materialTypeId == null || materialTypeId.isBlank()) && receiptFrom == null && receiptTo == null;
+        return (materialTypeId == null || materialTypeId.isBlank()) && receiptFrom == null && receiptTo == null
+                && (additionalKeyword == null || additionalKeyword.isBlank());
     }
 }

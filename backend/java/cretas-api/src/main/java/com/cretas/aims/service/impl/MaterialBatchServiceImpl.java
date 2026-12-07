@@ -1179,9 +1179,16 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                     ? com.cretas.aims.util.SqlLikeEscaper.escape(pageRequest.getKeyword().trim()) : null;
             String materialTypeId = extra.materialTypeId() == null || extra.materialTypeId().isBlank()
                     ? null : extra.materialTypeId().trim();
-            batchPage = materialBatchRepository.searchFiltered(
-                    factoryId, chain != null, chain != null ? chain : List.of(-1L),
-                    statusFilter, materialTypeId, extra.receiptFrom(), extra.receiptTo(), escaped, pageable);
+            if (extra.additionalKeyword() == null || extra.additionalKeyword().isBlank()) {
+                batchPage = materialBatchRepository.searchFiltered(
+                        factoryId, chain != null, chain != null ? chain : List.of(-1L),
+                        statusFilter, materialTypeId, extra.receiptFrom(), extra.receiptTo(), escaped, pageable);
+            } else {
+                batchPage = materialBatchRepository.searchFiltered(
+                        factoryId, chain != null, chain != null ? chain : List.of(-1L),
+                        statusFilter, materialTypeId, extra.receiptFrom(), extra.receiptTo(), escaped,
+                        com.cretas.aims.util.SqlLikeEscaper.escape(extra.additionalKeyword().trim()), pageable);
+            }
         } else if (hasKeyword) {
             // 如果提供了关键词，使用搜索方法；否则使用普通查询
             String escaped = com.cretas.aims.util.SqlLikeEscaper.escape(pageRequest.getKeyword().trim());

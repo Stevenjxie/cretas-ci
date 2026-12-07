@@ -111,8 +111,21 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         String intentCode = response.getIntentCode();
         String intentCategory = response.getIntentCategory();
         Object resultData = response.getResultData();
+        if ("MATERIAL_BATCH_QUERY".equals(intentCode) && response.getStatus() != null
+                && !"SUCCESS".equals(response.getStatus())) {
+            return response.getMessage();
+        }
 
         try {
+            if ("MATERIAL_BATCH_QUERY".equals(intentCode) && "SUCCESS".equals(response.getStatus())) {
+                Map<String, Object> batchData = asMap(com.cretas.aims.ai.tool.TimeRangeFilter.toolResultOf(resultData));
+                Map<String, Object> conditions = batchData == null ? null : asMap(batchData.get("queryConditions"));
+                String name = conditions == null ? null : getString(conditions, "materialName");
+                if (batchData != null && batchData.get("totalElements") instanceof Number total
+                        && total.longValue() == 0 && name != null && !name.isBlank()) {
+                    return "没有找到名为 " + name + " 的原料批次（0 条）";
+                }
+            }
             // B476: 黑湖来源工厂的生产类回答由 Python 按同一口径生成 (或明确的读数失败), 原样返回, 不再套本系统模板
             String blacklake = com.cretas.aims.ai.tool.BlacklakeSourceAnswer.reply(resultData);
             if (blacklake != null) {
@@ -392,6 +405,9 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         Integer total = getInteger(data, "totalElements");
 
         if (content == null || content.isEmpty()) {
+            if (total != null && total > 0) {
+                return "当前页没有原料批次，符合条件的批次共 " + total + " 条。";
+            }
             return "当前暂无原料批次记录。可通过「入库」录入新原料。";
         }
 

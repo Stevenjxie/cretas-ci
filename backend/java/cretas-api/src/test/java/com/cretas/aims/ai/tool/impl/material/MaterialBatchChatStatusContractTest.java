@@ -114,6 +114,10 @@ class MaterialBatchChatStatusContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
 
         llm = mock(DashScopeClient.class);
+        var extraction = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
+        when(llm.hasToolCalls(extraction)).thenReturn(true);
+        when(llm.getFirstToolCall(extraction)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of("test", "extract_parameters", "{}"));
         ToolRegistry registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
         dispatch = new ToolDispatchService(registry, mapper, llm, mock(ToolCallRedundancyService.class),
@@ -152,8 +156,8 @@ class MaterialBatchChatStatusContractTest {
         assertThat(((Number) data.get("totalElements")).longValue()).isEqualTo(SEEDED.get(expected).longValue());
         assertThat(statuses(data)).isNotEmpty().containsOnly(expected.name());
         assertThat(data.get("queryConditions")).isEqualTo(Map.of("status", expected.name()));
-        // 状态是在工具里确定性认出来的, 没有为此多调一次大模型
-        verify(llm, never()).chatWithTools(anyString(), anyString(), anyList());
+        // 名称由模型抽取，状态仍由工具词表校验。
+        verify(llm).chatWithTools(anyString(), anyString(), anyList());
     }
 
     @Test
@@ -198,6 +202,20 @@ class MaterialBatchChatStatusContractTest {
 
         assertThat(response.getStatus()).isNotEqualTo("SUCCESS");
         assertThat(String.valueOf(response.getMessage())).contains("即将过期");
+    }
+
+    @Test
+    void twoKeywordsAreBothAppliedBeforePagination() {
+        MaterialBatch match = batch(F, "TWO", MaterialBatchStatus.AVAILABLE);
+        match.setBatchNumber("BN-TARGET");
+        match.setContractNumber("火星牛肉");
+        repo.saveAndFlush(match);
+        var page = repo.searchFiltered(F, false, List.of(-1L), MaterialBatchStatus.AVAILABLE,
+                null, null, null, "BN-TARGET", "火星牛肉", org.springframework.data.domain.PageRequest.of(0, 1));
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(page.getContent()).extracting(MaterialBatch::getId).containsExactly("TWO");
+        assertThat(repo.searchFiltered(F, false, List.of(-1L), MaterialBatchStatus.AVAILABLE,
+                null, null, null, "BN-TARGET", "不存在", org.springframework.data.domain.PageRequest.of(0, 1)).getTotalElements()).isZero();
     }
 
     private Map<String, Object> ask(String sentence) throws Exception {

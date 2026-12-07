@@ -99,6 +99,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put("x-llm-extract-optional", true);
 
         Map<String, Object> properties = new HashMap<>();
 
@@ -190,6 +191,8 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         String batchNumber = getString(params, "batchNumber");
         String materialTypeId = getString(params, "materialTypeId");
         String materialName = getString(params, "materialName");
+        boolean explicitTypeAndName = materialTypeId != null && !materialTypeId.isBlank()
+                && materialName != null && !materialName.isBlank();
         String status = getString(params, "status");
         FactoryEntityResolver.Resolution named = null;
         if (materialTypeId == null || materialTypeId.isBlank()) {
@@ -213,7 +216,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         if (named != null) {
             if (named.status() == FactoryEntityResolver.Status.UNIQUE) {
                 materialTypeId = named.unique().orElseThrow().id();
-            } else {
+            } else if (named.status() == FactoryEntityResolver.Status.MULTIPLE && materialName == null) {
                 Map<String, Object> result = new LinkedHashMap<>();
                 if (!SameNameMatches.annotateSuggestions(result, "原料", named)) {
                     SameNameMatches.annotate(result, "原料", named, matchesOf(named));
@@ -244,6 +247,8 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // 设置筛选条件
         if (batchNumber != null && !batchNumber.trim().isEmpty()) {
             pageRequest.setKeyword(batchNumber);
+        } else if (materialName != null && !materialName.isBlank() && (materialTypeId == null || explicitTypeAndName)) {
+            pageRequest.setKeyword(materialName);
         }
         if (status != null && !status.trim().isEmpty()) {
             pageRequest.setStatus(status);
@@ -255,7 +260,9 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         PageResponse<MaterialBatchDTO> pageResponse = materialBatchService.getMaterialBatchList(
                 factoryId, pageRequest, new MaterialBatchListFilter(
                         materialTypeId != null && !materialTypeId.trim().isEmpty() ? materialTypeId.trim() : null,
-                        startDate, endDate));
+                        startDate, endDate,
+                        batchNumber != null && !batchNumber.isBlank() && materialName != null
+                                && !materialName.isBlank() && (materialTypeId == null || explicitTypeAndName) ? materialName : null));
         if (pageResponse == null) {
             // ⛔ 不当成「0 条」: 服务没给出分页结果就是没查到, 明确报错而不是空列表或 NPE
             throw new IllegalStateException("原料批次查询没有返回分页结果 (factoryId=" + factoryId + ")");
