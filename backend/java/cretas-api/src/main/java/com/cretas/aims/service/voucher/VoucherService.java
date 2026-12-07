@@ -34,6 +34,15 @@ public interface VoucherService {
      */
     int batchCreateForFactory(String factoryId, String businessType);
 
+    /**
+     * VOUCHER-OA-GATE-1207: 同 {@link #batchCreateForFactory}, 另外返回因销售单审批未通过而跳过的单数
+     * (跳过的单不标 FAILED, 审批通过后仍会自动/补生成)。
+     */
+    BatchCreateResult batchCreateWithSkips(String factoryId, String businessType);
+
+    /** 批量补凭证结果: created = 生成 (含幂等命中) 的单数; skippedPendingApproval = 审批未通过跳过的单数。 */
+    record BatchCreateResult(int created, int skippedPendingApproval) { }
+
     /** 过账: DRAFT → POSTED. factoryId 用于跨租户校验 (凭证须属于该工厂)。 */
     Voucher post(String factoryId, String voucherId, Long userId);
 

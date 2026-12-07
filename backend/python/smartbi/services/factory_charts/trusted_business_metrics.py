@@ -54,7 +54,8 @@ def _candidate(frame: pd.DataFrame, source: str, request: Any, key: str, title: 
     finished = key.startswith("finished_goods.inventory.current@")
     series = Series(key, title, domain, unit, points, source,
                     quantity_places=4 if finished else 2,
-                    quantity_total=frame["数量"].map(_decimal).sum() if finished else None)
+                    quantity_total=frame["数量"].map(_decimal).sum() if finished else None,
+                    metric_name="成品库存数量" if finished else None)
     candidate = series_candidate(series, kind)
     candidate["metadata"] = _metadata(source, request, unit, fact=fact, detail=detail,
                                        role=role, limitations=limitations)

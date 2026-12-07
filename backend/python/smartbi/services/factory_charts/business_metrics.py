@@ -151,9 +151,10 @@ def build(frame, cols, request, can_price, source):
             limit(c, '逐行材料+人工+设备+其他=总成本；仅覆盖来源已完成归集的工序')
         else: gap('process.full-cost', '工序完整成本', '完整材料/人工/设备/其他/总成本及逐行对账，不能把两项成本称为完整成本')
 
-    for key, title, num, den in [
-        ('quality.time-trend', '检验合格率时间趋势', good, inspected),
-        ('production.quality-trend', '生产良品率时间趋势', good, output)]:
+    for key, metric, num, den in [
+        ('quality.time-trend', '检验合格率', good, inspected),
+        ('production.quality-trend', '生产良品率', good, output)]:
+        title = f'{metric}时间趋势'
         if num and date and not den:
             gap(key, title, '检验数或实际产量分母，不能由合格数猜测总数')
         if num and den:
@@ -172,7 +173,8 @@ def build(frame, cols, request, can_price, source):
                 if pd.isna(u) or not str(u).strip(): gap(key, title, '同一数量单位'); continue
                 points = grouped(group, date, num, ratio_denominator=den)
                 if points and len(points) >= 2:
-                    emit(Series(key+'@'+str(u), title, '质量', '%', points, source, 'ratio', M.total(group[num]), M.total(group[den])))
+                    emit(Series(key+'@'+str(u), title, '质量', '%', points, source, 'ratio',
+                                M.total(group[num]), M.total(group[den]), metric_name=metric))
                 else: gap(key, title, '至少两个有效日期；单点不画趋势')
 
     if (not getattr(request, 'guided', False) or getattr(request, 'analysis_subject', None)) and date and product and output and good and cost:
@@ -186,7 +188,8 @@ def build(frame, cols, request, can_price, source):
                 if group[date].nunique() < 2: continue
                 sums = group.groupby(date)[[output, good, cost]].sum()
                 points = [(str(d), float(r[output])) for d, r in sums.iterrows()]
-                c = emit(Series('production.fused@'+str(sku_name)+'@'+str(u), str(sku_name)+'生产/质量/成本联合趋势', '生产', str(u), points, source))
+                c = emit(Series('production.fused@'+str(sku_name)+'@'+str(u), str(sku_name)+'生产/质量/成本联合趋势',
+                                '生产', str(u), points, source, metric_name=f'{sku_name}产量'))
                 rates = [M.ratio(r[good], r[output]).value for _, r in sums.iterrows()]
                 costs = [float(r[cost]) for _, r in sums.iterrows()]
                 c['chart'] = {'chartType': 'combination', 'echartsOption': {

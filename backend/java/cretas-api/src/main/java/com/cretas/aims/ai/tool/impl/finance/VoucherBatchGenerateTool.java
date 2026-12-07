@@ -69,12 +69,16 @@ public class VoucherBatchGenerateTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         String businessType = getString(params, "businessType");
-        int count = voucherService.batchCreateForFactory(factoryId, businessType);
+        com.cretas.aims.service.voucher.VoucherService.BatchCreateResult result =
+                voucherService.batchCreateWithSkips(factoryId, businessType);
         return buildSimpleResult(
-                "批量凭证生成完成",
+                result.skippedPendingApproval() > 0
+                        ? "批量凭证生成完成，" + result.skippedPendingApproval() + " 张销售单还没通过审批，已跳过"
+                        : "批量凭证生成完成",
                 Map.of(
                         "businessType", businessType,
-                        "count", count
+                        "count", result.created(),
+                        "skippedPendingApproval", result.skippedPendingApproval()
                 )
         );
     }

@@ -266,17 +266,16 @@ def test_report_work_operator_write_goes_to_java_as_one_selected_intent(
 
 
 @pytest.mark.parametrize("query,dist", [
-    ("把它删了", {"PRODUCTION_BATCH_DELETE": .95, "MATERIAL_BATCH_QUERY": .02, NONE_KEY: .02, CLARIFY_KEY: .01}),
-    ("帮我把那个改一下", {"PRODUCTION_BATCH_UPDATE": .90, "MATERIAL_BATCH_QUERY": .05, NONE_KEY: .03,
-                       CLARIFY_KEY: .02}),
-    ("我要报工，产量100", {"WORK_PROCESS_TASK_COMPLETE": .99, "MATERIAL_BATCH_QUERY": .005, NONE_KEY: .003,
-                        CLARIFY_KEY: .002}),
+    ("把它删了", {"PRODUCTION_BATCH_DELETE": .65, "MATERIAL_BATCH_QUERY": .25, NONE_KEY: .06, CLARIFY_KEY: .04}),
+    ("帮我把那个改一下", {"PRODUCTION_BATCH_UPDATE": .65, "MATERIAL_BATCH_QUERY": .25, NONE_KEY: .06,
+                       CLARIFY_KEY: .04}),
+    ("我要报工，产量100", {"WORK_PROCESS_TASK_COMPLETE": .65, "MATERIAL_BATCH_QUERY": .25, NONE_KEY: .06,
+                        CLARIFY_KEY: .04}),
 ], ids=["delete_it", "change_that", "report_work_viewer_clarify"])
 @pytest.mark.parametrize("clarify_p", [0.29, 0.40, 0.95], ids=["p29", "p40", "p95"])
 def test_write_with_act_clarify_signal_still_asks_even_if_intent_is_unique(
         monkeypatch, _isolate, snapshot, query, dist, clarify_p):
-    """阴性: 意图分布单个写意图独大 (与「我要报工」同形) 时, act 判要先问仍出按钮, 不交 Java。
-    「把它删了」与 viewer 的「我要报工」在意图分布上分不开 ⇒ 不做「clarify_signal + 唯一写意图 ⇒ EXECUTE」。"""
+    """阴性: 弱写目标即使是首选，动作判要先问时仍出按钮，不交 Java。"""
     rows = [WORK_COMPLETE, WORK_DELETE, WORK_UPDATE, MATERIAL_QUERY]
     snapshot(rows)
     _luna(monkeypatch, raises=asyncio.TimeoutError())

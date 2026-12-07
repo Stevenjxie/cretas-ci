@@ -135,9 +135,12 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
         )
         collected = state["snapshot_collected_at"] if state else None
         activity = await conn.fetchrow(
-            """SELECT MIN(report_date) AS first_day, MAX(report_date) AS last_day FROM fact_external_production_daily
+            """SELECT MIN(report_date) AS first_day, MAX(report_date) AS last_day,
+                      MIN(report_date) FILTER (WHERE snapshot_id = $3) AS snapshot_first_day,
+                      MAX(report_date) FILTER (WHERE snapshot_id = $3) AS snapshot_last_day
+               FROM fact_external_production_daily
                WHERE factory_id = $1 AND source_system = 'blacklake' AND report_date <= $2""",
-            factory_id, today,
+            factory_id, today, state['snapshot_id'],
         ) if collected else None
         daily_counts = await conn.fetch(
             """SELECT report_date, COUNT(*) AS row_count FROM fact_external_production_daily
@@ -195,6 +198,8 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
         "latestReportDate": totals[0]["latest_date"] if totals else None,
         "earliestActivityDate": activity["first_day"] if activity else None,
         "latestActivityDate": activity["last_day"] if activity else None,
+        "snapshotReportStart": activity["snapshot_first_day"] if activity else None,
+        "snapshotReportEnd": activity["snapshot_last_day"] if activity else None,
         "dailyReportCounts": [{"date": row["report_date"], "count": row["row_count"]} for row in daily_counts],
         "latestOutput": quantities("latest_qty"), "weekOutput": quantities("week_qty"),
         "weekStart": monday, "weekEnd": today,

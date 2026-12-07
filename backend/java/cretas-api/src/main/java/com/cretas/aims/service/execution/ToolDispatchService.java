@@ -92,6 +92,12 @@ public class ToolDispatchService {
     private com.cretas.aims.service.consent.LlmEgressGuard llmEgressGuard =
             com.cretas.aims.service.consent.LlmEgressGuard.standalone();
 
+    @Value("${ai.read.unsupported-conditions.enabled:true}")
+    private boolean unsupportedConditionsEnabled = true;
+    private static final String UNSUPPORTED_CONDITIONS = "unsupportedConditions";
+    private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
+            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
+
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
     private static final java.util.Set<String> ROW_SCOPED_READ_TOOLS = java.util.Set.of(
             "income_statement_query", "balance_sheet_query", "cashflow_statement_query", "report_cost_trend_analysis",
@@ -822,12 +828,19 @@ public class ToolDispatchService {
                         && com.cretas.aims.ai.tool.TimeRangeFilter.mentionsTime(request.getUserInput())) {
                     TimeNormalizationRules.TimeRange timeRange = pq.getPrimaryTimeRange();
                     if (timeRange != null && timeRange.isValid()) {
+                        if ("production_progress_dashboard".equals(tool.getToolName())
+                                && timeRange.getStart().toLocalDate().equals(timeRange.getEnd().toLocalDate())) {
+                            params.put("date", timeRange.getStart().toLocalDate().toString());
+                            normalizedPeriod = params.get("date") + "~" + params.get("date");
+                            params.put(TimeRangeFilter.SAID, normalizedPeriod);
+                        } else {
                         params.put("startDate", timeRange.getStart().toLocalDate().toString());
                         params.put("endDate", timeRange.getEnd().toLocalDate().toString());
                         // 标记这是用户说的时间: 工具不支持按时间筛时, 回复要说出来 (见 TimeRangeFilter)
                         normalizedPeriod = params.get("startDate") + "~" + params.get("endDate");
                         params.put(TimeRangeFilter.SAID, normalizedPeriod);
                         log.info("从预处理结果提取时间范围: {} ~ {}", timeRange.getStart(), timeRange.getEnd());
+                        }
                     }
                 }
             }
@@ -877,10 +890,11 @@ public class ToolDispatchService {
             Map<String, Object> llmExtractedParams;
             try {
                 boolean materialQuery = "material_batch_query".equals(tool.getToolName());
-                llmExtractedParams = !materialQuery && (boundConfirmation || purchaseListReplay
-                        || explicitLossWindow != null || datedBatch)
+                boolean previouslyBound = boundConfirmation || purchaseListReplay
+                        || explicitLossWindow != null || datedBatch;
+                llmExtractedParams = !materialQuery && previouslyBound
                         ? new HashMap<>()
-                        : extractParametersWithLLM(factoryId, userInputToUse, tool, params);
+                        : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             } catch (StrictParameterExtractionException failure) {
                 // 原料批次 / 客户按名查询的条件抽取失败: 同一个出口 (执行时才知道, 不是权限门)。
                 return IntentExecuteResponse.builder().intentRecognized(true)
@@ -889,6 +903,12 @@ public class ToolDispatchService {
                         .executedAt(LocalDateTime.now()).build();
             }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
+            llmExtractedParams = new HashMap<>(llmExtractedParams);
+            if ("production_progress_dashboard".equals(tool.getToolName()) && params.containsKey(TimeRangeFilter.SAID)
+                    && params.containsKey("date")) llmExtractedParams.remove("date");
+            boolean guardUnsupported = unsupportedConditionsEnabled && readTurn
+                    && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+            Object extractedUnsupported = guardUnsupported ? llmExtractedParams.remove(UNSUPPORTED_CONDITIONS) : null;
             if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
                     || "material_batch_query".equals(tool.getToolName())
                     || "customer_search".equals(tool.getToolName()))) {
@@ -901,7 +921,18 @@ public class ToolDispatchService {
                 params.putAll(llmExtractedParams);
                 log.info("合并 LLM 提取的参数: {}", llmExtractedParams.keySet());
 
-                // 2.9. 从 LLM 提取结果中学习规则（异步）
+            }
+
+            if (guardUnsupported) {
+                List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params);
+                if (!unsupported.isEmpty()) {
+                    log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
+                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                }
+            }
+
+            if (!llmExtractedParams.isEmpty()) {
                 try {
                     Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
                     if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
@@ -978,21 +1009,35 @@ public class ToolDispatchService {
                     : new ToolReadPriceGuard(access, () -> toolReadAccess(factoryId, userId, userRole, true),
                             decision -> executeWithTool(tool, factoryId, request, intent, userId, userRole, matchResult, decision));
             var accessFingerprint = access == null ? List.of() : access.fingerprint();
-            var cacheParams = priceScopedCacheParams(params, accessFingerprint);
             // Session/parameter keys do not carry the current row scope, which can change between turns.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !ROW_SCOPED_READ_TOOLS.contains(tool.getToolName());
+            // 工艺保密状态 (开关 / 策略 / 调用者授权) 进缓存键 (B104 终审 H1 / L4): 状态一变, 旧结果不再命中。
+            String processSecretState = null;
+            if (cacheableRead) {
+                try {
+                    processSecretState = processSecretCacheState(factoryId);
+                } catch (RuntimeException unknownSecretState) {
+                    log.warn("[process-secret] cache state unavailable; tool result cache bypassed: tool={}",
+                            tool.getToolName(), unknownSecretState);
+                    cacheableRead = false;
+                }
+            }
+            var cacheParams = priceScopedCacheParams(params, accessFingerprint, processSecretState);
             if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {
                 var cachedResult = redundancyService.getCachedResult(sessionId, tool.getToolName(), cacheParams)
                         .map(json -> PriceScopedToolResult.read(objectMapper, json));
-                if (cachedResult.isPresent()) {
+                // 命中后按当前调用者再裁一遍 (同步与 SSE 都经过这里); 不能证明安全就当没命中、真实执行
+                String cachedPayload = cachedResult
+                        .map(entry -> rescrubCachedToolResult(entry, factoryId, tool.getToolName())).orElse(null);
+                if (cachedPayload != null) {
                     log.info("检测到冗余调用，跳过执行: tool={}, session={}", tool.getToolName(), sessionId);
                     // Sprint 12: parse cached JSON to extract message + data, don't leak raw JSON as message text.
                     var cached = cachedResult.get();
-                    IntentExecuteResponse parsed = parseToolResultToResponse(cached.payload(), intent);
+                    IntentExecuteResponse parsed = parseToolResultToResponse(cachedPayload, intent);
                     com.cretas.aims.security.PriceSensitiveContext.approveKeys(parsed.getResultData(), cached.visiblePriceKeys());
                     String parsedMsg = parsed.getMessage() != null ? parsed.getMessage() : "操作已完成。";
                     Map<String, Object> cachedMetadata = new HashMap<>();
@@ -1023,6 +1068,7 @@ public class ToolDispatchService {
             String resultJson = null;
             // 工具里按口径判定为可见、已写出的价格属性 (响应层对这一份结果不再按键名剥, 见 PriceSensitiveContext)
             java.util.Set<String> visiblePriceKeys = java.util.Set.of();
+            java.util.Set<com.cretas.aims.service.processsecret.ProcessSecretReadTracker.Read> toolSecretReads = null;
             Exception lastException = null;
             int retryCount = 0;
             long totalExecutionTime = 0;
@@ -1045,7 +1091,10 @@ public class ToolDispatchService {
                     // 直调分支以前不设价格上下文, 工具序列化出来的采购价对无采购价权限的角色也照样带着
                     // (响应层的 Map 剥离只认价格容器路径, 不认 content 里的实体字段)。
                     try (var legacyPrices = access == null || access.price() == null ? priceScopeFor(factoryId, userId) : null;
-                         var readAccess = access == null ? null : access.bind()) {
+                         var readAccess = access == null ? null : access.bind();
+                         // 可缓存的读: 记下工具读过的工艺内容, 缓存命中重放时按同样的读数再裁剪 (B104 终审 H1)
+                         var secretReadScope = cacheableRead
+                                 ? com.cretas.aims.service.processsecret.ProcessSecretReadTracker.open() : null) {
                         com.cretas.aims.security.PriceSensitiveContext.startRecordingVisible();
                         try {
                             // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 上面的一线门 / W0 / 旧角色 / RBAC 是给用户的卡片式
@@ -1060,6 +1109,8 @@ public class ToolDispatchService {
                                                     toolRbacEnforcer, tool, wgCtx)));
                         } finally {
                             visiblePriceKeys = com.cretas.aims.security.PriceSensitiveContext.stopRecordingVisible();
+                            toolSecretReads = secretReadScope == null ? null
+                                    : com.cretas.aims.service.processsecret.ProcessSecretReadTracker.reads();
                         }
                     }
                     long executionTime = System.currentTimeMillis() - startTime;
@@ -1078,7 +1129,8 @@ public class ToolDispatchService {
                     try {
                         // A retry may have replaced the actual tool parameters. Keep its cache key
                         // and audit hash aligned with what executed under the same price and ledger scope.
-                        var executionCacheParams = cacheableRead ? priceScopedCacheParams(params, accessFingerprint) : params;
+                        var executionCacheParams = cacheableRead
+                                ? priceScopedCacheParams(params, accessFingerprint, processSecretState) : params;
                         ToolCallRecord record = ToolCallRecord.builder()
                                 .sessionId(sessionId)
                                 .factoryId(factoryId)
@@ -1095,9 +1147,11 @@ public class ToolDispatchService {
                                 .recovered(attempt > 1)
                                 .build();
                         ToolCallRecord savedRecord = redundancyService.recordToolCall(record);
-                        if (cacheableRead && toolSucceeded && savedRecord != null && resultJson != null) {
+                        if (cacheableRead && toolSucceeded && savedRecord != null && resultJson != null
+                                && toolSecretReads != null) {
                             String cacheValue = objectMapper.writeValueAsString(
-                                    new PriceScopedToolResult(resultJson, visiblePriceKeys));
+                                    new PriceScopedToolResult(resultJson, visiblePriceKeys,
+                                            PriceScopedToolResult.secretReadsOf(toolSecretReads)));
                             if (cacheValue.length() <= 16384) {
                                 redundancyService.cacheResult(sessionId, tool.getToolName(), executionCacheParams,
                                         cacheValue, savedRecord.getId());
@@ -1584,6 +1638,17 @@ public class ToolDispatchService {
             try {
                 Map<String, Object> llmExtractedParams =
                         extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
+                Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
+                if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
+                        && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
+                    Map<String, Object> candidate = new HashMap<>(params);
+                    candidate.putAll(llmExtractedParams);
+                    List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate);
+                    if (!unsupported.isEmpty()) {
+                        return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
+                                + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    }
+                }
                 if (!llmExtractedParams.isEmpty()) {
                     params.putAll(llmExtractedParams);
                     log.info("Preview 路径 LLM 抽取参数: {}", llmExtractedParams.keySet());
@@ -2685,10 +2750,57 @@ public class ToolDispatchService {
     @Autowired(required = false)
     private ArApAmountAccess arApAmountAccess;
 
+    /**
+     * 工艺保密裁剪器 (B104 终审 H1): 工具结果缓存命中后按当前调用者重新裁剪, 缓存键带保密状态指纹。
+     * 生产上它是 {@code @Component}, 且 {@code ProcessSecretToolOutputAspect} 构造注入它 —— 缺了应用起不来;
+     * 只有不装配它的单元测试为 null (此时缓存行为与之前相同)。
+     */
+    @Autowired(required = false)
+    private com.cretas.aims.service.processsecret.ProcessSecretPayloadScrubber processSecretScrubber;
+
     private static Map<String, Object> priceScopedCacheParams(Map<String, Object> params, List<?> fingerprint) {
         Map<String, Object> scopedParams = new HashMap<>(params);
         scopedParams.put("__serverToolPriceScope", fingerprint);
         return scopedParams;
+    }
+
+    private static Map<String, Object> priceScopedCacheParams(Map<String, Object> params, List<?> fingerprint,
+                                                              String processSecretState) {
+        Map<String, Object> scopedParams = priceScopedCacheParams(params, fingerprint);
+        if (processSecretState != null) scopedParams.put("__serverToolProcessSecretState", processSecretState);
+        return scopedParams;
+    }
+
+    /** 当前调用者 (与工具出口同一个取法)。 */
+    private static AuthenticatedActor processSecretActor() {
+        return AuthenticatedActor.fromCurrentExecution().orElse(null);
+    }
+
+    /**
+     * 缓存键里的工艺保密状态; 没有裁剪器时为 null (不加键)。算不出来 (查库失败) 抛出, 调用方据此不用缓存。
+     */
+    private String processSecretCacheState(String factoryId) {
+        if (processSecretScrubber == null) return null;
+        return processSecretScrubber.toolCacheFingerprint(processSecretActor(), factoryId);
+    }
+
+    /**
+     * 缓存命中的工具结果按当前调用者重新裁剪 (同步 / SSE 共用 executeWithTool, 两个出口都经过这里)。
+     * 返回 null 表示不能证明安全 (旧条目没记读数 / 裁剪出错), 调用方改为真实执行。
+     */
+    private String rescrubCachedToolResult(PriceScopedToolResult cached, String factoryId, String toolName) {
+        if (processSecretScrubber == null) return cached.payload();
+        var reads = cached.secretReads();
+        if (reads == null) return null;
+        try {
+            String out = processSecretScrubber.scrubToolResult(cached.payload(), objectMapper,
+                    processSecretActor(), factoryId, toolName, reads);
+            return com.cretas.aims.service.processsecret.ProcessSecretPayloadScrubber.TOOL_RESULT_UNAVAILABLE.equals(out)
+                    ? null : out;
+        } catch (RuntimeException e) {
+            log.warn("[process-secret] cached tool result could not be re-scrubbed, re-executing: tool={}", toolName, e);
+            return null;
+        }
     }
 
     private ToolReadAccess toolReadAccess(String factoryId, Long userId, String userRole, boolean refreshLedger) {
@@ -2799,12 +2911,23 @@ public class ToolDispatchService {
             // ⛔ 只对显式声明 x-llm-extract-optional=true 的工具抽可选参数 (organizer 审 #967):
             // 这里每次工具执行都会进来, 不加开关等于给所有只有可选参数的读工具每次多一次大模型调用 (延迟 + 费用)。
             boolean optionalOnly = requiredParams == null || requiredParams.isEmpty();
-            boolean extractOptional = Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG));
+            boolean guardedOptional = GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+            boolean extractOptional = Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG))
+                    && (!guardedOptional || unsupportedConditionsEnabled);
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
+            }
+            boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
+                    && guardedOptional && unsupportedConditionsEnabled;
+            if (addUnsupported) {
+                parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
+                properties = new java.util.LinkedHashMap<>(properties);
+                properties.put(UNSUPPORTED_CONDITIONS, Map.of("type", "array", "items", Map.of("type", "string"),
+                        "description", "用户明确提出而本工具其他字段无法表达的筛选条件，例如产线、仓库、客户或产品；照抄用户原话。全部可表达时返回空数组。"));
+                parametersSchema.put("properties", properties);
             }
             Collection<String> candidates = optionalOnly
                     ? (extractOptional ? properties.keySet() : List.<String>of())
@@ -2822,6 +2945,7 @@ public class ToolDispatchService {
                 }
             }
 
+            if (addUnsupported && !missingParams.contains(UNSUPPORTED_CONDITIONS)) missingParams.add(UNSUPPORTED_CONDITIONS);
             if (missingParams.isEmpty()) {
                 return extractedParams;
             }
@@ -2888,6 +3012,20 @@ public class ToolDispatchService {
                             }
                             // LLM 给的数字 / 备注必须在用户原话或上下文里落得了地, 否则丢掉 (参数保持缺失,
                             // 必填的由工具走 NEED_MORE_INFO 追问)。规则只有一份, 见 LlmParameterGrounding。
+                            if (addUnsupported) {
+                                // Refusal must precede entity resolution, which can itself read repositories.
+                                LlmParameterGrounding.Result preliminary = LlmParameterGrounding.groundForRefusalOnly(
+                                        raw, existingParams, userInput, parametersSchema);
+                                Map<String, Object> candidateParams = new HashMap<>(existingParams);
+                                candidateParams.putAll(preliminary.accepted());
+                                List<String> precheck = remainingUnsupportedConditions(
+                                        preliminary.accepted().get(UNSUPPORTED_CONDITIONS),
+                                        tool.getParametersSchema(), candidateParams);
+                                if (!precheck.isEmpty()) {
+                                    extractedParams.put(UNSUPPORTED_CONDITIONS, precheck);
+                                    return extractedParams;
+                                }
+                            }
                             LlmParameterGrounding.Result grounded = LlmParameterGrounding.ground(
                                     raw, existingParams, userInput, parametersSchema,
                                     entityScope(factoryId, tool));
@@ -2944,6 +3082,51 @@ public class ToolDispatchService {
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
         return extractedParams;
+    }
+
+    private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
+                                                                  Map<String, Object> params) {
+        if (!(value instanceof Collection<?> conditions)) return List.of();
+        Map<?, ?> properties = schema != null && schema.get("properties") instanceof Map<?, ?> p ? p : Map.of();
+        List<String> remaining = new ArrayList<>();
+        for (Object item : conditions) {
+            if (!(item instanceof String condition)) continue;
+            String normalized = LlmParameterGrounding.normalizeText(condition);
+            if (normalized.isEmpty()) continue;
+            boolean carried = properties.keySet().stream().anyMatch(key -> {
+                Object field = params.get(key);
+                if (field == null) return false;
+                String text = LlmParameterGrounding.normalizeText(String.valueOf(field));
+                return !text.isEmpty() && (text.equals(normalized) || (normalized.length() > 1 && text.contains(normalized)));
+            });
+            if (!carried) {
+                var parsed = new TimeNormalizationRules().extractAndReplace(condition, LocalDateTime.now());
+                var period = parsed.getFirstRange();
+                var formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+                boolean purePeriod = period.isPresent()
+                        && parsed.getProcessedText().equals("[" + period.get().getStart().format(formatter)
+                                + " 至 " + period.get().getEnd().format(formatter) + "]");
+                if (purePeriod) {
+                    String start = period.get().getStart().toLocalDate().toString();
+                    String end = period.get().getEnd().toLocalDate().toString();
+                    carried = properties.keySet().stream().anyMatch(key -> {
+                        String name = String.valueOf(key).toLowerCase(java.util.Locale.ROOT);
+                        Object field = params.get(key);
+                        if (field == null || !(name.contains("date") || name.contains("period") || name.contains("time"))) return false;
+                        String text = String.valueOf(field);
+                        return (start.equals(end) && start.equals(text))
+                                || (text.contains(start) && text.contains(end));
+                    });
+                    for (String[] pair : List.of(new String[]{"startDate", "endDate"}, new String[]{"dateFrom", "dateTo"})) {
+                        if (properties.containsKey(pair[0]) && properties.containsKey(pair[1])
+                                && start.equals(String.valueOf(params.get(pair[0])))
+                                && end.equals(String.valueOf(params.get(pair[1])))) carried = true;
+                    }
+                }
+            }
+            if (!carried) remaining.add(condition);
+        }
+        return remaining;
     }
 
     /**

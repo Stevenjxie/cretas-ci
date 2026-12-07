@@ -110,6 +110,32 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
                                               Pageable pageable);
 
     /**
+     * 本人可见范围 (与 findForUserUnreadFirst 相同: 本人 + 广播 + 本人角色) 内按类型筛选, 未读优先。
+     */
+    @Query("SELECT n FROM Notification n WHERE n.factoryId = :factoryId " +
+           "AND (n.userId = :userId OR (n.userId IS NULL AND (n.targetRole IS NULL OR LOWER(n.targetRole) = LOWER(:roleCode)))) " +
+           "AND n.type = :type " +
+           "ORDER BY n.isRead ASC, n.createdAt DESC")
+    Page<Notification> findForUserByType(@Param("factoryId") String factoryId,
+                                         @Param("userId") Long userId,
+                                         @Param("roleCode") String roleCode,
+                                         @Param("type") NotificationType type,
+                                         Pageable pageable);
+
+    /**
+     * 本人可见范围 (与 findForUserUnreadFirst 相同) 内按已读状态筛选, 按时间倒序。
+     */
+    @Query("SELECT n FROM Notification n WHERE n.factoryId = :factoryId " +
+           "AND (n.userId = :userId OR (n.userId IS NULL AND (n.targetRole IS NULL OR LOWER(n.targetRole) = LOWER(:roleCode)))) " +
+           "AND n.isRead = :isRead " +
+           "ORDER BY n.createdAt DESC")
+    Page<Notification> findForUserByIsRead(@Param("factoryId") String factoryId,
+                                           @Param("userId") Long userId,
+                                           @Param("roleCode") String roleCode,
+                                           @Param("isRead") Boolean isRead,
+                                           Pageable pageable);
+
+    /**
      * 统计指定用户的未读数 (含广播和角色通知)
      */
     @Query("SELECT COUNT(n) FROM Notification n WHERE n.factoryId = :factoryId " +

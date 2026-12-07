@@ -60,6 +60,7 @@ from common.llm_redactor import (
     restore_text,
 )
 from smartbi.agent.budget_tracker import AgentBudgetTracker
+from smartbi.agent.insight_text import dashboard_text, sales_coverage
 from smartbi.agent.narrative_cache import (
     NarrativeCacheService,
     compute_question_hash,
@@ -135,7 +136,7 @@ SYSTEM_PROMPT = """你是一位服务于食品工厂的资深数据分析师。
    - "密切关注"
    这类模糊表述会被视为无效回答。
 4. 若提供的数据不足以回答，直接说明"需要 X 数据才能判断"，不要胡编。
-5. 用中文回复。使用 Markdown 格式：先 1-2 句核心结论，然后 bullet 列具体建议。
+5. 用中文回复。使用纯文本：先写 1-2 句核心结论，再分段写具体建议。
 6. **口径说明（C-rec 7 必遵，用自然语言，禁用方括号标记）**：当金额或百分比的
    口径可能引起歧义时，用自然语言简短说明基准（如「应收口径」「按营业额」）。
    ⛔ 严禁在数字后紧跟方括号标记（即用半角中括号包住「毛」「净」「按营业额」
@@ -165,6 +166,15 @@ OPERATIONS_SYSTEM_PROMPT = (
     "你是食品工厂的数据分析师。只根据给出的订单和门店运营数据，用中文给出简短、可执行的建议。"
     "正文用文字描述，不写任何数字，不猜测未提供的金额、价格、营收、利润或折扣。"
     "数据不足时，说明还需要哪些运营记录。"
+)
+
+FACTORY_SYSTEM_PROMPT = (
+    "你是食品加工厂的数据分析师。仅依据给出的销售记录、订单和商品事实，用中文纯文本写简短结论及建议。"
+    "只分析有数据的指标，不套用餐饮经营口径，不推断未提供的业务数据。"
+)
+FACTORY_OPERATIONS_SYSTEM_PROMPT = (
+    "你是食品加工厂的数据分析师。仅按提供的订单记录给出简短的中文纯文本建议。"
+    "不写任何数字，不推断金额、价格、营收、利润或折扣，不套用餐饮经营口径。"
 )
 
 _SPELLED_NUMBERS = re.compile(
@@ -197,6 +207,13 @@ def _has_unverified_operating_answer(text: str) -> bool:
 
 def _operations_rule_insight(data: Dict[str, Any], locale: str) -> str:
     finance = data["finance"]
+    if data.get("coverage", {}).get("restaurant") is False:
+        bills = finance.get("bill_count")
+        if bills is not None:
+            return {"en-US": f"Recorded orders: {bills:,}. Review the order records for the selected period.",
+                    "it-IT": f"Ordini registrati: {bills:,}. Verifica gli ordini del periodo selezionato."}.get(
+                locale, f"本期订单{bills:,}单。建议核对所选区间的订单记录。")
+        return sales_coverage(data["coverage"], locale)
     if locale == "en-US":
         labels = ("Orders", "Open stores", "Trading days")
         advice = "Compare order activity across stores and times of day before scheduling staff for peak hours."
@@ -272,6 +289,7 @@ class AgentOrchestrator:
         http_client: Optional[httpx.AsyncClient] = None,
         price_visible: bool = True,
         locale: str = DEFAULT_AI_LOCALE,
+        restaurant: bool = True,
     ):
         self._pool = pool
         # NOTE (Apr 25 2026, E2a): _llm_base_url / _llm_api_key / _llm_model /
@@ -286,6 +304,7 @@ class AgentOrchestrator:
         self._cache = cache or NarrativeCacheService(pool)
         self._http = http_client
         self._price_visible = price_visible
+        self._restaurant = restaurant
         self.locale = locale
 
     @property
@@ -296,7 +315,10 @@ class AgentOrchestrator:
         return MESSAGES[self.locale]["unavailable"] if self._foreign else default
 
     def _output_prompt(self) -> str:
-        prompt = SYSTEM_PROMPT if self._price_visible else OPERATIONS_SYSTEM_PROMPT
+        if self._restaurant:
+            prompt = SYSTEM_PROMPT if self._price_visible else OPERATIONS_SYSTEM_PROMPT
+        else:
+            prompt = FACTORY_SYSTEM_PROMPT if self._price_visible else FACTORY_OPERATIONS_SYSTEM_PROMPT
         return output_prompt(prompt, self.locale) if self._foreign else prompt
 
     def _corpus_prompt(self, user_prompt: str) -> str:
@@ -371,6 +393,13 @@ class AgentOrchestrator:
 
         # 3. Budget check — only reached on a corpus miss (data changed / first run).
         budget = await self._budget.check_budget(factory_id)
+        coverage = data.get("coverage")
+        if coverage and not coverage["restaurant"] and coverage["data_days"] == 0:
+            return InsightResponse(
+                answer=sales_coverage(coverage, self.locale), source="facts", tokens=0,
+                tokens_used_today=budget.tokens_used, tokens_cap=budget.tokens_cap,
+                elapsed_ms=int((time.monotonic() - t0) * 1000), data_summary=data,
+            )
         if budget.blocked:
             logger.warning(
                 "agent budget exhausted: factory=%s used=%d cap=%d q=%r",
@@ -425,6 +454,8 @@ class AgentOrchestrator:
                 source=RESULT_SOURCE_DEGRADED, tokens=tokens, tokens_used_today=post_budget.tokens_used,
                 tokens_cap=post_budget.tokens_cap, elapsed_ms=int((time.monotonic() - t0) * 1000), data_summary=data,
             )
+        if coverage:
+            answer = dashboard_text(answer, coverage, self.locale)
         if completed and current_data is None and not self._foreign:
             await self._cache.put(
                 factory_id, q_hash, answer, chart_config=None, tokens=tokens, ttl_hours=cache_ttl_hours,
@@ -501,10 +532,19 @@ class AgentOrchestrator:
         store_count = fin.get("store_count") or 0
         day_count = fin.get("day_count") or 0
 
+        coverage = data.get("coverage")
+        window = f"数据范围：{start_iso} 至 {end_iso}"
+        if coverage:
+            window += f"（区间天数 {coverage['window_days']} 天，含首尾；有销售数据天数 {day_count} 天"
+            if self._restaurant:
+                window += f"，有记录的营业日 {day_count} 天，{store_count} 家门店"
+            window += "）"
+        else:
+            window += f"（{day_count} 个营业日，{store_count} 家门店）"
         lines = [
             f"用户问：{question}",
             "",
-            f"数据范围：{start_iso} 至 {end_iso}（{day_count} 个营业日，{store_count} 家门店）",
+            window,
             "",
             "## 核心 KPI",
         ]
@@ -541,6 +581,8 @@ class AgentOrchestrator:
                 lines.append(f"- {name}：¥{_fmt_money(amt)}")
 
         lines.append("")
+        if coverage:
+            lines.append("提及天数时，明确写是区间天数还是有销售数据的天数，避免用「这几天」指代。")
         lines.append("请基于以上真实数据回答用户问题，并给出具体可执行的建议。")
         return "\n".join(lines)
 
@@ -597,7 +639,7 @@ class AgentOrchestrator:
     ) -> AsyncIterator[Dict[str, Any]]:
         """Streaming variant of answer_insight. Yields event dicts:
           - {"type": "meta", "source": "cache"|"llm"|"degraded", ...}  (first event)
-          - {"type": "delta", "text": "..."}  (many events, LLM tokens)
+          - {"type": "delta", "text": "..."}  (validated narrative for dashboard requests)
           - {"type": "done", "tokens": N, "elapsed_ms": M}  (final event)
 
         Cache hit + degraded paths emit meta + a single delta with the
@@ -645,6 +687,13 @@ class AgentOrchestrator:
 
         # 3. Budget check — only reached on a corpus miss (data changed / first run).
         budget = await self._budget.check_budget(factory_id)
+        coverage = data.get("coverage")
+        if coverage and not coverage["restaurant"] and coverage["data_days"] == 0:
+            yield {"type": "meta", "source": "facts", "tokens_used_today": budget.tokens_used,
+                   "tokens_cap": budget.tokens_cap, "data_summary_compact": compact_data_summary(data)}
+            yield {"type": "delta", "text": sales_coverage(coverage, self.locale)}
+            yield {"type": "done", "tokens": 0, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
+            return
         if budget.blocked:
             yield {"type": "meta", "source": RESULT_SOURCE_DEGRADED,
                    "tokens_used_today": budget.tokens_used, "tokens_cap": budget.tokens_cap}
@@ -670,7 +719,8 @@ class AgentOrchestrator:
         full_text_parts = []
         total_tokens = 0
         completed = False
-        emit_live = self._price_visible and not self._foreign
+        # A sentence or Markdown marker can span provider chunks.
+        emit_live = self._price_visible and not self._foreign and not coverage
         from common.llm_router import begin_served_capture
         served = begin_served_capture()
         try:
@@ -711,6 +761,8 @@ class AgentOrchestrator:
                 await self._budget.consume(factory_id, total_tokens)
             yield {"type": "error", "message": self._unavailable(DEGRADED_MESSAGE_LLM_UNAVAILABLE)}
             return
+        if coverage:
+            answer = dashboard_text(answer, coverage, self.locale)
         if not emit_live and answer:
             yield {"type": "delta", "text": answer}
         if answer:

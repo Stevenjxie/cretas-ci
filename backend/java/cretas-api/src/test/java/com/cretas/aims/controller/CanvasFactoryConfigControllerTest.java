@@ -396,6 +396,8 @@ class CanvasFactoryConfigControllerTest {
         assertEquals(false, resp.getData().get("skipProcessReportingDefault"));
         assertEquals(false, resp.getData().get("requireRequisitionBeforeReport"));
         assertEquals(false, resp.getData().get("blockStartOnOpenShortage"));
+        // VOUCHER-OA-GATE-1207: 未配置工厂默认「拦」(与后端闸的默认一致)
+        assertEquals(true, resp.getData().get("blockVoucherBeforeSalesApproval"));
     }
 
     @Test

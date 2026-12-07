@@ -36,6 +36,15 @@ public interface ApprovalWorkflowInstanceRepository
             String businessEntityId,
             InstanceStatus status);
 
+    /**
+     * VOUCHER-OA-GATE-1207: 同一业务单最近一次实例, 发起时间相同按 id 倒序定序 (凭证审批闸用)。
+     */
+    Optional<ApprovalWorkflowInstance>
+            findFirstByFactoryIdAndModuleCodeAndBusinessEntityIdOrderByInitiatedAtDescIdDesc(
+                    String factoryId,
+                    String moduleCode,
+                    String businessEntityId);
+
     /** Latest instance for a business document, including terminal instances. */
     Optional<ApprovalWorkflowInstance>
             findFirstByFactoryIdAndModuleCodeAndBusinessEntityIdOrderByInitiatedAtDesc(

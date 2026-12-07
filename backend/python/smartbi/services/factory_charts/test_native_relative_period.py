@@ -417,11 +417,9 @@ def test_joint_and_wip_ledger_charts_count_as_stock_evidence(source):
     assert not native_period.has_stock_evidence([{"source": "production · 已完成生产批次"}], [])
 
 
-# Route answers captured on main e822a578a0 with the same source and planner fixtures.
 MATERIAL_STOCK_ANSWER_ZH = (
-    "可用库存数量（合计）为17,000kg。\n"
-    "分析：需关注：可用库存数量合计 17,000kg；需关注：最高为猪肉 9,000kg；最低为糖 8,000kg；"
-    "建议：核对批次余额、到期日并安排库存处理"
+    "可用库存数量合计", "17,000kg", "最高为猪肉 9,000kg", "最低为糖 8,000kg",
+    "建议：核对批次余额、到期日并安排库存处理",
 )
 
 
@@ -437,11 +435,11 @@ MATERIAL_STOCK_ANSWER_ZH = (
     ("zh-CN", "猪肉还有多少库存", "inventory", "answered",
      MATERIAL_STOCK_ANSWER_ZH),
     ("en-US", "Which materials have the most stock?", "inventory", "answered",
-     "Selected chart, total: 17,000 kg."),
+     ("Available inventory quantity", "total: 17,000 kg.")),
     ("en-US", "Show inventory by product", "finished-goods-inventory", "answered",
-     "Selected chart, total: 246 bags.\nSee the charts for the limitations of the available data."),
+     ("Finished goods inventory quantity", "total: 246 bags.", "See the charts for the limitations of the available data.")),
     ("it-IT", "Quali materiali hanno più giacenza?", "inventory", "answered",
-     "Grafico selezionato, totale: 17.000 kg."),
+     ("Quantità disponibile a magazzino", "totale: 17.000 kg.")),
     ("it-IT", "Entrate in magazzino oggi", "purchase", "answered",
      "1.000 kg"),
     ("it-IT", "Uscite dal magazzino oggi", "finished-goods-shipment", "answered",
@@ -513,6 +511,12 @@ async def test_stock_chart_selection_preserves_main(locale, question, source, st
                 assert "猪肉" in lead and conversation.render_quantity("9,000", "kg", locale) in lead
             else:
                 assert "17,000kg" in lead
+        elif isinstance(answer, tuple):
+            assert all(fragment in result["answer"] for fragment in answer)
+            assert "Selected chart" not in result["answer"] and "Grafico selezionato" not in result["answer"]
+            if locale == "zh-CN":
+                lead = result["answer"].splitlines()[0]
+                assert "可用库存数量合计" in lead and "17,000kg" in lead
         else:
             assert result["answer"] == answer
 

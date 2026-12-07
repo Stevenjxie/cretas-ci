@@ -58,6 +58,7 @@ public class ReportProductionTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put("x-llm-extract-optional", true);
 
         Map<String, Object> properties = new HashMap<>();
 
@@ -83,12 +84,6 @@ public class ReportProductionTool extends AbstractBusinessTool {
         endDate.put("format", "date");
         properties.put("endDate", endDate);
 
-        // productionLineId: 生产线ID（可选）
-        Map<String, Object> productionLineId = new HashMap<>();
-        productionLineId.put("type", "string");
-        productionLineId.put("description", "生产线ID，筛选特定生产线的数据");
-        properties.put("productionLineId", productionLineId);
-
         schema.put("properties", properties);
         schema.put("required", Collections.emptyList());
 
@@ -99,6 +94,8 @@ public class ReportProductionTool extends AbstractBusinessTool {
     protected List<String> getRequiredParameters() {
         return Collections.emptyList();
     }
+
+    @Override protected boolean rejectUnknownReadFilters() { return true; }
 
     @Override
     protected List<String> validateRequiredParams(Map<String, Object> params) {

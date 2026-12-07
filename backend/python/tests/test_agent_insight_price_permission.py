@@ -1,6 +1,7 @@
 """Price tiers on the authenticated Agent JSON and SSE routes with the shared Redis fixture."""
 
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import jwt
@@ -43,6 +44,17 @@ async def dashboard(monkeypatch, analysis_cache):
     async def pool():
         return object()
 
+    async def tenant_row(sql, factory_id):
+        assert sql == "SELECT type FROM factories WHERE id = $1"
+        return {"type": "FACTORY" if factory_id in {"F006", "LIUSHANMEN"} else "RESTAURANT"}
+
+    @asynccontextmanager
+    async def acquire_metadata():
+        yield SimpleNamespace(fetchrow=tenant_row)
+
+    async def cretas_pool():
+        return SimpleNamespace(acquire=acquire_metadata)
+
     async def finance_summary(*_args, **_kwargs):
         return state.finance
 
@@ -78,6 +90,7 @@ async def dashboard(monkeypatch, analysis_cache):
         state.captures.append(args)
 
     monkeypatch.setattr(api, "get_pg_pool", pool)
+    monkeypatch.setattr(api, "get_cretas_pool", cretas_pool)
     monkeypatch.setattr(orchestrator, "finance_summary", finance_summary)
     monkeypatch.setattr(orchestrator, "top_products", top_products)
     monkeypatch.setattr(orchestrator, "discount_breakdown", discount_breakdown)
@@ -93,12 +106,14 @@ async def dashboard(monkeypatch, analysis_cache):
         yield client, state
 
 
-async def ask(client, stream, visible=None, *, headers=HEADERS, question=PARAMS["question"]):
+async def ask(client, stream, visible=None, *, headers=HEADERS, question=PARAMS["question"], dates=PARAMS):
     forwarded = dict(headers)
     if visible is not None:
         forwarded[api.PRICE_VIEW_HEADER] = str(visible).lower()
-    response = await client.get(BASE + ("/stream" if stream else ""), headers=forwarded,
-                                params={**PARAMS, "question": question})
+    params = {key: dates[key] for key in ("start_date", "end_date")}
+    if question is not None:
+        params["question"] = question
+    response = await client.get(BASE + ("/stream" if stream else ""), headers=forwarded, params=params)
     assert response.status_code == 200, response.text
     if not stream:
         body = response.json()
@@ -109,6 +124,71 @@ async def ask(client, stream, visible=None, *, headers=HEADERS, question=PARAMS[
     assert [event for event in events if event["type"] == "error"] == []
     answer = "".join(event["text"] for event in events if event["type"] == "delta")
     return response, answer, meta["data_summary_compact"]["finance"], done
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+async def test_custom_insight_coverage_qualifies_or_drops_unverified_days(dashboard, stream):
+    client, state = dashboard
+    state.finance.update(total_revenue=4503.34, bill_count=27)
+    state.results.append(
+        "这 3 天总共做了 4,503.34 元销售额。所选区间共 25 天，仅 3 天有销售数据。"
+        "这 25 天应按覆盖情况解读。这 8 天订单持续增长。建议核对订单。"
+    )
+    headers = {**HEADERS, "X-Factory-Id": "F006"}
+    dates = {"start_date": "2026-11-03", "end_date": "2026-11-27"}
+    _, answer, _, result = await ask(client, stream, True, headers=headers, dates=dates)
+    assert "有销售数据的 3 天总共做了 4,503.34 元" in answer
+    assert "所选区间的 25 天应按覆盖情况解读" in answer
+    assert "仅 3 天有销售数据" in answer and "建议核对订单" in answer
+    assert all(wrong not in answer for wrong in ("这 3 天", "这 8 天", "订单持续增长"))
+    user_prompt = state.prompts[0][1]["content"]
+    assert "区间天数 25 天" in user_prompt and "有销售数据天数 3 天" in user_prompt
+    assert "明确写是区间天数还是有销售数据的天数" in user_prompt
+    _, cached, _, warm = await ask(client, not stream, True, headers=headers, dates=dates)
+    assert cached == answer and warm["cacheHit"] and warm["cacheToken"] == result["cacheToken"]
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+@pytest.mark.parametrize("model_markdown", [False, True], ids=["plain", "markdown"])
+async def test_custom_insight_plain_text_outlet(dashboard, stream, model_markdown):
+    client, state = dashboard
+    plain = "核心结论：销售额为 4,503.34 元。\n请复核订单。\n确认后更新。"
+    state.results.append(
+        "## **核心结论：**销售额为 4,503.34 元。\n- **请复核订单。**\n1. 确认后更新。"
+        if model_markdown else plain
+    )
+    _, answer, _, _ = await ask(client, stream, True)
+    assert answer == plain
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+async def test_custom_insight_no_sales_for_food_factory(dashboard, stream):
+    client, state = dashboard
+    state.finance.update(day_count=0, store_count=0, bill_count=0, total_revenue=0, top_stores=[])
+    state.unranked = True
+    _, answer, finance, _ = await ask(client, stream, True, question=None,
+                                      headers={**HEADERS, "X-Factory-Id": "LIUSHANMEN"})
+    assert answer == "所选区间共 3 天，该区间无销售数据。"
+    assert "store_count" not in finance and "stores" not in finance
+    assert not state.prompts and not state.captures
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+@pytest.mark.parametrize("restaurant", [False, True], ids=["factory", "restaurant"])
+async def test_custom_insight_uses_persisted_tenant_profile(dashboard, stream, restaurant):
+    client, state = dashboard
+    state.results.append("共有 2 家门店和 3 个营业日。建议核对有记录的订单。")
+    factory_id = "MOCK_REST" if restaurant else "LIUSHANMEN"
+    _, answer, _, _ = await ask(client, stream, True, question=None,
+                                headers={**HEADERS, "X-Factory-Id": factory_id})
+    prompt = "\n".join(message["content"] for message in state.prompts[0])
+    assert "建议核对有记录的订单" in answer
+    if restaurant:
+        assert "2 家门店" in answer and "3 个营业日" in answer
+        assert "门店表现" in prompt and "营业日" in prompt
+    else:
+        assert all(term not in answer + prompt for term in ("门店", "营业日"))
+        assert "食品加工厂" in prompt
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
@@ -180,9 +260,9 @@ async def test_executive_price_cache_tracks_grant_and_revocation_for_the_same_ro
 
 
 @pytest.mark.parametrize("locale,first,changed", [
-    ("zh-CN", "建议按门店复核订单。", "建议按日期复核订单。"),
-    ("en-US", "Check order activity by store.", "Check order activity by date."),
-    ("it-IT", "Controlla gli ordini per negozio.", "Controlla gli ordini per data."),
+    ("zh-CN", "建议按商品复核订单。", "建议按日期复核订单。"),
+    ("en-US", "Check order activity by product.", "Check order activity by date."),
+    ("it-IT", "Controlla gli ordini per prodotto.", "Controlla gli ordini per data."),
 ])
 async def test_f006_custom_cache_reuses_the_same_data_and_refreshes_on_change(
     dashboard, analysis_cache, locale, first, changed,
