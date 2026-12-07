@@ -341,6 +341,7 @@
   "common.ask.welcomeFactory": "生产、成本、采购、库存",
   "common.ask.welcomeRestaurant": "销售、财务、库存",
   "common.ask.welcomeSource": "当前数据源：{label}",
+  "common.ask.welcomeAllSources": "全部数据（按问题自动选表，共 {count} 张）",
   "common.ask.welcomeNoSource": "提示：暂无上传数据，建议先在“数据分析”页面上传 Excel 文件。",
   "common.ask.noWrite": "没有执行任何写操作",
   "common.ask.noWriteSuffix": "（{note}）",

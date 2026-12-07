@@ -341,6 +341,7 @@
   "common.ask.welcomeFactory": "production, costs, procurement and inventory",
   "common.ask.welcomeRestaurant": "sales, finance and inventory",
   "common.ask.welcomeSource": "Current data source: {label}",
+  "common.ask.welcomeAllSources": "All data (tables selected automatically for each question, {count} total)",
   "common.ask.welcomeNoSource": "To ask about a spreadsheet, upload it on the Data Analysis page.",
   "common.ask.noWrite": "No changes were made",
   "common.ask.noWriteSuffix": " ({note})",
