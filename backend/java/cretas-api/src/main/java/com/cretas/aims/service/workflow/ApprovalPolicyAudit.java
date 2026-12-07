@@ -38,6 +38,8 @@ public class ApprovalPolicyAudit {
         out.put("allowSelfApproval", Boolean.TRUE.equals(settings.getAllowSelfApproval()));
         out.put("priceDecreaseApprovalPct", plain(settings.getPriceDecreaseApprovalPct()));
         out.put("priceIncreaseApprovalPct", plain(settings.getPriceIncreaseApprovalPct()));
+        // VOUCHER-OA-GATE-1207: 关掉「销售单审批通过后才能生成凭证」必须留痕 (null 按默认 true)
+        out.put("blockVoucherBeforeSalesApproval", !Boolean.FALSE.equals(settings.getBlockVoucherBeforeSalesApproval()));
         return out;
     }
 
@@ -47,9 +49,15 @@ public class ApprovalPolicyAudit {
         if (Objects.equals(before, now)) {
             return false;
         }
-        String summary = Objects.equals(before.get("allowSelfApproval"), now.get("allowSelfApproval"))
-                ? "改价审批阈值变更"
-                : (Boolean.TRUE.equals(now.get("allowSelfApproval")) ? "打开「允许本人审批」" : "关闭「允许本人审批」");
+        String summary;
+        if (!Objects.equals(before.get("allowSelfApproval"), now.get("allowSelfApproval"))) {
+            summary = Boolean.TRUE.equals(now.get("allowSelfApproval")) ? "打开「允许本人审批」" : "关闭「允许本人审批」";
+        } else if (!Objects.equals(before.get("blockVoucherBeforeSalesApproval"), now.get("blockVoucherBeforeSalesApproval"))) {
+            summary = Boolean.TRUE.equals(now.get("blockVoucherBeforeSalesApproval"))
+                    ? "打开「销售单审批通过后才能生成凭证」" : "关闭「销售单审批通过后才能生成凭证」";
+        } else {
+            summary = "改价审批阈值变更";
+        }
         log.warn("审批规则变更: factoryId={}, {} → {}", factoryId, before, now);
         if (operationLogService != null) {
             operationLogService.recordDiff(factoryId, MODULE, "FactorySettings", factoryId, before, now, summary);

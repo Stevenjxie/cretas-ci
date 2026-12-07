@@ -165,10 +165,12 @@ public class VoucherController {
         List<Long> creators = BusinessRowScope.creators(businessRowScope, factoryId);
         if (creators != null) throw new com.cretas.aims.exception.BusinessException(403,
                 "批量生成凭证会扫描全工厂来源，需要全工厂数据范围");
-        int count = voucherService.batchCreateForFactory(factoryId, req.getBusinessType());
+        VoucherService.BatchCreateResult result = voucherService.batchCreateWithSkips(factoryId, req.getBusinessType());
         Map<String, Object> data = new HashMap<>();
         data.put("businessType", req.getBusinessType());
-        data.put("count", count);
+        data.put("count", result.created());
+        // VOUCHER-OA-GATE-1207: 销售单审批未通过被跳过的单数 (不是失败, 审批通过后再补)
+        data.put("skippedPendingApproval", result.skippedPendingApproval());
         return ResponseEntity.ok(Map.of("success", true, "data", data, "message", "批量生成完成"));
     }
 

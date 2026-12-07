@@ -582,6 +582,7 @@ public class CanvasFactoryConfigController {
                             Map.entry("skipProcessReportingDefault", false),
                             Map.entry("requireRequisitionBeforeReport", false),
                             Map.entry("blockStartOnOpenShortage", false),
+                            Map.entry("blockVoucherBeforeSalesApproval", true),
                             Map.entry("wipOverflowOffsetsOtherOrders", false),
                             Map.entry(ShippedRevenueBasisSettings.KEY, ShippedRevenueBasis.DEFAULT.name()),
                             Map.entry("allowSelfApproval", false),
@@ -655,6 +656,10 @@ public class CanvasFactoryConfigController {
         // S4-08 缺料时拦开工 (默认关 = 六膳门 N1)
         if (body.containsKey("blockStartOnOpenShortage")) {
             settings.setBlockStartOnOpenShortage(booleanField(body, "blockStartOnOpenShortage", false));
+        }
+        // VOUCHER-OA-GATE-1207 销售单审批通过前不能生成/过账凭证 (默认开 = 拦)
+        if (body.containsKey("blockVoucherBeforeSalesApproval")) {
+            settings.setBlockVoucherBeforeSalesApproval(booleanField(body, "blockVoucherBeforeSalesApproval", true));
         }
         // B285-N1 超出来源订单的在产抵其他订单 (默认关 = 只抵本单)
         if (body.containsKey("wipOverflowOffsetsOtherOrders")) {
@@ -836,6 +841,7 @@ public class CanvasFactoryConfigController {
         m.put("skipProcessReportingDefault", s.getSkipProcessReportingDefault());
         m.put("requireRequisitionBeforeReport", s.getRequireRequisitionBeforeReport());
         m.put("blockStartOnOpenShortage", s.getBlockStartOnOpenShortage());
+        m.put("blockVoucherBeforeSalesApproval", s.getBlockVoucherBeforeSalesApproval());
         m.put("wipOverflowOffsetsOtherOrders", s.getWipOverflowOffsetsOtherOrders());
         m.put(ShippedRevenueBasisSettings.KEY,
                 ShippedRevenueBasisSettings.read(s.getFactoryId(), s.getProductionSettings()).name());
