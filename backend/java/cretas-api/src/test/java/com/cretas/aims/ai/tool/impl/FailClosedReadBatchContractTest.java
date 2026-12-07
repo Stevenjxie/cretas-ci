@@ -86,6 +86,16 @@ class FailClosedReadBatchContractTest {
         var tool = new MaterialLowStockAlertTool();
         var service = mock(MaterialBatchService.class);
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
+        when(service.assessLowStock("F006", null)).thenReturn(new MaterialBatchService.LowStockAssessment(0, List.of(), List.of()));
+        execute(tool, "{}"); // unspecified: the supported factory-wide query
+        verify(service).assessLowStock("F006", null);
+        clearInvocations(service);
+        // Even a resolved identifier cannot be applied by this tool; it must not broaden the query.
+        assertThat(execute(tool, "{\"warehouseId\":\"W1\"}")).contains("NEED_MORE_INFO");
+        verifyNoInteractions(service);
+        // A stated but unresolved filter is also rejected.
+        assertThat(execute(tool, "{\"materialName\":null}")).contains("NEED_MORE_INFO");
+        verifyNoInteractions(service);
         for (String key : List.of("materialName", "warehouseId", "supplierId"))
             assertThat(execute(tool, "{\"" + key + "\":\"X\"}")).contains("NEED_MORE_INFO");
         verifyNoInteractions(service);
