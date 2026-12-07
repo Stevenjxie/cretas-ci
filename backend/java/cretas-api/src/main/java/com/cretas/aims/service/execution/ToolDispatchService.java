@@ -871,12 +871,22 @@ public class ToolDispatchService {
 
             // 2.8. LLM 提取剩余参数
             // 整句入库日和明确损耗区间已经绑定参数。
-            Map<String, Object> llmExtractedParams = boundConfirmation || purchaseListReplay
-                    || explicitLossWindow != null || datedBatch
-                    ? new HashMap<>()
-                    : extractParametersWithLLM(factoryId, userInputToUse, tool, params);
+            Map<String, Object> llmExtractedParams;
+            try {
+                boolean materialQuery = "material_batch_query".equals(tool.getToolName());
+                llmExtractedParams = !materialQuery && (boundConfirmation || purchaseListReplay
+                        || explicitLossWindow != null || datedBatch)
+                        ? new HashMap<>()
+                        : extractParametersWithLLM(factoryId, userInputToUse, tool, params);
+            } catch (MaterialParameterExtractionException failure) {
+                return IntentExecuteResponse.builder().intentRecognized(true)
+                        .intentCode(intent.getIntentCode()).status("NEED_MORE_INFO")
+                        .message("原料批次查询条件暂时无法识别，未执行查询，请稍后重试。")
+                        .executedAt(LocalDateTime.now()).build();
+            }
             if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
-            if (!llmExtractedParams.isEmpty() && isFollowUpConfirmation(request)) {
+            if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
+                    || "material_batch_query".equals(tool.getToolName()))) {
                 // 追问确认按钮带来的参数是用户在按钮上看见并点了的 (「领用 30 公斤」);
                 // 补缺参时 LLM 从原话「再加十公斤」里读出的 10 不许把它改掉。
                 llmExtractedParams.keySet().removeIf(key -> params.get(key) != null
@@ -888,8 +898,12 @@ public class ToolDispatchService {
 
                 // 2.9. 从 LLM 提取结果中学习规则（异步）
                 try {
-                    parameterExtractionLearningService.learnFromLLMExtraction(
-                            factoryId, intent.getIntentCode(), userInputToUse, llmExtractedParams);
+                    Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
+                    if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
+                    if (!learnableParams.isEmpty()) {
+                        parameterExtractionLearningService.learnFromLLMExtraction(
+                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
+                    }
                 } catch (Exception e) {
                     log.warn("参数提取规则学习失败: {}", e.getMessage());
                 }
@@ -2716,6 +2730,8 @@ public class ToolDispatchService {
     /** 工具 schema 顶层开关: 只有可选参数的工具要不要在执行前让大模型抽可选参数 (默认不抽)。 */
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
 
+    private static final class MaterialParameterExtractionException extends RuntimeException { }
+
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
         return extractParametersWithLLM(null, userInput, tool, existingParams);
@@ -2728,9 +2744,12 @@ public class ToolDispatchService {
     Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
                                                  Map<String, Object> existingParams) {
         Map<String, Object> extractedParams = new HashMap<>();
+        boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
+        boolean extractedSuccessfully = false;
         try {
             Map<String, Object> parametersSchema = tool.getParametersSchema();
             if (parametersSchema == null || parametersSchema.isEmpty()) {
+                if (strictMaterial) throw new MaterialParameterExtractionException();
                 return extractedParams;
             }
 
@@ -2745,6 +2764,7 @@ public class ToolDispatchService {
             boolean extractOptional = Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG));
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
+                if (strictMaterial) throw new MaterialParameterExtractionException();
                 return extractedParams;
             }
             Collection<String> candidates = optionalOnly
@@ -2794,10 +2814,13 @@ public class ToolDispatchService {
             // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 抽出的参数换回真值后再做落地校验; 脱敏不了就不抽
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
             if (redacted.refused()) {
+                if (strictMaterial) throw new MaterialParameterExtractionException();
                 return extractedParams;
             }
-            ChatCompletionResponse response = dashScopeClient.chatWithTools(
-                    redacted.text(0), redacted.text(1), List.of(extractionTool));
+            ChatCompletionResponse response = strictMaterial
+                    ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
+                            Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
+                    : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
 
             if (dashScopeClient.hasToolCalls(response)) {
                 ToolCall toolCall = dashScopeClient.getFirstToolCall(response);
@@ -2814,12 +2837,25 @@ public class ToolDispatchService {
                                     raw.put(entry.getKey(), entry.getValue());
                                 }
                             }
+                            if (strictMaterial && raw.get("materialTypeId") instanceof String id
+                                    && (userInput == null || !userInput.contains(id))) {
+                                raw.remove("materialTypeId");
+                            }
+                            Object queryScope = strictMaterial ? raw.remove("queryScope") : null;
+                            if (queryScope != null && !List.of("ALL", "FILTERED").contains(queryScope)) {
+                                throw new MaterialParameterExtractionException();
+                            }
                             // LLM 给的数字 / 备注必须在用户原话或上下文里落得了地, 否则丢掉 (参数保持缺失,
                             // 必填的由工具走 NEED_MORE_INFO 追问)。规则只有一份, 见 LlmParameterGrounding。
                             LlmParameterGrounding.Result grounded = LlmParameterGrounding.ground(
                                     raw, existingParams, userInput, parametersSchema,
                                     entityScope(factoryId, tool));
+                            if (strictMaterial && grounded.dropped().containsKey("materialName")) {
+                                throw new MaterialParameterExtractionException();
+                            }
                             extractedParams.putAll(grounded.accepted());
+                            if (queryScope != null) extractedParams.put("queryScope", queryScope);
+                            extractedSuccessfully = true;
                             if (!grounded.dropped().isEmpty()) {
                                 log.info("LLM 参数未落地, 已丢弃: tool={}, dropped={}",
                                         tool.getToolName(), grounded.dropped());
@@ -2832,8 +2868,10 @@ public class ToolDispatchService {
                 }
             }
         } catch (Exception e) {
+            if (strictMaterial) throw new MaterialParameterExtractionException();
             log.error("LLM 参数提取异常: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
         }
+        if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         return extractedParams;
     }
 

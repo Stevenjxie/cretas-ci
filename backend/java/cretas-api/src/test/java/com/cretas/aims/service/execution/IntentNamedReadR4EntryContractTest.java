@@ -281,9 +281,14 @@ class IntentNamedReadR4EntryContractTest {
                             checks.assertThat(evidence).as(input).contains("日期");
                             checks.assertThat(mockingDetails(sales).getInvocations()).as(input).isEmpty();
                         } else if ("本厂没有找到".equals(question.expected())) {
-                            checks.assertThat(evidence).as(input).contains("本厂没有找到");
+                            if (question.intent() == inventory && !body.path("resultData").path("archiveLookup").asBoolean()) {
+                                checks.assertThat(evidence).as(input).contains("没有找到名为", "0 条");
+                                checks.assertThat(mockingDetails(batches).getInvocations()).as(input).hasSize(1);
+                            } else {
+                                checks.assertThat(evidence).as(input).contains("本厂没有找到");
+                                checks.assertThat(mockingDetails(batches).getInvocations()).as(input).isEmpty();
+                            }
                             checks.assertThat(found).as(input).isEmpty();
-                            checks.assertThat(mockingDetails(batches).getInvocations()).as(input).isEmpty();
                         } else {
                             List<String> expected = question.expected().isEmpty()
                                     ? List.of() : List.of(question.expected().split(","));
@@ -343,6 +348,7 @@ class IntentNamedReadR4EntryContractTest {
     private record Batch(String id, String name, String number, String status, LocalDate day) {
         boolean matches(PageRequest request, MaterialBatchListFilter filter) {
             return (filter.materialTypeId() == null || id.equals(filter.materialTypeId()))
+                    && (request.getKeyword() == null || name.contains(request.getKeyword()) || number.contains(request.getKeyword()))
                     && (request.getStatus() == null || status.equals(request.getStatus()))
                     && inside(day, filter.receiptFrom(), filter.receiptTo());
         }
