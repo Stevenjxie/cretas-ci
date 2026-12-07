@@ -208,6 +208,15 @@ _LIST_MIN_PROB = 0.15
 _LIST_MAX_TABLES = 3
 
 
+def _skip_column(col) -> bool:
+    """本模块不取取值的列: 共享脱敏名单 + 更宽的本地口径 (「简称」子串、Name 精确列名)。
+
+    共享名单不收这两条: 「产品简称」「物料简称」、Name 在别处是正常的产品 / 物料名, 不能被换成客户代号。
+    """
+    text = str(col).strip()
+    return bool(sensitive_type_for_column(text)) or "简称" in text or text.lower() == "name"
+
+
 def _profile_cache_get(factory_id: str, cand: UploadCandidate):
     hit = _PROFILE_CACHE.get((factory_id, cand.upload_id))
     if hit and hit[0] == getattr(cand, "version", ()) and hit[1] > time.monotonic():
@@ -275,7 +284,7 @@ async def load_profiles(conn, factory_id: str, candidates: Sequence[UploadCandid
             col = r["col"]
             if cand is None or col not in cand.field_names:
                 continue
-            if sensitive_type_for_column(col):
+            if _skip_column(col):
                 continue   # 人名 / 客户 / 电话等: 整列不取, 不依赖出外脱敏
             n = int(r["n"])
             if int(r["num_n"]) == n:
@@ -298,7 +307,7 @@ async def load_profiles(conn, factory_id: str, candidates: Sequence[UploadCandid
 
 def _column_profile(table, col: str, item: dict, *, allow_numeric: bool):
     """送出前的最后一道: 敏感列 / 度量列的文本取值 / 无权限时的数值与金额文本都不出。"""
-    if not item or sensitive_type_for_column(col):
+    if not item or _skip_column(col):
         return None
     measures = {str(m).strip() for m in getattr(table, "measure_names", ())}
     kind = item.get("kind")

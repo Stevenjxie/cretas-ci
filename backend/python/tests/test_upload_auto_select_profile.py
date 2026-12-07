@@ -288,8 +288,8 @@ async def test_numeric_permission_defaults_to_denied(decision):
 
 # ---------- H: 表头名单补全 ----------
 
-NEW_HEADERS = ["Client", "Vendor", "Name", "Operator", "Staff", "机长", "班长", "操作人", "制单人", "质检员",
-               "司机", "所属公司", "收货单位", "对方单位", "简称"]
+NEW_HEADERS = ["Client", "Vendor", "Operator", "Staff", "机长", "班长", "操作人", "制单人", "质检员",
+               "司机", "所属公司", "收货单位", "对方单位", "客户简称", "单位简称", "对方简称", "供应商简称"]
 
 
 @pytest.mark.parametrize("header", NEW_HEADERS)
@@ -302,6 +302,25 @@ async def test_person_and_party_headers_are_sensitive_and_never_profiled(header)
     await load_profiles(Pg({7005: (rows, [(header, False, False, False)])}), "FOOD_0000_001", [cand])
     assert header not in cand.profile
     cand.profile = {header: {"kind": "text", "values": ["张三", "李四"]}}              # 即使概况被别处塞进来
+    assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)
+
+
+# ---------- N1: 共享名单收窄, 本模块口径保持宽 ----------
+
+@pytest.mark.parametrize("header", ["产品简称", "物料简称", "Name", "name"])
+async def test_shared_redactor_list_does_not_flag_product_short_names_or_name(header):
+    from common.llm_redactor import sensitive_type_for_column
+
+    assert sensitive_type_for_column(header) is None, header
+
+
+@pytest.mark.parametrize("header", ["产品简称", "物料简称", "Name", "name", "简称"])
+async def test_this_module_still_never_sends_enum_values_for_wide_headers(header):
+    rows = [{header: "鸡腿"}, {header: "鸡胸"}]
+    cand = UploadCandidate(7006, "t", "f.xlsx", 2, [header])
+    await load_profiles(Pg({7006: (rows, [(header, False, False, False)])}), "FOOD_0000_001", [cand])
+    assert header not in cand.profile
+    cand.profile = {header: {"kind": "text", "values": ["鸡腿", "鸡胸"]}}
     assert "values" not in upload_auto_select._table_state(cand, with_profile=True, allow_numeric=True)
 
 
