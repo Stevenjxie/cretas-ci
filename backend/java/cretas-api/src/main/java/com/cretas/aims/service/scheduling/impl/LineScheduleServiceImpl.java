@@ -52,10 +52,15 @@ public class LineScheduleServiceImpl implements LineScheduleService {
         // B074: 所属日调度计划被软删时, schedule.getPlan() 是懒代理, 而 SchedulingPlan 带 @Where(deleted_at IS NULL),
         // 直接读它的字段 (getDeletedAt / getFactoryId) 会初始化代理、查不到行, 抛 jakarta EntityNotFoundException,
         // 被当成数据库故障返回 500「数据服务暂时不可用」(12-07 线上 F006 追踪码 B7B0886E / 6F0BAEF0 / 4FBECD25)。
-        // 只取代理的 id (不触发加载), 再按 id + 工厂查活着的计划; 查不到 = 这条排程对调用方不存在 (404)。
+        // 代理加载不到 (父计划已软删被 @Where 藏起) 与「已软删 / 别厂」同样按这条排程不存在处理 (404), 在任何副作用之前。
         SchedulingPlan plan = schedule.getPlan();
-        String planId = plan == null ? null : plan.getId();
-        if (planId == null || planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId).isEmpty()) {
+        boolean visible;
+        try {
+            visible = plan != null && plan.getDeletedAt() == null && factoryId.equals(plan.getFactoryId());
+        } catch (jakarta.persistence.EntityNotFoundException hiddenParent) {
+            visible = false;
+        }
+        if (!visible) {
             throw new EntityNotFoundException("ProductionSchedule", scheduleId);
         }
         return schedule;

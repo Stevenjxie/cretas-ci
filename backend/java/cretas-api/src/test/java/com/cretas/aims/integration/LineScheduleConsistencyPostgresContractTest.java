@@ -256,7 +256,9 @@ class LineScheduleConsistencyPostgresContractTest {
             assertThat(outcome).as("软删计划下的排程 (version=%s) 应按不存在拒绝, 不是持久化异常", sentVersion)
                     .isEqualTo(NOT_FOUND);
         }
-        assertThat(run(() -> schedules.getSchedule(factory, orphan).getId())).isEqualTo(NOT_FOUND);
+        // getSchedule 不带 @Transactional, 生产靠 OSIV 请求会话读懒关联; 这里用一个事务充当那个会话
+        String readOutcome = tx.execute(s -> run(() -> schedules.getSchedule(factory, orphan).getId()));
+        assertThat(readOutcome).isEqualTo(NOT_FOUND);
         assertThat(plannedQuantity(orphan)).isEqualTo(qtyBefore);
         assertThat(version(orphan)).isEqualTo(versionBefore);
 
