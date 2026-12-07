@@ -386,9 +386,12 @@ def test_endpoint_logs_no_hits_distinctly(monkeypatch, caplog):
 
 
 def test_cloud_falls_back_to_allowed_b_after_a_and_c(monkeypatch, egress_as_factory_request):
+    from datetime import date
+
     import httpx
     from common import llm_router, ai_level_context
 
+    monkeypatch.setattr(llm_router, "_today", lambda: date(2026, 12, 7))
     # Deliberately reverse the router pool: the KB account order must still win.
     monkeypatch.setattr(llm_router, "SLOT_MODELS", {llm_router.SLOT.CHAT: [
         ("aliyun_b_vl", "deepseek-v4.1-flash"),
