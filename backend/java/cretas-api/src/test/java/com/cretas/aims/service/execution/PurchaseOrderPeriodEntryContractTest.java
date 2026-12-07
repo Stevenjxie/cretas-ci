@@ -279,7 +279,10 @@ class PurchaseOrderPeriodEntryContractTest {
         canViewPurchasePrices = false;
         Map<String, Object> next = Map.of("userInput", "下一页", "sessionId", session, "mode", "READ",
                 "pageAction", "NEXT", "paginationToken", token);
+        var extractionClient = mock(com.cretas.aims.ai.client.DashScopeClient.class);
+        ReflectionTestUtils.setField(harness.toolDispatch, "dashScopeClient", extractionClient);
         JsonNode second = stream ? executeStreamRequest(next) : executeRequest(next);
+        verify(extractionClient, never()).chatWithTools(anyString(), anyString(), anyList());
         assertPeriod(second, from, to);
         assertThat(second.at("/resultData/content/0/id").asText()).isEqualTo("RP-2026-11-01-2");
         assertThat(second.toString()).doesNotContain("page-private", "31763.58", "\"totalAmount\"");
