@@ -42,7 +42,8 @@ SYSTEM_PROMPT = (
     "2. 回答里出现的数字、期限、日期必须原样来自被引用的条目原文，不得推算或改写；\n"
     "3. 条目不足以回答问题时，只输出 NO_BASIS 这一个词，不要解释；\n"
     "4. 法规存在不同版本时，严格按问题所指定的版本引用对应条款；不得把一个版本的期限、起算点或其他规定归给另一个版本。所问版本缺少依据时输出 NO_BASIS。\n"
-    "5. 用中文，不超过300字。"
+    "5. 所问时限应同时说明原文规定的起算点；原文缺少起算点时不得自行补充。\n"
+    "6. 用中文，不超过300字。"
 )
 
 _CITE = re.compile(r"\[(\d+)\]")
@@ -112,7 +113,7 @@ def assert_model_allowed(provider: str, model: str) -> None:
 
 
 def _build_user_prompt(question: str, docs: Sequence[KbDoc]) -> str:
-    blocks = [f"【知识库条目 id={d.id} 标题={d.title}】\n{d.content[:MAX_DOC_CHARS]}" for d in docs]
+    blocks = [f"【知识库条目 id={d.id} 标题={d.title} 来源={d.source}】\n{d.content[:MAX_DOC_CHARS]}" for d in docs]
     return "\n\n".join(blocks) + f"\n\n【问题】{question}"
 
 
@@ -256,7 +257,7 @@ async def food_kb_retrieve(question: str) -> List[KbDoc]:
     if not retriever.is_ready():
         raise RuntimeError("knowledge retriever not ready")
     rows = await retriever.retrieve(query=question, top_k=TOP_K, similarity_threshold=0.55,
-                                    public_regulations_only=True)
+                                    public_regulations_only=True, include_expired=True)
     return [KbDoc(id=int(r.id), title=r.title or "", content=r.content or "", source=r.source or "")
             for r in rows if r.id is not None]
 

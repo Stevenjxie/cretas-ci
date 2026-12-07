@@ -148,7 +148,19 @@ def test_endpoint_uses_public_regulation_threshold_and_reports_no_hit(monkeypatc
     assert response.status_code == 200
     assert response.json()["reason"] == "no_hits"
     assert calls == [{"query": "普通问题", "top_k": 5, "similarity_threshold": 0.55,
-                      "public_regulations_only": True}]
+                      "public_regulations_only": True, "include_expired": True}]
+
+
+@pytest.mark.parametrize("question,doc,answer,source", [
+    ("现行令一级召回时限", KbDoc(42108, "新令", "发现风险起24小时内启动。", "总局令第122号"), "发现风险起24小时内启动[42108]。", "总局令第122号"),
+    ("旧令一级召回时限", KbDoc(900000001, "旧令", "知悉风险后24小时内启动。", "2015年第12号令"), "知悉风险后24小时内启动[900000001]。", "2015年第12号令"),
+])
+def test_version_citation_source_and_prompt(question, doc, answer, source):
+    chat = chat_returning(answer)
+    result = run(answer_question(question, retrieve_returning(doc), chat))
+    assert result.grounded and result.citations == [{"id": doc.id, "title": doc.title, "source": source}]
+    assert f"来源={source}" in chat.calls[0][1]
+    assert "起算点" in chat.calls[0][0]
 
 
 # ── N1 / N2: 数字校验 (中文数字、负号、数字+单位、方括号) ──
