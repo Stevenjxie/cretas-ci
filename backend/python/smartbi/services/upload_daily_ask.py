@@ -1075,6 +1075,11 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
     for stat in ("high", "low", "total"):
         form = _DAILY_STATS[stat].sub(" ", form)
     form = re.sub(r"日(?=@)", " ", form)
+    if not is_rate_column(metric):
+        # "总" glued to the metric marker ("每天总产量") restates the plan's own day total of an
+        # additive metric, the zh counterpart of the filler "total"/"totale" in "highest daily total".
+        # It is consumed only here, once the plan's metric has bound "@"; a rate keeps it and is refused.
+        form = re.sub(r"总(?=@)", " ", form)
     form = _DAILY_STATS["mean"].sub(" ", form)
     form = _DAILY_FILLER.sub(" ", form)
     if filters:
