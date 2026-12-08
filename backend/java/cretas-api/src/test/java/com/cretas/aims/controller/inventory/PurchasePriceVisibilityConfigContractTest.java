@@ -264,9 +264,11 @@ class PurchasePriceVisibilityConfigContractTest {
                 new MaterialPackagingHierarchyController(packagingService, mobile);
         ReflectionTestUtils.setField(packagingController, "priceVisibility", new PriceVisibility(permissions));
         ReflectionTestUtils.setField(packagingController, "userRepository", users);
-        var quote = new com.cretas.aims.entity.purchase.InquiryQuoteSupplierPrice();
-        quote.setId("Q1"); quote.setUnitPrice(new BigDecimal("17.00"));
-        when(inquiryService.listSupplierPrices(F, "IQ1")).thenReturn(List.of(quote));
+        when(inquiryService.listSupplierPrices(F, "IQ1")).thenAnswer(inv -> {
+            var fresh = new com.cretas.aims.entity.purchase.InquiryQuoteSupplierPrice();
+            fresh.setId("Q1"); fresh.setUnitPrice(new BigDecimal("17.00"));
+            return List.of(fresh);
+        });
         var priceList = new com.cretas.aims.entity.inventory.PriceList();
         priceList.setId("PL1"); priceList.setFactoryId(F); priceList.setPriceType("PURCHASE_PRICE");
         var priceItem = new com.cretas.aims.entity.inventory.PriceListItem();
@@ -686,7 +688,8 @@ class PurchasePriceVisibilityConfigContractTest {
         String quote = "/api/mobile/" + F + "/purchase/inquiry-quotes/IQ1/supplier-prices";
         String list = "/api/mobile/" + F + "/price-lists/PL1";
         assertThat(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice").isNull()).isTrue();
-        assertThat(body(PROCUREMENT, quote, 200).at("/data/0/unitPrice").decimalValue()).isEqualByComparingTo("17.00");
+        JsonNode visibleQuote = body(PROCUREMENT, quote, 200);
+        assertThat(visibleQuote.at("/data/0/unitPrice").decimalValue()).as(visibleQuote.toString()).isEqualByComparingTo("17.00");
         assertThat(body(DEPT_ADMIN, list, 200).at("/data/items/0/standardPrice").isNull()).isTrue();
         assertThat(body(PROCUREMENT, list, 200).at("/data/items/0/standardPrice").decimalValue()).isEqualByComparingTo("19.00");
     }
