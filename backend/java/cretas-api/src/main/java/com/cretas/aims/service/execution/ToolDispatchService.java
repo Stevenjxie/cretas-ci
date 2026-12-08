@@ -2838,6 +2838,11 @@ public class ToolDispatchService {
         if (user == null || !visibility.canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE)) {
             hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE);
         }
+        if (user == null || !visibility.canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)) {
+            hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
+            // Purchase entities still use PURCHASE so approval endpoints can remap them.
+            hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE);
+        }
         if (user == null || !visibility.canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE)) {
             hidden.add(com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE);
         }

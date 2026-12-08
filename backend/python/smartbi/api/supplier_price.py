@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["SupplierPrice"])
@@ -45,11 +45,11 @@ def _require_internal_write(request: Request) -> None:
 
 def _apply_rbac_strip(data: Any, role: Optional[str]) -> Any:
     """Null monetary fields (unit_price/line_amount) for non price-view roles."""
-    if role and role in PRICE_VIEW_ROLES:
+    if role and role in PURCHASE_PRICE_ROLES:
         return data
     if data is None:
         return data
-    strip_price_for_role(data, role)
+    strip_price_for_role(data, None)
     return data
 
 

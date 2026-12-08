@@ -85,7 +85,9 @@ class ChatPurchasePriceParityContractTest {
             "finance_manager", Map.of("procurement", "-", "finance", "rw"),
             "sales_manager", Map.of("procurement", "-", "finance", "-"),
             "warehouse_manager", Map.of("procurement", "r", "finance", "-"),
-            "viewer", Map.of("procurement", "r", "finance", "-"));
+            "viewer", Map.of("procurement", "r", "finance", "-"),
+            "cashier", Map.of("procurement", "r", "finance", "-"),
+            "department_admin", Map.of("procurement", "r", "finance", "r"));
 
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
             .registerModule(new SimpleModule("PriceSensitiveModule")
@@ -97,6 +99,7 @@ class ChatPurchasePriceParityContractTest {
     private ToolDispatchService dispatch;
     private PurchaseOrderListTool tool;
     private PurchaseService purchases;
+    private org.springframework.test.web.servlet.MockMvc restMvc;
 
     @BeforeEach
     void setUp() {
@@ -117,7 +120,7 @@ class ChatPurchasePriceParityContractTest {
         });
         long id = 100;
         for (String role : List.of("factory_super_admin", "procurement_manager", "finance_manager",
-                "sales_manager", "warehouse_manager", "viewer")) {
+                "sales_manager", "warehouse_manager", "viewer", "cashier", "dispatcher", "production_manager", "department_admin")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -134,6 +137,13 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(advice, "userRepository", users);
 
         purchases = mock(PurchaseService.class);
+        when(purchases.getPurchaseOrderById(F, "PO-PARITY-1")).thenAnswer(inv -> order());
+        var controller = new com.cretas.aims.controller.inventory.PurchaseController(purchases, null, null, permissions, users, null, null);
+        restMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new com.cretas.aims.config.PriceSensitiveContextFilter())
+                .setControllerAdvice(advice)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
         when(purchases.searchPurchaseOrdersForChat(anyString(), isNull(), isNull(), isNull(), isNull(),
                 org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
                 .thenAnswer(inv -> PageResponse.of(List.of(order()), 1, 10, 1L));
@@ -181,6 +191,131 @@ class ChatPurchasePriceParityContractTest {
     void procurementManagerSeesPurchasePricesInChat() throws Exception {
         assertThat(restSeesTotalAmount("procurement_manager")).isTrue();
         assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"department_admin", "procurement_manager"})
+    void purchaseDetailToolAndRestAgreeOnUnitPrice(String role) throws Exception {
+        var detail = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderDetailTool();
+        ReflectionTestUtils.setField(detail, "purchaseService", purchases);
+        ReflectionTestUtils.setField(detail, "objectMapper", mapper);
+        ReflectionTestUtils.setField(detail, "priceView", advice);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role);
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var userId = com.cretas.aims.utils.SecurityUtils.trustedUserIdScope(actor.id())) {
+            var intent = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_DETAIL")
+                    .intentCategory("PROCUREMENT").intentName("采购详情").toolName("purchase_order_detail").build();
+            var response = dispatch.executeWithTool(detail, F, IntentExecuteRequest.builder()
+                    .userInput("查询采购详情").context(Map.of("orderId", "PO-PARITY-1")).build(),
+                    intent, actor.id(), role, null);
+            assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+            response = ToolReadPriceGuard.beforeSend(response, value -> {});
+            JsonNode chat = writeThroughAdvice(ApiResponse.success(response), role).at("/data/resultData/order/items/0/unitPrice");
+            JsonNode rest = restPo(role).at("/items/0/unitPrice");
+            boolean expectedVisible = role.equals("procurement_manager");
+            assertThat(!rest.isMissingNode() && !rest.isNull()).isEqualTo(expectedVisible);
+            assertThat(!chat.isMissingNode() && !chat.isNull()).isEqualTo(expectedVisible);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cashier", "finance_manager", "sales_manager", "dispatcher", "production_manager"})
+    void defaultPurchasePriceHiddenOnBothEntrances(String role) throws Exception {
+        assertThat(restSeesTotalAmount(role)).as("REST %s", role).isFalse();
+        assertThat(chatSeesTotalAmount(role)).as("tool %s", role).isFalse();
+    }
+
+    @Test
+    void configuredFinanceRoleSeesBothEntrances() throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
+                .thenReturn("procurement_manager,finance_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        assertThat(restSeesTotalAmount("finance_manager")).isTrue();
+        assertThat(chatSeesTotalAmount("finance_manager")).isTrue();
+    }
+
+    @Test
+    void personallyGrantedCashierSeesBothEntrances() throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        var row = new com.cretas.aims.entity.canvas.FactoryThreshold();
+        row.setFactoryId(F);
+        row.setThresholdValue(idOf.get("cashier").toString());
+        String key = com.cretas.aims.service.canvas.ThresholdKeys.personalGrantKey(
+                com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW);
+        when(thresholds.resolve(F, key)).thenReturn(Optional.of(row));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        ReflectionTestUtils.setField(permissions, "userRepository", users);
+        assertThat(restSeesTotalAmount("cashier")).isTrue();
+        assertThat(chatSeesTotalAmount("cashier")).isTrue();
+    }
+
+    @Test
+    void salesManagerStillSeesSalesOrderAmount() throws Exception {
+        var sales = mock(com.cretas.aims.service.inventory.SalesService.class);
+        var order = new com.cretas.aims.entity.inventory.SalesOrder();
+        order.setTotalAmount(new BigDecimal("123.45"));
+        when(sales.getSalesOrderById(F, "SO-1")).thenReturn(order);
+        var controller = new com.cretas.aims.controller.inventory.SalesController(
+                sales, null, permissions, users, null, null, null, null, null, null, null, null);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new com.cretas.aims.config.PriceSensitiveContextFilter())
+                .setControllerAdvice(advice)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
+        long id = idOf.get("sales_manager");
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, "sales_manager");
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/mobile/" + F + "/sales/orders/SO-1")
+                .requestAttr("userId", id).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(mapper.readTree(response.getContentAsByteArray()).at("/data/totalAmount").decimalValue())
+                .isEqualByComparingTo("123.45");
+    }
+
+    @Test
+    void cashierWithProcurementReadCannotSeePurchaseAmountThroughRealToolDispatch() throws Exception {
+        assertThat(chatPo("cashier").path("orderNumber").asText()).isEqualTo("PO-1");
+        assertThat(chatSeesTotalAmount("cashier")).isFalse();
+        assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @Test
+    void cashierSummaryAndPendingToolsDoNotExposePurchaseAmount() throws Exception {
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        var ledger = mock(com.cretas.aims.service.listsummary.ListSummaryService.class);
+        when(ledger.summarizePurchaseOrders(anyString(), any(), any(), isNull(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(call -> new com.cretas.aims.service.listsummary.ListSummaryService.PurchaseOrderTotals(1,
+                        call.<Boolean>getArgument(5) ? new BigDecimal("36.00") : null));
+        var summary = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderPeriodSummaryTool(ledger, rowScope);
+        ReflectionTestUtils.setField(summary, "objectMapper", mapper);
+        ReflectionTestUtils.setField(summary, "priceView", advice);
+        var engine = mock(com.cretas.aims.service.workflow.WorkflowEngineService.class);
+        var instance = new com.cretas.aims.entity.workflow.ApprovalWorkflowInstance();
+        instance.setId("OA-1");
+        instance.setModuleCode("PURCHASE_ORDER");
+        instance.setBusinessEntityId("PO-PARITY-1");
+        when(engine.findPendingForRole(anyString(), anyString(), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(instance)));
+        var poRepository = mock(com.cretas.aims.repository.inventory.PurchaseOrderRepository.class);
+        when(poRepository.findAllById(any())).thenReturn(List.of(order()));
+        var pending = new com.cretas.aims.ai.tool.impl.workflow.ApprovalPendingQueryTool();
+        ReflectionTestUtils.setField(pending, "objectMapper", mapper);
+        ReflectionTestUtils.setField(pending, "priceView", advice);
+        ReflectionTestUtils.setField(pending, "workflowEngine", engine);
+        ReflectionTestUtils.setField(pending, "purchaseOrderRepository", poRepository);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get("cashier"), F, "cashier");
+        var context = Map.<String, Object>of("factoryId", F, "userId", actor.id(), "userRole", actor.role());
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var bound = advice.toolPriceDecision(actor).bind()) {
+            String result = summary.execute(com.cretas.aims.ai.dto.ToolCall.of("summary", summary.getToolName(),
+                    "{\"startDate\":\"2026-10-01\",\"endDate\":\"2026-10-31\"}"), context);
+            assertThat(result).contains("totalElements").doesNotContain("36.00", "orderAmount");
+            String approvals = pending.execute(com.cretas.aims.ai.dto.ToolCall.of("pending", pending.getToolName(), "{}"), context);
+            assertThat(approvals).contains("cashier", "PO-1").doesNotContain("36.00");
+        }
     }
 
     /**
@@ -244,8 +379,13 @@ class ChatPurchasePriceParityContractTest {
 
     private JsonNode restPo(String role) throws Exception {
         try {
-            Object body = ApiResponse.success(PageResponse.of(List.of(order()), 1, 10, 1L));
-            return writeThroughAdvice(body, role).at("/data/content/0");
+            long id = idOf.get(role);
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, role);
+            var response = restMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/api/mobile/" + F + "/purchase/orders/PO-PARITY-1")
+                    .requestAttr("userId", id).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            return mapper.readTree(response.getContentAsByteArray()).at("/data");
         } finally {
             PriceSensitiveContext.clear();
         }
@@ -290,6 +430,7 @@ class ChatPurchasePriceParityContractTest {
         com.cretas.aims.entity.inventory.PurchaseOrderItem item = new com.cretas.aims.entity.inventory.PurchaseOrderItem();
         item.setMaterialTypeId("MT-1");
         item.setQuantity(new BigDecimal("12"));
+        item.setUnitPrice(new BigDecimal("3.00"));
         item.setUnit("kg");
         item.setPriceUnit("箱");
         item.setQuantityToPriceFactor(new BigDecimal("2"));

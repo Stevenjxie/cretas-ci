@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["PriceAnomaly"])
@@ -76,12 +76,12 @@ def _strip_extras(node: Any) -> None:
 
 
 def _apply_rbac_strip(data: Any, role: Optional[str]) -> Any:
-    """Null absolute monetary fields for roles outside PRICE_VIEW_ROLES."""
-    if role and role in PRICE_VIEW_ROLES:
+    """Null absolute monetary fields for roles outside the purchase price defaults."""
+    if role and role in PURCHASE_PRICE_ROLES:
         return data
     if data is None:
         return data
-    strip_price_for_role(data, role)
+    strip_price_for_role(data, None)
     _strip_extras(data)
     return data
 

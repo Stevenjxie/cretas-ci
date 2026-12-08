@@ -65,7 +65,7 @@ public class PurchaseOrderPeriodSummaryTool extends AbstractBusinessTool {
             throw new BusinessException(400, "请输入有效的下单日期范围（开始日期不晚于结束日期）");
         }
         var access = rowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context));
-        boolean includeAmount = access.factoryUser() && replyShowsPriceSpec(context, PriceSensitive.PURCHASE);
+        boolean includeAmount = access.factoryUser() && replyShowsPriceSpec(context, PriceSensitive.PURCHASE_PRICE);
         var totals = listSummaryService.summarizePurchaseOrders(factoryId, from, to, access.creatorIds(),
                 false, includeAmount);
         var result = new LinkedHashMap<String, Object>();
@@ -77,5 +77,5 @@ public class PurchaseOrderPeriodSummaryTool extends AbstractBusinessTool {
         return result;
     }
 
-    public record OrderAmount(@PriceSensitive(permission = PriceSensitive.PURCHASE) BigDecimal totalAmount) {}
+    public record OrderAmount(@PriceSensitive(permission = PriceSensitive.PURCHASE_PRICE) BigDecimal totalAmount) {}
 }

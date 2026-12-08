@@ -194,7 +194,7 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         // 5. 构造每行 item
         List<Map<String, Object>> items = new ArrayList<>();
         // 采购单金额与采购单列表同一个口径 (配置的采购读, S5-12): 看不到就不写进摘要 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
-        boolean showPoAmount = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.PURCHASE);
+        boolean showPoAmount = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
         for (ApprovalWorkflowInstance inst : instances.getContent()) {
             Map<String, Object> item = new HashMap<>();
             item.put("instanceId", inst.getId());

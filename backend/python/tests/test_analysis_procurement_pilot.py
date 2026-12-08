@@ -70,6 +70,40 @@ from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
 pytestmark = [pytest.mark.api_endpoint("analysis_procurement")]
 
 
+@pytest.mark.parametrize("role,visible", [("finance_manager", False), ("sales_manager", False), ("procurement_manager", True)])
+def test_procurement_purchase_price_defaults(client, monkeypatch, role, visible):
+    from smartbi.services import dashboard_price_projection
+
+    async def allow_general_price(request):
+        return True
+
+    async def fake_analysis(*args):
+        return {"metrics": [
+            {"metricCode": "AVG_UNIT_PRICE", "metricName": "平均单价", "unit": "元", "value": 12.5},
+            {"metricCode": "MAX_UNIT_PRICE", "metricName": "最高单价", "unit": "元", "value": 25.0},
+        ], "suggestions": ["有 1 批次采购单价高于平均价格50%以上，建议核查采购价格"]}
+
+    monkeypatch.setattr(dashboard_price_projection, "amounts_visible", allow_general_price)
+    monkeypatch.setattr(mod, "_get_procurement_analysis", fake_analysis)
+    async def authorized_reader():
+        return mod.AuthContext(user_id=22, username="alice", factory_id="F001", role=role)
+
+    monkeypatch.setitem(client.app.dependency_overrides, mod.require_analytics_read, authorized_reader)
+    response = client.get(
+        "/api/mobile/F001/smart-bi/analysis/procurement",
+        params={"startDate": "2026-05-01", "endDate": "2026-05-31", "analysisType": "cost"},
+        headers=_auth_header(factory_id="F001", role=role),
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    if visible:
+        assert [row["value"] for row in data["metrics"]] == [12.5, 25.0]
+        assert "采购单价" in data["suggestions"][0]
+    else:
+        assert not data.get("metrics") or all(row.get("value") is None for row in data["metrics"])
+        assert "采购单价" not in str(data.get("suggestions"))
+
+
 # ============================================================
 # JWT + test client fixtures (mirror test_config_thresholds_pilot.py)
 # ============================================================

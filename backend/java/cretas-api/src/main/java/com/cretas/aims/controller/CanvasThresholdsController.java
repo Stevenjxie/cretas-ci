@@ -515,6 +515,7 @@ public class CanvasThresholdsController {
         if ((ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
                 || ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW.equals(thresholdKey)
                 || ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW.equals(thresholdKey)
+                || ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW.equals(thresholdKey)
                 || ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL.equals(thresholdKey)
                 || ThresholdKeys.SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL.equals(thresholdKey))
                 && body.get("thresholdValue") instanceof String roles) {

@@ -88,11 +88,45 @@ class ControlledPurchaseTaskExecutionContractTest {
         bind(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,42L,"OTHER","purchaser"));
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("可信登录主体");
     }
-    @Test void currentPermissionRemovalAndPriceDenialFailClosed() {
+    @Test void currentPermissionRemovalFailsClosedButPriceDenialDoesNotBlockWriteAdmission() {
         when(policy.rehydrate(principal)).thenReturn(Optional.empty());
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("授权不可用");
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(principal,Map.of("canViewPurchasePrices",false))));
-        assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("价格权限");
+        assertThat(service.previewParameters("F-1",input())).containsKey("purchaseOrderRequest");
+        assertThat(service.canViewTimerSnapshot("F-1")).isFalse();
+    }
+    @Test void emptyPriceRoleThresholdDoesNotDenyPurchaseAdmission() {
+        var permissions = spy(new com.cretas.aims.service.impl.PermissionServiceImpl());
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        when(thresholds.getString(eq("F-1"), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), isNull())).thenReturn("");
+        doReturn(Map.of("procurement", "rw")).when(permissions).resolveModuleLevelsForAuthorization(any(User.class));
+        var userRepo = mock(com.cretas.aims.repository.UserRepository.class);
+        var factoryRepo = mock(com.cretas.aims.repository.FactoryRepository.class);
+        User user = new User(); user.setId(42L); user.setFactoryId("F-1"); user.setIsActive(true); user.setRoleCode("procurement_manager");
+        Factory active = new Factory(); active.setId("F-1"); active.setIsActive(true); active.setType(com.cretas.aims.entity.enums.FactoryType.FACTORY);
+        when(userRepo.findById(42L)).thenReturn(Optional.of(user));
+        when(factoryRepo.findById("F-1")).thenReturn(Optional.of(active));
+        var realPolicy = new ToolPrincipalPolicy(userRepo, factoryRepo, permissions);
+        var actual = new ControlledPurchaseTaskExecutionService(grants, grantRepo, tokens, realPolicy, factory,
+                materials, suppliers, preview, mapper, em, toolProvider, frontline);
+        var canonical = actual.previewParameters("F-1", input());
+        assertThat(canonical).containsKey("purchaseOrderRequest");
+        // A stored timer snapshot is historical data and is withheld under this same grant.
+        assertThat(actual.canViewTimerSnapshot("F-1")).isFalse();
+        when(userRepo.findByIdAndFactoryId(42L, "F-1")).thenReturn(Optional.of(user));
+        var advice = new PriceFieldResponseAdvice();
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", userRepo);
+        var request = new MockHttpServletRequest();
+        request.setAttribute("userId", 42L);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F-1", "procurement_manager"));
+        var result = advice.beforeBodyWrite(actual.preview("F-1", canonical), null, org.springframework.http.MediaType.APPLICATION_JSON, null,
+                new org.springframework.http.server.ServletServerHttpRequest(request),
+                new org.springframework.http.server.ServletServerHttpResponse(new org.springframework.mock.web.MockHttpServletResponse()));
+        var json = mapper.valueToTree(result);
+        // This price originates in this request, not in a saved purchase record.
+        assertThat(json.at("/newValues/purchaseOrderRequest/items/0/unitPrice").asText()).isEqualTo("10");
     }
     @Test void unsupportedScopeAndInsufficientGrossBudgetRejectBeforeIssuance() {
         for (var mutation:List.of(Map.entry("taxRate","9"),Map.entry("currency","USD"),Map.entry("unit","box"),Map.entry("amountCap","20.00"))) {

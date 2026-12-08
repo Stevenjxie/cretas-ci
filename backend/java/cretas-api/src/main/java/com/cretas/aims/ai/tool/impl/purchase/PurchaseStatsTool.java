@@ -55,8 +55,8 @@ public class PurchaseStatsTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         Map<String, Object> stats = purchaseService.getPurchaseStatistics(factoryId);
         Map<String, Object> result = new HashMap<>(stats);
-        // 金额按网关算好的采购价口径 (配置的采购读, 未配置只认采购岗) 判; 没有这个判定就不给 (fail closed)
-        if (context == null || !Boolean.TRUE.equals(context.get("canViewPurchasePrices"))) {
+        // The same price decision is used for direct and gateway invocations.
+        if (context == null || !replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE)) {
             result.put("monthlyPurchaseAmount", null);
         }
         result.put("message", "采购统计查询成功");
