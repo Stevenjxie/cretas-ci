@@ -95,6 +95,24 @@ class ControlledPurchaseTaskExecutionContractTest {
         assertThat(service.previewParameters("F-1",input())).containsKey("purchaseOrderRequest");
         assertThat(service.canViewTimerSnapshot("F-1")).isFalse();
     }
+    @Test void emptyPriceRoleThresholdDoesNotDenyPurchaseAdmission() {
+        var permissions = spy(new com.cretas.aims.service.impl.PermissionServiceImpl());
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        when(thresholds.getString(eq("F-1"), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), isNull())).thenReturn("");
+        doReturn(Map.of("procurement", "rw")).when(permissions).resolveModuleLevelsForAuthorization(any(User.class));
+        var userRepo = mock(com.cretas.aims.repository.UserRepository.class);
+        var factoryRepo = mock(com.cretas.aims.repository.FactoryRepository.class);
+        User user = new User(); user.setId(42L); user.setFactoryId("F-1"); user.setIsActive(true); user.setRoleCode("procurement_manager");
+        Factory active = new Factory(); active.setId("F-1"); active.setIsActive(true); active.setType(com.cretas.aims.entity.enums.FactoryType.FACTORY);
+        when(userRepo.findById(42L)).thenReturn(Optional.of(user));
+        when(factoryRepo.findById("F-1")).thenReturn(Optional.of(active));
+        var realPolicy = new ToolPrincipalPolicy(userRepo, factoryRepo, permissions);
+        var actual = new ControlledPurchaseTaskExecutionService(grants, grantRepo, tokens, realPolicy, factory,
+                materials, suppliers, preview, mapper, em, toolProvider, frontline);
+        assertThat(actual.previewParameters("F-1", input())).containsKey("purchaseOrderRequest");
+        assertThat(actual.canViewTimerSnapshot("F-1")).isFalse();
+    }
     @Test void unsupportedScopeAndInsufficientGrossBudgetRejectBeforeIssuance() {
         for (var mutation:List.of(Map.entry("taxRate","9"),Map.entry("currency","USD"),Map.entry("unit","box"),Map.entry("amountCap","20.00"))) {
             var data=input(); data.put(mutation.getKey(),mutation.getValue());
