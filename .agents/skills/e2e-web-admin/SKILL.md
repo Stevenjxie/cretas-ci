@@ -48,6 +48,10 @@ Run this gate before production deployment so a compatibility defect does not fo
 
 For production read-only acceptance, use the shared harness. When credentials
 need injection, default to `scripts/e2e/production-readonly/cli-runner.mjs --production-readonly`.
+Use `--scenario` for built-in scenarios and `--scenario-file` for a one-off
+card module stored outside the repository; optionally set `--viewport`.
+Card modules must not launch browsers or make Node HTTP requests; the shared
+before-send guard and zero blocked attempts requirement still apply.
 When the MCP session can already supply secure UI login options, use:
 
 ```text

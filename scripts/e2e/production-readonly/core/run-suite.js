@@ -116,6 +116,7 @@ function resolveScenarios(requested) {
   }
   const ids = Array.isArray(requested) ? requested : String(requested).split(',');
   return ids.map((id) => {
+    if (id && typeof id.id === 'string' && typeof id.run === 'function') return id;
     const scenario = SCENARIOS.find((candidate) => candidate.id === id.trim());
     if (!scenario) throw new Error(`Unknown scenario: ${id}. Available: ${SCENARIOS.map((item) => item.id).join(', ')}`);
     return scenario;

@@ -2,6 +2,9 @@
 
 const http = require('node:http');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
 const { runSuiteWithPage } = require('../core/run-suite');
 const { installMutationGuard } = require('../core/mutation-guard');
@@ -304,6 +307,38 @@ test.describe('production read-only harness local fixture', () => {
   test.afterEach(async () => {
     server.closeAllConnections?.();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  });
+
+  test('CLI card scenarios preserve the guard and viewport', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'card-fixture-'));
+    const cli = path.resolve('scripts/e2e/production-readonly/cli-runner.mjs');
+    const schema = path.resolve('scripts/e2e/production-readonly/core/result-schema.js');
+    const run = (file, extra = []) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [cli, '--base-url', baseUrl, '--scenario-file', file, ...extra], {
+        env: { ...process.env, E2E_USERNAME: 'f006_admin', E2E_PASSWORD: 'fixture-only', E2E_FACTORY_ID: 'F006' },
+      });
+      let output = ''; let errors = ''; child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { errors += chunk; });
+      child.on('error', reject); child.on('close', code => resolve({ code, output: output || errors }));
+    });
+    try {
+      const file = path.join(dir, 'card.cjs');
+      fs.writeFileSync(file, "module.exports = { id: 'bad', run() {} }");
+      expect((await run(file, ['--dry-run'])).output).toContain('Invalid card scenario');
+      fs.writeFileSync(file, "module.exports = { id: 'card-missing-readonly' }");
+      expect((await run(file, ['--dry-run'])).output).toContain('Invalid card scenario');
+      const body = (mutation) => `const { createScenarioResult } = require(${JSON.stringify(schema)}); module.exports = { id: 'card-fixture-readonly', async run(ctx) { ctx.scenarioRef.value = this.id; const size = ctx.page.viewportSize(); if (size.width !== 800 || size.height !== 600) throw Error('viewport mismatch'); ${mutation ? "await ctx.page.evaluate(() => fetch('/api/mobile/F006/write', {method:'POST'}).catch(() => {}));" : "await ctx.page.locator('h1').first().click();"} const result = createScenarioResult(this.id, ctx.page.url()); result.result = 'PASS'; return result; } };`;
+      fs.writeFileSync(file, body(false));
+      const positive = await run(file, ['--viewport', '800x600']);
+      expect(positive.code, positive.output).toBe(0);
+      expect(JSON.parse(positive.output).scenarios[0].result).toBe('PASS');
+      fs.writeFileSync(file, body(true));
+      const negative = await run(file, ['--viewport', '800x600']);
+      const report = JSON.parse(negative.output);
+      console.log(`card negative: blockedMutationAttempts=${report.blockedMutationAttempts}, actualBusinessWrites=${report.actualBusinessWrites}, exitCode=${negative.code}, serverWrites=${businessWriteCount}`);
+      expect(report.blockedMutationAttempts).toBeGreaterThan(0);
+      expect(negative.code).not.toBe(0);
+      expect(businessWriteCount).toBe(0);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   test('sets the read-only application marker before the first login script executes', async ({ page }) => {
