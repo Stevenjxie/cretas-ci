@@ -41,7 +41,7 @@ public class InsightPriceAccess {
         return check(factoryId, userId, role, PriceSensitive.SALES_OR_FINANCE);
     }
 
-    private boolean check(String factoryId, Long userId, String role, String spec) {
+    public boolean check(String factoryId, Long userId, String role, String spec) {
         try {
             return users.findByIdAndFactoryId(userId, factoryId)
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && role.equalsIgnoreCase(user.getRoleCode()))
