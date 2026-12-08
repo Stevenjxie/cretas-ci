@@ -659,6 +659,36 @@ class PurchasePriceVisibilityConfigContractTest {
                 .getResponse().getStatus()).isEqualTo(403);
     }
 
+    @Test
+    void purchasePriceRoleConfigurationIsIsolatedByFactory() throws Exception {
+        grant("finance_manager", "procurement", "r");
+        priceRoles = "procurement_manager,finance_manager";
+        assertThat(supplierPrice(FINANCE, F)).isEqualTo("20.00");
+        assertThat(supplierPrice(N_FINANCE, NO_CFG)).isNull();
+    }
+
+    @Test
+    void financeWithPurchasePriceAndModuleAccessSeesAllFourPriceEntries() throws Exception {
+        grant("finance_manager", "procurement", "r");
+        priceRoles = "procurement_manager,finance_manager";
+        when(purchaseService.getMaterialPriceInfo(eq(F), eq("MAT-A"), any()))
+                .thenReturn(MaterialPriceComparisonDTO.builder().currentPrice(new BigDecimal("2.50")).build());
+        var row = new com.cretas.aims.service.inventory.PurchasePriceTrendService.Row(
+                "MAT-A", "料", "kg", "kg", "2026-10", BigDecimal.ONE,
+                new BigDecimal("3.50"), 1, 1, 0);
+        when(priceTrend.trend(eq(F), any(), any(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.nullable(List.class)))
+                .thenReturn(List.of(row));
+        String base = "/api/mobile/" + F + "/purchase";
+        assertThat(body(FINANCE, base + "/orders/PO-1/price-comparison", 200)
+                .at("/data/0/currentPrice").decimalValue()).isEqualByComparingTo("1.50");
+        assertThat(body(FINANCE, base + "/materials/MAT-A/price-info?currentPrice=1", 200)
+                .at("/data/currentPrice").decimalValue()).isEqualByComparingTo("2.50");
+        assertThat(body(FINANCE, base + "/price-trend?from=2026-10-01&to=2026-10-31", 200)
+                .at("/data/0/weightedAveragePrice").decimalValue()).isEqualByComparingTo("3.50");
+        assertThat(poDetailUnitPrice(FINANCE)).isEqualTo("1.50");
+    }
+
     private MvcResult callAuth(long userId, String url) throws Exception {
         return call(userId, get(url).header("Authorization", "Bearer t" + userId));
     }

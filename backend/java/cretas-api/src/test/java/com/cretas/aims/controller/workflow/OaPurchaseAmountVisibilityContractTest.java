@@ -83,6 +83,7 @@ class OaPurchaseAmountVisibilityContractTest {
         lenient().when(userRepository.findAllById(any())).thenReturn(List.of());
         // 在旧固定名单里 (price:view), 但配置没给采购读
         lenient().when(permissionService.hasPermission(eq(sales), anyString())).thenReturn(true);
+        lenient().when(permissionService.hasPermission(sales, "procurement:purchase_price:view")).thenReturn(false);
         lenient().when(permissionService.hasConfiguredPermission(eq(sales), anyString(), any())).thenReturn(false);
 
         PurchaseOrder po = new PurchaseOrder();
@@ -123,7 +124,7 @@ class OaPurchaseAmountVisibilityContractTest {
 
     @Test
     void configGrantingProcurementRead_showsAmountsToTheCopiedRecipient() {
-        when(permissionService.hasConfiguredPermission(eq(sales), eq("procurement:read"), any())).thenReturn(true);
+        when(permissionService.hasPermission(sales, "procurement:purchase_price:view")).thenReturn(true);
         String summary = only(controller.getCopied(F, AUTH, 1, 20)).getBusinessSummary();
         assertThat(summary).contains("含税¥847.50");
     }
