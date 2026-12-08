@@ -88,11 +88,12 @@ class ControlledPurchaseTaskExecutionContractTest {
         bind(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,42L,"OTHER","purchaser"));
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("可信登录主体");
     }
-    @Test void currentPermissionRemovalAndPriceDenialFailClosed() {
+    @Test void currentPermissionRemovalFailsClosedButPriceDenialDoesNotBlockWriteAdmission() {
         when(policy.rehydrate(principal)).thenReturn(Optional.empty());
         assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("授权不可用");
         when(policy.rehydrate(principal)).thenReturn(Optional.of(new ToolPrincipalPolicy.RehydratedPrincipal(principal,Map.of("canViewPurchasePrices",false))));
-        assertThatThrownBy(()->service.previewParameters("F-1",input())).hasMessageContaining("价格权限");
+        assertThat(service.previewParameters("F-1",input())).containsKey("purchaseOrderRequest");
+        assertThat(service.canViewTimerSnapshot("F-1")).isFalse();
     }
     @Test void unsupportedScopeAndInsufficientGrossBudgetRejectBeforeIssuance() {
         for (var mutation:List.of(Map.entry("taxRate","9"),Map.entry("currency","USD"),Map.entry("unit","box"),Map.entry("amountCap","20.00"))) {
