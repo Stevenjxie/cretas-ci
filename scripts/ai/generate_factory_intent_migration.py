@@ -35,6 +35,8 @@ V51_PURCHASE_ORDER_LIST_DESCRIPTION = '查询采购订单列表 (我们向供应
 
 # V20261127_62 updates the live catalog descriptions independently of V51.
 V51_DESCRIPTIONS = {
+    # B635 r7 changes only the runtime description; retain the applied V51 snapshot.
+    "PRICE_HISTORY_QUERY": "按 materialTypeId 输出最近 N 个月加权 AVG + 同比趋势. read-only. 受 PriceSensitive 影响, 仓管员角色看不到 unitPrice.",
     "PURCHASE_ORDER_LIST": V51_PURCHASE_ORDER_LIST_DESCRIPTION,
     "MATERIAL_BATCH_QUERY": "查询原材料批次信息和库存",
     "REPORT_INVENTORY": "生成库存统计报表",

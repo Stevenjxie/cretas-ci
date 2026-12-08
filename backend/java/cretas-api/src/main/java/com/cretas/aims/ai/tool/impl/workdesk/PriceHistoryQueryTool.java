@@ -23,9 +23,7 @@ import com.cretas.aims.ai.tool.WorkdeskRole;
  * <p>采购员小赵关心: "X 物料历史采购价多少, 这次报价合理吗?" — 输出最近 N 个月每月
  * 平均单价 + 同比趋势, 让采购员对比当前供应商报价是否在合理区间.
  *
- * <p>注: 受 {@code @PriceSensitive} 影响, 仓管员 (warehouse_manager) 角色看到的
- * unitPrice 会被 strip 为 null, 本 Tool 会显示"无权限查看". 采购员 (procurement) /
- * 财务 (finance) 角色不受影响.
+ * <p>注: 受 {@code @PriceSensitive} 影响, 价格按工厂采购价权限配置可见.
  *
  * <p>Intent Code: {@code PRICE_HISTORY_QUERY}
  *
@@ -72,7 +70,7 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
                 + "LLM 触发场景: 采购员问 'X 物料历史价格' / '这次报价 Y 元/kg 贵吗?' / "
                 + "'X 物料涨价了多少' / '价格曲线' / '采购价对比'; 不指定物料时出原料进价涨幅排名 ('哪些原料价格涨得最多'). read-only. "
                 + "默认 monthsBack=3 (上限 24). 受 PriceSensitive 影响, "
-                + "仓管员角色看不到 unitPrice (返 null + 提示).";
+                + "价格按工厂采购价权限配置可见.";
     }
 
     @Override

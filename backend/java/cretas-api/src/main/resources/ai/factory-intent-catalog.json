@@ -1747,9 +1747,10 @@
     },
     {
       "intent_code": "PRICE_HISTORY_QUERY",
+      "description_override": true,
       "intent_name": "价格历史查询",
       "intent_category": "QUERY",
-      "description": "按 materialTypeId 输出最近 N 个月加权 AVG + 同比趋势. read-only. 受 PriceSensitive 影响, 仓管员角色看不到 unitPrice.",
+      "description": "按 materialTypeId 输出最近 N 个月加权 AVG + 同比趋势. read-only. 受 PriceSensitive 影响, 价格按工厂采购价权限配置可见.",
       "tool_name": "price_history_query",
       "required_entities": null,
       "is_active": true,
