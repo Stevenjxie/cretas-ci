@@ -501,9 +501,11 @@ def decision_choice_available() -> bool:
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
 #   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
-# 2026-12-01 Steve 定: 三个槽保持本地优先; B 白名单与本地其余档作为 8B 之后的降级(见 _Q1_LOCAL_LADDER; 14B Aurora 隔离、27B/4B 跳过)。
+# 2026-12-01 Steve 定: 三个槽保持本地优先; B 白名单与本地其余档作为 8B 之后的降级(见 _Q1_LOCAL_LADDER; 14B Aurora 隔离、27B 可选且仅抽参、4B 跳过)。
 _LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
 _LOCAL_PAIR: Tuple[str, str] = ("local_canada", "qwen3:8b")
+_LOCAL_27B_MODEL = (os.getenv("LLM_LOCAL_27B_MODEL") or "").strip()
+_LOCAL_27B_PAIR = ("local_canada", _LOCAL_27B_MODEL) if _LOCAL_27B_MODEL else None
 # The opt-in, on-demand chart gateway has its own fixed local pair. Keeping it
 # out of the general registry also keeps unattended registry inference off Aurora.
 _AURORA_CHART_PAIR: Tuple[str, str] = ("aurora_chart", "qwen3:14b")
@@ -619,6 +621,7 @@ _SAFE_MODELS: Dict[Tuple[str, str], Optional[datetime.date]] = {
     # 没有计费面(None = 无到期概念, 不是「额度未知」): 机器离线时请求在连接层失败 → 下一跳 /
     # LLMChainExhausted, ⛔ 不会落到任何付费端点。数据不出我们自己的机器。
     ("local_canada", "qwen3:8b"): None,
+    **({_LOCAL_27B_PAIR: None} if _LOCAL_27B_PAIR else {}),
     # ══ 2026-10-07 三类账号出局 ════════════════════════════════════
     # 原在此处的 aistore ×3(09-13 真额度到期)、deepseek 官方 ×2(2026-11-15 是自设
     # 复审点, 按量付费)、zhipu glm-4.5-air(无到期日的文本地板)全部删除 ——
@@ -787,6 +790,7 @@ _MINIMAL_SAFE_SET: frozenset = frozenset({
     ("openai", "gpt-6-luna"),
     # 2026-11-03: 本地兜底在 registry 超龄时也必须保留 —— 它是 aliyun 全部欠费/耗尽时唯一还能答的一跳。
     ("local_canada", "qwen3:8b"),
+    *([_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR else []),
     *_ALIYUN_FREE_QUOTA,
     # 2026-10-07: aistore ×3 / deepseek 官方 ×2 / zhipu ×1 随注册表一并删除
     # (复审段见 `_REGISTRY_AUDIT_DATE`)。保留下来的教训(原 deepseek 段, 2026-08-15 实测):
@@ -1781,23 +1785,22 @@ _Q1_B_FALLBACK_ORDER = [
 ]
 
 # 本地四档(档位, 路由 pair, 位置/跳过原因)。都跑在两台 Mac mini 的 ollama 上(不是 GPU 机器), 2026-12-01 只读实测:
-#   27B  Canada mini 有 qwen3.8:27b(冷载 6.4s, 单次 7.1s); Aurora 只有 IQ3 评测量化 pomelox-eval-qwen38-gsq-iq3s(冷载 7.8s, 单次 9.5s)。
-#        但路由器没有任何指向它们的 provider(local_canada 的 bearer 代理只放行 qwen3:8b, aurora_chart 固定 14B)
-#        ⇒ pair=None 跳过; 要启用须改 mini 上代理/新增 provider, 属部署事项, 本任务不做。
+#   27B  Canada mini 16K 变体按 LLM_LOCAL_27B_MODEL 可选启用，只进抽参链。
 #   14B  Aurora mini aurora_chart/qwen3:14b 网关(单次 1.8s)。⛔ 不进任何槽链(Steve 12-01 定: 本地降级链不用 Aurora; 守卫 test_llm_router_aurora_chart 同) ⇒ pair=None 跳过。
 #   8B   Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道, 常驻加载, 单次 0.27s。
 #   4B   两台 mini 的 ollama 里都没有 4B ⇒ 未部署, 跳过。
 # 「可用」不写死, 每次调用时按推理服务信号判: provider 配置缺失(服务地址/token 没配) → empty_api_key 跳过;
 # 网关 429 / 本地并发满 → local_busy 跳过(Aurora 白天还给 F006 用); 连不上 / 超时 / 空输出 → 记错换下一档。
 _Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
-    ("27b", None, "Canada mini qwen3.8:27b 已部署但无路由 provider(代理只放行 8B): 跳过"),
+    ("27b", _LOCAL_27B_PAIR, "Canada mini 16K 变体，仅抽参；未设置 LLM_LOCAL_27B_MODEL 时跳过"),
     ("14b", None, "Aurora 隔离(Steve 12-01 定: 本地降级链不用 Aurora; Aurora 白天给 F006 老板问题和黑湖复核用): 跳过"),
     ("8b", _LOCAL_PAIR, "Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道"),
     ("4b", None, "两台 mini 均无 4B: 未部署, 跳过"),
 ]
 _Q1_LOCAL_LADDER_PAIRS: List[Tuple[str, str]] = [pair for _, pair, _ in _Q1_LOCAL_LADDER if pair is not None]
 # 8B 已在 `_TEXT_TAIL` 绝对置底; 14B 因 Aurora 隔离不进链, 故这里目前为空(保留机制, 将来 14B 放行时只改上表)。
-_Q1_LOCAL_EXTRA = [pair for pair in _Q1_LOCAL_LADDER_PAIRS if pair != _LOCAL_PAIR]
+_Q1_LOCAL_EXTRA = [pair for pair in _Q1_LOCAL_LADDER_PAIRS if pair not in (_LOCAL_PAIR, _LOCAL_27B_PAIR)]
+_Q1_EXTRACTION_LOCAL = ([_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR and _LOCAL_27B_PAIR != _LOCAL_PAIR else []) + _Q1_LOCAL_EXTRA
 
 
 def local_tier_status() -> List[Dict[str, object]]:
@@ -1817,7 +1820,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
     # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
     SLOT.CHAT: _CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
-    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
+    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_EXTRACTION_LOCAL + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
     SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
@@ -2578,20 +2581,24 @@ DEFAULT_CHAIN: List[str] = [
 _LOCAL_ACCOUNT = "local_canada"
 _LOCAL_MAX_INFLIGHT = max(1, int((os.getenv("LLM_LOCAL_MAX_INFLIGHT") or "1").strip() or 1))
 _LOCAL_ATTEMPT_TIMEOUT_S = float((os.getenv("LLM_LOCAL_ATTEMPT_TIMEOUT_S") or "8").strip() or 8)
-_local_inflight = 0
+_LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "12").strip() or 12)
+_local_inflight: Dict[Tuple[str, str], int] = {}
 
 
-def _local_try_acquire() -> bool:
-    global _local_inflight
-    if _local_inflight >= _LOCAL_MAX_INFLIGHT:
+def _local_try_acquire(pair: Tuple[str, str]) -> bool:
+    count = _local_inflight.get(pair, 0)
+    if count >= _LOCAL_MAX_INFLIGHT:
         return False
-    _local_inflight += 1
+    _local_inflight[pair] = count + 1
     return True
 
 
-def _local_release() -> None:
-    global _local_inflight
-    _local_inflight = max(0, _local_inflight - 1)
+def _local_release(pair: Tuple[str, str]) -> None:
+    count = _local_inflight.get(pair, 0)
+    if count <= 1:
+        _local_inflight.pop(pair, None)
+    else:
+        _local_inflight[pair] = count - 1
 
 
 #: 经 ``LLM_EGRESS_PROXY`` 出境的账号(2026-11-12: prod 在国内, 直连这两家 403 / 超时)。
@@ -3153,8 +3160,9 @@ async def _call_chain_attempts(
     # function does NOT re-sort it. _refuse_reason drops expired/unsafe entries so
     # heads auto-switch as grants lapse, without anyone hand-reordering the list.
     errors: List[str] = []
+    chain_started = time.monotonic()
     deadline = (
-        time.monotonic() + total_timeout
+        chain_started + total_timeout
         if total_timeout is not None and total_timeout > 0
         else None
     )
@@ -3165,6 +3173,10 @@ async def _call_chain_attempts(
             errors.append("chain: total_timeout")
             break
         if not model:
+            continue
+        if _LOCAL_27B_PAIR and (account, model) == _LOCAL_27B_PAIR and time.monotonic() - chain_started > _LOCAL_27B_MAX_ELAPSED_S:
+            logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+            errors.append(f"{account}/{model}: skipped_27b_late")
             continue
         # ⛔ Unified billing-safety gate (allowlist ∧ ¬denylist ∧ ¬expired ∧ ¬stale).
         # SAME helper in call_chain_stream so the two paths cannot drift. The router
@@ -3213,7 +3225,7 @@ async def _call_chain_attempts(
         headers = _auth_headers(account, api_key)
         holds_local = False
         if account == _LOCAL_ACCOUNT:
-            if not _local_try_acquire():
+            if not _local_try_acquire((account, model)):
                 logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
                 errors.append(f"{account}/{model}: local_busy")
                 continue
@@ -3394,7 +3406,7 @@ async def _call_chain_attempts(
         finally:
             finish_level_candidate(candidate_usage, accepted=accepted)
             if holds_local:
-                _local_release()
+                _local_release((account, model))
 
     raise LLMChainExhausted(slot.value, errors)
 
@@ -4032,7 +4044,7 @@ async def _call_chain_stream_attempts(
         client = _client_for(account)
         holds_local = False
         if account == _LOCAL_ACCOUNT:
-            if not _local_try_acquire():
+            if not _local_try_acquire((account, model)):
                 errors.append(f"{account}/{model}: local_busy")
                 continue
             holds_local = True
@@ -4299,7 +4311,7 @@ async def _call_chain_stream_attempts(
             continue
         finally:
             if holds_local:
-                _local_release()
+                _local_release((account, model))
 
     raise RuntimeError(
         f"[llm_router_stream] All providers exhausted for {slot.value}: {'; '.join(errors)}"

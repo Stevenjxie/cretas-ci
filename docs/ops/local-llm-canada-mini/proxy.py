@@ -3,7 +3,10 @@
 
   client (47, through the reverse tunnel) -> 127.0.0.1:11500 -> ollama 127.0.0.1:11434
 
-Only POST /v1/chat/completions and GET /v1/models are forwarded; only MODEL is accepted.
+Only POST /v1/chat/completions and GET /v1/models are forwarded. Optional comma-separated
+CRETAS_LLM_EXTRA_MODELS enables extra models; CRETAS_LLM_EXTRA_KEEP_ALIVE defaults to 30m.
+Rollback: unset both environment variables and restart the launchd service; optionally run
+`ollama rm qwen3.8:27b-cretas16k` to remove the extra model.
 Every chat request gets reasoning_effort=none (qwen3 otherwise spends the budget on hidden
 thinking and returns empty content) and has cloud-only fields dropped. A background thread
 keeps the model resident (keep_alive=-1) and re-warms it if ollama restarted.
@@ -20,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LISTEN = ("127.0.0.1", 11500)
 OLLAMA = ("127.0.0.1", 11434)
 MODEL = os.environ.get("CRETAS_LLM_MODEL", "qwen3:8b")
+EXTRA_MODELS = tuple(dict.fromkeys(m.strip() for m in os.environ.get("CRETAS_LLM_EXTRA_MODELS", "").split(",") if m.strip() and m.strip() != MODEL))
+EXTRA_KEEP_ALIVE = os.environ.get("CRETAS_LLM_EXTRA_KEEP_ALIVE", "30m")
 TOKEN = open(os.path.expanduser("~/cretas-llm/token"), encoding="utf-8").read().strip()
 MAX_BODY = 512 * 1024
 DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "stream_options", "response_format_ext"}
@@ -62,7 +67,7 @@ class H(BaseHTTPRequestHandler):
         if not self._authed():
             return self._send(401, {"error": "unauthorized"})
         if self.path == "/v1/models":
-            return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model"}]})
+            return self._send(200, {"object": "list", "data": [{"id": model, "object": "model"} for model in (MODEL, *EXTRA_MODELS)]})
         if self.path == "/health":
             return self._send(200, {"ok": True, "model": MODEL})
         self._send(404, {"error": "not_found"})
@@ -79,8 +84,10 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n))
         except Exception:
             return self._send(400, {"error": "bad_json"})
-        if req.get("model") != MODEL:
+        if req.get("model") not in (MODEL, *EXTRA_MODELS):
             return self._send(400, {"error": "model_not_served", "served": MODEL})
+        if req.get("model") in EXTRA_MODELS:
+            req.setdefault("keep_alive", EXTRA_KEEP_ALIVE)
         for k in DROP:
             req.pop(k, None)
         req.setdefault("reasoning_effort", "none")
