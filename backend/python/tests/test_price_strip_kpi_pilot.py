@@ -677,10 +677,23 @@ def test_endpoint_procurement_admin_vs_warehouse(monkeypatch, fastapi_client):
     admin_r = fastapi_client.get(
         "/api/mobile/F001/smart-bi/analysis/procurement",
         params={"startDate": "2026-05-01", "endDate": "2026-05-12"},
-        headers=_auth("finance_manager"),
+        headers=_auth("factory_super_admin"),
     )
     assert admin_r.status_code == 200, admin_r.text
     assert admin_r.json()["data"]["purchaseCost"] == 20000
+
+    # B624 (Steve 12-08): finance_manager has analytics + the generic price grant, but purchase prices
+    # now follow the purchase-price default list (procurement_manager / factory_super_admin /
+    # platform_admin), so finance gets the projected procurement analysis.
+    _patch_async(monkeypatch, analysis_procurement, "_get_procurement_analysis",
+                 make_payload())
+    finance_r = fastapi_client.get(
+        "/api/mobile/F001/smart-bi/analysis/procurement",
+        params={"startDate": "2026-05-01", "endDate": "2026-05-12"},
+        headers=_auth("finance_manager"),
+    )
+    assert finance_r.status_code == 200, finance_r.text
+    assert "20000" not in finance_r.text
 
     _patch_async(monkeypatch, analysis_procurement, "_get_procurement_analysis",
                  make_payload())
@@ -689,10 +702,14 @@ def test_endpoint_procurement_admin_vs_warehouse(monkeypatch, fastapi_client):
         params={"startDate": "2026-05-01", "endDate": "2026-05-12"},
         headers=_auth("viewer"),
     )
+    assert warehouse_r.status_code == 200, warehouse_r.text
     body = warehouse_r.json()
-    assert body["data"]["kpiCards"][0]["rawValue"] is None
-    assert body["data"]["purchaseCost"] is None
-    assert body["data"]["supplierCount"] == 12
+    # B624: roles outside the purchase-price list get the strict projection (price cards dropped or nulled).
+    assert all(card.get("rawValue") is None for card in body["data"]["kpiCards"])
+    assert body["data"].get("purchaseCost") is None
+    assert "20000" not in warehouse_r.text
+    assert body["data"]["supplierCount"] == 12  # non-amount field survives the projection
+    assert body["data"]["amountsHidden"] is True
 
 
 # ── dashboard_composite (executive) ───────────────────────────────────────

@@ -333,15 +333,43 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     policy.allowed = True
     priced = await call(client, route)
     body = priced.json()
-    # Exactly the object the route built before this projection existed (this role passes the older role strip).
-    assert (body["data"] if "success" in body else body) == json.loads(json.dumps(facts()))
-    assert "amountsHidden" not in priced.text
+    if route[1].endswith("/analysis/procurement"):
+        # B624 (Steve 12-08): purchase prices follow the purchase-price default list (procurement_manager /
+        # factory_super_admin / platform_admin), not the generic price grant. production_manager holds the
+        # generic grant but still gets the fully projected procurement analysis. The purchase-price-role
+        # positive side is covered by tests/test_analysis_procurement_pilot.py.
+        assert_clean(priced.text)
+    else:
+        # Exactly the object the route built before this projection existed (this role passes the older role strip).
+        assert (body["data"] if "success" in body else body) == json.loads(json.dumps(facts()))
+        assert "amountsHidden" not in priced.text
 
     policy.allowed = False
     assert_clean((await call(client, route)).text)
     policy.allowed, policy.available = True, False
     assert_clean((await call(client, route)).text)
     assert policy.calls == 4
+
+
+@pytest.mark.parametrize("role", ["finance_manager", "sales_manager", "production_manager", "factory_super_admin"])
+async def test_unified_procurement_uses_purchase_price_role_without_restricting_sales(entry, role):
+    client, policy, monkeypatch = entry
+    policy.allowed = True
+    policy.identity["role"] = role
+
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    response = await client.get(f"{BASE}/dashboard", headers=headers(role=role))
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["sales"]["grandTotal"] == 98765
+    if role == "factory_super_admin":
+        assert data["procurement"] == json.loads(json.dumps(facts()))
+    else:
+        assert_clean(json.dumps(data["procurement"]))
+        assert data["procurement"]["orderCount"] == 45
 
 
 @pytest.mark.parametrize("name", ["alerts", "recommendations"])

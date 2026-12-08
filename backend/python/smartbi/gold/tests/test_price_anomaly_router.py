@@ -155,6 +155,19 @@ def test_detect_strips_money_for_non_price_role(patch_pool, monkeypatch):
     assert a["deltaPct"] == 36.36      # rate, not absolute amount → visible
 
 
+@pytest.mark.parametrize("role", ["finance_manager", "sales_manager"])
+def test_detect_hides_purchase_prices_for_general_price_roles(role, patch_pool, monkeypatch):
+    async def fake_detect(pool, factory_id, **kw):
+        return [dict(_SAMPLE_ANOMALY)]
+
+    import smartbi.gold.price_anomaly as mod
+    monkeypatch.setattr(mod, "detect_price_anomalies", fake_detect)
+    data = TestClient(_make_app(role=role)).get("/api/smartbi/gold/price-anomaly/detect").json()["data"][0]
+    assert data["oldPrice"] is None
+    assert data["newPrice"] is None
+    assert data["trailingAvg"] is None
+
+
 def test_detect_visible_for_price_role(patch_pool, monkeypatch):
     async def fake_detect(pool, factory_id, trailing_n=3, epsilon_pct=5.0, **kw):
         return [dict(_SAMPLE_ANOMALY)]

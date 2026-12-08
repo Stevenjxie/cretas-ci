@@ -405,6 +405,9 @@ public class SmartBIDashboardController {
             dashboard.setSales(DashboardInsightProjection.restrict(dashboard.getSales()));
             return dashboard;
         }
+        if (insightPrices == null || !insightPrices.currentPurchase(factoryId)) {
+            dashboard.setProcurement(DashboardPriceProjection.restrict(dashboard.getProcurement()));
+        }
         return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
     }
 

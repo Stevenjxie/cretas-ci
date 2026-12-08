@@ -114,9 +114,9 @@ public class FactoryConfigAgentTool extends AbstractBusinessTool {
                 "description", "仅 update_wip_overflow 时填写用户明确给出的选择：开启 true，关闭 false；用户没说就不填，不得替用户选择。"));
         properties.put("permissionCode", Map.of("type", "string",
                 "enum", List.of("customer:name:view_all", "shipment:pending:view_all",
-                        "finance:statement_amount:view", "finance:ar_ap_amount:view", "procurement:price:view"),
+                        "finance:statement_amount:view", "finance:ar_ap_amount:view", "procurement:price:view", "procurement:purchase_price:view"),
                 "description", "仅按人授权时填写：customer:name:view_all 看范围外客户名，shipment:pending:view_all 看全厂待发货，"
-                        + "finance:statement_amount:view 三表金额，finance:ar_ap_amount:view 应收应付金额，procurement:price:view 采购价。"));
+                        + "finance:statement_amount:view 三表金额，finance:ar_ap_amount:view 应收应付金额，procurement:price:view 通用金额，procurement:purchase_price:view 采购单价可见岗位。"));
         properties.put("grantOperation", Map.of("type", "string", "enum", List.of("ADD", "REMOVE", "REPLACE"),
                 "description", "仅按人授权时填写：ADD 开通，REMOVE 关闭，REPLACE 用给出的名单整体替换。"));
         properties.put("grantUserIds", Map.of("type", "string",

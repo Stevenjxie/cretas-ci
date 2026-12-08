@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.purchase;
 
 import com.cretas.aims.client.GoldFinanceClient;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitive;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
 
 /**
  * Unit tests for {@link SupplierPriceAlertTool} (邓总 供应商价格预警, 复用 #53).
@@ -91,7 +94,10 @@ class SupplierPriceAlertToolTest {
         when(gold.fetchPriceAnomalies(eq(FACTORY_ID), eq("days"), eq(90), anyDouble()))
                 .thenReturn(List.of(anomaly("洗洁精", "鑫农", "UP", 32.4, 150.0, 113.33, "MEDIUM", 1)));
 
-        Map<String, Object> result = tool.doExecute(FACTORY_ID, new HashMap<>(), new HashMap<>());
+        var priceView = mock(PriceFieldResponseAdvice.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", priceView);
+        when(priceView.showsSpec(42L, PriceSensitive.PURCHASE_PRICE)).thenReturn(true);
+        Map<String, Object> result = tool.doExecute(FACTORY_ID, new HashMap<>(), Map.of("userId", 42L));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> alerts = (List<Map<String, Object>>) result.get("alerts");
@@ -106,6 +112,9 @@ class SupplierPriceAlertToolTest {
         // absolute prices visible (mock simulates a price-view role response)
         assertThat(row).containsEntry("最新单价", 150.0);
         assertThat(row).containsEntry("90天均价", 113.33);
+        @SuppressWarnings("unchecked")
+        var denied = (List<Map<String, Object>>) tool.doExecute(FACTORY_ID, new HashMap<>(), Map.of()).get("alerts");
+        assertThat(denied.get(0)).doesNotContainKeys("最新单价", "90天均价");
         // message carries supplier + ingredient + pct + suggestion
         String msg = result.get("message").toString();
         assertThat(msg).contains("鑫农").contains("洗洁精").contains("32.4%");

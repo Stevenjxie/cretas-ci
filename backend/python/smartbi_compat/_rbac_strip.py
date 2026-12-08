@@ -57,6 +57,10 @@ PRICE_VIEW_ROLES: frozenset[str] = frozenset({
 })
 
 
+# 与 Java procurement:purchase_price:view 默认一致；工厂放宽或按人授权暂不同步（只会更严，不会泄露）。
+PURCHASE_PRICE_ROLES = frozenset({"procurement_manager", "factory_super_admin", "platform_admin"})
+
+
 # ──────────────────────────────────────────────────────────────────────────
 # Money detection patterns
 #

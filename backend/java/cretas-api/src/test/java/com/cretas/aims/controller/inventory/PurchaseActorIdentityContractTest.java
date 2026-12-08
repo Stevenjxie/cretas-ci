@@ -32,6 +32,7 @@ class PurchaseActorIdentityContractTest {
         when(users.findByIdAndFactoryId(42L, "OWN")).thenReturn(Optional.of(granted));
         when(users.findByIdAndFactoryId(42L, "DENIED")).thenReturn(Optional.of(denied));
         when(permissions.hasConfiguredPermission(eq(granted), anyString(), anySet())).thenReturn(true);
+        when(permissions.hasPermission(granted, "procurement:purchase_price:view")).thenReturn(true);
         var request = new MockHttpServletRequest(); request.setAttribute("userId", 42L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         try {

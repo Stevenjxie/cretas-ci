@@ -26,10 +26,11 @@ class ThresholdRoleListValidationContractTest {
     @Test
     @DisplayName("所有接收人 / 权限名单 key 都在校验范围内; 其它 key 不受影响")
     void everyRoleListKeyIsCovered() {
-        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(20) // 集成 11-30: + 应收应付金额(ar_ap) + 采购价(B382); SEC-PERSON-GRANT-1202: + 客户名 / 待发全厂
+        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(21)
                 .contains(ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
                         ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
                         ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,
+                        ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
                         ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
                         ThresholdKeys.SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL);
         for (String key : ThresholdKeys.ROLE_LIST_KEYS) {

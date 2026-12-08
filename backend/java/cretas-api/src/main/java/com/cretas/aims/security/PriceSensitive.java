@@ -76,6 +76,9 @@ public @interface PriceSensitive {
      */
     String PURCHASE = "procurement:read";
 
+    /** Independent purchase-order price context, resolved through the configurable price grant. */
+    String PURCHASE_PRICE = "purchase-price-context";
+
     /**
      * 采购发票金额: 采购读 <b>或</b> 财务读任一即可见 (财务在收票/三单核对页要看票面金额)。
      * 由采购单价推出来的数 (应开金额、采购单价) 仍标 {@link #PURCHASE}。

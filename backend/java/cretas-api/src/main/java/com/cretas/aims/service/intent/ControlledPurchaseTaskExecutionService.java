@@ -352,8 +352,7 @@ public class ControlledPurchaseTaskExecutionService {
         Authorized current = timer == null ? identity(factoryId) : identity(factoryId, timer.current(entityManager));
         var principal = current.principal();
         if (principal == null) throw denied("当前授权不可用");
-        if (!principal.principal().permissions().contains("procurement:read_write")
-                || !Boolean.TRUE.equals(principal.executionContext().get("canViewPurchasePrices"))) throw denied("缺少当前采购写入或价格权限");
+        if (!principal.principal().permissions().contains("procurement:read_write")) throw denied("缺少当前采购写入权限");
         if (!tools.getObject().isToolEnabledForFactory(factoryId, PurchaseTaskGrantService.CANONICAL_TOOL)) throw denied("采购工具已停用");
         String role = principal.principal().roles().iterator().next();
         if (FrontlineAiWriteGrantService.isFrontline(role)

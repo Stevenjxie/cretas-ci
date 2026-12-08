@@ -162,3 +162,21 @@ def test_missing_factory_context_returns_error(monkeypatch):
     resp = client.get("/api/smartbi/gold/supplier-price/latest")
     assert resp.json()["success"] is False
     assert "factory" in resp.json()["message"]
+
+
+@pytest.mark.parametrize("role,visible", [("finance_manager", False), ("sales_manager", False), ("procurement_manager", True)])
+@pytest.mark.parametrize("endpoint", ["trend?ingredient=pork", "latest"])
+def test_purchase_price_defaults_on_read_endpoints(patch_pool, monkeypatch, role, visible, endpoint):
+    import smartbi.gold.supplier_price_etl as etl
+
+    async def fake_rows(*args, **kwargs):
+        return [{"unitPrice": 12.5, "lineAmount": 125.0, "quantity": 10}]
+
+    monkeypatch.setattr(etl, "get_supplier_price_trend", fake_rows)
+    monkeypatch.setattr(etl, "get_latest_ingredient_prices", fake_rows)
+    response = TestClient(_make_app(role=role)).get("/api/smartbi/gold/supplier-price/" + endpoint)
+    assert response.status_code == 200
+    row = response.json()["data"][0]
+    assert row["unitPrice"] == (12.5 if visible else None)
+    assert row["lineAmount"] == (125.0 if visible else None)
+    assert row["quantity"] == 10

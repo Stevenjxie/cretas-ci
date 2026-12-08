@@ -25,8 +25,8 @@ from smartbi_compat.api.analysis_finance import (  # noqa: E402
     _utc_now_iso,
 )
 from smartbi_compat._rbac_role import require_analytics_read  # noqa: E402
-from smartbi.services.dashboard_price_projection import price_projected_route  # noqa: E402
-from smartbi_compat._rbac_strip import strip_price_for_role  # noqa: E402
+from smartbi.services.dashboard_price_projection import price_projected_route, restrict  # noqa: E402
+from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES  # noqa: E402
 from smartbi_compat.auth import AuthContext  # noqa: E402
 from smartbi_compat.schema_compat import wrap_response  # noqa: E402
 # Java HashMap iter-order helpers (extracted to shared module per task #22 —
@@ -1216,4 +1216,4 @@ async def get_procurement_analysis(
 ) -> dict:
     """Mirror Java SmartBIAnalysisController.getProcurementAnalysis (line 452-486)."""
     result = await _get_procurement_analysis(factory_id, startDate, endDate, analysisType)
-    return wrap_response(strip_price_for_role(result, auth.role))
+    return wrap_response(result if auth.role in PURCHASE_PRICE_ROLES else restrict(result))

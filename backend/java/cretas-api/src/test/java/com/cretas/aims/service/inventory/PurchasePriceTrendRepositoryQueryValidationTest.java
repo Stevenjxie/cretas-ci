@@ -119,6 +119,7 @@ class PurchasePriceTrendRepositoryQueryValidationTest extends TradeJpaQueryTestS
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(em.find(User.class, userId), "procurement:read",
                 java.util.Set.of(role))).thenReturn(true);
+        when(permissions.hasPermission(em.find(User.class, userId), "procurement:purchase_price:view")).thenReturn(true);
         var controller = new PurchaseController(null, null, null, permissions, users, null, null);
         ReflectionTestUtils.setField(controller, "businessRowScope", scope.scope());
         ReflectionTestUtils.setField(controller, "priceTrendService", svc);
