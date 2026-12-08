@@ -475,6 +475,8 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void listSummaryPurchaseAmountsFollowPurchasePriceGrant() throws Exception {
+        assertThat(summaryAmount(DEPT_ADMIN, "purchaseOrder")).isNull();
+        assertThat(summaryAmount(DEPT_ADMIN, "returnOrder")).isNull();
         assertThat(summaryAmount(SALES, "purchaseOrder")).isNull();          // 名单里, 配置无采购读
         assertThat(summaryCount(SALES, "purchaseOrder")).isEqualTo(3);       // 非金额统计照给
         assertThat(summaryAmount(PROCUREMENT, "purchaseOrder")).isEqualByComparingTo("450.00");

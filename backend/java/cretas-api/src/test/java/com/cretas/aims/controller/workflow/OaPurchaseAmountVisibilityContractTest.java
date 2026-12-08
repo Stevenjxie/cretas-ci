@@ -128,6 +128,28 @@ class OaPurchaseAmountVisibilityContractTest {
         assertThat(summary).contains("含税¥847.50");
     }
 
+    @Test
+    void copiedDepartmentAdminWithProcurementReadCannotSeeAmounts() {
+        var page = workflowEngine.findCopiedTo(F, 7L, "sales_manager", PageRequest.of(0, 20));
+        sales.setRoleCode("department_admin");
+        when(workflowEngine.findCopiedTo(eq(F), eq(7L), eq("department_admin"), any(Pageable.class)))
+                .thenReturn(page);
+        when(permissionService.hasPermission(sales, "procurement:purchase_price:view")).thenReturn(false);
+        String summary = only(controller.getCopied(F, AUTH, 1, 20)).getBusinessSummary();
+        assertThat(summary).contains("PO-S512-1").doesNotContain("750").doesNotContain("847.50");
+    }
+
+    @Test
+    void copiedProcurementManagerCanSeeAmounts() {
+        var page = workflowEngine.findCopiedTo(F, 7L, "sales_manager", PageRequest.of(0, 20));
+        sales.setRoleCode("procurement_manager");
+        when(workflowEngine.findCopiedTo(eq(F), eq(7L), eq("procurement_manager"), any(Pageable.class)))
+                .thenReturn(page);
+        when(permissionService.hasPermission(sales, "procurement:purchase_price:view")).thenReturn(true);
+        String summary = only(controller.getCopied(F, AUTH, 1, 20)).getBusinessSummary();
+        assertThat(summary).contains("含税¥847.50").contains("未税¥750.00");
+    }
+
     private static WorkflowInstancePendingDTO only(ApiResponse<PageResponse<WorkflowInstancePendingDTO>> resp) {
         List<WorkflowInstancePendingDTO> content = resp.getData().getContent();
         assertThat(content).hasSize(1);
