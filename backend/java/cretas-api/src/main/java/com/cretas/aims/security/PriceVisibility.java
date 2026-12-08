@@ -36,11 +36,8 @@ public class PriceVisibility {
 
     /** 采购 / 销售 / 财务读走配置判定, 其它权限码照常 hasPermission。 */
     private boolean check(User user, String code) {
-        if (PriceSensitive.PURCHASE_PRICE.equals(code)) {
+        if (PriceSensitive.PURCHASE_PRICE.equals(code) || PriceSensitive.PURCHASE.equals(code)) {
             return permissionService.hasPermission(user, "procurement:purchase_price:view");
-        }
-        if ("procurement:read".equals(code)) {
-            return permissionService.hasConfiguredPermission(user, code, PROCUREMENT_FALLBACK_ROLES);
         }
         if (PriceSensitive.FINANCE.equals(code)) {
             return permissionService.hasConfiguredPermission(user, code, FINANCE_FALLBACK_ROLES);
@@ -54,6 +51,15 @@ public class PriceVisibility {
     public boolean canView(User user, String spec) {
         if (user == null || spec == null || spec.isBlank()) {
             return false;
+        }
+        // Preserve the existing finance-approval exception, including its procurement branch.
+        if (PriceSensitive.PURCHASE_OR_FINANCE.equals(spec)) {
+            try {
+                if (permissionService.hasConfiguredPermission(user, "procurement:read", PROCUREMENT_FALLBACK_ROLES)) return true;
+            } catch (Exception e) {
+                log.warn("PriceVisibility: approval permission check failed userId={}, masking", user.getId());
+            }
+            return canView(user, PriceSensitive.FINANCE);
         }
         for (String code : spec.split("\\|")) {
             String trimmed = code.trim();
@@ -70,7 +76,7 @@ public class PriceVisibility {
         return false;
     }
 
-    /** 采购价 / 采购金额是否可见: 只看配置的 procurement 读权限。 */
+    /** 采购价 / 采购金额使用独立可配置的采购价格权限。 */
     public boolean canViewPurchasePrices(User user) {
         return canView(user, PriceSensitive.PURCHASE);
     }

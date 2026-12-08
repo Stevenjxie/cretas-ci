@@ -156,8 +156,8 @@ public class SupplierPriceAlertTool extends AbstractBusinessTool {
             String direction = str(a.get("direction"), "UP");
             String risk = str(a.get("riskLevel"), "MEDIUM");
             Double deltaPct = num(a.get("deltaPct"));
-            boolean canViewPurchasePrices = context != null
-                    && Boolean.TRUE.equals(context.get("canViewPurchasePrices"));
+            boolean canViewPurchasePrices = context != null && replyShowsPriceSpec(context,
+                    com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
             Object newPrice = canViewPurchasePrices ? a.get("newPrice") : null;
             Object trailingAvg = canViewPurchasePrices ? a.get("trailingAvg") : null;
             Object unit = a.get("unit");

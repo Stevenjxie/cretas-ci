@@ -117,14 +117,6 @@ public final class PriceSensitiveContext {
         };
     }
 
-    static Scope scopedPurchasePriceForTool() {
-        var previous = TOOL_VISIBILITY.get();
-        if (previous == null) return () -> {};
-        TOOL_VISIBILITY.set(spec -> previous.test(PriceSensitive.PURCHASE.equals(spec)
-                ? PriceSensitive.PURCHASE_PRICE : spec));
-        return () -> TOOL_VISIBILITY.set(previous);
-    }
-
     static boolean hasOuterPriceScope() {
         return HIDE_PRICES.get() != null || HIDDEN_SPECS.get() != null;
     }
