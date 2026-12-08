@@ -37,7 +37,7 @@ public class PriceVisibility {
     /** 采购 / 销售 / 财务读走配置判定, 其它权限码照常 hasPermission。 */
     private boolean check(User user, String code) {
         if (PriceSensitive.PURCHASE_PRICE.equals(code)) {
-            return permissionService.hasPermission(user, "procurement:price:view");
+            return permissionService.hasPermission(user, "procurement:purchase_price:view");
         }
         if ("procurement:read".equals(code)) {
             return permissionService.hasConfiguredPermission(user, code, PROCUREMENT_FALLBACK_ROLES);

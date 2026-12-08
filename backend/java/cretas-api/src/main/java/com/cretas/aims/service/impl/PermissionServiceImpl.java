@@ -694,6 +694,9 @@ public class PermissionServiceImpl implements PermissionService {
                     com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,
                     PRICE_VIEW_ROLES.stream().map(Enum::name).sorted()
                             .collect(java.util.stream.Collectors.joining(",")))),
+            Map.entry("procurement:purchase_price:view", new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
+                    "procurement_manager")),
             // SEC-PERSON-GRANT-1202 (Steve 12-01 Q2/Q3): 默认只有厂长 (空名单), 可按岗位或按人放开
             Map.entry(CUSTOMER_NAME_VIEW_ALL_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL, "")),

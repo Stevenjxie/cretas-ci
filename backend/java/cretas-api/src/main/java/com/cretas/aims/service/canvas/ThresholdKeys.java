@@ -90,6 +90,8 @@ public final class ThresholdKeys {
      * 配成空串 = 只有厂长。登记为闸门类 key: 直接改库撤权最迟 10 秒生效, 不等 5 分钟。
      */
     public static final String PROCUREMENT_PERMISSION_PRICE_VIEW = "procurement.permission.price_view";
+    /** 采购单价可见岗位；默认采购经理，厂长恒有，可按岗位及人员授权。 */
+    public static final String PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW = "procurement.permission.purchase_price_view";
     /** 信用特批 (超信用额度被拦截时放行) 的岗位 → 默认只有厂长 (空) */
     public static final String CREDIT_PERMISSION_OVERRIDE = "credit.permission.override";
     /**
@@ -471,6 +473,7 @@ public final class ThresholdKeys {
             FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
             FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
             PROCUREMENT_PERMISSION_PRICE_VIEW,
+            PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
             CREDIT_PERMISSION_OVERRIDE,
             SALES_ORDER_CANCEL_AFTER_APPROVAL,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
@@ -490,6 +493,7 @@ public final class ThresholdKeys {
             FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
             FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
             PROCUREMENT_PERMISSION_PRICE_VIEW,
+            PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
             CREDIT_PERMISSION_OVERRIDE,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
             INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
@@ -599,6 +603,7 @@ public final class ThresholdKeys {
             FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
             FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
             PROCUREMENT_PERMISSION_PRICE_VIEW,
+            PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
             SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
             SALES_PERMISSION_SHIPMENT_PENDING_VIEW_ALL);
 

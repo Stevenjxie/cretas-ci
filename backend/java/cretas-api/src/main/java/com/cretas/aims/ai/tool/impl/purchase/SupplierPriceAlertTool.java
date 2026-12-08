@@ -156,8 +156,10 @@ public class SupplierPriceAlertTool extends AbstractBusinessTool {
             String direction = str(a.get("direction"), "UP");
             String risk = str(a.get("riskLevel"), "MEDIUM");
             Double deltaPct = num(a.get("deltaPct"));
-            Object newPrice = a.get("newPrice");   // null when RBAC-stripped
-            Object trailingAvg = a.get("trailingAvg");
+            boolean canViewPurchasePrices = context != null
+                    && Boolean.TRUE.equals(context.get("canViewPurchasePrices"));
+            Object newPrice = canViewPurchasePrices ? a.get("newPrice") : null;
+            Object trailingAvg = canViewPurchasePrices ? a.get("trailingAvg") : null;
             Object unit = a.get("unit");
             boolean high = "HIGH".equals(risk);
             if (high) highCount++;
