@@ -101,10 +101,10 @@ async def entry(monkeypatch):
 
     def check(request):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
+        policy.calls += 1
         params = dict(request.url.params)
         spec = params.pop("spec", "SALES_OR_FINANCE")
         assert params == policy.identity  # the signed identity
-        policy.calls += 1
         return httpx.Response(200 if policy.available else 503,
                               headers={"X-Insight-Price-Spec": "PURCHASE"} if spec == "PURCHASE" and policy.purchase_ack else {},
                               json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
@@ -352,7 +352,7 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     assert_clean((await call(client, route)).text)
     policy.allowed, policy.available = True, False
     assert_clean((await call(client, route)).text)
-    assert policy.calls == (8 if route[1].endswith("/smart-bi/dashboard") else 4)
+    assert policy.calls == 4
 
 
 @pytest.mark.parametrize("role,sales,purchase,available", [
@@ -392,6 +392,19 @@ async def test_unified_purchase_and_sales_policies(entry, role, sales, purchase,
         assert data["procurement"]["orderCount"] == 45
         assert "363724.98" not in json.dumps(data["procurement"])
     assert data.get("amountsHidden", False) == (not sales or not purchase or not available)
+
+
+async def test_platform_purchase_still_requires_java_decision(entry):
+    client, policy, monkeypatch = entry
+    policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    data = (await client.get(f"/api/mobile/{PLATFORM_NAMESPACE}/smart-bi/dashboard", headers=platform_headers())).json()["data"]
+    assert policy.calls == 1
+    assert data["sales"]["grandTotal"] == 98765
+    assert_clean(json.dumps(data["procurement"]))
+    assert data["amountsHidden"] is True
 
 
 async def test_purchase_denied_when_old_java_does_not_acknowledge_spec(entry):
