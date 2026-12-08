@@ -49,6 +49,7 @@ class PurchasePriceRealEntryContractTest {
         when(users.findByIdAndFactoryId(42L, FACTORY)).thenReturn(Optional.of(user));
         when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
         when(permissions.hasConfiguredPermission(eq(user), anyString(), anySet())).thenReturn(true);
+        when(permissions.hasPermission(user, "procurement:purchase_price:view")).thenReturn(true);
         when(purchase.getOrderPriceComparison(FACTORY, "PO-1")).thenReturn(List.of(
                 MaterialPriceComparisonDTO.builder().currentPrice(new BigDecimal("12.34")).build()));
         var auth = new JwtAuthInterceptor();
