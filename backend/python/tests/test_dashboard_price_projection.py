@@ -333,9 +333,16 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     policy.allowed = True
     priced = await call(client, route)
     body = priced.json()
-    # Exactly the object the route built before this projection existed (this role passes the older role strip).
-    assert (body["data"] if "success" in body else body) == json.loads(json.dumps(facts()))
-    assert "amountsHidden" not in priced.text
+    if route[1].endswith("/analysis/procurement"):
+        # B624 (Steve 12-08): purchase prices follow the purchase-price default list (procurement_manager /
+        # factory_super_admin / platform_admin), not the generic price grant. production_manager holds the
+        # generic grant but still gets the fully projected procurement analysis. The purchase-price-role
+        # positive side is covered by tests/test_analysis_procurement_pilot.py.
+        assert_clean(priced.text)
+    else:
+        # Exactly the object the route built before this projection existed (this role passes the older role strip).
+        assert (body["data"] if "success" in body else body) == json.loads(json.dumps(facts()))
+        assert "amountsHidden" not in priced.text
 
     policy.allowed = False
     assert_clean((await call(client, route)).text)
