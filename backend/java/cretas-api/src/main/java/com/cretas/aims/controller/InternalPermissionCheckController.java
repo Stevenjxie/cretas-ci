@@ -59,13 +59,14 @@ public class InternalPermissionCheckController {
     @GetMapping("/insight-price-view")
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> insightPriceView(
             @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role,
-            @RequestParam(defaultValue = "SALES_OR_FINANCE") String spec) {
-        String permission = switch (spec) {
+            @RequestParam(required = false) String spec) {
+        String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
             case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
             case "PURCHASE" -> PriceSensitive.PURCHASE;
             default -> null;
         };
         if (permission == null) return ResponseEntity.badRequest().build();
-        return ResponseEntity.ok(ApiResponse.success(Map.of("allowed", insightPrices.check(factoryId, userId, role, permission))));
+        return ResponseEntity.ok().header("X-Insight-Price-Spec", spec == null ? "SALES_OR_FINANCE" : spec)
+                .body(ApiResponse.success(Map.of("allowed", insightPrices.check(factoryId, userId, role, permission))));
     }
 }

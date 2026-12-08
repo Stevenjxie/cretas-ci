@@ -477,18 +477,42 @@ class PurchasePriceVisibilityConfigContractTest {
             var defaultResult = internal.perform(base).andReturn().getResponse();
             var explicit = internal.perform(get(path).param("factoryId", F).param("userId", entry.getKey().toString())
                     .param("role", entry.getValue()).param("spec", "SALES_OR_FINANCE")).andReturn().getResponse();
-            assertThat(defaultResult.getContentAsString()).isEqualTo(explicit.getContentAsString());
+            assertThat(defaultResult.getStatus()).isEqualTo(200);
+            assertThat(json.readTree(defaultResult.getContentAsString()).path("data").path("allowed"))
+                    .isEqualTo(json.readTree(explicit.getContentAsString()).path("data").path("allowed"));
+            if (entry.getKey() == PROCUREMENT) assertThat(json.readTree(defaultResult.getContentAsString()).path("data").path("allowed").asBoolean()).isFalse();
             var purchase = internal.perform(get(path).param("factoryId", F).param("userId", entry.getKey().toString())
                     .param("role", entry.getValue()).param("spec", "PURCHASE")).andReturn().getResponse();
+            assertThat(purchase.getHeader("X-Insight-Price-Spec")).isEqualTo("PURCHASE");
             assertThat(json.readTree(purchase.getContentAsString()).path("data").path("allowed").asBoolean())
                     .isEqualTo(entry.getKey() != CASHIER);
         }
+        user(88L, F, "cashier");
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        var row = new com.cretas.aims.entity.canvas.FactoryThreshold();
+        row.setFactoryId(F);
+        row.setThresholdValue(Long.toString(CASHIER));
+        String key = com.cretas.aims.service.canvas.ThresholdKeys.personalGrantKey(
+                com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW);
+        when(thresholds.resolve(F, key)).thenReturn(Optional.of(row));
+        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull())).thenAnswer(inv -> priceRoles);
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        ReflectionTestUtils.setField(permissions, "userRepository", users);
+        var personallyAllowed = internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
+                .param("role", "cashier").param("spec", "PURCHASE")).andReturn().getResponse();
+        var otherCashier = internal.perform(get(path).param("factoryId", F).param("userId", "88")
+                .param("role", "cashier").param("spec", "PURCHASE")).andReturn().getResponse();
+        assertThat(json.readTree(personallyAllowed.getContentAsString()).path("data").path("allowed").asBoolean()).isTrue();
+        assertThat(json.readTree(otherCashier.getContentAsString()).path("data").path("allowed").asBoolean()).isFalse();
+        when(thresholds.resolve(F, key)).thenReturn(Optional.empty());
         priceRoles = "cashier,procurement_manager";
         var expanded = internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
                 .param("role", "cashier").param("spec", "PURCHASE")).andReturn().getResponse();
         assertThat(json.readTree(expanded.getContentAsString()).path("data").path("allowed").asBoolean()).isTrue();
-        assertThat(internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
-                .param("role", "cashier").param("spec", "finance:read")).andReturn().getResponse().getStatus()).isEqualTo(400);
+        for (String invalid : List.of("finance:read", "")) {
+            assertThat(internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
+                    .param("role", "cashier").param("spec", invalid)).andReturn().getResponse().getStatus()).isEqualTo(400);
+        }
     }
 
     @Test

@@ -133,6 +133,8 @@ async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
                         continue
                     raise
                 response.raise_for_status()
+                if spec == "PURCHASE" and response.headers.get("X-Insight-Price-Spec") != "PURCHASE":
+                    return False
                 body = response.json()
                 return body["success"] is True and body["data"]["allowed"] is True
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:

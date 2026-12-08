@@ -518,9 +518,11 @@ async def get_unified_dashboard(
     platform = platform_reader(request)
     sales_allowed = platform or await amounts_visible(request)
     try:
-        purchase_allowed = platform or await insight_price_visibility.can_view_insight_prices_for_spec(request, "PURCHASE")
+        purchase_allowed = await insight_price_visibility.can_view_insight_prices_for_spec(request, "PURCHASE")
     except Exception:
         purchase_allowed = False
+    from fastapi.encoders import jsonable_encoder
+    data = jsonable_encoder(data)
     procurement = data.get("procurement")
     other = {key: value for key, value in data.items() if key != "procurement"}
     other = strip_price_for_role(other, auth.role)
