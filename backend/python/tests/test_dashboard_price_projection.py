@@ -394,15 +394,28 @@ async def test_unified_purchase_and_sales_policies(entry, role, sales, purchase,
     assert data.get("amountsHidden", False) == (not sales or not purchase or not available)
 
 
-async def test_platform_purchase_still_requires_java_decision(entry):
+async def test_platform_reader_sees_purchase_amounts_without_java_purchase_check(entry):
     client, policy, monkeypatch = entry
     policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
     async def composite(*_args, **_kwargs):
         return {"sales": facts(), "procurement": facts()}
     monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
     data = (await client.get(f"/api/mobile/{PLATFORM_NAMESPACE}/smart-bi/dashboard", headers=platform_headers())).json()["data"]
-    assert policy.calls == 1
+    assert policy.calls == 0
     assert data["sales"]["grandTotal"] == 98765
+    assert data["procurement"]["grandTotal"] == 98765
+    assert "amountsHidden" not in data
+
+
+async def test_factory_token_with_platform_shape_still_needs_java_purchase_decision(entry):
+    client, policy, monkeypatch = entry
+    policy.identity = {**policy.identity, "role": PLATFORM_ROLE}
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    data = (await client.get(f"{BASE}/dashboard", headers=platform_headers(factory=FACTORY))).json()["data"]
+    assert policy.calls == 2
+    assert_clean(json.dumps(data["sales"]))
     assert_clean(json.dumps(data["procurement"]))
     assert data["amountsHidden"] is True
 

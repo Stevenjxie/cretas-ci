@@ -520,8 +520,9 @@ async def get_unified_dashboard(
     from fastapi.encoders import jsonable_encoder
     data = jsonable_encoder(data)
     procurement = data.get("procurement")
-    purchase_allowed = False
-    if procurement is not None:
+    # 平台读者与 Java projectUnified 的平台分支一致：采购板块照常可见（Steve 11-24 / 12-08 裁定）。
+    purchase_allowed = platform
+    if procurement is not None and not platform:
         try:
             purchase_allowed = await insight_price_visibility.can_view_insight_prices_for_spec(request, "PURCHASE")
         except Exception:
