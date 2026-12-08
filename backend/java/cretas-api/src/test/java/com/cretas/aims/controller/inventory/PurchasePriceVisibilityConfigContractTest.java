@@ -466,6 +466,32 @@ class PurchasePriceVisibilityConfigContractTest {
     }
 
     @Test
+    void internalInsightEndpointUsesRequestedConfiguredPricePolicy() throws Exception {
+        var controller = new com.cretas.aims.controller.InternalPermissionCheckController(permissions, users);
+        ReflectionTestUtils.setField(controller, "insightPrices",
+                new com.cretas.aims.security.InsightPriceAccess(users, new PriceVisibility(permissions)));
+        var internal = MockMvcBuilders.standaloneSetup(controller).build();
+        String path = "/api/internal/permissions/insight-price-view";
+        for (var entry : Map.of(PROCUREMENT, "procurement_manager", CASHIER, "cashier", FACTORY_ADMIN, "factory_super_admin").entrySet()) {
+            var base = get(path).param("factoryId", F).param("userId", entry.getKey().toString()).param("role", entry.getValue());
+            var defaultResult = internal.perform(base).andReturn().getResponse();
+            var explicit = internal.perform(get(path).param("factoryId", F).param("userId", entry.getKey().toString())
+                    .param("role", entry.getValue()).param("spec", "SALES_OR_FINANCE")).andReturn().getResponse();
+            assertThat(defaultResult.getContentAsString()).isEqualTo(explicit.getContentAsString());
+            var purchase = internal.perform(get(path).param("factoryId", F).param("userId", entry.getKey().toString())
+                    .param("role", entry.getValue()).param("spec", "PURCHASE")).andReturn().getResponse();
+            assertThat(json.readTree(purchase.getContentAsString()).path("data").path("allowed").asBoolean())
+                    .isEqualTo(entry.getKey() != CASHIER);
+        }
+        priceRoles = "cashier,procurement_manager";
+        var expanded = internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
+                .param("role", "cashier").param("spec", "PURCHASE")).andReturn().getResponse();
+        assertThat(json.readTree(expanded.getContentAsString()).path("data").path("allowed").asBoolean()).isTrue();
+        assertThat(internal.perform(get(path).param("factoryId", F).param("userId", Long.toString(CASHIER))
+                .param("role", "cashier").param("spec", "finance:read")).andReturn().getResponse().getStatus()).isEqualTo(400);
+    }
+
+    @Test
     void purchasePricesFollowIndependentFactoryPriceGrant() throws Exception {
         priceRoles = DEFAULT_PURCHASE_PRICE_ROLES;
         String trend = "/api/mobile/" + F + "/purchase/price-trend";

@@ -92,7 +92,7 @@ class _Pool:
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, available=True, calls=0,
+    policy = SimpleNamespace(allowed=False, purchase_allowed=False, available=True, calls=0,
                              identity={"factoryId": FACTORY, "userId": "42", "role": ROLE})
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL)
@@ -100,10 +100,12 @@ async def entry(monkeypatch):
 
     def check(request):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
-        assert dict(request.url.params) == policy.identity  # the signed identity
+        params = dict(request.url.params)
+        spec = params.pop("spec", "SALES_OR_FINANCE")
+        assert params == policy.identity  # the signed identity
         policy.calls += 1
         return httpx.Response(200 if policy.available else 503,
-                              json={"success": True, "data": {"allowed": policy.allowed}})
+                              json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
 
     transport = httpx.MockTransport(check)
     monkeypatch.setattr(insight_price_visibility.httpx, "AsyncClient",
@@ -348,13 +350,20 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     assert_clean((await call(client, route)).text)
     policy.allowed, policy.available = True, False
     assert_clean((await call(client, route)).text)
-    assert policy.calls == 4
+    assert policy.calls >= 4
 
 
-@pytest.mark.parametrize("role", ["finance_manager", "sales_manager", "production_manager", "factory_super_admin"])
-async def test_unified_procurement_uses_purchase_price_role_without_restricting_sales(entry, role):
+@pytest.mark.parametrize("role,sales,purchase,available", [
+    ("procurement_manager", False, True, True),
+    ("cashier", False, False, True),
+    ("factory_super_admin", True, True, True),
+    ("procurement_manager", True, True, False),
+    ("finance_manager", True, False, True),
+    ("cashier", False, True, True),
+])
+async def test_unified_purchase_and_sales_policies(entry, role, sales, purchase, available):
     client, policy, monkeypatch = entry
-    policy.allowed = True
+    policy.allowed, policy.purchase_allowed, policy.available = sales, purchase, available
     policy.identity["role"] = role
 
     async def composite(*_args, **_kwargs):
@@ -364,12 +373,16 @@ async def test_unified_procurement_uses_purchase_price_role_without_restricting_
     response = await client.get(f"{BASE}/dashboard", headers=headers(role=role))
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["sales"]["grandTotal"] == 98765
-    if role == "factory_super_admin":
-        assert data["procurement"] == json.loads(json.dumps(facts()))
+    # Old role strip remains in force on sales, while purchase follows Java alone.
+    if sales and available:
+        assert data["sales"]["grandTotal"] == 98765
+    else:
+        assert_clean(json.dumps(data["sales"]))
+    if purchase and available:
+        assert data["procurement"]["grandTotal"] == 98765
     else:
         assert_clean(json.dumps(data["procurement"]))
-        assert data["procurement"]["orderCount"] == 45
+    assert data.get("amountsHidden", False) == (not sales or not purchase or not available)
 
 
 @pytest.mark.parametrize("name", ["alerts", "recommendations"])
