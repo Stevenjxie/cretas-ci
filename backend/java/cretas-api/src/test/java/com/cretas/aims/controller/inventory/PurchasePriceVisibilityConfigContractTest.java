@@ -269,13 +269,15 @@ class PurchasePriceVisibilityConfigContractTest {
             fresh.setId("Q1"); fresh.setUnitPrice(new BigDecimal("17.00"));
             return List.of(fresh);
         });
-        var priceList = new com.cretas.aims.entity.inventory.PriceList();
-        priceList.setId("PL1"); priceList.setFactoryId(F); priceList.setPriceType("PURCHASE_PRICE");
-        priceList.setEffectiveFrom(java.time.LocalDate.of(2020, 1, 1));
-        var priceItem = new com.cretas.aims.entity.inventory.PriceListItem();
-        priceItem.setStandardPrice(new BigDecimal("19.00"));
-        priceList.setItems(List.of(priceItem));
-        when(priceLists.findByIdAndFactoryId("PL1", F)).thenReturn(Optional.of(priceList));
+        when(priceLists.findByIdAndFactoryId("PL1", F)).thenAnswer(inv -> {
+            var priceList = new com.cretas.aims.entity.inventory.PriceList();
+            priceList.setId("PL1"); priceList.setFactoryId(F); priceList.setPriceType("PURCHASE_PRICE");
+            priceList.setEffectiveFrom(java.time.LocalDate.of(2020, 1, 1));
+            var priceItem = new com.cretas.aims.entity.inventory.PriceListItem();
+            priceItem.setStandardPrice(new BigDecimal("19.00"));
+            priceList.setItems(new ArrayList<>(List.of(priceItem)));
+            return Optional.of(priceList);
+        });
         when(packagingService.getByMaterialTypeId(anyString(), anyString(), any()))
                 .thenReturn(Optional.of(new MaterialPackagingHierarchyDTO()));
         mvc = MockMvcBuilders.standaloneSetup(
@@ -695,7 +697,8 @@ class PurchasePriceVisibilityConfigContractTest {
         // caller who can enter the shared catalog but cannot view purchase prices.
         grant("department_admin", "sales", "r");
         assertThat(body(DEPT_ADMIN, list, 200).at("/data/items/0/standardPrice").isNull()).isTrue();
-        assertThat(body(PROCUREMENT, list, 200).at("/data/items/0/standardPrice").decimalValue()).isEqualByComparingTo("19.00");
+        JsonNode visibleList = body(PROCUREMENT, list, 200);
+        assertThat(visibleList.at("/data/items/0/standardPrice").decimalValue()).as(visibleList.toString()).isEqualByComparingTo("19.00");
     }
 
     @Test
