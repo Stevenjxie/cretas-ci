@@ -702,11 +702,14 @@ def test_endpoint_procurement_admin_vs_warehouse(monkeypatch, fastapi_client):
         params={"startDate": "2026-05-01", "endDate": "2026-05-12"},
         headers=_auth("viewer"),
     )
+    assert warehouse_r.status_code == 200, warehouse_r.text
     body = warehouse_r.json()
     # B624: roles outside the purchase-price list get the strict projection (price cards dropped or nulled).
     assert all(card.get("rawValue") is None for card in body["data"]["kpiCards"])
     assert body["data"].get("purchaseCost") is None
     assert "20000" not in warehouse_r.text
+    assert body["data"]["supplierCount"] == 12  # non-amount field survives the projection
+    assert body["data"]["amountsHidden"] is True
 
 
 # ── dashboard_composite (executive) ───────────────────────────────────────
