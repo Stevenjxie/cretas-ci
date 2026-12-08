@@ -351,6 +351,27 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     assert policy.calls == 4
 
 
+@pytest.mark.parametrize("role", ["finance_manager", "sales_manager", "production_manager", "factory_super_admin"])
+async def test_unified_procurement_uses_purchase_price_role_without_restricting_sales(entry, role):
+    client, policy, monkeypatch = entry
+    policy.allowed = True
+    policy.identity["role"] = role
+
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    response = await client.get(f"{BASE}/dashboard", headers=headers(role=role))
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["sales"]["grandTotal"] == 98765
+    if role == "factory_super_admin":
+        assert data["procurement"] == json.loads(json.dumps(facts()))
+    else:
+        assert_clean(json.dumps(data["procurement"]))
+        assert data["procurement"]["orderCount"] == 45
+
+
 @pytest.mark.parametrize("name", ["alerts", "recommendations"])
 async def test_money_notes_are_dropped_whole(entry, name):
     client, policy, _ = entry

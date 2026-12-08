@@ -256,9 +256,22 @@ class DashboardPriceProjectionContractTest {
         assertThat(unified.path("finance")).isEqualTo(mapper.readTree(mapper.writeValueAsString(dashboard())));
         assertThat(unified.path("regionRanking").get(0).path("value").decimalValue()).isEqualByComparingTo("2727.45");
         assertThat(unified.path("alerts")).hasSize(2);
-        for (JsonNode node : List.of(custom, executive, unified)) {
+        assertThat(unified.path("procurement").path("amountsHidden").asBoolean()).isTrue();
+        for (JsonNode node : List.of(custom, executive)) {
             assertThat(node.toString()).doesNotContain("amountsHidden");
         }
+    }
+
+    @Test
+    void unifiedProcurementRequiresPurchasePermissionWithoutRestrictingSales() throws Exception {
+        grant("r", "-");
+        JsonNode restricted = mapper.readTree(body(mvc, get(BASE + "/dashboard?period=month"))).path("data");
+        assertThat(restricted.path("sales").toString()).contains("7833.47");
+        assertThat(restricted.path("procurement").toString()).doesNotContain("7833.47");
+        assertThat(restricted.path("procurement").path("amountsHidden").asBoolean()).isTrue();
+        caller = "factory_super_admin";
+        JsonNode admin = mapper.readTree(body(mvc, get(BASE + "/dashboard?period=month"))).path("data");
+        assertThat(admin.path("procurement").toString()).contains("7833.47");
     }
 
     @Test
