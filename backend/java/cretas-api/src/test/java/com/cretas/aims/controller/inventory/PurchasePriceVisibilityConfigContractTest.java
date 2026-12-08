@@ -474,7 +474,7 @@ class PurchasePriceVisibilityConfigContractTest {
     // ─── B1 列表合计 / B2 统计 / B3 只给价格的入口 / B4 采购退货 ──────────────────
 
     @Test
-    void listSummaryPurchaseAmountsFollowProcurementRead() throws Exception {
+    void listSummaryPurchaseAmountsFollowPurchasePriceGrant() throws Exception {
         assertThat(summaryAmount(SALES, "purchaseOrder")).isNull();          // 名单里, 配置无采购读
         assertThat(summaryCount(SALES, "purchaseOrder")).isEqualTo(3);       // 非金额统计照给
         assertThat(summaryAmount(PROCUREMENT, "purchaseOrder")).isEqualByComparingTo("450.00");
@@ -482,6 +482,9 @@ class PurchasePriceVisibilityConfigContractTest {
         assertThat(summaryAmount(SALES, "returnOrder")).isNull();
         assertThat(summaryAmount(PROCUREMENT, "returnOrder")).isEqualByComparingTo("450.00");
         grant("sales_manager", "procurement", "r");
+        assertThat(summaryAmount(SALES, "purchaseOrder")).isNull();
+        assertThat(summaryAmount(SALES, "returnOrder")).isNull();
+        priceRoles = "procurement_manager,sales_manager";
         assertThat(summaryAmount(SALES, "purchaseOrder")).isEqualByComparingTo("450.00");
         assertThat(summaryAmount(SALES, "returnOrder")).isEqualByComparingTo("450.00");
     }
@@ -798,10 +801,13 @@ class PurchasePriceVisibilityConfigContractTest {
                 "pendingReceiptAmount", "20", "pendingInvoiceAmount", "50");
         var payables = Map.of("pendingPayable", "35", "paidAmount", "15");
         JsonNode visible = body(DEPT_ADMIN, url, 200).path("data");
-        assertTradeAmounts(visible, "supplierId", "SUP-1", purchasing, true);
+        assertTradeAmounts(visible, "supplierId", "SUP-1", purchasing, false);
         assertTradeAmounts(visible, "supplierId", "SUP-1", payables, true);
+        priceRoles = "procurement_manager,department_admin";
+        assertTradeAmounts(body(DEPT_ADMIN, url, 200).path("data"), "supplierId", "SUP-1", purchasing, true);
 
         grant("department_admin", "procurement", "-");
+        priceRoles = null;
         JsonNode financeOnly = body(DEPT_ADMIN, url, 200).path("data");
         assertTradeAmounts(financeOnly, "supplierId", "SUP-1", purchasing, false);
         assertTradeAmounts(financeOnly, "supplierId", "SUP-1", payables, true);

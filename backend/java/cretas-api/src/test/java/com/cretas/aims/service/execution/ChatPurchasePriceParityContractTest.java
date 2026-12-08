@@ -86,7 +86,8 @@ class ChatPurchasePriceParityContractTest {
             "sales_manager", Map.of("procurement", "-", "finance", "-"),
             "warehouse_manager", Map.of("procurement", "r", "finance", "-"),
             "viewer", Map.of("procurement", "r", "finance", "-"),
-            "cashier", Map.of("procurement", "r", "finance", "-"));
+            "cashier", Map.of("procurement", "r", "finance", "-"),
+            "department_admin", Map.of("procurement", "r", "finance", "r"));
 
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
             .registerModule(new SimpleModule("PriceSensitiveModule")
@@ -119,7 +120,7 @@ class ChatPurchasePriceParityContractTest {
         });
         long id = 100;
         for (String role : List.of("factory_super_admin", "procurement_manager", "finance_manager",
-                "sales_manager", "warehouse_manager", "viewer", "cashier", "dispatcher", "production_manager")) {
+                "sales_manager", "warehouse_manager", "viewer", "cashier", "dispatcher", "production_manager", "department_admin")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -190,6 +191,31 @@ class ChatPurchasePriceParityContractTest {
     void procurementManagerSeesPurchasePricesInChat() throws Exception {
         assertThat(restSeesTotalAmount("procurement_manager")).isTrue();
         assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"department_admin", "procurement_manager"})
+    void purchaseDetailToolAndRestAgreeOnUnitPrice(String role) throws Exception {
+        var detail = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderDetailTool();
+        ReflectionTestUtils.setField(detail, "purchaseService", purchases);
+        ReflectionTestUtils.setField(detail, "objectMapper", mapper);
+        ReflectionTestUtils.setField(detail, "priceView", advice);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role);
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var userId = com.cretas.aims.utils.SecurityUtils.trustedUserIdScope(actor.id())) {
+            var intent = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_DETAIL")
+                    .intentCategory("PROCUREMENT").intentName("采购详情").toolName("purchase_order_detail").build();
+            var response = dispatch.executeWithTool(detail, F, IntentExecuteRequest.builder()
+                    .userInput("查询采购详情").context(Map.of("orderId", "PO-PARITY-1")).build(),
+                    intent, actor.id(), role, null);
+            assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+            response = ToolReadPriceGuard.beforeSend(response, value -> {});
+            JsonNode chat = writeThroughAdvice(ApiResponse.success(response), role).at("/data/resultData/order/items/0/unitPrice");
+            JsonNode rest = restPo(role).at("/items/0/unitPrice");
+            boolean expectedVisible = role.equals("procurement_manager");
+            assertThat(!rest.isMissingNode() && !rest.isNull()).isEqualTo(expectedVisible);
+            assertThat(!chat.isMissingNode() && !chat.isNull()).isEqualTo(expectedVisible);
+        }
     }
 
     @ParameterizedTest
@@ -404,6 +430,7 @@ class ChatPurchasePriceParityContractTest {
         com.cretas.aims.entity.inventory.PurchaseOrderItem item = new com.cretas.aims.entity.inventory.PurchaseOrderItem();
         item.setMaterialTypeId("MT-1");
         item.setQuantity(new BigDecimal("12"));
+        item.setUnitPrice(new BigDecimal("3.00"));
         item.setUnit("kg");
         item.setPriceUnit("箱");
         item.setQuantityToPriceFactor(new BigDecimal("2"));
