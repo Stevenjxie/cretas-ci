@@ -143,6 +143,8 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         Map<YearMonth, MonthAgg> aggByMonth = new TreeMap<>();
         int totalItemsInWindow = 0;
         int itemsWithoutPrice = 0;
+        PurchaseOrder latestOrder = null;
+        PurchaseOrderItem latestItem = null;
 
         for (PurchaseOrderItem item : allItems) {
             Optional<PurchaseOrder> poOpt = purchaseOrderRepository.findById(item.getPurchaseOrderId());
@@ -151,6 +153,17 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
             if (!factoryId.equals(po.getFactoryId())) continue;
             if (po.getOrderDate() == null) continue;
             if (po.getOrderDate().isBefore(windowStart) || po.getOrderDate().isAfter(windowEnd)) continue;
+
+            if (po.getDeletedAt() == null && item.getDeletedAt() == null
+                    && po.getStatus() != com.cretas.aims.entity.enums.PurchaseOrderStatus.CANCELLED
+                    && item.getUnitPrice() != null
+                    && (latestOrder == null || po.getOrderDate().isAfter(latestOrder.getOrderDate())
+                    || (po.getOrderDate().equals(latestOrder.getOrderDate())
+                    && Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())
+                    .compare(po.getCreatedAt(), latestOrder.getCreatedAt()) > 0))) {
+                latestOrder = po;
+                latestItem = item;
+            }
 
             totalItemsInWindow++;
             if (materialName == null) materialName = item.getMaterialName();
@@ -220,6 +233,15 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         data.put("itemsWithoutPriceVisibility", itemsWithoutPrice);
         data.put("overallWeightedAvgPrice", overallAvg);
         data.put("monthlyPrices", monthlyPrices);
+        if (latestOrder != null) {
+            Map<String, Object> latest = new LinkedHashMap<>();
+            latest.put("date", latestOrder.getOrderDate().toString());
+            latest.put("unitPrice", latestItem.getUnitPrice());
+            latest.put("unit", latestItem.getPriceUnit() != null ? latestItem.getPriceUnit() : latestItem.getUnit());
+            latest.put("supplierName", latestOrder.getSupplierName());
+            latest.put("orderNumber", latestOrder.getOrderNumber());
+            data.put("latestPurchase", latest);
+        }
 
         String message;
         if (monthlyPrices.isEmpty()) {
@@ -242,6 +264,12 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
                     itemsWithoutPrice > 0
                             ? String.format(" (%d 行无价格 — PriceSensitive)", itemsWithoutPrice)
                             : "");
+        }
+        if (latestOrder != null) {
+            message += String.format("\n最近一次采购：%s，未税单价 %s/%s，供应商 %s，采购单号 %s",
+                    latestOrder.getOrderDate(), latestItem.getUnitPrice(),
+                    latestItem.getPriceUnit() != null ? latestItem.getPriceUnit() : latestItem.getUnit(),
+                    latestOrder.getSupplierName(), latestOrder.getOrderNumber());
         }
         return buildSimpleResult(message, data);
     }
