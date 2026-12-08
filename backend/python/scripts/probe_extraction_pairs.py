@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 import json
+import re
 from pathlib import Path
 import statistics
 import time
@@ -68,7 +69,7 @@ PAIRS = [("aliyun_b_vl", "deepseek-v4.1-flash"), ("aliyun_a_vl", "kimi-k3.1-pro"
 CHECKS = [("aliyun_b_vl", m) for m in ("qwen4-max", "deepseek-v4.1-flash-1017", "kimi-k3.1-pro")]
 
 
-def score(case, message):
+def strict_score(case, message):
     calls = message.get("tool_calls") or []
     try:
         fn = calls[0]["function"]
@@ -96,7 +97,51 @@ def score(case, message):
     return True, args, bool(correct)
 
 
-async def probe(client, account, model, case, attempt):
+TOKEN = re.compile(r'[\[【［]\s*(客户|供应商|单位|人员|名称|保密产品)\s*([A-Z]+)\s*[\]】］]|(客户|供应商|单位|人员|名称|保密产品)([A-Z]+)(?![A-Za-z0-9类级班组区栋座型款档线号层楼室段队])')
+EMPTY_RESOLUTION = "empty_relies_on_tool_name_resolution"
+
+
+def java_score(case, args):
+    """Score this synthetic corpus after Java's restoration and grounding.
+
+    Factory catalog resolution cannot be determined offline, hence the separate outcome.
+    """
+    text, expected = case["text"], case["expected"]
+    if case["kind"] == "customer":
+        keyword, list_all = args.get("keyword"), args.get("listAll") is True
+        if list_all and TOKEN.search(text):
+            return False
+        if isinstance(keyword, str) and keyword.strip():
+            if case["form"] == "redacted":
+                keyword = TOKEN.sub(lambda m: '[' + (m.group(1) or m.group(3)) + (m.group(2) or m.group(4)) + ']', keyword)
+            return expected != "all" and keyword.replace(" ", "") in text.replace(" ", "")
+        return list_all and expected == "all"
+
+    scope = args.get("queryScope")
+    if scope is not None and scope not in ("ALL", "FILTERED"):
+        return False
+    name, batch, material_id = (args.get(k) for k in ("materialName", "batchNumber", "materialTypeId"))
+    # A status only survives when its wording is present; dates must be in the input.
+    status = any(word in text for words in WORDS.values() for word in words)
+    dates = any(isinstance(args.get(k), str) and args[k] in text for k in ("startDate", "endDate"))
+    conditions = any((name, batch, material_id, status, dates))
+    if not conditions and scope != "ALL":
+        return False if scope == "FILTERED" else None
+    if expected == "all":
+        return not conditions and scope != "FILTERED"
+    if expected == "name":
+        return isinstance(name, str) and bool(name) and name in text
+    return batch == expected or name == expected
+
+
+def score(case, message, strict=False):
+    valid, args, correct = strict_score(case, message)
+    if valid and not strict:
+        correct = java_score(case, args)
+    return valid, args, correct
+
+
+async def probe(client, account, model, case, attempt, strict=False):
     result = {"account": account, "model": model, "case": case, "attempt": attempt,
               "status": None, "tool_call": False, "arguments": None, "correct": False}
     reason = skip_reason(account, model)
@@ -117,9 +162,11 @@ async def probe(client, account, model, case, attempt):
         else:
             try:
                 message = response.json()["choices"][0]["message"]
-                result["tool_call"], result["arguments"], result["correct"] = score(case, message)
+                result["tool_call"], result["arguments"], result["correct"] = score(case, message, strict)
                 if result["correct"]:
                     result["error"] = None
+                elif result["correct"] is None:
+                    result["error"] = EMPTY_RESOLUTION
                 elif result["tool_call"]:
                     result["error"] = "incorrect"
                 elif message.get("tool_calls"):
@@ -142,41 +189,58 @@ def exit_code(results):
     measured = [x for x in results if x["status"] is not None]
     if not measured:
         return 2
-    return 1 if any(x["error"] and not x["error"].startswith("skipped:") for x in results) else 0
+    return 1 if any(x["error"] and x["error"] != EMPTY_RESOLUTION and not x["error"].startswith("skipped:") for x in results) else 0
 
 
 def summarize(results):
-    lines = ["| 账号/模型 | 题数 | 合法工具调用率 | 正确率 | p50/p95 ms | 错误分类 |", "|---|---:|---:|---:|---:|---|"]
+    lines = ["| 账号/模型 | 题数 | 合法工具调用率 | 正确数 | 单列认名 | 错误分类 | p50/p95 ms |", "|---|---:|---:|---:|---:|---|---:|"]
     for account, model in PAIRS + CHECKS:
         rows = [x for x in results if (x["account"], x["model"]) == (account, model)]
         times = sorted(x["elapsed_ms"] for x in rows if x["elapsed_ms"] is not None)
         n = len(rows)
         latency = f"{statistics.median(times):.0f}/{times[max(0, (95 * len(times) + 99) // 100 - 1)]:.0f}" if times else "—"
-        errors = Counter(x["error"] for x in rows if x["error"])
-        lines.append(f"| {account}/{model} | {n} | {sum(x['tool_call'] for x in rows) / n:.1%} | {sum(x['correct'] for x in rows) / n:.1%} | {latency} | {dict(errors)} |")
+        errors = Counter(x["error"] for x in rows if x["error"] and x["error"] != EMPTY_RESOLUTION)
+        lines.append(f"| {account}/{model} | {n} | {sum(bool(x['tool_call']) for x in rows) / n:.1%} | {sum(x['correct'] is True for x in rows)} | {sum(x['error'] == EMPTY_RESOLUTION for x in rows)} | {dict(errors)} | {latency} |" if n else f"| {account}/{model} | 0 | — | 0 | 0 | {{}} | — |")
     return "\n".join(lines) + "\n"
 
 
-async def run():
+async def run(strict=False):
     async with httpx.AsyncClient() as client:
         sem = asyncio.Semaphore(6)
         async def one(account, model, case, attempt):
             async with sem:
-                return await probe(client, account, model, case, attempt)
+                return await probe(client, account, model, case, attempt, strict)
         jobs = [one(a, m, c, i) for a, m in PAIRS for c in CASES for i in (1, 2)]
         jobs += [one(a, m, CASES[0], 1) for a, m in CHECKS]
         return await asyncio.gather(*jobs)
 
 
+def rescore(results, strict=False):
+    rescored = []
+    for row in results:
+        row = row.copy()
+        if row.get("status") == 200 and row.get("tool_call") and isinstance(row.get("arguments"), dict):
+            message = {"tool_calls": [{"function": {"name": "extract_parameters", "arguments": json.dumps(row["arguments"])}}]}
+            _, _, row["correct"] = score(row["case"], message, strict)
+            row["error"] = None if row["correct"] is True else EMPTY_RESOLUTION if row["correct"] is None else "incorrect"
+        rescored.append(row)
+    return rescored
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out")
+    parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--rescore", type=Path)
     args = parser.parse_args()
-    results = asyncio.run(run())
-    out = Path(args.out)
-    out.write_text(json.dumps({"results": results, "exit_code": exit_code(results)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not args.rescore and not args.out:
+        parser.error("--out is required for a probe")
+    results = rescore(json.loads(args.rescore.read_text(encoding="utf-8"))["results"], args.strict) if args.rescore else asyncio.run(run(args.strict))
     summary = summarize(results)
-    out.with_suffix(".md").write_text(summary, encoding="utf-8")
+    if args.out:
+        out = Path(args.out)
+        out.write_text(json.dumps({"results": results, "exit_code": exit_code(results)}, ensure_ascii=False, indent=2), encoding="utf-8")
+        out.with_suffix(".md").write_text(summary, encoding="utf-8")
     print(summary)
     return exit_code(results)
 
