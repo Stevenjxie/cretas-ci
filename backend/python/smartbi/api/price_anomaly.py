@@ -22,13 +22,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["PriceAnomaly"])
-
-# 与 Java procurement:purchase_price:view 默认一致；工厂放宽或按人授权暂不同步（只会更严，不会泄露），跟进项。
-_PURCHASE_PRICE_ROLES = frozenset({"procurement_manager", "factory_super_admin", "platform_admin"})
 
 _ACK_WRITE_ROLES: frozenset[str] = frozenset({
     "factory_super_admin",
@@ -80,7 +77,7 @@ def _strip_extras(node: Any) -> None:
 
 def _apply_rbac_strip(data: Any, role: Optional[str]) -> Any:
     """Null absolute monetary fields for roles outside the purchase price defaults."""
-    if role and role in _PURCHASE_PRICE_ROLES:
+    if role and role in PURCHASE_PRICE_ROLES:
         return data
     if data is None:
         return data
