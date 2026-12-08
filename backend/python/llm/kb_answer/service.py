@@ -38,7 +38,7 @@ ROUTER_PROVIDER_TIMEOUT_S = 25
 SYSTEM_PROMPT = (
     "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
     "不得使用条目以外的记忆或常识。回答要求：\n"
-    "1. 每个结论后面用 [条目id] 标注引用，id 必须是给出的条目 id；\n"
+    "1. 每个结论后面用方括号加条目编号标注引用，例如 [3]；编号必须是给出的条目 id；\n"
     "2. 回答里出现的数字、期限、日期必须原样来自被引用的条目原文，不得推算或改写；\n"
     "3. 条目不足以回答问题时，只输出 NO_BASIS 这一个词，不要解释；\n"
     "4. 法规存在不同版本时，严格按问题所指定的版本引用对应条款；不得把一个版本的期限、起算点或其他规定归给另一个版本。所问版本缺少依据时输出 NO_BASIS。\n"
@@ -47,6 +47,7 @@ SYSTEM_PROMPT = (
 )
 
 _CITE = re.compile(r"\[(\d+)\]")
+_CITE_VARIANT = re.compile(r"\[(?:条目(?:id\s*[=:]\s*)?|id\s*[=:]\s*)(\d+)\]|【(\d+)】", re.IGNORECASE)
 _ARTICLE = re.compile(r"第[零〇一二三四五六七八九十百千万两0-9]+条")
 request_route = contextvars.ContextVar("kb_answer_route", default=None)
 
@@ -145,6 +146,7 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
     if not text or NO_BASIS_MARK in text:
         return _no_basis("model_no_basis", **common)
 
+    text = _CITE_VARIANT.sub(lambda m: f"[{m.group(1) or m.group(2)}]", text)
     by_id = {d.id: d for d in docs}
     cited_ids: List[int] = []
     for raw in _CITE.findall(text):
