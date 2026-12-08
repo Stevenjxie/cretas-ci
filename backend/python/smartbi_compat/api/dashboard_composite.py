@@ -73,13 +73,13 @@ from smartbi_compat.api.analysis_inventory import _get_inventory_health
 from smartbi_compat.api.analysis_procurement import _get_procurement_overview
 from smartbi_compat.api.analysis_sales import _get_sales_overview
 from smartbi.services.dashboard_price_projection import price_projected_route, restrict
-from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.auth import AuthContext, verify_jwt_and_factory
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
 
 logger = logging.getLogger(__name__)
-router = APIRouter(route_class=price_projected_route())
+router = APIRouter(route_class=price_projected_route(skip=("/smart-bi/dashboard",)))
 
 
 # ============================================================
@@ -512,6 +512,22 @@ async def get_unified_dashboard(
         factory_id, period, range_,
         cost_resolver=process_secret.CostScopeResolver(request, auth.factory_id),
     )
-    if auth.role not in PURCHASE_PRICE_ROLES and data.get("procurement") is not None:
-        data["procurement"] = restrict(data["procurement"])
-    return wrap_response(strip_price_for_role(data, auth.role))
+    from smartbi.services import insight_price_visibility
+    from smartbi.services.dashboard_price_projection import amounts_visible, platform_reader
+
+    platform = platform_reader(request)
+    sales_allowed = platform or await amounts_visible(request)
+    try:
+        purchase_allowed = platform or await insight_price_visibility.can_view_insight_prices_for_spec(request, "PURCHASE")
+    except Exception:
+        purchase_allowed = False
+    procurement = data.get("procurement")
+    other = {key: value for key, value in data.items() if key != "procurement"}
+    other = strip_price_for_role(other, auth.role)
+    if not sales_allowed:
+        other = restrict(other)
+    if procurement is not None:
+        other["procurement"] = procurement if purchase_allowed else restrict(procurement)
+        if not purchase_allowed:
+            other["amountsHidden"] = True
+    return wrap_response(other)

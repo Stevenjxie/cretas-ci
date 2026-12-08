@@ -98,7 +98,13 @@ def financial_chart_scope(request):
 
 
 async def can_view_insight_prices(request) -> bool:
-    """Check the stored actor via Java's configured policy. No cached grant or client hint."""
+    return await can_view_insight_prices_for_spec(request, "SALES_OR_FINANCE")
+
+
+async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
+    """Check a whitelisted policy via Java without caching grants."""
+    if spec not in {"SALES_OR_FINANCE", "PURCHASE"}:
+        return False
     state = request.state
     if getattr(state, "auth_method", None) not in {"internal", "jwt"}:
         return False
@@ -119,7 +125,7 @@ async def can_view_insight_prices(request) -> bool:
                 try:
                     response = await client.get(
                         f"{target}/api/internal/permissions/insight-price-view",
-                        params={"factoryId": factory, "userId": user_id, "role": role},
+                        params={"factoryId": factory, "userId": user_id, "role": role, **({"spec": spec} if spec != "SALES_OR_FINANCE" else {})},
                         headers={"X-Internal-Key": secret},
                     )
                 except httpx.ConnectError:
