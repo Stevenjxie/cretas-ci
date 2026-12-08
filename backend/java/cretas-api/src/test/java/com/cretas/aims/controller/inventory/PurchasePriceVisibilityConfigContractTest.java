@@ -123,6 +123,8 @@ class PurchasePriceVisibilityConfigContractTest {
     private final SupplierMaterialService supplierMaterialService = mock(SupplierMaterialService.class);
     private final PurchaseInvoiceService invoiceService = mock(PurchaseInvoiceService.class);
     private final ListSummaryService listSummaryService = mock(ListSummaryService.class);
+    private final com.cretas.aims.service.purchase.InquiryQuoteService inquiryService = mock(com.cretas.aims.service.purchase.InquiryQuoteService.class);
+    private final com.cretas.aims.repository.inventory.PriceListRepository priceLists = mock(com.cretas.aims.repository.inventory.PriceListRepository.class);
     private final ReturnOrderService returnOrderService = mock(ReturnOrderService.class);
     private final ApprovalWorkflowInstanceRepository approvals = mock(ApprovalWorkflowInstanceRepository.class);
     private final WorkflowEngineService workflowEngine = mock(WorkflowEngineService.class);
@@ -262,6 +264,15 @@ class PurchasePriceVisibilityConfigContractTest {
                 new MaterialPackagingHierarchyController(packagingService, mobile);
         ReflectionTestUtils.setField(packagingController, "priceVisibility", new PriceVisibility(permissions));
         ReflectionTestUtils.setField(packagingController, "userRepository", users);
+        var quote = new com.cretas.aims.entity.purchase.InquiryQuoteSupplierPrice();
+        quote.setId("Q1"); quote.setUnitPrice(new BigDecimal("17.00"));
+        when(inquiryService.listSupplierPrices(F, "IQ1")).thenReturn(List.of(quote));
+        var priceList = new com.cretas.aims.entity.inventory.PriceList();
+        priceList.setId("PL1"); priceList.setFactoryId(F); priceList.setPriceType("PURCHASE_PRICE");
+        var priceItem = new com.cretas.aims.entity.inventory.PriceListItem();
+        priceItem.setStandardPrice(new BigDecimal("19.00"));
+        priceList.setItems(List.of(priceItem));
+        when(priceLists.findByIdAndFactoryId("PL1", F)).thenReturn(Optional.of(priceList));
         when(packagingService.getByMaterialTypeId(anyString(), anyString(), any()))
                 .thenReturn(Optional.of(new MaterialPackagingHierarchyDTO()));
         mvc = MockMvcBuilders.standaloneSetup(
@@ -273,6 +284,9 @@ class PurchasePriceVisibilityConfigContractTest {
                         supplierStatistics(),
                         receivableItems(),
                         new ListSummaryController(listSummaryService, permissions, users),
+                        new com.cretas.aims.controller.purchase.InquiryQuoteController(inquiryService, mobile),
+                        new PriceListController(priceLists, mock(com.cretas.aims.repository.inventory.PriceListItemRepository.class), mobile,
+                                mock(com.cretas.aims.repository.RawMaterialTypeRepository.class), mock(com.cretas.aims.repository.ProductTypeRepository.class)),
                         new ReturnOrderController(returnOrderService, mobile, null),
                         packagingController,
                         new BatchCostProbeController(),
@@ -665,6 +679,22 @@ class PurchasePriceVisibilityConfigContractTest {
         priceRoles = "procurement_manager,finance_manager";
         assertThat(supplierPrice(FINANCE, F)).isEqualTo("20.00");
         assertThat(supplierPrice(N_FINANCE, NO_CFG)).isNull();
+    }
+
+    @Test
+    void inquiryAndPurchasePriceListFollowPurchasePriceGrant() throws Exception {
+        String quote = "/api/mobile/" + F + "/purchase/inquiry-quotes/IQ1/supplier-prices";
+        String list = "/api/mobile/" + F + "/price-lists/PL1";
+        assertThat(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice").isNull()).isTrue();
+        assertThat(body(PROCUREMENT, quote, 200).at("/data/0/unitPrice").decimalValue()).isEqualByComparingTo("17.00");
+        assertThat(body(DEPT_ADMIN, list, 200).at("/data/items/0/standardPrice").isNull()).isTrue();
+        assertThat(body(PROCUREMENT, list, 200).at("/data/items/0/standardPrice").decimalValue()).isEqualByComparingTo("19.00");
+    }
+
+    @Test
+    void emptyPurchasePriceRoleConfigurationHidesManagerOrderPrice() throws Exception {
+        priceRoles = "";
+        assertThat(poDetailUnitPriceOrForbidden(PROCUREMENT)).isNull();
     }
 
     @Test
