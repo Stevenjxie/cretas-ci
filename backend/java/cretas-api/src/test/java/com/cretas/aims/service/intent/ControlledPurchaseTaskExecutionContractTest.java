@@ -110,8 +110,21 @@ class ControlledPurchaseTaskExecutionContractTest {
         var realPolicy = new ToolPrincipalPolicy(userRepo, factoryRepo, permissions);
         var actual = new ControlledPurchaseTaskExecutionService(grants, grantRepo, tokens, realPolicy, factory,
                 materials, suppliers, preview, mapper, em, toolProvider, frontline);
-        assertThat(actual.previewParameters("F-1", input())).containsKey("purchaseOrderRequest");
+        var canonical = actual.previewParameters("F-1", input());
+        assertThat(canonical).containsKey("purchaseOrderRequest");
         assertThat(actual.canViewTimerSnapshot("F-1")).isFalse();
+        when(userRepo.findByIdAndFactoryId(42L, "F-1")).thenReturn(Optional.of(user));
+        var advice = new PriceFieldResponseAdvice();
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", userRepo);
+        var request = new MockHttpServletRequest();
+        request.setAttribute("userId", 42L);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F-1", "procurement_manager"));
+        var result = advice.beforeBodyWrite(actual.preview("F-1", canonical), null, org.springframework.http.MediaType.APPLICATION_JSON, null,
+                new org.springframework.http.server.ServletServerHttpRequest(request),
+                new org.springframework.http.server.ServletServerHttpResponse(new org.springframework.mock.web.MockHttpServletResponse()));
+        var json = mapper.valueToTree(result);
+        assertThat(json.at("/newValues/purchaseOrderRequest/items/0/unitPrice").isNull()).isTrue();
     }
     @Test void unsupportedScopeAndInsufficientGrossBudgetRejectBeforeIssuance() {
         for (var mutation:List.of(Map.entry("taxRate","9"),Map.entry("currency","USD"),Map.entry("unit","box"),Map.entry("amountCap","20.00"))) {
