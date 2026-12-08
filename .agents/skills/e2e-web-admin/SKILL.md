@@ -155,6 +155,14 @@ Do not weaken `scripts/e2e/production-readonly/`, add F006 mutations to its
 query-only POST registry, or revive a retired production runner. A production
 read-only run remains zero-write even when its authenticated tenant is F006.
 
+For UI steps within the F006 write exception (ordinary AI conversation, AI
+write preview/confirmation cards, and submissions named by the card), use a
+separate headed Playwright script outside the repository; do not commit it or
+use the read-only runner. Before the first write, prove
+`factoryUser.factoryId === 'F006'` from the live login response. Perform only
+actions named by the card; record each write and session ID and fresh readback
+in the receipt. This UI exception does not apply to non-F006 tenants.
+
 ## Test Layers
 
 | Layer | Purpose | Minimum Evidence |

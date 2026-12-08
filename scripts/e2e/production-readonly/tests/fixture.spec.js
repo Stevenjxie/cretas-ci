@@ -66,7 +66,7 @@ function pageHtml(pathname) {
           const response = await fetch('/api/mobile/auth/unified-login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ username: 'f006_admin', password: 'fixture-only' }) });
           const body = await response.json();
           localStorage.setItem('cretas_user', JSON.stringify(body.data));
-          location.href = '/dashboard';
+          setTimeout(() => { location.href = '/dashboard'; }, 200);
         });
       </script>
     </body></html>`;
@@ -246,7 +246,7 @@ test.describe('production read-only harness local fixture', () => {
         request.on('end', () => {
           response.writeHead(loginStatus, { 'content-type': 'application/json' });
           response.end(JSON.stringify(loginStatus === 200
-            ? { success: true, message: 'ok', data: { username: 'f006_admin', factoryId: 'F006', factoryName: loginFactoryName, role: 'factory_admin' } }
+            ? { success: true, message: 'ok', data: { username: 'f006_admin', factoryId: 'F006', factoryName: loginFactoryName, role: 'factory_admin', factoryUser: { factoryId: 'F006' } } }
             : { success: false, message: 'fixture login rejected' }));
         });
         return;
@@ -326,6 +326,10 @@ test.describe('production read-only harness local fixture', () => {
       expect((await run(file, ['--dry-run'])).output).toContain('Invalid card scenario');
       fs.writeFileSync(file, "module.exports = { id: 'card-missing-readonly' }");
       expect((await run(file, ['--dry-run'])).output).toContain('Invalid card scenario');
+      for (const declaration of ["allowsChartInsight: 'true'", 'factoryAnalysisQuestions: []', "factoryAnalysisQuestions: [' '.repeat(201)]"]) {
+        fs.writeFileSync(file, `module.exports = { id: 'card-invalid-readonly', ${declaration}, run() {} }`);
+        expect((await run(file, ['--dry-run'])).code).not.toBe(0);
+      }
       const body = (mutation) => `const { createScenarioResult } = require(${JSON.stringify(schema)}); module.exports = { id: 'card-fixture-readonly', async run(ctx) { ctx.scenarioRef.value = this.id; const size = ctx.page.viewportSize(); if (size.width !== 800 || size.height !== 600) throw Error('viewport mismatch'); ${mutation ? "await ctx.page.evaluate(() => fetch('/api/mobile/F006/write', {method:'POST'}).catch(() => {}));" : "await ctx.page.locator('h1').first().click();"} const result = createScenarioResult(this.id, ctx.page.url()); result.result = 'PASS'; return result; } };`;
       fs.writeFileSync(file, body(false));
       const positive = await run(file, ['--viewport', '800x600']);
@@ -338,6 +342,25 @@ test.describe('production read-only harness local fixture', () => {
       expect(report.blockedMutationAttempts).toBeGreaterThan(0);
       expect(negative.code).not.toBe(0);
       expect(businessWriteCount).toBe(0);
+      const requestCard = (declaration, url, requestBody, currentQuestion = null) =>
+        `const { createScenarioResult } = require(${JSON.stringify(schema)}); module.exports = { id: 'card-request-readonly', ${declaration} async run(ctx) { ctx.scenarioRef.factoryAnalysisQuestion = ${JSON.stringify(currentQuestion)}; await ctx.page.evaluate(async ([url, body]) => { await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {}); }, ${JSON.stringify([url, requestBody])}); const result = createScenarioResult(this.id, ctx.page.url()); result.result = 'PASS'; return result; } };`;
+      const chartUrl = '/smartbi-api/api/smartbi/chart-insight';
+      const factoryUrl = '/api/mobile/F006/smart-bi/factory-analysis';
+      const questionBody = question => ({ question, source: 'business', analysisSubject: null, endMonth: 12, periodType: 'year', startMonth: 1, year: 2026 });
+      for (const [label, declaration, url, payload, question, allowed] of [
+        ['chart declared', 'allowsChartInsight: true,', chartUrl, { factory_id: 'F006' }, null, true],
+        ['chart undeclared', '', chartUrl, { factory_id: 'F006' }, null, false],
+        ['question 甲', "factoryAnalysisQuestions: ['甲'],", factoryUrl, questionBody('甲'), '甲', true],
+        ['question 乙', "factoryAnalysisQuestions: ['甲'],", factoryUrl, questionBody('乙'), '乙', false],
+      ]) {
+        fs.writeFileSync(file, requestCard(declaration, url, payload, question));
+        const outcome = await run(file);
+        const result = JSON.parse(outcome.output);
+        console.log(`${label}: blocked=${result.blockedMutationAttempts}, exitCode=${outcome.code}`);
+        expect(result.blockedMutationAttempts).toBe(allowed ? 0 : 1);
+        if (allowed) expect(outcome.code).toBe(0);
+        else expect(outcome.code).not.toBe(0);
+      }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 

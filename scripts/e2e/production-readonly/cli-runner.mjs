@@ -62,7 +62,14 @@ async function main() {
     if (!scenario || typeof scenario.id !== 'string' || !/^card-[a-z0-9-]+-readonly$/.test(scenario.id) || typeof scenario.run !== 'function') {
       throw new Error(`Invalid card scenario ${file}: expected { id: card-...-readonly, run(ctx) }`);
     }
-    return { id: scenario.id, run: scenario.run };
+    if (scenario.allowsChartInsight !== undefined && typeof scenario.allowsChartInsight !== 'boolean') {
+      throw new Error(`Invalid card scenario ${file}: allowsChartInsight must be a boolean`);
+    }
+    if (scenario.factoryAnalysisQuestions !== undefined) questionSet.validateQuestions(scenario.factoryAnalysisQuestions);
+    return { id: scenario.id, run: scenario.run,
+      ...(scenario.allowsChartInsight !== undefined ? { allowsChartInsight: scenario.allowsChartInsight } : {}),
+      ...(scenario.factoryAnalysisQuestions !== undefined ? { factoryAnalysisQuestions: [...scenario.factoryAnalysisQuestions] } : {}),
+    };
   });
   const selected = [...args.scenarios, ...cards];
   const scenarios = resolveScenarios(selected);
