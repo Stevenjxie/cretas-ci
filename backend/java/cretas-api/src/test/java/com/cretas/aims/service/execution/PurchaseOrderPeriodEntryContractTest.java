@@ -88,7 +88,7 @@ class PurchaseOrderPeriodEntryContractTest {
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(user), eq(PriceSensitive.PURCHASE), any()))
                 .thenAnswer(call -> canViewPurchasePrices);
-        when(permissions.hasPermission(eq(user), eq("procurement:price:view")))
+        when(permissions.hasPermission(eq(user), eq("procurement:purchase_price:view")))
                 .thenAnswer(call -> canViewPurchasePrices);
         priceAdvice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(priceAdvice, "userRepository", users);

@@ -119,7 +119,7 @@ class ChatPurchasePriceParityContractTest {
         });
         long id = 100;
         for (String role : List.of("factory_super_admin", "procurement_manager", "finance_manager",
-                "sales_manager", "warehouse_manager", "viewer", "cashier")) {
+                "sales_manager", "warehouse_manager", "viewer", "cashier", "dispatcher", "production_manager")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -190,6 +190,61 @@ class ChatPurchasePriceParityContractTest {
     void procurementManagerSeesPurchasePricesInChat() throws Exception {
         assertThat(restSeesTotalAmount("procurement_manager")).isTrue();
         assertThat(chatSeesTotalAmount("procurement_manager")).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cashier", "finance_manager", "sales_manager", "dispatcher", "production_manager"})
+    void defaultPurchasePriceHiddenOnBothEntrances(String role) throws Exception {
+        assertThat(restSeesTotalAmount(role)).as("REST %s", role).isFalse();
+        assertThat(chatSeesTotalAmount(role)).as("tool %s", role).isFalse();
+    }
+
+    @Test
+    void configuredFinanceRoleSeesBothEntrances() throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
+                .thenReturn("procurement_manager,finance_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        assertThat(restSeesTotalAmount("finance_manager")).isTrue();
+        assertThat(chatSeesTotalAmount("finance_manager")).isTrue();
+    }
+
+    @Test
+    void personallyGrantedCashierSeesBothEntrances() throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        var row = new com.cretas.aims.entity.canvas.FactoryThreshold();
+        row.setFactoryId(F);
+        row.setThresholdValue(idOf.get("cashier").toString());
+        String key = com.cretas.aims.service.canvas.ThresholdKeys.personalGrantKey(
+                com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW);
+        when(thresholds.resolve(F, key)).thenReturn(Optional.of(row));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        ReflectionTestUtils.setField(permissions, "userRepository", users);
+        assertThat(restSeesTotalAmount("cashier")).isTrue();
+        assertThat(chatSeesTotalAmount("cashier")).isTrue();
+    }
+
+    @Test
+    void salesManagerStillSeesSalesOrderAmount() throws Exception {
+        var sales = mock(com.cretas.aims.service.inventory.SalesService.class);
+        var order = new com.cretas.aims.entity.inventory.SalesOrder();
+        order.setTotalAmount(new BigDecimal("123.45"));
+        when(sales.getSalesOrderById(F, "SO-1")).thenReturn(order);
+        var controller = new com.cretas.aims.controller.inventory.SalesController(
+                sales, null, permissions, users, null, null, null, null, null, null, null, null);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new com.cretas.aims.config.PriceSensitiveContextFilter())
+                .setControllerAdvice(advice)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
+        long id = idOf.get("sales_manager");
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, "sales_manager");
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/mobile/" + F + "/sales/orders/SO-1")
+                .requestAttr("userId", id).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(mapper.readTree(response.getContentAsByteArray()).at("/data/totalAmount").decimalValue())
+                .isEqualByComparingTo("123.45");
     }
 
     @Test

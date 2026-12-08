@@ -150,7 +150,7 @@ class PurchasePriceVisibilityConfigContractTest {
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         priceRoles = null;
-        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
+        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
                 .thenAnswer(inv -> priceRoles);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
         override.put("procurement_manager", new HashMap<>(Map.of("procurement", "rw")));
@@ -409,19 +409,20 @@ class PurchasePriceVisibilityConfigContractTest {
         assertThat(poListAmountOrForbidden(SALES)).isEqualTo("403");   // 不带 salesOrderId 的全厂列表要采购读 (只有销售读 = 403)
 
         grant("sales_manager", "procurement", "r");
-        assertThat(supplierPrice(SALES)).isEqualTo("20.00");
         priceRoles = "procurement_manager,department_admin,sales_manager";
+        assertThat(supplierPrice(SALES)).isEqualTo("20.00");
         assertThat(poListAmount(SALES)).isEqualTo("150.00");
         assertThat(poDetailUnitPrice(SALES)).isEqualTo("1.50");
 
         grant("sales_manager", "procurement", "-");
+        priceRoles = "procurement_manager,department_admin";
         assertThat(supplierPrice(SALES)).isNull();
         assertThat(poListAmountOrForbidden(SALES)).isEqualTo("403");   // 不带 salesOrderId 的全厂列表要采购读 (只有销售读 = 403)
 
         // 反方向: 仓管不在旧名单里, 配置给了采购读就能看
         grant("warehouse_manager", "procurement", "r");
-        assertThat(supplierPrice(WAREHOUSE)).isEqualTo("20.00");
         priceRoles = "procurement_manager,department_admin,warehouse_manager";
+        assertThat(supplierPrice(WAREHOUSE)).isEqualTo("20.00");
         assertThat(poDetailUnitPrice(WAREHOUSE)).isEqualTo("1.50");
     }
 
@@ -437,7 +438,7 @@ class PurchasePriceVisibilityConfigContractTest {
             MvcResult r = call(role, get(base + "/purchase/orders/PO-1"));
             if (r.getResponse().getStatus() == 200) {
                 assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                        .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isEqualTo(role == N_WAREHOUSE);
+                        .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isTrue();
             }
         }
         // 财务在审批速览上看得到 (兜底只认财务岗)
@@ -636,6 +637,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void purchaseStatisticsAmountIsVisibleToProcurementReadOnlyRole() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         // department_admin: procurement=r, finance=r (不是读写) —— 原来被 Rule 2b 剥成 null
         JsonNode stats = body(DEPT_ADMIN, "/api/mobile/" + F + "/purchase/statistics", 200);
         assertThat(stats.at("/data/monthlyPurchaseAmount").decimalValue()).isEqualByComparingTo("450.00");
@@ -644,6 +646,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void priceComparisonAcceptsProcurementReadOnly() throws Exception {
+        priceRoles = "procurement_manager,department_admin";
         assertThat(body(DEPT_ADMIN, "/api/mobile/" + F + "/purchase/orders/PO-1/price-comparison", 200)
                 .at("/data/0/currentPrice").decimalValue()).isEqualByComparingTo("1.50");
         // 只有财务读写、没有采购读: 仍 403

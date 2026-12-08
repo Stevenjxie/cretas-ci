@@ -59,7 +59,9 @@ public final class ToolResultPriceMask {
     public static String writeSuccess(ObjectMapper mapper, String tool, Object data,
                                       Predicate<String> visibility) throws IOException {
         ObjectMapper writer = toolMapper(mapper);
-        try (var scope = PriceSensitiveContext.scopedToolSerialization(visibility)) {
+        try (var scope = PriceSensitiveContext.scopedToolSerialization(visibility);
+             var purchaseScope = "purchase_order_list".equals(tool)
+                     ? PriceSensitiveContext.scopedPurchasePriceForTool() : null) {
             Object body = projectKnownMaps(writer, tool, data);
             StringWriter buffer = new StringWriter();
             try (JsonGenerator json = writer.getFactory().createGenerator(buffer)) {
