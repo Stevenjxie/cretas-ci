@@ -397,7 +397,7 @@ class OrderListServerSearchPostgresRepositoryQueryValidationTest {
         var mapper = new ObjectMapper().findAndRegisterModules();
         var priceView = mock(PriceFieldResponseAdvice.class);
         var showPrices = new AtomicBoolean(true);
-        when(priceView.showsSpec(actor.id(), PriceSensitive.PURCHASE)).thenAnswer(call -> showPrices.get());
+        when(priceView.showsSpec(actor.id(), PriceSensitive.PURCHASE_PRICE)).thenAnswer(call -> showPrices.get());
         when(priceView.toolPriceVisibility(actor.id(), summary.getToolName()))
                 .thenReturn(spec -> showPrices.get());
         ReflectionTestUtils.setField(summary, "objectMapper", mapper);
