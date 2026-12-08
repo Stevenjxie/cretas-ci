@@ -110,8 +110,8 @@ class PriceFieldResponseAdviceTest {
         asUser(userId, canViewPrice, canViewFinance, canViewPrice);
     }
 
-    /** S5-12: 第四维 = 工厂配置的 procurement 读权限 (采购价唯一依据)。 */
-    private void asUser(Long userId, boolean canViewPrice, boolean canViewFinance, boolean canReadProcurement) {
+    /** 第四维是独立的采购单价权限。 */
+    private void asUser(Long userId, boolean canViewPrice, boolean canViewFinance, boolean canViewPurchasePrice) {
         httpRequest.setAttribute("userId", userId);
         httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null));
@@ -124,9 +124,8 @@ class PriceFieldResponseAdviceTest {
                 eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(canViewPrice);
         lenient().when(permissionService.hasPermission(eq(user),
                 eq(PriceFieldResponseAdvice.FINANCE_READ_PERMISSION))).thenReturn(canViewFinance);
-        lenient().when(permissionService.hasConfiguredPermission(eq(user),
-                eq(com.cretas.aims.security.PriceSensitive.PURCHASE), any()))
-                .thenReturn(canReadProcurement);
+        lenient().when(permissionService.hasPermission(user, "procurement:purchase_price:view"))
+                .thenReturn(canViewPurchasePrice);
     }
 
     private Object run(Object body) {
@@ -232,7 +231,7 @@ class PriceFieldResponseAdviceTest {
     }
 
     @Test
-    @DisplayName("S5-12 finance role: 在旧名单里但配置没给采购读 → 采购单价格剥掉; 配置给了才看得到")
+    @DisplayName("财务岗位采购单价随独立采购单价权限变化")
     void financeManager_purchaseOrder_pricesFollowConfiguredProcurementRead() {
         asUser(20L, true, true, false);
         PurchaseOrder hidden = samplePurchaseOrder();
@@ -986,21 +985,15 @@ class PriceFieldResponseAdviceTest {
     // ═══════════════════════════════════════════════════════════════════════
 
     @Test
-    @DisplayName("#615A: sales_manager (price:view=T, finance=r→rw-gate=F) — @PriceSensitive fields NOT stripped (sees procurement prices)")
+    @DisplayName("销售通用价格权限不授予采购单价")
     void pr615a_salesManager_priceSensitiveFields_notStripped() {
-        // sales_manager: procurement:price:view=T, finance:read_write=F (has only finance:read)
-        // S5-12: 采购价只看配置的 procurement 读权限 —— 这里配置给了 r 才看得到;
-        // 配置为「-」的情形见 PurchasePriceVisibilityConfigContractTest。
-        asUser(50L, true, false, true);
+        asUser(50L, true, false, false);
 
         PurchaseOrder order = samplePurchaseOrder();
         run(order);
 
-        // @PriceSensitive fields MUST be preserved for sales_manager (price gate still passes)
-        assertEquals(new BigDecimal("12345.67"), order.getTotalAmount(),
-                "sales_manager should see totalAmount (procurement price, price:view=T)");
-        assertEquals(new BigDecimal("123.4567"), order.getItems().get(0).getUnitPrice(),
-                "sales_manager should see item unitPrice (procurement price)");
+        assertNull(order.getTotalAmount());
+        assertNull(order.getItems().get(0).getUnitPrice());
         // Non-price fields also preserved
         assertEquals("PO-2026-001", order.getOrderNumber());
     }
