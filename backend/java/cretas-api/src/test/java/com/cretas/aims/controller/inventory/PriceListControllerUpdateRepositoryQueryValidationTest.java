@@ -108,7 +108,7 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         storeSellingPrice();
         em.clear();
 
-        var mvc = priceMvc(role, Map.of("procurement", "r", "sales", "-", "finance", "rw"));
+        var mvc = priceMvc(role, Map.of("procurement", "r", "sales", "-", "finance", "rw", "purchasePriceRoles", role));
         var page = mvc.perform(get("/api/mobile/{factoryId}/price-lists", F))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(2))
                 .andReturn().getResponse().getContentAsString();
@@ -135,7 +135,7 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         storeSellingPrice();
         em.clear();
 
-        var denied = priceMvc("procurement_manager", Map.of("procurement", "-", "sales", "-"));
+        var denied = priceMvc("procurement_manager", Map.of("procurement", "-", "sales", "-", "purchasePriceRoles", ""));
         denied.perform(get("/api/mobile/{factoryId}/price-lists/{id}", F, listId))
                 .andExpect(status().isForbidden());
         denied.perform(get("/api/mobile/{factoryId}/price-lists/lookup", F).param("productTypeId", "QA-Product"))
@@ -212,6 +212,10 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         var permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", configs);
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
+                .thenReturn(levels.get("purchasePriceRoles"));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         var users = mock(UserRepository.class);
         var user = new User();
         user.setId(42L);
