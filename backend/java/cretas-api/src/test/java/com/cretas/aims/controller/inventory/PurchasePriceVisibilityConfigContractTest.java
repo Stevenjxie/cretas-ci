@@ -271,6 +271,7 @@ class PurchasePriceVisibilityConfigContractTest {
         });
         var priceList = new com.cretas.aims.entity.inventory.PriceList();
         priceList.setId("PL1"); priceList.setFactoryId(F); priceList.setPriceType("PURCHASE_PRICE");
+        priceList.setEffectiveFrom(java.time.LocalDate.of(2020, 1, 1));
         var priceItem = new com.cretas.aims.entity.inventory.PriceListItem();
         priceItem.setStandardPrice(new BigDecimal("19.00"));
         priceList.setItems(List.of(priceItem));
