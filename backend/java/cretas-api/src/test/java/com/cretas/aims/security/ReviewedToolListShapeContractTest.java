@@ -413,6 +413,7 @@ class ReviewedToolListShapeContractTest {
             Map.entry("equipment_status_query", List.of("/data/faultEquipment/0/purchasePrice", "/data/idleEquipment/0/purchasePrice", "/data/maintenanceEquipment/0/purchasePrice", "/data/runningEquipment/0/purchasePrice")),
             Map.entry("purchase_order_list", List.of("/data/content/0/items/0/lineAmount", "/data/content/0/items/0/lineAmountWithTax", "/data/content/0/items/0/referencePrice", "/data/content/0/items/0/taxRate", "/data/content/0/items/0/unitPrice", "/data/content/0/purchasePriceSourceMode", "/data/content/0/taxAmount", "/data/content/0/totalAmount")),
             Map.entry("purchase_order_detail", List.of("/data/order/items/0/lineAmount", "/data/order/items/0/lineAmountWithTax", "/data/order/items/0/referencePrice", "/data/order/items/0/taxRate", "/data/order/items/0/unitPrice", "/data/order/purchasePriceSourceMode", "/data/order/taxAmount", "/data/order/totalAmount")),
+            Map.entry("purchase_statistics", List.of("/data/monthlyPurchaseAmount")),
             Map.entry("return_order_list", List.of("/data/content/0/taxAmount", "/data/content/0/totalAmount")),
             Map.entry("return_order_detail", List.of("/data/returnOrder/taxAmount", "/data/returnOrder/totalAmount")),
             Map.entry("transfer_list", List.of("/data/content/0/totalAmount")),

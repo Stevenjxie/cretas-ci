@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.purchase;
 
 import com.cretas.aims.service.inventory.PurchaseService;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitive;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -21,10 +23,13 @@ class PurchaseStatsToolPriceContractTest {
 
     private final PurchaseService purchaseService = mock(PurchaseService.class);
     private final PurchaseStatsTool tool = new PurchaseStatsTool();
+    private final PriceFieldResponseAdvice priceView = mock(PriceFieldResponseAdvice.class);
 
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(tool, "purchaseService", purchaseService);
+        ReflectionTestUtils.setField(tool, "priceView", priceView);
+        when(priceView.showsSpec(42L, PriceSensitive.PURCHASE_PRICE)).thenReturn(true);
         when(purchaseService.getPurchaseStatistics("F1")).thenAnswer(inv -> new HashMap<>(Map.of(
                 "monthlyOrderCount", 3L, "monthlyPurchaseAmount", new BigDecimal("450.00"))));
     }
@@ -43,7 +48,7 @@ class PurchaseStatsToolPriceContractTest {
         // 只有旧名单口径 (canViewPrices) 不够
         assertThat(tool.doExecute("F1", Map.of(), Map.of("canViewPrices", true)))
                 .containsEntry("monthlyPurchaseAmount", null);
-        assertThat(tool.doExecute("F1", Map.of(), Map.of("canViewPurchasePrices", true)).get("monthlyPurchaseAmount"))
+        assertThat(tool.doExecute("F1", Map.of(), Map.of("userId", 42L)).get("monthlyPurchaseAmount"))
                 .isEqualTo(new BigDecimal("450.00"));
     }
 }
