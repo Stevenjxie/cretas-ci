@@ -690,6 +690,9 @@ class PurchasePriceVisibilityConfigContractTest {
         assertThat(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice").isNull()).isTrue();
         JsonNode visibleQuote = body(PROCUREMENT, quote, 200);
         assertThat(visibleQuote.at("/data/0/unitPrice").decimalValue()).as(visibleQuote.toString()).isEqualByComparingTo("17.00");
+        // Price-list admission also permits configured sales read; use it to exercise a
+        // caller who can enter the shared catalog but cannot view purchase prices.
+        grant("department_admin", "sales", "r");
         assertThat(body(DEPT_ADMIN, list, 200).at("/data/items/0/standardPrice").isNull()).isTrue();
         assertThat(body(PROCUREMENT, list, 200).at("/data/items/0/standardPrice").decimalValue()).isEqualByComparingTo("19.00");
     }
