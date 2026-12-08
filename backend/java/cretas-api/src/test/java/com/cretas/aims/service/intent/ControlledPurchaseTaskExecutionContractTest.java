@@ -112,6 +112,7 @@ class ControlledPurchaseTaskExecutionContractTest {
                 materials, suppliers, preview, mapper, em, toolProvider, frontline);
         var canonical = actual.previewParameters("F-1", input());
         assertThat(canonical).containsKey("purchaseOrderRequest");
+        // A stored timer snapshot is historical data and is withheld under this same grant.
         assertThat(actual.canViewTimerSnapshot("F-1")).isFalse();
         when(userRepo.findByIdAndFactoryId(42L, "F-1")).thenReturn(Optional.of(user));
         var advice = new PriceFieldResponseAdvice();
@@ -124,7 +125,8 @@ class ControlledPurchaseTaskExecutionContractTest {
                 new org.springframework.http.server.ServletServerHttpRequest(request),
                 new org.springframework.http.server.ServletServerHttpResponse(new org.springframework.mock.web.MockHttpServletResponse()));
         var json = mapper.valueToTree(result);
-        assertThat(json.at("/newValues/purchaseOrderRequest/items/0/unitPrice").isNull()).isTrue();
+        // This price originates in this request, not in a saved purchase record.
+        assertThat(json.at("/newValues/purchaseOrderRequest/items/0/unitPrice").asText()).isEqualTo("10");
     }
     @Test void unsupportedScopeAndInsufficientGrossBudgetRejectBeforeIssuance() {
         for (var mutation:List.of(Map.entry("taxRate","9"),Map.entry("currency","USD"),Map.entry("unit","box"),Map.entry("amountCap","20.00"))) {
