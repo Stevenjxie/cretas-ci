@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
+import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,10 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
 
     private static final int DEFAULT_MONTHS_BACK = 3;
     private static final int MAX_MONTHS_BACK = 24;
+    private static final Set<PurchaseOrderStatus> APPROVED_STATUSES = EnumSet.of(
+            PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PENDING_FINANCE_REVIEW,
+            PurchaseOrderStatus.FINANCE_APPROVED, PurchaseOrderStatus.PARTIAL_RECEIVED,
+            PurchaseOrderStatus.COMPLETED, PurchaseOrderStatus.CLOSED);
 
     @Autowired
     private PurchaseOrderItemRepository purchaseOrderItemRepository;
@@ -133,7 +138,7 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
             empty.put("monthsBack", monthsBack);
             empty.put("monthlyPrices", Collections.emptyList());
             return buildSimpleResult(
-                    String.format("物料 %s 无任何历史采购记录, 无法对比价格", materialTypeId),
+                    String.format("物料 %s 近 %d 个月内没有已审批的采购记录", materialTypeId, monthsBack),
                     empty);
         }
 
@@ -145,6 +150,7 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         int itemsWithoutPrice = 0;
         PurchaseOrder latestOrder = null;
         PurchaseOrderItem latestItem = null;
+        boolean hasApprovedRecord = false;
 
         for (PurchaseOrderItem item : allItems) {
             Optional<PurchaseOrder> poOpt = purchaseOrderRepository.findById(item.getPurchaseOrderId());
@@ -154,13 +160,19 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
             if (po.getOrderDate() == null) continue;
             if (po.getOrderDate().isBefore(windowStart) || po.getOrderDate().isAfter(windowEnd)) continue;
 
-            if (po.getDeletedAt() == null && item.getDeletedAt() == null
-                    && po.getStatus() != com.cretas.aims.entity.enums.PurchaseOrderStatus.CANCELLED
+            boolean approvedRecord = po.getDeletedAt() == null && item.getDeletedAt() == null
+                    && APPROVED_STATUSES.contains(po.getStatus());
+            hasApprovedRecord |= approvedRecord;
+            if (approvedRecord
                     && item.getUnitPrice() != null
                     && (latestOrder == null || po.getOrderDate().isAfter(latestOrder.getOrderDate())
                     || (po.getOrderDate().equals(latestOrder.getOrderDate())
                     && Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())
-                    .compare(po.getCreatedAt(), latestOrder.getCreatedAt()) > 0))) {
+                    .compare(po.getCreatedAt(), latestOrder.getCreatedAt()) > 0)
+                    || (po.getOrderDate().equals(latestOrder.getOrderDate())
+                    && Objects.equals(po.getCreatedAt(), latestOrder.getCreatedAt())
+                    && Comparator.nullsFirst(Comparator.<Long>naturalOrder())
+                    .compare(item.getId(), latestItem.getId()) > 0))) {
                 latestOrder = po;
                 latestItem = item;
             }
@@ -266,10 +278,14 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
                             : "");
         }
         if (latestOrder != null) {
-            message += String.format("\n最近一次采购：%s，未税单价 %s/%s，供应商 %s，采购单号 %s",
-                    latestOrder.getOrderDate(), latestItem.getUnitPrice(),
+            message += String.format("\n近 %d 个月内最近一次采购：%s，未税单价 %s/%s，供应商 %s，采购单号 %s",
+                    monthsBack, latestOrder.getOrderDate(), latestItem.getUnitPrice(),
                     latestItem.getPriceUnit() != null ? latestItem.getPriceUnit() : latestItem.getUnit(),
                     latestOrder.getSupplierName(), latestOrder.getOrderNumber());
+        } else if (hasApprovedRecord) {
+            message += String.format("\n近 %d 个月内已审批的采购记录没有可用单价", monthsBack);
+        } else {
+            message += String.format("\n近 %d 个月内没有已审批的采购记录", monthsBack);
         }
         return buildSimpleResult(message, data);
     }

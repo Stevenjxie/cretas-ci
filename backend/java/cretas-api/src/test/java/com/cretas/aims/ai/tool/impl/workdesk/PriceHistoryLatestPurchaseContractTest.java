@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
+import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -193,6 +194,106 @@ class PriceHistoryLatestPurchaseContractTest {
         org.mockito.Mockito.verifyNoInteractions(purchaseOrderItemRepository, purchaseOrderRepository);
     }
 
+    @Test
+    void dateOutranksCreationTime() throws Exception {
+        PurchaseOrder old = order("old", 23); old.setOrderDate(LocalDate.now().minusDays(1));
+        PurchaseOrder recent = order("recent", 1);
+        Map<String, Object> result = query(List.of(item("old", "10"), item("recent", "20")), old, recent);
+        assertEquals("单号recent", latest(result).get("orderNumber"));
+    }
+
+    @Test
+    void skipsNullPrice() throws Exception {
+        PurchaseOrderItem blank = item("blank", "1"); blank.setUnitPrice(null);
+        Map<String, Object> result = query(List.of(item("priced", "20"), blank), order("priced", 1), order("blank", 2));
+        assertEquals(new BigDecimal("20"), latest(result).get("unitPrice"));
+        assertTrue(result.get("message").toString().contains("未税单价 20/kg"));
+    }
+
+    @Test
+    void excludesOtherFactoryFromDataAndText() throws Exception {
+        PurchaseOrder other = order("foreign", 2); other.setFactoryId("OTHER");
+        PurchaseOrder local = order("local", 1); local.setOrderDate(LocalDate.now().minusDays(1));
+        Map<String, Object> result = query(List.of(item("local", "20"), item("foreign", "9999")), local, other);
+        assertEquals("单号local", latest(result).get("orderNumber"));
+        String serialized = objectMapper.writeValueAsString(result);
+        assertFalse(serialized.contains("foreign")); assertFalse(serialized.contains("9999"));
+    }
+
+    @Test
+    void excludesDeletedOrderAndItem() throws Exception {
+        PurchaseOrder deleted = order("deleted", 2); deleted.setDeletedAt(java.time.LocalDateTime.now());
+        PurchaseOrderItem deletedItem = item("deletedItem", "80"); deletedItem.setDeletedAt(java.time.LocalDateTime.now());
+        PurchaseOrder local = order("local", 1); local.setOrderDate(LocalDate.now().minusDays(1));
+        Map<String, Object> result = query(List.of(item("local", "20"), item("deleted", "90"), deletedItem),
+                local, deleted, order("deletedItem", 3));
+        assertEquals("单号local", latest(result).get("orderNumber"));
+    }
+
+    @Test
+    void onlyApprovedStatusesQualify() throws Exception {
+        for (PurchaseOrderStatus status : PurchaseOrderStatus.values()) {
+            PurchaseOrder candidate = order("candidate", 2); candidate.setStatus(status);
+            PurchaseOrder local = order("local", 1); local.setOrderDate(LocalDate.now().minusDays(1));
+            Map<String, Object> result = query(List.of(item("local", "20"), item("candidate", "90")), local, candidate);
+            boolean approved = java.util.Set.of(PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PENDING_FINANCE_REVIEW,
+                    PurchaseOrderStatus.FINANCE_APPROVED, PurchaseOrderStatus.PARTIAL_RECEIVED,
+                    PurchaseOrderStatus.COMPLETED, PurchaseOrderStatus.CLOSED).contains(status);
+            assertEquals(approved ? "单号candidate" : "单号local", latest(result).get("orderNumber"), status.toString());
+        }
+    }
+
+    @Test
+    void sameDateAndCreationUsesItemIdAndPriceUnit() throws Exception {
+        PurchaseOrderItem low = item("same", "10"); low.setId(1L);
+        PurchaseOrderItem high = item("same", "20"); high.setId(2L); high.setPriceUnit("箱");
+        Map<String, Object> result = query(List.of(high, low), order("same", 1));
+        assertEquals(new BigDecimal("20"), latest(result).get("unitPrice"));
+        assertEquals("箱", latest(result).get("unit"));
+        assertTrue(result.get("message").toString().contains("未税单价 20/箱"));
+    }
+
+    @Test
+    void noApprovedRecordInWindowIsExplicit() throws Exception {
+        PurchaseOrder draft = order("draft", 1); draft.setStatus(PurchaseOrderStatus.DRAFT);
+        Map<String, Object> result = query(List.of(item("draft", "20")), draft);
+        assertNull(latest(result));
+        assertTrue(result.get("message").toString().contains("近 3 个月内没有已审批的采购记录"));
+    }
+
+    @Test
+    void approvedRecordWithoutPriceIsNotDescribedAsAbsent() throws Exception {
+        PurchaseOrderItem blank = item("blank", "1"); blank.setUnitPrice(null);
+        Map<String, Object> result = query(List.of(blank), order("blank", 1));
+        assertNull(latest(result));
+        assertTrue(result.get("message").toString().contains("已审批的采购记录没有可用单价"));
+        assertFalse(result.get("message").toString().contains("没有已审批的采购记录"));
+    }
+
+    @Test
+    void authenticatedCashierIsDeniedBeforePurchaseQueries() throws Exception {
+        var users = org.mockito.Mockito.mock(com.cretas.aims.repository.UserRepository.class);
+        var cashier = new com.cretas.aims.entity.User(); cashier.setId(2L); cashier.setFactoryId(FACTORY_ID);
+        cashier.setRoleCode("cashier"); cashier.setIsActive(true);
+        when(users.findByIdAndFactoryId(2L, FACTORY_ID)).thenReturn(Optional.of(cashier));
+        injectField(tool, "userRepository", users);
+        Map<String, Object> context = new HashMap<>(); context.put("userId", 2L);
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 2L, FACTORY_ID, "cashier"));
+        assertThrows(com.cretas.aims.exception.BusinessException.class, () -> invoke("doExecute", FACTORY_ID, Map.of("materialTypeId", "M001"), context));
+        org.mockito.Mockito.verifyNoInteractions(purchaseOrderItemRepository, purchaseOrderRepository);
+    }
+
+    private Map<String, Object> query(List<PurchaseOrderItem> items, PurchaseOrder... orders) throws Exception {
+        when(purchaseOrderItemRepository.findByMaterialTypeId("M001")).thenReturn(items);
+        for (PurchaseOrder po : orders) when(purchaseOrderRepository.findById(po.getId())).thenReturn(Optional.of(po));
+        return invoke("doExecute", FACTORY_ID, Map.of("materialTypeId", "M001"), ctx());
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> latest(Map<String, Object> result) {
+        return (Map<String, Object>) ((Map<String, Object>) result.get("data")).get("latestPurchase");
+    }
+
     private PurchaseOrderItem item(String id, String price) {
         PurchaseOrderItem item = new PurchaseOrderItem();
         item.setPurchaseOrderId(id); item.setUnit("kg"); item.setUnitPrice(new BigDecimal(price));
@@ -202,6 +303,7 @@ class PriceHistoryLatestPurchaseContractTest {
     private PurchaseOrder order(String id, int hour) {
         PurchaseOrder po = new PurchaseOrder(); po.setId(id); po.setFactoryId(FACTORY_ID);
         po.setOrderDate(LocalDate.now()); po.setCreatedAt(LocalDate.now().atTime(hour, 0));
+        po.setStatus(PurchaseOrderStatus.APPROVED);
         po.setSupplierName("供应商" + id); po.setOrderNumber("单号" + id); return po;
     }
 
