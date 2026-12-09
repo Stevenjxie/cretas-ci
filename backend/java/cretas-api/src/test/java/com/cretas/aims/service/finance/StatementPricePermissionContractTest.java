@@ -18,7 +18,8 @@ class StatementPricePermissionContractTest {
         user.setId(1L);
         user.setFactoryId("F1");
         user.setIsActive(true);
-        when(users.findById(1L)).thenReturn(Optional.of(user));
+        // SEC-R49-RETURN-1205: with an authenticated actor the lookup is tenant-scoped.
+        when(users.findByIdAndFactoryId(1L, "F1")).thenReturn(Optional.of(user));
         when(permissions.hasPermission(user, "finance:read")).thenReturn(true);
         when(permissions.hasPermission(user, PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION)).thenReturn(true);
         when(permissions.hasPermission(user, "procurement:price:view")).thenReturn(true, false);

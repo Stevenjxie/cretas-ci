@@ -1292,7 +1292,7 @@ class StreamTurnCollectorEntryParityContractTest {
                 .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
         h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
         IntentExecuteResponse response = h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
-        assertThat(new ObjectMapper().writeValueAsString(response)).contains("只支持全厂口径").doesNotContain("12345.67");
+        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(response)).contains("只支持全厂口径").doesNotContain("12345.67");
         verifyNoInteractions(query);
     }
 
