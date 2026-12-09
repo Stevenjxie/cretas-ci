@@ -95,4 +95,28 @@ class ClerkAnchorDeviationContractTest {
         hold.setPlanRepo(plans);
         assertThat(hold.holdForDeviation(F, null, null, id, null).semiRows()).isEqualTo(1);
     }
+
+    @Test void legacyStockThatAlsoFitsAnotherPlansCurrentAnchorRejectsHold() {
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        var repo = mock(ProductionPlanRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var oldPlan = plan(A); oldPlan.setCreatedAt(cutover.minusDays(1));
+        var newPlan = plan("ABCDEFGH-X"); newPlan.setCreatedAt(cutover.plusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith(F, "ABCDEFGH")).thenReturn(List.of(oldPlan, newPlan));
+        when(scope.of(eq(F), eq(A), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        var shared = semi(5, ClerkSemiAnchors.legacy(A, "X-1234"));
+        shared.setProductTypeId("X-1234");
+        when(stock.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString())).thenReturn(List.of());
+        when(stock.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-")).thenReturn(List.of(shared));
+        when(batches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, A)).thenReturn(List.of());
+        var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), batches, scope);
+        hold.setPlanRepo(repo);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> hold.holdForDeviation(F, null, null, A, null))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+        verify(stock, never()).save(any());
+    }
 }

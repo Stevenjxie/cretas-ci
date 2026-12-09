@@ -218,8 +218,9 @@ public final class ClerkSemiAnchors {
             if (planRepo.countDeletedByFactoryIdAndIdHead8(factoryId, lookup) > 0) {
                 return Owner.AMBIGUOUS;
             }
-            // 八位计划的新锚与长计划的旧锚字节相同；任何可能的旧写入者都必须参与判定。
-            if (exact.getId().length() <= 8) {
+            // 任何新锚只要也能表示为旧锚，都必须排除别的旧写入者，包括长度略大于八位的计划。
+            String oldPrefix = PREFIX + head8(exact.getId()) + "-";
+            if (anchor.startsWith(oldPrefix) && anchor.length() - oldPrefix.length() <= 8) {
                 List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, lookup);
                 if (writers == null || writers.size() > 1
                         || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {

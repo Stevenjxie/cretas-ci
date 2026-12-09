@@ -44,6 +44,16 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).resolved()).isFalse();
     }
 
+    @Test void shortLongIdCurrentAnchorMayAlsoBeAnotherPlansLegacyAnchor() {
+        var repo = mock(ProductionPlanRepository.class);
+        var a = plan("ABCDEFGH-X");
+        var b = plan("ABCDEFGH-other");
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(a, b));
+        String anchor = ClerkSemiAnchors.current(a.getId(), "1234");
+        assertThat(anchor).isEqualTo(ClerkSemiAnchors.legacy(b.getId(), "X-1234"));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).resolved()).isFalse();
+    }
+
     @Test void shortPlanCreatedAfterCutoverStillOwnsItsUncontestedAnchor() {
         var repo = mock(ProductionPlanRepository.class);
         var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);

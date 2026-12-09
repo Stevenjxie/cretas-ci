@@ -107,7 +107,7 @@ public class QcDeviationHold {
         if (planId != null && !planId.isBlank()
                 && com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
             semiRepo.findExactLegacyAnchorsForHold(factoryId, "CLK-SEMI-" + head8(planId) + "-")
-                    .stream()
+                    .stream().filter(s -> isOwnedAnchor(factoryId, planId, s))
                     .forEach(s -> semiIds.add(s.getId()));
         }
         semiIds.remove(null);
@@ -206,6 +206,10 @@ public class QcDeviationHold {
                 com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, stock.getProductTypeId()))) {
             return false;
         }
+        return isOwnedAnchor(factoryId, planId, stock);
+    }
+
+    private boolean isOwnedAnchor(String factoryId, String planId, SemiFinishedInventory stock) {
         if (planRepo == null) {
             throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
         }
