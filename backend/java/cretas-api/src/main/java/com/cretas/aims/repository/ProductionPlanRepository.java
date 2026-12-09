@@ -136,7 +136,7 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
 
     /** 同 {@link #countDeletedByFactoryIdAndIdHead8}，数不晚于分界和创建时间未知的计划。 */
     @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8 "
-            + "AND deleted_at IS NOT NULL AND (created_at IS NULL OR created_at <= :cutover)", nativeQuery = true)
+            + "AND deleted_at IS NOT NULL AND created_at < :cutover", nativeQuery = true)
     long countDeletedByFactoryIdAndIdHead8CreatedBefore(@Param("factoryId") String factoryId,
                                                         @Param("head8") String head8,
                                                         @Param("cutover") LocalDateTime cutover);
