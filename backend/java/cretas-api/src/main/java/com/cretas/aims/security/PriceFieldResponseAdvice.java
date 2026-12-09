@@ -109,6 +109,13 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
      */
     public static final String FINANCE_READ_PERMISSION = "finance:read_write";
 
+    /**
+     * B150 选 A: 上传原始行 ({@code GET /smart-bi/uploads/{id}/data}) 的金额列由控制器按 insight-price-view
+     * (与 Python can_view_insight_prices 同一判定) 处理。控制器判定可见时写入本请求属性, Rule 2b 不再用
+     * finance:read_write 另判一次; 判定不可见时控制器自己置空并标 maskedColumns, 本 advice 仍照常再剥一遍。
+     */
+    public static final String UPLOAD_AMOUNTS_VISIBLE_ATTRIBUTE = "cretas.smartbi.uploadAmountsVisible";
+
     /** Per-class cache: Class → list of @PriceSensitive fields. Made accessible. */
     private static final Map<Class<?>, List<Field>> PRICE_FIELD_CACHE = new ConcurrentHashMap<>();
 
@@ -513,7 +520,8 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         java.util.function.Predicate<String> visible = decision.visible();
         boolean canViewPrices = decision.canViewPrices();
         List<String> hiddenSpecs = decision.hiddenSpecs();
-        boolean canViewFinance = decision.canViewFinance();
+        boolean canViewFinance = decision.canViewFinance()
+                || "true".equals(requestAttribute(request, UPLOAD_AMOUNTS_VISIBLE_ATTRIBUTE));
 
         // Full access — skip all stripping.
         if (hiddenSpecs.isEmpty() && canViewFinance) {

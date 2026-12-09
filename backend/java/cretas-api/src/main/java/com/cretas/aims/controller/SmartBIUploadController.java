@@ -81,6 +81,10 @@ public class SmartBIUploadController {
     @Autowired(required = false)
     private ImportReconCapture importReconCapture;
 
+    /** B150 选 A: 上传原始行的金额列按与 Python can_view_insight_prices 同一判定 (insight-price-view) 显隐。 */
+    @Autowired(required = false)
+    private com.cretas.aims.security.InsightPriceAccess insightPrices;
+
     private ResponseEntity<ApiResponse<?>> rejectIfTooLarge(MultipartFile file) {
         if (file == null || file.getSize() <= MAX_UPLOAD_BYTES) return null;
         double mb = file.getSize() / 1024.0 / 1024.0;
@@ -678,9 +682,20 @@ public class SmartBIUploadController {
                     .map(SmartBiDynamicData::getRowData)
                     .collect(java.util.stream.Collectors.toList());
 
+            List<String> maskedColumns = List.of();
+            if (uploadAmountsVisible(factoryId)) {
+                // 已按 insight-price-view 判定可见: 通知 PriceFieldResponseAdvice 不再用另一套 (finance:read_write) 判定改写本响应的金额列。
+                markUploadAmountsVisible();
+            } else {
+                maskedColumns = moneyColumns(headers, rows);
+                rows = maskColumns(rows, maskedColumns);
+            }
+
             TableDataResponse response = TableDataResponse.builder()
                     .headers(headers)
                     .data(rows)
+                    .maskedColumns(maskedColumns)
+                    .priceRestricted(!maskedColumns.isEmpty())
                     .total(dataPage.getTotalElements())
                     .page(page)
                     .size(size)
@@ -692,6 +707,52 @@ public class SmartBIUploadController {
             log.error("Get upload data failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Get data failed: " + ErrorSanitizer.sanitize(e)));
         }
+    }
+
+    /** 与 Python can_view_insight_prices 同一判定 (Java 端 /internal/.../insight-price-view 用的 InsightPriceAccess); 任何异常按不可见。 */
+    private boolean uploadAmountsVisible(String factoryId) {
+        try {
+            return insightPrices != null && insightPrices.current(factoryId);
+        } catch (RuntimeException denied) {
+            log.warn("Upload amount visibility check failed for factory {}, masking: {}", factoryId, denied.getMessage());
+            return false;
+        }
+    }
+
+    private static void markUploadAmountsVisible() {
+        var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attributes != null) {
+            attributes.setAttribute(com.cretas.aims.security.PriceFieldResponseAdvice.UPLOAD_AMOUNTS_VISIBLE_ATTRIBUTE,
+                    "true", org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+        }
+    }
+
+    /** 表头与行键里按金额词表 (与 Rule 2b 同一张) 判定为金额的列, 保持表头顺序。 */
+    static List<String> moneyColumns(List<String> headers, List<Map<String, Object>> rows) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>(headers);
+        for (Map<String, Object> row : rows) {
+            if (row != null) names.addAll(row.keySet());
+        }
+        return names.stream().filter(name -> name != null
+                && com.cretas.aims.security.PriceFieldResponseAdvice.looksLikeMoneyKey(name)).toList();
+    }
+
+    /** 金额列的值一律置空 (含 "1,234.50" 这类文本金额), 在副本上做, 不改实体。 */
+    static List<Map<String, Object>> maskColumns(List<Map<String, Object>> rows, List<String> columns) {
+        if (columns.isEmpty()) return rows;
+        List<Map<String, Object>> masked = new java.util.ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                masked.add(null);
+                continue;
+            }
+            Map<String, Object> copy = new java.util.LinkedHashMap<>(row);
+            for (String column : columns) {
+                if (copy.containsKey(column)) copy.put(column, null);
+            }
+            masked.add(copy);
+        }
+        return masked;
     }
 
     // ==================== Field Definition Backfill ====================
