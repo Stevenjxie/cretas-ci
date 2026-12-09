@@ -241,7 +241,7 @@ def has_object_evidence(objects: set[str], items: Iterable[Mapping[str, Any]]) -
     return False
 
 
-def rephrase_object(objects: set[str], locale: str) -> tuple[str, str]:
+def rephrase_object(objects: set[str], locale: str, question: str) -> tuple[str, str | None]:
     examples = {
         "inbound": ("本月入库量", "Inbound receipts this month", "Entrate in magazzino questo mese"),
         "outbound": ("本月发货量", "Shipments this month", "Spedizioni di questo mese"),
@@ -252,6 +252,11 @@ def rephrase_object(objects: set[str], locale: str) -> tuple[str, str]:
     }
     index = {"en-US": 1, "it-IT": 2}.get(locale, 0)
     prompt = examples[next(key for key in examples if key in objects)][index]
+    if question.strip().rstrip("?？。.!").strip().casefold() == prompt.casefold():
+        messages = ("当前选出的图表缺少回答这个问题所需的数据。",
+                    "The selected charts lack the data needed to answer this question.",
+                    "Nei grafici selezionati mancano i dati necessari per rispondere alla domanda.")
+        return messages[index], None
     messages = (f"所选图表无法回答这个问题，请换一种说法，例如「{prompt}」。",
                 f"The selected charts do not answer this question. Please rephrase, for example “{prompt}”.",
                 f"I grafici selezionati non rispondono alla domanda. Puoi riformularla, ad esempio «{prompt}»?")

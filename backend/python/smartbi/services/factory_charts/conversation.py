@@ -38,7 +38,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v4"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v5"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -363,6 +363,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     "最多选择4个不同familyId，selected_ids中每一项的familyId必须互异。只返回JSON对象："
                     '{"selected_ids":["目录中的id"],"reason":"简短规划理由"}。'
                     "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
+                    "产品、规格范围等筛选条件必须已应用，或能从候选的范围证实。不能证实时返回"
+                    '{"selected_ids":[],"unsupported":"filter"}，不要用未筛选的全厂数据代答。'
+                    "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
+                    '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
                     "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
                     "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
                     "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
@@ -448,11 +452,16 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             return {key: list(dict.fromkeys(items)) for key, items in values.items() if items}
         provider_lookup = {aliases[str(item["id"])]: item for item in semantic}
 
-        def validated_selection(content: Any) -> tuple[list[str], int]:
+        def validated_selection(content: Any) -> tuple[list[str], int, str | None]:
             parsed = _parse_llm_json(content)
-            if set(parsed) - {"selected_ids", "selectedIds", "reason"}:
+            if set(parsed) - {"selected_ids", "selectedIds", "reason", "unsupported"}:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
+            if "unsupported" in parsed:
+                unsupported = parsed["unsupported"]
+                if unsupported not in ("filter", "metric") or selected_aliases != []:
+                    raise ValueError("planner unsupported result requires a valid reason and empty selection")
+                return [], 0, unsupported
             if not isinstance(selected_aliases, list) or not selected_aliases:
                 raise ValueError("planner selection count invalid")
 
@@ -471,7 +480,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 raise ValueError("planner selection count invalid")
             if not required_families.issubset(families):
                 raise ValueError("planner omitted requested joint relationship")
-            return selected, len(selected_aliases) - len(selected)
+            return selected, len(selected_aliases) - len(selected), None
 
         def content_validator(content: str) -> Optional[str]:
             try:
@@ -531,7 +540,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 response = await _call(retry_payload)
         choices = response.get("choices") if isinstance(response, Mapping) else None
         content = choices[0].get("message", {}).get("content") if choices else None
-        selected, duplicate_count = validated_selection(content)
+        selected, duplicate_count, unsupported = validated_selection(content)
+        if unsupported:
+            return [], {"mode": "unavailable", "unsupported": unsupported}
         if duplicate_count:
             logger.info("Factory conversation planner removed %d duplicate chart selections by family", duplicate_count)
         mode = {"mode": "ai", "reason": "AI仅在当前授权目录中规划图表"}
