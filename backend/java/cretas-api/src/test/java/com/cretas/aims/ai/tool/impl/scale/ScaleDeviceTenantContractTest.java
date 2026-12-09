@@ -53,6 +53,40 @@ class ScaleDeviceTenantContractTest {
         verify(equipment).save(argThat(row -> "P".equals(row.getScaleProtocolId())));
     }
 
+    /** 独立终审 R2 阻断项 1: AI 改设备协议只认全局或本厂协议, 别厂私有协议与不存在同样被拒且不保存。 */
+    @Test
+    void updateDeviceMustNotBindAnotherFactorysPrivateProtocol() throws Exception {
+        var tool = new ScaleUpdateDeviceTool();
+        var equipment = mock(EquipmentRepository.class);
+        var protocols = mock(ScaleProtocolConfigRepository.class);
+        ReflectionTestUtils.setField(tool, "equipmentRepository", equipment);
+        ReflectionTestUtils.setField(tool, "protocolRepository", protocols);
+        ReflectionTestUtils.setField(tool, "resourceWriteLock", mock(SchedulingResourceWriteLock.class));
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        var device = new FactoryEquipment(); device.setId(1L); device.setFactoryId("A");
+        device.setDeviceCategory(DeviceCategory.IOT_SCALE); device.setScaleProtocolId("OLD");
+        when(equipment.findByIdAndFactoryId(1L, "A")).thenReturn(Optional.of(device));
+        when(equipment.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var foreign = new ScaleProtocolConfig(); foreign.setId("P-B"); foreign.setFactoryId("B");
+        var global = new ScaleProtocolConfig(); global.setId("P-G"); global.setFactoryId(null);
+        var own = new ScaleProtocolConfig(); own.setId("P-A"); own.setFactoryId("A");
+        when(protocols.existsById(anyString())).thenReturn(true);
+        when(protocols.findById("P-B")).thenReturn(Optional.of(foreign));
+        when(protocols.findById("P-G")).thenReturn(Optional.of(global));
+        when(protocols.findById("P-A")).thenReturn(Optional.of(own));
+
+        assertThatThrownBy(() -> tool.doExecute("A", Map.of("deviceId", 1L, "protocolId", "P-B"), Map.of()))
+                .hasMessage("指定的协议不存在: P-B");
+        verify(equipment, never()).save(any());
+        assertThat(device.getScaleProtocolId()).isEqualTo("OLD");
+
+        tool.doExecute("A", Map.of("deviceId", 1L, "protocolId", "P-G"), Map.of());
+        assertThat(device.getScaleProtocolId()).as("全局协议可绑定").isEqualTo("P-G");
+        tool.doExecute("A", Map.of("deviceId", 1L, "protocolId", "P-A"), Map.of());
+        assertThat(device.getScaleProtocolId()).as("本厂协议可绑定").isEqualTo("P-A");
+        verify(equipment, times(2)).save(any());
+    }
+
     @Test
     void deviceDetailDoesNotRevealForeignProtocol() throws Exception {
         var tool = new ScaleDeviceDetailTool();

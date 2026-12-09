@@ -82,6 +82,8 @@ class ScaleSimulatorTenantIsolationContractTest {
         p.setFactoryId(factoryId);
         p.setIsActive(true);
         p.setProtocolName(id);
+        // 帧格式必须可用: 否则发数对本厂也失败, 「别厂发数被拒」的断言就成了恒真式 (独立终审 R2 阻断项 2)
+        p.setFrameFormat("{\"frameType\":\"ASCII_VARIABLE\",\"fields\":[{\"name\":\"weight\"}]}");
         return p;
     }
 
@@ -136,6 +138,9 @@ class ScaleSimulatorTenantIsolationContractTest {
         assertThat(ownList.get("count").asInt()).as("F006 自己的实例必须仍在且仍在运行").isEqualTo(1);
         assertThat(ownList.get("data").get(0).get("simulatorId").asText()).isEqualTo(id);
         assertThat(ownList.get("data").get(0).get("status").asText()).isEqualTo("RUNNING");
+        JsonNode ownSend = body(mvc.perform(post("/api/mobile/F006/scale-simulator/" + id + "/send")
+                .param("weight", "1.5").header("Authorization", f006)));
+        assertThat(ownSend.get("success").asBoolean()).as("阳性对照: F006 经自己的实例发数必须成功").isTrue();
         JsonNode ownStatus = body(mvc.perform(get("/api/mobile/F006/scale-simulator/" + id + "/status").header("Authorization", f006)));
         assertThat(ownStatus.get("success").asBoolean()).isTrue();
         JsonNode ownStop = body(mvc.perform(post("/api/mobile/F006/scale-simulator/" + id + "/stop").header("Authorization", f006)));
