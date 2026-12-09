@@ -57,6 +57,7 @@ class ArApQueryMoneyContractTest {
         when(users.findByIdAndFactoryId(9L, "F006")).thenReturn(Optional.of(actor));
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(canViewPrice);
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(canReadWriteFinance);
+        when(permissions.hasFreshFinanceRead(actor)).thenReturn(canReadWriteFinance);
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
@@ -66,7 +67,7 @@ class ArApQueryMoneyContractTest {
                 mock(FactoryConfigService.class), mock(OpeningInventoryService.class));
         var access = mock(ArApAmountAccess.class);
         when(access.current("F006")).thenReturn(new ArApAmountAccess.Decision("F006", ACTOR,
-                canViewPrice ? ArApAmountAccess.Scope.FACTORY : ArApAmountAccess.Scope.DENIED, List.of()));
+                canReadWriteFinance ? ArApAmountAccess.Scope.FACTORY : ArApAmountAccess.Scope.DENIED, List.of()));
         ReflectionTestUtils.setField(controller, "amountAccess", access);
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
@@ -86,7 +87,7 @@ class ArApQueryMoneyContractTest {
         var result = mvc(allowed, financeWrite).perform(get("/api/mobile/F006/finance/overview")
                         .requestAttr("userId", 9L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, ACTOR))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
-        if (!allowed) {
+        if (!financeWrite) {
             result.andExpect(jsonPath("$.data.arApAmountNotice").isString());
             verifyNoInteractions(service);
             return;
@@ -118,7 +119,7 @@ class ArApQueryMoneyContractTest {
                         .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, ACTOR))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].counterpartyId").value("audit-customer"));
         for (String key : List.of("current", "days1_30", "days31_60", "days61_90", "days91_120", "days120plus", "total")) {
-            if (allowed) result.andExpect(jsonPath("$.data[0]." + key).value(key.equals("total") || key.equals("days120plus") ? 201 : 0));
+            if (financeWrite) result.andExpect(jsonPath("$.data[0]." + key).value(key.equals("total") || key.equals("days120plus") ? 201 : 0));
             else result.andExpect(jsonPath("$.data[0]." + key).value(nullValue()));
         }
         assertThat(row.get("total")).isEqualTo(new BigDecimal("201"));
@@ -151,12 +152,12 @@ class ArApQueryMoneyContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.transactionCount").value(1))
                 .andExpect(jsonPath("$.data.transactions[0].id").value("audit-tx"));
         for (String key : List.of("openingBalance", "periodDebit", "periodCredit", "closingBalance")) {
-            if (allowed) result.andExpect(jsonPath("$.data." + key).value(12.3));
+            if (financeWrite) result.andExpect(jsonPath("$.data." + key).value(12.3));
             else result.andExpect(jsonPath("$.data." + key).value(nullValue()));
         }
         Map<String, Number> amounts = Map.of("amount", 12.3, "balanceAfter", 0, "settledAmount", 2.3, "outstandingAmount", 10);
         for (var entry : amounts.entrySet()) {
-            if (allowed) result.andExpect(jsonPath("$.data.transactions[0]." + entry.getKey()).value(entry.getValue()));
+            if (financeWrite) result.andExpect(jsonPath("$.data.transactions[0]." + entry.getKey()).value(entry.getValue()));
             else result.andExpect(jsonPath("$.data.transactions[0]." + entry.getKey()).value(nullValue()));
         }
     }
