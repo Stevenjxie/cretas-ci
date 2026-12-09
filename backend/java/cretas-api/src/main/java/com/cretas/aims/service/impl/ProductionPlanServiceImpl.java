@@ -2372,10 +2372,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         .withHint("请刷新销售订单后重新选择有效订单")
                         .withHintTarget("sourceOrderIds");
             }
-            // M1: 新并进来的额外单与新建走同一道准入 (财审 / 行范围 / 归属合同)。
-            // 修改不改计划的客户与归属快照, 所以拿计划现有的快照去比。主单由 validateAndEnrichSalesOrderSource 负责。
+            // M1: 新并进来的额外单与新建走同一道准入 (财审 / 行范围 / 来源类型 / 归属合同)。
+            // 主单由 validateAndEnrichSalesOrderSource 负责。
             if (!id.equals(primaryAfter)) {
-                assertExtraSourceOrderAllowed(factoryId, plan, id);
+                assertExtraSourceOrderAllowedOnUpdate(factoryId, plan, request, id);
             }
         }
     }
@@ -2528,10 +2528,41 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
     /**
      * 合并进计划的额外销售单 (主单以外) 的准入: 本厂存在、调用人行范围内、已过财审 (锁内状态)、
-     * 客户与加工 / 供料合同和计划一致。新建和修改共用这一份 —— 修改时新挂上的单不能比新建宽 (B188 M1)。
+     * 计划来源是客户订单、客户与加工 / 供料合同和计划一致。修改走 {@link #assertExtraSourceOrderAllowedOnUpdate},
+     * 两边共用同一组检查 —— 修改时新挂上的单不能比新建宽 (B188 M1)。
      * 调用前销售单行锁应已按 id 顺序拿到; 这里再锁同一行是重入。
      */
     private void assertExtraSourceOrderAllowed(String factoryId, ProductionPlan plan, String extraSoId) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, plan.getSourceType(), extraSoId);
+        assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
+                plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
+    }
+
+    /**
+     * 修改计划时新并进来的额外销售单: 与新建同一道准入, 归属合同要同时对上两份 ——
+     * <ol>
+     *   <li>请求经 {@link #validateAndEnrichSalesOrderSource} 回填出来的合同 (新建同样的输入会冻结进计划的那一份,
+     *       即改完之后主单的客户 / 加工 / 供料合同);</li>
+     *   <li>计划已经冻结的客户与归属快照 (修改不重写它)。</li>
+     * </ol>
+     * 只比第 2 份会比新建宽: 主单改挂到另一位客户的订单时, 仍能并入与旧快照一致、与新主单不一致的单。
+     */
+    private void assertExtraSourceOrderAllowedOnUpdate(String factoryId, ProductionPlan plan,
+                                                       CreateProductionPlanRequest request, String extraSoId) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, request.getSourceType(), extraSoId);
+        assertCompatibleOwnershipContract(request.getCustomerId(), request.getProcessingMode(),
+                request.getMaterialSupplyMode(), request.getOutputOwnership(), so, extraSoId);
+        assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
+                plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
+    }
+
+    /**
+     * 额外销售单与合同无关的准入: 本厂存在、调用人行范围内、已过财审 (锁内状态)、计划来源是客户订单。
+     * 非客户订单来源 (手工 / 安全库存等) 的计划没有客户与加工 / 供料合同 (客户为空、产出归公司),
+     * 任何销售单都对不上, 新建一直是拒绝的; 这里单独给出原因, 不让人误以为是两张单的客户不一致。
+     */
+    private SalesOrder requireMergeableExtraSourceOrder(String factoryId, PlanSourceType planSourceType,
+                                                        String extraSoId) {
         SalesOrder so = salesOrderRepository.findById(extraSoId)
                 .orElseThrow(() -> new BusinessException(404,
                         "追加的销售订单不存在: " + extraSoId)
@@ -2545,10 +2576,20 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
         BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
         assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
-        assertCompatibleOwnershipContract(plan, so, extraSoId);
+        if (planSourceType != PlanSourceType.CUSTOMER_ORDER) {
+            throw new BusinessException(409,
+                    "只有来源为客户订单的生产计划才能合并多张销售订单: " + extraSoId)
+                    .withCode("MERGED_SALES_ORDERS_REQUIRE_CUSTOMER_ORDER_PLAN")
+                    .withHint("请把计划来源改为客户订单并选定主销售订单, 或去掉额外合并的销售订单")
+                    .withHintTarget("sourceOrderIds");
+        }
+        return so;
     }
 
-    private void assertCompatibleOwnershipContract(ProductionPlan plan,
+    private void assertCompatibleOwnershipContract(String planCustomerId,
+                                                   SalesProcessingMode planProcessingMode,
+                                                   MaterialSupplyMode planMaterialSupplyMode,
+                                                   InventoryOwnership planOutputOwnership,
                                                    SalesOrder salesOrder,
                                                    String salesOrderId) {
         InventoryOwnership extraOutputOwnership = salesOrder.getProcessingMode() == null
@@ -2556,10 +2597,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 : salesOrder.getProcessingMode() == SalesProcessingMode.TOLL_PROCESSING
                         ? InventoryOwnership.CUSTOMER_OWNED
                         : InventoryOwnership.COMPANY_OWNED;
-        boolean compatible = Objects.equals(plan.getCustomerId(), salesOrder.getCustomerId())
-                && plan.getProcessingMode() == salesOrder.getProcessingMode()
-                && plan.getMaterialSupplyMode() == salesOrder.getMaterialSupplyMode()
-                && plan.getOutputOwnership() == extraOutputOwnership;
+        boolean compatible = Objects.equals(planCustomerId, salesOrder.getCustomerId())
+                && planProcessingMode == salesOrder.getProcessingMode()
+                && planMaterialSupplyMode == salesOrder.getMaterialSupplyMode()
+                && planOutputOwnership == extraOutputOwnership;
         if (!compatible) {
             throw new BusinessException(409,
                     "合并生产计划中的销售订单客户或加工/供料合同不一致: " + salesOrderId)

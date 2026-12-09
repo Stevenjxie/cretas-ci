@@ -4,9 +4,12 @@ import com.cretas.aims.dto.production.CreateProductionPlanRequest;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.InventoryOwnership;
+import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.PlanSourceType;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
+import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
@@ -212,6 +215,46 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
             p.setIsLocked(false);
             return plans.save(p).getId();
         });
+    }
+
+    /** 新数据形状的已过财审销售单: 给定客户, 普通销售 + 工厂供料 (产出归公司)。 */
+    private String contractOrder(String customerId) {
+        String id = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        tx.executeWithoutResult(s -> {
+            SalesOrder o = salesOrders.findById(id).orElseThrow();
+            o.setCustomerId(customerId);
+            o.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+            o.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+            salesOrders.save(o);
+        });
+        return id;
+    }
+
+    /** 由 {@link #contractOrder} ("C-1") 那样的订单新建出来的客户订单计划: 快照 = C-1 / 普通销售 / 工厂供料 / 产出归公司。 */
+    private String contractPlan(String soId) {
+        String id = plan(PlanSourceType.CUSTOMER_ORDER, soId);
+        tx.executeWithoutResult(s -> {
+            ProductionPlan p = plans.findById(id).orElseThrow();
+            p.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+            p.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+            p.setOutputOwnership(InventoryOwnership.COMPANY_OWNED);
+            plans.save(p);
+        });
+        return id;
+    }
+
+    private CreateProductionPlanRequest mergeUpdate(String primarySo, String extraSo) {
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setSourceType(PlanSourceType.CUSTOMER_ORDER);
+        request.setSourceOrderId(primarySo);
+        request.setSourceOrderIds(List.of(primarySo, extraSo));
+        request.setPlannedQuantity(new BigDecimal("150"));
+        return request;
+    }
+
+    private String planOrderIds(String id) {
+        return jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, id);
     }
 
     private CreateProductionPlanRequest manualUpdate(String quantity) {
@@ -475,6 +518,40 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         assertThat(planQuantity(plan)).isEqualByComparingTo("100");
         assertThat(jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
                 String.class, plan)).doesNotContain(pendingSo);
+    }
+
+    @Test
+    void anApprovedOrderOfTheSameCustomerAndContractIsMergedInByAnUpdate() {
+        // 阳性对照 (真库里读回来的计划快照 + 真 mapper): 同客户同合同的已审订单并得进来
+        String ownSo = contractOrder("C-1");
+        String addedSo = contractOrder("C-1");
+        String plan = contractPlan(ownSo);
+
+        planService.updateProductionPlan(F, plan, mergeUpdate(ownSo, addedSo));
+
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        assertThat(planOrderIds(plan)).contains(ownSo).contains(addedSo);
+    }
+
+    @Test
+    void anOrderOfAnotherCustomerCannotBeMergedInByAnUpdate() {
+        // 与上一条只差客户
+        String ownSo = contractOrder("C-1");
+        String otherCustomerSo = contractOrder("C-OTHER");
+        String plan = contractPlan(ownSo);
+        CreateProductionPlanRequest request = mergeUpdate(ownSo, otherCustomerSo);
+
+        Object result;
+        try {
+            result = planService.updateProductionPlan(F, plan, request);
+        } catch (BusinessException e) {
+            result = e;
+        }
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH"));
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+        assertThat(planOrderIds(plan)).doesNotContain(otherCustomerSo);
     }
 
     @Test

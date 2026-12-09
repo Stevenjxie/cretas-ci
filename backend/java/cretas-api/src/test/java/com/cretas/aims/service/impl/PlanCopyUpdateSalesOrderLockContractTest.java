@@ -4,9 +4,12 @@ import com.cretas.aims.dto.production.CreateProductionPlanRequest;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.enums.InventoryOwnership;
+import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.PlanSourceType;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
+import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
@@ -97,7 +100,10 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         when(orders.lockStatusForUpdate(anyString(), anyString())).thenReturn(Optional.empty());
     }
 
-    /** 本厂的一张销售单: 锁内状态 + 实体 (客户 C-1, 无加工 / 供料合同, 与 plan() 的归属快照一致)。 */
+    /**
+     * 本厂的一张销售单: 锁内状态 + 实体 (客户 C-1, 迁移前的旧数据形状: 没有加工 / 供料合同)。
+     * 只用于「锁了哪几张 / 锁内状态」类用例; 要验合并准入的用例用 {@link #contractOrder}。
+     */
     private SalesOrder orderStatus(String id, String status) {
         when(orders.lockStatusForUpdate(id, F)).thenReturn(Optional.of(status));
         SalesOrder order = new SalesOrder();
@@ -127,6 +133,49 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         plan.setCustomerId("C-1");
         when(plans.findById("P1")).thenReturn(Optional.of(plan));
         return plan;
+    }
+
+    /** 新数据形状的销售单: 客户 C-1, 普通销售 + 工厂供料 (产出归公司)。 */
+    private SalesOrder contractOrder(String id, String status) {
+        SalesOrder order = orderStatus(id, status);
+        order.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+        order.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+        return order;
+    }
+
+    /**
+     * 由 {@link #contractOrder} 那样的订单新建出来的客户订单计划: 客户与归属快照 =
+     * 新建时 snapshotSalesOwnershipContract 冻结的那一份 (C-1 / 普通销售 / 工厂供料 / 产出归公司)。
+     */
+    private ProductionPlan customerOrderPlan(String primaryOrder, List<String> orderIds) {
+        ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER, primaryOrder, orderIds);
+        plan.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+        plan.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+        plan.setOutputOwnership(InventoryOwnership.COMPANY_OWNED);
+        return plan;
+    }
+
+    /** 客户订单计划的修改请求: 明确给来源类型和主单, 合并单列表由用例自己设。 */
+    private CreateProductionPlanRequest customerOrderUpdate(String primaryOrder, List<String> orderIds) {
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setSourceType(PlanSourceType.CUSTOMER_ORDER);
+        request.setSourceOrderId(primaryOrder);
+        request.setSourceOrderIds(orderIds);
+        request.setPlannedQuantity(new BigDecimal("150"));
+        return request;
+    }
+
+    private void assertMergeRefused(ProductionPlan plan, CreateProductionPlanRequest request,
+                                    String errorCode, String orderInMessage) {
+        List<String> linkedBefore = plan.getSourceOrderIds();
+        assertThatThrownBy(() -> service.updateProductionPlan(F, "P1", request))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(errorCode);
+                    assertThat(e.getMessage()).contains(orderInMessage);
+                });
+        verify(plans, never()).save(any());
+        assertThat(plan.getSourceOrderIds()).isEqualTo(linkedBefore);
+        assertThat(plan.getPlannedQuantity()).isEqualByComparingTo("100");
     }
 
     private CreateProductionPlanRequest manualUpdate() {
@@ -197,14 +246,14 @@ class PlanCopyUpdateSalesOrderLockContractTest {
 
     @Test
     void updateLocksTheOldAndTheNewOrdersInOneAscendingPassBeforeSaving() {
-        // 手工计划原来挂着已取消的 SO-3 (取消销售单时留下的), 现在改挂到 SO-1 并合并 SO-2 (已过财审、同客户同合同)
-        ProductionPlan plan = plan(PlanSourceType.MANUAL, "SO-3", List.of("SO-3"));
-        orderStatus("SO-1", "FINANCE_APPROVED");
-        orderStatus("SO-2", "FINANCE_APPROVED");
-        orderStatus("SO-3", "CANCELLED");
-        CreateProductionPlanRequest request = manualUpdate();
-        request.setSourceOrderId("SO-1");
-        request.setSourceOrderIds(List.of("SO-1", "SO-2"));
+        // 客户订单计划原来挂在 SO-3 上, 现在改挂到 SO-1 并合并 SO-2: 三张单同客户、同加工 / 供料合同、都已过财审。
+        // (手工计划不能合并额外销售单 —— 见 updateOfAManualPlanCannotMergeInExtraOrders; 这里要的是一个准入全过的场景,
+        //  好让「旧单 + 新单一次按 id 升序加锁、都在落库之前」不被准入拦在半路。)
+        ProductionPlan plan = customerOrderPlan("SO-3", List.of("SO-3"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-2", "FINANCE_APPROVED");
+        contractOrder("SO-3", "FINANCE_APPROVED");
+        CreateProductionPlanRequest request = customerOrderUpdate("SO-1", List.of("SO-1", "SO-2"));
 
         service.updateProductionPlan(F, "P1", request);
 
@@ -213,6 +262,13 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         order.verify(orders).lockStatusForUpdate("SO-2", F);
         order.verify(orders).lockStatusForUpdate("SO-3", F);
         order.verify(plans).save(plan);
+        // 第一轮加锁必须就是 SO-1 → SO-2 → SO-3 (后面的准入再锁同一行是重入, 不算数)
+        List<String> lockCalls = org.mockito.Mockito.mockingDetails(orders).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("lockStatusForUpdate"))
+                .map(i -> (String) i.getArgument(0))
+                .toList();
+        assertThat(lockCalls.subList(0, 3)).containsExactly("SO-1", "SO-2", "SO-3");
+        assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
         assertThat(plan.getSourceOrderId()).isEqualTo("SO-1");
         assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-2");
     }
@@ -276,14 +332,47 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     // ---------- M1: 修改时新并进来的额外单与新建同一道准入 ----------
+    // 夹具形状: 计划 = 由新数据形状订单新建出来的客户订单计划 (customerOrderPlan), 订单 = contractOrder。
+    // 每条拒绝用例只改一处, 并有 updateMergesInAnApprovedOrderOfTheSameCustomerAndContract 作阳性对照。
+
+    @Test
+    void updateMergesInAnApprovedOrderOfTheSameCustomerAndContract() {
+        // 阳性对照: 同客户、同加工 / 供料合同、已过财审 ⇒ 并得进来
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED");
+
+        service.updateProductionPlan(F, "P1", customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")));
+
+        verify(plans).save(plan);
+        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-9");
+        assertThat(plan.getPlannedQuantity()).isEqualByComparingTo("150");
+        assertThat(plan.getCustomerId()).isEqualTo("C-1");
+        assertThat(plan.getProcessingMode()).isEqualTo(SalesProcessingMode.STANDARD_SALE);
+        assertThat(plan.getOutputOwnership()).isEqualTo(InventoryOwnership.COMPANY_OWNED);
+    }
+
+    @Test
+    void updateMergesInALegacyOrderIntoAPlanCreatedFromLegacyOrders() {
+        // 迁移前的旧数据: 订单没有加工 / 供料合同, 由它新建的计划快照是 (客户, null, null, 归属 null)。
+        // 新建允许这种形状互相合并 (snapshotSalesOwnershipContract 的 legacy 分支), 修改同样允许。
+        ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER, "SO-1", List.of("SO-1"));
+        plan.setOutputOwnership(null);
+        orderStatus("SO-1", "FINANCE_APPROVED");
+        orderStatus("SO-9", "FINANCE_APPROVED");
+
+        service.updateProductionPlan(F, "P1", customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")));
+
+        verify(plans).save(plan);
+        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-9");
+    }
 
     @Test
     void updateRefusesToMergeInAnOrderThatHasNotPassedFinanceApproval() {
-        ProductionPlan plan = plan(PlanSourceType.MANUAL, "SO-1", List.of("SO-1"));
-        orderStatus("SO-1", "FINANCE_APPROVED");
-        orderStatus("SO-9", "PENDING_FINANCE_REVIEW");
-        CreateProductionPlanRequest request = manualUpdate();
-        request.setSourceOrderIds(List.of("SO-1", "SO-9"));
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "PENDING_FINANCE_REVIEW");
+        CreateProductionPlanRequest request = customerOrderUpdate("SO-1", List.of("SO-1", "SO-9"));
 
         assertThatThrownBy(() -> service.updateProductionPlan(F, "P1", request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("未通过财务审核");
@@ -292,18 +381,107 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void updateRefusesToMergeInAnOrderWithADifferentCustomerOrOwnershipContract() {
-        ProductionPlan plan = plan(PlanSourceType.MANUAL, "SO-1", List.of("SO-1"));
-        orderStatus("SO-1", "FINANCE_APPROVED");
-        orderStatus("SO-9", "FINANCE_APPROVED").setCustomerId("C-OTHER");
+    void updateRefusesToMergeInAnOrderOfAnotherCustomer() {
+        // 只改客户: 加工 / 供料合同与计划完全一致
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED").setCustomerId("C-OTHER");
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateRefusesToMergeInAnOrderWithADifferentProcessingMode() {
+        // 只改加工模式: 同客户、同供料模式; 代加工的产出归客户, 不能并进产出归公司的计划
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED").setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateRefusesToMergeInAnOrderWithADifferentMaterialSupplyMode() {
+        // 只改供料模式: 同客户、同加工模式
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED").setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateRefusesToMergeInALegacyOrderWithoutAContractIntoAPlanThatHasOne() {
+        // 旧数据形状的订单 (没有合同) 并不进有合同的计划: 归属说不清就不合并
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        orderStatus("SO-9", "FINANCE_APPROVED");
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateThatMovesThePrimaryToAnotherCustomerCannotKeepMergingOrdersOfTheOldCustomer() {
+        // 主单改挂到客户 C-OTHER 的 SO-2, 同时想并入仍与计划旧快照 (C-1) 一致的 SO-9。
+        // 新建「主单 SO-2 + 额外 SO-9」会因客户不同被拒 ⇒ 修改也必须拒 (不能只拿计划的旧快照去比)。
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-2", "FINANCE_APPROVED").setCustomerId("C-OTHER");
+        contractOrder("SO-9", "FINANCE_APPROVED");
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-2", List.of("SO-2", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateCannotMergeAnOrderThatMatchesThePrimaryButNotThePlansFrozenSnapshot() {
+        // 计划建的时候主单是代加工 (产出归客户, 快照已冻结), 之后主单被改成普通销售。
+        // SO-9 与主单现在的合同一致, 与计划冻结的归属不一致 ⇒ 不能并 (修改不重写快照)。
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        plan.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
+        plan.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        plan.setOutputOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED");
+
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+    }
+
+    @Test
+    void updateOfAManualPlanCannotMergeInExtraOrders() {
+        // 手工 (非客户订单) 计划没有客户与加工 / 供料合同, 新建同样的输入一直被拒; 修改也拒, 并说清原因。
+        // 计划带着从前客户订单留下的快照、SO-9 与那份快照完全一致: 只看旧快照会放行, 这里必须不放行。
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        plan.setSourceType(PlanSourceType.MANUAL);
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED");
         CreateProductionPlanRequest request = manualUpdate();
         request.setSourceOrderIds(List.of("SO-1", "SO-9"));
 
-        assertThatThrownBy(() -> service.updateProductionPlan(F, "P1", request))
-                .isInstanceOfSatisfying(BusinessException.class, e ->
-                        assertThat(e.getErrorCode()).isEqualTo("MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH"));
-        verify(plans, never()).save(any());
-        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1");
+        assertMergeRefused(plan, request, "MERGED_SALES_ORDERS_REQUIRE_CUSTOMER_ORDER_PLAN", "SO-9");
+    }
+
+    @Test
+    void controlAManualPlanCanStillBeMovedToAnotherSingleOrder() {
+        // 阴性对照: 上一条拦的是「合并额外的单」, 不是手工计划改挂主单
+        ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
+        plan.setSourceType(PlanSourceType.MANUAL);
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-9", "FINANCE_APPROVED");
+        CreateProductionPlanRequest request = manualUpdate();
+        request.setSourceOrderId("SO-9");
+        request.setSourceOrderIds(List.of("SO-9"));
+
+        service.updateProductionPlan(F, "P1", request);
+
+        verify(plans).save(plan);
+        assertThat(plan.getSourceOrderId()).isEqualTo("SO-9");
+        assertThat(plan.getSourceOrderIds()).containsExactly("SO-9");
     }
 
     @Test
