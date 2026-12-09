@@ -1,0 +1,74 @@
+package com.cretas.aims.service.quality.release;
+
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
+import com.cretas.aims.repository.*;
+import com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.service.foodsafety.ccp.CcpDeviationScope;
+import com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup;
+import com.cretas.aims.service.wip.ClerkSemiAnchors;
+import org.junit.jupiter.api.Test;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Set;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ClerkAnchorDeviationContractTest {
+    private static final String F = "F", A = "ABCDEFGH-plan-a", B = "ABCDEFGH-plan-b", P = "PRODUCT1";
+    private static ProductionPlan plan(String id) { var p = new ProductionPlan(); p.setId(id); return p; }
+    private static SemiFinishedInventory semi(long id, String no) {
+        return SemiFinishedInventory.builder().id(id).factoryId(F).productTypeId(P).intermediateBatchNo(no)
+                .producedQuantity(BigDecimal.TEN).consumedQuantity(BigDecimal.ZERO).availableQuantity(BigDecimal.TEN)
+                .status(SemiFinishedInventory.Status.AVAILABLE).build();
+    }
+    private static ProductionPlanRepository plans() {
+        var repo = mock(ProductionPlanRepository.class);
+        when(repo.findByFactoryIdAndIdStartingWith(F, "ABCDEFGH")).thenReturn(List.of(plan(A), plan(B)));
+        return repo;
+    }
+
+    @Test void lookupUsesTheCompleteOwnerInsteadOfTheCommonPrefix() {
+        var records = mock(HaccpMonitoringRecordRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var lookup = new CcpOpenDeviationLookup(records, batches);
+        lookup.setPlanRepo(plans());
+        when(records.findOpenDeviationsByBatchNumbers(eq(F), anyCollection())).thenReturn(List.of());
+        when(records.findOpenDeviationsByPlanIds(eq(F), anyCollection())).thenAnswer(inv -> {
+            Set<?> ids = Set.copyOf(inv.getArgument(1));
+            return ids.contains(B) ? List.of(HaccpMonitoringRecord.builder().id(1L).build()) : List.of();
+        });
+        assertThat(lookup.openDeviationsForSemi(F, semi(1, ClerkSemiAnchors.current(A, P)))).isZero();
+        verify(records, never()).findOpenDeviationsByPlanIdPrefix(anyString(), anyString());
+        assertThat(lookup.openDeviationsForSemi(F, semi(2, ClerkSemiAnchors.current(B, P)))).isEqualTo(1);
+    }
+
+    @Test void holdDoesNotTakeTheOtherPlansOrAmbiguousLegacyStock() {
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var materials = mock(MaterialBatchRepository.class);
+        var finished = mock(FinishedGoodsBatchRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        when(scope.of(eq(F), eq(A), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        var own = semi(1, ClerkSemiAnchors.current(A, P));
+        var other = semi(2, ClerkSemiAnchors.current(B, P));
+        var legacy = semi(3, ClerkSemiAnchors.legacy(A, P));
+        when(stock.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString()))
+                .thenReturn(List.of(own, other, legacy));
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(1);
+            return List.of(own, other, legacy).stream().filter(s -> ids.contains(s.getId())).toList();
+        });
+        when(batches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, A)).thenReturn(List.of());
+        when(finished.lockForDeviationHold(eq(F), anyCollection(), anyCollection())).thenReturn(List.of());
+        var hold = new QcDeviationHold(stock, materials, finished, batches, scope);
+        hold.setPlanRepo(plans());
+        assertThat(hold.holdForDeviation(F, null, null, A, null).semiRows()).isEqualTo(1);
+        verify(stock).save(own);
+        verify(stock, never()).save(other);
+        verify(stock, never()).save(legacy);
+    }
+}
