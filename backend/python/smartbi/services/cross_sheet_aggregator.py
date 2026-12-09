@@ -19,8 +19,32 @@ import pandas as pd
 from config import get_settings
 from common.utils.llm_limiter import llm_rate_limit
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
+from smartbi.services.insight_price_visibility import OPERATING_MEASURE
 
 logger = logging.getLogger(__name__)
+
+# B150 (2026-12-09): hidden price tier sees only operating measures (same projection
+# as restricted general analysis); summaries that still carry an amount are withheld.
+RESTRICTED_SUMMARY = "本次按价格权限仅分析非金额经营数据，金额类指标不显示。"
+RESTRICTED_SUMMARY_EMPTY = "当前价格权限下暂无可分析的非金额经营数据。"
+
+
+def _restricted_sheets(all_sheet_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from smartbi.api.chat import _restricted_operating_rows
+
+    projected = []
+    for sheet in all_sheet_data:
+        rows = _restricted_operating_rows(sheet.get("data") or [], sample_only=False)
+        if rows:
+            projected.append({**sheet, "data": rows})
+    return projected
+
+
+def _carries_amount(text) -> bool:
+    from smartbi.services.insight_price_visibility import contains_amount, contains_amount_label
+
+    value = str(text or "")
+    return contains_amount_label(value) or contains_amount(value)
 
 
 class CrossSheetAggregator:
@@ -41,6 +65,7 @@ class CrossSheetAggregator:
         factory_id: str = "F001",
         *,
         cache_scope: AnalysisScope | None = None,
+        can_view_prices: bool = False,
     ) -> Dict[str, Any]:
         """
         Main aggregation entry point.
@@ -80,8 +105,20 @@ class CrossSheetAggregator:
                     "fetchErrors": fetch_errors
                 }
 
+            if not can_view_prices:
+                all_sheet_data = _restricted_sheets(all_sheet_data)
+                if not all_sheet_data:
+                    return {"success": True, "kpiComparison": [], "charts": [],
+                            "aiSummary": RESTRICTED_SUMMARY_EMPTY, "priceRestricted": True}
+
             # 2. Extract KPIs per sheet
             kpi_comparison = self._extract_kpis(all_sheet_data)
+            if not can_view_prices:
+                kpi_comparison = [
+                    {**item, "kpis": {key: value for key, value in item.get("kpis", {}).items()
+                                      if OPERATING_MEASURE.fullmatch(str(key).strip())}}
+                    for item in kpi_comparison
+                ]
 
             # 3. Build comparison charts
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
@@ -95,11 +132,15 @@ class CrossSheetAggregator:
                 else:
                     try:
                         ai_summary = await self._generate_ai_summary(kpi_comparison, all_sheet_data)
-                        if self.settings.llm_api_key and ai_summary and ai_summary.strip():
+                        if not can_view_prices and _carries_amount(ai_summary):
+                            ai_summary = RESTRICTED_SUMMARY
+                        elif self.settings.llm_api_key and ai_summary and ai_summary.strip():
                             await cached.store({"summary": ai_summary})
                     except Exception as e:
                         logger.error(f"LLM summary failed, using statistical fallback: {e}")
                         ai_summary = self._generate_statistical_summary(kpi_comparison)
+                        if not can_view_prices and _carries_amount(ai_summary):
+                            ai_summary = RESTRICTED_SUMMARY
                         llm_fallback = True
 
             result: Dict[str, Any] = {

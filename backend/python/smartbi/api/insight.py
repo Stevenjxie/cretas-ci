@@ -4,6 +4,7 @@ Insight Generation API
 
 Endpoints for AI-powered business insights.
 """
+import json
 import logging
 from typing import Any, Optional, List, Dict
 
@@ -13,6 +14,9 @@ from pydantic import BaseModel
 
 from common.responses import ApiException, ErrorCode
 from common.smartbi_analysis_cache import request_scope
+from smartbi.services.insight_price_visibility import (
+    can_view_insight_prices, contains_amount, contains_amount_label,
+)
 
 from services.insight_generator import InsightGenerator
 
@@ -67,6 +71,85 @@ class InsightResponse(BaseModel):
     cacheToken: Optional[str] = None
 
 
+# B149/B150 (2026-12-09): the configured price check (Java insight-price-view, same
+# decision as chart-insight / general-analysis / synthesis) gates these AI routes.
+# Hidden tier: only operating measures reach the model, finance context and stored
+# upload context are dropped, and any generated item that still carries an amount is
+# withheld. Both tiers use their own cache scope.
+RESTRICTED_EMPTY_MESSAGE = "当前价格权限下暂无可分析的非金额经营数据。"
+
+
+def _insight_scope(http_request: Request, can_view_prices: bool):
+    role = str(getattr(http_request.state, "role", "") or "").strip().lower()
+    tier = "price-visible" if can_view_prices else "price-hidden"
+    return request_scope(http_request, permission=f"insight:{tier}:{role}")
+
+
+def _restricted_rows(rows) -> List[Dict[str, Any]]:
+    from smartbi.api.chat import _restricted_operating_rows
+
+    return _restricted_operating_rows(rows, sample_only=False)
+
+
+def _carries_amount(value) -> bool:
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return contains_amount_label(text) or contains_amount(text)
+
+
+def _restricted_view(result: Dict[str, Any]) -> Dict[str, Any]:
+    kept = [item for item in result.get("insights", []) or [] if not _carries_amount(item)]
+    filtered = {
+        "success": bool(result.get("success", False)),
+        "insights": kept,
+        "totalGenerated": len(kept),
+        "method": result.get("method"),
+        "cacheHit": bool(result.get("cacheHit", False)),
+        "cacheToken": result.get("cacheToken"),
+    }
+    for field in ("message", "error"):
+        value = result.get(field)
+        if value:
+            filtered[field] = "分析生成失败，请稍后重试" if _carries_amount(value) else value
+    return filtered
+
+
+async def _restricted_insights(rows, http_request: Request, insight_types, max_insights) -> Dict[str, Any]:
+    permitted = _restricted_rows(rows)
+    if not permitted:
+        return {"success": True, "insights": [], "totalGenerated": 0,
+                "method": "price_restricted", "message": RESTRICTED_EMPTY_MESSAGE}
+    result = await insight_generator.generate_insights(
+        data=permitted,
+        metrics=None,
+        analysis_context=None,
+        insight_types=insight_types,
+        max_insights=max_insights,
+        upload_id=None,
+        sheet_index=None,
+        cache_scope=_insight_scope(http_request, False),
+    )
+    return _restricted_view(result)
+
+
+def _insight_response(result: Dict[str, Any]) -> "InsightResponse":
+    insights = []
+    for i in result.get("insights", []):
+        try:
+            insights.append(Insight(**i))
+        except Exception as e:
+            logger.warning("Skipping malformed insight: %s — %s", i, e)
+    return InsightResponse(
+        success=result.get("success", False),
+        insights=insights,
+        totalGenerated=result.get("totalGenerated"),
+        method=result.get("method"),
+        cacheHit=result.get("cacheHit", False),
+        cacheToken=result.get("cacheToken"),
+        message=result.get("message") or result.get("error"),
+        error=result.get("error"),
+    )
+
+
 @router.post("/generate", response_model=InsightResponse)
 async def generate_insights(request: InsightRequest, http_request: Request):
     """
@@ -90,6 +173,10 @@ async def generate_insights(request: InsightRequest, http_request: Request):
         if not request.data:
             raise ApiException("Data is required", ErrorCode.VALIDATION_ERROR, 400)
 
+        if not await can_view_insight_prices(http_request):
+            return _insight_response(await _restricted_insights(
+                request.data, http_request, request.insightTypes, request.maxInsights))
+
         result = await insight_generator.generate_insights(
             data=request.data,
             metrics=request.metrics,
@@ -98,7 +185,7 @@ async def generate_insights(request: InsightRequest, http_request: Request):
             max_insights=request.maxInsights,
             upload_id=request.upload_id,
             sheet_index=request.sheet_index,
-            cache_scope=request_scope(http_request),
+            cache_scope=_insight_scope(http_request, True),
         )
 
         # Convert insights to Pydantic models (skip malformed items)
@@ -188,12 +275,15 @@ async def analyze_metrics(metrics: List[dict], http_request: Request):
         if not metrics:
             raise ApiException("Metrics are required", ErrorCode.VALIDATION_ERROR, 400)
 
+        if not await can_view_insight_prices(http_request):
+            return _insight_response(await _restricted_insights(metrics, http_request, None, 5))
+
         result = await insight_generator.generate_insights(
             data=metrics,
             metrics=metrics,
             analysis_context="Metrics-based analysis",
             max_insights=5,
-            cache_scope=request_scope(http_request),
+            cache_scope=_insight_scope(http_request, True),
         )
 
         # 外发被拦等失败的说明原样带出 (复审 Low 3, 2026-10-29): 以前丢掉 error, 前端只看到空结果
@@ -420,6 +510,21 @@ async def generate_insights_stream(request: InsightRequest, http_request: Reques
     if not request.data:
         raise ApiException("Data is required", ErrorCode.VALIDATION_ERROR, 400)
 
+    if not await can_view_insight_prices(http_request):
+        # Raw model chunks cannot be checked before they are sent, so the hidden tier
+        # receives only the final, filtered result.
+        async def restricted_events():
+            result = await _restricted_insights(
+                request.data, http_request, request.insightTypes, request.maxInsights)
+            payload = json.dumps(result, ensure_ascii=False, default=str).replace("\n", "\\n")
+            yield f"event: done\ndata: {payload}\n\n"
+
+        return StreamingResponse(
+            restricted_events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        )
+
     async def event_generator():
         async for event in insight_generator.generate_insights_stream(
             data=request.data,
@@ -429,7 +534,7 @@ async def generate_insights_stream(request: InsightRequest, http_request: Reques
             upload_id=request.upload_id,
             sheet_index=request.sheet_index,
             insight_types=request.insightTypes,
-            cache_scope=request_scope(http_request),
+            cache_scope=_insight_scope(http_request, True),
         ):
             evt_type = event.get("event", "chunk")
             evt_data = event.get("data", "")
