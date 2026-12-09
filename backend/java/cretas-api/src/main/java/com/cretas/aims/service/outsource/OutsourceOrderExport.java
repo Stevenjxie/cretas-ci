@@ -28,21 +28,21 @@ public class OutsourceOrderExport {
     private final ExcelUtil excel;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public byte[] export(String factoryId, String supplierId, List<String> statuses, String keyword) {
+    public byte[] export(String factoryId, String supplierId, List<String> statuses, String keyword, boolean maskPrice) {
         Page<OrderSummary> page = service.list(factoryId, supplierId, statuses, keyword, 1, PAGE_SIZE);
         if (page.getTotalElements() > MAX_ROWS) {
             throw new BusinessException(400, "导出最多支持 10000 条，请缩小委外单筛选范围后重试");
         }
         List<ExportRow> rows = new ArrayList<>();
         for (int number = 1; ; number++) {
-            page.getContent().stream().map(OutsourceOrderExport::toRow).forEach(rows::add);
+            page.getContent().stream().map(order -> toRow(order, maskPrice)).forEach(rows::add);
             if (!page.hasNext()) break;
             page = service.list(factoryId, supplierId, statuses, keyword, number + 1, PAGE_SIZE);
         }
         return excel.exportToExcel(rows, ExportRow.class, "委外单");
     }
 
-    private static ExportRow toRow(OrderSummary order) {
+    private static ExportRow toRow(OrderSummary order, boolean maskPrice) {
         String status = switch (order.status()) {
             case "DRAFT" -> "草稿";
             case "RELEASED" -> "已下达";
@@ -51,7 +51,7 @@ public class OutsourceOrderExport {
             default -> order.status();
         };
         return new ExportRow(order.orderNo(), order.supplierName(), status, order.lineCount(),
-                order.receivedGoodQuantity(), order.plannedQuantity(), order.outsourceBalance(), order.feeAmount(),
+                order.receivedGoodQuantity(), order.plannedQuantity(), order.outsourceBalance(), maskPrice ? null : order.feeAmount(),
                 order.expectedReturnDate() == null ? null : order.expectedReturnDate().toString(),
                 order.createdAt() == null ? null : TIME.format(order.createdAt()));
     }
