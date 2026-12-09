@@ -54,7 +54,7 @@
 
 <script setup lang="ts">
 import { ref, defineAsyncComponent } from 'vue';
-import { PRICE_MASKED_TEXT, yoyChartRows, yoyMaskedLabels } from './priceMask';
+import { PRICE_MASKED_TEXT, yoyChartRows, yoyMaskedLabels } from '@/utils/priceMask';
 import { ElMessage } from 'element-plus';
 import { Loading } from '@element-plus/icons-vue';
 import { yoyComparison } from '@/api/smartbi';

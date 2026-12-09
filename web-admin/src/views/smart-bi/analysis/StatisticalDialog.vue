@@ -121,7 +121,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Loading } from '@element-plus/icons-vue';
-import { statCount, statFixed } from './priceMask';
+import { statCount, statFixed } from '@/utils/priceMask';
 import type { StatisticalResult, SheetResult } from '@/api/smartbi';
 
 interface DistributionRow {

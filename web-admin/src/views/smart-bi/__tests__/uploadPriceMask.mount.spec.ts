@@ -16,7 +16,7 @@ vi.mock('@/api/smartbi', async (orig) => ({
 import DataPreviewDialog from '../analysis/DataPreviewDialog.vue';
 import { getSmartKPIs } from '@/api/smartbi';
 import type { ColumnSummary } from '@/api/smartbi';
-import { PRICE_MASKED_TEXT, maskedKpis, maskedSummaryColumns, withoutMaskedFields } from '../analysis/priceMask';
+import { PRICE_MASKED_TEXT, maskedKpis, maskedSummaryColumns, withoutMaskedFields } from '@/utils/priceMask';
 
 const HEADERS = ['产品', '数量', '销售额'];
 

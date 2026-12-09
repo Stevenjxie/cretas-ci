@@ -13,7 +13,7 @@ interface SheetRef {
   sheetName: string;
 }
 
-import { statFixed, statLocale } from '../analysis/priceMask';
+import { statFixed, statLocale } from '@/utils/priceMask';
 
 export function useSmartBIStatistical(deps: {
   sheetRawDataCache: Map<number, Record<string, unknown>[]>;

@@ -535,7 +535,7 @@ import ChartSkeletonWrapper from './analysis/ChartSkeletonWrapper.vue';
 import ExplorePanel from './analysis/ExplorePanel.vue';
 import ChartActionBar from './analysis/ChartActionBar.vue';
 import ChartFilterBar from './analysis/ChartFilterBar.vue';
-import { maskedKpis, maskedSummaryColumns, withoutMaskedFields } from './analysis/priceMask';
+import { maskedKpis, maskedSummaryColumns, withoutMaskedFields } from '@/utils/priceMask';
 import SheetTabLabel from './analysis/SheetTabLabel.vue';
 import ChartSectionHeader from './analysis/ChartSectionHeader.vue';
 import ExplorePanelToggle from './analysis/ExplorePanelToggle.vue';

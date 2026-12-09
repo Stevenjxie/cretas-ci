@@ -23,7 +23,7 @@
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { getUploadTableData } from '@/api/smartbi';
-import { PRICE_MASKED_TEXT, previewCell } from './priceMask';
+import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
 interface PreviewData {
   headers: string[];

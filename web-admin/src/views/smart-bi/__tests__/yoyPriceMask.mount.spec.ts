@@ -20,7 +20,7 @@ vi.mock('@/components/smartbi/YoYMoMComparisonChart.vue', () => ({
 }));
 
 import YoYDialog from '../analysis/YoYDialog.vue';
-import { PRICE_MASKED_TEXT } from '../analysis/priceMask';
+import { PRICE_MASKED_TEXT } from '@/utils/priceMask';
 
 const QTY = { label: '销量', currentValue: 120, previousValue: 100, yoyGrowth: 20, category: 'other', masked: false };
 

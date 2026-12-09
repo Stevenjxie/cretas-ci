@@ -8,7 +8,7 @@
  */
 import { ref, watch } from 'vue';
 import { Loading } from '@element-plus/icons-vue';
-import { yoyChartRows } from '@/views/smart-bi/analysis/priceMask';
+import { yoyChartRows } from '@/utils/priceMask';
 import YoYMoMComparisonChart from '@/components/smartbi/YoYMoMComparisonChart.vue';
 import type { ComparisonData } from '@/components/smartbi/YoYMoMComparisonChart.vue';
 import type { YoYResult, YoYComparisonItem } from '@/api/smartbi';
