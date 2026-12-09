@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, provide, ref, shallowRef, watch } from 'vue';
 import { getExternalCost, getExternalProduction, type ExternalProductionOverview } from '@/api/smartbi/factoryGold';
-import type { FactoryAnalysisPointFocus } from '@/api/smartbi/factory-analysis';
 import { getReportComparison } from '@/api/externalIntegrations';
 import { recentCalendarRange, toUtcDateString } from '@/utils/dateFormat';
 import { localeDate } from '@/i18n/format';
@@ -23,7 +22,6 @@ const { t } = useT();
 const FactoryAnalysisChat = defineAsyncComponent(() => import('./FactoryAnalysisChat.vue'));
 const aiPanelOpen = ref(false);
 const aiSeed = ref('');
-const aiPointFocus = shallowRef<FactoryAnalysisPointFocus>();
 const aiSeedRevision = ref(0);
 const expanded = ref<string[]>([]);
 const history = shallowRef<NonNullable<Snapshot['production']>['rows']>([]);
@@ -109,14 +107,6 @@ const entryAlerts = computed(() => costAlerts(current.value.cost).map(costAlertT
 /** One 「问 AI」 drawer per page; a chart point or cost row opens it with its focus (B529). */
 function openAi(request?: AskAiRequest) {
   aiSeed.value = request ? askAiSeed(request, t) : '';
-  aiPointFocus.value = request?.pointFocus;
-  const point = aiPointFocus.value;
-  if (point && selection.value) {
-    const [start, end] = selection.value;
-    if (start <= point.date && point.date <= end && Date.parse(end) - Date.parse(start) < 366 * 86_400_000) {
-      aiPointFocus.value = { ...point, comparisonStart: start, comparisonEnd: end };
-    }
-  }
   aiSeedRevision.value++;
   aiPanelOpen.value = true;
 }
@@ -259,7 +249,7 @@ const collectedAt = computed(() => {
       <el-button link type="primary" data-testid="blacklake-board-ask" @click="openAi()">{{ t('common.blacklakeFixed.board.ask') }}</el-button>
     </div>
     <el-drawer v-model="aiPanelOpen" :title="t('common.blacklakeFixed.board.askTitle')" destroy-on-close size="min(860px, 100%)">
-      <FactoryAnalysisChat :key="aiSeedRevision" blacklake :seed-question="aiSeed" :seed-point-focus="aiPointFocus" :auto-send="!!aiSeed" />
+      <FactoryAnalysisChat :key="aiSeedRevision" blacklake :seed-question="aiSeed" :auto-send="!!aiSeed" />
     </el-drawer>
   </section>
 </template>

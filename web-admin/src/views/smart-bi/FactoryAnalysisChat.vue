@@ -18,7 +18,6 @@ import {
   type FactoryAnalysisData,
   type FactoryAnalysisFact,
   type FactoryAnalysisPeriodSnapshot,
-  type FactoryAnalysisPointFocus,
   type FactoryAnalysisRequest,
 } from '@/api/smartbi/factory-analysis';
 import { periodSelectionToRequest } from './financialDashboardState';
@@ -141,7 +140,7 @@ const identityKey = computed(() => JSON.stringify([
 ]));
 
 /** seedQuestion: 图表点 / 成本行下钻带来的问题（含焦点和该点原始行），autoSend 时打开即发送 (B529)。 */
-const props = defineProps<{ blacklake?: boolean; seedQuestion?: string; seedPointFocus?: FactoryAnalysisPointFocus; autoSend?: boolean }>();
+const props = defineProps<{ blacklake?: boolean; seedQuestion?: string; autoSend?: boolean }>();
 const { t } = useT();
 const source = ref<FactoryChartSource>(initialScope.source);
 const uploadId = ref<number | null>(initialScope.uploadId);
@@ -156,9 +155,7 @@ const analysisSubject = ref<string | null>(initialScope.analysisSubject);
 const subjectOptions = ref<Array<{ id: string; label: string }>>([]);
 const question = ref(props.seedQuestion ? props.seedQuestion.slice(0, 1000)
   : props.blacklake && typeof route.query.q === 'string' ? route.query.q.slice(0, 1000) : '');
-onMounted(() => {
-  if (props.autoSend && question.value) void sendQuestion(question.value, analysisSubject.value, false, undefined, props.seedPointFocus);
-});
+onMounted(() => { if (props.autoSend && question.value) void sendQuestion(); });
 const pending = ref(false);
 const notice = ref('');
 const error = ref('');
@@ -184,7 +181,6 @@ const requestVersion = ref(0);
 const uploadLoadVersion = ref(0);
 const lastQuestion = ref('');
 const retryQuestion = ref('');
-const retryPointFocus = ref<FactoryAnalysisPointFocus>();
 const detailsVisible = ref(false);
 const detailsCandidate = ref<FactoryRecommendation | null>(null);
 const detailsScope = ref<FactoryDetailRefreshScope | null>(null);
@@ -347,7 +343,6 @@ function resetConversation(message = '', options: { preserveAcceptedScope?: bool
   catalogOpen.value = false;
   turns.value = [];
   retryQuestion.value = '';
-  retryPointFocus.value = undefined;
   lastQuestion.value = '';
   notice.value = message;
   error.value = '';
@@ -474,7 +469,6 @@ async function sendQuestion(
   explicitSubject = analysisSubject.value,
   forceNew = false,
   scopeOverride?: AcceptedAnswerScope,
-  pointFocus?: FactoryAnalysisPointFocus,
 ) {
   const text = rawQuestion.trim();
   if (!text || pending.value) return;
@@ -482,7 +476,7 @@ async function sendQuestion(
     error.value = '当前账号没有所属工厂，无法进行工厂分析';
     return;
   }
-  const requestSource = pointFocus ? 'business' : scopeOverride?.source || source.value;
+  const requestSource = scopeOverride?.source || source.value;
   const requestUploadId = scopeOverride?.uploadId ?? uploadId.value;
   const requestJointUploads = scopeOverride ? scopeOverride.jointUploads : selectedJointUploads.value;
   if (requestSource === 'upload' && !requestUploadId) {
@@ -521,10 +515,9 @@ async function sendQuestion(
   notice.value = '';
   lastQuestion.value = text;
   retryQuestion.value = '';
-  retryPointFocus.value = undefined;
-  const payload: FactoryAnalysisRequest = pointFocus
-    ? { question: text, source: 'business', pointFocus }
-    : isFollowup ? { question: text, contextId: contextId.value || undefined } : {
+  const payload: FactoryAnalysisRequest = isFollowup
+    ? { question: text, contextId: contextId.value || undefined }
+    : {
       question: text,
       source: requestSource,
       ...(requestSource === 'upload' && requestUploadId ? { uploadId: requestUploadId } : {}),
@@ -604,7 +597,6 @@ async function sendQuestion(
     if (status === 410) {
       contextId.value = null;
       retryQuestion.value = text;
-      retryPointFocus.value = pointFocus;
       assistantTurn.text = '这段分析上下文已过期，未恢复旧答案。请点击“重新发送”后重新读取当前数据。';
       notice.value = '上下文已过期，需要显式重新发送问题。';
     } else {
@@ -612,7 +604,6 @@ async function sendQuestion(
       if (!(err instanceof ApiError && err.code === SANDBOX_ANALYSIS_UNAVAILABLE)) {
         error.value = assistantTurn.text;
         retryQuestion.value = text;
-        retryPointFocus.value = pointFocus;
       }
     }
   } finally {
@@ -636,9 +627,8 @@ function retryExpired() {
   const text = retryQuestion.value;
   if (!text) return;
   const acceptedScope = lastAcceptedScope.value;
-  const pointFocus = retryPointFocus.value;
   resetConversation('正在重新读取当前授权数据…', { preserveAcceptedScope: true });
-  void sendQuestion(text, acceptedScope?.analysisSubject ?? analysisSubject.value, true, acceptedScope || undefined, pointFocus);
+  void sendQuestion(text, acceptedScope?.analysisSubject ?? analysisSubject.value, true, acceptedScope || undefined);
 }
 
 async function exportAnswer(turn: ChatTurn, format: 'excel' | 'pdf' | 'ppt') {
