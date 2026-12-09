@@ -40,6 +40,15 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
                                     @Param("until") LocalDateTime until);
 
     @Query(value = """
+            SELECT count(DISTINCT b.id) FROM production_batches b
+            WHERE b.factory_id = :factoryId AND b.deleted_at IS NULL
+              AND b.status = 'COMPLETED' AND b.batch_type <> 'CLERK_WIP'
+              AND b.end_time >= :from AND b.end_time < :until
+            """, nativeQuery = true)
+    long countVisibleCompletedBatches(@Param("factoryId") String factoryId, @Param("from") LocalDateTime from,
+                                      @Param("until") LocalDateTime until);
+
+    @Query(value = """
             WITH output AS (
                 SELECT b.id, b.production_plan_id, trim(b.unit) AS unit, b.good_quantity, b.start_time, b.end_time
                 FROM production_batches b

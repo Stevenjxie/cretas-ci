@@ -5,6 +5,7 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.security.FactoryModuleAccess;
+import com.cretas.aims.service.execution.ToolDispatchService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -23,10 +24,12 @@ class ProductionBatchDateFieldContractTest {
     void completionAndDefaultCreationUseDifferentAxesAtToolEntry() throws Exception {
         var repository = mock(ProductionBatchRepository.class);
         when(repository.countVisibleCreatedBatches(anyString(), any(), any())).thenReturn(58L);
+        when(repository.countVisibleCompletedBatches(anyString(), any(), any())).thenReturn(6L);
         var tool = new ProductionBatchCountTool(repository, mock(FactoryModuleAccess.class),
                 Clock.fixed(Instant.parse("2026-11-25T00:00:00Z"), ZoneOffset.UTC));
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         var guard = mock(WriteGuardService.class);
+        assertThat(tool.getParametersSchema()).containsEntry(ToolDispatchService.EXTRACT_OPTIONAL_FLAG, true);
         var mapper = new ObjectMapper();
         var context = Map.<String, Object>of("factoryId", "F006", "userId", 7L);
         String base = "\"startDate\":\"2026-11-01\",\"endDate\":\"2026-11-30\"";
