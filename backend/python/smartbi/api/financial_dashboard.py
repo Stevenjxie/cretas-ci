@@ -1060,7 +1060,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   question=request.question, status='clarification', answer=answer,
                                   selected_ids=[], recommendations=[], catalog=[], facts=[],
                                   limitations=[answer], context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=[prompt])
+                                  follow_up_questions=[prompt] if prompt else [])
 
     period_question = request.question
     for item in subjects:
@@ -1345,6 +1345,27 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             selected_ids, omitted_units = conversation.unit_partitions(selected_ids, planning_candidates)
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
+    unsupported = planner_mode.get('unsupported')
+    if unsupported:
+        messages = {
+            'filter': {
+                'zh-CN': '当前数据无法应用你指定的筛选条件，无法给出该范围的结果。',
+                'en-US': 'The available data cannot apply the requested filter, so no result can be given for that scope.',
+                'it-IT': 'I dati disponibili non consentono di applicare il filtro richiesto, quindi non è possibile fornire un risultato per tale ambito.',
+            },
+            'metric': {
+                'zh-CN': '当前数据无法提供你指定的指标或统计口径。',
+                'en-US': 'The available data cannot provide the requested metric or aggregation.',
+                'it-IT': 'I dati disponibili non consentono di fornire l’indicatore o il calcolo richiesto.',
+            },
+        }[unsupported]
+        answer = messages.get(locale, messages['zh-CN'])
+        conversation.touch_context(context, request.question, [], scope=effective_scope)
+        return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                                  question=request.question, status='unavailable', answer=answer,
+                                  selected_ids=[], recommendations=[], catalog=[], facts=[], limitations=[answer],
+                                  context_id=context.context_id, subjects=subjects, follow_up_questions=[],
+                                  planner_mode=planner_mode)
     listing_mode = (requested_listing if focus_stock and
                     (current_stock_scope or effective_scope.get('period_type', 'all') == 'all') else None)
     listing_answer, listing_limits = '', []
@@ -1511,7 +1532,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
-        return clarify(*native_period.rephrase_object(objects, question_locale))
+        return clarify(*native_period.rephrase_object(objects, question_locale, request.question))
     limitations = [*omitted_units, *conversation.limitations_for(selected, catalog, request.question)]
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families
