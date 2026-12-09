@@ -160,9 +160,37 @@ def point_candidate(series, kind, description, limitations):
     if candidate["kpis"]:
         candidate["summaryKpis"] = candidate["kpis"]
         candidate["findings"]["attention"] = series.findings(include_summary=False)["attention"]
-    candidate["kpis"] = [{"label": label, "value": series.display(value), "unit": series.unit}
-                         for label, value in series.points[:8]]
+    candidate["kpis"], candidate["pointSummary"] = point_facts(series, kind)
     return candidate
+
+
+MAX_POINT_FACTS = 8
+
+
+def point_facts(series, kind):
+    """Facts that speak for the whole chart, never for its first rows in storage order.
+
+    A category chart is read from high to low. A dated chart is read in date
+    order; when it has more days than fit, its ends and extremes stand in for
+    the series. ``pointSummary`` states how many points exist and how they
+    were chosen, so an answer cannot pass a slice off as the full result.
+    """
+    points = list(series.points)
+
+    def fact(label, value):
+        return {"label": label, "value": series.display(value), "unit": series.unit}
+
+    if kind in ("line", "area"):
+        if len(points) <= MAX_POINT_FACTS:
+            return [fact(*point) for point in points], {"count": len(points), "order": "time"}
+        high = max(points, key=lambda point: point[1])
+        low = min(points, key=lambda point: point[1])
+        # Fixed order (earliest, latest, highest, lowest); labels stay plain dates for every locale.
+        return ([fact(*point) for point in (points[0], points[-1], high, low)],
+                {"count": len(points), "order": "digest"})
+    ordered = sorted(points, key=lambda point: -point[1])  # stable: equal values keep source order
+    return ([fact(*point) for point in ordered[:MAX_POINT_FACTS]],
+            {"count": len(points), "order": "desc"})
 
 
 def build_output(frame, source):
