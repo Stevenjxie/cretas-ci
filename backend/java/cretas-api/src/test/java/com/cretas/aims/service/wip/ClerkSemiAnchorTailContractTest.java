@@ -24,6 +24,15 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current("ABCDEFGH", "PRODUCT1")).resolved()).isFalse();
     }
 
+    @Test void completeLongAnchorBelongsToLongPlanDespiteEightCharacterPlan() {
+        var repo = mock(ProductionPlanRepository.class);
+        String longId = "ABCDEFGH-long";
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH"))
+                .thenReturn(List.of(plan("ABCDEFGH"), plan(longId)));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current(longId, "PRODUCT1")).planId())
+                .isEqualTo(longId);
+    }
+
     @Test void deletedPrefixCannotBeClaimedByLiveShortPlan() {
         var repo = mock(ProductionPlanRepository.class);
         var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
