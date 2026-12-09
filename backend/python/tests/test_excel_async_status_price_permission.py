@@ -160,6 +160,21 @@ async def test_other_factory_upload_returns_no_data(entry):
     assert entry.db.row_reads == 0
 
 
+@pytest.mark.parametrize("user_id, headers", [
+    ("42", {}),
+    (None, {"X-User-Id": "42"}),
+    (None, {"Authorization": "Bearer user-token"}),
+])
+async def test_internal_call_carrying_a_user_is_judged_and_masked(entry, user_id, headers):
+    """Review F3: an internal call made on behalf of a user is not the Java persistence poller."""
+    entry.policy.allowed = False
+    _Identity.identity = {"auth_method": "internal", "factory_id": FACTORY, "user_id": user_id, "role": "viewer"}
+    response = await entry.client.get("/api/smartbi/excel/auto-parse-status/91", headers=headers)
+    assert response.status_code == 200, response.text
+    _assert_masked(response.json(), response.text)
+    assert entry.policy.calls == 1
+
+
 async def test_java_service_principal_keeps_full_rows_for_persistence(entry):
     """Java PythonSmartBIClient.parseExcelViaAsync polls with the internal secret and no user, then persists rows."""
     entry.policy.allowed = False
