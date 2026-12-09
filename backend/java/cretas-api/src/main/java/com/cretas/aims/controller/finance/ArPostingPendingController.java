@@ -7,6 +7,9 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.finance.ArPostingPending;
 import com.cretas.aims.entity.finance.ArPostingPendingStatus;
 import com.cretas.aims.security.RowScopeSupported;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import org.springframework.beans.BeanUtils;
 import com.cretas.aims.service.finance.ArPostingPendingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 public class ArPostingPendingController {
 
     private final ArPostingPendingService service;
+    private final ArApAmountAccess amountAccess;
 
     @GetMapping
     @Operation(summary = "待补账记录列表(默认只看未处理 PENDING; 看已自动关闭/已处理的传 status=RESOLVED)")
@@ -35,7 +39,17 @@ public class ArPostingPendingController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         Page<ArPostingPending> result = service.list(factoryId, status, page, size);
+        boolean visible = !AuthenticatedActor.fromCurrentExecution().map(AuthenticatedActor::isPlatformAdmin).orElse(false)
+                && ArApAmountAccess.currentOrDenied(amountAccess, factoryId).visible();
+        var rows = result.getContent().stream().map(row -> {
+            if (visible) return row;
+            ArPostingPending copy = new ArPostingPending();
+            BeanUtils.copyProperties(row, copy);
+            copy.setAmount(null);
+            copy.setFailureReason("挂账失败，请联系财务处理");
+            return copy;
+        }).toList();
         return ApiResponse.success("查询成功", PageResponse.of(
-                result.getContent(), Math.max(page, 1), result.getSize(), result.getTotalElements()));
+                rows, Math.max(page, 1), result.getSize(), result.getTotalElements()));
     }
 }

@@ -23,9 +23,9 @@ public final class ArApQueryResponses {
         private String salesOrderId;
         private LocalDate transactionDate;
         private LocalDate dueDate;
-        @PriceSensitive private BigDecimal amount;
-        @PriceSensitive private BigDecimal settledAmount;
-        @PriceSensitive private BigDecimal outstandingAmount;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal amount;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal settledAmount;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal outstandingAmount;
         private PayablePaymentStatus paymentStatus;
         private Boolean overdue;
         private Long overdueDays;
@@ -37,11 +37,11 @@ public final class ArApQueryResponses {
         private Boolean scopeApplied;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String scopeLabel;
-        @PriceSensitive private BigDecimal totalReceivable;
-        @PriceSensitive private BigDecimal totalPayable;
-        @PriceSensitive private BigDecimal netPosition;
-        @PriceSensitive private BigDecimal overdueReceivable;
-        @PriceSensitive private BigDecimal overduePayable;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal totalReceivable;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal totalPayable;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal netPosition;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal overdueReceivable;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal overduePayable;
         private Long overdueARCount;
         private Long overdueAPCount;
         private Long payableCount;
@@ -51,7 +51,7 @@ public final class ArApQueryResponses {
         private Long supplierCount;
         private List<TransactionTypeStat> transactionsByType;
         /** 挂账净额为负的客户合计 (预收), 已在 totalReceivable 中抵减。 */
-        @PriceSensitive private BigDecimal customerPrepayments;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal customerPrepayments;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String arApAmountNotice;
         /** 未删除的挂账单据条数; 0 = 本厂尚未生成挂账单据 (区别于「余额为 0」)。 */
@@ -63,20 +63,20 @@ public final class ArApQueryResponses {
     public static class TransactionTypeStat {
         private String type;
         private Long count;
-        @PriceSensitive private BigDecimal amount;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal amount;
     }
 
     @Data
     public static class Aging {
         private String counterpartyId;
         private String counterpartyName;
-        @PriceSensitive private BigDecimal current;
-        @PriceSensitive private BigDecimal days1_30;
-        @PriceSensitive private BigDecimal days31_60;
-        @PriceSensitive private BigDecimal days61_90;
-        @PriceSensitive private BigDecimal days91_120;
-        @PriceSensitive private BigDecimal days120plus;
-        @PriceSensitive private BigDecimal total;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal current;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days1_30;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days31_60;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days61_90;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days91_120;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days120plus;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal total;
     }
 
     @Data
@@ -89,10 +89,10 @@ public final class ArApQueryResponses {
         private String counterpartyType;
         private String startDate;
         private String endDate;
-        @PriceSensitive private BigDecimal openingBalance;
-        @PriceSensitive private BigDecimal periodDebit;
-        @PriceSensitive private BigDecimal periodCredit;
-        @PriceSensitive private BigDecimal closingBalance;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal openingBalance;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal periodDebit;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal periodCredit;
+        @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal closingBalance;
         private Long transactionCount;
         private List<ArApTransaction> transactions;
     }

@@ -149,7 +149,7 @@ class PermissionServiceImplPersonalGrantTest {
         codes.put("procurement:price:view", ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW);
         Map<String, String> defaults = Map.of(
                 PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION, "finance_manager,dispatcher,department_admin",
-                PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION, "sales_manager,procurement_manager",
+                PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION, "sales_manager,procurement_manager,cashier",
                 "procurement:price:view", "department_admin,dispatcher,factory_super_admin,finance_manager,"
                         + "permission_admin,platform_admin,procurement_manager,production_manager,sales_manager");
         List<String> configs = Arrays.asList(null, "", "finance_manager", "cashier,sales_manager", "warehouse_manager");

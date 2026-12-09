@@ -88,10 +88,9 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standal
  * transactional {@link ArApServiceImpl}. Read back from the database with JDBC.
  *
  * <ul>
- *   <li>submit without the amount view: 403, no adjustment row; with it: one PENDING row, balance unchanged;</li>
- *   <li>approve (single and batch) with {@code finance:approve_adjustment} but without the amount view: 403, row
- *       still PENDING, balance unchanged; with both: balance moves by the adjustment;</li>
- *   <li>reject without the amount view still works (negative control) and leaves the balance;</li>
+ *   <li>without finance access the HTTP interceptor refuses submit and approval, leaving the ledger unchanged;</li>
+ *   <li>finance rw without purchase-price access can submit; approval moves the balance and rejection does not;</li>
+ *   <li>a synthetic finance-write-only permission still hits the independent amount gate;</li>
  *   <li>ledger postings (receivable, receipt) still move the balance with the no-view account as request actor.</li>
  * </ul>
  */
@@ -196,6 +195,7 @@ class ManualAdjustmentAmountGatePostgresContractTest {
     private AuthenticatedActor submitter;
     private AuthenticatedActor approver;
     private AuthenticatedActor dispatcher;
+    private AuthenticatedActor noFinance;
     private MockMvc http;
 
     @BeforeEach
@@ -215,11 +215,13 @@ class ManualAdjustmentAmountGatePostgresContractTest {
         submitter = user("finance_manager", "submit");
         approver = user("finance_manager", "approve");
         dispatcher = user("dispatcher", "noamount");
+        noFinance = user("production_manager", "denied");
         // the dispatcher holds finance rw (read_write + approve_adjustment) but is outside the price-view list
         configs.save(FactoryModuleConfig.builder().factoryId(FACTORY).moduleCode("finance")
                 .roleModuleOverride(Map.of(
                         "finance_manager", Map.of("finance", "rw"),
-                        "dispatcher", Map.of("finance", "rw")))
+                        "dispatcher", Map.of("finance", "rw"),
+                        "production_manager", Map.of("finance", "-")))
                 .build());
         permissions.invalidateCache();
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
@@ -233,7 +235,7 @@ class ManualAdjustmentAmountGatePostgresContractTest {
         seedCustomer();
 
         var mobile = mock(MobileService.class);
-        for (AuthenticatedActor who : List.of(submitter, approver, dispatcher)) {
+        for (AuthenticatedActor who : List.of(submitter, approver, dispatcher, noFinance)) {
             when(mobile.getUserFromToken("u" + who.id())).thenReturn(UserDTO.builder().id(who.id()).build());
         }
         var modules = mock(FactoryConfigService.class);
@@ -251,25 +253,30 @@ class ManualAdjustmentAmountGatePostgresContractTest {
 
     @Test
     void submitWithoutAmountViewIsRefusedWithNoRowAndWithItCreatesOnePendingRow() throws Exception {
-        assertThat(amountAccess.forActor(FACTORY, dispatcher).wholeFactory()).as("fixture: no amount view").isFalse();
+        assertThat(amountAccess.forActor(FACTORY, noFinance).wholeFactory()).as("fixture: no amount view").isFalse();
+        assertThat(amountAccess.forActor(FACTORY, dispatcher).wholeFactory()).as("finance rw includes read").isTrue();
+        assertThat(permissions.hasPermission(users.findById(dispatcher.id()).orElseThrow(),
+                PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).isFalse();
         assertThat(amountAccess.forActor(FACTORY, submitter).wholeFactory()).as("fixture: amount view").isTrue();
-        assertDenied(send(submit("30"), dispatcher));
+        assertDenied(send(submit("30"), noFinance));
         assertThat(adjustmentRows()).isZero();
         assertThat(balance()).isEqualByComparingTo("42");
 
-        ok(send(submit("30"), submitter));
+        ok(send(submit("30"), dispatcher));
         assertThat(adjustmentRows()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT approval_status FROM ar_ap_transactions WHERE counterparty_id='C1'",
                 String.class)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT amount FROM ar_ap_transactions WHERE counterparty_id='C1'",
+                BigDecimal.class)).isEqualByComparingTo("30");
         assertThat(balance()).isEqualByComparingTo("42");
     }
 
     @Test
     void approveNeedsTheAmountViewAsWellAsApprovePermissionAndRejectDoesNot() throws Exception {
         String first = submitted();
-        assertDenied(send(post(BASE + "/adjustment/" + first + "/approve"), dispatcher));
+        assertDenied(send(post(BASE + "/adjustment/" + first + "/approve"), noFinance));
         assertDenied(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"ids\":[\"" + first + "\"]}"), dispatcher));
+                .content("{\"ids\":[\"" + first + "\"]}"), noFinance));
         assertThat(status(first)).isEqualTo("PENDING");
         assertThat(balance()).isEqualByComparingTo("42");
 
@@ -287,8 +294,8 @@ class ManualAdjustmentAmountGatePostgresContractTest {
     @Test
     void ledgerPostingsStillMoveTheBalanceWhileTheNoViewAccountIsTheRequestActor() throws Exception {
         var request = new MockHttpServletRequest();
-        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, dispatcher);
-        request.setAttribute("userId", dispatcher.id());
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, noFinance);
+        request.setAttribute("userId", noFinance.id());
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         try {
             assertThat(ArApAmountAccess.counterpartyOrDenied(amountAccess, FACTORY).wholeFactory())
@@ -338,10 +345,29 @@ class ManualAdjustmentAmountGatePostgresContractTest {
         assertThat(response.getStatus()).as(body).isEqualTo(403);
         JsonNode node = mapper.readTree(body);
         assertThat(node.path("success").asBoolean(true)).as(body).isFalse();
-        assertThat(node.path("message").asText()).as(body)
-                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
-                .contains(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
-        assertThat(body).contains(CounterpartyAmountWriteGate.ERROR_CODE);
+        assertThat(node.path("message").asText()).as(body).contains("您的角色", "财务管理", "权限");
+        assertThat(node.path("meta").path("module").asText()).isEqualTo("finance");
+        assertThat(node.path("meta").path("role").asText()).isEqualTo("production_manager");
+    }
+
+    @Test
+    void amountGateRetainsItsOwnDenialForSyntheticWriteOnlyPermission() {
+        var synthetic = mock(PermissionService.class);
+        var actor = users.findById(dispatcher.id()).orElseThrow();
+        when(synthetic.hasPermission(actor, "finance:read_write")).thenReturn(true);
+        assertThat(synthetic.hasPermission(actor, "finance:read_write")).isTrue();
+        var amounts = new ArApAmountAccess(new PriceVisibility(synthetic), users,
+                new DataScopeResolver(users, mock(com.cretas.aims.repository.RoleDefinitionRepository.class), jdbc));
+        try (var scope = AuthenticatedActor.trustedAsyncScope(dispatcher)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> CounterpartyAmountWriteGate.requireBalanceChange(amounts, FACTORY))
+                    .hasMessageContaining("当前余额").hasMessageContaining(PermissionService.FINANCE_READ_PERMISSION)
+                    .hasMessageContaining(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
+                    .hasMessageContaining(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)
+                    .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo(403);
+                        assertThat(error.getErrorCode()).isEqualTo(CounterpartyAmountWriteGate.ERROR_CODE);
+                    });
+        }
     }
 
     private void ok(MockHttpServletResponse response) throws Exception {

@@ -944,11 +944,14 @@ class PurchasePriceVisibilityConfigContractTest {
     void receivableItemsExposeAmountsToConfiguredFinanceReadOnly() throws Exception {
         String url = "/api/mobile/" + F + "/finance/receivable-items";
         var amounts = Map.of("amount", "60", "settledAmount", "20", "outstandingAmount", "40");
-        assertTradeAmounts(body(PROCUREMENT, url, 200).at("/data/content/0"), "id", "AR-1", amounts, false);
+        grant("procurement_manager", "finance", "-");
+        body(PROCUREMENT, url, 403);
         grant("procurement_manager", "finance", "r");
         JsonNode visible = body(PROCUREMENT, url, 200).at("/data/content/0");
         assertTradeAmounts(visible, "id", "AR-1", amounts, true);
         assertThat(visible.path("overdue").asBoolean()).isTrue();
+        grant("procurement_manager", "finance", "-");
+        body(PROCUREMENT, url, 403);
     }
 
     private static void assertTradeAmounts(JsonNode row, String idField, String id,

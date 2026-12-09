@@ -75,12 +75,13 @@ class ReturnOrderFinancialFollowUpControllerContractTest {
                 .containsExactly("finance:read_write");
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void nestedLedgerUsesExistingPriceMaskingWithoutMutatingTheManagedEntity(boolean allowed) throws Exception {
+    @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void nestedLedgerUsesFinanceReadWithoutMutatingTheManagedEntity(boolean price, boolean finance) throws Exception {
         var permissions = mock(PermissionService.class); var users = mock(UserRepository.class);
         var actor = new User(); actor.setId(9L); org.mockito.Mockito.lenient().when(users.findById(9L)).thenReturn(Optional.of(actor));
         when(users.findByIdAndFactoryId(9L, "A")).thenReturn(Optional.of(actor));
-        when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(allowed);
+        when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(price);
+        when(permissions.hasFreshFinanceRead(actor)).thenReturn(finance);
         var advice = new PriceFieldResponseAdvice();
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", users);
@@ -97,7 +98,7 @@ class ReturnOrderFinancialFollowUpControllerContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.adjustments[0].id").value("AR-A"))
                 .andExpect(jsonPath("$.data.status").value("PENDING"));
         for (var entry : java.util.Map.of("amount", -150, "balanceAfter", 540, "settledAmount", 10, "outstandingAmount", 1).entrySet()) {
-            if (allowed) result.andExpect(jsonPath("$.data.adjustments[0]."+entry.getKey()).value(entry.getValue()));
+            if (finance) result.andExpect(jsonPath("$.data.adjustments[0]."+entry.getKey()).value(entry.getValue()));
             else result.andExpect(jsonPath("$.data.adjustments[0]."+entry.getKey()).value(nullValue()));
         }
         assertThat(row.getAmount()).isEqualByComparingTo("-150");

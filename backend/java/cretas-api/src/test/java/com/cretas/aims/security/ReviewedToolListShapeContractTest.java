@@ -579,8 +579,13 @@ class ReviewedToolListShapeContractTest {
         JsonNode unbound = mapper.valueToTree(router.executeToolChain(selection, context));
         assertThat(typed.path(name).path("success").asBoolean()).isTrue();
         for (String path : REDACTED.get(name)) {
-            assertThat(typed.path(name).at(path).decimalValue()).as("%s %s", name, path)
-                    .isEqualByComparingTo(AMOUNT);
+            JsonNode platformValue = typed.path(name).at(path);
+            if (path.endsWith("/currentBalance")) {
+                assertThat(platformValue.isNull() || platformValue.isMissingNode()).as("%s %s", name, path).isTrue();
+            } else {
+                assertThat(platformValue.isNumber()).as("%s %s", name, path).isTrue();
+                assertThat(platformValue.decimalValue()).as("%s %s", name, path).isEqualByComparingTo(AMOUNT);
+            }
             assertThat(unbound.path(name).at(path).isNull()).as("%s %s without a typed principal", name, path)
                     .isTrue();
         }
