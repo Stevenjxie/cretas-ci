@@ -201,7 +201,7 @@ public class QcDeviationHold {
     }
 
     private boolean isCurrentPlanAnchor(String factoryId, String planId, SemiFinishedInventory stock) {
-        if (planId == null || !java.util.Objects.equals(stock.getIntermediateBatchNo(), com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, stock.getProductTypeId()))) {
+        if (!com.cretas.aims.service.wip.ClerkSemiAnchors.matchesCurrentAnchor(stock.getIntermediateBatchNo(), planId)) {
             return false;
         }
         return isOwnedAnchor(factoryId, planId, stock);
