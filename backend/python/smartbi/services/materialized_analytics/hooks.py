@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Optional
 
@@ -105,7 +106,8 @@ async def _trigger_materialization(
         logger.info(
             f"[hook] upload {upload_id}: materialized "
             f"{applied}/{len(results)} templates, saved {saved}, "
-            f"domain={domain_value}, wall={time.time() - t0:.1f}s"
+            f"domain={domain_value}, wall={time.time() - t0:.1f}s, "
+            f"source={'stale_read' if refresh_stale else 'upload'} pid={os.getpid()}"
         )
 
         if refresh_stale:
@@ -213,10 +215,27 @@ _stale_refreshes: dict[tuple[str, int], asyncio.Task] = {}
 _MAX_STALE_REFRESHES = 2
 
 
+def _log_stale_refresh(event: str, upload_id: int) -> None:
+    logger.info(
+        "template_refresh source=stale_read event=%s upload_id=%s pid=%s inflight=%s",
+        event, upload_id, os.getpid(), len(_stale_refreshes),
+    )
+
+
 def schedule_stale_template_refresh(factory_id: str, upload_id: int) -> None:
     key = (factory_id, upload_id)
-    if key in _stale_refreshes or len(_stale_refreshes) >= _MAX_STALE_REFRESHES:
+    if key in _stale_refreshes:
+        _log_stale_refresh("duplicate", upload_id)
+        return
+    if len(_stale_refreshes) >= _MAX_STALE_REFRESHES:
+        _log_stale_refresh("at_capacity", upload_id)
         return
     task = asyncio.create_task(_trigger_materialization(upload_id, factory_id, refresh_stale=True))
     _stale_refreshes[key] = task
-    task.add_done_callback(lambda _: _stale_refreshes.pop(key, None))
+    _log_stale_refresh("scheduled", upload_id)
+
+    def release_slot(_: asyncio.Task) -> None:
+        _stale_refreshes.pop(key, None)
+        _log_stale_refresh("finished", upload_id)
+
+    task.add_done_callback(release_slot)
