@@ -122,7 +122,7 @@ public class UploadAnalysisEntryService {
         return base;
     }
 
-    boolean enabledFor(String factoryId) {
+    public boolean enabledFor(String factoryId) {
         return isEnabled(thresholds, factoryId);
     }
 

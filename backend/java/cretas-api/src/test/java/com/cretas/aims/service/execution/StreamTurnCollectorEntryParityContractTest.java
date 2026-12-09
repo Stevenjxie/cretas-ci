@@ -100,6 +100,9 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -1238,6 +1241,149 @@ class StreamTurnCollectorEntryParityContractTest {
         for (Entry entry : Entry.values()) {
             assertThat(runs.get(entry).ruleEngineCalls()).as(entry + ": 规则引擎跑了").isEqualTo(1);
             assertThat(runs.get(entry).slotFillingCalls()).as(entry + ": 拦在追问参数之前").isZero();
+        }
+    }
+
+    @Test
+    void phraseMappingRuntimeBaselineDoesNotGainProfitIntents() {
+        var knowledge = new IntentKnowledgeBase();
+        knowledge.initDefaults();
+        @SuppressWarnings("unchecked") Map<String, String> phrases =
+                (Map<String, String>) ReflectionTestUtils.getField(knowledge, "phraseToIntentMapping");
+        assertThat(phrases).doesNotContainKeys("本月毛利", "发货毛利多少");
+        assertThat(phrases.values()).doesNotContain("REPORT_SHIPPED_GROSS_PROFIT", "REPORT_SHEET_GROSS_PROFIT");
+    }
+
+    @Test
+    void channelGrossProfitCannotReturnFactoryWideAmount() throws Exception {
+        String input = "11月线上渠道毛利";
+        Harness h = new Harness(Entry.STREAM);
+        AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+        var query = mock(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery.class);
+        var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool());
+        org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
+        ReflectionTestUtils.setField(tool, "query", query);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+                com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "毛利", Map.of()),
+                com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of())));
+        h.useRealDispatch();
+        var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        org.mockito.Mockito.doReturn(Map.of("startDate", "2026-11-01", "endDate", "2026-11-30", "channel", "线上"))
+                .when(h.toolDispatch).extractParametersWithLLM(anyString(), eq(input), eq(tool), anyMap());
+        String selectedToolName = tool.getToolName();
+        var router = mock(com.cretas.aims.service.ToolRouterService.class);
+        when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
+                com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).order(1).build())).build());
+        var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+        when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                        inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+        h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+        IntentExecuteResponse response = h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+        assertThat(new ObjectMapper().writeValueAsString(response)).contains("只支持全厂口径").doesNotContain("12345.67");
+        verifyNoInteractions(query);
+    }
+
+    @Test
+    void configuredGroupPreservesDateAndChannelExtraction() throws Exception {
+        for (String input : List.of("上月毛利", "11月线上渠道销售额")) {
+            Harness h = new Harness(Entry.STREAM);
+            AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+            String chosen = input.equals("上月毛利") ? "report_shipped_gross_profit" : "report_sales_margin_summary";
+            ToolExecutor tool = mock(ToolExecutor.class);
+            when(tool.getToolName()).thenReturn(chosen);
+            when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+            when(tool.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+            when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of(
+                    "startDate", Map.of("type", "string"), "endDate", Map.of("type", "string"),
+                    "channel", Map.of("type", "string")), "required", List.of()));
+            when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"message\":\"查询完成\"}");
+            when(h.toolRegistry.getExecutor(chosen)).thenReturn(Optional.of(tool));
+            when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+                    com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "毛利", Map.of()),
+                    com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of())));
+            h.useRealDispatch();
+            var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
+            when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
+            ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+            var last = java.time.LocalDate.now().minusMonths(1);
+            Map<String,Object> extracted = input.equals("上月毛利")
+                    ? Map.of("startDate", last.withDayOfMonth(1).toString(), "endDate", last.withDayOfMonth(last.lengthOfMonth()).toString())
+                    : Map.of("startDate", "2026-11-01", "endDate", "2026-11-30", "channel", "线上");
+            org.mockito.Mockito.doReturn(extracted).when(h.toolDispatch).extractParametersWithLLM(anyString(), eq(input), eq(tool), anyMap());
+            var router = mock(com.cretas.aims.service.ToolRouterService.class);
+            when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
+                    com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                            com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(chosen).order(1).build())).build());
+            var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+            when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                    .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                            inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                    .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                    .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+            h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+            h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+            var captor = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.ai.dto.ToolCall.class);
+            verify(tool).execute(captor.capture(), anyMap());
+            Map<?,?> params = new ObjectMapper().readValue(captor.getValue().getFunction().getArguments(), Map.class);
+            extracted.forEach((key, value) -> assertThat(params.get(key)).isEqualTo(value));
+        }
+    }
+
+    @Test
+    void configuredProfitGroupUsesRealStreamAndOneModelChoice() throws Exception {
+        for (String input : List.of("本月毛利", "发货毛利多少", "本月销售额", "上传表的毛利")) {
+            Harness h = new Harness(Entry.STREAM);
+            AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                    .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                    .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+            var router = mock(com.cretas.aims.service.ToolRouterService.class);
+            var shipped = com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "默认发货毛利", Map.of());
+            var sales = com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of());
+            var uploaded = com.cretas.aims.ai.dto.Tool.of("report_sheet_gross_profit", "上传表毛利", Map.of());
+            when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(shipped, sales, uploaded));
+            String chosen = input.equals("本月销售额") ? sales.getFunction().getName() :
+                    input.equals("上传表的毛利") ? uploaded.getFunction().getName() : shipped.getFunction().getName();
+            when(router.selectExactlyOne(anyString(), any(), anyList())).thenAnswer(inv -> {
+                List<com.cretas.aims.service.ToolRouterService.ToolCandidate> candidates = inv.getArgument(2);
+                assertThat(candidates).extracting(com.cretas.aims.service.ToolRouterService.ToolCandidate::getToolName).contains(chosen);
+                if (!input.equals("上传表的毛利")) assertThat(candidates).extracting(com.cretas.aims.service.ToolRouterService.ToolCandidate::getToolName).doesNotContain("report_sheet_gross_profit");
+                return com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(chosen).order(1).build())).build();
+            });
+            var chosenExecutor = mock(ToolExecutor.class);
+            when(chosenExecutor.getToolName()).thenReturn(chosen);
+            when(h.toolRegistry.getExecutor(chosen)).thenReturn(Optional.of(chosenExecutor));
+            org.mockito.Mockito.doReturn(IntentExecuteResponse.builder().status("SUCCESS").message("答案").metadata(Map.of("toolName", chosen)).build())
+                    .when(h.toolDispatch).executeWithTool(eq(chosenExecutor), anyString(), any(), any(), any(), any(), any());
+            var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+            when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                    .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                            inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+            h.build();
+            ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+            var request = IntentExecuteRequest.builder().userInput(input).mode("READ").build();
+            if (input.equals("上传表的毛利")) {
+                request.setContractVersion(1); request.setUploadId(123L); request.setSourceScope("current_upload");
+                var uploads = mock(UploadAnalysisEntryService.class);
+                when(uploads.applies(eq(FACTORY), any())).thenReturn(true);
+                when(uploads.verify(FACTORY, 123L)).thenReturn(new UploadAnalysisEntryService.Verification(123L, null));
+                ReflectionTestUtils.setField(h.sse, "uploadAnalysisEntry", uploads);
+            }
+            IntentExecuteResponse response = h.send(request);
+            assertThat(response.getMetadata()).containsEntry("toolName", chosen);
+            verify(router).selectExactlyOne(eq(input), any(), anyList());
+            verify(h.toolDispatch).executeWithTool(eq(chosenExecutor), anyString(), any(), any(), any(), any(), any());
         }
     }
 

@@ -241,6 +241,30 @@ public class ToolRouterServiceImpl implements ToolRouterService {
     }
 
     @Override
+    public SelectedTools selectExactlyOne(String query, IntentMatchResult intentResult, List<ToolCandidate> candidates) {
+        SelectedTools empty = SelectedTools.builder().tools(Collections.emptyList()).build();
+        if (candidates == null || candidates.isEmpty()) return empty;
+        try {
+            String prompt = buildToolSelectionPrompt(query, intentResult, candidates)
+                    + "\n必须且只能选择候选列表中的一个工具；无法确定时返回空列表。";
+            var redacted = llmEgressGuard.texts(EGRESS_SITE, null, prompt, query);
+            if (redacted.refused()) return empty;
+            String answer = redacted.restoreJsonText(dashScopeClient.chat(redacted.text(0), redacted.text(1)));
+            String json = extractJson(answer);
+            if (json == null) return empty;
+            JsonNode choices = objectMapper.readTree(json).get("selected_tools");
+            if (choices == null || !choices.isArray() || choices.size() != 1) return empty;
+            String name = choices.get(0).path("tool_name").asText("");
+            if (candidates.stream().noneMatch(c -> name.equals(c.getToolName())) || !toolRegistry.hasExecutor(name)) return empty;
+            return SelectedTools.builder().tools(List.of(SelectedTools.SelectedTool.builder().toolName(name).order(1).build()))
+                    .executionOrder(SelectedTools.ExecutionOrder.SEQUENTIAL).build();
+        } catch (Exception e) {
+            log.warn("Model group selection failed: {}", e.getClass().getSimpleName());
+            return empty;
+        }
+    }
+
+    @Override
     @Transactional
     public Object executeToolChain(SelectedTools selectedTools, Map<String, Object> context) {
         if (selectedTools == null || selectedTools.getTools() == null || selectedTools.getTools().isEmpty()) {
@@ -310,8 +334,9 @@ public class ToolRouterServiceImpl implements ToolRouterService {
 
                     log.debug("Generated embedding for new tool: {}", toolName);
 
-                } else if (existing.get().getEmbeddingVector() == null) {
-                    // 已有记录但无向量: 生成向量
+                } else if (existing.get().getEmbeddingVector() == null
+                        || !java.util.Objects.equals(description, existing.get().getToolDescription())) {
+                    // 描述或例句变化后重新生成向量。
                     float[] embedding = embeddingClient.encode(description);
 
                     ToolEmbedding toolEmbedding = existing.get();

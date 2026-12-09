@@ -78,6 +78,17 @@ public class PriceVisibility {
         return false;
     }
 
+    /** Same finance module gate used by @RequirePermission on finance reports. */
+    public boolean canReadFinanceReport(User user) {
+        if (user == null) return false;
+        try {
+            return permissionService.hasPermission(user, "finance:read")
+                    || permissionService.hasPermission(user, "finance:read_write");
+        } catch (RuntimeException denied) {
+            return false;
+        }
+    }
+
     /** 采购价 / 采购金额使用独立可配置的采购价格权限。 */
     public boolean canViewPurchasePrices(User user) {
         return canView(user, PriceSensitive.PURCHASE);

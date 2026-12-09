@@ -2,7 +2,7 @@
 # LEGACY_INFERRED, or APPROVED metadata lacking both permissions and allowed roles, remains review debt.
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
-expectedToolCount: 511
+expectedToolCount: 513
 expectedLegacyCount: 461
 descriptors:
   - toolName: "production_batch_count"
@@ -1130,6 +1130,52 @@ descriptors:
       riskLevel: false
       supportsPreview: false
       requiresPermission: false
+      hasPermission: false
+      requiredPermissions: true
+      version: false
+      domainTags: false
+    governanceStatus: REVIEW_REQUIRED
+  - toolName: "report_shipped_gross_profit"
+    description: "毛利和毛利率的默认口径：仅支持全厂发货收入、成本、毛利和毛利率，不支持按渠道、客户或产品筛选；维度查询请选支持相应筛选的销售或产品工具。净利润和利润表使用已过账利润表。"
+    examples: ["本月毛利", "发货毛利多少", "本月发货毛利是多少", "上月发货收入和毛利率"]
+    implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: true
+    requiredPermissions: ["finance:read", "finance:read_write"]
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["report"]
+    overrideFlags:
+      actionType: false
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: true
+      hasPermission: false
+      requiredPermissions: true
+      version: false
+      domainTags: false
+    governanceStatus: REVIEW_REQUIRED
+  - toolName: "report_sheet_gross_profit"
+    description: "仅在明确指定上传的财务表或销售表时查询表内毛利；一般发货毛利使用发货毛利工具。"
+    examples: ["按上传的财务表算本月毛利", "查看上传销售表的毛利"]
+    implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportUploadedGrossProfitTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: true
+    requiredPermissions: ["finance:read", "sales:read"]
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["report"]
+    overrideFlags:
+      actionType: false
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: true
       hasPermission: false
       requiredPermissions: true
       version: false

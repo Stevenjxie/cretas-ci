@@ -23,6 +23,26 @@ public class CurrentPermissionsController {
     private final UserRepository users;
     private final PermissionService permissions;
 
+    /** Same price decision used to mask inventory JSON fields. */
+    @GetMapping("/price-visibility")
+    public ApiResponse<Boolean> priceVisibility(@PathVariable String factoryId, HttpServletRequest request,
+                                                 jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        AuthenticatedActor actor = AuthenticatedActor.current(request)
+                .orElseThrow(() -> new BusinessException(401, "无法获取已认证操作者"));
+        if (actor.isPlatformAdmin()) {
+            return ApiResponse.success(actor.hasFactoryBypass());
+        }
+        if (!factoryId.equals(actor.factoryId())) {
+            throw new BusinessException(403, "只能读取本工厂当前账号权限");
+        }
+        User user = users.findById(actor.id())
+                .filter(u -> factoryId.equals(u.getFactoryId()) && Boolean.TRUE.equals(u.getIsActive())
+                        && u.getDeletedAt() == null && actor.role() != null && actor.role().equalsIgnoreCase(u.getRoleCode()))
+                .orElseThrow(() -> new BusinessException(403, "当前工厂账号不可用"));
+        return ApiResponse.success(permissions.hasPermission(user, "procurement:price:view"));
+    }
+
     @GetMapping
     public ApiResponse<Map<String, String>> read(@PathVariable String factoryId, HttpServletRequest request) {
         AuthenticatedActor actor = AuthenticatedActor.current(request)

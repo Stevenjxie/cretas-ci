@@ -50,9 +50,7 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "生成 factory 期间内利润表 (营业收入 → 营业成本 → 毛利 → 营业利润 → 净利润, 中国 GAAP 简化). "
-                + "LLM 触发场景: 用户问 '5 月利润表' / '本月营业收入' / '净利润多少' / "
-                + "'毛利率' / 'P&L'. 默认本月 single period. read-only.";
+        return "查询已过账凭证生成的期间利润表、营业利润与净利润。利润表或净利润问题使用此工具；一般发货毛利和毛利率使用 report_shipped_gross_profit。默认本月，只读。";
     }
 
     @Override

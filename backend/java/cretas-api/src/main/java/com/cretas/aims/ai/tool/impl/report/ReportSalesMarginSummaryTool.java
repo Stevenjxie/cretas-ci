@@ -43,7 +43,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
     @Override
     public String getDescription() {
         return "按指定起止日期查询业务系统销售订单明细的期间销售额（折后未税）、销售成本、毛利金额（销售额减成本）、毛利率、成本覆盖率和产品柱图（只读，未指定期间时默认本月）。"
-                + "数据粒度为销售订单明细，与生产完工批次和财务利润表各自独立。毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。"
+                + "用于查询销售额，或用户明确要求销售订单明细口径的毛利；一般毛利或毛利率使用 report_shipped_gross_profit。数据粒度为销售订单明细，与发货和财务利润表各自独立。毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。"
                 + "如果指定销售渠道，必须传 channel，执行器会说明当前查询的渠道能力。";
     }
 

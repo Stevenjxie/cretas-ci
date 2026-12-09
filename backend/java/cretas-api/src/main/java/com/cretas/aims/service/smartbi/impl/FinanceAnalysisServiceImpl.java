@@ -394,7 +394,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .map(Map.Entry::getKey)
                 .toList();
         List<ProfitPeriod> matched = periods.stream().filter(ProfitPeriod::complete).toList();
-        boolean incomplete = (!periods.isEmpty() && matched.isEmpty())
+        boolean incomplete = periods.isEmpty() || matched.isEmpty()
                 || periods.stream().anyMatch(p -> p.revenue() != null && p.cost() == null);
         BigDecimal totalRevenue = matched.stream().map(ProfitPeriod::revenue).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalCost = matched.stream().map(ProfitPeriod::cost).reduce(BigDecimal.ZERO, BigDecimal::add);

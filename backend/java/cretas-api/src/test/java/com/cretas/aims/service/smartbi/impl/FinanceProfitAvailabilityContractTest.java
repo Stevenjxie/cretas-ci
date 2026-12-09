@@ -42,6 +42,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FinanceProfitAvailabilityContractTest {
+    @org.junit.jupiter.api.AfterEach
+    void clearRequestContext() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
     private static final String FACTORY = "F006";
     private static final LocalDate OCT = LocalDate.of(2026, 10, 1);
     private static final LocalDate NOV = OCT.plusMonths(1);
@@ -51,7 +55,7 @@ class FinanceProfitAvailabilityContractTest {
     private final FinanceAnalysisServiceImpl analysis = new FinanceAnalysisServiceImpl(finance, sales, null, null, null);
 
     @Test
-    void legacyProfitQueryAndTrendReportAnUnknownCost() {
+    void uploadedProfitMetricsAndTrendReportAnUnknownCost() {
         var october = sale(OCT, "200", new BigDecimal("-120"));
         var november = sale(NOV, "100", BigDecimal.ZERO);
         when(sales.findByFactoryIdAndOrderDateBetween(FACTORY, OCT, END)).thenReturn(List.of(october, november));
@@ -68,18 +72,6 @@ class FinanceProfitAvailabilityContractTest {
         assertThat(metric(analysis.getProfitMetrics(FACTORY, OCT, NOV.minusDays(1)), "GROSS_PROFIT"))
                 .isEqualByComparingTo("80");
 
-        var intent = mock(SmartBIIntentService.class);
-        var usage = mock(SmartBiUsageRecordRepository.class);
-        when(usage.countTodayUsage(eq(FACTORY), any())).thenReturn(0L);
-        String question = "Show the profit analysis for this period.";
-        when(intent.recognizeIntent(question)).thenReturn(IntentResult.builder()
-                .intent(SmartBIIntent.QUERY_PROFIT_ANALYSIS).parameters(new HashMap<>(Map.of("metric", "利润")))
-                .timeRange(DateRange.builder().startDate(OCT).endDate(END).build()).build());
-        var smartBi = new SmartBIServiceImpl(null, null, null, analysis, intent, null, null, null, usage,
-                mock(SmartBiBillingConfigRepository.class), mock(SmartBiQueryHistoryRepository.class),
-                sales, new ObjectMapper().findAndRegisterModules());
-        assertThat(smartBi.processQuery(FACTORY, 1L, NLQueryRequest.builder().query(question).build()).getResponseText())
-                .isEqualTo(ChatReadMessages.text("finance.profitUnavailable"));
     }
 
     @Test
@@ -101,54 +93,72 @@ class FinanceProfitAvailabilityContractTest {
     }
 
     @Test
-    void bothLegacyProfitQueryPathsNameTheExcludedCostOnlyMonth() {
+    void unifiedEntryKeepsUploadedProfitCoverageAndRecordsUsage() throws Exception {
         stubOctoberRevenueAndOctoberNovemberCosts();
-        var intent = mock(SmartBIIntentService.class);
         var usage = mock(SmartBiUsageRecordRepository.class);
+        var history = mock(SmartBiQueryHistoryRepository.class);
         when(usage.countTodayUsage(eq(FACTORY), any())).thenReturn(0L);
-        String question = "Show the profit analysis for this period.";
-        var range = DateRange.builder().startDate(OCT).endDate(END).build();
-        var recognized = IntentResult.builder().intent(SmartBIIntent.QUERY_PROFIT_ANALYSIS)
-                .parameters(new HashMap<>(Map.of("metric", "利润"))).timeRange(range).build();
-        when(intent.recognizeIntent(question)).thenReturn(recognized);
-        when(intent.recognizeIntent(question, null)).thenReturn(recognized);
-        when(intent.parseTimeRange(question)).thenReturn(range);
-        var smartBi = new SmartBIServiceImpl(null, null, null, analysis, intent, null, null, null, usage,
-                mock(SmartBiBillingConfigRepository.class), mock(SmartBiQueryHistoryRepository.class),
+        var smartBi = new SmartBIServiceImpl(null, null, null, analysis, null, null, null, null, usage,
+                mock(SmartBiBillingConfigRepository.class), history,
                 sales, new ObjectMapper().findAndRegisterModules());
-        var controller = new SmartBIAnalysisController(null, null, null, analysis, intent, null, null, null);
+        var controller = new SmartBIAnalysisController(null, null, null, analysis, null, null, null, smartBi);
         var prices = mock(InsightPriceAccess.class);
         when(prices.current(FACTORY)).thenReturn(true);
         ReflectionTestUtils.setField(controller, "insightPrices", prices);
+        var rows = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rows.recordCreatorIds(FACTORY)).thenReturn(null);
+        var secrets = mock(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.class);
+        when(secrets.forCurrentCaller(FACTORY)).thenReturn(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.Excluded.NONE);
+        var tool = new com.cretas.aims.ai.tool.impl.report.ReportUploadedGrossProfitTool();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        ReflectionTestUtils.setField(tool, "analysis", analysis);
+        ReflectionTestUtils.setField(tool, "prices", prices);
+        ReflectionTestUtils.setField(tool, "rows", rows);
+        ReflectionTestUtils.setField(tool, "secrets", secrets);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        var collector = mock(com.cretas.aims.service.execution.StreamTurnCollector.class);
+        when(collector.route(any())).thenReturn(com.cretas.aims.service.execution.StreamTurnCollector.Route.STREAM);
+        when(collector.collect(eq(FACTORY), any(), eq(1L), eq("finance_manager"))).thenAnswer(call -> {
+            var incoming = call.<com.cretas.aims.dto.ai.IntentExecuteRequest>getArgument(1);
+            var params = Map.of("startDate", incoming.getContext().get("startDate"), "endDate", incoming.getContext().get("endDate"));
+            var toolCall = com.cretas.aims.ai.dto.ToolCall.of("1", tool.getToolName(), mapper.writeValueAsString(params));
+            String raw;
+            try (var uploadScope = com.cretas.aims.service.execution.UploadedToolScope.open()) {
+            raw = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
+                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
+                            com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.GOVERNED_GATEWAY,
+                            tool, toolCall, Map.of("factoryId",FACTORY,"userId",1L,"userRole","finance_manager"))
+                            .confirmRequired(new com.cretas.aims.ai.tool.WriteGuardService(), Map.of())
+                            .role(java.util.Optional::empty));
+            }
+            String answer = mapper.readTree(raw).findValue("message").asText();
+            return com.cretas.aims.dto.ai.IntentExecuteResponse.builder().status("SUCCESS")
+                    .metadata(java.util.Map.of("toolName", "report_sheet_gross_profit")).formattedText(answer).build();
+        });
+        var unified = new com.cretas.aims.service.impl.IntentExecutorServiceImpl(null, null, null,
+                mock(com.cretas.aims.service.ConversationMemoryService.class));
+        ReflectionTestUtils.setField(unified, "streamTurnCollector", collector);
+        ReflectionTestUtils.setField(controller, "intentExecutorService", unified);
+        var servletRequest = new org.springframework.mock.web.MockHttpServletRequest();
+        servletRequest.setAttribute(com.cretas.aims.security.AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                        1L, FACTORY, "finance_manager"));
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(servletRequest));
 
-        var query = NLQueryRequest.builder().query(question).build();
+        var query = NLQueryRequest.builder().query("按上传的表查看毛利").startDate(OCT).endDate(END).build();
         String warning = ChatReadMessages.text("finance.costOnlyPeriods", "2026-11");
-        assertThat(smartBi.processQuery(FACTORY, 1L, query).getResponseText())
-                .contains("按上传的财务/销售表计算", warning, "80.00");
         assertThat(controller.query(FACTORY, query).getBody().getData().getResponseText())
                 .contains("按上传的财务/销售表计算", warning, "80.00");
-
-        range.setEndDate(NOV.minusDays(1));
-        range.setOriginalExpression("10月");
-        assertThat(smartBi.processQuery(FACTORY, 1L, query).getResponseText())
-                .contains("按上传的财务/销售表计算", "10月");
+        query.setEndDate(NOV.minusDays(1));
         assertThat(controller.query(FACTORY, query).getBody().getData().getResponseText())
                 .contains("按上传的财务/销售表计算", "80.00");
-
-        var llm = mock(PythonLLMClient.class);
-        String summary = "10月毛利为80.00元，毛利率为40%，可以进一步检查销售成本的构成。";
-        var message = new ChatCompletionResponse.Message();
-        message.setContent(summary);
-        var choice = new ChatCompletionResponse.Choice();
-        choice.setMessage(message);
-        var completion = new ChatCompletionResponse();
-        completion.setChoices(List.of(choice));
-        when(llm.chatCompletion(any())).thenReturn(completion);
-        ReflectionTestUtils.setField(smartBi, "pythonLLMClient", llm);
-        ReflectionTestUtils.setField(smartBi, "llmInsightEnabled", true);
-        assertThat(smartBi.processQuery(FACTORY, 1L, query).getResponseText())
-                .contains("按上传的财务/销售表计算", summary);
-        verify(llm).chatCompletion(any());
+        query.setStartDate(LocalDate.of(2027, 1, 1));
+        query.setEndDate(LocalDate.of(2027, 1, 31));
+        assertThat(controller.query(FACTORY, query).getBody().getData().getResponseText())
+                .contains("暂无法计算毛利").doesNotContain("0.00");
+        verify(usage, org.mockito.Mockito.times(3)).save(any());
+        verify(history, org.mockito.Mockito.times(3)).save(any());
     }
 
     private void stubOctoberRevenueAndOctoberNovemberCosts() {
