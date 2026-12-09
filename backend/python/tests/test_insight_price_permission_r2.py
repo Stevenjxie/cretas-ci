@@ -411,3 +411,23 @@ async def test_quick_summary_hidden_tier_lists_unlabelled_numeric_columns_as_mas
     for name in ("总价", "GMV", "均价"):
         _assert_masked(_column(body, name))
     assert _column(body, "备注") is None  # non-numeric, non-price text column: dropped as before
+
+
+# ---------------------------------------------------------------- B150 选 A / review F1: one keep-list, two copies pinned
+
+def test_java_upload_keep_list_matches_python():
+    """Java uploads/{id}/data and Python quick-summary must keep exactly the same columns for price-hidden callers."""
+    import pathlib
+    import re as _re
+
+    from smartbi.api.chat import _OPERATING_DIMENSIONS
+
+    java = (pathlib.Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
+            / "SmartBIUploadController.java").read_text(encoding="utf-8")
+    measure = _re.search(r'OPERATING_MEASURE_ALTERNATIVES =\s*((?:"[^"]*"\s*\+?\s*)+);', java)
+    dims = _re.search(r"OPERATING_DIMENSIONS = java\.util\.Set\.of\(([^)]*)\);", java)
+    assert measure and dims, "Java keep-list constants not found (renamed?)"
+    java_measure = "".join(_re.findall(r'"([^"]*)"', measure.group(1)))
+    assert OPERATING_MEASURE.pattern == "^(?:" + java_measure + ")$"
+    assert set(_re.findall(r'"([^"]*)"', dims.group(1))) == set(_OPERATING_DIMENSIONS)
+    assert "数量" in java_measure and "产品" in _OPERATING_DIMENSIONS  # positive control: parsed real content

@@ -52,6 +52,9 @@ class SmartBIUploadDataPriceMaskContractTest {
     private final DynamicAnalysisService analysis = mock(DynamicAnalysisService.class);
     private final SmartBiPgExcelUploadRepository uploads = mock(SmartBiPgExcelUploadRepository.class);
     private Map<String, Object> storedRow;
+    /** 终审 F1: 销售额 / 毛利 / 总价 / 应收 都不在旧金额词表里, 允许名单下必须一样被遮。 */
+    private static final List<String> HEADERS = List.of("产品", "日期", "数量", "销售额", "毛利", "总价", "应收", "成本金额");
+    private static final List<String> AMOUNTS = List.of("销售额", "毛利", "总价", "应收", "成本金额");
 
     @AfterEach
     void cleanup() { PriceSensitiveContext.clear(); }
@@ -81,11 +84,15 @@ class SmartBIUploadDataPriceMaskContractTest {
 
         when(uploads.findById(9L)).thenReturn(Optional.of(
                 SmartBiPgExcelUpload.builder().id(9L).factoryId("F006").build()));
-        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("产品"), field("数量"), field("销售额"), field("成本金额")));
+        when(analysis.getFieldDefinitions(9L)).thenReturn(HEADERS.stream().map(SmartBIUploadDataPriceMaskContractTest::field).toList());
         storedRow = new LinkedHashMap<>();
         storedRow.put("产品", "鸡腿");
+        storedRow.put("日期", "2026-01");
         storedRow.put("数量", 120);
         storedRow.put("销售额", 3200.5);
+        storedRow.put("毛利", 800);
+        storedRow.put("总价", "1,234.50");
+        storedRow.put("应收", 500);
         storedRow.put("成本金额", "1,234.50");
         when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
                 SmartBiDynamicData.builder().rowData(storedRow).build())));
@@ -107,15 +114,21 @@ class SmartBIUploadDataPriceMaskContractTest {
 
     @Test
     void withoutInsightPricePermissionAmountColumnsAreNullAndFlaggedEvenIfAdviceWouldShowThem() throws Exception {
-        fetch(mvc(false, true))
+        ResultActions result = fetch(mvc(false, true))
                 .andExpect(jsonPath("$.data.priceRestricted").value(true))
-                .andExpect(jsonPath("$.data.maskedColumns", contains("销售额", "成本金额")))
-                .andExpect(jsonPath("$.data.data[0].销售额").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.data.data[0].成本金额").value(org.hamcrest.Matchers.nullValue()))
-                // 阳性: 非金额列照常
+                .andExpect(jsonPath("$.data.maskedColumns", contains(AMOUNTS.toArray())))
+                // 阳性: 数量与维度照常
                 .andExpect(jsonPath("$.data.data[0].产品").value("鸡腿"))
+                .andExpect(jsonPath("$.data.data[0].日期").value("2026-01"))
                 .andExpect(jsonPath("$.data.data[0].数量").value(120))
-                .andExpect(jsonPath("$.data.headers", contains("产品", "数量", "销售额", "成本金额")));
+                .andExpect(jsonPath("$.data.headers", contains(HEADERS.toArray())));
+        for (String amount : AMOUNTS) {
+            result.andExpect(jsonPath("$.data.data[0]." + amount).value(org.hamcrest.Matchers.nullValue()));
+        }
+        String body = result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        for (String leaked : List.of("3200.5", "800", "1,234.50", "500")) {
+            assertThat(body).as("amount %s leaked", leaked).doesNotContain(leaked);
+        }
         // 只在副本上置空, 不改实体
         assertThat(storedRow).containsEntry("销售额", 3200.5).containsEntry("成本金额", "1,234.50");
     }
@@ -126,6 +139,9 @@ class SmartBIUploadDataPriceMaskContractTest {
                 .andExpect(jsonPath("$.data.priceRestricted").value(false))
                 .andExpect(jsonPath("$.data.maskedColumns", empty()))
                 .andExpect(jsonPath("$.data.data[0].销售额").value(3200.5))
+                .andExpect(jsonPath("$.data.data[0].毛利").value(800))
+                .andExpect(jsonPath("$.data.data[0].总价").value("1,234.50"))
+                .andExpect(jsonPath("$.data.data[0].应收").value(500))
                 .andExpect(jsonPath("$.data.data[0].成本金额").value("1,234.50"))
                 .andExpect(jsonPath("$.data.data[0].数量").value(120));
     }
