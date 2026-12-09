@@ -387,6 +387,36 @@ async def test_blacklake_daily_range_uses_same_ask_window(pg):
         assert "2026-10-01 至 2026-10-02" in new_answer and "300 kg" not in new_answer
 
 
+async def test_blacklake_synthesis_distinguishes_missing_reports_from_reported_zero(pg, monkeypatch):
+    client, admin = pg
+    now = datetime.now(timezone(timedelta(hours=8)))
+    today = now.date()
+    start, missing, stage_only = (today - timedelta(days=offset) for offset in (3, 2, 1))
+    monkeypatch.setattr(external_production, "business_today", lambda: today)
+    await admin.execute("UPDATE external_production_snapshot_state SET snapshot_collected_at = $1", now)
+    await admin.execute("DELETE FROM fact_external_production_daily WHERE factory_id = $1", BLACKLAKE)
+    await admin.execute("""
+        INSERT INTO fact_external_production_daily VALUES
+            ($1, 'blacklake', $2, 'A', 'Alpha', '成品入库', 'kg', 0, 0, 1),
+            ($1, 'blacklake', $3, 'A', 'Alpha', '出料', 'kg', 60, 0, 1)
+    """, BLACKLAKE, start, stage_only)
+    question = f"综合分析 {start} 至 {today}"
+    answers = [answer async for answer in factory_answers(client, question, factory=BLACKLAKE)]
+    assert len(answers) == 3
+    for answer in answers:
+        assert "良品量 0 kg" in answer
+        assert f"没有报工：{missing}。" in answer
+        assert f"尚待快照覆盖：{today}。" in answer
+        assert "汇总仅含已报工数据" in answer
+        assert f"没有报工：{start}" not in answer
+        assert str(stage_only) not in answer
+
+    await admin.execute("UPDATE external_production_snapshot_state SET snapshot_collected_at = $1", now - timedelta(hours=37))
+    response = (await client.post(PATH, headers=headers(BLACKLAKE), json={"question": question})).json()
+    assert "快照数据未更新" in response["answer"]
+    assert "没有报工：" not in response["answer"]
+
+
 async def test_no_period_uses_ask_all_history(pg, monkeypatch):
     client, admin = pg
     await admin.execute("""
