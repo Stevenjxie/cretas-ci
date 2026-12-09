@@ -26,7 +26,11 @@ class ClerkSemiAnchorTailContractTest {
 
     @Test void deletedPrefixCannotBeClaimedByLiveShortPlan() {
         var repo = mock(ProductionPlanRepository.class);
-        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(plan("ABCDEFGH")));
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var shortPlan = plan("ABCDEFGH"); shortPlan.setCreatedAt(cutover.minusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(shortPlan));
+        // 删除计划在分界之后创建，不算旧锚写入者，但其新锚仍不能归到在册短计划。
         when(repo.countDeletedByFactoryIdAndIdHead8("F", "ABCDEFGH")).thenReturn(1L);
         assertThat(ClerkSemiAnchors.owner(repo, "F", "CLK-SEMI-ABCDEFGH-X-1234").resolved()).isFalse();
     }
