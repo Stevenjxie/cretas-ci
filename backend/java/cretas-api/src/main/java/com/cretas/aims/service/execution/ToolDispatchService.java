@@ -95,6 +95,12 @@ public class ToolDispatchService {
     @Value("${ai.read.unsupported-conditions.enabled:true}")
     private boolean unsupportedConditionsEnabled = true;
     private static final String UNSUPPORTED_CONDITIONS = "unsupportedConditions";
+    private static final Map<String, Object> UNSUPPORTED_CONDITIONS_PROPERTY = Map.of(
+            "type", "array", "items", Map.of("type", "string"),
+            "description", "用户明确提出而本工具其他字段无法表达的筛选条件，例如产线、仓库、客户或产品；照抄用户原话。全部可表达时返回空数组。");
+    /** 读工具新路径上没能判出「有没有本工具表达不了的条件」时的回答: 不执行查询 (失败即关)。 */
+    static final String UNSUPPORTED_CHECK_UNAVAILABLE =
+            "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
             "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
 
@@ -865,8 +871,10 @@ public class ToolDispatchService {
             List<String> requiredParams = parametersSchema != null ?
                     (List<String>) parametersSchema.get("required") : null;
 
+            // ARCH-LLM-TOOLS-P2 读工具新路径: 参数已由模型经工具 schema 填好 (在 context 里), 不再跑意图层抽参。
+            boolean modelSuppliedArguments = readTurn && request.isModelSuppliedToolArguments();
             Map<String, Object> ruleExtractedParams = new HashMap<>();
-            if (!boundConfirmation && requiredParams != null && !requiredParams.isEmpty()) {
+            if (!boundConfirmation && !modelSuppliedArguments && requiredParams != null && !requiredParams.isEmpty()) {
                 List<String> missingParams = requiredParams.stream()
                         .filter(p -> !params.containsKey(p) ||
                                      params.get(p) == null ||
@@ -885,6 +893,24 @@ public class ToolDispatchService {
                 }
             }
 
+            // 2.75. 新路径跳过了下面的抽参, 「说了条件却查宽了」这道拒绝不能一起跳过 (P0-3):
+            // 只靠这道拒绝兜底的读工具, 仍问一次用户有没有提本工具表达不了的条件; 有 → 如实说不支持,
+            // 没判出来 → 不执行。判据是工具参数契约和模型回的结构化结果, 不看句子里的词。
+            if (modelSuppliedArguments
+                    && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) { // 不受旧开关 ai.read.unsupported-conditions.enabled 影响
+                List<String> unsupported = unsupportedConditionsForModelFilledRead(
+                        factoryId, userInputToUse, tool, params);
+                if (unsupported == null) {
+                    log.info("read_unsupported_condition tool={} conditions=UNDETERMINED", tool.getToolName());
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", UNSUPPORTED_CHECK_UNAVAILABLE);
+                }
+                if (!unsupported.isEmpty()) {
+                    log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
+                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                }
+            }
+
             // 2.8. LLM 提取剩余参数
             // 整句入库日和明确损耗区间已经绑定参数。
             Map<String, Object> llmExtractedParams;
@@ -892,7 +918,7 @@ public class ToolDispatchService {
                 boolean materialQuery = "material_batch_query".equals(tool.getToolName());
                 boolean previouslyBound = boundConfirmation || purchaseListReplay
                         || explicitLossWindow != null || datedBatch;
-                llmExtractedParams = !materialQuery && previouslyBound
+                llmExtractedParams = modelSuppliedArguments || (!materialQuery && previouslyBound)
                         ? new HashMap<>()
                         : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             } catch (StrictParameterExtractionException failure) {
@@ -2930,8 +2956,7 @@ public class ToolDispatchService {
             if (addUnsupported) {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 properties = new java.util.LinkedHashMap<>(properties);
-                properties.put(UNSUPPORTED_CONDITIONS, Map.of("type", "array", "items", Map.of("type", "string"),
-                        "description", "用户明确提出而本工具其他字段无法表达的筛选条件，例如产线、仓库、客户或产品；照抄用户原话。全部可表达时返回空数组。"));
+                properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
                 parametersSchema.put("properties", properties);
             }
             Collection<String> candidates = optionalOnly
@@ -2963,21 +2988,7 @@ public class ToolDispatchService {
                     parametersSchema
             );
 
-            String systemPrompt = String.format("""
-                你是一个参数提取助手。你的任务是从用户的自然语言输入中提取操作所需的参数。
-
-                当前操作: %s
-                操作描述: %s
-
-                请仔细分析用户输入，提取其中包含的参数值。
-                - 如果用户明确提供了某个参数的值，请提取它
-                - 如果用户没有提供某个参数，不要猜测或编造，直接忽略该参数（不要填 0 或默认值）
-                - 参数值应该是用户原文中的信息，不要修改或翻译
-                - 同一个数字只填给一个参数；备注、原因、说明这类文字参数只照抄用户原话，
-                  用户没说就不填，不要写你自己的分析或提示
-
-                请使用 extract_parameters 工具返回提取的参数。
-                """, tool.getToolName(), tool.getDescription() != null ? tool.getDescription() : "执行业务操作");
+            String systemPrompt = parameterExtractionPrompt(tool);
 
             // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 抽出的参数换回真值后再做落地校验; 脱敏不了就不抽
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
@@ -3087,6 +3098,77 @@ public class ToolDispatchService {
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
         return extractedParams;
+    }
+
+    private static String parameterExtractionPrompt(ToolExecutor tool) {
+        return String.format("""
+                你是一个参数提取助手。你的任务是从用户的自然语言输入中提取操作所需的参数。
+
+                当前操作: %s
+                操作描述: %s
+
+                请仔细分析用户输入，提取其中包含的参数值。
+                - 如果用户明确提供了某个参数的值，请提取它
+                - 如果用户没有提供某个参数，不要猜测或编造，直接忽略该参数（不要填 0 或默认值）
+                - 参数值应该是用户原文中的信息，不要修改或翻译
+                - 同一个数字只填给一个参数；备注、原因、说明这类文字参数只照抄用户原话，
+                  用户没说就不填，不要写你自己的分析或提示
+
+                请使用 extract_parameters 工具返回提取的参数。
+                """, tool.getToolName(), tool.getDescription() != null ? tool.getDescription() : "执行业务操作");
+    }
+
+    /**
+     * ARCH-LLM-TOOLS-P2 读工具新路径专用: 参数已由选工具的模型填好, 这里只用同一份抽参提示再问一次
+     * 「用户有没有提本工具表达不了的条件」, 抽出的其他参数一律不用。
+     *
+     * @return 本次执行参数 ({@code params}) 带不走的条件; {@code null} = 没判出来 (脱敏拒发、模型没按要求回、
+     *         没回 unsupportedConditions 字段、回的不是字符串数组、调用异常), 调用方必须拒绝执行,
+     *         不能当成「没有这类条件」
+     */
+    @SuppressWarnings("unchecked")
+    List<String> unsupportedConditionsForModelFilledRead(String factoryId, String userInput, ToolExecutor tool,
+                                                         Map<String, Object> params) {
+        try {
+            Map<String, Object> base = tool.getParametersSchema();
+            Map<String, Object> schema = base == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(base);
+            Map<String, Object> properties = schema.get("properties") instanceof Map<?, ?> p
+                    ? new java.util.LinkedHashMap<>((Map<String, Object>) p) : new java.util.LinkedHashMap<>();
+            properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
+            schema.put("type", "object");
+            schema.put("properties", properties);
+            // 这一次只要这个字段: 标成必填, 没有条件时模型也要明确回空数组
+            schema.put("required", List.of(UNSUPPORTED_CONDITIONS));
+            Tool extractionTool = Tool.of("extract_parameters",
+                    "从用户输入中提取 " + tool.getToolName() + " 操作所需的参数", schema);
+            LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId,
+                    parameterExtractionPrompt(tool), userInput);
+            if (redacted.refused()) return null;
+            // 强制调用: 不强制时「模型没调工具」分不清是没有条件还是失败
+            ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
+                    List.of(extractionTool),
+                    Map.of("type", "function", "function", Map.of("name", "extract_parameters")));
+            if (response == null || response.hasError() || response.getChoices() == null
+                    || response.getChoices().isEmpty() || response.getChoices().get(0) == null
+                    || response.getChoices().get(0).getMessage() == null) return null;
+            List<ToolCall> calls = response.getChoices().get(0).getMessage().getToolCalls();
+            if (calls == null || calls.size() != 1 || calls.get(0) == null || calls.get(0).getFunction() == null
+                    || !"extract_parameters".equals(calls.get(0).getFunction().getName())) return null;
+            String argumentsJson = redacted.restoreJsonText(calls.get(0).getFunction().getArguments());
+            if (argumentsJson == null || argumentsJson.isBlank()) return null;
+            Map<String, Object> args = objectMapper.readValue(argumentsJson, Map.class);
+            if (args == null) return null;
+            Object reported = args.get(UNSUPPORTED_CONDITIONS);
+            // 没回这个字段 = 没判出来 (不是「没有条件」): 没有条件时模型应明确回空数组
+            if (!(reported instanceof Collection<?> items)
+                    || items.stream().anyMatch(item -> !(item instanceof String))) return null;
+            // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」
+            return remainingUnsupportedConditions(reported, base, params == null ? Map.of() : params);
+        } catch (Exception failure) {
+            log.warn("read_unsupported_condition_check_failed tool={} error={}", tool.getToolName(),
+                    failure.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,

@@ -173,4 +173,11 @@ public class IntentExecuteRequest {
     /** Set only on a replay built from checked server-side pagination metadata. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean serverPaginationReplay;
+
+    /**
+     * 服务端专用 (ARCH-LLM-TOOLS-P2 读工具新路径): 本轮工具参数已由「大模型 + 工具调用」经工具 schema 填好并校验,
+     * 放在 {@code context} 里; ToolDispatchService 据此不再跑意图层抽参 (学习规则 / LLM 抽参)。客户端传不进来。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean modelSuppliedToolArguments;
 }
