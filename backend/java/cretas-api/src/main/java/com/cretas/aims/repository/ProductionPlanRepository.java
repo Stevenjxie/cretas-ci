@@ -109,11 +109,12 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
 
     /**
      * 完整计划 id 半成品锚第一次落库的时刻是判断旧锚可能写入者的分界，不是旧锚最后写入时间。
-     * 旧计划可以继续使用已有旧锚；在新代码持续运行且未回滚的前提下，严格晚于分界新建的计划不可能写过旧锚。
+     * 旧计划可以继续使用已有旧锚；仅在全部写入口切到新代码、旧版本不再并行写入且未回滚的前提下，严格晚于分界
+     * 新建的计划才可视为不可能写过旧锚。新旧版本并行写入或回滚后，这一推断不再可靠，须先停用旧写入口并核对存量。
      * 等于分界或创建时间未知时保守计为可能写入者，避免同一时间戳的顺序无法证明。
      * {@code null} = 还没有任何完整 id 锚 (新代码还没写过, 分界未知)。长度 > 40 只挑完整 UUID 锚
      * (旧锚连结单序号最长约 30 位), 计划 id 短的新锚不计入, 只会让分界偏晚 (偏保守)。
-     * ⚠ 发布后若回滚到修复前的代码, 旧代码会给分界之后建的计划写旧锚, 这个分界随之失效。
+     * ⚠ 回滚到修复前的代码会给分界之后建的计划写旧锚，不能继续按该分界认定旧锚归属。
      */
     @Query("SELECT MIN(s.createdAt) FROM SemiFinishedInventory s "
             + "WHERE s.intermediateBatchNo LIKE 'CLK-SEMI-%' AND LENGTH(s.intermediateBatchNo) > 40")
