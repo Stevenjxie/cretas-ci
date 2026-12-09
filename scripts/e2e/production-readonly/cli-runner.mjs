@@ -9,13 +9,24 @@ const { describeHarness, resolveScenarios, runSuiteWithPage } = require('./core/
 const questionSet = require('./scenarios/factory-analysis-question-set-readonly');
 
 function parseArgs(argv) {
-  const options = { scenarios: [] };
+  const options = { scenarios: [], scenarioFiles: [], viewport: { width: 1440, height: 900 } };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--headed') options.headed = true;
     else if (arg === '--production-readonly') options.productionReadonly = true;
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--scenario') options.scenarios.push(...String(argv[++index] || '').split(',').filter(Boolean));
+    else if (arg === '--scenario-file') {
+      const file = argv[++index];
+      if (!file || !path.isAbsolute(file)) throw new Error('--scenario-file requires an absolute path');
+      options.scenarioFiles.push(file);
+    }
+    else if (arg === '--viewport') {
+      const value = argv[++index] || '';
+      const match = /^(\d+)x(\d+)$/.exec(value);
+      if (!match || [Number(match[1]), Number(match[2])].some(n => n < 320 || n > 3840)) throw new Error('--viewport requires WIDTHxHEIGHT, each between 320 and 3840');
+      options.viewport = { width: Number(match[1]), height: Number(match[2]) };
+    }
     else if (arg === '--base-url') options.baseUrl = argv[++index];
     else if (arg === '--evidence-dir') options.evidenceDir = argv[++index];
     else if (arg === '--questions-file') {
@@ -46,7 +57,22 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const baseUrl = args.baseUrl || process.env.E2E_ADMIN_URL || 'http://localhost:5173';
   const productionReadonly = args.productionReadonly || isProductionLike(baseUrl);
-  const scenarios = resolveScenarios(args.scenarios);
+  const cards = args.scenarioFiles.map(file => {
+    const scenario = require(file);
+    if (!scenario || typeof scenario.id !== 'string' || !/^card-[a-z0-9-]+-readonly$/.test(scenario.id) || typeof scenario.run !== 'function') {
+      throw new Error(`Invalid card scenario ${file}: expected { id: card-...-readonly, run(ctx) }`);
+    }
+    if (scenario.allowsChartInsight !== undefined && typeof scenario.allowsChartInsight !== 'boolean') {
+      throw new Error(`Invalid card scenario ${file}: allowsChartInsight must be a boolean`);
+    }
+    if (scenario.factoryAnalysisQuestions !== undefined) questionSet.validateQuestions(scenario.factoryAnalysisQuestions);
+    return { id: scenario.id, run: scenario.run,
+      ...(scenario.allowsChartInsight !== undefined ? { allowsChartInsight: scenario.allowsChartInsight } : {}),
+      ...(scenario.factoryAnalysisQuestions !== undefined ? { factoryAnalysisQuestions: [...scenario.factoryAnalysisQuestions] } : {}),
+    };
+  });
+  const selected = [...args.scenarios, ...cards];
+  const scenarios = resolveScenarios(selected);
   const questionsFile = args.questionsFile || process.env.E2E_FACTORY_ANALYSIS_QUESTIONS_FILE;
   const questionSetSelected = scenarios.includes(questionSet);
   let factoryAnalysisQuestions;
@@ -56,7 +82,7 @@ async function main() {
     factoryAnalysisQuestions = questionSet.parseQuestionFile(content, /\.md$/iu.test(questionsFile));
   }
   if (args.dryRun) {
-    console.log(JSON.stringify({ ...describeHarness(), baseUrl, productionReadonly, selectedScenarios: args.scenarios,
+    console.log(JSON.stringify({ ...describeHarness(), baseUrl, productionReadonly, selectedScenarios: scenarios.map(s => s.id), viewport: args.viewport,
       ...(factoryAnalysisQuestions ? { questionCount: factoryAnalysisQuestions.length } : {}),
     }, null, 2));
     return;
@@ -76,13 +102,13 @@ async function main() {
   const evidenceDir = path.resolve(args.evidenceDir || path.join('.playwright-mcp', 'production-readonly', runId));
   const chromium = await loadChromium();
   const browser = await chromium.launch({ headless: !(args.headed || productionReadonly) });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: args.viewport });
   const page = await context.newPage();
   try {
     const report = await runSuiteWithPage(page, {
       baseUrl,
       evidenceDir,
-      scenarios: args.scenarios,
+      scenarios: selected,
       username,
       password,
       expectedUsername: isLiushanmen ? username : process.env.E2E_EXPECTED_USERNAME || 'f006_admin',

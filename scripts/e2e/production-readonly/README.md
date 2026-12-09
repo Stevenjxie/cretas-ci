@@ -236,6 +236,23 @@ immediately if the guard reports a blocked mutation attempt or an actual write.
 4. Add response extractors only for non-sensitive business fields.
 5. Add a local fixture assertion and run the drift/unit gate.
 
+## 卡片场景（一次性验收）
+
+任务卡场景模块放在仓库外，不提交。导出 `{ id, run(ctx) }`，id 必须匹配
+`^card-[a-z0-9-]+-readonly$`，`ctx` 与内置场景相同，返回相同格式的结果。
+使用 headed runner、同一干净登录会话及原有写拦截；不得另起浏览器或 Node HTTP 请求。
+卡片可重复指定，也可与 `--scenario` 组合；指定卡片时不自动运行默认场景。
+可选 `allowsChartInsight: true`，仅当前卡片运行时按内置场景的同租户 chart-insight 判定放行。
+可选 `factoryAnalysisQuestions: ['问题']`（1–20 条非空字符串，每条最多 200 字）；发问前设置
+`ctx.scenarioRef.factoryAnalysisQuestion` 为列表中的完整问题，只放行同租户、同源的 business 工厂问数请求。
+其他字段不会从卡片模块传入 runner。
+
+```powershell
+node scripts/e2e/production-readonly/cli-runner.mjs --production-readonly --scenario-file C:/Users/Steve/agent-queue/work/card.cjs --viewport 1280x800
+```
+
+视口默认 1440x900，宽高各为 320..3840。业务写入和被拦截的写入尝试都必须为零。
+
 ## Retired standalone runners
 
 The reusable contracts from `tests/qa-r1-vue-smoke/run-smoke.mjs` and

@@ -1419,6 +1419,7 @@ function resolveScenarios(requested) {
   }
   const ids = Array.isArray(requested) ? requested : String(requested).split(',');
   return ids.map((id) => {
+    if (id && typeof id.id === 'string' && typeof id.run === 'function') return id;
     const scenario = SCENARIOS.find((candidate) => candidate.id === id.trim());
     if (!scenario) throw new Error(`Unknown scenario: ${id}. Available: ${SCENARIOS.map((item) => item.id).join(', ')}`);
     return scenario;
@@ -1447,11 +1448,13 @@ async function runSuiteWithPage(page, options = {}) {
     scenarioRef,
     readonlyPostWhitelist: [...READONLY_POST_WHITELIST, chartInsightEntry],
     allowMutationShape(classification, method, url, body) {
-      if (scenarioRef.value !== questionSet.id) return true;
+      const card = selectedScenarios.find(s => s.id === scenarioRef.value && Array.isArray(s.factoryAnalysisQuestions));
+      if (scenarioRef.value !== questionSet.id && !card) return true;
       return classification.entry?.id === 'smartbi-factory-analysis' && method === 'POST'
         && new URL(url).origin === new URL(baseUrl).origin && isFactoryAnalysisUrl(url, expectedFactoryId)
         && typeof scenarioRef.factoryAnalysisQuestion === 'string'
-        && body.source === 'business' && body.question === scenarioRef.factoryAnalysisQuestion;
+        && body.source === 'business' && body.question === scenarioRef.factoryAnalysisQuestion
+        && (!card || card.factoryAnalysisQuestions.includes(body.question));
     },
   });
   // Opt out of optional UI telemetry at its source. Its POST remains a guarded
@@ -1482,7 +1485,7 @@ async function runSuiteWithPage(page, options = {}) {
         password: options.password,
         expectedUsername,
         expectedFactoryId,
-        requireFactoryResponseProof: selectedScenarios.some(scenario => scenario.validateFactory),
+        requireFactoryResponseProof: selectedScenarios.some(scenario => scenario.validateFactory || scenario.allowsChartInsight),
         expectedRole: options.expectedRole,
         allowMobileOnlyLanding: options.allowMobileOnlyLanding,
         appMountTimeoutMs: options.appMountTimeoutMs,
@@ -1528,6 +1531,7 @@ async function runSuiteWithPage(page, options = {}) {
       for (const scenario of selectedScenarios) {
         const before = mutationGuard.snapshot();
         if (before.actualBusinessWrites || before.blockedMutationAttempts.length) break;
+        scenarioRef.value = scenario.id;
         const scenarioResult = await scenario.run(scenarioContext);
         results.push(scenarioResult);
         const after = mutationGuard.snapshot();
