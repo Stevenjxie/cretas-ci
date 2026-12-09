@@ -78,9 +78,6 @@ class BatchConsumptionQueryMissingBatchEntryContractTest {
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
 
         tool = new BatchConsumptionQueryTool();
-        var guard = mock(com.cretas.aims.ai.tool.ToolRbacGuard.class);
-        when(guard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
-        ReflectionTestUtils.setField(tool, "rbacGuard", guard);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         consumption = mock(BatchConsumptionService.class);
         batches = mock(ProductionBatchRepository.class);
