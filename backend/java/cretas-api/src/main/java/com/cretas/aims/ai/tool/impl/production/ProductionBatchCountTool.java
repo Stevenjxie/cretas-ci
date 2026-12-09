@@ -33,7 +33,7 @@ public class ProductionBatchCountTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "按创建日期统计生产批次数。不含已取消和内部在制批次，批次页全部列表包含这两类。";
+        return "按创建日期统计生产批次数。不含已取消和内部在制批次，批次页全部列表包含这两类。可选按完工时间统计已完工批次。";
     }
 
     @Override
