@@ -633,6 +633,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             // Appending a second partial list drops those fields and repeats records.
             return message;
         } else if (content == null || content.isEmpty()) {
+            if (total != null && total > 0) return String.format("另有 %d 条未列出，请加条件缩小或到质检管理页查看", total);
             return "当前暂无质检记录。可在质检管理模块创建新的质检任务。";
         } else {
             sb.append(String.format("查询到 %d 条质检记录：\n\n", total != null ? total : content.size()));
@@ -641,8 +642,6 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (content != null) {
             int count = 0;
             for (Map<String, Object> item : content) {
-                if (count >= 5) break;
-
                 String result = translateQualityResult(getString(item, "result"));
                 String grade = getString(item, "qualityGrade");
                 Double passRate = getDouble(item, "passRate");
@@ -654,6 +653,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                 if (inspectionDate != null) sb.append(String.format(" | %s", inspectionDate.format(DATE_FORMATTER)));
                 sb.append("\n");
             }
+            if (total != null && total > count) sb.append(String.format("另有 %d 条未列出，请加条件缩小或到质检管理页查看", total - count));
         }
 
         return sb.toString();
@@ -714,24 +714,25 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     private String formatProductionStatus(Map<String, Object> data) {
         List<Map<String, Object>> content = getList(data, "content");
         String message = getString(data, "message");
+        Integer total = getInteger(data, "totalElements");
 
         if (message != null && !message.isEmpty()) return message;
 
         if (content == null || content.isEmpty()) {
+            if (total != null && total > 0) return String.format("另有 %d 条未列出，请加条件缩小或到生产管理页查看", total);
             return "今日暂无生产记录。可通过「创建批次」开始新的生产任务。";
         }
 
-        Integer total = getInteger(data, "totalElements");
         StringBuilder sb = new StringBuilder(String.format("今日生产状态（共 %d 条记录）：\n\n", total != null ? total : content.size()));
         int count = 0;
         for (Map<String, Object> item : content) {
-            if (count >= 5) break;
             String name = getString(item, "productName");
             String status = getString(item, "status");
             sb.append(String.format("%d. %s | %s\n", ++count,
                     name != null ? name : "未知产品",
                     status != null ? status : "未知状态"));
         }
+        if (total != null && total > count) sb.append(String.format("另有 %d 条未列出，请加条件缩小或到生产管理页查看", total - count));
         return sb.toString();
     }
 
@@ -1482,14 +1483,16 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     private String formatWorkerList(Map<String, Object> data) {
         List<Map<String, Object>> content = getList(data, "content");
+        Integer total = getInteger(data, "totalElements");
+        if (total == null) total = getInteger(data, "total");
         if (content == null || content.isEmpty()) {
+            if (total != null && total > 0) return String.format("另有 %d 位未列出，请加条件缩小或到员工管理页查看", total);
             return "暂无匹配的员工信息。请核实查询条件后重试。";
         }
 
         StringBuilder sb = new StringBuilder(String.format("查询到 %d 名员工：\n\n", content.size()));
         int count = 0;
         for (Map<String, Object> worker : content) {
-            if (count >= 5) break;
             String name = getString(worker, "name");
             String position = getString(worker, "position");
             String department = getString(worker, "department");
@@ -1498,6 +1501,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                     position != null ? position : "-",
                     department != null ? department : "-"));
         }
+        if (total != null && total > count) sb.append(String.format("另有 %d 位未列出，请加条件缩小或到员工管理页查看", total - count));
         return sb.toString();
     }
 
@@ -1508,7 +1512,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (data == null) return null;
 
         return switch (intentCode) {
-            case "CUSTOMER_LIST", "CUSTOMER_ACTIVE", "CUSTOMER_QUERY", "CUSTOMER_SEARCH" -> formatCustomerList(data);
+            case "CUSTOMER_LIST", "CUSTOMER_ACTIVE", "CUSTOMER_QUERY", "CUSTOMER_SEARCH" -> formatCustomerList(data, intentCode);
             case "ORDER_LIST", "ORDER_STATS" -> formatOrderList(data);
             case "SUPPLIER_LIST" -> formatSupplierList(data);
             case "SUPPLIER_RANKING" -> formatSupplierRanking(data);
@@ -1545,7 +1549,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         return sb.toString();
     }
 
-    private String formatCustomerList(Map<String, Object> data) {
+    private String formatCustomerList(Map<String, Object> data, String intentCode) {
         List<Map<String, Object>> content = getList(data, "content");
         // CRM handler uses "customers" key instead of "content"
         if (content == null) content = getList(data, "customers");
@@ -1553,9 +1557,14 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (total == null) total = getInteger(data, "total");
 
         if (content == null || content.isEmpty()) {
+            String keyword = getString(data, "keyword");
+            if (keyword != null && !keyword.isBlank()) {
+                return String.format("没有找到与「%s」匹配的客户。", keyword);
+            }
             if (total != null && total > 0) {
                 return String.format("客户列表（共 %d 位客户）\n另有 %d 位未列出，请加条件缩小或到客户管理页查看", total, total);
             }
+            if ("CUSTOMER_SEARCH".equals(intentCode) || total == null) return "没有找到匹配的客户。";
             return "客户列表查询完成，暂无客户数据。请先在客户管理中添加客户信息。";
         }
 
@@ -1691,6 +1700,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (total == null) total = getInteger(data, "total");
 
         if (content == null || content.isEmpty()) {
+            if (total != null && total > 0) return String.format("另有 %d 个未列出，请加条件缩小或到供应商管理页查看", total);
             return "供应商列表查询完成，暂无供应商数据。请先在供应商管理中添加供应商信息。";
         }
 
@@ -1698,7 +1708,6 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         StringBuilder sb = new StringBuilder(String.format("供应商列表（共 %d 个供应商）\n\n", totalCount));
         int count = 0;
         for (Map<String, Object> supplier : content) {
-            if (count >= 5) break;
             String name = getString(supplier, "name");
             if (name == null) name = getString(supplier, "supplierName");
             String contact = getString(supplier, "contactPerson");
@@ -1709,6 +1718,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             if (contact != null) sb.append(" | 联系人：").append(contact);
             sb.append("\n");
         }
+        if (total != null && total > count) sb.append(String.format("另有 %d 个未列出，请加条件缩小或到供应商管理页查看", total - count));
         return sb.toString();
     }
 
@@ -1848,9 +1858,10 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         Integer total = getInteger(data, "total");
         Integer totalActive = getInteger(data, "totalActive");
 
+        Integer listTotal = total != null ? total : (data.containsKey("activeAlerts") ? totalActive : null);
         if (alerts == null || alerts.isEmpty()) {
-            if (total != null && total > 0) {
-                return String.format("共 %d 条告警记录（详情请在告警页面查看）", total);
+            if (listTotal != null && listTotal > 0) {
+                return String.format("另有 %d 条未列出，请加条件缩小或到告警页面查看", listTotal);
             }
             return "告警检查完成：当前没有未处理的告警，所有设备运行正常。";
         }
@@ -1858,7 +1869,6 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         StringBuilder sb = new StringBuilder(String.format("发现 %d 条告警：\n\n", alerts.size()));
         int count = 0;
         for (Map<String, Object> alert : alerts) {
-            if (count >= 5) break;
             String type = getString(alert, "alertType");
             String message = getString(alert, "message");
             String level = getString(alert, "level");
@@ -1867,6 +1877,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                     message != null ? message : type));
             sb.append("\n");
         }
+        if (listTotal != null && listTotal > count) sb.append(String.format("另有 %d 条未列出，请加条件缩小或到告警页面查看", listTotal - count));
         return sb.toString();
     }
 
