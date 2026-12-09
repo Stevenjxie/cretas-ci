@@ -305,7 +305,9 @@ async def test_plain_plan_uses_the_typed_null_predicate_on_the_full_source(monke
         computed_blocks=outcomes,
     )
     assert "命中 2 / 4 行" in outcomes[0]
-    assert "产出 present" in done["answer"] and "检查值 is" in done["answer"]
+    # Both conditions are stated in the reader's words, not as plan tokens (B418).
+    assert "产出 有值" in done["answer"] and "检查值 为空" in done["answer"]
+    assert "present" not in done["answer"] and "is_null" not in done["answer"].replace("\\", "")
     assert "2 行" in done["answer"] and not done.get("incompleteReason") and not narrative
     assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
 
