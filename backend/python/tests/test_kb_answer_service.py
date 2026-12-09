@@ -44,7 +44,7 @@ def test_recall_question_cites_the_right_entry_and_numbers_come_from_it():
     result = run(answer_question("一级召回多久内要启动", retrieve_returning(RECALL_DOC, OTHER_DOC), chat))
     assert result.grounded and result.hit and result.reason == "ok"
     assert [c["id"] for c in result.citations] == [101]
-    assert "[101]《食品召回管理办法 - 三级召回制度》" in result.answer
+    assert "[1]《食品召回管理办法 - 三级召回制度》" in result.answer
     assert "24小时" in result.answer and "10日" in result.answer
     assert result.model == "qwen3.8:27b" and (result.input_tokens, result.output_tokens) == (321, 45)
     # 条目原文真的送进了模型 (阳性对照: 不是凭记忆答)
@@ -158,7 +158,7 @@ def test_endpoint_uses_public_regulation_threshold_and_reports_no_hit(monkeypatc
 def test_version_citation_source_and_prompt(question, doc, answer, source):
     chat = chat_returning(answer)
     result = run(answer_question(question, retrieve_returning(doc), chat))
-    assert result.grounded and result.citations == [{"id": doc.id, "title": doc.title, "source": source}]
+    assert result.grounded and result.citations == [{"id": doc.id, "title": doc.title, "source": source, "n": 1, "articles": []}]
     assert f"来源={source}" in chat.calls[0][1]
     assert "起算点" in chat.calls[0][0]
 
@@ -205,9 +205,8 @@ def test_n1_chinese_numeral_without_unit_is_not_a_number():
 
 def test_n2_bracket_number_is_a_citation_only_if_it_is_a_retrieved_entry_id():
     assert grounded("24小时内启动[101]，另见[102]。", RECALL_DOC, OTHER_DOC).grounded is True
-    result = grounded("24小时内启动[101]，另见[7]。", RECALL_DOC, OTHER_DOC)   # 7 不是检索到的 id -> 按普通数字, 出处里没有
-    assert result.reason == "numbers_not_in_sources"
-    # 阴性对照: 方括号里的数字若恰好出现在被引用条目里, 按普通数字校验也能过 (24 在 101 原文里)
+    result = grounded("24小时内启动[101]，另见[7]。", RECALL_DOC, OTHER_DOC)   # 未知引用标记被删除
+    assert result.grounded and "[7]" not in result.answer
     assert grounded("启动[101]，见[24]。", RECALL_DOC).grounded
 
 

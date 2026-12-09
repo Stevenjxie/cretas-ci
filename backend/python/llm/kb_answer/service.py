@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 from llm.kb_answer import shadow_gate
-from llm.kb_answer.numbers import first_unsupported
+from llm.kb_answer.numbers import _BRACKET, first_unsupported
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,6 @@ SYSTEM_PROMPT = (
     "6. 用中文，不超过300字。"
 )
 
-_CITE = re.compile(r"\[(\d+)\]")
 _CITE_VARIANT = re.compile(r"\[(?:条目(?:id\s*[=:]\s*)?|id\s*[=:]\s*)(\d+)\]|【(\d+)】", re.IGNORECASE)
 _ARTICLE = re.compile(r"第[零〇一二三四五六七八九十百千万两0-9]+条")
 request_route = contextvars.ContextVar("kb_answer_route", default=None)
@@ -149,20 +148,32 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
     text = _CITE_VARIANT.sub(lambda m: f"[{m.group(1) or m.group(2)}]", text)
     by_id = {d.id: d for d in docs}
     cited_ids: List[int] = []
-    for raw in _CITE.findall(text):
-        cid = int(raw)
-        if cid in by_id and cid not in cited_ids:
+    for match in _BRACKET.finditer(text):
+        cid = int(match.group(1))
+        if not match.group("tail") and cid in by_id and cid not in cited_ids:
             cited_ids.append(cid)
     if not cited_ids:
         return _no_basis("no_valid_citation", **common)
 
+    # Unknown citation markers are not facts; bracketed quantities retain their units.
+    text = _BRACKET.sub(lambda m: m.group(0) if m.group("tail") or int(m.group(1)) in by_id else "", text)
     source_text = "\n".join(by_id[c].title + "\n" + by_id[c].content for c in cited_ids)
     if first_unsupported(text, source_text, set(by_id)) is not None:
         return _no_basis("numbers_not_in_sources", **common)
 
-    citations = [{"id": c, "title": by_id[c].title, "source": by_id[c].source} for c in cited_ids]
-    articles = list(dict.fromkeys(a for c in cited_ids for a in _ARTICLE.findall(by_id[c].content[:MAX_DOC_CHARS])))
-    footer = "\n依据：" + "；".join(f"[{c['id']}]《{c['title']}》" for c in citations)
+    articles_by_id = {c: list(dict.fromkeys(_ARTICLE.findall(by_id[c].content[:MAX_DOC_CHARS])))
+                      for c in cited_ids}
+    citations = [
+        {"id": c, "title": by_id[c].title, "source": by_id[c].source, "n": n,
+         "articles": (articles_by_id[c] if len(articles_by_id[c]) == 1
+                      else [a for a in articles_by_id[c] if a in text])}
+        for n, c in enumerate(cited_ids, 1)
+    ]
+    articles = list(dict.fromkeys(a for c in cited_ids for a in articles_by_id[c]))
+    numbers = {c["id"]: c["n"] for c in citations}
+    text = _BRACKET.sub(lambda m: m.group(0) if m.group("tail") else f"[{numbers[int(m.group(1))]}]", text)
+    footer = "\n依据：" + "；".join(
+        f"[{c['n']}]《{c['title']}》" + "、".join(c["articles"]) for c in citations)
     return KbAnswer(
         answer=text + footer, hit=True, grounded=True, citations=citations, cited_articles=articles, reason="ok",
         provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
