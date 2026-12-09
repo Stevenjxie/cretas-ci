@@ -81,7 +81,8 @@ class CounterpartyArApAmountAccessContractTest {
                 "sales_manager", Map.of("sales", "rw", "finance", "-"),
                 "procurement_manager", Map.of("procurement", "rw", "finance", "-"),
                 "production_manager", Map.of("finance", "-"),
-                "cashier", Map.of("sales", "r", "finance", "-")));
+                "cashier", Map.of("sales", "r", "finance", "-"),
+                "finance_manager", Map.of("finance", "r", "sales", "r", "procurement", "r")));
         var factoryPermissions = mock(FactoryModuleConfigRepository.class);
         when(factoryPermissions.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of(factoryConfig));
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryPermissions);
@@ -135,6 +136,23 @@ class CounterpartyArApAmountAccessContractTest {
                 .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(new PermissionInterceptor(permissions, users, json))
                 .build();
+    }
+
+    @Test
+    void purchasePriceAloneDoesNotRevealBalancesOverHttp() throws Exception {
+        var permissions = new PermissionServiceImpl();
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        org.assertj.core.api.Assertions.assertThat(permissions.hasPermission(users.findById(denied.id()).orElseThrow(), "procurement:price:view")).isTrue();
+        assertHiddenBalances(call(denied, CUSTOMERS).andExpect(status().isOk()), "currentBalance");
+        assertHiddenBalances(call(denied, SUPPLIERS).andExpect(status().isOk()), "currentBalance");
+    }
+
+    @Test
+    void financeReadSeesCustomerAndSupplierBalancesWithoutArApGrant() throws Exception {
+        var finance = actor(5L, "finance_manager");
+        revokeSupplementalRoles();
+        call(finance, CUSTOMERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(42));
+        call(finance, SUPPLIERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(78));
     }
 
     @Test

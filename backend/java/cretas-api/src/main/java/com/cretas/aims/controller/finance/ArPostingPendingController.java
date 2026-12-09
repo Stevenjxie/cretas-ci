@@ -8,6 +8,7 @@ import com.cretas.aims.entity.finance.ArPostingPending;
 import com.cretas.aims.entity.finance.ArPostingPendingStatus;
 import com.cretas.aims.security.RowScopeSupported;
 import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
 import org.springframework.beans.BeanUtils;
 import com.cretas.aims.service.finance.ArPostingPendingService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,7 +39,8 @@ public class ArPostingPendingController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         Page<ArPostingPending> result = service.list(factoryId, status, page, size);
-        boolean visible = ArApAmountAccess.currentOrDenied(amountAccess, factoryId).visible();
+        boolean visible = !AuthenticatedActor.fromCurrentExecution().map(AuthenticatedActor::isPlatformAdmin).orElse(false)
+                && ArApAmountAccess.currentOrDenied(amountAccess, factoryId).visible();
         var rows = result.getContent().stream().map(row -> {
             if (visible) return row;
             ArPostingPending copy = new ArPostingPending();

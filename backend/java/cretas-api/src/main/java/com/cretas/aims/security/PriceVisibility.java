@@ -99,7 +99,7 @@ public class PriceVisibility {
         if (user == null) return false;
         try {
             return counterpartyView
-                    ? permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
+                    ? permissionService.hasFreshFinanceRead(user) || permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
                     : permissionService.hasFreshFinanceRead(user);
         } catch (RuntimeException error) {
             log.warn("PriceVisibility: AR/AP finance access check failed for userId={}, masking", user.getId(), error);
