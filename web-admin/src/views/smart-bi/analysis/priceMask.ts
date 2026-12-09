@@ -38,6 +38,21 @@ export function previewCell(row: Record<string, unknown>, header: string, masked
 }
 
 /** 字段筛选可选的维度: 去掉被遮盖的金额列 (它们的值和统计都不可见)。 */
+/** 统计量缺失 (含按权限置空的金额列) 显示「—」, 不回落成 0。 */
+export const MISSING_STAT = '—';
+
+export function statLocale(value: number | null | undefined, maximumFractionDigits = 2): string {
+  return value == null || !Number.isFinite(value) ? MISSING_STAT : value.toLocaleString(undefined, { maximumFractionDigits });
+}
+
+export function statFixed(value: number | null | undefined, digits: number, suffix = ''): string {
+  return value == null || !Number.isFinite(value) ? MISSING_STAT : value.toFixed(digits) + suffix;
+}
+
+export function statCount(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? MISSING_STAT : String(value);
+}
+
 export function withoutMaskedFields(fields: string[], maskedColumns: Iterable<string>): string[] {
   const masked = new Set(maskedColumns);
   return masked.size ? fields.filter(field => !masked.has(field)) : fields;

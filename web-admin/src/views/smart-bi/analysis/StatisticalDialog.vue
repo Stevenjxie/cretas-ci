@@ -66,11 +66,11 @@
         <h3>集中度分析</h3>
         <div v-for="(comp, dim) in result.comparisons" :key="dim" class="stat-comparison-card">
           <el-descriptions :title="`维度: ${dim}`" :column="3" border size="small">
-            <el-descriptions-item label="CR3 (前3集中度)">{{ (comp.cr3 ?? 0).toFixed(1) }}%</el-descriptions-item>
-            <el-descriptions-item label="CR5 (前5集中度)">{{ (comp.cr5 ?? 0).toFixed(1) }}%</el-descriptions-item>
-            <el-descriptions-item label="基尼系数">{{ (comp.giniCoefficient ?? 0).toFixed(3) }}</el-descriptions-item>
-            <el-descriptions-item label="帕累托数量">{{ comp.paretoCount ?? 0 }} / {{ comp.totalItems ?? 0 }}</el-descriptions-item>
-            <el-descriptions-item label="帕累托比例">{{ (comp.paretoRatio ?? 0).toFixed(1) }}%</el-descriptions-item>
+            <el-descriptions-item label="CR3 (前3集中度)">{{ statFixed(comp.cr3, 1, '%') }}</el-descriptions-item>
+            <el-descriptions-item label="CR5 (前5集中度)">{{ statFixed(comp.cr5, 1, '%') }}</el-descriptions-item>
+            <el-descriptions-item label="基尼系数">{{ statFixed(comp.giniCoefficient, 3) }}</el-descriptions-item>
+            <el-descriptions-item label="帕累托数量">{{ statCount(comp.paretoCount) }} / {{ statCount(comp.totalItems) }}</el-descriptions-item>
+            <el-descriptions-item label="帕累托比例">{{ statFixed(comp.paretoRatio, 1, '%') }}</el-descriptions-item>
             <el-descriptions-item label="度量">{{ comp.measure }}</el-descriptions-item>
           </el-descriptions>
           <div class="stat-top-bottom">
@@ -121,6 +121,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Loading } from '@element-plus/icons-vue';
+import { statCount, statFixed } from './priceMask';
 import type { StatisticalResult, SheetResult } from '@/api/smartbi';
 
 interface DistributionRow {
