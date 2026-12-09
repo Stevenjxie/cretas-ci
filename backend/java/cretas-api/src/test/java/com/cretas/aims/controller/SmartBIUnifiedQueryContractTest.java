@@ -184,4 +184,41 @@ class SmartBIUnifiedQueryContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(false));
         verifyNoMoreInteractions(executor);
     }
+    /**
+     * A Gold-primary (Blacklake-sourced) factory must keep the SmartBI analysis path, the only one that reads Gold;
+     * every other factory goes through the unified entry. GoldDashboardSourceFailureContractTest covers the Gold
+     * failure answer on the same route.
+     */
+    @Test void goldPrimaryFactoryKeepsTheSmartBiAnalysisPathAndOthersUseTheUnifiedEntry() throws Exception {
+        var sales = mock(com.cretas.aims.service.smartbi.SalesAnalysisService.class);
+        when(sales.servesGoldPrimary("LSMDEMO")).thenReturn(true);
+        var service = mock(com.cretas.aims.service.smartbi.SmartBIService.class);
+        when(service.checkQuota(anyString())).thenReturn(true);
+        when(service.processQuery(eq("LSMDEMO"), isNull(), any())).thenReturn(
+                com.cretas.aims.dto.smartbi.NLQueryResponse.builder().responseText("Gold 销售概览").build());
+        var executor = mock(IntentExecutorService.class);
+        when(executor.execute(eq("F1"), any(), eq(1L), eq("finance_manager"))).thenReturn(
+                IntentExecuteResponse.builder().status("SUCCESS").intentCode("SALES_ANALYSIS")
+                        .formattedText("统一入口回答").build());
+        var prices = mock(InsightPriceAccess.class);
+        when(prices.current(anyString())).thenReturn(true);
+        var controller = new SmartBIAnalysisController(sales,null,null,null,null,null,null,service);
+        ReflectionTestUtils.setField(controller,"intentExecutorService",executor);
+        ReflectionTestUtils.setField(controller,"insightPrices",prices);
+        var mvc = standaloneSetup(controller).build();
+
+        var goldActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,2L,"LSMDEMO","finance_manager");
+        mvc.perform(post("/api/mobile/LSMDEMO/smart-bi/query").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,goldActor)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"9月销售概览\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.responseText").value("Gold 销售概览"));
+        verify(service).processQuery(eq("LSMDEMO"), isNull(), any());
+        verifyNoInteractions(executor);
+
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,1L,"F1","finance_manager");
+        mvc.perform(post("/api/mobile/F1/smart-bi/query").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,actor)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"9月销售概览\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.responseText").value("统一入口回答"));
+        verify(executor).execute(eq("F1"), any(), eq(1L), eq("finance_manager"));
+        verify(service, never()).processQuery(eq("F1"), any(), any());
+    }
 }

@@ -116,6 +116,15 @@ public class SmartBIAnalysisController {
             long started = System.currentTimeMillis();
             request.setFactoryId(factoryId);
 
+            // Gold-primary (Blacklake-sourced) factories keep the SmartBI analysis path: it is the only one that
+            // reads Gold. The unified entry below answers from the factory's own tables, which for these factories
+            // do not hold the sales and finance facts. A failed Gold check or read is surfaced, never answered
+            // from another source.
+            if (salesAnalysisService != null && salesAnalysisService.servesGoldPrimary(factoryId)) {
+                return ResponseEntity.ok(ApiResponse.success(
+                        projectAnswer(factoryId, goldPrimaryAnswer(factoryId, request), null)));
+            }
+
             AuthenticatedActor actor = AuthenticatedActor.fromCurrentRequest()
                     .orElseThrow(() -> new IllegalStateException("Authenticated actor required"));
             if (!actor.hasFactoryBypass() && !factoryId.equals(actor.factoryId())) {
@@ -253,6 +262,21 @@ public class SmartBIAnalysisController {
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
         private LocalDate endDate;
         private Map<String, Object> filters;
+    }
+
+    /** The SmartBI analysis answer (Gold-aware services), unchanged from before the unified entry. */
+    private NLQueryResponse goldPrimaryAnswer(String factoryId, NLQueryRequest request) {
+        if (smartBIService != null) {
+            return smartBIService.processQuery(factoryId, null, request);
+        }
+        IntentResult intentResult = intentService.recognizeIntent(request.getEffectiveQuery(), request.getContext());
+        NLQueryResponse response = NLQueryResponse.builder()
+                .intent(intentResult.getIntent() != null ? intentResult.getIntent().name() : "UNKNOWN")
+                .parameters(intentResult.getParameters())
+                .build();
+        response.setResponseText(executeQueryByIntent(factoryId, intentResult, request));
+        response.setFollowUpQuestions(generateFollowUpQuestions(intentResult));
+        return response;
     }
 
     // ==================== Price projection ====================
