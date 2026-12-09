@@ -449,28 +449,95 @@ def _report_answer(question, scope, period, snapshot, rows, product, locale, *, 
     return result, charts, candidates
 
 
+def _point_period(scope, day):
+    scope = {**scope, "year": day.year, "period_type": "month_range", "start_month": day.month,
+             "end_month": day.month, native_period.WINDOW_KEY: [day.isoformat(), day.isoformat()]}
+    period = _period_metadata(scope, day.isoformat(), day, day)
+    period["periodType"] = "date_range"
+    return scope, period
+
+
+async def _answer_point(factory_id, scope, period, point, tr, respond):
+    day = point.date
+    start, end = point.comparison_start or day, point.comparison_end or day
+    data = await snapshots.load_external_production(factory_id, start, end, configured_source=True)
+    totals = defaultdict(lambda: (Decimal(0), Decimal(0)))
+    for row in data.rows if data else ():
+        if row["process_name"] == point.process and row["unit"] == point.unit and start <= row["report_date"] <= end:
+            good, defect = totals[row["report_date"]]
+            totals[row["report_date"]] = good + row["good_qty"], defect + row["defect_qty"]
+
+    is_rate = point.metric == "defect_rate"
+    readings = {when: snapshots.defect_rate(good, defect) if is_rate else good
+                for when, (good, defect) in totals.items()}
+    value = readings.pop(day, None)
+    provenance = _provenance(data.collected_at if data else None, bool(data and data.stale), tr)
+    if value is None:
+        missing = tr("没有与所选图表点匹配的黑湖记录。", "No Blacklake records match the selected point.",
+                     "Nessun record Blacklake corrisponde al punto selezionato.")
+        return respond(scope, period, f"{day} · {point.process} · {point.unit}. {missing}{provenance}", "unavailable")
+
+    def number(amount):
+        return f"{amount:,.2f}".rstrip("0").rstrip(".")
+
+    unit = "%" if is_rate else f" {point.unit}"
+    shown = f"{number(value)}{unit}"
+    good, defect = totals[day]
+    if is_rate:
+        basis = f"{number(defect)} / ({number(good)} + {number(defect)}) × 100%"
+        explanation = tr(f"报工不良率 {shown}（不良数 ÷ 合格与不良合计，即 {basis}）。",
+                         f"Reported defect rate {shown} (defects divided by all reported units, {basis}).",
+                         f"Tasso di difettosità dichiarato {shown} (scarti divisi per il totale, {basis}).")
+    else:
+        explanation = tr(f"良品量 {shown}（合计当天报工记录的合格数）。",
+                         f"Good quantity {shown} (sum of good quantities reported that day).",
+                         f"Quantità conforme {shown} (somma delle quantità conformi registrate nel giorno).")
+    if abs(value - point.value) >= Decimal("0.005"):
+        chart_value = f"{number(point.value)}{unit}"
+        explanation += tr(f" 图表点显示 {chart_value}，与当前快照不同，请刷新图表核对。",
+                          f" The chart shows {chart_value}, which differs from the current snapshot. Refresh the chart to check.",
+                          f" Il grafico mostra {chart_value}, diverso dai dati correnti. Aggiorna il grafico per verificare.")
+
+    others = {when: reading for when, reading in readings.items() if reading is not None}
+    if others:
+        low_day = min(others, key=others.__getitem__)
+        high_day = max(others, key=others.__getitem__)
+        low = f"{number(others[low_day])}{unit} ({low_day})"
+        high = f"{number(others[high_day])}{unit} ({high_day})"
+        comparison = tr(f" 同一图表期间的其他 {len(others)} 天，最低 {low}，最高 {high}。",
+                        f" Across {len(others)} other days in the chart period, the low was {low} and the high was {high}.",
+                        f" Negli altri {len(others)} giorni del periodo, il minimo era {low} e il massimo {high}.")
+    else:
+        comparison = tr(" 没有可比日期。", " No comparable dates are available.", " Non ci sono date confrontabili.")
+    limits = tr(" 报工记录无法确认是否异常，也无法确认异常原因。",
+                " Production reports alone cannot establish an anomaly or its cause.",
+                " I soli rapporti di produzione non permettono di stabilire se vi sia un'anomalia o quale ne sia la causa.")
+    return respond(scope, period, f"{day} · {point.process} · {point.unit}：{explanation}{comparison}{limits}{provenance}")
+
+
 async def answer(
     request, http_request, factory_id: str, scope: dict, source: str, *, require_subject: bool = False,
     pending_period: str | None = None, scope_error: str | None = None, history=(),
 ) -> Answer | None:
     if source != "business":
         return None
+    point = getattr(request, "point_focus", None)
     metric_question = request.question
-    metric = _metric(metric_question)
+    metric = None if point else _metric(metric_question)
     was_blacklake = scope.get("configuredExternalSource") == "blacklake"
     source_pending = scope.get("configuredExternalSource") == "unverified"
     retry = request.question.strip() in {"重试", "重新查询"}
     reuse_question = require_subject or pending_period or source_pending or (was_blacklake and retry)
-    if not metric and reuse_question and not conversation.is_cancel(request.question):
+    if not point and not metric and reuse_question and not conversation.is_cancel(request.question):
         metric_question = scope.get("blacklakePendingQuestion", "")
         metric = _metric(metric_question)
-    dated = _has_period_reference(request.question) or blacklake_ask.has_day_range(request.question)
-    unread_period = _unconsumed_period(request.question, bounded=True)
-    guard_fallback = not metric and (
+    dated = not point and (_has_period_reference(request.question) or blacklake_ask.has_day_range(request.question))
+    unread_period = None if point else _unconsumed_period(request.question, bounded=True)
+    guard_fallback = not point and not metric and (
         unread_period or dated and not _generic_period_is_bounded(request.question, scope)
     )
-    exact_range = bool(blacklake_ask.CHINESE_EXACT_DAY_RANGE.search(request.question))
-    if not metric and not (was_blacklake or source_pending or guard_fallback or exact_range):
+    exact_range = not point and bool(blacklake_ask.CHINESE_EXACT_DAY_RANGE.search(request.question))
+    if not (point or metric or was_blacklake or source_pending or guard_fallback or exact_range):
         return None
     from fastapi import HTTPException
     from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
@@ -483,6 +550,8 @@ async def answer(
         raise HTTPException(403, tr("当前身份没有经营分析查看权限", "Your role does not have access to business analytics",
                                     "Il tuo ruolo non consente l'accesso all'analisi aziendale"))
     period = _period_metadata(scope, tr("日期待确认", "Dates to confirm", "Date da confermare"))
+    if point:
+        scope, period = _point_period(scope, point.date)
     if metric == "production" and _foreign_production_period(metric_question) is not None and (
         blacklake_ask.has_written_date(metric_question) or blacklake_ask.has_written_date(request.question)
     ):
@@ -500,7 +569,7 @@ async def answer(
                        source_label=tr("生产来源待核实", "Production source unverified", "Fonte di produzione da verificare"),
                        period_error=pending_period, subject_pending=require_subject)
     if not configured:
-        if was_blacklake or source_pending:
+        if point or was_blacklake or source_pending:
             message = tr("本厂当前未启用黑湖生产来源。请新开分析查询当前业务数据。",
                          "This factory does not currently use Blacklake as a production source. Start a new analysis to see current business data.",
                          "Questa fabbrica attualmente non usa Blacklake come fonte di produzione. Avvia una nuova analisi per vedere i dati aziendali correnti.")
@@ -527,6 +596,8 @@ async def answer(
 
     try:
         scope = {**scope, "configuredExternalSource": "blacklake"}
+        if point:
+            return await _answer_point(factory_id, scope, period, point, tr, respond)
         if not was_blacklake and scope.pop("analysis_subject", None):
             require_subject = True
         periods = blacklake_ask.paired_day_bounds(request.question, scope['year']) if dated else []

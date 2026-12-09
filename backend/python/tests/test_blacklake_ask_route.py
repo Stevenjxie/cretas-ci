@@ -117,6 +117,78 @@ async def ask(client, question, *, locale='zh-CN', **scope):
     return result
 
 
+POINT_CASES = [
+    pytest.param(
+        '只看「成品入库良品」在 2026-10-28 这一点（2,682.13 KG）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n'
+        '该点原始行：日期=2026-10-28，产品=牛肉丝/片缓化料 · BCP2026100003，工序=成品入库，合格数=2,682.13 KG，不良数=0 KG',
+        'good', '2026-10-28', '成品入库', 'KG', 2682.13, '良品', '2,682.13 KG', id='finished-good',
+    ),
+    pytest.param(
+        '只看「砍排修油报工不良率（盒）」在 2026-11-08 这一点（11.8 %）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n'
+        '该点原始行：日期=2026-11-08，产品=嫩滑牛肉片 · CP202610120011，工序=砍排修油，合格数=2,055.79 盒，不良数=275 盒',
+        'defect_rate', '2026-11-08', '砍排修油', '盒', 27500 / 2330.79, '不良率', '11.8%', id='stage-defect-rate',
+    ),
+]
+
+
+@pytest.fixture
+def point_route(blacklake_route, monkeypatch):
+    client, _, _ = blacklake_route
+    stamp = datetime.now(timezone.utc)
+    rows = [
+        ('2026-10-28', 'BCP2026100003', '牛肉丝/片缓化料', '成品入库', 'KG', '2682.13', '0'),
+        ('2026-10-29', 'OTHER', '对照产品', '成品入库', 'KG', '3200', '0'),
+        ('2026-11-08', 'CP202610120011', '嫩滑牛肉片', '砍排修油', '盒', '2055.79', '275'),
+        ('2026-11-09', 'OTHER', '对照产品', '砍排修油', '盒', '90', '10'),
+        ('2026-11-08', 'OTHER', '对照产品', '成品入库', '盒', '400', '20'),
+        ('2026-11-08', 'OTHER', '对照产品', '砍排修油', 'KG', '500', '100'),
+    ]
+    reads = []
+
+    async def read_production(factory_id, start, end, *, configured_source):
+        assert factory_id == 'LIUSHANMEN' and configured_source
+        reads.append((start, end))
+        return external_production.ExternalProduction(stamp, [
+            dict(report_date=day, product_code=code, product_name=name, process_name=process, unit=unit,
+                 good_qty=Decimal(good), defect_qty=Decimal(defect))
+            for report_date, code, name, process, unit, good, defect in rows
+            for day in [date.fromisoformat(report_date)]
+            if (start is None or start <= day) and (end is None or day <= end)
+        ])
+
+    monkeypatch.setattr(external_production, 'load_external_production', read_production)
+    return client, reads
+
+
+@pytest.mark.parametrize('question,metric,day,process,unit,value,label,expected', POINT_CASES)
+async def test_fixed_chart_point_uses_structured_metric(point_route, question, metric, day, process, unit, value, label, expected):
+    client, reads = point_route
+    next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    response = await client.post(PATH, json={
+        'source': 'business', 'periodType': 'all', 'question': question,
+        'pointFocus': {'metric': metric, 'date': day, 'process': process, 'unit': unit, 'value': value,
+                       'comparisonStart': day, 'comparisonEnd': next_day},
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()['data']
+    assert result['status'] == 'answered', result['answer']
+    assert label in result['answer'] and expected in result['answer'], result['answer']
+    assert result['period']['startDate'] == result['period']['endDate'] == day
+    assert process in result['answer'] and next_day in result['answer']
+    assert '无法确认异常原因' in result['answer']
+    assert reads == [(date.fromisoformat(day), date.fromisoformat(next_day))]
+
+
+async def test_hand_typed_unknown_period_still_clarifies(point_route):
+    client, reads = point_route
+    response = await client.post(PATH, json={'question': '上上周成品入库良品是多少？', 'periodType': 'all'})
+    assert response.status_code == 200, response.text
+    result = response.json()['data']
+    assert result['status'] == 'clarification', result['answer']
+    assert '请用上周、本周或 YYYY-MM-DD 日期范围提问。' in result['answer']
+    assert not reads
+
+
 @pytest.mark.parametrize(('blacklake_route', 'view', 'locale', 'cost', 'defects'), [
     ('trend', '趋势', 'zh-CN', '黑湖工单总成本合计为50元', '成品入库报工不良率（累计口径）为25%'),
     ('product', '对比', 'zh-CN', '黑湖工单总成本合计为50元', '成品入库报工不良率（累计口径）为25%'),

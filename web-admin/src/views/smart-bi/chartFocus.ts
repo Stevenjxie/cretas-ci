@@ -6,6 +6,7 @@
  *     没有上层（页面被嵌在别处）时不显示 AI 按钮，不另做对话界面。
  */
 import type { InjectionKey } from 'vue';
+import type { FactoryAnalysisPointFocus } from '@/api/smartbi/factory-analysis';
 import type { AnalysisChartContext } from './components/analysis/analysisBullets';
 
 export interface DrillTable {
@@ -34,6 +35,7 @@ export interface ChartFocus {
 export interface AskAiRequest {
   question: string;
   focus?: ChartFocus;
+  pointFocus?: FactoryAnalysisPointFocus;
 }
 
 export const askAiKey: InjectionKey<(request: AskAiRequest) => void> = Symbol('askAi');

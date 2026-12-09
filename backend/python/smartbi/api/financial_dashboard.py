@@ -5,6 +5,7 @@ from common.process_secret_harness import with_process_secret_harness
 import json
 import copy
 from datetime import date
+from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from typing import Optional, Dict, List, Any, Literal
@@ -113,6 +114,27 @@ class FactorySelectionRequest(BaseModel):
         return value
 
 
+class FactoryAnalysisPointFocus(BaseModel):
+    metric: Literal['good', 'defect_rate']
+    date: date
+    process: str = Field(..., min_length=1, max_length=200)
+    unit: str = Field(..., min_length=1, max_length=40)
+    value: Decimal = Field(..., max_digits=24)
+    comparison_start: Optional[date] = Field(None, alias='comparisonStart')
+    comparison_end: Optional[date] = Field(None, alias='comparisonEnd')
+
+    @root_validator(skip_on_failure=True)
+    def validate_dates(cls, values):
+        day, start, end = values['date'], values['comparison_start'], values['comparison_end']
+        if not 2000 <= day.year <= 2100:
+            raise ValueError('图表点日期超出支持范围')
+        if (start is not None or end is not None) and (
+            start is None or end is None or not start <= day <= end or (end - start).days >= 366
+        ):
+            raise ValueError('对照期间须包含图表点日期且最多为 366 天')
+        return values
+
+
 class FactoryAnalysisRequest(BaseModel):
     """Free-question factory analysis request (public camelCase aliases)."""
     question: str = Field(..., min_length=1, max_length=1000)
@@ -127,6 +149,7 @@ class FactoryAnalysisRequest(BaseModel):
     end_month: Optional[int] = Field(None, ge=1, le=12, alias='endMonth')
     analysis_subject: Optional[str] = Field(None, max_length=300, alias='analysisSubject')
     context_id: Optional[str] = Field(None, max_length=200, alias='contextId')
+    point_focus: Optional[FactoryAnalysisPointFocus] = Field(None, alias='pointFocus')
 
     class Config:
         allow_population_by_field_name = True
@@ -148,6 +171,9 @@ class FactoryAnalysisRequest(BaseModel):
 
     @root_validator(skip_on_failure=True)
     def validate_uploaded_joint_ids(cls, values):
+        if values.get('point_focus') and (values.get('source') == 'upload' or values.get('context_id')
+                                          or values.get('upload_id') or values.get('analysis_subject')):
+            raise ValueError('图表点只适用于新的黑湖业务分析')
         inspection, cost, anchor = values.get('inspection_upload_id'), values.get('cost_upload_id'), values.get('upload_id')
         if (inspection is None) != (cost is None):
             raise ValueError('inspectionUploadId 与 costUploadId 必须同时提供')
