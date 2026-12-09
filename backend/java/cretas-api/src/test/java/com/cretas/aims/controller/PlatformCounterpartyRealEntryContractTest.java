@@ -154,6 +154,32 @@ class PlatformCounterpartyRealEntryContractTest {
         assertThat(maskedSupplier.path("arApAmountNotice").asText()).isNotBlank();
     }
 
+    @Test
+    void platformDashboardExceptionKeepsAmountsVisible() throws Exception {
+        var service = mock(com.cretas.aims.service.smartbi.SmartBIService.class);
+        when(service.getExecutiveDashboard(FACTORY, "month")).thenReturn(
+                com.cretas.aims.dto.smartbi.DashboardResponse.builder().kpiCards(List.of(
+                        com.cretas.aims.dto.smartbi.KPICard.builder().key("total_revenue")
+                                .title("总营收").value("7833.47").rawValue(new BigDecimal("7833.47"))
+                                .unit("元").build())).build());
+        var controller = new SmartBIDashboardController(
+                mock(com.cretas.aims.service.smartbi.SalesAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.DepartmentAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.RegionAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.FinanceAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.InventoryHealthAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.ProcurementAnalysisService.class),
+                mock(com.cretas.aims.service.smartbi.RecommendationService.class), service, null, null);
+        var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 9L, null, "platform_admin");
+        var response = MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(get("/api/mobile/" + FACTORY + "/smart-bi/dashboard/executive")
+                        .param("period", "month").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, platform))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(reader.readTree(response.getContentAsString(StandardCharsets.UTF_8))
+                .at("/data/kpiCards/0/rawValue").decimalValue()).isEqualByComparingTo("7833.47");
+    }
+
     /** The decision the endpoints use: {@code counterpartyOrDenied} for the request actor. */
     private ArApAmountAccess.Decision counterpartyDecision(AuthenticatedActor actor) {
         var request = new MockHttpServletRequest();
