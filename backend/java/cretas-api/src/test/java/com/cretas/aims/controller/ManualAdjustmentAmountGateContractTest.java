@@ -110,6 +110,7 @@ class ManualAdjustmentAmountGateContractTest {
     private final ObjectMapper reader = new ObjectMapper();
     private final List<ArApTransaction> saved = new ArrayList<>();
     private MockMvc mvc;
+    private ArApController controller;
     private Customer customer;
     private Supplier supplier;
     private AuthenticatedActor submitter;
@@ -186,7 +187,7 @@ class ManualAdjustmentAmountGateContractTest {
                 mock(RawMaterialTypeRepository.class), mock(WarehouseResolver.class), vouchers, service,
                 mock(MaterialBatchService.class));
         ReflectionTestUtils.setField(opening, "self", opening);
-        var controller = new ArApController(service, json, mobile, modules, opening);
+        controller = new ArApController(service, json, mobile, modules, opening);
         var rowScope = mock(FinanceRowScopeQuery.class);
         when(rowScope.responseTransaction(eq(FACTORY), any())).thenAnswer(i -> i.getArgument(1));
         ReflectionTestUtils.setField(controller, "financeRowScopeQuery", rowScope);
@@ -414,7 +415,6 @@ class ManualAdjustmentAmountGateContractTest {
         var permissions = mock(PermissionService.class);
         var user = users.findById(dispatcher.id()).orElseThrow();
         when(permissions.hasPermission(user, "finance:read_write")).thenReturn(true);
-        assertThat(permissions.hasPermission(user, "finance:read_write")).isTrue();
         var amounts = new ArApAmountAccess(new PriceVisibility(permissions), users,
                 new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc));
         try (var scope = AuthenticatedActor.trustedAsyncScope(dispatcher)) {
@@ -427,6 +427,59 @@ class ManualAdjustmentAmountGateContractTest {
                         assertThat(error.getErrorCode()).isEqualTo(CounterpartyAmountWriteGate.ERROR_CODE);
                     });
         }
+    }
+
+    // The interceptor uses the real rw fixture; the amount decision independently sees a write-only grant.
+    private void useWriteOnlyAmountPermissions() {
+        var permissions = mock(PermissionService.class);
+        ReflectionTestUtils.setField(controller, "amountAccess", new ArApAmountAccess(new PriceVisibility(permissions), users,
+                new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc)));
+    }
+
+    private void assertAmountDenied(MockHttpServletResponse response) throws Exception {
+        String body = body(response);
+        assertThat(response.getStatus()).as(body).isEqualTo(403);
+        JsonNode node = reader.readTree(body);
+        assertThat(node.path("errorCode").asText()).as(body).isEqualTo(CounterpartyAmountWriteGate.ERROR_CODE);
+        assertThat(node.path("message").asText()).as(body).contains("当前余额", PermissionService.FINANCE_READ_PERMISSION,
+                PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+    }
+
+    @Test
+    void submitWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        assertAmountDenied(send(submit("30"), dispatcher));
+        verify(transactions, never()).save(any());
+        verify(customers, never()).save(any());
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void approveWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        ArApTransaction row = pending("TX-W1");
+        assertAmountDenied(send(post(BASE + "/adjustment/TX-W1/approve"), dispatcher));
+        assertUntouched(row);
+    }
+
+    @Test
+    void batchApproveWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        ArApTransaction row = pending("TX-W2");
+        assertAmountDenied(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[\"TX-W2\"]}"), dispatcher));
+        assertUntouched(row);
+    }
+
+    @Test
+    void correctApWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        apInvoice("AP-W1", "200");
+        assertAmountDenied(send(correctAp("AP-W1"), dispatcher));
+        assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
+        verify(transactions, never()).save(any());
+        verify(suppliers, never()).save(any());
+        verify(vouchers, never()).createManual(anyString(), any(), any(), anyList(), anyString(), anyString(), anyString(), any());
     }
 
     @Test

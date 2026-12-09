@@ -355,7 +355,6 @@ class ManualAdjustmentAmountGatePostgresContractTest {
         var synthetic = mock(PermissionService.class);
         var actor = users.findById(dispatcher.id()).orElseThrow();
         when(synthetic.hasPermission(actor, "finance:read_write")).thenReturn(true);
-        assertThat(synthetic.hasPermission(actor, "finance:read_write")).isTrue();
         var amounts = new ArApAmountAccess(new PriceVisibility(synthetic), users,
                 new DataScopeResolver(users, mock(com.cretas.aims.repository.RoleDefinitionRepository.class), jdbc));
         try (var scope = AuthenticatedActor.trustedAsyncScope(dispatcher)) {

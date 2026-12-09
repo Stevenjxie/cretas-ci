@@ -581,7 +581,7 @@ class ReviewedToolListShapeContractTest {
         for (String path : REDACTED.get(name)) {
             JsonNode platformValue = typed.path(name).at(path);
             if (path.endsWith("/currentBalance")) {
-                assertThat(platformValue.isNull() || platformValue.isMissingNode()).as("%s %s", name, path).isTrue();
+                assertThat(platformValue.isNull()).as("%s %s", name, path).isTrue();
             } else {
                 assertThat(platformValue.isNumber()).as("%s %s", name, path).isTrue();
                 assertThat(platformValue.decimalValue()).as("%s %s", name, path).isEqualByComparingTo(AMOUNT);
