@@ -1108,7 +1108,11 @@ class OutsourceClosedLoopPostgresContractTest {
         user.setId(USER);
         user.setFactoryId(F);
         Mockito.when(users.findById(USER)).thenReturn(java.util.Optional.of(user));
-        var mvc = MockMvcBuilders.standaloneSetup(new OutsourceOrderController(outsource, orderExport))
+        var controller = new OutsourceOrderController(outsource, orderExport);
+        var priceMask = Mockito.mock(com.cretas.aims.security.PriceMaskResolver.class);
+        Mockito.when(priceMask.shouldMaskPrice(Mockito.any())).thenReturn(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "priceMaskResolver", priceMask);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(new PermissionInterceptor(permissionService, users, new com.fasterxml.jackson.databind.ObjectMapper()))
                 .build();
         var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
@@ -1137,6 +1141,18 @@ class OutsourceClosedLoopPostgresContractTest {
             assertThat(sameFactory.getCell(4).getNumericCellValue()).isEqualTo(4);
             assertThat(sameFactory.getCell(5).getNumericCellValue()).isEqualTo(12);
             assertThat(sameFactory.getCell(7).getNumericCellValue()).isEqualTo(8);
+        }
+        // B641: without price permission the fee column is blank, other columns unchanged.
+        Mockito.when(priceMask.shouldMaskPrice(Mockito.any())).thenReturn(true);
+        var masked = mvc.perform(request).andReturn().getResponse();
+        assertThat(masked.getStatus()).isEqualTo(200);
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(masked.getContentAsByteArray()))) {
+            var sameFactory = workbook.getSheetAt(0).getRow(2);
+            assertThat(sameFactory.getCell(5).getNumericCellValue()).isEqualTo(12);
+            var fee = sameFactory.getCell(7);
+            assertThat(fee == null || fee.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK
+                    || (fee.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING && fee.getStringCellValue().isEmpty()))
+                    .as("masked fee cell must be empty").isTrue();
         }
     }
 
