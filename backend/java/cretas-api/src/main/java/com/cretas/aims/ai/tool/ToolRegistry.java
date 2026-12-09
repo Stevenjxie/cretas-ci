@@ -61,6 +61,15 @@ public class ToolRegistry {
     @Autowired(required = false)
     private FactoryToolConfigRepository factoryToolConfigRepository;
 
+    @Autowired
+    private com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver readPermModes;
+    @Autowired
+    private com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate readPermissionGate;
+    @Autowired
+    private ToolRbacEnforcer rbacEnforcer;
+    @Autowired
+    private WriteGuardService writeGuard;
+
     /**
      * 初始化时注册所有工具
      */
@@ -186,6 +195,37 @@ public class ToolRegistry {
             }
         }
         return tools;
+    }
+
+    public List<Tool> getToolDefinitionsForActor(Map<String, Object> context) {
+        return toolMap.values().stream().filter(e -> visible(e, context, true))
+                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema())).toList();
+    }
+
+    private boolean visible(ToolExecutor executor, Map<String, Object> context, boolean includeAllWithoutRole) {
+        String role = Objects.toString(context.get("userRole"), null);
+        String factory = Objects.toString(context.get("factoryId"), null);
+        boolean legacy = (includeAllWithoutRole && role == null) || !executor.requiresPermission() || executor.hasPermission(role);
+        var mode = readPermModes.mode(factory);
+        if (mode == com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode.OFF) return legacy;
+        boolean allowed = rbacEnforcer.check(executor, context).isAllowed();
+        if (!writeGuard.isWriteTool(executor)) {
+            allowed = allowed && readPermissionGate.denyReason(executor, context).isEmpty();
+        }
+        if (mode == com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode.SHADOW) {
+            if (legacy && !allowed) {
+                log.info("tool_visibility_would_hide tool={} role={} factory={}", executor.getToolName(), role, factory);
+            }
+            return legacy;
+        }
+        return allowed;
+    }
+
+    public List<Tool> getToolDefinitionsForDomains(Set<String> prefixes, Set<String> always, Map<String, Object> context) {
+        return toolMap.values().stream().filter(e -> visible(e, context, false))
+                .filter(e -> prefixes.stream().anyMatch(e.getToolName()::startsWith)
+                        || (always != null && always.stream().anyMatch(e.getToolName()::startsWith)))
+                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema())).toList();
     }
 
     /**
