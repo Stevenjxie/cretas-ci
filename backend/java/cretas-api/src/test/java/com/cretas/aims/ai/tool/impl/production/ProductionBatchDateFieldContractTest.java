@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
 
@@ -25,10 +26,15 @@ class ProductionBatchDateFieldContractTest {
     @Test
     void completionAndDefaultCreationUseDifferentAxesAtToolEntry() throws Exception {
         var repository = mock(ProductionBatchRepository.class);
-        // Same shape as the PG fixture: 58 November creations, six completed in November,
-        // plus an October-created November completion and a November-created open batch.
-        when(repository.countVisibleCreatedBatches(anyString(), any(), any())).thenReturn(59L);
-        when(repository.countVisibleCompletedBatches(anyString(), any(), any())).thenReturn(7L);
+        var rows = new ArrayList<Batch>();
+        for (int i = 0; i < 58; i++) rows.add(new Batch(LocalDateTime.parse("2026-11-10T12:00:00"),
+                i < 6 ? LocalDateTime.parse("2026-11-20T12:00:00") : null, i < 6));
+        rows.add(new Batch(LocalDateTime.parse("2026-10-20T12:00:00"), LocalDateTime.parse("2026-11-20T12:00:00"), true));
+        rows.add(new Batch(LocalDateTime.parse("2026-11-20T12:00:00"), null, false));
+        when(repository.countVisibleCreatedBatches(eq("F006"), any(), any())).thenAnswer(call -> rows.stream()
+                .filter(row -> inWindow(row.created(), call.getArgument(1), call.getArgument(2))).count());
+        when(repository.countVisibleCompletedBatches(eq("F006"), any(), any())).thenAnswer(call -> rows.stream()
+                .filter(Batch::completed).filter(row -> inWindow(row.end(), call.getArgument(1), call.getArgument(2))).count());
         var sql = ProductionBatchRepository.class.getMethod("countVisibleCompletedBatches",
                 String.class, LocalDateTime.class, LocalDateTime.class).getAnnotation(Query.class).value();
         assertThat(sql).contains("b.end_time >= :from", "b.end_time < :until")
@@ -47,6 +53,12 @@ class ProductionBatchDateFieldContractTest {
         assertThat(created.findValue("dateAxis").asText()).isEqualTo("createdAt");
         assertThat(completed.findValue("batchCount").asLong()).isEqualTo(7);
         assertThat(completed.findValue("dateAxis").asText()).isEqualTo("endTime");
+    }
+
+    private record Batch(LocalDateTime created, LocalDateTime end, boolean completed) {}
+
+    private boolean inWindow(LocalDateTime date, LocalDateTime from, LocalDateTime until) {
+        return date != null && !date.isBefore(from) && date.isBefore(until);
     }
 
     private String invoke(ProductionBatchCountTool tool, WriteGuardService guard, Map<String, Object> context,
