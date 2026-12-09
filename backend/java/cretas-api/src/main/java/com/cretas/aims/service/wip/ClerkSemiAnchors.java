@@ -215,7 +215,7 @@ public final class ClerkSemiAnchors {
         }
         if (exact != null) {
             // 已删除计划的完整锚也可能以在册计划 id 加连字符开头；仅凭锚串不能排除它。
-            if (false && planRepo.countDeletedByFactoryIdAndIdHead8(factoryId, lookup) > 0) {
+            if (planRepo.countDeletedByFactoryIdAndIdHead8(factoryId, lookup) > 0) {
                 return Owner.AMBIGUOUS;
             }
             // 任何新锚只要也能表示为旧锚，都必须排除别的旧写入者，包括长度略大于八位的计划。
