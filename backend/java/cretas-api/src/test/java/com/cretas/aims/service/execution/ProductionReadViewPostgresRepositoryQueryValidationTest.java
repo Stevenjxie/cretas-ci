@@ -206,14 +206,16 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
         batch(61, FACTORY, "COMPLETED", "REGULAR", "2026-11-10 12:00:00", "2026-11-20 12:00:00", "kg", 1, true, null);
         batch(62, FACTORY, "COMPLETED", "CLERK_WIP", "2026-11-10 12:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
         batch(63, FACTORY, "PLANNED", "REGULAR", "2026-10-01 00:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
+        batch(64, FACTORY, "COMPLETED", "REGULAR", "2026-10-20 12:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
+        batch(65, FACTORY, "PLANNED", "REGULAR", "2026-11-20 12:00:00", null, "kg", 1, false, null);
         var tool = new ProductionBatchCountTool(batches, access.modules, NOVEMBER_CLOCK);
         JsonNode created = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", "查询生产批次数",
                 Map.of(), entry, true, "2026-11-01", "2026-11-30");
         JsonNode completed = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", "查询完工批次数",
                 Map.of("dateField", "completed"), entry, true, "2026-11-01", "2026-11-30");
-        assertThat(created.findValue("batchCount").asLong()).isEqualTo(58);
+        assertThat(created.findValue("batchCount").asLong()).isEqualTo(59);
         assertThat(created.findValue("dateAxis").asText()).isEqualTo("createdAt");
-        assertThat(completed.findValue("batchCount").asLong()).isEqualTo(6);
+        assertThat(completed.findValue("batchCount").asLong()).isEqualTo(7);
         assertThat(completed.findValue("dateAxis").asText()).isEqualTo("endTime");
     }
 
