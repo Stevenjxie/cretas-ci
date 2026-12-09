@@ -25,19 +25,25 @@ public class ReportUploadedGrossProfitTool extends AbstractBusinessTool {
 
     @Override public String getToolName() { return "report_sheet_gross_profit"; }
     @Override public String getDescription() {
-        return "仅在明确要求按上传的财务表或销售表计算毛利、利润分析时使用；普通毛利使用发货毛利，净利润和利润表使用已过账利润表。";
+        return "仅在明确要求按上传的财务表或销售表计算毛利、利润分析时使用，只有整张表的期间合计，不能按渠道、客户、产品或其他条件筛选（带了筛选仍要填进对应参数，本工具会明确说明不支持）；普通毛利使用发货毛利，净利润和利润表使用已过账利润表。";
     }
     @Override public Map<String, Object> getParametersSchema() {
-        return Map.of("type", "object", "properties", Map.of(
-                "startDate", Map.of("type", "string", "format", "date"),
-                "endDate", Map.of("type", "string", "format", "date"),
-                "period", Map.of("type", "string", "description", "this_month、last_month、this_week、last_week")),
+        Map<String, Object> supported = new java.util.LinkedHashMap<>();
+        supported.put("startDate", Map.of("type", "string", "format", "date"));
+        supported.put("endDate", Map.of("type", "string", "format", "date"));
+        supported.put("period", Map.of("type", "string", "description", "this_month、last_month、this_week、last_week"));
+        return Map.of("type", "object",
+                "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
                 "required", List.of());
     }
     @Override protected List<String> getRequiredParameters() { return List.of(); }
     @Override protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         if (!com.cretas.aims.service.execution.UploadedToolScope.active()) {
             return buildSimpleResult(ChatReadMessages.text("uploadedProfit.contextRequired"), Map.of());
+        }
+        // Whole-table period totals only: a channel / customer / product / other filter is refused, never ignored.
+        if (UnsupportedScopeFilters.requested(params, UnsupportedScopeFilters.all())) {
+            return buildSimpleResult(ChatReadMessages.text("uploadedProfit.unsupportedDimensions"), Map.of());
         }
         boolean platform = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
                 .filter(com.cretas.aims.security.AuthenticatedActor::hasFactoryBypass).isPresent();

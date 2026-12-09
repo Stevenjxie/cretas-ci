@@ -130,6 +130,22 @@ class ReportSalesMarginSummaryToolContractTest {
                 Map.of("factoryId", "F1", "userId", 1L)));
     }
 
+    @ParameterizedTest
+    @CsvSource({"customerName,某客户", "customerId,C1", "productName,某产品", "productId,P1", "sku,S1", "skuId,S1"})
+    void refusesCustomerOrProductFilterInsteadOfReturningWholeFactoryFigures(String key, String value) throws Exception {
+        when(query.fetch(eq("F1"), eq(LocalDate.of(2026, 10, 1)), eq(LocalDate.of(2026, 10, 31))))
+                .thenReturn(OperatingReportGrossMarginQuery.payload(
+                        List.of(row("system-sentinel", "系统哨兵", "2400", "2400", "1340")), false));
+        JsonNode result = run(Map.of("startDate", "2026-10-01", "endDate", "2026-10-31", key, value)).path("data");
+        assertTrue(result.path("message").asText().contains("不能按客户或产品筛选"), result::toString);
+        assertFalse(result.toString().contains("2400"), result::toString);
+        assertFalse(result.toString().contains("1340"), result::toString);
+        verifyNoInteractions(query);
+        @SuppressWarnings("unchecked") Map<String, Object> properties =
+                (Map<String, Object>) tool.getParametersSchema().get("properties");
+        assertTrue(properties.containsKey(key), "refused filter must be declared so extraction can surface it: " + key);
+    }
+
     @Test
     void q28_refusesChannelWhenOnlyWholeFactorySalesLinesAreSupported() throws Exception {
         when(query.fetch(eq("F1"), eq(LocalDate.of(2026, 10, 1)), eq(LocalDate.of(2026, 10, 31))))

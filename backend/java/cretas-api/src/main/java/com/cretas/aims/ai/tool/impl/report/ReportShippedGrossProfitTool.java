@@ -17,29 +17,24 @@ public class ReportShippedGrossProfitTool extends AbstractBusinessTool {
 
     @Override public String getToolName() { return "report_shipped_gross_profit"; }
     @Override public String getDescription() {
-        return "一般毛利和毛利率默认使用发货收入口径，查询本厂期间发货收入、发货成本、毛利和毛利率，默认本月；仅支持全厂口径，不支持按渠道、客户或产品筛选。按维度查询应使用支持相应筛选的销售或产品工具。利润表和净利润使用已过账利润表工具。";
+        return "一般毛利和毛利率默认使用发货收入口径：查询本厂期间发货收入、发货成本、毛利和毛利率，默认本月。只有全厂合计，不能按渠道、客户、产品或其他条件筛选；"
+                + "用户带了这类筛选时仍要把筛选条件填进对应参数，本工具会明确说明不支持，不会给出全厂数字。按产品看毛利使用 report_sku_gross_margin。利润表和净利润使用已过账利润表工具。";
     }
     @Override public Map<String, Object> getParametersSchema() {
-        return Map.of("type", "object", "properties", Map.ofEntries(
-                Map.entry("startDate", Map.of("type", "string", "format", "date", "description", "起始日期，含当天")),
-                Map.entry("endDate", Map.of("type", "string", "format", "date", "description", "结束日期，含当天")),
-                Map.entry("period", Map.of("type", "string", "description", "快捷周期 last_week、this_week、last_month、this_month；明确日期优先")),
-                Map.entry("channel", Map.of("type", "string", "description", "用户指定的渠道原文；此工具不支持该筛选")),
-                Map.entry("customerId", Map.of("type", "string", "description", "用户指定的客户编号；此工具不支持该筛选")),
-                Map.entry("customerName", Map.of("type", "string", "description", "用户指定的客户名称；此工具不支持该筛选")),
-                Map.entry("productId", Map.of("type", "string", "description", "用户指定的产品编号；此工具不支持该筛选")),
-                Map.entry("productName", Map.of("type", "string", "description", "用户指定的产品名称；此工具不支持该筛选")),
-                Map.entry("sku", Map.of("type", "string", "description", "用户指定的 SKU；此工具不支持该筛选")),
-                Map.entry("skuId", Map.of("type", "string", "description", "用户指定的 SKU 编号；此工具不支持该筛选")),
-                Map.entry("otherFilter", Map.of("type", "string", "description", "用户指定的其他非时间筛选条件原文；此工具不支持"))), "required", List.of());
+        Map<String, Object> supported = new java.util.LinkedHashMap<>();
+        supported.put("startDate", Map.of("type", "string", "format", "date", "description", "起始日期，含当天"));
+        supported.put("endDate", Map.of("type", "string", "format", "date", "description", "结束日期，含当天"));
+        supported.put("period", Map.of("type", "string", "description", "快捷周期 last_week、this_week、last_month、this_month；明确日期优先"));
+        return Map.of("type", "object",
+                "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
+                "required", List.of());
     }
     @Override protected List<String> getRequiredParameters() { return List.of(); }
     @Override protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
-        for (String dimension : List.of("channel", "customerId", "customerName", "productId", "productName", "sku", "skuId", "otherFilter")) {
-            Object value = params.get(dimension);
-            if (value != null && !value.toString().isBlank()) {
-                return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("shippedProfit.unsupportedDimensions"), Map.of());
-            }
+        // Whole-factory only: a channel / customer / product / other filter is refused, never ignored.
+        if (UnsupportedScopeFilters.requested(params, UnsupportedScopeFilters.all())) {
+            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("shippedProfit.unsupportedDimensions"),
+                    Map.of());
         }
         LocalDate today = LocalDate.now();
         String startText = getString(params, "startDate");

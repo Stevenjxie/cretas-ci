@@ -34,13 +34,13 @@ class DynamicToolSelectionServiceExecutionContextSecurityTest {
 
     @Test void fallbackNoticeNamesTheBasisInAllThreeLanguages() {
         try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("zh-CN")) {
-            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("销售订单明细", "毛利", "并非按发货收入");
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("按销售订单明细算的毛利", "不是按发货收入").doesNotContain("report_", "REPORT_");
         }
         try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("en-US")) {
-            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("sales order details", "gross profit", "not shipment revenue");
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("gross profit", "calculated from sales order details", "not from shipment revenue").doesNotContain("report_", "REPORT_");
         }
         try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
-            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("ordini di vendita", "margine lordo", "non sui ricavi delle spedizioni");
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("margine lordo", "dettagli degli ordini di vendita", "non sui ricavi delle spedizioni").doesNotContain("report_", "REPORT_");
         }
     }
 
@@ -66,7 +66,7 @@ class DynamicToolSelectionServiceExecutionContextSecurityTest {
         for (int i = 0; i < 4; i++) {
             var result = service.executeConfiguredGroup("F1", IntentExecuteRequest.builder().userInput("本月销售额").build(),
                     intent, null, 1L, "finance_manager", java.util.Set.of("sales", "shipped"), dispatch);
-            assertThat(result.getMessage()).contains("销售订单明细", "并非按发货收入", "销售额 42").doesNotContain("internal_code", "sales", "未注册");
+            assertThat(result.getMessage()).contains("按销售订单明细算的毛利", "不是按发货收入", "销售额 42").doesNotContain("internal_code", "sales", "未注册");
         }
         org.mockito.Mockito.verify(dispatch, org.mockito.Mockito.times(4)).executeWithTool(
                 org.mockito.ArgumentMatchers.eq(first), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.nullable(com.cretas.aims.dto.intent.IntentMatchResult.class));

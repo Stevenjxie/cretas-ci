@@ -1260,6 +1260,10 @@ class StreamTurnCollectorEntryParityContractTest {
         Harness h = new Harness(Entry.STREAM);
         AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
         var query = mock(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery.class);
+        var wholeFactory = com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.builder()
+                .status(com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.OK).build();
+        when(query.load(anyString(), any(), any())).thenReturn(wholeFactory);
+        when(query.answer(any())).thenReturn("全厂毛利 12345.67");
         var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool());
         org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
         ReflectionTestUtils.setField(tool, "query", query);
