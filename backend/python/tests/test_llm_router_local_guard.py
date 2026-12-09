@@ -6,6 +6,8 @@ skips local (``local_busy``, no circuit-breaker strike) and moves on to aliyun i
 """
 import asyncio
 import datetime
+import logging
+import re
 
 import httpx
 import pytest
@@ -57,6 +59,13 @@ def _install(monkeypatch, client):
 
 
 _PAYLOAD = {"messages": [{"role": "user", "content": "说一句话"}], "max_tokens": 20}
+
+def test_success_logs_attempt_and_chain_elapsed(monkeypatch, caplog):
+    _install(monkeypatch, _Client(local_delay=0.01))
+    with caplog.at_level(logging.INFO, logger="common.llm_router"):
+        asyncio.run(llm_router.call_chain(SLOT.CHAT, dict(_PAYLOAD)))
+    match = re.search(r"slot=chat OK via local_canada/qwen3:8b elapsed_ms=(\d+) chain_ms=(\d+)", caplog.text, re.I)
+    assert match and int(match[2]) >= int(match[1]) >= 1
 
 
 def test_busy_local_overflows_to_aliyun_instead_of_queueing(monkeypatch):
