@@ -200,6 +200,9 @@ def _log_decision(request, body, result, detail):
     """Log only bounded identifiers and numeric model output, never request text."""
     import math
     import re
+    import hashlib
+    import json
+    from ai.matcher.decision import sanitize_task_state
 
     def token(value):
         value = str(value or '-')
@@ -220,15 +223,18 @@ def _log_decision(request, body, result, detail):
              'CLARIFY_CANDIDATES' if getattr(result, 'requiresConfirmation', False) and returned else
              'CLARIFY' if getattr(result, 'requiresConfirmation', False) else
              'EXECUTE' if getattr(result, 'bestMatch', None) is not None else 'NONE')
-    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s',
+    tasks = sanitize_task_state(body.taskState)
+    state = [(t['intentCode'], sorted(t['params'])) for t in tasks]
+    fp = hashlib.sha256(json.dumps(state, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()[:16] if state else '-'
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s',
                 token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
-                detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback') else 'fail',
+                detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback', 'write_choice_fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
                 number(b_probs.get('__NONE__')), number(b_probs.get('__CLARIFY__')), number(detail.get('clarify_a')),
                 token(detail.get('fallback_outcome')), token(detail.get('fallback_intent')),
                 detail.get('gate', 'not_evaluated'), int(detail.get('f2_prime', 0)),
                 int((getattr(result, 'timingMs', None) or {}).get('decisionModelAbstained') == 1), final, ','.join(returned), len(body.history or []),
-                detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none')
+                detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none', len(body.query), fp)
 
 
 # ======================================================================
