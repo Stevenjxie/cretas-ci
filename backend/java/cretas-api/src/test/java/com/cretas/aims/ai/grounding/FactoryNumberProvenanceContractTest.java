@@ -23,6 +23,19 @@ class FactoryNumberProvenanceContractTest {
 
     private final FactoryNumberProvenance gate = new FactoryNumberProvenance();
 
+    @Test
+    void roundedCompatibleSourceOverridesExactOtherDimension() {
+        var source = Map.of("netWeight", new BigDecimal("38.004"), "totalAmount", 38);
+        assertUnitsPass("重量为 38.00 kg。", "zh-CN", source);
+        assertUnitConflict("金额为 38 元。", "38", Map.of("netWeight", 38));
+    }
+
+    @Test
+    void adjacentCurrencyPrefixIsNotAnIdentifier() {
+        assertUnitConflict("金额为 RMB38。", "38", Map.of("netWeight", 38));
+        assertUnitsPass("金额为 RMB38。", "zh-CN", Map.of("totalAmount", 38));
+    }
+
     private List<String> raws(String text) {
         return gate.extract(text).stream().map(NumberToken::raw).toList();
     }
