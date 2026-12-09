@@ -453,14 +453,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         }
         var identity = AuthenticatedActor.current(servletRequest.getServletRequest()).orElse(null);
         if (identity == null && servletRequest.getServletRequest().getAttribute("userId") == null) return body;
-        if (identity != null && identity.hasFactoryBypass()
-                && body instanceof com.cretas.aims.dto.common.ApiResponse<?> envelope
-                && (envelope.getData() instanceof com.cretas.aims.dto.finance.ArApQueryResponses.Overview
-                    || (envelope.getData() instanceof List<?> rows && !rows.isEmpty()
-                        && rows.getFirst() instanceof com.cretas.aims.dto.finance.ArApQueryResponses.Aging))) {
-            // The AR/AP service already projected this endpoint using the typed platform actor.
-            return body;
-        }
+        // B646: 平台账号跨厂看应收/应付总览、账龄不再放行 —— 与其它非驾驶舱出口一样按「查不到工厂用户」遮盖。
         User currentUser = resolveCurrentUser(servletRequest.getServletRequest(), identity);
         if (currentUser == null) {
             log.warn("PriceFieldResponseAdvice: authenticated userId could not be resolved; masking sensitive fields");

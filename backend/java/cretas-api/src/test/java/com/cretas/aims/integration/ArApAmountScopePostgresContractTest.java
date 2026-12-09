@@ -349,7 +349,15 @@ class ArApAmountScopePostgresContractTest {
             boolean visible = actor != noLedger;
             JsonNode report = getData(actor, "reports/finance");
             assertBalances(report, visible);
-            if (visible) {
+            if (actor == platform) {
+                // B646 (Steve 12-09): 平台账号跨厂看应收/应付总览金额遮盖, 笔数照常; 驾驶舱之外不放行。
+                JsonNode overview = getData(actor, "finance/overview");
+                assertThat(overview.path("receivableCount").isNumber()).as("overview was served: %s", overview).isTrue();
+                for (String key : List.of("totalReceivable", "totalPayable", "netPosition", "overdueReceivable", "overduePayable")) {
+                    assertThat(overview.path(key).isNull() || overview.path(key).isMissingNode())
+                            .as("platform overview %s must be masked, got %s", key, overview.path(key)).isTrue();
+                }
+            } else if (visible) {
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(report.get("accountsReceivable")).isEqualTo(overview.get("totalReceivable"));
                 assertThat(report.get("accountsPayable")).isEqualTo(overview.get("totalPayable"));
