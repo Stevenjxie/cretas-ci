@@ -93,9 +93,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * entity instances, so "nothing written" is checked on the instances and on {@code save} never being called.</p>
  *
  * <p>Actors: {@code finance_manager} (id 4 submits, id 6 approves) has finance rw and the amount view; the
- * {@code dispatcher} (id 5) is given finance rw by the factory override (so it passes
- * {@code finance:read_write} and {@code finance:approve_adjustment}) but is removed from the configured
- * {@code procurement:price:view} list, so it lacks the amount view.</p>
+ * {@code dispatcher} (id 5) has finance rw and amount view without purchase-price access; production_manager
+ * has neither finance access nor amount view. A synthetic write-only permission exercises the gate directly.</p>
  */
 class ManualAdjustmentAmountGateContractTest {
     private static final String FACTORY = "ADJ-1202-LOCAL";
@@ -111,10 +110,13 @@ class ManualAdjustmentAmountGateContractTest {
     private final ObjectMapper reader = new ObjectMapper();
     private final List<ArApTransaction> saved = new ArrayList<>();
     private MockMvc mvc;
+    private ArApController controller;
     private Customer customer;
     private Supplier supplier;
     private AuthenticatedActor submitter;
     private AuthenticatedActor dispatcher;
+    private AuthenticatedActor noFinance;
+    private PermissionServiceImpl fixturePermissions;
     private AuthenticatedActor approver;
     private AuthenticatedActor platform;
 
@@ -122,23 +124,26 @@ class ManualAdjustmentAmountGateContractTest {
     void setUp() {
         submitter = actor(4L, "finance_manager");
         dispatcher = actor(5L, "dispatcher");
+        noFinance = actor(7L, "production_manager");
         approver = actor(6L, "finance_manager");
         platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 900L, null, "platform_admin");
         when(jdbc.queryForObject(anyString(), eq(String.class), eq(FACTORY), anyString())).thenReturn("ALL");
 
         var permissions = new PermissionServiceImpl();
+        fixturePermissions = permissions;
         var factoryConfig = new FactoryModuleConfig();
         factoryConfig.setFactoryId(FACTORY);
         factoryConfig.setRoleModuleOverride(Map.of(
                 "finance_manager", Map.of("finance", "rw"),
-                "dispatcher", Map.of("finance", "rw")));
+                "dispatcher", Map.of("finance", "rw"),
+                "production_manager", Map.of("finance", "-")));
         var factoryPermissions = mock(FactoryModuleConfigRepository.class);
         when(factoryPermissions.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of(factoryConfig));
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryPermissions);
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         when(thresholds.getString(FACTORY, ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null)).thenReturn("");
-        // the dispatcher keeps finance rw but is outside the configured price-view list -> no amount view
+        // The dispatcher retains finance read through rw, but does not have purchase-price access.
         when(thresholds.getString(FACTORY, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
                 .thenReturn("finance_manager");
         var scopes = new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc);
@@ -171,7 +176,7 @@ class ManualAdjustmentAmountGateContractTest {
         ReflectionTestUtils.setField(service, "transactionManager", mock(PlatformTransactionManager.class));
 
         var mobile = mock(MobileService.class);
-        for (long id : new long[]{4L, 5L, 6L, 900L}) {
+        for (long id : new long[]{4L, 5L, 6L, 7L, 900L}) {
             when(mobile.getUserFromToken("u" + id)).thenReturn(UserDTO.builder().id(id).build());
         }
         var modules = mock(FactoryConfigService.class);
@@ -182,7 +187,7 @@ class ManualAdjustmentAmountGateContractTest {
                 mock(RawMaterialTypeRepository.class), mock(WarehouseResolver.class), vouchers, service,
                 mock(MaterialBatchService.class));
         ReflectionTestUtils.setField(opening, "self", opening);
-        var controller = new ArApController(service, json, mobile, modules, opening);
+        controller = new ArApController(service, json, mobile, modules, opening);
         var rowScope = mock(FinanceRowScopeQuery.class);
         when(rowScope.responseTransaction(eq(FACTORY), any())).thenAnswer(i -> i.getArgument(1));
         ReflectionTestUtils.setField(controller, "financeRowScopeQuery", rowScope);
@@ -199,8 +204,8 @@ class ManualAdjustmentAmountGateContractTest {
     // ================================================================== submit POST /finance/adjustment
 
     @Test
-    void submitWithoutAmountViewIsRefusedNamingTheMissingGrantAndWritesNoRow() throws Exception {
-        assertDenied(send(submit("30"), dispatcher));
+    void submitWithoutFinanceIsRejectedByInterceptorAndWritesNoRow() throws Exception {
+        assertDenied(send(submit("30"), noFinance));
         verify(transactions, never()).save(any());
         assertThat(saved).isEmpty();
         assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
@@ -238,9 +243,9 @@ class ManualAdjustmentAmountGateContractTest {
     // ================================================================== approve (single and batch)
 
     @Test
-    void approveWithApprovePermissionButWithoutAmountViewIsRefusedAndNothingMoves() throws Exception {
+    void approveWithoutFinanceIsRejectedByInterceptorAndNothingMoves() throws Exception {
         ArApTransaction pending = pending("TX-1");
-        assertDenied(send(post(BASE + "/adjustment/TX-1/approve"), dispatcher));
+        assertDenied(send(post(BASE + "/adjustment/TX-1/approve"), noFinance));
         assertUntouched(pending);
     }
 
@@ -248,7 +253,7 @@ class ManualAdjustmentAmountGateContractTest {
     void batchApproveWithoutAmountViewIsRefusedWholeAndNothingMoves() throws Exception {
         ArApTransaction pending = pending("TX-B1");
         assertDenied(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"ids\":[\"TX-B1\"]}"), dispatcher));
+                .content("{\"ids\":[\"TX-B1\"]}"), noFinance));
         assertUntouched(pending);
     }
 
@@ -292,9 +297,9 @@ class ManualAdjustmentAmountGateContractTest {
     // ================================================================== correct-misrouted-ap (review P1)
 
     @Test
-    void correctMisroutedApWithApprovePermissionButWithoutAmountViewIsRefusedAndNothingMoves() throws Exception {
+    void correctMisroutedApWithoutFinanceIsRejectedByInterceptorAndNothingMoves() throws Exception {
         ArApTransaction invoice = apInvoice("AP-1", "200");
-        assertDenied(send(correctAp("AP-1"), dispatcher));
+        assertDenied(send(correctAp("AP-1"), noFinance));
         assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
         assertThat(invoice.getAmount()).isEqualByComparingTo("200");
         assertThat(saved).isEmpty();
@@ -309,7 +314,7 @@ class ManualAdjustmentAmountGateContractTest {
     void correctMisroutedApTwoIdsWithoutAmountViewIsRefusedWholeAndNoInvoiceIsTouched() throws Exception {
         apInvoice("AP-1", "200");
         apInvoice("AP-2", "100");
-        assertDenied(send(correctAp("AP-1", "AP-2"), dispatcher));
+        assertDenied(send(correctAp("AP-1", "AP-2"), noFinance));
         assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
         assertThat(saved).isEmpty();
         verify(transactions, never()).findById(anyString());
@@ -400,12 +405,90 @@ class ManualAdjustmentAmountGateContractTest {
         assertThat(response.getStatus()).as(body).isEqualTo(403);
         JsonNode node = reader.readTree(body);
         assertThat(node.path("success").asBoolean(true)).as(body).isFalse();
-        // names the balance and the missing grants, from the same constants the read side checks
-        assertThat(node.path("message").asText()).as(body).contains("当前余额")
-                .contains(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)
-                .contains(PermissionService.FINANCE_READ_PERMISSION)
-                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
-        assertThat(body).contains(CounterpartyAmountWriteGate.ERROR_CODE);
+        assertThat(node.path("message").asText()).as(body).contains("您的角色", "财务管理", "权限");
+        assertThat(node.path("meta").path("module").asText()).isEqualTo("finance");
+        assertThat(node.path("meta").path("role").asText()).isEqualTo("production_manager");
+    }
+
+    @Test
+    void financeWriteWithoutEitherReadGrantStillHitsTheAmountGate() {
+        var permissions = mock(PermissionService.class);
+        var user = users.findById(dispatcher.id()).orElseThrow();
+        when(permissions.hasPermission(user, "finance:read_write")).thenReturn(true);
+        var amounts = new ArApAmountAccess(new PriceVisibility(permissions), users,
+                new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc));
+        try (var scope = AuthenticatedActor.trustedAsyncScope(dispatcher)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> CounterpartyAmountWriteGate.requireBalanceChange(amounts, FACTORY))
+                    .hasMessageContaining("当前余额").hasMessageContaining(PermissionService.FINANCE_READ_PERMISSION)
+                    .hasMessageContaining(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
+                    .hasMessageContaining(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)
+                    .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo(403);
+                        assertThat(error.getErrorCode()).isEqualTo(CounterpartyAmountWriteGate.ERROR_CODE);
+                    });
+        }
+    }
+
+    // The interceptor uses the real rw fixture; the amount decision independently sees a write-only grant.
+    private void useWriteOnlyAmountPermissions() {
+        var permissions = mock(PermissionService.class);
+        ReflectionTestUtils.setField(controller, "amountAccess", new ArApAmountAccess(new PriceVisibility(permissions), users,
+                new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc)));
+    }
+
+    private void assertAmountDenied(MockHttpServletResponse response) throws Exception {
+        String body = body(response);
+        assertThat(response.getStatus()).as(body).isEqualTo(403);
+        JsonNode node = reader.readTree(body);
+        assertThat(node.path("errorCode").asText()).as(body).isEqualTo(CounterpartyAmountWriteGate.ERROR_CODE);
+        assertThat(node.path("message").asText()).as(body).contains("当前余额", PermissionService.FINANCE_READ_PERMISSION,
+                PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+    }
+
+    @Test
+    void submitWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        assertAmountDenied(send(submit("30"), dispatcher));
+        verify(transactions, never()).save(any());
+        verify(customers, never()).save(any());
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void approveWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        ArApTransaction row = pending("TX-W1");
+        assertAmountDenied(send(post(BASE + "/adjustment/TX-W1/approve"), dispatcher));
+        assertUntouched(row);
+    }
+
+    @Test
+    void batchApproveWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        ArApTransaction row = pending("TX-W2");
+        assertAmountDenied(send(post(BASE + "/adjustments/batch-approve").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ids\":[\"TX-W2\"]}"), dispatcher));
+        assertUntouched(row);
+    }
+
+    @Test
+    void correctApWriteOnlyHitsAmountGate() throws Exception {
+        useWriteOnlyAmountPermissions();
+        apInvoice("AP-W1", "200");
+        assertAmountDenied(send(correctAp("AP-W1"), dispatcher));
+        assertThat(supplier.getCurrentBalance()).isEqualByComparingTo("500");
+        verify(transactions, never()).save(any());
+        verify(suppliers, never()).save(any());
+        verify(vouchers, never()).createManual(anyString(), any(), any(), anyList(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void financeWriteWithoutPurchasePriceCanSubmit() throws Exception {
+        assertThat(fixturePermissions.hasPermission(users.findById(dispatcher.id()).orElseThrow(),
+                PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).isFalse();
+        okData(send(submit("30"), dispatcher));
+        assertThat(saved).hasSize(1);
+        assertThat(saved.get(0).getAmount()).isEqualByComparingTo("30");
     }
 
     private MockHttpServletResponse send(MockHttpServletRequestBuilder request, AuthenticatedActor actor)

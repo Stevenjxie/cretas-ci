@@ -101,12 +101,12 @@ public class ArApTransaction extends BaseEntity {
     private String sourceId;
 
     /** 交易金额（正数：挂账/增加应收应付；负数：付款/冲减应收应付） */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE)
     @Column(name = "amount", nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
 
     /** 交易后余额快照 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE)
     @Column(name = "balance_after", nullable = false, precision = 15, scale = 2)
     private BigDecimal balanceAfter;
 
@@ -126,12 +126,12 @@ public class ArApTransaction extends BaseEntity {
      * on-account customer prepayment) is left unallocated by design — it stays reflected only in
      * Customer.currentBalance, same as AP's historical unallocated payments.
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE)
     @Column(name = "settled_amount", precision = 15, scale = 2)
     private BigDecimal settledAmount;
 
     /** Remaining amount of this AR/AP invoice open item. Null for non-invoice ledger rows. See {@link #settledAmount} for the AR caveat. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE)
     @Column(name = "outstanding_amount", precision = 15, scale = 2)
     private BigDecimal outstandingAmount;
 

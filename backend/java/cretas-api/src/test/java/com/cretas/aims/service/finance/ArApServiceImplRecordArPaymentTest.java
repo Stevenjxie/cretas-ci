@@ -150,7 +150,6 @@ class ArApServiceImplRecordArPaymentTest {
     void restrictedOverageErrorDoesNotExposeGlobalBalance() {
         ArApServiceImpl service = service();
         ReflectionTestUtils.setField(service, "financeRowScopeQuery", financeRowScopeQuery);
-        when(financeRowScopeQuery.creators(FACTORY)).thenReturn(List.of(11L));
         when(customerRepository.findByIdAndFactoryId(CUSTOMER, FACTORY))
                 .thenReturn(Optional.of(customer("100.00")));
 
@@ -160,6 +159,8 @@ class ArApServiceImplRecordArPaymentTest {
 
         assertTrue(error.getMessage().contains("超过应收余额"));
         assertTrue(!error.getMessage().contains("100.00"));
+        assertTrue(error.getActionHint() != null && !error.getActionHint().contains("100.00"));
+        verify(transactionRepository, never()).save(any());
     }
 
     @Test

@@ -68,6 +68,8 @@ import java.lang.annotation.Target;
 @Target({ElementType.FIELD, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface PriceSensitive {
+    String AR_AP = "finance:ar_ap_amount:view";
+    String AR_AP_FINANCE = "finance:ar_ap_amount:finance_read";
 
     /**
      * 采购价 / 采购金额 (S5-12, Steve 裁定「按权限配置，不按固定角色名单」):
