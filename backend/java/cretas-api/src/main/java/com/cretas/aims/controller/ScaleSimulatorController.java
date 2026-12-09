@@ -4,6 +4,7 @@ import com.cretas.aims.dto.scale.SimulatorStatus;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.scale.VirtualScaleConfig;
 import com.cretas.aims.service.simulator.VirtualScaleSimulator;
+import com.cretas.aims.repository.ScaleProtocolConfigRepository;
 import com.cretas.aims.util.ErrorSanitizer;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -11,6 +12,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -47,6 +50,14 @@ import java.util.stream.Collectors;
 public class ScaleSimulatorController {
 
     private final VirtualScaleSimulator virtualScaleSimulator;
+    private final ScaleProtocolConfigRepository protocolRepository;
+
+    private void requireUsableProtocol(String factoryId, String protocolId) {
+        if (protocolId == null || protocolRepository.findById(protocolId)
+                .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId)).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在");
+        }
+    }
 
     // ==================== 模拟器生命周期 ====================
 
@@ -61,6 +72,8 @@ public class ScaleSimulatorController {
             @Valid @RequestBody VirtualScaleConfig config) {
 
         log.info("[虚拟秤] 启动模拟器: factory={}, config={}", factoryId, config);
+
+        requireUsableProtocol(factoryId, config.getProtocolId());
 
         try {
             String simulatorId = virtualScaleSimulator.startSimulator(config.getProtocolId(), config);
@@ -106,6 +119,7 @@ public class ScaleSimulatorController {
                 .autoSend(false)
                 .build();
 
+        requireUsableProtocol(factoryId, config.getProtocolId());
         try {
             String simulatorId = virtualScaleSimulator.startSimulator(config.getProtocolId(), config);
 
@@ -379,6 +393,8 @@ public class ScaleSimulatorController {
 
         log.info("[虚拟秤] 生成数据帧: protocolId={}, weight={}, unit={}, stable={}", protocolId, weight, unit, stable);
 
+        requireUsableProtocol(factoryId, protocolId);
+
         try {
             byte[] frame = virtualScaleSimulator.generateFrame(protocolId, weight, unit, stable);
             String hex = virtualScaleSimulator.frameToHex(frame);
@@ -416,6 +432,8 @@ public class ScaleSimulatorController {
             @RequestParam(required = false) @Parameter(description = "最大重量") BigDecimal maxWeight) {
 
         log.info("[虚拟秤] 批量生成测试数据: protocolId={}, count={}", protocolId, count);
+
+        requireUsableProtocol(factoryId, protocolId);
 
         try {
             List<byte[]> frames;

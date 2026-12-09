@@ -144,7 +144,8 @@ public class ScaleProtocolAdapterServiceImpl implements ScaleProtocolAdapterServ
     public ScaleDataParseResult dryRunParse(String factoryId, String protocolId, String testDataHex) {
         Optional<ScaleProtocolConfig> usable = protocolId == null || protocolId.isBlank()
                 ? Optional.empty()
-                : protocolRepository.findById(protocolId).filter(p -> isUsableBy(p, factoryId));
+                : protocolRepository.findById(protocolId)
+                    .filter(p -> isUsableBy(p, factoryId) && Boolean.TRUE.equals(p.getIsActive()));
         if (usable.isEmpty()) {
             return ScaleDataParseResult.error("PROTOCOL_NOT_FOUND", "协议不存在: " + protocolId);
         }
