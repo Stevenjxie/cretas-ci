@@ -679,7 +679,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .withHint("请核对赠品原始入库凭据并联系管理员处理，勿将当前批次余额当作原始入库量");
         }
         List<Object> gifts = em.createQuery(
-                "SELECT COALESCE(SUM(b.originalReceiptQuantity), 0) FROM MaterialBatch b "
+                "SELECT COALESCE(SUM(b.receiptQuantity), 0) FROM MaterialBatch b "
                         + "WHERE b.factoryId = :fid AND b.materialTypeId = :mid "
                         + "AND b.receiptDate BETWEEN :start AND :end "
                         + "AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL")

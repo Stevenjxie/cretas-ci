@@ -1498,7 +1498,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
 
     static boolean rawInventoryDrifted(BigDecimal live, BigDecimal snapshot) {
         // 旧四位快照无法安全区分；任何差异均拒绝生效并提示重盘。
-        return live.compareTo(snapshot) != 0;
+        return live.setScale(4, java.math.RoundingMode.HALF_UP).compareTo(snapshot.setScale(4, java.math.RoundingMode.HALF_UP)) != 0;
     }
 
     private String duplicateStocktakeNextAction(FactoryStocktake.Status status) {
