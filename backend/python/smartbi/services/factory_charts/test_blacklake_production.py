@@ -896,13 +896,17 @@ async def test_blacklake_foreign_answers_translate_generic_units_and_stages(blac
         assert lines == _ZH_ANSWERS[n]  # Chinese answers stay verbatim.
         return
     assert data["status"] == "answered" and len(lines) == len(_ZH_ANSWERS[n])
-    # Only customer-defined stage names (fixture 切配 and the added one) may keep Han characters.
-    assert not _HAN.search(data["answer"].replace(_CUSTOM_STAGE, "").replace("切配", "")), data["answer"]
+    # The generic stages are localized. The customer-defined name stays verbatim.
+    assert not _HAN.search(data["answer"].replace(_CUSTOM_STAGE, "")), data["answer"]
     # Numbers are the same as in the Chinese answer (decimal comma aside).
     if n != 11:
         assert _numbers(lines[1:3]) == _numbers(_ZH_ANSWERS[n][1:3])
         assert _CUSTOM_STAGE in lines[2]
-        words = {"en-US": ("boxes", "packaging"), "it-IT": ("scatole", "confezionamento")}[locale]
-        assert all(word in lines[2] for word in words)
+        units, packaging, cutting = {
+            "en-US": ("boxes", "packaging", "cutting and preparation"),
+            "it-IT": ("scatole", "confezionamento", "taglio e preparazione"),
+        }[locale]
+        assert units in lines[2] and packaging in lines[2]
+        assert cutting in lines[1]
         assert "1 box" in lines[2] if (n, locale) == (5, "en-US") else True
         assert "1 scatola;" in lines[2] if (n, locale) == (5, "it-IT") else True
