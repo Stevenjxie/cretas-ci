@@ -171,6 +171,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             deductQty = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
                     qty, feedUnit, fgUnit, null);
         }
+        deductQty = stockPrecision(deductQty);
         if (deductQty == null) {
             String unknown = com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unknownUnit");
             String from = feedUnit == null || feedUnit.isBlank() ? unknown : feedUnit;
@@ -249,9 +250,16 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             return null; // 诚实 null: 批次缺失 → 成本未知
         }
         if (!FeedUnitConverter.isCountUnit(fg.getUnit())) {
-            return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), null);
+            return stockPrecision(FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), null));
         }
-        return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId(), fg.getUnit()));
+        return stockPrecision(FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId(), fg.getUnit())));
+    }
+
+    /** Match both stock and adjustment-log numeric(15,4) before recording or costing. */
+    private static BigDecimal stockPrecision(BigDecimal quantity) {
+        if (quantity == null) return null;
+        BigDecimal rounded = quantity.setScale(4, java.math.RoundingMode.HALF_UP);
+        return quantity.signum() > 0 && rounded.signum() == 0 ? null : rounded;
     }
 
     /** 读产品每盒标准克重 (ProductType.gramsPerUnit); 缺 productTypeId / 产品缺失 / 未配 → null (诚实 null)。 */

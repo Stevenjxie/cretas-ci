@@ -4060,6 +4060,7 @@ public class PurchaseServiceImpl implements PurchaseService {
             String quantityUnit = canonicalUnit(factoryId,
                     firstNonBlank(item.getPurchasePackageUnitSnapshot(), item.getUnit()), "采购数量单位");
             String rawBaseUnit = item.getInventoryBaseUnitSnapshot();
+            boolean missingHistoricalBase = rawBaseUnit == null || rawBaseUnit.isBlank();
             if (rawBaseUnit == null || rawBaseUnit.isBlank()) {
                 rawBaseUnit = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId)
                         .map(RawMaterialType::getUnit)
@@ -4076,6 +4077,14 @@ public class PurchaseServiceImpl implements PurchaseService {
             }
             if (packageToBase == null) {
                 packageToBase = stableHistoricalFactor(factoryId, item, quantityUnit, baseUnit);
+            } else if (missingHistoricalBase) {
+                BigDecimal intrinsic = stableHistoricalFactor(factoryId, item, quantityUnit, baseUnit);
+                if (packageToBase.compareTo(intrinsic) != 0) {
+                    throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
+                            "unitConversion.purchaseSnapshotRequired", "subject",
+                            firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
+                            "from", quantityUnit, "to", baseUnit)).withCode("UNIT_SNAPSHOT_REQUIRED");
+                }
             }
             if (packageToBase == null || packageToBase.signum() <= 0) {
                 throw new BusinessException(422, "采购订单行缺少有效的包装到基本单位换算")

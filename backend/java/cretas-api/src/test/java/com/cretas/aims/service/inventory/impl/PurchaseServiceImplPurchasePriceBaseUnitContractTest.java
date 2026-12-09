@@ -222,6 +222,19 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
     }
 
     @Test
+    void orphanHistoricalFactorCannotBeAppliedToCurrentStockUnit() {
+        var item = line("flour", "面粉", "case", "case", BigDecimal.ONE,
+                "case", null, BigDecimal.TEN, new BigDecimal("100"));
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY))
+                .thenReturn(Optional.of(material("flour", "面粉", "g", "0.01")));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("面粉")
+                .hasMessageContaining("case").hasMessageContaining("g").hasMessageContaining("未配置");
+    }
+
+    @Test
     void changedStockBaseUnitCannotBeComparedWithoutHistoricalBridge() {
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(

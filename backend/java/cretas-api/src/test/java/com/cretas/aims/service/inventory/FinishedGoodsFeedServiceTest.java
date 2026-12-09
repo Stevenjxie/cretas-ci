@@ -210,6 +210,35 @@ class FinishedGoodsFeedServiceTest {
     }
 
     @Test
+    void massFeedUsesSameStoragePrecisionForStockLogAndCost() {
+        FinishedGoodsBatch b = fg("FG-KG", PT_PIG, "10");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-KG", new BigDecimal("0.00005"), "kg"))
+                .isEqualByComparingTo("0.0001");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("9.9999");
+        ArgumentCaptor<FinishedGoodsAdjustmentLog> log = ArgumentCaptor.forClass(FinishedGoodsAdjustmentLog.class);
+        verify(finishedGoodsAdjustmentLogRepository).save(log.capture());
+        assertThat(log.getValue().getAdjustmentQuantity()).isEqualByComparingTo("-0.0001");
+        assertThat(service.resolveFeedQtyInSourceUnit(FACTORY, "FG-KG", new BigDecimal("0.00005")))
+                .isEqualByComparingTo("0.0001");
+    }
+
+    @Test
+    void massFeedBelowStoragePrecisionDoesNotWrite() {
+        FinishedGoodsBatch b = fg("FG-KG", PT_PIG, "10");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-KG", new BigDecimal("0.00004"), "kg"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("10");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
+    }
+
+    @Test
     void positiveFeedBelowStockPrecisionDoesNotRecordZeroDeduction() {
         FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
         b.setUnit("盒");
