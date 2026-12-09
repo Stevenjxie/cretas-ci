@@ -854,6 +854,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
         detail = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
         lines.insert(0, f"{title}：{detail}。")
     findings = []
+    multi_chart = len(selected) > 1
     grouped = {"good": [], "attention": [], "suggestions": []}
     labels = {"good": "做得好", "attention": "需关注", "suggestions": "建议"}
     for candidate in selected:
@@ -872,13 +873,22 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
             for value in values[:2]:
                 if not value:
                     continue
-                # With several charts, "最高为…" must say which chart it reads.
-                named = len(selected) > 1 and metric and metric not in value and value not in limitations
-                findings.append(f"{labels[bucket]}（{metric}）：{value}" if named else f"{labels[bucket]}：{value}")
+                if not multi_chart:
+                    findings.append(f"{labels[bucket]}：{value}")
+                    continue
+                # Keep each reading tied to its metric while stating the section label once.
+                entry = f"{metric}：{value}" if metric and metric not in value and value not in limitations else value
+                if entry not in grouped[bucket] and sum(map(len, grouped.values())) < 8:
+                    grouped[bucket].append(entry)
     if compact or stock_wording:
         findings = [f"{labels[bucket]}：" + "；".join(values[:2]) for bucket, values in grouped.items() if values]
+    elif multi_chart:
+        findings = [f"{labels[bucket]}：" + "；".join(values) for bucket, values in grouped.items() if values]
     if findings:
-        lines.append("分析：" + "；".join(findings[:8]))
+        if multi_chart and not compact:
+            lines.extend(["分析：", *findings])
+        else:
+            lines.append("分析：" + "；".join(findings[:8]))
     if limitations:
         lines.append("限制：" + "；".join(limitations[:4]))
     return "\n".join(lines)
