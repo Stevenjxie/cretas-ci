@@ -2,7 +2,7 @@
 
   ① B 账号白名单里的全部免费型号(`_Q1_B_FALLBACK_ORDER`), 任一个 403 额度用完 / 熔断 / 空输出就跳下一个
   ② 本地四档 27B → 14B → 8B → 4B(`_Q1_LOCAL_LADDER`): 两台 Mac mini 上的 ollama, 不是 GPU。
-     27B / 4B 路由器没有 provider、14B 因 Aurora 隔离(无人值守流量不上 Aurora, 待 Steve 定) ⇒ 配置里标跳过并写原因,
+     默认未设 27B 环境变量，4B 未部署，14B 因 Aurora 隔离 ⇒ 配置里标跳过并写原因,
      不进链; 链上只有 8B(Canada 隧道)
   ③ qwen3.8-flash 与 A 账号 qwen-max 系列照旧被 `_refuse_reason` / `is_paid_denied` 拦下, 一个请求也不发
 

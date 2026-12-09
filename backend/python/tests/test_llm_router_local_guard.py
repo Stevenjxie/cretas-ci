@@ -26,7 +26,7 @@ def _env(monkeypatch):
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "lk")
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "ak")
     monkeypatch.setattr(llm_router, "_log_cache_and_record_budget", lambda *a, **k: None)
-    monkeypatch.setattr(llm_router, "_local_inflight", 0)
+    monkeypatch.setattr(llm_router, "_local_inflight", {})
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 25))
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.CHAT, [LOCAL, CLOUD])
     yield
@@ -69,14 +69,14 @@ def test_busy_local_overflows_to_aliyun_instead_of_queueing(monkeypatch):
     assert models == sorted([LOCAL[1], CLOUD[1], CLOUD[1]]), models
     assert client.calls.count(LOCAL[1]) == 1, "本地被并发打了不止一次 —— 上限没生效"
     assert llm_router._CB_FAILURES.get("local_canada/qwen3:8b", 0) == 0, "忙不是故障, 不许记熔断"
-    assert llm_router._local_inflight == 0, "并发名额没有归还"
+    assert llm_router._local_inflight == {}, "并发名额没有归还"
 
 
 def test_inflight_slot_is_released_after_an_exception(monkeypatch):
     _install(monkeypatch, _Client(local_raises=httpx.ConnectError("mini down")))
     out = asyncio.run(llm_router.call_chain(SLOT.CHAT, dict(_PAYLOAD)))
     assert out["model"] == CLOUD[1]
-    assert llm_router._local_inflight == 0
+    assert llm_router._local_inflight == {}
     # control: the next call tries local again (the slot really was freed)
     client = _install(monkeypatch, _Client())
     assert asyncio.run(llm_router.call_chain(SLOT.CHAT, dict(_PAYLOAD)))["model"] == LOCAL[1]
@@ -92,7 +92,7 @@ def test_local_attempt_timeout_is_capped(monkeypatch):
 
 def test_busy_shows_in_the_exhausted_message(monkeypatch):
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.CHAT, [LOCAL])
-    monkeypatch.setattr(llm_router, "_local_inflight", llm_router._LOCAL_MAX_INFLIGHT)
+    monkeypatch.setattr(llm_router, "_local_inflight", {LOCAL: llm_router._LOCAL_MAX_INFLIGHT})
     _install(monkeypatch, _Client())
     with pytest.raises(llm_router.LLMChainExhausted, match="local_busy"):
         asyncio.run(llm_router.call_chain(SLOT.CHAT, dict(_PAYLOAD)))
