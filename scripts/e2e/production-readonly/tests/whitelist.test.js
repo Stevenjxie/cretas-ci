@@ -185,6 +185,53 @@ test('allows only the exact factory analysis contract while generic chat remains
   assert.equal(classifyMutation('POST', 'https://admin.example/api/mobile/F006/smart-bi/factory-analysis/extra').kind, 'business-mutation');
 });
 
+const b645Url = 'https://admin.example/api/mobile/LIUSHANMEN/smart-bi/factory-analysis';
+const b645Body = {
+  question: '只看「成品入库良品」在 2026-10-28 这一点（2,682.13 KG）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n该点原始行：日期=2026-10-28，产品=牛肉丝/片缓化料 · BCP2026100003，工序=成品入库，合格数=2,682.13 KG，不良数=0 KG',
+  source: 'business',
+  pointFocus: { metric: 'good', date: '2026-10-28', process: '成品入库', unit: 'KG', value: 2682.13 },
+};
+
+test('B645 allows the structured business chart point as readonly-post', () => {
+  assert.equal(classifyMutation('POST', b645Url, undefined, b645Body).kind, 'readonly-post');
+  assert.equal(classifyMutation('POST', b645Url, undefined, {
+    ...b645Body,
+    pointFocus: {
+      metric: 'defect_rate', date: '2026-11-08', process: '砍排修油', unit: '盒', value: '11.8',
+      comparisonStart: '2026-11-01', comparisonEnd: '2026-11-30',
+    },
+  }).kind, 'readonly-post');
+});
+
+test('B645 blocks unknown chart point metrics', () => {
+  const body = { ...b645Body, pointFocus: { ...b645Body.pointFocus, metric: 'unknown' } };
+  assert.equal(classifyMutation('POST', b645Url, undefined, body).kind, 'business-mutation');
+});
+
+test('B645 blocks requests outside the structured business chart point contract', () => {
+  const { pointFocus } = b645Body;
+  const { value, ...missingValue } = pointFocus;
+  for (const [label, body] of [
+    ['extra top-level key', { ...b645Body, contextId: 'ctx' }],
+    ['upload source', { ...b645Body, source: 'upload' }],
+    ['extra focus key', { ...b645Body, pointFocus: { ...pointFocus, extra: true } }],
+    ['missing value', { ...b645Body, pointFocus: missingValue }],
+    ['empty process', { ...b645Body, pointFocus: { ...pointFocus, process: '' } }],
+    ['long process', { ...b645Body, pointFocus: { ...pointFocus, process: '工'.repeat(201) } }],
+    ['long unit', { ...b645Body, pointFocus: { ...pointFocus, unit: 'K'.repeat(41) } }],
+    ['impossible calendar date', { ...b645Body, pointFocus: { ...pointFocus, date: '2026-02-30' } }],
+    ['year outside supported range', { ...b645Body, pointFocus: { ...pointFocus, date: '1999-12-31' } }],
+    ['partial comparison', { ...b645Body, pointFocus: { ...pointFocus, comparisonStart: '2026-10-01' } }],
+    ['comparison excludes point', { ...b645Body, pointFocus: { ...pointFocus, comparisonStart: '2026-10-29', comparisonEnd: '2026-10-31' } }],
+    ['comparison too long', { ...b645Body, pointFocus: { ...pointFocus, comparisonStart: '2025-10-27', comparisonEnd: '2026-10-28' } }],
+    ...[Infinity, '', true, '0x10', '1e-25', '1e24', '1234567890123456789012345'].map(
+      invalid => [`invalid value ${String(invalid)}`, { ...b645Body, pointFocus: { ...pointFocus, value: invalid } }],
+    ),
+  ]) {
+    assert.equal(classifyMutation('POST', b645Url, undefined, body).kind, 'business-mutation', label);
+  }
+});
+
 test('allows only the bounded useWorkdeskIntent READ session envelope', () => {
   const url = 'https://admin.example/api/mobile/F006/ai-intents/execute';
   const valid = {
