@@ -44,7 +44,7 @@ class FeedTenantIsolationContractTest {
         var row = new FinishedGoodsBatch();
         row.setProductTypeId("sku"); row.setUnit("盒");
         var foreign = new ProductType(); foreign.setFactoryId("B"); foreign.setGramsPerUnit(new BigDecimal("200"));
-        var local = new ProductType(); local.setFactoryId("A"); local.setGramsPerUnit(new BigDecimal("250"));
+        var local = new ProductType(); local.setFactoryId("A"); local.setUnit("盒"); local.setGramsPerUnit(new BigDecimal("250"));
         lenient().when(products.findById("sku")).thenReturn(Optional.of(foreign));
         when(finished.findByFactoryIdAndBatchNumber("A", "batch")).thenReturn(Optional.of(row));
         when(products.findByIdAndFactoryId("sku", "A")).thenReturn(Optional.of(local), Optional.empty());
@@ -56,7 +56,7 @@ class FeedTenantIsolationContractTest {
     @Test void semiFinishedDoesNotUseAnotherFactoryProductWeight() {
         var row = SemiFinishedInventory.builder().factoryId("A").productTypeId("sku").unit("盒").build();
         var foreign = new ProductType(); foreign.setFactoryId("B"); foreign.setGramsPerUnit(new BigDecimal("200"));
-        var local = new ProductType(); local.setFactoryId("A"); local.setGramsPerUnit(new BigDecimal("250"));
+        var local = new ProductType(); local.setFactoryId("A"); local.setUnit("盒"); local.setGramsPerUnit(new BigDecimal("250"));
         lenient().when(products.findById("sku")).thenReturn(Optional.of(foreign));
         when(wip.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("A", "batch"))
                 .thenReturn(Optional.of(row));

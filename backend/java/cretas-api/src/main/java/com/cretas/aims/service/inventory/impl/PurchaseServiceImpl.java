@@ -1295,8 +1295,8 @@ public class PurchaseServiceImpl implements PurchaseService {
         if (rawTargetUnit == null || rawTargetUnit.isBlank()) {
             return null;
         }
-        RawMaterialType material = materialTypeRepository.findById(item.getMaterialTypeId()).orElse(null);
-        if (material == null || !factoryId.equals(material.getFactoryId())) {
+        RawMaterialType material = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId).orElse(null);
+        if (material == null) {
             return null;
         }
         if (supplierMaterialRepository == null) {
