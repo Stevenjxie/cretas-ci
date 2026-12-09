@@ -437,7 +437,8 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         planService.updateProductionPlan(F, plan, request);
 
         assertThat(planQuantity(plan)).isEqualByComparingTo("150");
-        assertThat(tx.execute(s -> plans.findById(plan).orElseThrow().getSourceType()))
+        PlanSourceType storedSource = tx.execute(s -> plans.findById(plan).orElseThrow().getSourceType());
+        assertThat(storedSource)
                 .as("没给 sourceType 的修改不能把客户订单计划写成手工计划").isEqualTo(PlanSourceType.CUSTOMER_ORDER);
         assertThat(planPrimaryOrder(plan)).isEqualTo(so);
 
