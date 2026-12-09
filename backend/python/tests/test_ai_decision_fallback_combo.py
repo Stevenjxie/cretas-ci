@@ -190,9 +190,30 @@ def test_decision_log_once_contains_distribution_without_sentence(monkeypatch, _
     for field in ('corr=corr-123', 'factory=F_FB_COMBO', 'purpose=CURRENT', 'cands=3',
                   'ORDER_STATUS:0.3000', 'none=0.4000', 'clarify_b=0.1000', 'clarify_a=0.0100',
                   'fallback=EXECUTE/ORDER_STATUS', 'gate=fail:', 'final=CLARIFY_CANDIDATES',
-                  'returned_cands=[ORDER_STATUS,ORDER_LIST]', 'history_turns=0'):
+                  'returned_cands=[ORDER_STATUS,ORDER_LIST]', 'history_turns=0', 'query_len=25', 'task_state_fp=-'):
         assert field in lines[0]
     assert 'SENTINEL_PRIVATE_SENTENCE' not in lines[0]
+
+
+def test_task_state_fingerprint_uses_codes_and_field_names_only(monkeypatch, _isolate, caplog):
+    import logging
+    from types import SimpleNamespace
+    from ai import api
+    from ai.dto import IntentMatchRequest
+    async def do_match(_request, body):
+        from ai.dto import IntentMatchResultDto
+        return IntentMatchResultDto.empty(userInput=body.query)
+    monkeypatch.setattr(api, '_do_match', do_match)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method='internal', factory_id=FACTORY), headers={})
+    def run(value, key='customer'):
+        body = IntentMatchRequest(query='短句', factoryId=FACTORY, userId='u', role='operator',
+                                  businessType='FACTORY', taskState={'tasks': [{'level': 0, 'intentCode': 'ORDER_CREATE', 'params': {key: value}}]})
+        with caplog.at_level(logging.INFO, logger='ai.api'):
+            asyncio.run(api.match_intent(request, body))
+        return caplog.records[-1].getMessage().split('task_state_fp=')[1].split()[0]
+    first = run('private_name')
+    assert len(first) == 16 and first == run('other_name') and first != run('other_name', 'amount')
+    assert 'private_name' not in caplog.text and 'other_name' not in caplog.text
 
 
 @pytest.mark.parametrize('case', ['positive', 'conservative', 'none', 'lead', 'write',

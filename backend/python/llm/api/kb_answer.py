@@ -57,6 +57,9 @@ async def kb_answer(body: KbQuestion, request: Request):
         logger.info("kb_answer_result %s", json.dumps({
             "outcome": "grounded" if result and result.grounded else "no_hits" if result and result.reason == "no_hits" else "cannot_confirm",
             "reason": reason, **route,
+            "citations": sum(1 for m in service._BRACKET.finditer(result.answer.split('\n依据：', 1)[0])
+                             if not m.group('tail') and int(m.group(1)) in {c['n'] for c in result.citations})
+                         if result and result.grounded else 0,
             "cited_document_ids": [c["id"] for c in result.citations] if result else [],
             "cited_article_numbers": result.cited_articles if result else [],
         }, ensure_ascii=False))

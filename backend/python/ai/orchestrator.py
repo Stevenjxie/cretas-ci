@@ -781,6 +781,8 @@ class Orchestrator:
             result.requiresConfirmation = True
             result.clarificationQuestion = "您想了解哪个功能的操作步骤，或需要我现在处理什么？请再说明一下。"
         else:
+            if purpose is None:
+                logger.info("ai_cannot_confirm reason=purpose_unavailable")
             timing["requestPurposeUnresolved" if purpose is not None else "requestPurposeUnavailable"] = 1
             result.requiresConfirmation = True
             result.clarificationQuestion = ("您是在讨论操作方法，还是希望我现在查询或办理？请再说明一下。"
