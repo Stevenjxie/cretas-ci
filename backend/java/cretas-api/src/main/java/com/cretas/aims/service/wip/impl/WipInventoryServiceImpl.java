@@ -1259,7 +1259,7 @@ public class WipInventoryServiceImpl implements WipInventoryService {
         if (deductQty == null) {
             throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unconfigured",
                     "subject", intermediateBatchNo, "from", "kg", "to",
-                    com.cretas.aims.service.unit.UnitDisplayNames.display(sfi.getUnit())))
+                    conversionUnitDisplay(sfi.getUnit())))
                     .withCode("SFI_NO_GRAMS_PER_UNIT")
                     .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.hint"))
                     .withSeverity("BLOCKING")
@@ -1334,7 +1334,7 @@ public class WipInventoryServiceImpl implements WipInventoryService {
             // 用户可见文案不拼裸单位 (UserFacingUnitTranslationRatchetContractTest 棘轮): 走 UnitDisplayNames.display
             throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unconfigured",
                     "subject", intermediateBatchNo, "from", "kg", "to",
-                    com.cretas.aims.service.unit.UnitDisplayNames.display(sfi.getUnit())))
+                    conversionUnitDisplay(sfi.getUnit())))
                     .withCode("SFI_NO_GRAMS_PER_UNIT")
                     .withSeverity("BLOCKING")
                     .withHintTarget(intermediateBatchNo);
@@ -1438,6 +1438,12 @@ public class WipInventoryServiceImpl implements WipInventoryService {
             return FeedUnitConverter.feedKgToSourceUnit(feedKg, sfi.getUnit(), null);
         }
         return FeedUnitConverter.feedKgToSourceUnit(feedKg, sfi.getUnit(), resolveGramsPerUnit(factoryId, sfi.getProductTypeId()));
+    }
+
+    private String conversionUnitDisplay(String unit) {
+        return unit == null || unit.isBlank()
+                ? com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unknownUnit")
+                : com.cretas.aims.service.unit.UnitDisplayNames.display(unit);
     }
 
     /** 读产品每盒标准克重 (ProductType.gramsPerUnit); 缺 productTypeId / 产品缺失 / 未配 → null (诚实 null)。 */

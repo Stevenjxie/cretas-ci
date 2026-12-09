@@ -87,6 +87,9 @@ class FeedTenantIsolationContractTest {
                 .thenReturn(Optional.of(row));
         assertThatThrownBy(() -> wipService.consumeClerkSemiStrict("A", IntermediateOwnershipGuard.Owner.COMPANY,
                 "batch", BigDecimal.ONE)).hasMessageContaining("未配置").hasMessageContaining("batch");
+        row.setUnit(null);
+        assertThatThrownBy(() -> wipService.consumeClerkSemiStrict("A", IntermediateOwnershipGuard.Owner.COMPANY,
+                "batch", BigDecimal.ONE)).hasMessageContaining("kg → 未配置");
         verify(wip, never()).save(any());
     }
 }
