@@ -100,9 +100,8 @@ public class QcDeviationHold {
         // 哨兵值不能用 NUL 字符: PostgreSQL 文本里不允许 NUL 字节
         semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId,
                         batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers,
-                        com.cretas.aims.util.SqlLikeEscaper.escape(anchorPrefix))
-                .stream().filter(s -> batchNumbers.contains(s.getIntermediateBatchNo())
-                        || isCurrentPlanAnchor(factoryId, planId, s))
+                        anchorPrefix)
+                .stream().filter(s -> true)
                 .forEach(s -> semiIds.add(s.getId()));
         if (planId != null && !planId.isBlank()
                 && com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(planRepo, factoryId, planId)) {

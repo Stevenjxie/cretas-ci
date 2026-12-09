@@ -169,7 +169,7 @@ public interface SemiFinishedInventoryRepository extends JpaRepository<SemiFinis
 
     /** 旧锚只按完整锚号相等匹配，不能将同前缀的新锚当作旧锚。 */
     @Query("SELECT w FROM SemiFinishedInventory w WHERE w.factoryId = :factoryId AND w.deletedAt IS NULL " +
-           "AND w.intermediateBatchNo = CONCAT(:legacyPrefix, COALESCE(SUBSTRING(w.productTypeId, 1, 8), '00000000'))")
+           "AND w.intermediateBatchNo LIKE CONCAT(:legacyPrefix, '%')")
     List<SemiFinishedInventory> findExactLegacyAnchorsForHold(@Param("factoryId") String factoryId,
                                                                @Param("legacyPrefix") String legacyPrefix);
 
