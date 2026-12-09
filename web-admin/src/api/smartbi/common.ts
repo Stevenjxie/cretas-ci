@@ -514,6 +514,8 @@ export interface FieldDefinition {
 export interface ColumnSummary {
   name: string;
   type: string;
+  /** B150: Python quick-summary 按价格权限遮盖的金额列, 统计全为 null。 */
+  masked?: boolean;
   nullCount?: number;
   uniqueCount?: number;
   min?: number;
@@ -759,10 +761,12 @@ export interface CrossSheetResult {
  */
 export interface YoYComparisonItem {
   label: string;
-  currentValue: number;
-  previousValue: number;
+  /** B150: null + masked 表示按价格权限不显示, 不是 0。 */
+  currentValue: number | null;
+  previousValue: number | null;
   yoyGrowth: number | null;
   category: string;
+  masked?: boolean;
 }
 
 export interface YoYResult {
@@ -772,8 +776,9 @@ export interface YoYResult {
   currentPeriod?: string;
   comparePeriod?: string;
   comparison: YoYComparisonItem[];
-  summary?: Record<string, number>;
+  summary?: Record<string, number | null>;
   error?: string;
+  priceRestricted?: boolean;
 }
 
 /**
@@ -819,6 +824,9 @@ export interface TableDataResponse {
   page: number;
   size: number;
   totalPages: number;
+  /** B150: 按价格权限置空的金额列 (Java uploads/{id}/data)。 */
+  maskedColumns?: string[];
+  priceRestricted?: boolean;
 }
 
 /**

@@ -13,6 +13,8 @@ interface SheetRef {
   sheetName: string;
 }
 
+import { statFixed, statLocale } from '../analysis/priceMask';
+
 export function useSmartBIStatistical(deps: {
   sheetRawDataCache: Map<number, Record<string, unknown>[]>;
 }) {
@@ -24,14 +26,14 @@ export function useSmartBIStatistical(deps: {
     if (!statisticalResult.value?.distributions) return [];
     return Object.entries(statisticalResult.value.distributions).map(([col, d]) => ({
       column: col,
-      mean: (d.mean ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      median: (d.median ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      std: (d.std ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      min: (d.min ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      max: (d.max ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+      mean: statLocale(d.mean),
+      median: statLocale(d.median),
+      std: statLocale(d.std),
+      min: statLocale(d.min),
+      max: statLocale(d.max),
       distributionType: d.distributionType ?? 'unknown',
       isNormal: d.isNormal ?? false,
-      cv: (d.coefficientOfVariation ?? 0).toFixed(1) + '%',
+      cv: statFixed(d.coefficientOfVariation, 1, '%'),
     }));
   });
 

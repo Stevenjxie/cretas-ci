@@ -216,7 +216,7 @@
               <!-- KPI 统计卡片 — extracted to analysis/KPIStripPanel.vue (Item 1 phase 3c) -->
               <KPIStripPanel
                 :enriching="enrichingSheets.has(sheet.sheetIndex)"
-                :kpis="sheet.flowResult?.kpiSummary ? filterMoneyKPIs(getSheetKPIs(sheet)) : []"
+                :kpis="sheet.flowResult?.kpiSummary ? sheetKpisWithMasked(sheet) : []"
               />
 
               <!-- 图表展示（多图表仪表板） -->
@@ -361,7 +361,7 @@
               <!-- 高管摘要横幅 — extracted to analysis/ExecutiveSummaryBanner.vue (Item 1 phase 3e) -->
               <ExecutiveSummaryBanner
                 :summary="getExecutiveSummary(sheet)"
-                :kpis="filterMoneyKPIs(getSheetKPIs(sheet))"
+                :kpis="sheetKpisWithMasked(sheet)"
                 :structured-insight="getStructuredInsight(sheet)"
                 :sensitivity-count="getSensitivityAnalysis(sheet)?.length || 0"
               />
@@ -535,6 +535,7 @@ import ChartSkeletonWrapper from './analysis/ChartSkeletonWrapper.vue';
 import ExplorePanel from './analysis/ExplorePanel.vue';
 import ChartActionBar from './analysis/ChartActionBar.vue';
 import ChartFilterBar from './analysis/ChartFilterBar.vue';
+import { maskedKpis, maskedSummaryColumns, withoutMaskedFields } from './analysis/priceMask';
 import SheetTabLabel from './analysis/SheetTabLabel.vue';
 import ChartSectionHeader from './analysis/ChartSectionHeader.vue';
 import ExplorePanelToggle from './analysis/ExplorePanelToggle.vue';
@@ -1250,6 +1251,12 @@ const computeSmartKPIs = (
 };
 
 // 获取 Sheet 的 KPI 列表（用于模板中）
+// B150 选 A: 按价格权限遮盖的金额列 → 「按权限不显示」卡片 (从不按 0 求和/求平均)。
+const sheetKpisWithMasked = (sheet: SheetResult): SmartKPI[] => [
+  ...filterMoneyKPIs(getSheetKPIs(sheet)),
+  ...maskedKpis(sheet.flowResult?.kpiSummary),
+];
+
 const getSheetKPIs = (sheet: SheetResult): SmartKPI[] => {
   if (!sheet.flowResult?.kpiSummary) return [];
   return computeSmartKPIs(sheet.flowResult.kpiSummary, sheet.flowResult?.financialMetrics, sheet.uploadId, sheet.flowResult?.displayNameMap);
@@ -3757,7 +3764,7 @@ const getFilterableDimensions = (sheet: SheetResult): string[] => {
     }
     return [];
   }
-  const allKeys = Object.keys(rawData[0]);
+  const allKeys = withoutMaskedFields(Object.keys(rawData[0]), maskedSummaryColumns(sheet.flowResult?.kpiSummary));
   const dims: string[] = [];
   for (const key of allKeys) {
     const uniqueVals = new Set(rawData.map(r => String(r[key] ?? '')));
@@ -3787,6 +3794,7 @@ const getFilterableDimensions = (sheet: SheetResult): string[] => {
 const getDimensionValues = (sheet: SheetResult, dimension: string): string[] => {
   const rawData = sheetRawDataCache.get(sheet.uploadId!);
   if (!rawData?.length || !dimension) return [];
+  if (maskedSummaryColumns(sheet.flowResult?.kpiSummary).includes(dimension)) return [];
   const vals = [...new Set(rawData.map(r => String(r[dimension] ?? '')))].filter(Boolean);
   return vals.sort().slice(0, 100); // cap at 100 to keep dropdown usable
 };
