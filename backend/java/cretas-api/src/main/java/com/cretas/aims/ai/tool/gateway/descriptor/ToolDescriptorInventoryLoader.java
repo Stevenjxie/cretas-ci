@@ -136,6 +136,16 @@ public final class ToolDescriptorInventoryLoader {
         String prefix = "descriptors[" + index + "]";
         Map<String, Object> entry = asMap(raw, prefix);
         requireEntryKeys(entry, prefix);
+        String name = asNonBlankString(entry.get("toolName"), prefix + ".toolName");
+        if (entry.containsKey("description") != entry.containsKey("examples")) {
+            throw new IllegalArgumentException("tool " + name + ": description and examples must appear together");
+        }
+        if (entry.containsKey("description")) {
+            asNonBlankString(entry.get("description"), "tool " + name + ".description");
+            if (asStringSet(entry.get("examples"), "tool " + name + ".examples").isEmpty()) {
+                throw new IllegalArgumentException("tool " + name + ": examples must not be empty");
+            }
+        }
         String implementationClass = asNonBlankString(
                 entry.get("implementationClass"), prefix + ".implementationClass");
         if (!JAVA_CLASS_NAME.matcher(implementationClass).matches()) {
@@ -274,6 +284,8 @@ public final class ToolDescriptorInventoryLoader {
     private static Set<String> withAllowedRoles(Set<String> base) {
         Set<String> keys = new LinkedHashSet<>(base);
         keys.add("allowedRoles");
+        keys.add("description");
+        keys.add("examples");
         return Set.copyOf(keys);
     }
 

@@ -5,6 +5,10 @@ import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
 import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.IntentExecutorService;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
+import com.cretas.aims.service.finance.ShippedGrossProfitChatQuery;
 import com.cretas.aims.service.smartbi.*;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder.GoldReadException;
 import com.cretas.aims.util.DateRangeUtils;
@@ -58,6 +62,15 @@ public class SmartBIAnalysisController {
     @Autowired
     private InsightPriceAccess insightPrices;
     @Autowired
+    private com.cretas.aims.service.finance.StatementAmountAccess statementAmounts;
+
+    @Autowired
+    private ShippedGrossProfitChatQuery shippedGrossProfitChatQuery;
+    @Autowired
+    private IntentExecutorService intentExecutorService;
+    @Autowired(required = false)
+    private com.cretas.aims.service.execution.UploadAnalysisEntryService uploadAnalysisEntry;
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -100,25 +113,62 @@ public class SmartBIAnalysisController {
                         : request.getEffectiveQuery());
 
         try {
+            long started = System.currentTimeMillis();
             request.setFactoryId(factoryId);
 
-            if (smartBIService != null) {
-                NLQueryResponse response = smartBIService.processQuery(factoryId, null, request);
-                return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, response)));
+            AuthenticatedActor actor = AuthenticatedActor.fromCurrentRequest()
+                    .orElseThrow(() -> new IllegalStateException("Authenticated actor required"));
+            if (!actor.hasFactoryBypass() && !factoryId.equals(actor.factoryId())) {
+                throw new IllegalStateException("Authenticated actor does not belong to this factory");
             }
-
-            IntentResult intentResult = intentService.recognizeIntent(request.getEffectiveQuery(), request.getContext());
-
+            if (smartBIService != null && !smartBIService.checkQuota(factoryId)) {
+                throw new com.cretas.aims.exception.BusinessException(429, "今日查询配额已用完");
+            }
+            Map<String, Object> context = request.getContext() == null ? new HashMap<>()
+                    : com.cretas.aims.ai.tool.WriteGuardService.withoutCallerConfirmation(request.getContext());
+            if (request.getStartDate() != null) context.put("startDate", request.getStartDate().toString());
+            if (request.getEndDate() != null) context.put("endDate", request.getEndDate().toString());
+            IntentExecuteRequest unified = IntentExecuteRequest.builder()
+                    .userInput(request.getEffectiveQuery()).sessionId(request.getSessionId())
+                    .mode("READ").context(context).build();
+            boolean verifiedUpload = false;
+            Object uploadId = context.get("uploadId");
+            if (uploadId != null) {
+                if (uploadAnalysisEntry == null || !uploadAnalysisEntry.enabledFor(factoryId))
+                    return ResponseEntity.ok(ApiResponse.error(ChatReadMessages.text("uploadedProfit.contextRequired")));
+                long id;
+                try { id = Long.parseLong(uploadId.toString()); }
+                catch (NumberFormatException e) { return ResponseEntity.ok(ApiResponse.error(ChatReadMessages.text("uploadedProfit.contextRequired"))); }
+                if (!uploadAnalysisEntry.verify(factoryId, id).ok())
+                    return ResponseEntity.ok(ApiResponse.error(ChatReadMessages.text("uploadedProfit.contextRequired")));
+                verifiedUpload = true;
+            }
+            com.cretas.aims.dto.ai.IntentExecuteResponse result;
+            try (var uploadScope = verifiedUpload ? com.cretas.aims.service.execution.UploadedToolScope.open() : null) {
+                result = intentExecutorService.execute(factoryId, unified, actor.id(), actor.role());
+            }
+            if (result == null) throw new IllegalStateException("AI decision did not return a result");
+            com.cretas.aims.service.execution.CustomerTextSanitizer.sanitize(result);
+            String text = result.getFormattedText() != null && !result.getFormattedText().isBlank()
+                    ? result.getFormattedText() : result.getMessage();
+            if (text == null || text.isBlank()) {
+                return ResponseEntity.ok(ApiResponse.error("AI query did not return an answer"));
+            }
             NLQueryResponse response = NLQueryResponse.builder()
-                    .intent(intentResult.getIntent() != null ? intentResult.getIntent().name() : "UNKNOWN")
-                    .parameters(intentResult.getParameters())
-                    .build();
-
-            String responseText = executeQueryByIntent(factoryId, intentResult, request);
-            response.setResponseText(responseText);
-            response.setFollowUpQuestions(generateFollowUpQuestions(intentResult));
-
-            return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, response)));
+                    .intent(result.getIntentCode()).intentCode(result.getIntentCode())
+                    .responseText(text).message(result.getMessage()).data(result.getResultData())
+                    .charts(unifiedCharts(result.getResultData()))
+                    .needsClarification(result.getClarificationQuestions() != null && !result.getClarificationQuestions().isEmpty())
+                    .clarificationQuestion(result.getClarificationQuestions() == null || result.getClarificationQuestions().isEmpty()
+                            ? null : result.getClarificationQuestions().get(0)).build();
+            String toolName = result.getMetadata() == null ? null :
+                    java.util.Objects.toString(result.getMetadata().get("toolName"), null);
+            NLQueryResponse projected = projectAnswer(factoryId, response, toolName);
+            if (smartBIService != null) {
+                smartBIService.recordUnifiedQuery(factoryId, actor.id(), request, result.getIntentCode(), toolName,
+                        projected.getResponseText(), (int) (System.currentTimeMillis() - started));
+            }
+            return ResponseEntity.ok(ApiResponse.success(projected));
         } catch (GoldReadException e) {
             throw e;
         } catch (Exception e) {
@@ -207,13 +257,40 @@ public class SmartBIAnalysisController {
 
     // ==================== Price projection ====================
 
+    private List<ChartConfig> unifiedCharts(Object data) {
+        if (data instanceof DashboardResponse dashboard) return dashboard.getChartList();
+        if (!(data instanceof Map<?, ?> map)) return null;
+        Object charts = map.get("charts");
+        if (!(charts instanceof List<?> list)) return null;
+        List<ChartConfig> result = new java.util.ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> chart) || !(chart.get("option") instanceof Map<?, ?> option)
+                    || !(chart.get("type") instanceof String type) || type.isBlank()) continue;
+            Map<String, Object> options = new HashMap<>();
+            option.forEach((key, value) -> options.put(String.valueOf(key), value));
+            result.add(ChartConfig.builder().chartType(type)
+                    .title(chart.get("title") == null ? null : chart.get("title").toString()).options(options).build());
+        }
+        return result.isEmpty() ? null : result;
+    }
+
     private boolean amountsVisible(String factoryId) {
         return InsightPriceAccess.platformDashboardReader().isPresent()
                 || (insightPrices != null && insightPrices.current(factoryId));
     }
 
-    private NLQueryResponse projectAnswer(String factoryId, NLQueryResponse answer) {
-        return amountsVisible(factoryId) ? answer : DashboardPriceProjection.restrict(answer);
+    private NLQueryResponse projectAnswer(String factoryId, NLQueryResponse answer, String toolName) {
+        if (answer != null && "report_shipped_gross_profit".equals(toolName)) {
+            return insightPrices != null && insightPrices.currentFinance(factoryId)
+                    ? answer : DashboardPriceProjection.restrict(answer);
+        }
+        if (answer != null && answer.getIntentCode() != null && java.util.Set.of("INCOME_STATEMENT_QUERY", "BALANCE_SHEET_QUERY",
+                "CASHFLOW_STATEMENT_QUERY").contains(answer.getIntentCode())) {
+            return statementAmounts != null && statementAmounts.canView(factoryId, null)
+                    ? answer : DashboardPriceProjection.restrict(answer);
+        }
+        return amountsVisible(factoryId)
+                ? answer : DashboardPriceProjection.restrict(answer);
     }
 
     private Map<String, Object> projectDrillDown(String factoryId, Map<String, Object> result) {
@@ -234,6 +311,10 @@ public class SmartBIAnalysisController {
             com.cretas.aims.dto.smartbi.DateRange dateRange = intentService.parseTimeRange(request.getEffectiveQuery());
             LocalDate startDate = dateRange != null ? dateRange.getStartDate() : DateRangeUtils.getStartDateOrDefault(null);
             LocalDate endDate = dateRange != null ? dateRange.getEndDate() : DateRangeUtils.getEndDateOrDefault(null);
+
+            if (ShippedGrossProfitChatQuery.handles(intentResult)) {
+                return shippedGrossProfitChatQuery.answer(shippedGrossProfitChatQuery.load(factoryId, startDate, endDate));
+            }
 
             switch (intentResult.getIntent()) {
                 case QUERY_SALES_OVERVIEW:

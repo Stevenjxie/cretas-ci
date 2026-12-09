@@ -9,6 +9,7 @@ import com.cretas.aims.dto.smartbi.MetricResult;
 import com.cretas.aims.dto.smartbi.NLQueryResponse;
 import com.cretas.aims.dto.smartbi.UnifiedDashboardResponse;
 import com.cretas.aims.dto.smartbi.chart.AdaptiveChartResponse;
+import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 
@@ -215,17 +216,19 @@ public final class DashboardPriceProjection {
     public static NLQueryResponse restrict(NLQueryResponse source) {
         if (source == null) return null;
         String hiddenNotice = hiddenNotice();
+        String responseText = source.getResponseText();
+        boolean shippedProfitDenied = ChatReadMessages.text("shippedProfit.hidden").equals(responseText);
         return NLQueryResponse.builder()
                 .intent(source.getIntent()).intentCode(source.getIntentCode()).confidence(source.getConfidence())
                 .toolName(source.getToolName()).skillName(source.getSkillName())
-                .responseText(safeText(source.getResponseText()) ? source.getResponseText() : hiddenNotice)
+                .responseText(shippedProfitDenied || safeText(responseText) ? responseText : hiddenNotice)
                 .parameters(source.getParameters())
                 .chartConfig(operatingChart(source.getChartConfig()) ? source.getChartConfig() : null)
                 .charts(chartList(source.getCharts()))
                 .suggestions(source.getSuggestions()).followUpQuestions(source.getFollowUpQuestions())
                 .followUpChips(source.getFollowUpChips())
                 .needsClarification(source.isNeedsClarification())
-                .clarificationQuestion(source.getClarificationQuestion())
+                .clarificationQuestion(safeText(source.getClarificationQuestion()) ? source.getClarificationQuestion() : hiddenNotice)
                 .message(safeText(source.getMessage()) ? source.getMessage() : hiddenNotice)
                 .build();
     }

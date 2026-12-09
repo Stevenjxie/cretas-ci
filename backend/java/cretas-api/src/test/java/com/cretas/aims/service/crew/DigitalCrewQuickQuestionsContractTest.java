@@ -54,12 +54,11 @@ class DigitalCrewQuickQuestionsContractTest {
     }
 
     @Test
-    @DisplayName("按实测修路由：采购订单→PURCHASE_ORDER_LIST、毛利→REPORT_SALES_MARGIN_SUMMARY、待质检→RECEIVE_QUALITY_CHECK_TODAY")
+    @DisplayName("固定读入口保留，毛利问题交由决策模型")
     void routesFixed() {
         assertThat(DigitalCrewCatalog.quickIntentFor("clerk", "最近的采购订单")).contains("PURCHASE_ORDER_LIST");
         assertThat(DigitalCrewCatalog.quickIntentFor("clerk", "最近的销售订单")).contains("ORDER_LIST");
-        assertThat(DigitalCrewCatalog.quickIntentFor("accountant", "这个月的毛利情况"))
-                .contains("REPORT_SALES_MARGIN_SUMMARY");
+        assertThat(DigitalCrewCatalog.quickIntentFor("accountant", "这个月的毛利情况")).isEmpty();
         assertThat(DigitalCrewCatalog.quickIntentFor("inspector", "待质检批次")).contains("RECEIVE_QUALITY_CHECK_TODAY");
         // 用户改过的话 / 别的员工的话：不直连，照常走识别
         assertThat(DigitalCrewCatalog.quickIntentFor("clerk", "最近的采购订单有哪些")).isEmpty();
@@ -73,7 +72,7 @@ class DigitalCrewQuickQuestionsContractTest {
         for (Map.Entry<String, List<DigitalCrewCatalog.QuickQuestion>> e : DigitalCrewCatalog.QUICK_QUESTIONS.entrySet()) {
             assertThat(e.getValue()).hasSize(2);
             for (DigitalCrewCatalog.QuickQuestion q : e.getValue()) {
-                assertThat(q.intentCode()).doesNotMatch(".*(CREATE|UPDATE|DELETE|APPROVE|CONFIRM|SET_|CANCEL).*");
+                if (q.intentCode() != null) assertThat(q.intentCode()).doesNotMatch(".*(CREATE|UPDATE|DELETE|APPROVE|CONFIRM|SET_|CANCEL).*");
                 assertThat(q.text()).doesNotContain("7 天").doesNotContain("近一周");
             }
         }

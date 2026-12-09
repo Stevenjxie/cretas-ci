@@ -164,6 +164,8 @@ report_production_weekly_comparison	CODES	dashboard:read,dashboard:read_write,fi
 report_quality	CODES	dashboard:read,dashboard:read_write,finance:read,finance:read_write,inventory:read,inventory:read_write,procurement:price:view,production:read,production:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write
 report_sales	CODES	dashboard:read,dashboard:read_write,finance:read,finance:read_write,inventory:read,inventory:read_write,procurement:price:view,production:read,production:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write
 report_sales_margin_summary	CODES	finance:read,finance:read_write
+report_shipped_gross_profit	CODES	finance:read,finance:read_write
+report_sheet_gross_profit	CODES	finance:read,sales:read
 report_sku_gross_margin	CODES	finance:read,finance:read_write
 report_trends	CODES	finance:read,finance:read_write,procurement:price:view
 report_workshop_daily	CODES	dashboard:read,dashboard:read_write,finance:read,finance:read_write,inventory:read,inventory:read_write,procurement:price:view,production:read,production:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write

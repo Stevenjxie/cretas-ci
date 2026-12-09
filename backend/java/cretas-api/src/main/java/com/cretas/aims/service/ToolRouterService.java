@@ -67,6 +67,12 @@ public interface ToolRouterService {
     SelectedTools selectTools(String query, IntentMatchResult intentResult,
                               List<ToolCandidate> candidates);
 
+    /** Model must choose exactly one member of the supplied group; no similarity fallback. */
+    default SelectedTools selectExactlyOne(String query, IntentMatchResult intentResult,
+                                            List<ToolCandidate> candidates) {
+        return SelectedTools.builder().tools(Collections.emptyList()).build();
+    }
+
     /**
      * 执行工具链
      *

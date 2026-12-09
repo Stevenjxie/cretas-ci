@@ -3188,14 +3188,6 @@ public class IntentKnowledgeBase {
         phraseToIntentMapping.put("BOM成本最高", "REPORT_BOM_COST_RANK");
         phraseToIntentMapping.put("BOM成本最高的是哪个产品", "REPORT_BOM_COST_RANK");
         phraseToIntentMapping.put("BOM成本排序", "REPORT_BOM_COST_RANK");
-        phraseToIntentMapping.put("本月销售额和毛利", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("本月销售额与毛利", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("本月销售额和毛利是多少", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("本月销售额毛利", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("本月销售额及毛利", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("本月卖了多少赚了多少", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("这个月销售额和毛利", "REPORT_SALES_MARGIN_SUMMARY");
-        phraseToIntentMapping.put("销售额和毛利", "REPORT_SALES_MARGIN_SUMMARY");
         phraseToIntentMapping.put("人工成本占比", "REPORT_LABOR_COST_SHARE");
         phraseToIntentMapping.put("人工成本占比多少", "REPORT_LABOR_COST_SHARE");
         phraseToIntentMapping.put("人工成本占总成本多少", "REPORT_LABOR_COST_SHARE");

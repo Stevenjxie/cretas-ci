@@ -100,8 +100,23 @@ public class FinanceReportController {
             @PathVariable String factoryId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodEnd) {
-        return ResponseEntity.ok(ApiResponse.success(shipmentSkuMarginService.summarize(factoryId, periodStart, periodEnd)));
+        if (businessRowScope == null) {
+            throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
+        }
+        if (businessRowScope.recordCreatorIds(factoryId) != null) {
+            throw new BusinessException(403, "当前数据范围不支持全厂发货毛利");
+        }
+        var report = shipmentSkuMarginService.summarize(factoryId, periodStart, periodEnd);
+        if (!com.cretas.aims.service.finance.ShippedGrossProfitScope.permits(factoryId, businessRowScope, processSecretCosts)) {
+            report.setRevenue(null);
+            report.setCost(null);
+            report.setGrossProfit(null);
+            report.setMarginRate(null);
+        }
+        return ResponseEntity.ok(ApiResponse.success(report));
     }
+    @Autowired(required = false)
+    private com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope processSecretCosts;
     @Autowired(required = false)
     private BusinessRowScope businessRowScope;
     @Autowired(required = false)

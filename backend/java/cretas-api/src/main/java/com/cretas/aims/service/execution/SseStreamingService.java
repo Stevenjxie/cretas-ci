@@ -151,6 +151,8 @@ public class SseStreamingService {
     @Autowired
     private ToolRbacEnforcer toolRbacEnforcer;
     private final DynamicToolSelectionService dynamicToolSelectionService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IntentToolGroups intentToolGroups;
     private final DashScopeClient dashScopeClient;
 
     /** 流式闲聊 / 咨询发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
@@ -1177,9 +1179,11 @@ public class SseStreamingService {
             }
 
             // 7c. 执行意图 (Tool) —— 权限已在 7a.5 判过
-            executeAndStreamResult(
-                    emitter, factoryId, request, intent, userId, userRole, startTime,
-                    matchResult, factoryPackRoute, true);
+            try (var uploadToolScope = verifiedUpload == null ? null : UploadedToolScope.open()) {
+                executeAndStreamResult(
+                        emitter, factoryId, request, intent, userId, userRole, startTime,
+                        matchResult, factoryPackRoute, true);
+            }
 
         } catch (Exception e) {
             if (lifecycle.closed()) return;
@@ -1493,7 +1497,20 @@ public class SseStreamingService {
         String toolName = intent.getToolName();
         IntentExecuteResponse response;
 
-        if (toolName != null && !toolName.isEmpty()) {
+        java.util.Set<String> configuredGroup = intentToolGroups == null ? null : intentToolGroups.candidates(intent.getIntentCode());
+        if (configuredGroup != null && UploadedToolScope.active()) {
+            configuredGroup = new java.util.HashSet<>(configuredGroup);
+            configuredGroup.add(intentToolGroups.uploadOnlyTool());
+        }
+        if (!explicitIntentCode && configuredGroup != null && permissionAlreadyChecked) {
+            response = dynamicToolSelectionService.executeConfiguredGroup(factoryId, request, intent, matchResult,
+                    userId, userRole, configuredGroup, toolDispatchService);
+            String selectedName = response == null || response.getMetadata() == null ? null : java.util.Objects.toString(response.getMetadata().get("toolName"), null);
+            if (selectedName != null) {
+                var selectedExecutor = toolRegistry.getExecutor(selectedName);
+                if (selectedExecutor.isPresent()) attachPreviewParams(response, request, selectedExecutor.get());
+            }
+        } else if (toolName != null && !toolName.isEmpty()) {
             Optional<ToolExecutor> toolOpt = toolRegistry.getExecutor(toolName);
             if (toolOpt.isPresent()) {
                 log.info("[SSE] 使用 Tool 执行: intentCode={}, toolName={}", intent.getIntentCode(), toolName);

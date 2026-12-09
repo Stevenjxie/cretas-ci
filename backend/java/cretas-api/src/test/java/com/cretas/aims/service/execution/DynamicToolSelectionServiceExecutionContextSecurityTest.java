@@ -32,6 +32,46 @@ import static org.mockito.Mockito.when;
 
 class DynamicToolSelectionServiceExecutionContextSecurityTest {
 
+    @Test void fallbackNoticeNamesTheBasisInAllThreeLanguages() {
+        try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("zh-CN")) {
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("按销售订单明细算的毛利", "不是按发货收入").doesNotContain("report_", "REPORT_");
+        }
+        try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("en-US")) {
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("gross profit", "calculated from sales order details", "not from shipment revenue").doesNotContain("report_", "REPORT_");
+        }
+        try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            assertThat(com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback")).contains("margine lordo", "dettagli degli ordini di vendita", "non sui ricavi delle spedizioni").doesNotContain("report_", "REPORT_");
+        }
+    }
+
+    @Test
+    void invalidModelSelectionsFallbackToBoundToolWithClearNotice() {
+        var first = mock(ToolExecutor.class);
+        when(toolRegistry.getExecutor("sales")).thenReturn(Optional.of(first));
+        when(toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+                com.cretas.aims.ai.dto.Tool.of("sales", "销售额", Map.of()),
+                com.cretas.aims.ai.dto.Tool.of("shipped", "毛利", Map.of())));
+        var dispatch = mock(ToolDispatchService.class);
+        when(dispatch.executeWithTool(any(), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.nullable(com.cretas.aims.dto.intent.IntentMatchResult.class)))
+                .thenAnswer(inv -> IntentExecuteResponse.builder().status("SUCCESS").message("销售额 42").build());
+        var many = ToolRouterService.SelectedTools.builder().tools(List.of(
+                ToolRouterService.SelectedTools.SelectedTool.builder().toolName("sales").build(),
+                ToolRouterService.SelectedTools.SelectedTool.builder().toolName("shipped").build())).build();
+        var foreign = ToolRouterService.SelectedTools.builder().tools(List.of(
+                ToolRouterService.SelectedTools.SelectedTool.builder().toolName("other").build())).build();
+        when(toolRouter.selectExactlyOne(anyString(), org.mockito.ArgumentMatchers.nullable(com.cretas.aims.dto.intent.IntentMatchResult.class), anyList())).thenReturn(
+                ToolRouterService.SelectedTools.builder().tools(List.of()).build(), many, foreign)
+                .thenThrow(new IllegalStateException("internal tool name"));
+        var intent = AIIntentConfig.builder().intentCode("internal_code").intentName("销售").toolName("sales").build();
+        for (int i = 0; i < 4; i++) {
+            var result = service.executeConfiguredGroup("F1", IntentExecuteRequest.builder().userInput("本月销售额").build(),
+                    intent, null, 1L, "finance_manager", java.util.Set.of("sales", "shipped"), dispatch);
+            assertThat(result.getMessage()).contains("按销售订单明细算的毛利", "不是按发货收入", "销售额 42").doesNotContain("internal_code", "sales", "未注册");
+        }
+        org.mockito.Mockito.verify(dispatch, org.mockito.Mockito.times(4)).executeWithTool(
+                org.mockito.ArgumentMatchers.eq(first), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.nullable(com.cretas.aims.dto.intent.IntentMatchResult.class));
+    }
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ToolRouterService toolRouter;
     private ToolRegistry toolRegistry;

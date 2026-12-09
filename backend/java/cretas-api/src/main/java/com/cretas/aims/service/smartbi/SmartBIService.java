@@ -143,6 +143,10 @@ public interface SmartBIService {
      */
     void recordUsage(String factoryId, Long userId, String actionType, int tokenCount, boolean cacheHit);
 
+    /** Preserve SmartBI query usage and history when the unified AI entry executes a turn. */
+    void recordUnifiedQuery(String factoryId, Long userId, NLQueryRequest request,
+                            String intentCode, String toolName, String responseText, int responseTimeMs);
+
     // ==================== 配额检查 ====================
 
     /**

@@ -440,7 +440,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/MaterialBatchMapper
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/MaterialBatchMapperSourceDocIdTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/MaterialBatchMapperSp4Test.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/MaterialBatchMapperTransferabilityFieldsTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/ProductionPlanMapperUnitFailClosedTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/ProductionPlanSourceDisplayMapperTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/SourceIndividualMaterialBatchPassthroughTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/mapper/UserMapperUpdateFieldParityTest.java

@@ -41,6 +41,8 @@ public class DynamicToolSelectionService {
     private final ToolRouterService toolRouterService;
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
+    @Autowired(required = false)
+    private IntentToolGroups intentToolGroups;
 
     @Autowired(required = false)
     private SkillRouterService skillRouterService;
@@ -134,6 +136,49 @@ public class DynamicToolSelectionService {
 
     // ==================== 公开方法 ====================
 
+    /** Execute a server-configured candidate group only after a single in-group model choice. */
+    public IntentExecuteResponse executeConfiguredGroup(String factoryId, IntentExecuteRequest request,
+            AIIntentConfig intent, IntentMatchResult matchResult, Long userId, String userRole,
+            java.util.Set<String> allowedNames, ToolDispatchService dispatch) {
+        try {
+            var candidates = toolRegistry.getAllToolDefinitions().stream()
+                    .filter(t -> allowedNames.contains(t.getFunction().getName()))
+                    .map(t -> ToolRouterService.ToolCandidate.builder()
+                            .toolName(t.getFunction().getName()).toolDescription(t.getFunction().getDescription())
+                            .similarity(0.0).build()).toList();
+            if (candidates.size() != allowedNames.size()) return groupUnavailable();
+            ToolRouterService.SelectedTools selected;
+            try {
+                selected = toolRouterService.selectExactlyOne(request.getUserInput(), matchResult, candidates);
+            } catch (RuntimeException e) {
+                log.warn("Configured group selection failed: {}", e.getClass().getSimpleName());
+                selected = null;
+            }
+            boolean validSelection = selected != null && selected.getTools() != null && selected.getTools().size() == 1
+                    && allowedNames.contains(selected.getTools().get(0).getToolName());
+            String name = validSelection ? selected.getTools().get(0).getToolName() : intent.getToolName();
+            if (!allowedNames.contains(name) || dispatch == null) return groupUnavailable();
+            var tool = toolRegistry.getExecutor(name);
+            if (tool.isEmpty()) return groupUnavailable();
+            IntentExecuteResponse response = dispatch.executeWithTool(tool.get(), factoryId, request, intent, userId, userRole, matchResult);
+            if (response == null) return groupUnavailable();
+            if (!validSelection && response != null) {
+                String notice = com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.fallback");
+                response.setMessage(response.getMessage() == null ? notice : notice + " " + response.getMessage());
+                if (response.getFormattedText() != null) response.setFormattedText(notice + " " + response.getFormattedText());
+            }
+            return response;
+        } catch (Exception e) {
+            log.warn("Configured group execution failed: {}", e.getClass().getSimpleName());
+            return groupUnavailable();
+        }
+    }
+
+    private IntentExecuteResponse groupUnavailable() {
+        String message = com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.unavailable");
+        return IntentExecuteResponse.builder().status("NEED_CLARIFICATION").message(message).formattedText(message).build();
+    }
+
     /**
      * 动态工具选择执行
      */
@@ -154,6 +199,9 @@ public class DynamicToolSelectionService {
 
             // 2. 向量检索候选工具
             List<ToolRouterService.ToolCandidate> candidates = toolRouterService.retrieveCandidateTools(query, 10);
+            if (intentToolGroups != null && !UploadedToolScope.active()) {
+                candidates = candidates.stream().filter(c -> !intentToolGroups.uploadOnlyTool().equals(c.getToolName())).toList();
+            }
             if (candidates.isEmpty()) {
                 log.warn("动态工具选择: 未找到候选工具, query={}", query);
                 return noToolResponseWithRestaurantFallback(intent, factoryId, request);
@@ -890,6 +938,9 @@ public class DynamicToolSelectionService {
             for (Map.Entry<String, Object> entry : resultMap.entrySet()) {
                 String toolName = entry.getKey();
                 Object toolResult = entry.getValue();
+                if (toolResult instanceof com.fasterxml.jackson.databind.JsonNode node) {
+                    toolResult = objectMapper.convertValue(node, Object.class);
+                }
 
                 if (toolResult instanceof Map) {
                     Map<String, Object> toolResultMap = (Map<String, Object>) toolResult;
@@ -916,6 +967,8 @@ public class DynamicToolSelectionService {
                     .intentCategory(intent.getIntentCategory())
                     .status(status)
                     .message(message)
+                    .metadata(successData.size() == 1 && !hasError
+                            ? Map.of("toolName", successData.keySet().iterator().next()) : Map.of())
                     .resultData(successData.size() == 1
                             ? successData.values().iterator().next()
                             : successData)
