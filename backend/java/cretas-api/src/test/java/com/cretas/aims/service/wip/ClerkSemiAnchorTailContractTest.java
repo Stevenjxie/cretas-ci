@@ -44,6 +44,19 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.resolve(stocks, repo, "F", shortId, "PRODUCT1")).isEqualTo(anchor);
     }
 
+    @Test void shortAnchorCannotBeCreatedWhenItsLegacyOwnerIsAlreadyAmbiguous() {
+        var repo = mock(ProductionPlanRepository.class);
+        var stocks = mock(SemiFinishedInventoryRepository.class);
+        String shortId = "ABCDEFGH";
+        when(repo.findByFactoryIdAndIdStartingWith("F", shortId))
+                .thenReturn(List.of(plan(shortId), plan("ABCDEFGH-long")));
+        assertThatThrownBy(() -> ClerkSemiAnchors.resolve(stocks, repo, "F", shortId, "PRODUCT1"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        when(repo.findByFactoryIdAndIdStartingWith("F", shortId)).thenReturn(List.of(plan(shortId)));
+        assertThat(ClerkSemiAnchors.resolve(stocks, repo, "F", shortId, "PRODUCT1"))
+                .isEqualTo(ClerkSemiAnchors.current(shortId, "PRODUCT1"));
+    }
+
     @Test void overlappingLegacyAndNewAnchorIsNeverSelectedAsLegacy() {
         var repo = mock(ProductionPlanRepository.class);
         var stocks = mock(SemiFinishedInventoryRepository.class);

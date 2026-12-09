@@ -310,6 +310,8 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         String shortId = beforeCutover(plan(F, prefix));
         beforeCutover(plan(F, prefix + "-long-" + UUID.randomUUID().toString().substring(24)));
         String shared = ClerkSemiAnchors.current(shortId, "SFI-1");
+        assertThatThrownBy(() -> resolve(F, shortId)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getCode()).isEqualTo(409));
         pool(F, shared, "6");
         assertThatThrownBy(() -> resolve(F, shortId)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getCode()).isEqualTo(409));

@@ -95,13 +95,16 @@ public final class ClerkSemiAnchors {
         if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, current).isPresent()) {
             Owner owner = owner(planRepo, factoryId, current);
             if (!owner.resolved() || !planId.equals(owner.planId())) {
-                throw new BusinessException(409, ErrorMessages.text("semiAnchor.ownerUnknown", "anchor", current))
-                        .withCode("SEMI_ANCHOR_OWNER_UNKNOWN")
-                        .withHint(ErrorMessages.text("semiAnchor.ownerUnknown.hint", "anchor", current));
+                throw unknownAnchorOwner(current);
             }
             return current;
         }
         if (legacy.equals(current)) {
+            // 八位及更短计划的当前锚与旧锚相同；即使尚无库存行，也不能创建以后无法区分归属的行。
+            Owner owner = owner(planRepo, factoryId, current);
+            if (!owner.resolved() || !planId.equals(owner.planId())) {
+                throw unknownAnchorOwner(current);
+            }
             return current;
         }
         if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, legacy).isEmpty()) {
@@ -285,6 +288,12 @@ public final class ClerkSemiAnchors {
         return new BusinessException(409, ErrorMessages.text("semiAnchor.legacyOwnerUnknown", "anchor", anchor))
                 .withCode("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN")
                 .withHint(ErrorMessages.text("semiAnchor.legacyOwnerUnknown.hint", "anchor", anchor));
+    }
+
+    private static BusinessException unknownAnchorOwner(String anchor) {
+        return new BusinessException(409, ErrorMessages.text("semiAnchor.ownerUnknown", "anchor", anchor))
+                .withCode("SEMI_ANCHOR_OWNER_UNKNOWN")
+                .withHint(ErrorMessages.text("semiAnchor.ownerUnknown.hint", "anchor", anchor));
     }
 
     static String head8(String s) {
