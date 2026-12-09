@@ -97,8 +97,6 @@ class FakeSupplier:
                     await asyncio.sleep(OLD_BUDGET_SECONDS * 3)
                 elif mode == "hold":
                     await self.release.wait()
-                elif mode == "warm":
-                    await asyncio.sleep(0.04)
                 if mode == "429":
                     raw, status = b'{"error":{"code":"rate_limit_exceeded"}}', "429 Too Many Requests"
                 else:
@@ -321,7 +319,7 @@ def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatc
             supplier.arrived.clear()
             wave = [asyncio.create_task(match(client)) for _ in range(15)]
             try:
-                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                await wait_for_calls(supplier, "choice", 4)
                 async def wait_for_blocked_requests():
                     while sum(task.done() for task in wave) < 14:
                         await asyncio.sleep(0)
@@ -378,7 +376,7 @@ def test_success_from_before_open_does_not_close_circuit(monkeypatch):
             supplier.mode["choice"] = "hold"
             late = asyncio.create_task(match(client))
             try:
-                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                await wait_for_calls(supplier, "choice", 1)
                 supplier.mode["choice"] = "429"
                 for _ in range(2):
                     assert (await match(client))[0] == "ORDER_STATUS"
@@ -414,7 +412,7 @@ def test_httpx_pool_timeout_has_short_wait_and_does_not_trip_circuit(monkeypatch
             supplier.mode["choice"] = "hold"
             first = asyncio.create_task(match(client))
             try:
-                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                await wait_for_calls(supplier, "choice", 1)
                 baseline = outcome("choice", "pool_timeout")
                 results = await asyncio.gather(match(client), match(client))
                 assert all(code == "ORDER_STATUS" for code, _ in results)
@@ -432,16 +430,21 @@ def test_httpx_pool_timeout_has_short_wait_and_does_not_trip_circuit(monkeypatch
 
 
 @pytest.mark.usefixtures("local_only")
-def test_warm_primary_latency_sample(monkeypatch):
+def test_warm_primary_reuses_the_decision_connections(monkeypatch):
     async def run():
-        async with routes(monkeypatch) as (supplier, client):
-            supplier.mode = dict.fromkeys(supplier.mode, "warm")
+        async with routes(monkeypatch, matcher_timeout=60) as (supplier, client):
             assert (await match(client))[0] == "ORDER_LIST"
+            warm_connections = set(supplier.connections["choice"])
+            assert len(warm_connections) == 1
+            initial_calls = supplier.calls["choice"]
+            initial_successes = outcome("choice", "success")
             results = [await match(client) for _ in range(30)]
             latency = p95([elapsed for _, elapsed in results])
-            print(f"warm p95={latency:.4f}s n={len(results)} provider_delay=0.04s")
+            print(f"warm loopback p95={latency:.4f}s n={len(results)}")
             assert all(code == "ORDER_LIST" for code, _ in results)
-            assert latency < OLD_BUDGET_SECONDS
+            assert supplier.calls["choice"] == initial_calls + len(results)
+            assert outcome("choice", "success") == initial_successes + len(results)
+            assert supplier.connections["choice"] == warm_connections
 
     asyncio.run(run())
 

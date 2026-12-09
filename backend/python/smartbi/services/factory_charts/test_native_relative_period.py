@@ -139,6 +139,42 @@ async def ask(question, *, locale="zh-CN", role="factory_super_admin", **extra):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "unsupported", "notice"), [
+    ("规格1.5-2.5kg的产品产量", "filter", "筛选条件"),
+    ("目前周转天数", "metric", "指标或统计口径"),
+    ("本月采购入库了多少次", "metric", "指标或统计口径"),
+])
+async def test_unavailable_requested_scope_does_not_return_factory_totals(monkeypatch, harness,
+                                                                           question, unsupported, notice):
+    from common import llm_router
+
+    normal_provider = llm_router.call_chain
+
+    async def provider(slot, payload, **kwargs):
+        body = json.loads(payload["messages"][1]["content"])
+        if isinstance(body, list) or body["question"] == "产品产量":
+            return await normal_provider(slot, payload, **kwargs)
+        assert body["question"] == question
+        content = json.dumps({"selected_ids": [], "unsupported": unsupported})
+        validation_error = kwargs["content_validator"](content)
+        if validation_error:
+            raise ValueError(validation_error)
+        return {"choices": [{"message": {"content": content}}]}
+
+    monkeypatch.setattr(llm_router, "call_chain", provider)
+    result = await ask(question)
+
+    assert result["status"] == "unavailable"
+    assert notice in result["answer"]
+    assert result["plannerMode"]["unsupported"] == unsupported
+    assert result["facts"] == result["selectedIds"] == result["recommendations"] == []
+
+    control = await ask("产品产量")
+    assert control["status"] == "answered"
+    assert control["facts"] and control["selectedIds"]
+
+
+@pytest.mark.asyncio
 async def test_last_week_counts_only_rows_inside_the_shanghai_week(harness):
     data = await ask("上周各产品产量多少")
     assert data["status"] == "answered", data
