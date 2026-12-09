@@ -716,6 +716,57 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
     return "\n".join(lines)
 
 
+def _point_scope(summary: Mapping[str, Any], shown: int) -> str:
+    count = summary.get("count", shown)
+    if summary.get("order") == "desc":
+        return f"共{count}项，按数值从高到低" + (f"，列出前{shown}项" if shown < count else "")
+    if summary.get("order") == "digest":
+        return f"共{count}天，列出首尾和最高最低"
+    return f"共{count}天，按日期"
+
+
+def unit_partitions(selected_ids: Sequence[str], candidates: Sequence[Mapping[str, Any]],
+                    limit: int = MAX_SELECTED_CHARTS) -> tuple[list[str], list[str]]:
+    """Complete a selection with the other units of the same analysis.
+
+    Quantities in different units cannot be added, so one analysis is built
+    once per unit and every copy shares a familyId. The planner may name one
+    chart per family, which used to leave the answer on a single arbitrary
+    unit. Returns the completed ids and a notice for partitions that exceed
+    ``limit``; a missing unit is always disclosed, never silently dropped.
+    """
+    by_id = _catalog_by_id(candidates)
+
+    def family(item: Mapping[str, Any]) -> str:
+        analysis = item.get("analysis") if isinstance(item.get("analysis"), Mapping) else {}
+        return str(analysis.get("familyId") or "")
+
+    def unit(item: Mapping[str, Any]) -> str:
+        analysis = item.get("analysis") if isinstance(item.get("analysis"), Mapping) else {}
+        return str(analysis.get("sourceQuantityUnit") or item.get("unit") or "")
+
+    completed = [item_id for item_id in selected_ids]
+    omitted: list[str] = []
+    for item_id in selected_ids:
+        chosen = by_id.get(item_id)
+        # Scope: charts whose facts are their own points (``pointSummary``), where the
+        # one-unit answer was observed. Series charts of other sources keep their selection.
+        if (chosen is None or "@" not in item_id or not family(chosen)
+                or not isinstance(chosen.get("pointSummary"), Mapping)):
+            continue
+        siblings = [str(item["id"]) for item in candidates
+                    if "@" in str(item.get("id", "")) and family(item) == family(chosen)
+                    and isinstance(item.get("pointSummary"), Mapping)
+                    and str(item["id"]) not in completed]
+        room = max(0, limit - len(completed))
+        completed.extend(siblings[:room])
+        left = [unit(by_id[sibling]) for sibling in siblings[room:]]
+        if left:
+            name = chosen.get("metric") or chosen.get("title") or family(chosen)
+            omitted.append(f"{name}另有 {'、'.join(dict.fromkeys(left))} 单位的数据未在本次列出，不同单位不合并")
+    return completed, omitted
+
+
 def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: Sequence[Mapping[str, Any]],
                   limitations: Sequence[str], *, locale: str = DEFAULT_AI_LOCALE) -> str:
     from smartbi.services.external_production import UNAVAILABLE_MESSAGE
@@ -747,19 +798,51 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
 
     candidates = _catalog_by_id(selected)
     readings = []
+    stated = []
+    sections: dict[str, list[str]] = {}
     for fact in facts:
         value = fact["value"]
         if value is None or value == "":
             continue
         label = fact["label"]
-        if label in {"合计", "累计口径"}:
-            metric = candidates.get(fact["candidateId"], {}).get("metric")
+        candidate = candidates.get(fact["candidateId"], {})
+        aggregate = label in {"合计", "累计口径"}
+        if aggregate:
+            metric = candidate.get("metric")
+            analysis = candidate.get("analysis") if isinstance(candidate.get("analysis"), Mapping) else {}
+            partition = analysis.get("sourceQuantityUnit")
+            if metric and partition and sum(
+                1 for other in selected if isinstance(other.get("analysis"), Mapping)
+                and other["analysis"].get("familyId") == analysis.get("familyId")
+            ) > 1:
+                # Several units of one analysis are in this answer: each figure names its unit.
+                metric = f"{metric}（按 {partition}）"
             if metric:
                 label = f"{metric}合计" if label == "合计" else f"{metric}（{label}）"
+        elif isinstance(candidate.get("pointSummary"), Mapping) and candidate["pointSummary"].get("count", 0) > 1:
+            # Points of one chart stay under that chart's name: a bare
+            # "code为数量" list says neither what is listed nor how it was chosen.
+            points = sections.setdefault(fact["candidateId"], [])
+            role = (("最早", "最近", "最高", "最低")[len(points)] + " "
+                    if candidate["pointSummary"].get("order") == "digest" and len(points) < 4 else "")
+            points.append(f"{role}{label}为{value}{fact['unit']}")
+            continue
+        # Two charts of one metric carry the same total; state it once.
+        figure = (str(fact.get("source", "")), str(value), fact["unit"])
+        if any(figure == seen and (name in label or label in name) for seen, name in stated):
+            continue
+        stated.append((figure, label))
         readings.append(f"{label}为{value}{fact['unit']}")
-    lines = ["；".join(readings[:8]) + "。" if readings else "暂无可直接汇总的数值，请查看下方图表明细。"]
+    lines = ["；".join(readings[:8]) + "。"] if readings else []
     if compact and readings:
         lines = [reading + "。" for reading in readings[:8]]
+    for candidate in selected:
+        points = sections.get(str(candidate.get("id")))
+        if points:
+            lines.append(f"{candidate.get('title') or candidate.get('metric')}"
+                         f"（{_point_scope(candidate['pointSummary'], len(points))}）：" + "；".join(points) + "。")
+    if not lines:
+        lines = ["暂无可直接汇总的数值，请查看下方图表明细。"]
     if _BLACKLAKE_UNIT_COST_GAP in limitations:
         lines.insert(0, _BLACKLAKE_UNIT_COST_GAP + "。")
     elif UNAVAILABLE_MESSAGE in limitations and re.search(r"出成率|\byield rate\b", question, re.I):
@@ -785,7 +868,13 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
                         continue
                     grouped[bucket].append(value)
                 continue
-            findings.extend(f"{labels[bucket]}：{value}" for value in values[:2] if value)
+            metric = str(candidate.get("metric") or "")
+            for value in values[:2]:
+                if not value:
+                    continue
+                # With several charts, "最高为…" must say which chart it reads.
+                named = len(selected) > 1 and metric and metric not in value and value not in limitations
+                findings.append(f"{labels[bucket]}（{metric}）：{value}" if named else f"{labels[bucket]}：{value}")
     if compact or stock_wording:
         findings = [f"{labels[bucket]}：" + "；".join(values[:2]) for bucket, values in grouped.items() if values]
     if findings:

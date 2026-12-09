@@ -784,9 +784,11 @@ async def answer(
                 )
                 if mode.get('mode') == 'ai' and ids:
                     by_id = conversation._catalog_by_id(catalog)
+                    # One analysis exists once per unit; answer with every unit, not the one the planner named.
+                    ids, omitted_units = conversation.unit_partitions(ids, catalog)
                     charts = [by_id[item] for item in ids]
                     facts = conversation.facts_for(charts)
-                    limits = conversation.limitations_for(charts, semantic, request.question)
+                    limits = [*omitted_units, *conversation.limitations_for(charts, semantic, request.question)]
                     text = conversation.render_answer(request.question, charts, facts, limits, locale=locale)
                     total_family = 'blacklake-cost.work-order-total.total'
                     families = {item['analysis']['familyId'] for item in catalog}

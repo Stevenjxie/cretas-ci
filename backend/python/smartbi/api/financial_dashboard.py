@@ -1299,6 +1299,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   selected_ids=[], recommendations=[], catalog=catalog, facts=facts, limitations=[],
                                   context_id=context.context_id, subjects=subjects, follow_up_questions=[],
                                   planner_mode={'mode': 'rule'})
+    omitted_units: list[str] = []
     if stock_analysis:
         selected_ids, planner_mode = stock_chart_ids, stock_mode
     else:
@@ -1339,6 +1340,9 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         if configured_blacklake and planner_mode.get('mode') == 'rule':
             selected_ids = []
             planner_mode = {'mode': 'unavailable', 'reason': '暂时无法完成黑湖分析选项匹配'}
+        if not focus_stock:
+            # One analysis exists once per unit; answer with every unit, not the one the planner named.
+            selected_ids, omitted_units = conversation.unit_partitions(selected_ids, planning_candidates)
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     listing_mode = (requested_listing if focus_stock and
@@ -1508,7 +1512,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
         return clarify(*native_period.rephrase_object(objects, question_locale))
-    limitations = conversation.limitations_for(selected, catalog, request.question)
+    limitations = [*omitted_units, *conversation.limitations_for(selected, catalog, request.question)]
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families
         for gap in recommendation_data.get('unavailable') or []:
