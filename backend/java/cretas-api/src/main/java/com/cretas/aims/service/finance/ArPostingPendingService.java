@@ -49,6 +49,10 @@ public class ArPostingPendingService {
     static final String ALERT_ROLE = "finance_manager";
     static final String IN_FLIGHT_REASON = "挂账进行中(尚未确认结果; 若长时间停留在此说明进程中断, 需人工核查)";
 
+    /** 挂账并发冲突时的总尝试次数(含首次)与退避基数; 见 {@link #postWithConcurrencyRetry}。 */
+    static final int POSTING_MAX_ATTEMPTS = 5;
+    static final long POSTING_RETRY_BACKOFF_MS = 40L;
+
     private final ArPostingPendingRepository repository;
     private final PlatformTransactionManager transactionManager;
     @Autowired(required = false)
@@ -108,11 +112,7 @@ public class ArPostingPendingService {
                             RuntimeException prepFailure, Supplier<?> poster) {
         Throwable failure = prepFailure;
         if (failure == null && poster != null) {
-            try {
-                newTx().executeWithoutResult(s -> poster.get());
-            } catch (RuntimeException e) {
-                failure = e;
-            }
+            failure = postWithConcurrencyRetry(factoryId, deliveryId, poster);
         }
         if (failure == null) {
             closeIntent(factoryId, deliveryId, "自动挂账成功, 意图行自动关闭");
@@ -133,6 +133,59 @@ public class ArPostingPendingService {
         }
         recordFailure(factoryId, deliveryId, deliveryNumber, salesOrderId, customerId, ownerId, amount,
                 operatedBy, failure);
+    }
+
+    /**
+     * 挂账并在「并发冲突」时重试; 返回 null = 挂上了(或幂等命中), 否则返回最后一次的失败。
+     *
+     * <p>为什么要重试(B172 并发验证, 2026-12-09): 挂账会改客户余额, {@code Customer} 带 {@code @Version}。
+     * 同一客户的两张发运单同时确认发货(或挂账时有人在改客户资料)时, 后提交的那笔挂账必然
+     * 乐观锁失败 —— 这不是「真正没挂上」, 只是撞车; 不重试就会落一条待补账并发「挂账失败」告警,
+     * 而人工补账动作本期没有, 这笔应收就一直缺着。每次重试都是全新的 REQUIRES_NEW 事务, 重新读客户余额;
+     * 挂账动作本身按 (SALES_DELIVERY, deliveryId) 幂等, 重跑不会重复挂。
+     *
+     * <p>只重试并发类失败({@link #isConcurrencyFailure}); 权限/金额/客户不存在等业务失败一次就落待补账,
+     * 重试次数用完仍冲突也照旧落待补账 + 告警。
+     */
+    private Throwable postWithConcurrencyRetry(String factoryId, String deliveryId, Supplier<?> poster) {
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= POSTING_MAX_ATTEMPTS; attempt++) {
+            try {
+                newTx().executeWithoutResult(s -> poster.get());
+                if (attempt > 1) {
+                    log.info("应收自动挂账并发冲突后重试成功: factoryId={}, deliveryId={}, attempt={}",
+                            factoryId, deliveryId, attempt);
+                }
+                return null;
+            } catch (RuntimeException e) {
+                last = e;
+                if (attempt == POSTING_MAX_ATTEMPTS || !isConcurrencyFailure(e)) {
+                    return e;
+                }
+                log.warn("应收自动挂账并发冲突, 将重试: factoryId={}, deliveryId={}, attempt={}/{}, cause={}",
+                        factoryId, deliveryId, attempt, POSTING_MAX_ATTEMPTS, e.toString());
+                try {
+                    Thread.sleep(POSTING_RETRY_BACKOFF_MS * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return e;
+                }
+            }
+        }
+        return last;
+    }
+
+    /** 并发类失败: 乐观锁/悲观锁/死锁/序列化失败(Spring 已翻译的, 或提交阶段未翻译而留在 cause 链里的)。 */
+    static boolean isConcurrencyFailure(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof org.springframework.dao.ConcurrencyFailureException
+                    || t instanceof jakarta.persistence.OptimisticLockException
+                    || t instanceof jakarta.persistence.PessimisticLockException
+                    || t instanceof org.hibernate.StaleStateException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 在当前(发货)事务内写/复用该发运单的 PENDING 意图行; 本方法的异常会随发货事务一起失败(同库同事务, 概率极低)。 */
