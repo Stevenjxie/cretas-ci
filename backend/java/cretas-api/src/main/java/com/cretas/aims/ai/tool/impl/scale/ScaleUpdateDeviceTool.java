@@ -215,8 +215,10 @@ public class ScaleUpdateDeviceTool extends AbstractBusinessTool {
         // 更新协议
         String protocolId = getString(params, "protocolId");
         if (protocolId != null && !protocolId.isEmpty()) {
-            // 验证协议存在
-            if (!protocolRepository.existsById(protocolId)) {
+            // 只认全局协议或本厂私有协议; 别厂私有协议与不存在不可区分 (同 REST requireUsableProtocol)
+            if (protocolRepository.findById(protocolId)
+                    .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId))
+                    .isEmpty()) {
                 throw new IllegalArgumentException("指定的协议不存在: " + protocolId);
             }
             changes.put("protocolId", Map.of("from", device.getScaleProtocolId(), "to", protocolId));
