@@ -158,7 +158,6 @@ class KbRegStrictHttpContractTest {
             var h = new StreamTurnCollectorEntryParityContractTest.Harness(
                     StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
             var generalAnalysisClient = mock(com.cretas.aims.client.PythonSmartBIClient.class);
-            ReflectionTestUtils.setField(h.sse, "askChartClient", generalAnalysisClient);
             if (scenario.startsWith("conflict_")) {
                 when(h.priceView.maskedViewFor(any(), any())).thenAnswer(inv -> inv.getArgument(0));
             }
@@ -197,6 +196,7 @@ class KbRegStrictHttpContractTest {
                             : !scenario.equals("abstain_cancel") && !scenario.equals("abstain_unavailable")
                             ? Map.of("decisionNone", 1L, "decisionModelAbstained", 1L) : Map.of("decisionNone", 1L)).build());
             var facade = h.facade();
+            ReflectionTestUtils.setField(h.sse, "askChartClient", generalAnalysisClient);
             if (scenario.matches("gb_hit|law_hit|analysis_hit|standard_nohit|refused")) {
                 var rag = new com.cretas.aims.service.impl.AgenticRAGRouterServiceImpl();
                 var analysis = new com.cretas.aims.service.impl.AnalysisRouterServiceImpl(
