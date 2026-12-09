@@ -2607,7 +2607,7 @@ public class PythonSmartBIClient {
         }
         Set<String> allowed = Set.of("question", "source", "upload_id", "inspection_upload_id",
                 "cost_upload_id", "year", "period_type", "start_month", "end_month",
-                "analysis_subject", "context_id");
+                "analysis_subject", "context_id", "pointFocus");
         if (!allowed.containsAll(request.keySet())) {
             throw new IOException("Unsupported factory analysis parameter");
         }

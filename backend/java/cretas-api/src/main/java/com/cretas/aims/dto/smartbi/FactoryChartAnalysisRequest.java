@@ -2,7 +2,8 @@ package com.cretas.aims.dto.smartbi;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Positive;
@@ -12,6 +13,8 @@ import lombok.Data;
 /** Fixed, tenant-bound request for the factory SmartBI conversation endpoint. */
 @Data
 @JsonInclude(JsonInclude.Include.NON_NULL)
+// Keep validation predicates outside the JSON contract.
+@JsonAutoDetect(isGetterVisibility = JsonAutoDetect.Visibility.NONE)
 public class FactoryChartAnalysisRequest {
 
     @NotBlank
@@ -31,6 +34,14 @@ public class FactoryChartAnalysisRequest {
     private Integer endMonth;
     private String analysisSubject;
     private String contextId;
+    @Valid
+    private FactoryAnalysisPointFocus pointFocus;
+
+    @AssertTrue(message = "图表点只适用于新的黑湖业务分析")
+    public boolean isPointFocusSelectionValid() {
+        return pointFocus == null || ("business".equals(source)
+                && contextId == null && uploadId == null && analysisSubject == null);
+    }
 
     /** Do not silently discard actor, endpoint, SQL, or table injection fields at the HTTP edge. */
     @JsonAnySetter
@@ -39,7 +50,6 @@ public class FactoryChartAnalysisRequest {
     }
 
     @AssertTrue(message = "inspectionUploadId 与 costUploadId 必须同时提供且与 uploadId 不同")
-    @JsonIgnore
     public boolean isUploadedJointSelectionValid() {
         if (inspectionUploadId == null && costUploadId == null) return true;
         return "upload".equalsIgnoreCase(source)

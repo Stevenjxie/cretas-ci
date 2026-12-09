@@ -1,9 +1,13 @@
 package com.cretas.aims.ai.tool.impl.smartbi;
 
+import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.gateway.EgressCapableTool;
 import com.cretas.aims.ai.tool.gateway.ToolEgressPermit;
 import com.cretas.aims.client.PythonSmartBIClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.slf4j.MDC;
@@ -21,7 +25,7 @@ public class FactoryChartAnalysisTool extends AbstractBusinessTool implements Eg
     private static final String TOOL_NAME = "smartbi_factory_analysis";
     private static final Set<String> ALLOWED_PARAMETERS = Set.of(
             "question", "source", "uploadId", "year", "periodType", "startMonth",
-            "endMonth", "analysisSubject", "contextId", "inspectionUploadId", "costUploadId");
+            "endMonth", "analysisSubject", "contextId", "inspectionUploadId", "costUploadId", "pointFocus");
 
     private final PythonSmartBIClient pythonClient;
     private final FactoryChartAnalysisFailureRelay failureRelay;
@@ -51,13 +55,28 @@ public class FactoryChartAnalysisTool extends AbstractBusinessTool implements Eg
                         Map.entry("startMonth", Map.of("type", "integer", "minimum", 1, "maximum", 12)),
                         Map.entry("endMonth", Map.of("type", "integer", "minimum", 1, "maximum", 12)),
                         Map.entry("analysisSubject", Map.of("type", "string", "maxLength", 200)),
-                        Map.entry("contextId", Map.of("type", "string", "maxLength", 128))),
+                        Map.entry("contextId", Map.of("type", "string", "maxLength", 128)),
+                        Map.entry("pointFocus", Map.of("type", "object"))),
                 "required", List.of("question"));
     }
 
     @Override
     protected List<String> getRequiredParameters() {
         return List.of("question");
+    }
+
+    @Override
+    protected Map<String, Object> parseArguments(ToolCall toolCall) {
+        String arguments = toolCall.getFunction().getArguments();
+        if (arguments == null || arguments.isBlank()) return new LinkedHashMap<>();
+        try {
+            // Preserve the validated decimal through the gateway's JSON-to-Map round trip.
+            return objectMapper.readerFor(new TypeReference<Map<String, Object>>() {})
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(arguments);
+        } catch (JsonProcessingException invalidArguments) {
+            throw new IllegalArgumentException("参数格式不正确");
+        }
     }
 
     @Override
@@ -80,6 +99,7 @@ public class FactoryChartAnalysisTool extends AbstractBusinessTool implements Eg
         copy(request, params, "endMonth", "end_month");
         copy(request, params, "analysisSubject", "analysis_subject");
         copy(request, params, "contextId", "context_id");
+        copy(request, params, "pointFocus", "pointFocus");
 
         String userId = String.valueOf(context.get("userId"));
         String role = String.valueOf(context.get("userRole"));

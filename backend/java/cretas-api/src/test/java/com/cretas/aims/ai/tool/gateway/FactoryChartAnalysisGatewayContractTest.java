@@ -15,14 +15,24 @@ import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.ConnectException;
@@ -30,6 +40,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -66,14 +78,112 @@ class FactoryChartAnalysisGatewayContractTest {
                         Set.of("factory_super_admin"), Set.of("analytics:read"), Set.of()),
                 Map.of("factoryId", "F006", "tenantId", "F006", "businessType", "FACTORY",
                         "userId", 42L, "userRole", "factory_super_admin"));
-        when(principalPolicy.rehydrate(any())).thenReturn(Optional.of(current));
-        when(ledgerService.beginAudit(any(), any())).thenReturn("audit-factory-analysis");
+        lenient().when(principalPolicy.rehydrate(any())).thenReturn(Optional.of(current));
+        lenient().when(ledgerService.beginAudit(any(), any())).thenReturn("audit-factory-analysis");
         ToolRuntimeRegistry runtime = new ToolRuntimeRegistry(
                 toolRegistry, factoryToolConfigRepository,
                 com.cretas.aims.ai.tool.gateway.descriptor.RuntimeToolDescriptorRegistry.loadDefault());
         gateway = new DefaultToolExecutionGateway(
                 principalPolicy, runtime, mock(ToolConfirmationLease.class), ledgerService,
                 new ObjectMapper());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pointFocusRequests")
+    void selectedPointReachesPythonOverHttp(String scenario, String question, String focusJson) throws Exception {
+        var mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("{\"success\":true,\"data\":{\"status\":\"answered\"}}"));
+            var config = new PythonSmartBIConfig();
+            config.setEnabled(true);
+            config.setUrl(server.url("/").newBuilder().host("127.0.0.1").build().toString());
+            var client = new PythonSmartBIClient(config, new OkHttpClient(), new ObjectMapper(),
+                    new PythonServiceCircuitBreaker(), "test-secret");
+            var relay = new FactoryChartAnalysisFailureRelay();
+            var realTool = new FactoryChartAnalysisTool(client, relay);
+            ReflectionTestUtils.setField(realTool, "objectMapper", new ObjectMapper());
+            lenient().when(toolRegistry.getExecutor("smartbi_factory_analysis")).thenReturn(Optional.of(realTool));
+
+            var expectedFocus = mapper.readTree(focusJson);
+            var body = mapper.createObjectNode().put("question", question).put("source", "business");
+            body.set("pointFocus", expectedFocus);
+            mockMvc(relay).perform(factoryAnalysisPost(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status").value("answered"));
+
+            var outgoing = server.takeRequest(2, TimeUnit.SECONDS);
+            assertThat(outgoing).isNotNull();
+            assertThat(outgoing.getPath()).isEqualTo("/api/smartbi/financial-dashboard/factory-analysis");
+            assertThat(outgoing.getHeader("X-Factory-Id")).isEqualTo("F006");
+            var actual = mapper.readTree(outgoing.getBody().readUtf8());
+            assertThat(actual).isEqualTo(body);
+        }
+    }
+
+    private static Stream<Arguments> pointFocusRequests() {
+        return Stream.of(
+                Arguments.of("成品入库良品", "只看「成品入库良品」在 2026-10-28 这一点（2,682.13 KG）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n"
+                                + "该点原始行：日期=2026-10-28，产品=牛肉丝/片缓化料 · BCP2026100003，工序=成品入库，合格数=2,682.13 KG，不良数=0 KG",
+                        """
+                        {"metric":"good","date":"2026-10-28","process":"成品入库","unit":"KG","value":2682.13,
+                         "comparisonStart":"2026-10-01","comparisonEnd":"2026-11-30"}
+                        """),
+                Arguments.of("砍排修油报工不良率", "只看「砍排修油报工不良率（盒）」在 2026-11-08 这一点（11.8 %）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n"
+                                + "该点原始行：日期=2026-11-08，产品=嫩滑牛肉片 · CP202610120011，工序=砍排修油，合格数=2,055.79 盒，不良数=275 盒",
+                        """
+                        {"metric":"defect_rate","date":"2026-11-08","process":"砍排修油","unit":"盒","value":11.798574732172353,
+                         "comparisonStart":"2026-10-01","comparisonEnd":"2026-11-30"}
+                        """),
+                Arguments.of("24 位十进制和无对照期间", "查看良品点", """
+                        {"metric":"good","date":"2026-10-28","process":"成品入库","unit":"KG",
+                         "value":12345678901234567890.1234}
+                        """));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/pointFocus/factoryId=\"F007\"", "/pointFocus/dateRangeValid=true", "/pointFocus/metric=\"unknown\"",
+            "/pointFocus/metric=0", "/contextId=\"ctx-1\"", "/pointFocusSelectionValid=true",
+            "/source=\"upload\"", "/source=null", "/uploadId=101", "/analysisSubject=\"专题\"", "/factoryId=\"F007\"",
+            "/pointFocus/date=\"1999-10-28\"", "/pointFocus/date=\"2101-10-28\"",
+            "/pointFocus/date=\"2026-02-30\"", "/pointFocus/date=[2026,10,28]", "/pointFocus/comparisonStart=null",
+            "/pointFocus/comparisonStart=\"2026-10-29\"", "/pointFocus/comparisonEnd=\"2027-10-02\"",
+            "/pointFocus/process=\"\"", "/pointFocus/unit=\"\"", "/pointFocus/value=1e24", "/pointFocus/value=1e-25"
+    })
+    void rejectsInvalidPointFocusAtHttpEdge(String edit) throws Exception {
+        var mapper = new ObjectMapper();
+        var body = (ObjectNode) mapper.readTree("""
+                {"question":"查看良品点","source":"business","pointFocus":
+                 {"metric":"good","date":"2026-10-28","process":"成品入库","unit":"KG","value":2682.13,
+                  "comparisonStart":"2026-10-01","comparisonEnd":"2026-11-30"}}
+                """);
+        int equals = edit.indexOf('=');
+        int lastSlash = edit.lastIndexOf('/', equals);
+        var parent = (ObjectNode) body.at(edit.substring(0, lastSlash));
+        parent.set(edit.substring(lastSlash + 1, equals), mapper.readTree(edit.substring(equals + 1)));
+
+        mockMvc(failureRelay).perform(factoryAnalysisPost(body)).andExpect(status().isBadRequest());
+        verifyNoInteractions(principalPolicy, pythonClient);
+    }
+
+    private MockMvc mockMvc(FactoryChartAnalysisFailureRelay relay) {
+        var principalFactory = mock(AuthenticatedToolPrincipalFactory.class);
+        lenient().when(principalFactory.create(PrincipalType.FACTORY_USER, "F006", 42L, "factory_super_admin"))
+                .thenReturn(current.principal());
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        return MockMvcBuilders.standaloneSetup(new FactoryChartAnalysisController(gateway, principalFactory, mapper, relay))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    private static MockHttpServletRequestBuilder factoryAnalysisPost(ObjectNode body) {
+        return post("/api/mobile/F006/smart-bi/factory-analysis")
+                .requestAttr("factoryId", "F006").requestAttr("userId", 42L)
+                .requestAttr("role", "factory_super_admin")
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(
+                        AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"))
+                .contentType("application/json").content(body.toString());
     }
 
     @Test
