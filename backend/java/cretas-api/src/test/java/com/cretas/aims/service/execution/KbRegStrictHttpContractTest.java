@@ -45,7 +45,7 @@ class KbRegStrictHttpContractTest {
     @Test
     void conflictingNoneAndClarifyTriesGroundedKbOnBothEntries() throws Exception {
         for (boolean stream : new boolean[]{false, true}) {
-            for (String scenario : new String[]{"conflict_hit", "conflict_nohit", "conflict_insufficient", "conflict_failure"}) {
+            for (String scenario : new String[]{"conflict_hit", "conflict_nohit", "conflict_insufficient", "conflict_insufficient_off", "conflict_failure"}) {
                 run("F006", "factory_super_admin", stream, scenario);
             }
         }
@@ -122,7 +122,7 @@ class KbRegStrictHttpContractTest {
             }
             String body = switch (scenario) {
                 case "hit", "gb_hit", "law_hit", "analysis_hit", "veto_hit", "veto_switch_hit", "switch_hit", "confirmation", "rejected", "abstain_hit", "conflict_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
-                case "insufficient", "abstain_insufficient", "conflict_insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
+                case "insufficient", "abstain_insufficient", "conflict_insufficient", "conflict_insufficient_off" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
             byte[] data = body.getBytes(StandardCharsets.UTF_8);
@@ -217,6 +217,7 @@ class KbRegStrictHttpContractTest {
                     ReflectionTestUtils.setField(h.sse, "llmEgressGuard", guard);
             }
             if (scenario.equals("abstain_route_off")) ReflectionTestUtils.setField(h.sse, "kbAbstain", "off");
+            if (scenario.equals("conflict_insufficient_off")) ReflectionTestUtils.setField(h.sse, "kbClarificationNoticeEnabled", false);
             var mapper = new ObjectMapper().findAndRegisterModules();
             var http = new OkHttpClient();
             var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") || scenario.equals("abstain_off") ? "off" : scenario.equals("abstain_shadow") ? "shadow" : "on", ""),
@@ -254,7 +255,8 @@ class KbRegStrictHttpContractTest {
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
             if (conflict) {
                 if (scenario.equals("conflict_hit")) assertThat(output).contains("法规答案", "42108", "kb-answer");
-                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案");
+                else if (scenario.equals("conflict_insufficient")) assertThat(output).contains("NEED_CLARIFICATION", "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：");
+                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案", "知识库中没有找到这个问题的确切依据");
                 assertThat(kbCalls.get()).isEqualTo(1);
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
