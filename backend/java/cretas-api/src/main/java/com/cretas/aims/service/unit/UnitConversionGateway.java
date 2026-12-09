@@ -27,11 +27,18 @@ public class UnitConversionGateway {
         if (context.factoryId() == null || context.factoryId().isBlank()) {
             throw new IllegalArgumentException("factoryId is required");
         }
-        UnitConversionResult result = tryConvert(quantity, context);
+        return requireConverted(tryConvert(quantity, context), context, subjectName);
+    }
+
+    public BigDecimal requireConverted(UnitConversionResult result, UnitConversionContext context, String subjectName) {
+        if (context.factoryId() == null || context.factoryId().isBlank()) {
+            throw new IllegalArgumentException("factoryId is required");
+        }
         if (!result.succeeded() || result.quantity() == null) {
-            throw new BusinessException(409, ErrorMessages.text("unitConversion.unconfigured",
+            boolean ambiguous = result.status() == UnitConversionStatus.AMBIGUOUS_CONVERSION;
+            throw new BusinessException(409, ErrorMessages.text(ambiguous ? "unitConversion.ambiguous" : "unitConversion.unconfigured",
                     "subject", subjectName, "from", context.fromUnit(), "to", context.toUnit()))
-                    .withCode("UNIT_CONVERSION_MISSING");
+                    .withCode(ambiguous ? "UNIT_CONVERSION_AMBIGUOUS" : "UNIT_CONVERSION_MISSING");
         }
         return result.quantity();
     }

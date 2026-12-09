@@ -3697,15 +3697,16 @@ public class PurchaseServiceImpl implements PurchaseService {
         if (unitContractService == null) {
             throw new BusinessException(503, "单位换算服务不可用，不能安全计算跨单位价格");
         }
-        com.cretas.aims.service.unit.UnitConversionResult result = unitContractService.convert(
-                BigDecimal.ONE,
-                new com.cretas.aims.service.unit.UnitConversionContext(
+        var gateway = new com.cretas.aims.service.unit.UnitConversionGateway(unitContractService);
+        var conversionContext = new com.cretas.aims.service.unit.UnitConversionContext(
                         factoryId, productTypeId, fromUnit, toUnit, LocalDateTime.now(),
                         com.cretas.aims.service.unit.UnitUsageScene.PROCUREMENT,
-                        12, java.math.RoundingMode.HALF_UP));
+                        12, java.math.RoundingMode.HALF_UP);
+        var result = gateway.tryConvert(BigDecimal.ONE, conversionContext);
         if (!result.succeeded() || result.quantity() == null) {
-            throw new BusinessException(400, "单位无法换算: " + fromUnit + " → " + toUnit
-                    + (result.message() != null ? "（" + result.message() + "）" : ""));
+            var material = materialTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
+                    .orElseThrow(() -> new BusinessException(404, "物料不存在"));
+            return gateway.requireConverted(result, conversionContext, material.getName());
         }
         return result.quantity();
     }

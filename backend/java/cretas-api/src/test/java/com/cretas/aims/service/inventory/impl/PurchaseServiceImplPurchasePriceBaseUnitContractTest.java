@@ -252,6 +252,30 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
     }
 
     @Test
+    void legacyMissingConversionReportsMaterialAndUnitsFromScopedLookup() {
+        var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
+        ReflectionTestUtils.setField(service, "unitContractService", units);
+        when(units.normalize(eq(FACTORY), anyString())).thenAnswer(invocation -> {
+            String unit = invocation.getArgument(1);
+            return new com.cretas.aims.service.unit.UnitNormalizationResult(unit, unit,
+                    new com.cretas.aims.service.unit.CanonicalUnit(unit, null, unit, BigDecimal.ONE, unit, 4));
+        });
+        when(units.convert(eq(BigDecimal.ONE), any())).thenReturn(new com.cretas.aims.service.unit.UnitConversionResult(
+                com.cretas.aims.service.unit.UnitConversionStatus.PRODUCT_CONVERSION_MISSING,
+                null, "case", "kg", List.of(), null, null, null));
+        var material = material("legacy", "Legacy", "kg", "4.66");
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("legacy", "Legacy", "case", null, null, null, null, null, new BigDecimal("44.2478"))));
+        when(materialRepository.findById("legacy")).thenReturn(Optional.of(material));
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY)).thenReturn(Optional.of(material));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Legacy")
+                .hasMessageContaining("case").hasMessageContaining("kg").hasMessageContaining("未配置");
+        verify(materialRepository).findByIdAndFactoryId("legacy", FACTORY);
+    }
+
+    @Test
     void legacyWithoutSnapshotsCannotTreatCaseAsBaseWhenConversionUnavailable() {
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
