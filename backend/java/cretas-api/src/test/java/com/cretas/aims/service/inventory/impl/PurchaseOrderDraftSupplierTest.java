@@ -75,7 +75,7 @@ class PurchaseOrderDraftSupplierTest {
         material.setUnit("kg");
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
-        when(materialTypeRepository.findById("MAT-1")).thenReturn(Optional.of(material));
+        when(materialTypeRepository.findByIdAndFactoryId("MAT-1", "F006")).thenReturn(Optional.of(material));
         CreatePurchaseOrderRequest request = requestWithoutSupplier();
 
         PurchaseOrder result = service.createPurchaseOrder("F006", request, 9L);

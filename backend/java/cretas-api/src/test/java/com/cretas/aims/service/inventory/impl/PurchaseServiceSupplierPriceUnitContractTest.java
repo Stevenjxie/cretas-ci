@@ -70,7 +70,7 @@ class PurchaseServiceSupplierPriceUnitContractTest {
         material.setUnitPrice(new BigDecimal("9"));
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
-        when(materialRepository.findById("material-1")).thenReturn(Optional.of(material));
+        when(materialRepository.findByIdAndFactoryId("material-1", FACTORY)).thenReturn(Optional.of(material));
 
         relation = new SupplierMaterial();
         relation.setId("relation-1");
