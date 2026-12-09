@@ -11,7 +11,7 @@
 #   - 不跑 open / osascript / 任何 GUI。
 #   - 资源上限: nice 10、Maven -T 1C、Maven 自身 -Xmx4g、测试 fork 经 JAVA_TOOL_OPTIONS -Xmx3g
 #     (pom 的 <argLine> 不动, 免得与 Windows 构建的测试 JVM 参数分叉)。
-#   - 一次只跑一个构建 (mkdir 锁)。
+#   - 最多同时跑两个构建，各槽独立 checkout、日志和产物。
 #   - 北京时间 23:30–00:30 不跑 (黑湖夜间分析 ~23:55 加载 27B 模型, 内存余量最小)。
 #   - memory_pressure 空闲 < 25% 不跑; 【读不到也不跑】—— 量不到不等于有余量。
 #
@@ -26,7 +26,6 @@ TEST_INCLUDES=${4:-}
 STAGE_FROM_REMOTE=${5:-0}
 
 ROOT=${CRETAS_RB_ROOT:-$HOME/cretas-build}
-REPO="$ROOT/repo"
 JDK=${CRETAS_RB_JDK:-$HOME/Tools/jdk21}
 MVN=${CRETAS_RB_MVN:-$HOME/Tools/maven/bin/mvn}
 SETTINGS=${CRETAS_RB_SETTINGS:-$ROOT/maven-settings.xml}
@@ -85,17 +84,39 @@ free_pct=$(mem_free_pct)
 [ "$free_pct" -ge "$MIN_FREE_PCT" ] || refuse memory_low "free ${free_pct}% < ${MIN_FREE_PCT}%"
 
 mkdir -p "$ROOT/logs" "$ROOT/out" || fail mkdir
-LOCK="$ROOT/.build.lock"
-if ! mkdir "$LOCK" 2>/dev/null; then
-    holder=$(cat "$LOCK/pid" 2>/dev/null || true)
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-        refuse busy "another remote build is running (pid $holder)"
-    fi
-    # 持锁进程已不在 (被 kill / ssh 断开): 回收孤儿锁。
-    rm -rf "$LOCK"
-    mkdir "$LOCK" 2>/dev/null || refuse busy "lock race"
-fi
-echo $$ > "$LOCK/pid"
+# SLOT_FUNCTIONS_BEGIN
+acquire_slot() {
+    local slot candidate holder guard
+    for slot in 1 2; do
+        candidate="$ROOT/.build.lock.$slot"
+        # Serialize stale-lock recovery for this slot. A newly created lock without
+        # a pid is never reclaimed: its owner may still be publishing the pid.
+        guard="$ROOT/.build.reclaim.$slot"
+        if mkdir "$candidate" 2>/dev/null; then
+            printf '%s\n' "$$" > "$candidate/pid"
+            LOCK=$candidate SLOT=$slot
+            return 0
+        fi
+        mkdir "$guard" 2>/dev/null || continue
+        holder=$(cat "$candidate/pid" 2>/dev/null || true)
+        if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+            rm -rf "$candidate"
+            if mkdir "$candidate" 2>/dev/null; then
+                printf '%s\n' "$$" > "$candidate/pid"
+                LOCK=$candidate SLOT=$slot
+                rmdir "$guard"
+                return 0
+            fi
+        fi
+        rmdir "$guard"
+    done
+    return 1
+}
+# SLOT_FUNCTIONS_END
+acquire_slot || refuse busy "both remote build slots are occupied"
+printf 'REMOTE_BUILD_SLOT=%s\n' "$SLOT"
+REPO="$ROOT/repo"
+[ "$SLOT" = 1 ] || REPO="$ROOT/repo-2"
 SAMPLER=
 cleanup() {
     [ -z "$SAMPLER" ] || kill "$SAMPLER" 2>/dev/null
@@ -118,8 +139,9 @@ remote_tree=$(git -C "$REPO" rev-parse "HEAD:$BACKEND_PATH") || fail tree_unread
 git -C "$REPO" clean -qfdx -- "$BACKEND_PATH" || fail clean
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ] || fail remote_worktree_dirty
 
-LOGF="$ROOT/logs/build-$COMMIT.log"
-( while :; do mem_free_pct; sleep 10; done ) > "$ROOT/logs/mem-$COMMIT.log" 2>/dev/null &
+LOGF="$ROOT/logs/build-$SLOT-$COMMIT.log"
+MEMLOG="$ROOT/logs/mem-$SLOT-$COMMIT.log"
+( while :; do mem_free_pct; sleep 10; done ) > "$MEMLOG" 2>/dev/null &
 SAMPLER=$!
 
 started=$(date +%s)
@@ -131,7 +153,7 @@ started=$(date +%s)
 mvn_rc=$?
 wall=$(( $(date +%s) - started ))
 kill "$SAMPLER" 2>/dev/null; wait "$SAMPLER" 2>/dev/null; SAMPLER=
-free_min=$(sort -n "$ROOT/logs/mem-$COMMIT.log")
+free_min=$(sort -n "$MEMLOG")
 free_min=${free_min%%$'\n'*}
 
 if [ "$mvn_rc" -ne 0 ]; then
@@ -144,10 +166,11 @@ fi
 jar="$REPO/$BACKEND_PATH/target/$JAR_NAME"
 [ -f "$jar" ] || fail jar_missing
 /usr/bin/unzip -tqq "$jar" >/dev/null 2>&1 || fail jar_corrupt
-out="$ROOT/out/$COMMIT.jar"
+mkdir -p "$ROOT/out/$SLOT" || fail mkdir_out
+out="$ROOT/out/$SLOT/$COMMIT.jar"
 cp -f "$jar" "$out.tmp" && mv -f "$out.tmp" "$out" || fail copy_out
 # 只留最近 3 份产物。
-ls -t "$ROOT"/out/*.jar 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old"; done
+ls -t "$ROOT/out/$SLOT"/*.jar 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old"; done
 sha=$(/usr/bin/shasum -a 256 "$out") || fail sha_unreadable
 sha=${sha%% *}
 size=$(wc -c < "$out" | tr -d '[:space:]')
