@@ -102,9 +102,8 @@ public final class ClerkSemiAnchors {
     }
 
     /**
-     * 扣减 (出库) 前定位本计划的锚: 同 {@link #resolve}, 但新锚上没有行、旧锚上却还有库存且认不出归属
-     * (撞前缀 / 有同前缀的软删计划) 时 ⇒ 409, 不静默切到空的新锚 —— 否则扣减落空、小结却记了出库, 旧行上的量变成
-     * 永远扣不掉的幽灵库存 (终审 R-2)。
+     * 扣减前定位本计划的锚：新锚缺失或余额不足、旧锚仍有归属不明的余额时返回 409，避免扣减被截断而小结按请求量记账。
+     * 带数量的调用在判断余额前锁定当前锚；不带数量的重载保留原先仅检查新锚是否存在的语义。
      */
     public static String resolveForDeduction(SemiFinishedInventoryRepository sfiRepo, ProductionPlanRepository planRepo,
                                              String factoryId, String planId, String productTypeId) {
