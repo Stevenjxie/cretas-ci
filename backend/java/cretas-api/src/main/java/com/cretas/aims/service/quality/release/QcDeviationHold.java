@@ -104,8 +104,7 @@ public class QcDeviationHold {
                 .stream().filter(s -> batchNumbers.contains(s.getIntermediateBatchNo())
                         || isCurrentPlanAnchor(factoryId, planId, s))
                 .forEach(s -> semiIds.add(s.getId()));
-        if (planId != null && !planId.isBlank()
-                && com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
+        if (planId != null && !planId.isBlank()) {
             semiRepo.findExactLegacyAnchorsForHold(factoryId, "CLK-SEMI-" + head8(planId) + "-")
                     .stream().filter(s -> isOwnedAnchor(factoryId, planId, s))
                     .forEach(s -> semiIds.add(s.getId()));
@@ -202,8 +201,7 @@ public class QcDeviationHold {
     }
 
     private boolean isCurrentPlanAnchor(String factoryId, String planId, SemiFinishedInventory stock) {
-        if (planId == null || !java.util.Objects.equals(stock.getIntermediateBatchNo(),
-                com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, stock.getProductTypeId()))) {
+        if (!com.cretas.aims.service.wip.ClerkSemiAnchors.matchesCurrentAnchor(stock.getIntermediateBatchNo(), planId)) {
             return false;
         }
         return isOwnedAnchor(factoryId, planId, stock);
@@ -215,7 +213,8 @@ public class QcDeviationHold {
         }
         var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, stock.getIntermediateBatchNo());
         if (!owner.resolved()) {
-            throw new com.cretas.aims.exception.BusinessException(409, "半成品锚归属不明，无法执行 CCP 扣留");
+            log.warn("[CCP偏离扣留] 锚归属不明，保守扣留 factory={} plan={} anchor={}", factoryId, planId, stock.getIntermediateBatchNo());
+            return true;
         }
         return planId.equals(owner.planId());
     }

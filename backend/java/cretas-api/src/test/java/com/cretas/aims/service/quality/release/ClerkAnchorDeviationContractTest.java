@@ -111,7 +111,7 @@ class ClerkAnchorDeviationContractTest {
                 eq("CLK-SEMI-AB\\_\\%CDEFGH-other-"));
     }
 
-    @Test void legacyStockThatAlsoFitsAnotherPlansCurrentAnchorRejectsHold() {
+    @Test void legacyStockThatAlsoFitsAnotherPlansCurrentAnchorIsConservativelyHeld() {
         var stock = mock(SemiFinishedInventoryRepository.class);
         var batches = mock(ProductionBatchRepository.class);
         var scope = mock(CcpDeviationScope.class);
@@ -129,9 +129,28 @@ class ClerkAnchorDeviationContractTest {
         when(batches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, A)).thenReturn(List.of());
         var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), batches, scope);
         hold.setPlanRepo(repo);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> hold.holdForDeviation(F, null, null, A, null))
-                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
-                        e -> assertThat(e.getCode()).isEqualTo(409));
-        verify(stock, never()).save(any());
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenReturn(List.of(shared));
+        assertThat(hold.holdForDeviation(F, null, null, A, null).semiRows()).isEqualTo(1);
+        verify(stock).save(shared);
+    }
+    @Test void settlementAnchorAfterCutoverIsHeld() {
+        String id = "12345678-1234-1234-1234-123456789abc";
+        var repo = mock(ProductionPlanRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var p = plan(id); p.setCreatedAt(cutover.plusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith(F, "12345678")).thenReturn(List.of(p));
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        when(scope.of(eq(F), eq(id), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        String anchor = com.cretas.aims.service.production.SettlementSemiStockingService.anchor(id, "abcdef12-1234-1234-1234-123456789abc", 0);
+        var row = semi(6, anchor);
+        when(stock.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString())).thenReturn(List.of(row));
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenReturn(List.of(row));
+        var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), batches, scope);
+        hold.setPlanRepo(repo);
+        assertThat(hold.holdForDeviation(F, null, null, id, null).semiRows()).isEqualTo(1);
+        verify(stock).save(row);
     }
 }

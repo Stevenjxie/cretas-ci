@@ -165,4 +165,28 @@ class ClerkSemiAnchorTailContractTest {
                 });
         assertThat(ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.ONE)).isEqualTo(current);
     }
+    @Test void settlementAnchorAfterCutoverResolvesCompletePlan() {
+        var repo = mock(ProductionPlanRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        String id = "12345678-1234-1234-1234-123456789abc";
+        var p = plan(id); p.setCreatedAt(cutover.plusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "12345678")).thenReturn(List.of(p));
+        String anchor = com.cretas.aims.service.production.SettlementSemiStockingService.anchor(id, "abcdef12-1234-1234-1234-123456789abc", 0);
+        assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).planId()).isEqualTo(id);
+        assertThat(ClerkSemiAnchors.matchesCurrentAnchor(anchor, id)).isTrue();
+    }
+
+    @Test void insufficientOwnedLegacyBalanceCannotBeRecordedAsFullDeduction() {
+        var plans = mock(ProductionPlanRepository.class);
+        var stocks = mock(SemiFinishedInventoryRepository.class);
+        String id = "ABCDEFGH-long";
+        var row = mock(SemiFinishedInventory.class);
+        when(row.computeBalance()).thenReturn(BigDecimal.ONE);
+        String current = ClerkSemiAnchors.current(id, "PRODUCT1");
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(row));
+        when(stocks.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(row));
+        assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.TEN))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+    }
 }

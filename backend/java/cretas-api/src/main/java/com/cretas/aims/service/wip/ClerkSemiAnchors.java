@@ -120,7 +120,7 @@ public final class ClerkSemiAnchors {
     }
 
     /**
-     * 扣减前定位本计划的锚：新锚缺失或余额不足、旧锚仍有归属不明的余额时返回 409，避免扣减被截断而小结按请求量记账。
+     * 扣减前锁定选中的锚；余额不足时返回 409，避免小结按未扣出的数量记账。
      * 带数量的调用在判断余额前锁定当前锚；不带数量的重载保留原先仅检查新锚是否存在的语义。
      */
     public static String resolveForDeduction(SemiFinishedInventoryRepository sfiRepo, ProductionPlanRepository planRepo,
@@ -132,7 +132,7 @@ public final class ClerkSemiAnchors {
                                              String factoryId, String planId, String productTypeId, BigDecimal quantity) {
         String anchor = resolve(sfiRepo, planRepo, factoryId, planId, productTypeId);
         String legacy = legacy(planId, productTypeId);
-        if (anchor.equals(legacy) || sfiRepo == null || planRepo == null || factoryId == null) {
+        if (sfiRepo == null || planRepo == null || factoryId == null) {
             return anchor;
         }
         Optional<SemiFinishedInventory> current = quantity == null
@@ -144,8 +144,12 @@ public final class ClerkSemiAnchors {
         Optional<SemiFinishedInventory> stranded = sfiRepo
                 .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, legacy);
         if (stranded.isPresent() && positive(stranded.get().computeBalance())
-                && !legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
+                && !(owner(planRepo, factoryId, legacy).resolved()
+                     && planId.equals(owner(planRepo, factoryId, legacy).planId()))) {
             throw unknownLegacyOwner(legacy);
+        }
+        if (quantity != null && quantity.signum() > 0) {
+            throw new BusinessException(409, "半成品库存不足，无法按请求量扣减: " + anchor);
         }
         return anchor;
     }
@@ -222,7 +226,7 @@ public final class ClerkSemiAnchors {
                 continue;
             }
             String currentPrefix = PREFIX + planSegment(id) + "-";
-            if (anchor.startsWith(currentPrefix) && anchor.length() - currentPrefix.length() <= 8) {
+            if (matchesCurrentAnchor(anchor, id)) {
                 // 一串锚号也可能同时是短计划和长计划的完整锚，不能以最长前缀猜归属。
                 if (exact != null) {
                     return Owner.AMBIGUOUS;
@@ -237,7 +241,7 @@ public final class ClerkSemiAnchors {
             // 已删除计划的完整锚也可能以在册计划 id 加连字符开头，按真实 id 检查，不把其他同前缀计划误拦。
             for (String deletedId : planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, lookup)) {
                 String deletedPrefix = PREFIX + planSegment(deletedId) + "-";
-                if (anchor.startsWith(deletedPrefix) && anchor.length() - deletedPrefix.length() <= 8) {
+                if (matchesCurrentAnchor(anchor, deletedId)) {
                     return Owner.AMBIGUOUS;
                 }
             }
@@ -260,6 +264,15 @@ public final class ClerkSemiAnchors {
             }
         }
         return Owner.AMBIGUOUS;
+    }
+
+    /** 产品段最多八位；结单段为八位 UUID 前缀、连字符及非负序号。 */
+    public static boolean matchesCurrentAnchor(String anchor, String planId) {
+        if (anchor == null || planId == null) return false;
+        String prefix = PREFIX + planSegment(planId) + "-";
+        if (!anchor.startsWith(prefix)) return false;
+        String suffix = anchor.substring(prefix.length());
+        return suffix.length() <= 8 || suffix.matches("[0-9a-fA-F]{8}-[0-9]+");
     }
 
     /** {@link #owner} 的结果。 */

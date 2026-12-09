@@ -415,7 +415,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                     srcProductType = ur.req.getProductTypeId(); // 链内单品回退
                 }
                 if (feed.signum() > 0) {
-                    // 新锚余额不足且旧锚有归属不明库存 ⇒ 409，避免扣减截断后仍按请求量记账。
+                    // 锁定所选库存并检查足量，避免截断后仍按请求量记账。
                     String outAnchor = com.cretas.aims.service.wip.ClerkSemiAnchors.resolveForDeduction(
                             sfiAnchorRepository, planRepository, factoryId, planId, srcProductType, feed);
                     wipInventoryService.consumeClerkSemi(factoryId, outAnchor, feed);
