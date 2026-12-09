@@ -235,7 +235,7 @@ public final class ClerkSemiAnchors {
         }
         if (exact != null) {
             // 已删除计划的完整锚也可能以在册计划 id 加连字符开头，按真实 id 检查，不把其他同前缀计划误拦。
-            for (String deletedId : java.util.List.<String>of()) {
+            for (String deletedId : planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, lookup)) {
                 String deletedPrefix = PREFIX + planSegment(deletedId) + "-";
                 if (anchor.startsWith(deletedPrefix) && anchor.length() - deletedPrefix.length() <= 8) {
                     return Owner.AMBIGUOUS;
