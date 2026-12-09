@@ -108,6 +108,25 @@ async function mountChat() {
 }
 
 describe('FactoryAnalysisChat mounted workflow', () => {
+  it('keeps an auto-sent seed answer when the picker emits the same initial period', async () => {
+    let resolveAnswer!: (value: ReturnType<typeof response>) => void;
+    h.post.mockImplementationOnce(() => new Promise(resolve => { resolveAnswer = resolve; }));
+    wrapper = mount(FactoryAnalysisChat, {
+      props: { blacklake: true, seedQuestion: '解读这个点', autoSend: true },
+      global: { plugins: [ElementPlus] },
+    });
+    await flushPromises();
+    expect(h.post).toHaveBeenCalledTimes(1);
+    const picker = wrapper.findComponent({ name: 'PeriodSelectorStub' });
+    const initial = { type: 'year', year: new Date().getFullYear(), value: String(new Date().getFullYear()), compareEnabled: false, allHistory: true };
+    picker.vm.$emit('update:modelValue', initial);
+    picker.vm.$emit('change', initial);
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('期间已切换');
+    resolveAnswer(response({ answer: '这个点的分析结果' }));
+    await flushPromises();
+    expect(wrapper.get('[data-testid="factory-analysis-answer"]').text()).toContain('这个点的分析结果');
+  });
   it('separates turns, keeps the composer last, and follows new messages only near the bottom', async () => {
     const page = await mountChat();
     const thread = page!.get('[data-testid="factory-analysis-turns"]');
@@ -405,7 +424,10 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     await page!.get('[data-testid="factory-analysis-input"]').setValue('生产表现怎样？');
     await page!.get('form.composer').trigger('submit');
     await flushPromises();
-    vm.periodChanged({ type: 'month', year: 2026, value: '2026-10', compareEnabled: false });
+    const picker = page!.findComponent({ name: 'PeriodSelectorStub' });
+    const changed = { type: 'month', year: 2026, value: '2026-10', compareEnabled: false };
+    picker.vm.$emit('update:modelValue', changed);
+    picker.vm.$emit('change', changed);
     await flushPromises();
     expect(page!.text()).toContain('期间已切换');
   });

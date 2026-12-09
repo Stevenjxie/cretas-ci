@@ -403,6 +403,14 @@ function periodPayload(): Pick<FactoryAnalysisRequest, 'year' | 'periodType' | '
 }
 
 function periodChanged(value: PeriodSelection) {
+  const current = periodSelectionToRequest(period.value);
+  const next = periodSelectionToRequest(value);
+  const unchanged = !('error' in current) && !('error' in next)
+    && JSON.stringify(current) === JSON.stringify(next);
+  if (unchanged) {
+    period.value = value;
+    return;
+  }
   // 期间选择器挂载时也会发一次 change；还没问过问题时没有要作废的上下文，不提示「请重新提问」。
   const hadConversation = turns.value.length > 0 || pending.value || Boolean(contextId.value);
   period.value = value;
@@ -777,7 +785,7 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       </div>
       <div class="scope-row">
         <label>期间</label>
-        <PeriodSelector v-model="period" :show-all-history="true" :show-compare="false" data-testid="factory-analysis-period" @change="periodChanged" />
+        <PeriodSelector :model-value="period" :show-all-history="true" :show-compare="false" data-testid="factory-analysis-period" @change="periodChanged" />
         <label>产品</label>
         <el-select-v2 :model-value="analysisSubject" :options="subjectOptions.map(item => ({ label: item.label, value: item.id }))" filterable clearable placeholder="全部产品 / 全厂范围" data-testid="factory-analysis-subject" @update:model-value="onSubjectChange" />
       </div>
