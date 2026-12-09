@@ -235,6 +235,7 @@ _OPERATION_PROMPT = """
 - rate: 同 share 的两侧结构，另填 coverage ("independent" 分别合计有效值，"paired" 只合计双方都有值的同一行)，source_unit、output_unit（分子单位/分母单位）。
 - missing_count: col 为目标字段，predicate 为 is_null 或 present，filters 可带前提字段的 present；空串和空白为空，0 有值。
 - missing_count 数的是记录行。若字段储存汇总数量，不能用有值或空白的行数代替所问数量。
+- 所问的数量本身就是记录条数（有几条、几行、几笔、几车没填或填了这个字段）时，加 "counts":"rows"；问的是字段里存的数量时不要加，也不要用 missing_count。
 - 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
 - calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
@@ -1380,13 +1381,19 @@ def _validate_operation(raw, frame):
     if kind == "missing_count":
         from smartbi.services.upload_ask.schema_card import ADDITIVE, present
 
-        _shape(raw, "kind col filters window predicate")
+        _shape(raw, "kind col filters window predicate counts")
         _operation_col(raw.get("col"), frame.columns)
         target = _scope(raw, frame)
         predicate = raw.get("predicate")
         if predicate not in ("is_null", "present"):
             raise PlanError("缺值计数须声明 is_null 或 present")
-        if ADDITIVE.search(target.col):
+        counts = raw.get("counts")
+        if counts not in (None, "rows"):
+            raise PlanError("缺值计数的 counts 只能是 rows")
+        # A quantity column can store the asked amount itself (未写批号趟次 0 / 2 / 5): counting its rows would
+        # answer a different question. Only the planner knows which one was asked, so it must declare that the
+        # asked amount is the number of record rows; without the declaration the plan stays refused (B418).
+        if counts != "rows" and ADDITIVE.search(target.col):
             series = frame[target.col]
             populated = series[present(series)]
             # Legacy uploads can mark numeric totals as text dimensions. Check the cells too.

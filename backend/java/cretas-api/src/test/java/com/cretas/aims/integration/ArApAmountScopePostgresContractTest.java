@@ -349,7 +349,63 @@ class ArApAmountScopePostgresContractTest {
             boolean visible = actor != noLedger;
             JsonNode report = getData(actor, "reports/finance");
             assertBalances(report, visible);
-            if (visible) {
+            if (actor == platform) {
+                // B646 (Steve 12-09): 平台账号跨厂看应收/应付总览、账龄金额遮盖并带提示, 笔数照常。
+                // 报表和自定义报表出口暂未遮盖, 按 B647 另行处理。
+                JsonNode overview = getData(actor, "finance/overview");
+                assertThat(overview.path("receivableCount").isNumber()).as("overview was served: %s", overview).isTrue();
+                for (String key : List.of("totalReceivable", "totalPayable", "netPosition", "overdueReceivable",
+                        "overduePayable", "customerPrepayments")) {
+                    assertThat(overview.path(key).isNull() || overview.path(key).isMissingNode())
+                            .as("platform overview %s must be masked, got %s", key, overview.path(key)).isTrue();
+                }
+                // 非空转: 同一接口工厂财务角色看到几行, 平台账号就得是同样几行 (>0), 只是金额被遮。
+                JsonNode financeTypes = getData(finance, "finance/overview").path("transactionsByType");
+                assertThat(financeTypes.isArray() && financeTypes.size() > 0)
+                        .as("fixture must produce by-type rows for the finance reader: %s", financeTypes).isTrue();
+                assertThat(financeTypes.findValues("amount")).as("finance reader sees by-type amounts")
+                        .isNotEmpty().allMatch(JsonNode::isNumber);
+                assertThat(overview.path("transactionsByType").isArray()).isTrue();
+                assertThat(overview.path("transactionsByType").size()).isEqualTo(financeTypes.size());
+                for (JsonNode type : overview.path("transactionsByType")) {
+                    assertThat(type.path("count").isNumber()).isTrue();
+                    assertThat(type.path("amount").isNull() || type.path("amount").isMissingNode())
+                            .as("platform by-type amount must be masked, got %s", type).isTrue();
+                }
+                assertThat(overview.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+                // 账龄只统计有未清金额的挂账单: 照 scopedAging 用例给 ar / ap 补到期日和未清金额, 断言完还原,
+                // 不影响本用例后面的余额断言。
+                var openItems = jdbc.queryForList(
+                        "SELECT id, due_date, outstanding_amount FROM ar_ap_transactions WHERE id IN ('ar', 'ap')");
+                assertThat(openItems).hasSize(2);
+                assertThat(jdbc.update("UPDATE ar_ap_transactions SET due_date=?, outstanding_amount=amount WHERE id IN ('ar', 'ap')",
+                        TODAY.minusDays(15))).isEqualTo(2);
+                try {
+                for (String counterpartyType : List.of("CUSTOMER", "SUPPLIER")) {
+                    JsonNode financeAging = getData(finance, "finance/aging?counterpartyType=" + counterpartyType);
+                    assertThat(financeAging.isArray() && financeAging.size() > 0)
+                            .as("fixture must produce %s aging rows for the finance reader: %s", counterpartyType, financeAging).isTrue();
+                    assertThat(financeAging.get(0).path("total").isNumber())
+                            .as("finance reader sees the %s aging total: %s", counterpartyType, financeAging).isTrue();
+                    JsonNode aging = getData(actor, "finance/aging?counterpartyType=" + counterpartyType);
+                    assertThat(aging.isArray()).isTrue();
+                    assertThat(aging.size()).as("platform sees the same %s aging rows, amounts masked", counterpartyType)
+                            .isEqualTo(financeAging.size()).isGreaterThan(0);
+                    for (JsonNode row : aging) {
+                        for (String key : List.of("current", "days1_30", "days31_60", "days61_90", "days91_120", "days120plus", "total")) {
+                            assertThat(row.path(key).isNull() || row.path(key).isMissingNode())
+                                    .as("platform %s aging %s must be masked, got %s", counterpartyType, key, row).isTrue();
+                        }
+                        assertThat(row.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+                    }
+                }
+                } finally {
+                    for (var item : openItems) {
+                        jdbc.update("UPDATE ar_ap_transactions SET due_date=?, outstanding_amount=? WHERE id=?",
+                                item.get("due_date"), item.get("outstanding_amount"), item.get("id"));
+                    }
+                }
+            } else if (visible) {
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(report.get("accountsReceivable")).isEqualTo(overview.get("totalReceivable"));
                 assertThat(report.get("accountsPayable")).isEqualTo(overview.get("totalPayable"));

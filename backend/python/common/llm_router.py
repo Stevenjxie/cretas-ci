@@ -3233,6 +3233,7 @@ async def _call_chain_attempts(
 
         candidate_usage = begin_level_candidate()
         accepted = False
+        attempt_started = time.monotonic()
         try:
             logger.debug(f"[llm_router] slot={slot.value} try {account}/{model}")
             request_timeout = _budgeted_attempt_timeout(
@@ -3338,7 +3339,8 @@ async def _call_chain_attempts(
                     else:
                         logger.info("ACTION_POOL_USAGE account=%s model=%s usage=missing", account, model)
                 _log_cache_and_record_budget(slot.value, account, model, body_json)
-                logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model}")
+                finished = time.monotonic()
+                logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}")
                 _note_served(account, model)
                 accepted = True
                 return body_json

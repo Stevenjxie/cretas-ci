@@ -353,6 +353,7 @@ def test_endpoint_logs_one_safe_result_with_actual_route_and_cited_articles(
     assert json.loads(lines[0].removeprefix("kb_answer_result ")) == {
         "outcome": outcome, "reason": reason, "slot": "CHAT", "provider": "aliyun_a_vl",
         "model": model, "cited_document_ids": ids, "cited_article_numbers": articles,
+        "citations": 1 if ids else 0,
     }
 
 

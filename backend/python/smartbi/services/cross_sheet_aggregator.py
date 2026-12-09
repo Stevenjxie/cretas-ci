@@ -19,8 +19,57 @@ import pandas as pd
 from config import get_settings
 from common.utils.llm_limiter import llm_rate_limit
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
+from smartbi.services.insight_price_visibility import OPERATING_MEASURE
 
 logger = logging.getLogger(__name__)
+
+# B150 (2026-12-09): hidden price tier sees only operating measures (same projection
+# as restricted general analysis); summaries that still carry an amount are withheld.
+RESTRICTED_SUMMARY = "本次按价格权限仅分析非金额经营数据，金额类指标不显示。"
+RESTRICTED_SUMMARY_EMPTY = "当前价格权限下暂无可分析的非金额经营数据。"
+
+
+def _restricted_sheets(all_sheet_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from smartbi.api.chat import _restricted_operating_rows
+
+    projected = []
+    for sheet in all_sheet_data:
+        rows = _restricted_operating_rows(sheet.get("data") or [], sample_only=False)
+        if rows:
+            projected.append({**sheet, "data": rows})
+    return projected
+
+
+def _carries_amount(text) -> bool:
+    from smartbi.services.insight_price_visibility import contains_amount, contains_amount_label
+
+    value = str(text or "")
+    return contains_amount_label(value) or contains_amount(value)
+
+
+QUANTITY_SYSTEM_PROMPT = (
+    "你是一个食品加工企业的生产经营分析师，只依据给出的数量类指标做跨报表横向对比。"
+    "回答要简洁、结构清晰、有数据支撑。"
+)
+
+
+def _quantity_only_prompt(kpi_overview: str) -> str:
+    """BI-PRICE-R2 L3: prompt for callers without price permission (quantities only)."""
+    return f"""你正在为管理层撰写各分部/区域的横向对比分析。下面只有数量类经营指标（如数量、产量、销量、订单数），没有任何价格或金额数据。
+
+## 各报表数量指标
+
+{kpi_overview}
+
+## 分析要求（严格遵守）
+
+1. 摘要（1-2句，含关键数量）
+2. 各分部按数量指标排序，标注最高和最低的分部及差距（数量或百分比）
+3. 关键发现：数量差异明显或异常的分部，每条含具体数量
+4. 改进建议：按优先级排序，只基于数量指标
+
+只使用上面给出的数量指标。不要估算、推测或提及任何金额、收入、成本、利润、毛利或价格。
+请用中文回答，控制在 500 字以内。"""
 
 
 class CrossSheetAggregator:
@@ -41,6 +90,7 @@ class CrossSheetAggregator:
         factory_id: str = "F001",
         *,
         cache_scope: AnalysisScope | None = None,
+        can_view_prices: bool = False,
     ) -> Dict[str, Any]:
         """
         Main aggregation entry point.
@@ -80,26 +130,45 @@ class CrossSheetAggregator:
                     "fetchErrors": fetch_errors
                 }
 
+            if not can_view_prices:
+                all_sheet_data = _restricted_sheets(all_sheet_data)
+                if not all_sheet_data:
+                    return {"success": True, "kpiComparison": [], "charts": [],
+                            "aiSummary": RESTRICTED_SUMMARY_EMPTY, "priceRestricted": True}
+
             # 2. Extract KPIs per sheet
             kpi_comparison = self._extract_kpis(all_sheet_data)
+            if not can_view_prices:
+                kpi_comparison = [
+                    {**item, "kpis": {key: value for key, value in item.get("kpis", {}).items()
+                                      if OPERATING_MEASURE.fullmatch(str(key).strip())}}
+                    for item in kpi_comparison
+                ]
 
             # 3. Build comparison charts
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
 
+            # BI-PRICE-R2 L3: the hidden tier uses its own quantity-only prompt version.
+            prompt_version = "cross-sheet-summary-v1" if can_view_prices else "cross-sheet-summary-qty-v1"
             key = result_key(cache_scope, "cross-sheet-summary", (all_sheet_data, kpi_comparison),
-                             prompt_version="cross-sheet-summary-v1", model_version="insights-routing-v1")
+                             prompt_version=prompt_version, model_version="insights-routing-v1")
             llm_fallback = False
             async with analysis_result(key) as cached:
                 if cached.entry.hit:
                     ai_summary = cached.entry.value["summary"]
                 else:
                     try:
-                        ai_summary = await self._generate_ai_summary(kpi_comparison, all_sheet_data)
-                        if self.settings.llm_api_key and ai_summary and ai_summary.strip():
+                        ai_summary = await self._generate_ai_summary(
+                            kpi_comparison, all_sheet_data, can_view_prices=can_view_prices)
+                        if not can_view_prices and _carries_amount(ai_summary):
+                            ai_summary = RESTRICTED_SUMMARY
+                        elif self.settings.llm_api_key and ai_summary and ai_summary.strip():
                             await cached.store({"summary": ai_summary})
                     except Exception as e:
                         logger.error(f"LLM summary failed, using statistical fallback: {e}")
                         ai_summary = self._generate_statistical_summary(kpi_comparison)
+                        if not can_view_prices and _carries_amount(ai_summary):
+                            ai_summary = RESTRICTED_SUMMARY
                         llm_fallback = True
 
             result: Dict[str, Any] = {
@@ -522,9 +591,15 @@ class CrossSheetAggregator:
     async def _generate_ai_summary(
         self,
         kpi_comparison: List[Dict[str, Any]],
-        all_sheet_data: List[Dict[str, Any]]
+        all_sheet_data: List[Dict[str, Any]],
+        *,
+        can_view_prices: bool = False,
     ) -> Optional[str]:
-        """Generate AI-powered cross-sheet summary using LLM"""
+        """Generate AI-powered cross-sheet summary using LLM.
+
+        Without price permission the model gets a quantity-only prompt (BI-PRICE-R2 L3):
+        it is never asked for revenue, profit, cost or amount figures.
+        """
         if not self.settings.llm_api_key:
             return self._generate_statistical_summary(kpi_comparison)
 
@@ -595,6 +670,10 @@ class CrossSheetAggregator:
    - 可从表现好的分部借鉴什么
 
 请用中文回答，每个观点必须有具体数字支撑。控制在 800 字以内。"""
+            system_text = "你是一个资深财务分析师，擅长跨报表综合分析和横向对比。回答要简洁、结构清晰、有数据支撑。"
+            if not can_view_prices:
+                prompt = _quantity_only_prompt(kpi_overview)
+                system_text = QUANTITY_SYSTEM_PROMPT
 
             # 经免费链 call_chain — 免费 fallback + 熔断保护。INSIGHTS slot 按
             # provider 注入免费 model, 此处去掉显式 model 字段。
@@ -605,8 +684,7 @@ class CrossSheetAggregator:
                 "messages": [
                     {
                         "role": "system",
-                        "content": with_process_secret_harness(
-                            "你是一个资深财务分析师，擅长跨报表综合分析和横向对比。回答要简洁、结构清晰、有数据支撑。")
+                        "content": with_process_secret_harness(system_text)
                     },
                     {
                         "role": "user",

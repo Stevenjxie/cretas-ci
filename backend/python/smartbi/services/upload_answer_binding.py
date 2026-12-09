@@ -94,7 +94,15 @@ _OPERATIONS = {
     "mean_day_total": ("日合计平均", "Average daily total", "Media del totale giornaliero"),
     "max_day_total": ("最高日合计", "Highest daily total", "Totale giornaliero massimo"),
     "min_day_total": ("最低日合计", "Lowest daily total", "Totale giornaliero minimo"),
+    "count_rows": ("记录数", "Rows", "Righe"),
 }
+# Words a customer reads in a published scope instead of the plan tokens is_null / present / ISO 6,7 (B418).
+_BLANK_OPS = {"is_null": ("为空", "is blank", "è vuoto"), "present": ("有值", "is filled", "è compilato")}
+_WEEKDAYS = (
+    ("周一", "周二", "周三", "周四", "周五", "周六", "周日"),
+    ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+    ("lun", "mar", "mer", "gio", "ven", "sab", "dom"),
+)
 
 
 @dataclass(frozen=True)
@@ -253,7 +261,9 @@ def _executed_selections(outcome: RowLevelOutcome):
     return []
 
 
-def _filter_label(col, op, value):
+def _filter_label(col, op, value, lang=None):
+    if lang is not None and op in _BLANK_OPS:
+        return f"{col} {_BLANK_OPS[op][lang]}"
     if op == "outside":
         value = f"[{value['lower']}, {value['upper']}]"
     elif op == "in":
@@ -266,9 +276,14 @@ def _filter_label(col, op, value):
 def _scope_label(operand, locale, *, markdown=True):
     scope = operand.scope
     label = scope.col or ("行" if locale == "zh-CN" else "rows" if locale == "en-US" else "righe")
-    conditions = [_filter_label(col, op, value) for col, op, value in scope.filters]
+    lang = _LOCALES.get(locale, 0)
+    conditions = [_filter_label(col, op, value, lang) for col, op, value in scope.filters]
     if scope.window:
-        conditions.append(_fact_window(scope.window))
+        window = _fact_window(scope.window)
+        if scope.window.weekdays:
+            days = "/".join(_WEEKDAYS[lang][day - 1] for day in scope.window.weekdays)
+            window = window.rsplit(" ISO ", 1)[0] + " " + days
+        conditions.append(window)
     return _display_label(label + (f" ({', '.join(conditions)})" if conditions else ""), markdown=markdown)
 
 

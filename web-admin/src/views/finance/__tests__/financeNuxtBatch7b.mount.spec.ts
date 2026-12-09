@@ -153,6 +153,62 @@ describe('ar-ap 应收应付', () => {
     expect(w.text()).not.toContain('尚未生成挂账单据');
   });
 
+  // B646: 后端按权限把金额置 null 时 (例如平台账号跨厂), null 不能被当成 0 算出「¥0.00 净应付」。
+  it('B646: masked (null) overview amounts are shown as 按权限不显示, never as ¥0.00 / 净应付', async () => {
+    mocks.get.mockImplementation(async (url: string) => ({
+      success: true,
+      data: url.endsWith('/finance/overview')
+        ? { totalReceivable: null, totalPayable: null, netPosition: null, overdueReceivable: null, overduePayable: null,
+          receivableCount: 2, payableCount: 3, overdueARCount: 1, overdueAPCount: 0, hasLedgerEntries: true }
+        : [],
+    }));
+    const w = mount(ArApPage, { global: { stubs } });
+    await flushPromises();
+    const cards = w.get('[data-testid="arap-overview"]');
+    expect(cards.findAll('.stat-value').map(v => v.text())).toEqual(Array(4).fill('按权限不显示'));
+    expect(cards.text()).not.toContain('¥');
+    expect(cards.text()).not.toMatch(/净应付|净应收/);
+    expect(cards.text()).toContain('2 家客户未结');
+  });
+
+  it('B646: one side masked is still not a net amount; real zeros stay ¥0.00', async () => {
+    const mountWith = async (data: Record<string, unknown>) => {
+      mocks.get.mockImplementation(async (url: string) => ({ success: true, data: url.endsWith('/finance/overview') ? data : [] }));
+      const w = mount(ArApPage, { global: { stubs } });
+      await flushPromises();
+      return w.get('[data-testid="arap-overview"]');
+    };
+    const half = await mountWith({ totalReceivable: 500, totalPayable: null, overdueReceivable: 5, overduePayable: null });
+    expect(half.get('.stat-card.ar .stat-value').text()).toBe('¥500.00');
+    expect(half.get('.stat-card.net .stat-value').text()).toBe('按权限不显示');
+    expect(half.get('.stat-card.net .stat-sub').text()).toBe('按权限不显示');
+    expect(half.get('.stat-card.overdue .stat-value').text()).toBe('按权限不显示');
+    const zero = await mountWith({ totalReceivable: 0, totalPayable: 0, overdueReceivable: 0, overduePayable: 0 });
+    expect(zero.findAll('.stat-value').map(v => v.text())).toEqual(Array(4).fill('¥0.00'));
+    expect(zero.get('.stat-card.net .stat-sub').text()).toBe('净应付');
+  });
+
+  it('B646: masked aging rows show the notice and 按权限不显示 in every bucket', async () => {
+    const notice = '没有查看往来金额的权限';
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/finance/overview')) return { success: true, data: { arApAmountNotice: notice } };
+      if (url.endsWith('/finance/aging')) {
+        return { success: true, data: [{ counterpartyId: 'c1', counterpartyName: '客户甲', arApAmountNotice: notice,
+          total: null, current: null, days1_30: null, days31_60: null, days61_90: null, days91_120: null, days120plus: null }] };
+      }
+      return { success: true, data: { content: [], totalElements: 0 } };
+    });
+    const w = mount(ArApPage, { global: { stubs } });
+    await flushPromises();
+    await btn(w, '账龄分析').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="arap-aging-denied"]').text()).toBe(notice);
+    const table = w.get('[data-testid="arap-aging-table"]');
+    expect(table.text()).toContain('客户甲');
+    expect(table.text().match(/按权限不显示/g)).toHaveLength(7);
+    expect(table.text()).not.toContain('¥');
+  });
+
   it('price-masked: no tabs, no money anywhere, not even a 0', async () => {
     mocks.perm.canViewPrice = false;
     setup();

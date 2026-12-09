@@ -83,13 +83,20 @@ class InsightGenerator:
         *,
         cache_scope=None,
         locale: str = DEFAULT_AI_LOCALE,
+        finalize=None,
     ) -> Dict[str, Any]:
+        """`finalize` (optional) post-processes the model result BEFORE it is cached."""
         locale = cache_scope.locale if cache_scope is not None else locale
         key = self._result_key(cache_scope, "business-insight", data, metrics, analysis_context,
                                insight_types, max_insights, context_info, upload_id, sheet_index)
+
+        async def produce():
+            result = await self._generate_insights(data, metrics, analysis_context, insight_types,
+                                                   max_insights, context_info, locale=locale)
+            return finalize(result) if finalize is not None else result
+
         return await cached_response(
-            key, lambda: self._generate_insights(data, metrics, analysis_context, insight_types,
-                                                  max_insights, context_info, locale=locale),
+            key, produce,
             cacheable=lambda result: any(item.get("source") == "llm" for item in result.get("insights", [])),
         )
 

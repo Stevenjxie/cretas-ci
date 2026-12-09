@@ -171,9 +171,11 @@ def test_read_purpose_fallback(monkeypatch, caplog, purpose):
     assert sum('request purpose generative unavailable; used workspace purpose' in r.message for r in caplog.records) == 1
 
 
-def test_read_purpose_both_fail(monkeypatch):
-    data = entry(monkeypatch, {READ: .99}, query='最近的入库记录', mode='READ', act=.01, purpose='both_fail')
+def test_read_purpose_both_fail(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO):
+        data = entry(monkeypatch, {READ: .99}, query='最近的入库记录', mode='READ', act=.01, purpose='both_fail')
     assert '系统暂时无法确认您的请求' in str(data)
+    assert 'ai_cannot_confirm reason=purpose_unavailable' in caplog.text
 
 
 def test_generative_source(monkeypatch, caplog):
@@ -215,11 +217,13 @@ def test_read_purpose_fallback_never_returns_write(monkeypatch, caplog):
     assert any('purpose_source=workspace_decision_fallback' in r.message for r in caplog.records if r.message.startswith('intent_decision_result '))
 
 
-def test_read_purpose_write_choice_failure_is_unresolved(monkeypatch):
-    data = entry(monkeypatch, {READ: .99}, query='帮我建一个采购单', mode='READ', act=.01,
-                 purpose='fail', router_failure=True, workspace_pick='WRITE_REQUEST', write_pick=None)
+def test_read_purpose_write_choice_failure_is_unresolved(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO):
+        data = entry(monkeypatch, {READ: .99}, query='帮我建一个采购单', mode='READ', act=.01,
+                     purpose='fail', router_failure=True, workspace_pick='WRITE_REQUEST', write_pick=None)
     assert '系统暂时无法确认您的请求' in str(data)
     assert data['bestMatch'] is None
+    assert 'purpose_parse=write_choice_fail' in caplog.text
 
 
 def test_workspace_legacy_choices_unchanged(monkeypatch):
