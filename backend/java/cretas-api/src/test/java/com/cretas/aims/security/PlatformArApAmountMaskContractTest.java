@@ -82,6 +82,8 @@ class PlatformArApAmountMaskContractTest {
         JsonNode typeAmount = data.at("/transactionsByType/0/amount");
         assertThat(typeAmount.isNull() || typeAmount.isMissingNode()).as("by-type amount, got %s", typeAmount).isTrue();
         assertThat(data.toString()).doesNotContain("123.45").doesNotContain("9.5");
+        // 页面靠这句提示区分「按权限不显示」和 0; 没有它平台账号会看到「¥0.00 净应付」
+        assertThat(data.path("arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage()).isNotBlank();
     }
 
     @Test
@@ -95,6 +97,7 @@ class PlatformArApAmountMaskContractTest {
                     .as("platform cross-factory aging bucket %s must be masked, got %s", key, value).isTrue();
         }
         assertThat(rows.toString()).doesNotContain("201");
+        assertThat(rows.at("/0/arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage()).isNotBlank();
     }
 
     /** 阴性对照: 工厂内财务角色照旧看得到总览和账龄金额。 */
@@ -106,10 +109,12 @@ class PlatformArApAmountMaskContractTest {
             assertThat(overview.path(key).decimalValue()).as(key).isEqualByComparingTo("123.45");
         }
         assertThat(overview.at("/transactionsByType/0/amount").decimalValue()).isEqualByComparingTo("9.5");
+        assertThat(overview.has("arApAmountNotice")).as("a factory reader who sees the amounts gets no denial notice").isFalse();
         JsonNode aging = read(mvc, get("/api/mobile/F006/finance/aging").param("counterpartyType", "CUSTOMER"), FINANCE);
         assertThat(aging.at("/0/days120plus").decimalValue()).isEqualByComparingTo("201");
         assertThat(aging.at("/0/total").decimalValue()).isEqualByComparingTo("201");
         assertThat(aging.at("/0/current").decimalValue()).isEqualByComparingTo("0");
+        assertThat(aging.get(0).has("arApAmountNotice")).isFalse();
     }
 
     /** 阴性对照: 驾驶舱是特例 (11-24, #2072), 平台账号经同一个 advice 仍看得到金额。 */

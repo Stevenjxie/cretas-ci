@@ -77,6 +77,9 @@ public final class ArApQueryResponses {
         @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days91_120;
         @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal days120plus;
         @PriceSensitive(permission = PriceSensitive.AR_AP_FINANCE) private BigDecimal total;
+        /** 金额按权限被遮盖时的提示 (B646: 平台账号跨厂); 可见时不下发。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String arApAmountNotice;
     }
 
     @Data
