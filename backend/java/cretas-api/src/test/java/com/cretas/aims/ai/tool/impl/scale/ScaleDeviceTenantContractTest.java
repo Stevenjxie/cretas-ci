@@ -9,6 +9,7 @@ import com.cretas.aims.util.ScaleBrandMatcher;
 import com.cretas.aims.controller.ScaleSimulatorController;
 import com.cretas.aims.dto.scale.VirtualScaleConfig;
 import com.cretas.aims.service.simulator.VirtualScaleSimulator;
+import com.cretas.aims.service.simulator.VirtualScaleSimulatorImpl;
 import com.cretas.aims.service.impl.ScaleProtocolAdapterServiceImpl;
 import com.cretas.aims.ai.tool.gateway.PrincipalType;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -155,5 +156,18 @@ class ScaleDeviceTenantContractTest {
         assertThat(adapter.dryRunParse("A", "P", "01").getErrorCode()).isEqualTo("PROTOCOL_NOT_FOUND");
         protocol.setIsActive(true);
         assertThat(adapter.dryRunParse("A", "P", "01").getErrorCode()).isEqualTo("INVALID_CONFIG");
+    }
+
+    @Test
+    void simulatorMustNotReloadAProtocolFromAnotherFactoryAfterControllerCheck() {
+        var protocols = mock(ScaleProtocolConfigRepository.class);
+        var own = new ScaleProtocolConfig(); own.setId("P"); own.setFactoryId("A"); own.setIsActive(true);
+        var foreign = new ScaleProtocolConfig(); foreign.setId("P"); foreign.setFactoryId("B"); foreign.setIsActive(true);
+        when(protocols.findById("P")).thenReturn(Optional.of(own), Optional.of(foreign));
+        var simulator = new VirtualScaleSimulatorImpl(protocols, new ObjectMapper());
+        var controller = new ScaleSimulatorController(simulator, protocols);
+        var response = controller.startSimulator("A", VirtualScaleConfig.builder().protocolId("P").build());
+        assertThat(response.getBody().get("success")).isEqualTo(false);
+        assertThat(simulator.getActiveSimulatorCount()).isZero();
     }
 }
