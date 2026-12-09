@@ -943,7 +943,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 throw new IllegalStateException("Strict inventory ledger read failed for transfer quantity", e);
             }
             throw new BusinessException(409, "调拨流水读取失败，台账结果不完整，请核对流水后重试", e)
-                    .withCode("INVENTORY_LEDGER_TRANSFER_INCOMPLETE");
+                    .withCode("INVENTORY_LEDGER_TRANSFER_INCOMPLETE")
+                    .withHint("请稍后重试；若仍无法查询，请联系管理员检查调拨流水及系统日志");
         }
     }
 
