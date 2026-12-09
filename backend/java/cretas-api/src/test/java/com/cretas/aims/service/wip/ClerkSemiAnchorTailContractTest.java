@@ -1,0 +1,53 @@
+package com.cretas.aims.service.wip;
+
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ClerkSemiAnchorTailContractTest {
+    private ProductionPlan plan(String id) { ProductionPlan p = new ProductionPlan(); p.setId(id); return p; }
+
+    @Test void shortIdDoesNotStealAmbiguousLegacyAnchor() {
+        var repo = mock(ProductionPlanRepository.class);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH"))
+                .thenReturn(List.of(plan("ABCDEFGH"), plan("ABCDEFGH-long")));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current("ABCDEFGH", "PRODUCT1")).resolved()).isFalse();
+    }
+
+    @Test void deletedPrefixCannotBeClaimedByLiveShortPlan() {
+        var repo = mock(ProductionPlanRepository.class);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(plan("ABCDEFGH")));
+        when(repo.countDeletedByFactoryIdAndIdHead8("F", "ABCDEFGH")).thenReturn(1L);
+        assertThat(ClerkSemiAnchors.owner(repo, "F", "CLK-SEMI-ABCDEFGH-X-1234").resolved()).isFalse();
+    }
+
+    @Test void insufficientCurrentAndAmbiguousLegacyMustReject() {
+        var plans = mock(ProductionPlanRepository.class);
+        var stocks = mock(SemiFinishedInventoryRepository.class);
+        String id = "ABCDEFGH-long";
+        String current = ClerkSemiAnchors.current(id, "PRODUCT1");
+        String legacy = ClerkSemiAnchors.legacy(id, "PRODUCT1");
+        var newStock = mock(SemiFinishedInventory.class);
+        var oldStock = mock(SemiFinishedInventory.class);
+        when(newStock.computeBalance()).thenReturn(BigDecimal.ONE);
+        when(oldStock.computeBalance()).thenReturn(BigDecimal.TEN);
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(newStock));
+        when(stocks.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(newStock));
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", legacy)).thenReturn(Optional.of(oldStock));
+        when(plans.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH"))
+                .thenReturn(List.of(plan(id), plan("ABCDEFGH-other")));
+        assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.TEN))
+                .isInstanceOf(BusinessException.class);
+        assertThat(ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.ONE)).isEqualTo(current);
+    }
+}

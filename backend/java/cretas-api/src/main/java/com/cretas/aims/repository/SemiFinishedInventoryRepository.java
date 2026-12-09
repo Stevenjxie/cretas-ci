@@ -160,7 +160,7 @@ public interface SemiFinishedInventoryRepository extends JpaRepository<SemiFinis
 
     /** CCP 偏离扣留: 按工序批次号 (逐道录入纯库存道的锚 / 计划锚前缀) 找行。 */
     @Query("SELECT w FROM SemiFinishedInventory w WHERE w.factoryId = :factoryId " +
-           "AND (w.intermediateBatchNo IN :batchNos OR w.intermediateBatchNo LIKE CONCAT(:anchorPrefix, '%')) " +
+           "AND (w.intermediateBatchNo IN :batchNos OR w.intermediateBatchNo LIKE CONCAT(:anchorPrefix, '%') ESCAPE '\\') " +
            "AND w.deletedAt IS NULL")
     List<SemiFinishedInventory> findByFactoryIdAndBatchNoOrAnchorPrefixForHold(
             @Param("factoryId") String factoryId,

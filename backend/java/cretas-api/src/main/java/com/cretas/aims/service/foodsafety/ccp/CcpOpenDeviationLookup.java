@@ -32,11 +32,18 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class CcpOpenDeviationLookup implements QcReleaseBlocker {
 
-    /** 逐道录入常驻半成品锚 {@code WipInventoryService#clerkSemiAnchor}: CLK-SEMI-<计划前8位>-<产品前8位>。 */
+    /** 逐道录入常驻半成品锚的前缀。 */
     static final String CLERK_SEMI_ANCHOR_PREFIX = "CLK-SEMI-";
 
     private final HaccpMonitoringRecordRepository recordRepo;
     private final ProductionBatchRepository productionBatchRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.ProductionPlanRepository planRepo;
+
+    public void setPlanRepo(com.cretas.aims.repository.ProductionPlanRepository repo) {
+        this.planRepo = repo;
+    }
 
     /** 反查半成品行的入账批次 (审查高 3)。required=false: 只用到出货判据的单测可不注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -204,7 +211,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
     }
 
     /**
-     * 候选未处理偏离 (按记录 id 去重): 批号命中 ∪ 计划命中 ∪ (withAnchors) 锚号 CLK-SEMI-<计划前8位>-… 按计划 id 前缀。
+     * 候选未处理偏离按记录 id 去重；锚先解析唯一计划，再精确查询计划 id。
      */
     private java.util.List<HaccpMonitoringRecord> candidates(String factoryId, Set<String> nos,
                                                              Collection<String> planIds, boolean withAnchors) {
@@ -219,11 +226,15 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         }
         if (withAnchors) {
             for (String no : nos) {
-                String prefix = planPrefixOfAnchor(no);
-                if (prefix != null) {
-                    // 第三轮审查 L-1: 前缀里的 % _ 先转义 (查询带 ESCAPE)
-                    add.accept(recordRepo.findOpenDeviationsByPlanIdPrefix(factoryId,
-                            com.cretas.aims.util.SqlLikeEscaper.escape(prefix)));
+                if (planPrefixOfAnchor(no) != null) {
+                    if (planRepo == null) {
+                        throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
+                    }
+                    var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, no);
+                    if (!owner.resolved()) {
+                        throw new com.cretas.aims.exception.BusinessException(409, "半成品锚归属不明，无法检查 CCP 偏离");
+                    }
+                    add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, Set.of(owner.planId())));
                 }
             }
         }

@@ -121,6 +121,16 @@ class QcReleaseRepositoryQueryValidationTest {
     }
 
     @Test
+    void holdPrefixTreatsSqlWildcardsLiterally() {
+        SemiFinishedInventory wanted = semi(F, "CLK-SEMI-A_%B-PRODUCT", null, null);
+        semi(F, "CLK-SEMI-AXXB-PRODUCT", null, null);
+        em.clear();
+        assertThat(semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(F, List.of("#NONE#"),
+                com.cretas.aims.util.SqlLikeEscaper.escape("CLK-SEMI-A_%B-")))
+                .extracting(SemiFinishedInventory::getId).containsExactly(wanted.getId());
+    }
+
+    @Test
     @DisplayName("按入库流水反查: 这些生产批次的报工入过哪些半成品行 (跨批次累加行)")
     void semiIdsPostedByProductionBatches() {
         SemiFinishedInventory shared = semi(F, "SEMI-CODE-X", null, 900L);   // 行上 batchId 是第一次建行的批次

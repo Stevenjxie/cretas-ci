@@ -45,6 +45,13 @@ public class QcDeviationHold {
     private final ProductionBatchRepository productionBatchRepo;
     private final CcpDeviationScope deviationScope;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.ProductionPlanRepository planRepo;
+
+    public void setPlanRepo(com.cretas.aims.repository.ProductionPlanRepository repo) {
+        this.planRepo = repo;
+    }
+
     /** 扣了多少 (给录入人看的回执)。 */
     public record HoldResult(int semiRows, int wipBatches, int finishedGoodsBatches) {
         public int total() {
@@ -89,15 +96,23 @@ public class QcDeviationHold {
             semiIds.addAll(semiRepo.findSemiIdsPostedByProductionBatches(factoryId, pbIds));
         }
         String anchorPrefix = planId == null || planId.isBlank()
-                ? "#NO-ANCHOR#" : "CLK-SEMI-" + head8(planId) + "-";
+                ? "#NO-ANCHOR#" : com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, "");
         // 哨兵值不能用 NUL 字符: PostgreSQL 文本里不允许 NUL 字节
         semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId,
-                        batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers, anchorPrefix)
+                        batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers,
+                        com.cretas.aims.util.SqlLikeEscaper.escape(anchorPrefix))
+                .stream().filter(s -> batchNumbers.contains(s.getIntermediateBatchNo())
+                        || (planId != null && s.getIntermediateBatchNo().equals(
+                                com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, s.getProductTypeId()))
+                            && (planId.length() > 8 || com.cretas.aims.service.wip.ClerkSemiAnchors
+                                    .legacyOwnedSolelyBy(planRepo, factoryId, planId))))
                 .forEach(s -> semiIds.add(s.getId()));
-        // 新锚用完整计划 id (PLAN-ANCHOR-COLLISION-1202): 计划 id 前 8 位后面不是「-」时旧前缀匹配不到新锚, 补扣一遍
-        if (planId != null && !planId.isBlank() && !anchorPrefix.equals("CLK-SEMI-" + planId + "-")) {
+        if (planId != null && !planId.isBlank()
+                && com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
             semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId, Set.of("#NO-BATCH#"),
-                            "CLK-SEMI-" + planId + "-")
+                            com.cretas.aims.util.SqlLikeEscaper.escape("CLK-SEMI-" + head8(planId) + "-"))
+                    .stream().filter(s -> s.getIntermediateBatchNo().equals(
+                            com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(planId, s.getProductTypeId())))
                     .forEach(s -> semiIds.add(s.getId()));
         }
         semiIds.remove(null);
