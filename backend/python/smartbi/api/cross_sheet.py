@@ -15,8 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from common.tenant_identity import require_same_factory
-from common.smartbi_analysis_cache import request_scope
-from smartbi.services.insight_price_visibility import can_view_insight_prices
+from smartbi.services.insight_price_visibility import can_view_insight_prices, insight_tier_scope
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Cross-Sheet Analysis"])
@@ -90,14 +89,12 @@ async def cross_sheet_analysis(request: CrossSheetRequest, http_request: Request
 
         # B150 (2026-12-09): same configured price check as synthesis/chart-insight.
         can_view_prices = await can_view_insight_prices(http_request)
-        role = str(getattr(http_request.state, "role", "") or "").strip().lower()
-        tier = "price-visible" if can_view_prices else "price-hidden"
         aggregator = CrossSheetAggregator()
         result = await aggregator.aggregate(
             upload_ids=request.upload_ids,
             sheet_names=request.sheet_names,
             factory_id=factory_id,
-            cache_scope=request_scope(http_request, permission=f"cross-sheet:{tier}:{role}"),
+            cache_scope=insight_tier_scope(http_request, can_view_prices, "cross-sheet"),
             can_view_prices=can_view_prices,
         )
 

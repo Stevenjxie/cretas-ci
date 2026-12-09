@@ -97,6 +97,20 @@ def financial_chart_scope(request):
     return request_scope(request, permission=f"financial-chart:price-visible:{role}")
 
 
+def insight_tier_scope(request, can_view_prices: bool, surface: str = "insight"):
+    """Cache scope of the price-tiered insight / cross-sheet routes (B149/B150/B648).
+
+    Single source for the writers (insight.py, cross_sheet.py) and the feedback route,
+    so a downvote finds the entry in the caller's own tier and never in the other one.
+    """
+    role = str(getattr(request.state, "role", "") or "").strip().lower()
+    tier = "price-visible" if can_view_prices else "price-hidden"
+    return request_scope(request, permission=f"{surface}:{tier}:{role}")
+
+
+TIERED_SURFACES = ("insight", "cross-sheet")
+
+
 async def can_view_insight_prices(request) -> bool:
     return await can_view_insight_prices_for_spec(request, "SALES_OR_FINANCE")
 

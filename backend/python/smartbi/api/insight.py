@@ -13,9 +13,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from common.responses import ApiException, ErrorCode
-from common.smartbi_analysis_cache import request_scope
 from smartbi.services.insight_price_visibility import (
-    can_view_insight_prices, contains_amount, contains_amount_label,
+    can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope,
 )
 
 from services.insight_generator import InsightGenerator
@@ -81,9 +80,7 @@ QUICK_SUMMARY_RESTRICTED_MESSAGE = "按价格权限，金额类列已隐藏，�
 
 
 def _insight_scope(http_request: Request, can_view_prices: bool):
-    role = str(getattr(http_request.state, "role", "") or "").strip().lower()
-    tier = "price-visible" if can_view_prices else "price-hidden"
-    return request_scope(http_request, permission=f"insight:{tier}:{role}")
+    return insight_tier_scope(http_request, can_view_prices, "insight")
 
 
 def _restricted_rows(rows) -> List[Dict[str, Any]]:

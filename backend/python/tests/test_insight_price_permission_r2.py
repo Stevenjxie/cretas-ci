@@ -19,7 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from common import smartbi_analysis_cache as storage
-from smartbi.api import cross_sheet, insight
+from smartbi.api import chart_insight, cross_sheet, insight
 from services import cross_sheet_aggregator as cross_sheet_alias
 from smartbi.services import cross_sheet_aggregator
 from smartbi.services.insight_price_visibility import OPERATING_MEASURE
@@ -79,6 +79,7 @@ async def entry(monkeypatch, analysis_cache):
 
     monkeypatch.setattr(insight, "can_view_insight_prices", price_check)
     monkeypatch.setattr(cross_sheet, "can_view_insight_prices", price_check)
+    monkeypatch.setattr(chart_insight, "can_view_insight_prices", price_check)
 
     # Real generator (real cache path); only the model call is replaced.
     model_calls = []
@@ -124,6 +125,7 @@ async def entry(monkeypatch, analysis_cache):
     app.add_middleware(_Identity)
     app.include_router(insight.router, prefix="/api/insight")
     app.include_router(cross_sheet.router, prefix="/api/smartbi")
+    app.include_router(chart_insight.router, prefix="/api/smartbi")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield SimpleNamespace(client=client, policy=policy, model_calls=model_calls, stored=stored,
                               sheets=sheets, summaries=summaries)
@@ -313,3 +315,32 @@ async def test_visible_tier_cross_sheet_prompt_keeps_finance_analysis(entry, rea
     prompt = _prompt(real_summary[0])
     assert "亏损金额" in prompt and "影响金额" in prompt
     assert "销售额" in prompt
+
+
+# ---------------------------------------------------------------- r122: feedback finds tiered entries
+
+@pytest.mark.parametrize("surface", ["insight", "cross-sheet"])
+async def test_feedback_invalidates_own_tier_entry_only(entry, surface):
+    async def produce(allowed):
+        entry.policy.allowed = allowed
+        if surface == "insight":
+            response = await entry.client.post("/api/insight/generate", json={"data": ROWS})
+        else:
+            response = await entry.client.post("/api/smartbi/cross-sheet-analysis", json=CROSS_BODY)
+        assert response.status_code == 200
+        return response.json()["cacheToken"]
+
+    visible_token = await produce(True)
+    hidden_token = await produce(False)
+    assert visible_token and hidden_token and visible_token != hidden_token
+
+    async def downvote(allowed, token):
+        entry.policy.allowed = allowed
+        return await entry.client.post("/api/smartbi/analysis-feedback", json={"cache_token": token})
+
+    # A caller without price permission cannot reach the price-visible entry.
+    crossed = await downvote(False, visible_token)
+    assert crossed.status_code == 404, crossed.text
+    for allowed, token in ((False, hidden_token), (True, visible_token)):
+        response = await downvote(allowed, token)
+        assert response.status_code == 200 and response.json()["success"] is True, response.text
