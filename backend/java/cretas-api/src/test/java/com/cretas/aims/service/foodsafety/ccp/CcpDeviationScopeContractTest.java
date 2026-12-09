@@ -247,6 +247,8 @@ class CcpDeviationScopeContractTest {
             when(semiRepo.findSemiIdsPostedByProductionBatches(eq(F), anyCollection())).thenReturn(List.of());
             when(semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString()))
                     .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
+            when(semiRepo.findExactLegacyAnchorsForHold(eq(F), anyString()))
+                    .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
             when(semiRepo.lockForDeviationHold(eq(F), anyCollection()))
                     .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
             when(materialBatchRepo.lockWipBatchesForDeviationHold(eq(F), anyCollection())).thenAnswer(inv -> {

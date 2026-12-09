@@ -71,4 +71,28 @@ class ClerkAnchorDeviationContractTest {
         verify(stock, never()).save(other);
         verify(stock, never()).save(legacy);
     }
+
+    @Test void holdFindsUncontestedShortPlanCreatedAfterCutover() {
+        String id = "ABCDEFGH";
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var materials = mock(MaterialBatchRepository.class);
+        var finished = mock(FinishedGoodsBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        var plans = mock(ProductionPlanRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var p = plan(id); p.setCreatedAt(cutover.plusDays(1));
+        when(plans.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(plans.findByFactoryIdAndIdStartingWith(F, id)).thenReturn(List.of(p));
+        when(scope.of(eq(F), eq(id), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        var own = semi(4, ClerkSemiAnchors.current(id, P));
+        when(stock.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString()))
+                .thenReturn(List.of(own));
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenReturn(List.of(own));
+        when(batches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, id)).thenReturn(List.of());
+        when(finished.lockForDeviationHold(eq(F), anyCollection(), anyCollection())).thenReturn(List.of());
+        var hold = new QcDeviationHold(stock, materials, finished, batches, scope);
+        hold.setPlanRepo(plans);
+        assertThat(hold.holdForDeviation(F, null, null, id, null).semiRows()).isEqualTo(1);
+    }
 }

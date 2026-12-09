@@ -40,6 +40,17 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).resolved()).isFalse();
     }
 
+    @Test void shortPlanCreatedAfterCutoverStillOwnsItsUncontestedAnchor() {
+        var repo = mock(ProductionPlanRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var shortPlan = plan("ABCDEFGH");
+        shortPlan.setCreatedAt(cutover.plusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(shortPlan));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current("ABCDEFGH", "PRODUCT1")).planId())
+                .isEqualTo("ABCDEFGH");
+    }
+
     @Test void insufficientCurrentAndAmbiguousLegacyMustReject() {
         var plans = mock(ProductionPlanRepository.class);
         var stocks = mock(SemiFinishedInventoryRepository.class);

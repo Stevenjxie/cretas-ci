@@ -221,7 +221,8 @@ public final class ClerkSemiAnchors {
             // 八位计划的新锚与长计划的旧锚字节相同；任何可能的旧写入者都必须参与判定。
             if (exact.getId().length() <= 8) {
                 List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, lookup);
-                if (writers == null || writers.size() != 1 || !exact.getId().equals(writers.get(0).getId())) {
+                if (writers == null || writers.size() > 1
+                        || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {
                     return Owner.AMBIGUOUS;
                 }
             }

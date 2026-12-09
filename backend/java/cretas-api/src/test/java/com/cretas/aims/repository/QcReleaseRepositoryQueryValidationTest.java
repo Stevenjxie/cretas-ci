@@ -131,6 +131,21 @@ class QcReleaseRepositoryQueryValidationTest {
     }
 
     @Test
+    void legacyHoldUsesTheWholeAnchorAndTheProductSegment() {
+        var legacy = SemiFinishedInventory.builder().factoryId(F).productTypeId("PROD_1234")
+                .intermediateBatchNo("CLK-SEMI-ABCDEFGH-PROD_123").unit("kg")
+                .producedQuantity(BigDecimal.TEN).consumedQuantity(BigDecimal.ZERO).availableQuantity(BigDecimal.TEN).build();
+        semiRepo.saveAndFlush(legacy);
+        var current = SemiFinishedInventory.builder().factoryId(F).productTypeId("PROD_1234")
+                .intermediateBatchNo("CLK-SEMI-ABCDEFGH-other-PROD_123").unit("kg")
+                .producedQuantity(BigDecimal.TEN).consumedQuantity(BigDecimal.ZERO).availableQuantity(BigDecimal.TEN).build();
+        semiRepo.saveAndFlush(current);
+        em.clear();
+        assertThat(semiRepo.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-"))
+                .extracting(SemiFinishedInventory::getId).containsExactly(legacy.getId());
+    }
+
+    @Test
     @DisplayName("按入库流水反查: 这些生产批次的报工入过哪些半成品行 (跨批次累加行)")
     void semiIdsPostedByProductionBatches() {
         SemiFinishedInventory shared = semi(F, "SEMI-CODE-X", null, 900L);   // 行上 batchId 是第一次建行的批次

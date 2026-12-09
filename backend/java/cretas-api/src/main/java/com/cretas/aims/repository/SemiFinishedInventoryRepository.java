@@ -167,6 +167,12 @@ public interface SemiFinishedInventoryRepository extends JpaRepository<SemiFinis
             @Param("batchNos") java.util.Collection<String> batchNos,
             @Param("anchorPrefix") String anchorPrefix);
 
+    /** 旧锚只按完整锚号相等匹配，不能将同前缀的新锚当作旧锚。 */
+    @Query("SELECT w FROM SemiFinishedInventory w WHERE w.factoryId = :factoryId AND w.deletedAt IS NULL " +
+           "AND w.intermediateBatchNo = CONCAT(:legacyPrefix, COALESCE(SUBSTRING(w.productTypeId, 1, 8), '00000000'))")
+    List<SemiFinishedInventory> findExactLegacyAnchorsForHold(@Param("factoryId") String factoryId,
+                                                               @Param("legacyPrefix") String legacyPrefix);
+
     /**
      * CCP 偏离扣留: App 报工的半成品行按产品码<b>跨批次累加</b>, 行上的 batchId 只是第一次建行的批次 ——
      * 所以要从入库流水反查「这些生产批次的报工入过哪些行」。
