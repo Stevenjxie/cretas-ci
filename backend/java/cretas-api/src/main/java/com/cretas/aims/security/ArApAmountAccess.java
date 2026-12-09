@@ -103,7 +103,10 @@ public class ArApAmountAccess {
         var denied = denied(factoryId, actor);
         if (actor == null || factoryId == null || factoryId.isBlank()) return denied;
         if (actor.isPlatformAdmin()) {
-            return actor.hasFactoryBypass() ? new Decision(factoryId, actor, Scope.FACTORY, List.of()) : denied;
+            // Counterparty authority is also the established balance-write gate. Report/ledger
+            // reads must not inherit that authority for a cross-factory platform actor.
+            return counterpartyView && actor.hasFactoryBypass()
+                    ? new Decision(factoryId, actor, Scope.FACTORY, List.of()) : denied;
         }
         if (!factoryId.equals(actor.factoryId())) return denied;
         try {
