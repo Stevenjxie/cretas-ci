@@ -97,8 +97,12 @@ def ensure_tables(db: Session):
     """Create tables if they don't exist"""
     try:
         from smartbi.database.connection import engine
+        from smartbi.tenant_ctx import cross_tenant_scope
         if engine:
-            Base.metadata.create_all(bind=engine)
+            # DDL (CREATE TABLE IF NOT EXISTS) is not tenant data; B655 checkout
+            # hook would otherwise reject a platform caller's checkout.
+            with cross_tenant_scope("client-requirement ensure_tables DDL (create_all)"):
+                Base.metadata.create_all(bind=engine)
     except Exception as e:
         logger.warning(f"Table creation skipped: {e}")
 

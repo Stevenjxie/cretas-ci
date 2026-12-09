@@ -458,9 +458,22 @@ class JWTAuthMiddleware:
             tenant_token = set_factory_id(factory_id)
         except Exception:
             tenant_token = None
+        # B655: the smartbi SQLAlchemy pool refuses a checkout without a real
+        # factory. A signature-verified platform token (factoryId=PLATFORM) is
+        # legitimately cross-factory (wizard admin routes, platform-scoped reads
+        # that name a factory), so it runs inside an explicit, logged
+        # cross_tenant_scope -> app.factory_id = '' (today's behaviour for it).
+        # Factory tokens never enter this scope.
+        platform_db_scope = None
+        if factory_id and factory_id.strip().upper() == "PLATFORM":
+            from smartbi.tenant_ctx import cross_tenant_scope
+            platform_db_scope = cross_tenant_scope(f"verified platform JWT request {path}")
+            platform_db_scope.__enter__()
         try:
             await self.app(scope, receive, send)
         finally:
+            if platform_db_scope is not None:
+                platform_db_scope.__exit__(None, None, None)
             if llm_token is not None:
                 try:
                     from common.llm_metrics import _llm_factory
