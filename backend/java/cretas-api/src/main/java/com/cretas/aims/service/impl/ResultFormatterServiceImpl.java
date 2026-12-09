@@ -350,6 +350,9 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     }
 
     private String formatShipmentStats(Map<String, Object> data) {
+        if (data.get("stats") instanceof Map && data.get("summary") instanceof String summary && !summary.isBlank()) {
+            return summary;
+        }
         StringBuilder sb = new StringBuilder("出货统计：\n");
 
         Integer totalCount = getInteger(data, "totalCount");

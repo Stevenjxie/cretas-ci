@@ -4,6 +4,9 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.impl.shipment.ShipmentStatsQueryTool;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.service.ShipmentRecordService;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -40,6 +43,15 @@ class ShipmentStatsQuantityContractTest {
         assertThat(result.path("quantitiesByUnit").path("袋").decimalValue()).isEqualByComparingTo("12");
         assertThat(result.path("quantitiesByUnit").path("盒").decimalValue()).isEqualByComparingTo("3");
         assertThat(result.path("summary").asText()).contains("已送达2", "12袋", "3盒");
+        ResultFormatterServiceImpl formatter = new ResultFormatterServiceImpl();
+        PriceFieldResponseAdvice priceView = mock(PriceFieldResponseAdvice.class);
+        when(priceView.maskedViewFor(any(), eq(1L))).thenAnswer(call -> call.getArgument(0));
+        ReflectionTestUtils.setField(formatter, "priceView", priceView);
+        Map<?, ?> data = new ObjectMapper().convertValue(result, Map.class);
+        IntentExecuteResponse response = IntentExecuteResponse.builder().intentCode("SHIPMENT_STATS")
+                .intentCategory("SHIPMENT").status("SUCCESS").resultData(data).build();
+        assertThat(formatter.formatAndSet(response, 1L).getFormattedText())
+                .contains("已送达2", "12袋", "3盒").doesNotContain("暂无出货记录");
     }
 
     private static ShipmentRecord record(String status, String unit, String quantity) {
