@@ -414,6 +414,11 @@ public class ArApController {
     public ApiResponse<ArApQueryResponses.Overview> getFinanceOverview(
             @PathVariable @NotBlank String factoryId) {
         var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        // The platform overview still exposes counts. Its amounts are masked by the response advice;
+        // resolve the existing factory-wide authority only for this already-masked overview.
+        if (!decision.visible() && decision.actor() != null && decision.actor().isPlatformAdmin()) {
+            decision = com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(amountAccess, factoryId);
+        }
         if (!decision.visible()) {
             var hidden = new ArApQueryResponses.Overview();
             hidden.setArApAmountNotice(com.cretas.aims.security.ArApAmountAccess.deniedMessage());
