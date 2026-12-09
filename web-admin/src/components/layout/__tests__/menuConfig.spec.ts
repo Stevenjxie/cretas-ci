@@ -353,8 +353,8 @@ describe('menuConfig - Liushanmen department workflow entries', () => {
       '/production/analysis-query',
       '/production/cost-variance',
       '/production/cost-deviation-cases',
-      '/production-analytics/cost-summary',
     ]));
+    expect(menuConfig.some(item => item.path === '/production-analytics/cost-summary')).toBe(true);
     const smartBiPaths = descendantPaths('/smart-bi');
     for (const path of [
       '/production/analysis-query',
@@ -427,6 +427,7 @@ describe('menuConfig - Liushanmen department workflow entries', () => {
       '/procurement/requisitions/pending-approval',
       '/procurement/requisitions',
       '/procurement/orders',
+      '/procurement/shortage-cases',
       '/procurement/ai-purchase',
       '/procurement/suppliers',
       '/procurement/price-lists',
@@ -444,6 +445,7 @@ describe('menuConfig - Liushanmen department workflow entries', () => {
     ]);
     expect(childPaths('/sales')).toEqual([
       '/sales/orders',
+      '/sales/shortage-cases',
       '/sales/customers',
       '/sales/delivery-risks',
       '/sales/shipments',

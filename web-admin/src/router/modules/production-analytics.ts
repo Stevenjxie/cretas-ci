@@ -15,6 +15,8 @@ import { fixedBiRoute } from '../fixedBiRoute';
 import { withPageAiChat } from '../withPageAiChat';
 import { productCostTitle } from '@/i18n/navigation';
 
+const costAccess = { requiresAuth: true, module: 'analytics' } as const;
+
 const productionAnalyticsRoutes: RouteRecordRaw[] = [
   {
     path: 'production-analytics',
@@ -50,13 +52,13 @@ const productionAnalyticsRoutes: RouteRecordRaw[] = [
         path: 'cost-summary',
         name: 'PACostSummary',
         component: fixedBiRoute(() => import('@/views/production-analytics/M67CostSummary.vue'), 'cost'),
-        meta: { requiresAuth: true, title: '成本汇总', icon: 'Tickets', module: 'analytics' },
+        meta: { ...costAccess, title: '成本汇总', icon: 'Tickets' },
       },
       {
         path: 'cost-by-product',
         name: 'PACostByProduct',
         component: withPageAiChat(() => import('@/views/production-analytics/ProductCostByProduct.vue')),
-        meta: { requiresAuth: true, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
+        meta: { ...costAccess, title: productCostTitle, icon: 'Tickets' },
       },
       {
         path: 'three-price-comparison',

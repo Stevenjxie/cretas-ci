@@ -81,6 +81,7 @@
     "/procurement/requisitions",
     "/procurement/requisitions/my",
     "/procurement/requisitions/pending-approval",
+    "/procurement/shortage-cases",
     "/procurement/suppliers",
     "/workdesk/purchaser"
   ],
@@ -122,6 +123,7 @@
     "/quality/release",
     "/quality/returns",
     "/quality/sample-consumptions",
+    "/quality/shortage-cases",
     "/quality/standards",
     "/quality/vision-training",
     "/workdesk/quality-chief",
@@ -138,6 +140,7 @@
     "/sales/payment-requests",
     "/sales/returns",
     "/sales/shipments",
+    "/sales/shortage-cases",
     "/sales/vehicles",
     "/workdesk/sales-owner"
   ],

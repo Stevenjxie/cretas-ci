@@ -31,11 +31,15 @@ const permState = {
   setRole: vi.fn(),
   loadFromDb: vi.fn(async () => undefined),
 };
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => permState }));
+vi.mock('@/store/modules/permission', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/store/modules/permission')>(),
+  usePermissionStore: () => permState,
+}));
 
 import { setupRouterGuards, isPathAllowedForRole, ROLE_PATH_WHITELIST } from '../guards';
 import { COST_PRODUCT_PATH, COST_SUMMARY_PATH } from '../costPagePaths';
-import { financeManagerMenu } from '@/components/layout/menuConfig';
+import { financeManagerMenu, menuConfig } from '@/components/layout/menuConfig';
+import { PERMISSION_MATRIX } from '@/store/modules/permission';
 import realRouter from '../index';
 
 describe('factory indicator daily entry', () => {
@@ -56,10 +60,27 @@ describe('factory indicator daily entry', () => {
 });
 
 describe('cost page access parity', () => {
+  it('admits exactly the same set of actual roles to both cost routes', async () => {
+    const admitted: Record<string, string[]> = { [COST_SUMMARY_PATH]: [], [COST_PRODUCT_PATH]: [] };
+    for (const role of Object.keys(PERMISSION_MATRIX)) {
+      authState.currentRole = role;
+      const level = PERMISSION_MATRIX[role].analytics;
+      permState.canAccess.mockReturnValue(level === 'r' || level === 'rw');
+      for (const path of [COST_SUMMARY_PATH, COST_PRODUCT_PATH]) {
+        const router = makeRouter([path]);
+        await router.push(path);
+        if (router.currentRoute.value.path === path) admitted[path].push(role);
+        else expect(router.currentRoute.value.path).toBe('/403');
+      }
+    }
+    expect(admitted[COST_SUMMARY_PATH]).toContain('finance_manager');
+    expect(admitted[COST_PRODUCT_PATH]).toEqual(admitted[COST_SUMMARY_PATH]);
+    expect(admitted[COST_SUMMARY_PATH].length).toBeLessThan(Object.keys(PERMISSION_MATRIX).length);
+  });
   it('keeps the path and module gates equal for the existing roles', () => {
     // All constrained roles and a representative unconstrained role cover the
     // whole path-whitelist domain, including roles added later.
-    const roles = [...Object.keys(ROLE_PATH_WHITELIST), '__unrestricted_role__'];
+    const roles = [...new Set([...Object.keys(PERMISSION_MATRIX), ...Object.keys(ROLE_PATH_WHITELIST), '__unrestricted_role__'])];
     const summary = realMetaOf(COST_SUMMARY_PATH);
     const product = realMetaOf(COST_PRODUCT_PATH);
     expect(product.module).toBe(summary.module);
@@ -90,6 +111,23 @@ describe('cost page access parity', () => {
     const router = makeRouter([COST_PRODUCT_PATH]);
     await router.push(COST_PRODUCT_PATH);
     expect(router.currentRoute.value.path).toBe('/403');
+  });
+});
+
+describe('shortage aliases', () => {
+  it.each(['quality', 'procurement', 'sales'])('%s menu points to the shared reachable page', async (module) => {
+    const path = `/${module}/shortage-cases`;
+    const group = menuConfig.find(item => item.path === `/${module}`);
+    expect(group?.children?.find(item => item.path === path)?.module).toBe(module);
+    const alias = realRouter.getRoutes().find(route => route.path === path);
+    expect(alias?.redirect).toBe('/production/shortage-cases');
+    const target = realMetaOf('/production/shortage-cases');
+    expect(target.modulesAny).toContain(module);
+    authState.currentRole = `${module}_manager`;
+    permState.canAccess.mockImplementation((m: string) => m === module);
+    const router = makeRouter(['/production/shortage-cases']);
+    await router.push('/production/shortage-cases');
+    expect(router.currentRoute.value.path).toBe('/production/shortage-cases');
   });
 });
 
