@@ -225,7 +225,7 @@ public final class ClerkSemiAnchors {
             if (id == null) {
                 continue;
             }
-            if (anchor.startsWith(PREFIX + planSegment(id) + "-") && anchor.length() - (PREFIX + planSegment(id) + "-").length() <= 8) {
+            if (matchesCurrentAnchor(anchor, id)) {
                 // 一串锚号也可能同时是短计划和长计划的完整锚，不能以最长前缀猜归属。
                 if (exact != null) {
                     return Owner.AMBIGUOUS;
