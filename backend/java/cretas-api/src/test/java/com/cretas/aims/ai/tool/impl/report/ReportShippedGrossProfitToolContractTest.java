@@ -40,6 +40,32 @@ class ReportShippedGrossProfitToolContractTest {
                 Map.of("factoryId", "F1", "userId", 1L));
         assertThat(result).contains("12345.67").doesNotContain("只支持全厂口径");
     }
+    @Test void noFilterPlaceholdersFromTheModelAreNotARefusal() throws Exception {
+        var query = mock(ShippedGrossProfitChatQuery.class);
+        var report = ShippedGrossProfitDTO.builder().status(ShippedGrossProfitDTO.OK).build();
+        when(query.load(anyString(), any(), any())).thenReturn(report);
+        when(query.answer(report)).thenReturn("全厂毛利 12345.67");
+        var tool = new ReportShippedGrossProfitTool();
+        ReflectionTestUtils.setField(tool, "query", query);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        for (String filter : java.util.List.of("\"otherFilter\":\"无\"", "\"otherFilter\":\"全厂\"", "\"channel\":\"全部\"",
+                "\"productName\":\"none\"", "\"otherFilter\":\" N/A \"")) {
+            String result = tool.execute(ToolCall.of("1", tool.getToolName(), "{\"startDate\":\"2026-11-01\",\"endDate\":\"2026-11-30\"," + filter + "}"),
+                    Map.of("factoryId", "F1", "userId", 1L));
+            assertThat(result).as(filter).contains("12345.67").doesNotContain("只支持全厂口径");
+        }
+    }
+    @Test void otherFilterDescriptionExcludesBasisAndPeriodWords() {
+        for (var tool : java.util.List.of(new ReportShippedGrossProfitTool(), new ReportUploadedGrossProfitTool(),
+                new ReportSalesMarginSummaryTool())) {
+            @SuppressWarnings("unchecked") Map<String, Map<String, Object>> properties =
+                    (Map<String, Map<String, Object>>) tool.getParametersSchema().get("properties");
+            assertThat(properties).as(tool.getToolName()).containsKey("otherFilter");
+            assertThat((String) properties.get("otherFilter").get("description")).as(tool.getToolName())
+                    .contains("不是筛选条件", "按上传的财务表", "已发货", "发货口径", "按订单明细", "本月", "上月",
+                            "按上传的财务表算本月毛利", "本月已发货的毛利");
+        }
+    }
     @Test void everyRefusedFilterIsDeclaredSoExtractionCanSurfaceIt() {
         for (var tool : java.util.List.of(new ReportShippedGrossProfitTool(), new ReportUploadedGrossProfitTool())) {
             @SuppressWarnings("unchecked") Map<String, Object> properties =
@@ -47,6 +73,12 @@ class ReportShippedGrossProfitToolContractTest {
             assertThat(properties).containsKeys("startDate", "endDate", "period", "channel", "customerId", "customerName",
                     "productId", "productName", "sku", "skuId", "otherFilter");
             assertThat(tool.getDescription()).contains("不能按渠道、客户、产品");
+        }
+        // Declared is not enough: the dispatcher only asks the model for optional parameters when this flag is set.
+        for (var tool : java.util.List.of(new ReportShippedGrossProfitTool(), new ReportUploadedGrossProfitTool(),
+                new ReportSalesMarginSummaryTool())) {
+            assertThat(tool.getParametersSchema()).as(tool.getToolName())
+                    .containsEntry(com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_FLAG, true);
         }
         assertThat(new ReportShippedGrossProfitTool().getDescription()).contains("只有全厂合计");
     }

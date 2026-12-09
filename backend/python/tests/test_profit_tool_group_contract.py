@@ -68,19 +68,27 @@ def _snapshot():
     return json.loads(SNAPSHOT.read_text(encoding='utf-8'))
 
 
+SNAPSHOT_HINT = ('if this is intended, update tests/data/profit_phrase_mapping_snapshot.json in the same change; '
+                 'this pin only guards the gross-profit phrase shortcuts and intent rows (card PORT-R5A-TRADE-1204), '
+                 'it does not mean your phrase or intent is wrong')
+
+
 def test_no_profit_phrase_added_or_changed():
-    assert added_or_changed(_source(), _snapshot()) == []
+    changed = added_or_changed(_source(), _snapshot())
+    assert changed == [], f'profit phrase shortcut added or re-pointed: {changed}; {SNAPSHOT_HINT}'
 
 
 def test_no_profit_intent_row_added_and_bound_tools_unchanged():
     snapshot = _snapshot()
     catalog = json.loads((JAVA / 'resources/ai/factory-intent-catalog.json').read_text(encoding='utf-8'))
     codes = {entry['intent_code']: entry['tool_name'] for entry in catalog['canonical_intents']}
-    assert sorted(code for code in codes if re.search(PROFIT_CODES, code)
-                  and code not in snapshot['profit_intent_tools']) == []
+    new_codes = sorted(code for code in codes if re.search(PROFIT_CODES, code)
+                       and code not in snapshot['profit_intent_tools'])
+    assert new_codes == [], f'profit or margin intent row added: {new_codes}; {SNAPSHOT_HINT}'
     assert 'REPORT_SHIPPED_GROSS_PROFIT' not in codes and 'REPORT_SHEET_GROSS_PROFIT' not in codes
     for code in ('REPORT_SALES_MARGIN_SUMMARY', 'SKU_GROSS_MARGIN', 'INCOME_STATEMENT_QUERY'):
-        assert codes[code] == snapshot['profit_intent_tools'][code]
+        assert codes[code] == snapshot['profit_intent_tools'][code], (
+            f'{code} is now bound to {codes[code]}; {SNAPSHOT_HINT}')
 
 
 def test_detector_catches_profit_changes_and_ignores_everything_else():

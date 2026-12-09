@@ -1254,20 +1254,78 @@ class StreamTurnCollectorEntryParityContractTest {
         assertThat(phrases.values()).doesNotContain("REPORT_SHIPPED_GROSS_PROFIT", "REPORT_SHEET_GROSS_PROFIT");
     }
 
+    /**
+     * A spoken channel / customer / other filter on a gross-profit question must end in a refusal, never in the
+     * whole-factory figure. Only the model's raw extraction reply is stubbed: the stream entry, the configured
+     * tool group, ToolDispatchService.executeWithTool and extractParametersWithLLM all run for real, so the test
+     * goes red when a tool stops asking for optional parameters (x-llm-extract-optional).
+     */
     @Test
-    void channelGrossProfitCannotReturnFactoryWideAmount() throws Exception {
-        String input = "11月线上渠道毛利";
-        Harness h = new Harness(Entry.STREAM);
-        AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+    void spokenFilterOnShippedGrossProfitCannotReturnFactoryWideAmount() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月线上渠道发货毛利", "{\"channel\":\"线上\"}"},
+                new String[]{"11月华东地区发货毛利", "{\"otherFilter\":\"华东地区\"}"})) {
+            var query = shippedQuery();
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], shippedTool(query));
+            assertThat(run.json()).as(spoken[0]).contains("只支持全厂口径").doesNotContain("12345.67");
+            verifyNoInteractions(query);
+            verify(run.llm(), org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList());
+        }
+    }
+
+    /** Control for the test above: a plain question, and one that only names the tool's own basis, still get the figure. */
+    @Test
+    void plainShippedGrossProfitQuestionIsNotRefused() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月发货毛利", "{}"},
+                new String[]{"本月已发货的毛利", "{\"period\":\"this_month\",\"otherFilter\":\"无\"}"})) {
+            var query = shippedQuery();
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], shippedTool(query));
+            assertThat(run.json()).as(spoken[0]).doesNotContain("只支持全厂口径");
+            verify(query, org.mockito.Mockito.atLeastOnce()).load(anyString(), any(), any());
+        }
+    }
+
+    /** Same path when the model picks the sales-order summary: region / salesperson / customer are refused there too. */
+    @Test
+    void spokenFilterOnSalesMarginSummaryCannotReturnFactoryWideAmount() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月华东地区毛利", "{\"otherFilter\":\"华东地区\"}"},
+                new String[]{"11月线上渠道毛利", "{\"channel\":\"线上\"}"})) {
+            var marginQuery = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
+            var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool());
+            org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
+            ReflectionTestUtils.setField(tool, "marginQuery", marginQuery);
+            ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], tool);
+            assertThat(run.json()).as(spoken[0]).containsAnyOf("不能按客户、产品或其他条件筛选", "无法按指定渠道汇总");
+            verifyNoInteractions(marginQuery);
+        }
+    }
+
+    private static com.cretas.aims.service.finance.ShippedGrossProfitChatQuery shippedQuery() {
         var query = mock(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery.class);
         var wholeFactory = com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.builder()
                 .status(com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.OK).build();
         when(query.load(anyString(), any(), any())).thenReturn(wholeFactory);
         when(query.answer(any())).thenReturn("全厂毛利 12345.67");
+        return query;
+    }
+
+    private static ToolExecutor shippedTool(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery query) {
         var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool());
         org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
         ReflectionTestUtils.setField(tool, "query", query);
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        return tool;
+    }
+
+    private record ProfitRun(String json, DashScopeClient llm) { }
+
+    /** Sends {@code input} through the stream entry with {@code tool} chosen from the group; the model's extraction reply is {@code modelArguments}. */
+    private ProfitRun profitOverStream(String input, String modelArguments, ToolExecutor tool) throws Exception {
+        Harness h = new Harness(Entry.STREAM);
+        AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
         when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
                 com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "毛利", Map.of()),
@@ -1276,8 +1334,11 @@ class StreamTurnCollectorEntryParityContractTest {
         var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
-        org.mockito.Mockito.doReturn(Map.of("startDate", "2026-11-01", "endDate", "2026-11-30", "channel", "线上"))
-                .when(h.toolDispatch).extractParametersWithLLM(anyString(), eq(input), eq(tool), anyMap());
+        // ⛔ Do not stub extractParametersWithLLM here: its early return for optional-only tools is the behaviour under test.
+        ChatCompletionResponse extraction = mock(ChatCompletionResponse.class);
+        when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
+        when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
+        when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
         String selectedToolName = tool.getToolName();
         var router = mock(com.cretas.aims.service.ToolRouterService.class);
         when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
@@ -1292,8 +1353,7 @@ class StreamTurnCollectorEntryParityContractTest {
                 .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
         h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
         IntentExecuteResponse response = h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
-        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(response)).contains("只支持全厂口径").doesNotContain("12345.67");
-        verifyNoInteractions(query);
+        return new ProfitRun(new ObjectMapper().findAndRegisterModules().writeValueAsString(response), h.dispatchLlm);
     }
 
     @Test
@@ -1860,6 +1920,8 @@ class StreamTurnCollectorEntryParityContractTest {
         PreviewTokenService previewTokens;
         final ToolRegistry toolRegistry = mock(ToolRegistry.class);
         final DashScopeClient llm = mock(DashScopeClient.class);
+        /** The model client of the real ToolDispatchService (useRealDispatch): parameter extraction talks to this one. */
+        final DashScopeClient dispatchLlm = mock(DashScopeClient.class);
         final DashScopeConfig llmConfig = mock(DashScopeConfig.class);
         final AgenticRAGRouterService rag = mock(AgenticRAGRouterService.class);
         final AnalysisRouterService analysisRouter = mock(AnalysisRouterService.class);
@@ -2114,7 +2176,7 @@ class StreamTurnCollectorEntryParityContractTest {
          */
         void useRealDispatch() {
             ToolDispatchService real = new ToolDispatchService(toolRegistry, new ObjectMapper(),
-                    mock(DashScopeClient.class),
+                    dispatchLlm,
                     mock(com.cretas.aims.service.calibration.ToolCallRedundancyService.class),
                     mock(com.cretas.aims.service.calibration.SelfCorrectionService.class),
                     mock(com.cretas.aims.service.calibration.CorrectionAgentService.class),

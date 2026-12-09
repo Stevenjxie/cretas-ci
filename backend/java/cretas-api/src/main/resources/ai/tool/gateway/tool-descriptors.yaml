@@ -1136,7 +1136,7 @@ descriptors:
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
   - toolName: "report_shipped_gross_profit"
-    description: "毛利和毛利率的默认口径：只有全厂合计的发货收入、成本、毛利和毛利率，不能按渠道、客户、产品或其他条件筛选；带这类筛选的毛利问题不要选本工具，渠道或客户筛选选销售订单明细汇总，按产品选 SKU 毛利率。净利润和利润表使用已过账利润表。"
+    description: "毛利和毛利率的默认口径：只有全厂合计的发货收入、成本、毛利和毛利率，不能按渠道、客户、产品或其他条件筛选；按产品看毛利选 SKU 毛利率，渠道、客户等维度的毛利系统暂不支持。已发货、发货口径和时间说法不是筛选条件。净利润和利润表使用已过账利润表。"
     examples: ["本月毛利", "发货毛利多少", "本月发货毛利是多少", "上月发货收入和毛利率"]
     implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool"
     provenance: EXPLICIT
@@ -1159,7 +1159,7 @@ descriptors:
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
   - toolName: "report_sheet_gross_profit"
-    description: "仅在明确指定上传的财务表或销售表时查询表内毛利，只有整张表的期间合计，不能按渠道、客户或产品筛选；一般发货毛利使用发货毛利工具。"
+    description: "仅在明确指定上传的财务表或销售表时查询表内毛利，只有整张表的期间合计，不能按渠道、客户、产品或其他条件筛选；“按上传的财务表”是本工具的数据来源，不是筛选条件。一般发货毛利使用发货毛利工具。"
     examples: ["按上传的财务表算本月毛利", "查看上传销售表的毛利"]
     implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportUploadedGrossProfitTool"
     provenance: EXPLICIT
