@@ -1403,6 +1403,8 @@ public class SseStreamingService {
      * 读工具新路径: 模型选中首批读工具时执行并返回 true; 否则不发任何事件、返回 false (调用方走旧识别)。
      * 选择阶段的任何异常都按「没选中」处理 (fail closed 到旧管线); 执行阶段的失败由统一执行入口如实返回, 不回落重跑。
      */
+    static final String READ_TOOL_PATH_MATCH_METHOD = "LLM_TOOL";
+
     private boolean streamReadToolPath(SseEmitter emitter, String factoryId, IntentExecuteRequest request,
                                        Long userId, String userRole, String userInput, long startTime,
                                        FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute)
@@ -1439,6 +1441,13 @@ public class SseStreamingService {
                 .userInput(userInput)
                 .sessionId(request.getSessionId())
                 .build();
+        // 与旧识别分支同样的三样: 轮次票据 (有才发)、飞轮记一次识别、前端进度事件; matchMethod 用独立值便于统计区分
+        String levelTicket = com.cretas.aims.client.AiLevelRequest.takeResponseTicket();
+        if (levelTicket != null) {
+            sendSseEvent(emitter, "ai_turn", Map.of("turnId", levelTicket));
+        }
+        com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(matchResult);
+        sendSseEvent(emitter, "intent_recognized", intentRecognizedEvent(intent, 1.0d, READ_TOOL_PATH_MATCH_METHOD));
         executeAndStreamResult(emitter, factoryId, request, intent, userId, userRole, startTime,
                 matchResult, factoryPackRoute, false);
         return true;

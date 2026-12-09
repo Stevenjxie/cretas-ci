@@ -33,9 +33,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -65,6 +66,9 @@ public class ReadToolPath {
     static final String CALLER = "llm.read_tool_path";
     static final String AUDIT_EVENT = "AI_READ_TOOL_PATH";
     static final int MAX_HISTORY_TURNS = 3;
+    /** 身份 / 租户类参数名 (比较前转小写并去掉下划线): 只能来自登录态, 模型填了一律不认, 也不给模型看。 */
+    private static final Set<String> IDENTITY_KEYS = Set.of("factoryid", "tenantid", "userid", "username",
+            "userrole", "role", "rolecode", "operatorid", "actorid", "departmentid");
     private static final ZoneId FACTORY_ZONE = ZoneId.of("Asia/Shanghai");
 
     /** 回落原因 (审计日志的 reason 字段; 固定事件名, 不按中文文案 grep)。 */
@@ -285,9 +289,11 @@ public class ReadToolPath {
         user.append(userInput);
         messages.add(ChatMessage.user(user.toString()));
         String slot = pathSwitch.slot();
-        Future<ChatCompletionResponse> call;
+        FutureTask<ChatCompletionResponse> call = new FutureTask<>(
+                () -> llm.chatCompletionWithTools(messages, tools, "auto", slot, CALLER));
         try {
-            call = modelPool.submit(() -> llm.chatCompletionWithTools(messages, tools, "auto", slot, CALLER));
+            // 本轮的 AI 能力等级 / 轮次票据是请求线程上的上下文, 带到模型线程上 (调用结束后还原)
+            modelPool.execute(com.cretas.aims.client.AiLevelRequest.capture(true, call));
         } catch (RejectedExecutionException busy) {
             throw new IllegalStateException("read tool path model pool is full");
         }
@@ -315,7 +321,7 @@ public class ReadToolPath {
         out.put("type", "object");
         Map<String, Object> properties = new LinkedHashMap<>();
         ReadTurnParameters.properties(schema).forEach((key, value) -> {
-            if (key instanceof String name && !ReadTurnParameters.isPagingKey(name)) {
+            if (key instanceof String name && !ReadTurnParameters.isPagingKey(name) && !isIdentityKey(name)) {
                 properties.put(name, value);
             }
         });
@@ -381,7 +387,7 @@ public class ReadToolPath {
             if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
                 continue;
             }
-            if (!properties.containsKey(key)) {
+            if (!properties.containsKey(key) || isIdentityKey(key)) {
                 return Decision.fallback(Reason.UNKNOWN_ARGUMENT);
             }
             if (ReadTurnParameters.isPagingKey(key)) {
@@ -399,7 +405,7 @@ public class ReadToolPath {
                 if (!value.isTextual() || !parsesAsDate(value.asText())) {
                     return Decision.fallback(Reason.BAD_DATE);
                 }
-            } else if (value.isTextual() && !said.contains(value.asText().trim().toLowerCase(Locale.ROOT))) {
+            } else if (value.isTextual() && !saidAsWholeToken(said, value.asText().trim().toLowerCase(Locale.ROOT))) {
                 // 名称 / 编号这类自由文本必须是用户说过的原字: 模型自己补的值不进查询
                 return Decision.fallback(Reason.UNGROUNDED_ARGUMENT);
             }
@@ -413,6 +419,46 @@ public class ReadToolPath {
             }
         }
         return Decision.selected(chosen.tool(), chosen.intent(), arguments);
+    }
+
+    static boolean isIdentityKey(String key) {
+        return key != null && IDENTITY_KEYS.contains(key.replace("_", "").toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * 取值是不是用户说过的原字, 且没有被截短: 取值以字母 / 数字开头或结尾时, 原话里紧挨着的那一侧不能还是字母 / 数字
+     * (用户说批次「A12」, 模型填「A1」不算说过; 模糊匹配的编号被截短会多查出别的批次)。
+     */
+    static boolean saidAsWholeToken(String said, String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        boolean headAlnum = asciiAlnum(value.charAt(0));
+        boolean tailAlnum = asciiAlnum(value.charAt(value.length() - 1));
+        for (int at = said.indexOf(value); at >= 0; at = said.indexOf(value, at + 1)) {
+            int end = at + value.length();
+            boolean cutBefore = headAlnum && at > 0 && asciiAlnum(said.charAt(at - 1));
+            boolean cutAfter = tailAlnum && end < said.length() && asciiAlnum(said.charAt(end));
+            if (!cutBefore && !cutAfter) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean asciiAlnum(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /** 模型填的「放宽范围」取值 (布尔真 / 枚举 ALL): 用户没说全部而模型填了就是查宽了, 记参数名供评测统计。 */
+    static List<String> wideningKeys(Map<String, Object> arguments) {
+        List<String> keys = new ArrayList<>();
+        arguments.forEach((key, value) -> {
+            if (Boolean.TRUE.equals(value) || (value instanceof String text && "ALL".equalsIgnoreCase(text))) {
+                keys.add(key);
+            }
+        });
+        return keys;
     }
 
     private static boolean isDate(String key, Map<?, ?> definition) {
@@ -441,6 +487,7 @@ public class ReadToolPath {
         line.put("tool", decision.tool() == null ? null : decision.tool().getToolName());
         line.put("intent", decision.intent() == null ? null : decision.intent().getIntentCode());
         line.put("argKeys", new ArrayList<>(decision.arguments().keySet()));
+        line.put("widening", wideningKeys(decision.arguments()));
         line.put("offeredTools", offered);
         line.put("slot", pathSwitch.slot());
         line.put("model", model);

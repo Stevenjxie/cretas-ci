@@ -407,6 +407,7 @@ class ReadToolPathEntryContractTest {
                 eq(USER), anyString(), any());
         assertThat(recognitionCalls()).as("选中后不再走旧识别").isZero();
         verify(dispatch, never()).extractParametersWithLLM(anyString(), any(), any(), anyMap());
+        assertThat(conditionCheckCalls()).as("不靠条件核对兜底的工具不多问这一次").isZero();
     }
 
     @ParameterizedTest
@@ -428,16 +429,87 @@ class ReadToolPathEntryContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/execute", "/execute/stream"})
-    @DisplayName("低库存预警: 模型选工具 (无参数) → 服务层全厂评估一次")
+    @DisplayName("低库存预警: 模型选工具 (无参数), 条件核对说没有表达不了的条件 → 服务层全厂评估一次 (阳性对照)")
     void lowStockAlertRunsThroughTheUnifiedDispatch(String endpoint) throws Exception {
         wire("on", "");
         modelAnswers(() -> call("material_low_stock_alert", "{}"));
+        conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[]}"));
 
         JsonNode result = httpTurn(endpoint, "warehouse_manager", "现在哪些原料库存不足");
 
         assertThat(result.path("intentCode").asText()).as(result.toString()).isEqualTo("MATERIAL_LOW_STOCK_ALERT");
+        assertThat(result.path("status").asText()).as(result.toString()).isNotEqualTo("NEED_MORE_INFO");
         verify(materialBatches, times(1)).assessLowStock(F, null);
+        assertThat(conditionCheckCalls()).as("这类工具每次都核对一次条件").isEqualTo(1);
         assertThat(recognitionCalls()).isZero();
+    }
+
+    // ------------------------------------------------------------------ ③b 说了条件却查宽了 (P0-3) 在新路径上照旧拒绝
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("低库存预警: 用户点了原料名, 模型仍无参数调用 → 如实说不支持按它筛选, 不查全厂")
+    void lowStockWithAConditionTheToolCannotExpressIsRefusedNotWidened(String endpoint) throws Exception {
+        wire("on", "");
+        modelAnswers(() -> call("material_low_stock_alert", "{}"));
+        conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[\"鸡胸肉\"]}"));
+
+        JsonNode result = httpTurn(endpoint, "warehouse_manager", "鸡胸肉的低库存");
+
+        assertThat(modelCalls()).as("新路径的模型被问了 (必然发生)").isEqualTo(1);
+        verify(dispatch, times(1)).executeWithTool(eq(tools.get("material_low_stock_alert")), eq(F), any(), any(),
+                eq(USER), anyString(), any());
+        assertThat(conditionCheckCalls()).as("条件核对被问了 (必然发生)").isEqualTo(1);
+        assertThat(result.path("intentCode").asText()).as(result.toString()).isEqualTo("MATERIAL_LOW_STOCK_ALERT");
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.toString()).contains("暂不支持按「鸡胸肉」筛选");
+        verify(materialBatches, never()).assessLowStock(anyString(), any());
+        assertThat(recognitionCalls()).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/execute|null", "/execute|throws", "/execute|no-call", "/execute|not-a-list", "/execute|not-json",
+            "/execute/stream|null", "/execute/stream|throws", "/execute/stream|no-call",
+            "/execute/stream|not-a-list", "/execute/stream|not-json"})
+    @DisplayName("低库存预警: 条件核对没判出来 (无响应 / 异常 / 没按要求回 / 形状不对) → 不执行查询, 如实说没能确认")
+    void lowStockIsNotRunWhenTheConditionCheckCannotDecide(String endpoint, String failure) throws Exception {
+        wire("on", "");
+        modelAnswers(() -> call("material_low_stock_alert", "{}"));
+        conditionCheckAnswers(() -> switch (failure) {
+            case "null" -> null;
+            case "throws" -> throw new IllegalStateException("model down");
+            case "no-call" -> new ChatCompletionResponse();
+            case "not-a-list" -> call("extract_parameters", "{\"unsupportedConditions\":\"鸡胸肉\"}");
+            default -> call("extract_parameters", "not-json");
+        });
+
+        JsonNode result = httpTurn(endpoint, "warehouse_manager", "鸡胸肉的低库存");
+
+        assertThat(conditionCheckCalls()).as("条件核对被问了 (必然发生)").isEqualTo(1);
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.toString()).contains(ToolDispatchService.UNSUPPORTED_CHECK_UNAVAILABLE);
+        verify(materialBatches, never()).assessLowStock(anyString(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("质检统计: 用户点了车间, 模型只填了周期 → 如实说不支持按车间筛选, 工具不执行")
+    void qualityStatsWithAConditionTheToolCannotExpressIsRefused(String endpoint) throws Exception {
+        wire("on", "");
+        modelAnswers(() -> call("quality_stats_query", "{\"period\":\"week\"}"));
+        conditionCheckAnswers(() -> call("extract_parameters",
+                "{\"period\":\"week\",\"unsupportedConditions\":[\"冻品车间\"]}"));
+        ToolExecutor qualityStats = tools.get("quality_stats_query");
+
+        JsonNode result = httpTurn(endpoint, "quality_inspector", "冻品车间本周质检合格率");
+
+        verify(dispatch, times(1)).executeWithTool(eq(qualityStats), eq(F), any(), any(),
+                eq(USER), anyString(), any());
+        assertThat(conditionCheckCalls()).isEqualTo(1);
+        assertThat(result.path("intentCode").asText()).as(result.toString()).isEqualTo("QUALITY_STATS");
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.toString()).contains("暂不支持按「冻品车间」筛选");
     }
 
     @Test
@@ -508,6 +580,17 @@ class ReadToolPathEntryContractTest {
         org.mockito.Mockito.reset(pathModel);
         when(pathModel.chatCompletionWithTools(anyList(), anyList(), any(), any(), any()))
                 .thenAnswer(inv -> answer.get());
+    }
+
+    /** 统一执行入口里「用户有没有提本工具表达不了的条件」那一次模型调用 (与旧抽参同一个客户端)。 */
+    private void conditionCheckAnswers(Supplier<ChatCompletionResponse> answer) {
+        when(legacyExtractionModel.chatWithTools(anyString(), anyString(), anyList(), any()))
+                .thenAnswer(inv -> answer.get());
+    }
+
+    private long conditionCheckCalls() {
+        return org.mockito.Mockito.mockingDetails(legacyExtractionModel).getInvocations().stream()
+                .filter(i -> "chatWithTools".equals(i.getMethod().getName())).count();
     }
 
     private long modelCalls() {

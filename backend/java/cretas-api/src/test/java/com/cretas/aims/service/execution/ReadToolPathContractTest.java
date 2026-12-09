@@ -373,6 +373,45 @@ class ReadToolPathContractTest {
     }
 
     @Test
+    @DisplayName("编号被模型截短 (用户说 A12, 模型填 A1) 不算用户说过 → 回落; 原样填 A12 → 选中")
+    void truncatedIdentifierIsNotWhatTheUserSaid() {
+        modelAnswers(call("material_batch_query", "{\"queryScope\":\"FILTERED\",\"batchNumber\":\"A1\"}"));
+        ReadToolPath.Decision cut = decide(path("on", ""), "查一下批次A12的原料");
+        assertThat(cut.selected()).isFalse();
+        assertThat(cut.reason()).isEqualTo(ReadToolPath.Reason.UNGROUNDED_ARGUMENT);
+
+        org.mockito.Mockito.reset(llm);
+        modelAnswers(call("material_batch_query", "{\"queryScope\":\"FILTERED\",\"batchNumber\":\"A12\"}"));
+        ReadToolPath.Decision whole = decide(path("on", ""), "查一下批次A12的原料");
+        assertThat(whole.selected()).as("阳性对照").isTrue();
+        assertThat(whole.arguments()).containsEntry("batchNumber", "A12");
+
+        assertThat(ReadToolPath.saidAsWholeToken("批次 mb-2026-12 的库存", "2026-1")).isFalse();
+        assertThat(ReadToolPath.saidAsWholeToken("批次 mb-2026-12 的库存", "mb-2026-12")).isTrue();
+        assertThat(ReadToolPath.saidAsWholeToken("牛前腱的批次", "牛前")).as("中文名称没有词边界, 仍按原字包含").isTrue();
+    }
+
+    @Test
+    @DisplayName("身份 / 租户类参数名不给模型看也不认模型填的值; 首批工具的 schema 里现在一个都没有")
+    void identityKeysNeverComeFromTheModel() {
+        for (String key : List.of("factoryId", "factory_id", "userId", "userRole", "role", "tenantId", "username")) {
+            assertThat(ReadToolPath.isIdentityKey(key)).as(key).isTrue();
+        }
+        assertThat(ReadToolPath.isIdentityKey("materialName")).isFalse();
+        Map<String, Object> withIdentity = Map.of("type", "object", "properties",
+                Map.of("factoryId", Map.of("type", "string"), "keyword", Map.of("type", "string")));
+        assertThat(String.valueOf(((Map<?, ?>) ReadToolPath.modelSchema(withIdentity).get("properties")).keySet()))
+                .isEqualTo("[keyword]");
+        for (String toolName : ReadToolPathCatalog.FIRST_BATCH.keySet()) {
+            Map<?, ?> declared = ReadTurnParameters.properties(tools.get(toolName).getParametersSchema());
+            assertThat(declared.isEmpty()).as(toolName + " 的参数读到了 (阳性对照)").isFalse();
+            for (Object key : declared.keySet()) {
+                assertThat(ReadToolPath.isIdentityKey(String.valueOf(key))).as(toolName + "." + key).isFalse();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("模型没调用函数 (直接回了一段话) / 一次调了两个函数 → 回落, 模型自己写的答案不给用户")
     void freeTextOrMultipleCallsFallBack() {
         ChatCompletionResponse.Message message = new ChatCompletionResponse.Message();
@@ -498,6 +537,10 @@ class ReadToolPathContractTest {
         assertThat(selected.path("intent").asText()).isEqualTo("MATERIAL_BATCH_QUERY");
         assertThat(mapper.convertValue(selected.path("argKeys"), List.class))
                 .containsExactlyInAnyOrder("queryScope", "materialName");
+        assertThat(selected.path("widening").isArray()).isTrue();
+        assertThat(selected.path("widening")).as("FILTERED 不是放宽").isEmpty();
+        assertThat(ReadToolPath.wideningKeys(Map.of("listAll", true, "queryScope", "ALL", "keyword", "永辉",
+                "includeDetails", false))).containsExactlyInAnyOrder("listAll", "queryScope");
         assertThat(selected.path("offeredTools").asInt()).isEqualTo(5);
         assertThat(selected.path("slot").asText()).isEqualTo("chat");
         assertThat(selected.path("model").asText()).isEqualTo("model-under-test");
