@@ -289,6 +289,21 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         assertThat(available(F, legacy)).as("旧锚那一行不动").isEqualByComparingTo("6");
     }
 
+    @Test
+    void deletedCurrentAnchorAndLiteralPrefixAreScopedToItsFactory() {
+        String prefix = "T_%" + UUID.randomUUID().toString().replace("-", "").substring(0, 5);
+        String live = plan(F, prefix);
+        String deleted = plan(F, prefix + "-X");
+        String wildcardLookalike = plan(F, prefix.replace('_', 'A').replace('%', 'B') + "-Y");
+        String otherFactory = plan(F2, prefix + "-Z");
+        jdbc.update("UPDATE production_plans SET deleted_at = NOW() WHERE id IN (?, ?, ?)",
+                deleted, wildcardLookalike, otherFactory);
+        assertThat(plans.findDeletedIdsByFactoryAndLiteralPrefix(F, prefix)).containsExactly(deleted);
+        assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix))
+                .extracting(ProductionPlan::getId).containsExactly(live);
+        assertThat(ClerkSemiAnchors.owner(plans, F, ClerkSemiAnchors.current(deleted, "P1")).resolved()).isFalse();
+    }
+
     /** 跨厂: 别的厂有同前缀的计划和同名旧锚, 不影响本厂的认定, 也领不到对方的行。 */
     @Test
     void samePrefixInAnotherFactoryDoesNotInterfere() {
