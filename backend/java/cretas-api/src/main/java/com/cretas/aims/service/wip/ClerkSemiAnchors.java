@@ -246,8 +246,7 @@ public final class ClerkSemiAnchors {
                 }
             }
             // 任何新锚只要也能表示为旧锚，都必须排除别的旧写入者，包括长度略大于八位的计划。
-            String oldPrefix = PREFIX + head8(exact.getId()) + "-";
-            if (anchor.startsWith(oldPrefix) && (anchor.length() - oldPrefix.length() <= 8 || legacyShaped)) {
+            if (matchesCurrentAnchor(anchor, head8(exact.getId()))) {
                 List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, head8(exact.getId()));
                 if (writers == null || writers.size() > 1
                         || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {
