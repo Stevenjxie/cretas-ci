@@ -4749,22 +4749,15 @@ public class SalesServiceImpl implements SalesService {
 
     @Override
     public PageResponse<FinishedGoodsBatch> getFinishedGoodsBatches(String factoryId, int page, int size) {
-        PageRequest pageRequest = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        PageRequest pageRequest = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         Page<FinishedGoodsBatch> result = finishedGoodsBatchRepository.findByFactoryIdOrderByCreatedAtDesc(factoryId, pageRequest);
         return PageResponse.of(result.getContent(), page, size, result.getTotalElements());
     }
 
     @Override
     public FinishedGoodsBatch getFinishedGoodsBatchById(String factoryId, String batchId) {
-        // Issue #786 follow-up to #761: single-item lookup (replaces FE list-filter fallback).
-        // Mirror getSalesOrderById factory-isolation pattern (line 234-242).
-        FinishedGoodsBatch batch = finishedGoodsBatchRepository.findById(batchId)
-                .orElseThrow(() -> new ResourceNotFoundException("成品批次不存在"));
-        if (!batch.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该成品批次")
-                    .withHint("当前成品批次不属于该工厂, 无法访问");
-        }
-        return batch;
+        return finishedGoodsBatchRepository.findByIdAndFactoryId(batchId, factoryId)
+                .orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.text("finishedGoods.notFound")));
     }
 
     @Override
@@ -4773,7 +4766,7 @@ public class SalesServiceImpl implements SalesService {
             String factoryId, String batchId) {
         // 别厂的成品批次与不存在的批次给同一个 404, 不暴露「这个编号在别的工厂存在」。
         if (!finishedGoodsBatchRepository.existsByIdAndFactoryId(batchId, factoryId)) {
-            throw new ResourceNotFoundException("成品批次不存在");
+            throw new ResourceNotFoundException(ErrorMessages.text("finishedGoods.notFound"));
         }
         return finishedGoodsAdjustmentLogRepository.findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc(factoryId, batchId);
     }
@@ -4884,7 +4877,7 @@ public class SalesServiceImpl implements SalesService {
             String factoryId, String batchId,
             com.cretas.aims.dto.inventory.EditFinishedGoodsRequest request,
             Long operatorId) {
-        // F12: isolation check first — getFinishedGoodsBatchById does the 403 guard
+        // F12: isolation check first.
         FinishedGoodsBatch batch = getFinishedGoodsBatchById(factoryId, batchId);
 
         // ⛔ producedQuantity and unit are intentionally NOT touched here
@@ -4976,11 +4969,7 @@ public class SalesServiceImpl implements SalesService {
         // Reversal locks settlement → finished batch. Recall locks recall/production rows → finished batch.
         // Void starts with the shared batch lock and reads settlements without taking a settlement lock.
         FinishedGoodsBatch batch = finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
-                .orElseThrow(() -> {
-                    // Retain the existing 403 for a foreign batch and 404 for a missing batch.
-                    getFinishedGoodsBatchById(factoryId, batchId);
-                    return new ResourceNotFoundException("成品批次不存在");
-                });
+                .orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.text("finishedGoods.notFound")));
         if (isReferencedByActiveInterimSettlement(batch)) {
             throw new BusinessException(409, ErrorMessages.text("finishedGoods.voidInterimActive"))
                     .withCode("FG_VOID_INTERIM_SETTLEMENT_ACTIVE")
@@ -5515,7 +5504,7 @@ public class SalesServiceImpl implements SalesService {
                     : "（另有 " + heldBatchesSkipped.size() + " 个批次因质检、CCP 偏离或召回扣留已跳过："
                             + String.join("、", heldBatchesSkipped) + "）";
             throw new BusinessException(String.format("成品库存不足: 产品=%s, 仓库=%s, 缺少数量=%s%s%s",
-                item.getProductTypeId(), warehouseDisplay, remaining.toPlainString(), expiredNote, heldNote))
+                finishedGoodsShortageLabel(factoryId, item.getProductName(), item.getProductTypeId()), warehouseDisplay, remaining.toPlainString(), expiredNote, heldNote))
                 .withHint((prestockedCustomerStock
                         ? "请先完成该订单的客户已有库存预留，再按预留数量发货"
                         : "请检查 " + warehouseDisplay + " 的成品库存, 或先完成生产入库后再发货")
@@ -5523,6 +5512,18 @@ public class SalesServiceImpl implements SalesService {
                         : "；被扣留的批次需先到「质量管理」处理扣留后才能发货"))
                 .withHintTarget("生产计划");
         }
+    }
+
+    private String finishedGoodsShortageLabel(String factoryId, String name, String productTypeId) {
+        if (name != null && !name.isBlank()) return name;
+        if (productTypeId != null && !productTypeId.isBlank() && productTypeRepository != null) {
+            ProductType product = productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId).orElse(null);
+            if (product != null) {
+                if (product.getName() != null && !product.getName().isBlank()) return product.getName();
+                if (product.getCode() != null && !product.getCode().isBlank()) return product.getCode();
+            }
+        }
+        return ErrorMessages.text("finishedGoods.unnamedProduct");
     }
 
     /** 发货扣减前的扣留检查 (可售状态 + 本厂批次及血缘上游的 CCP / 召回 / 质检扣留)。调用方须先锁定成品行。 */
