@@ -463,7 +463,7 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
     }
 
     private static BigDecimal scaleQuantity(BigDecimal v) {
-        return v != null ? v.setScale(6, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        return v != null ? v.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
     }
 
     private static boolean hasMoreThanDecimals(BigDecimal value, int scale) {

@@ -27,7 +27,7 @@ public class CreateWastageReportRequest {
     private String rawMaterialTypeId;
 
     @NotNull(message = "报损数量不能为空")
-    @DecimalMin(value = "0.000001", message = "报损数量必须大于0")
+    @DecimalMin(value = "0.0001", message = "报损数量必须大于0")
     private BigDecimal wastageQty;
 
     @NotNull(message = "报损原因不能为空")
