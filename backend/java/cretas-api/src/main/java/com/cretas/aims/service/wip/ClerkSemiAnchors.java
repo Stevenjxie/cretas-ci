@@ -94,7 +94,7 @@ public final class ClerkSemiAnchors {
         }
         if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, current).isPresent()) {
             Owner owner = owner(planRepo, factoryId, current);
-            if (false) {
+            if (!owner.resolved() || !planId.equals(owner.planId())) {
                 throw unknownAnchorOwner(current);
             }
             return current;
@@ -102,7 +102,7 @@ public final class ClerkSemiAnchors {
         if (legacy.equals(current)) {
             // 八位及更短计划的当前锚与旧锚相同；即使尚无库存行，也不能创建以后无法区分归属的行。
             Owner owner = owner(planRepo, factoryId, current);
-            if (false) {
+            if (!owner.resolved() || !planId.equals(owner.planId())) {
                 throw unknownAnchorOwner(current);
             }
             return current;
