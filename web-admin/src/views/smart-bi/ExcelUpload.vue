@@ -42,7 +42,7 @@ import {
 import { KPICard, AIInsightPanel } from '@/components/smartbi';
 import { usePermissionStore } from '@/store/modules/permission';
 import echarts from '@/utils/echarts';
-import { PRICE_MASKED_TEXT, previewCell } from './analysis/priceMask';
+import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
 const router = useRouter();
 const rootRef = ref<HTMLDivElement>();

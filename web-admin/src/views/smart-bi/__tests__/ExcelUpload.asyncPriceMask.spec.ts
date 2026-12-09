@@ -37,7 +37,7 @@ vi.mock('@/components/smartbi', () => ({
 }));
 
 import ExcelUpload from '../ExcelUpload.vue';
-import { PRICE_MASKED_TEXT } from '../analysis/priceMask';
+import { PRICE_MASKED_TEXT } from '@/utils/priceMask';
 
 // ── element-plus 桩 ────────────────────────────────────────────────
 // el-table 把 :data 交给子 column, el-table-column 渲染 header slot +
