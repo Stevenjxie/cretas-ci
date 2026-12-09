@@ -39,7 +39,7 @@ public class SupplierDTO {
     private String paymentTerms;
     private Integer deliveryDays;
     private BigDecimal creditLimit;
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP)
     private BigDecimal currentBalance;
     // 评级信息
     private Integer rating;

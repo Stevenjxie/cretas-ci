@@ -31,6 +31,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
 class ReceivableItemsRepositoryQueryValidationTest extends TradeJpaQueryTestSupport {
 
+    @Test
+    void ledgerAmountsUseStrictFinanceVisibility() throws Exception {
+        for (String field : List.of("amount", "balanceAfter", "settledAmount", "outstandingAmount")) {
+            assertThat(ArApTransaction.class.getDeclaredField(field)
+                    .getAnnotation(com.cretas.aims.security.PriceSensitive.class).permission())
+                    .isEqualTo(com.cretas.aims.security.PriceSensitive.AR_AP_FINANCE);
+        }
+    }
+
     private static final String F = "IT-AR-ITEMS";
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 18);
     @Autowired private ArApTransactionRepository repo;

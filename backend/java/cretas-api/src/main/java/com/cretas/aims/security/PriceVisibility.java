@@ -36,6 +36,8 @@ public class PriceVisibility {
 
     /** 采购 / 销售 / 财务读走配置判定, 其它权限码照常 hasPermission。 */
     private boolean check(User user, String code) {
+        if (PriceSensitive.AR_AP.equals(code)) return canViewArApAmounts(user, true);
+        if (PriceSensitive.AR_AP_FINANCE.equals(code)) return canViewArApAmounts(user, false);
         if (PriceSensitive.PURCHASE_PRICE.equals(code) || PriceSensitive.PURCHASE.equals(code)) {
             return permissionService.hasPermission(user, "procurement:purchase_price:view");
         }
@@ -94,12 +96,11 @@ public class PriceVisibility {
      * balance views. Finance ledgers and reports still require current finance read access.
      */
     boolean canViewArApAmounts(User user, boolean counterpartyView) {
-        if (!canView(user, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)) {
-            return false;
-        }
+        if (user == null) return false;
         try {
-            return permissionService.hasFreshFinanceRead(user) || (counterpartyView
-                    && permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION));
+            return counterpartyView
+                    ? permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
+                    : permissionService.hasFreshFinanceRead(user);
         } catch (RuntimeException error) {
             log.warn("PriceVisibility: AR/AP finance access check failed for userId={}, masking", user.getId(), error);
             return false;
