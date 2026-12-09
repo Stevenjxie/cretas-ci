@@ -11,7 +11,7 @@ Production is deployed only from a clean worktree whose `HEAD == origin/main`. T
 
 Routine releases are not gated on asking: once verification is green, deploy (`.claude/rules/standing-authorization-and-visual-acceptance.md`). Not asking does not mean not verifying: every criterion below still applies.
 
-Where LIUSHANMEN/YOLO screening, training and target tests run (local Windows/RTX only, never Mac mini) is governed by `AGENTS.md` § "LIUSHANMEN VisionLab 本地主机计算规则"; this skill does not restate it.
+Where LIUSHANMEN/YOLO screening, training and target tests run (local Windows/RTX only, never Mac mini) is governed by `docs/agent-rules/workflow.md` § "LIUSHANMEN VisionLab"; this skill does not restate it.
 
 ## Environment
 
@@ -106,7 +106,7 @@ These keep all backup, blue-green, atomic-swap, health, rollback, no-op and hash
 
 ## Merge Channel
 
-PR vs fastlane (`publish-main-fastlane.sh`) is decided by the channel table in `.claude/rules/worktree-and-main-only-deploy.md` and the fastlane rule in `AGENTS.md` (开发流程去浪费 §6); run it with `--dry-run` first and read `FASTLANE_READY` versus `FASTLANE REJECTED: <reason>`. Merged and deployed are two separate states: verify each.
+PR vs fastlane (`publish-main-fastlane.sh`) is decided by the channel table in `.claude/rules/worktree-and-main-only-deploy.md` and the fastlane rule in `docs/agent-rules/gates.md` (第 8 条); run it with `--dry-run` first and read `FASTLANE_READY` versus `FASTLANE REJECTED: <reason>`. Merged and deployed are two separate states: verify each.
 
 ## Verification Scope
 
