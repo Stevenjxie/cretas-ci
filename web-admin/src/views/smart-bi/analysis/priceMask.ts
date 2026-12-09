@@ -53,6 +53,38 @@ export function statCount(value: number | null | undefined): string {
   return value == null || !Number.isFinite(value) ? MISSING_STAT : String(value);
 }
 
+export interface YoYChartRow {
+  period: string;
+  current: number;
+  lastYearSame: number;
+  yoyGrowth: number;
+}
+
+interface YoYItemLike {
+  label: string;
+  currentValue: number | null;
+  previousValue: number | null;
+  yoyGrowth: number | null;
+  masked?: boolean;
+}
+
+/** 同比图只画有真实数值的行; 按权限不显示的行不进图 (不画成 0)。 */
+export function yoyChartRows(comparison: YoYItemLike[]): YoYChartRow[] {
+  return comparison
+    .filter(item => !item.masked && item.currentValue != null && item.previousValue != null)
+    .map(item => ({
+      period: item.label,
+      current: item.currentValue as number,
+      lastYearSame: item.previousValue as number,
+      yoyGrowth: item.yoyGrowth ?? 0,
+    }));
+}
+
+/** 按权限不显示的同比行 (只列名称)。 */
+export function yoyMaskedLabels(comparison: YoYItemLike[]): string[] {
+  return comparison.filter(item => item.masked).map(item => item.label);
+}
+
 export function withoutMaskedFields(fields: string[], maskedColumns: Iterable<string>): string[] {
   const masked = new Set(maskedColumns);
   return masked.size ? fields.filter(field => !masked.has(field)) : fields;

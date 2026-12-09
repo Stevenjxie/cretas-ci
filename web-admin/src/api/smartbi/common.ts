@@ -761,10 +761,12 @@ export interface CrossSheetResult {
  */
 export interface YoYComparisonItem {
   label: string;
-  currentValue: number;
-  previousValue: number;
+  /** B150: null + masked 表示按价格权限不显示, 不是 0。 */
+  currentValue: number | null;
+  previousValue: number | null;
   yoyGrowth: number | null;
   category: string;
+  masked?: boolean;
 }
 
 export interface YoYResult {
@@ -774,8 +776,9 @@ export interface YoYResult {
   currentPeriod?: string;
   comparePeriod?: string;
   comparison: YoYComparisonItem[];
-  summary?: Record<string, number>;
+  summary?: Record<string, number | null>;
   error?: string;
+  priceRestricted?: boolean;
 }
 
 /**
