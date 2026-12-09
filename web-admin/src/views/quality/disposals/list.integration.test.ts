@@ -1,6 +1,8 @@
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import DisposalList from './list.vue';
 import { getUploadUrl, putFileWithProgress } from '@/api/attachment';
 
@@ -40,6 +42,12 @@ vi.mock('element-plus', async () => {
 });
 
 describe('disposal finished-goods selector wiring', () => {
+  it('keeps six decimal input precision for raw materials and two for finished goods', () => {
+    const source = readFileSync(resolve(__dirname, 'list.vue'), 'utf8');
+    const input = source.slice(source.indexOf('v-model="disposalForm.quantity"'));
+    expect(input.slice(0, input.indexOf('/>'))).toContain(":precision=\"disposalForm.targetType === 'FINISHED' ? 2 : 6\"");
+    expect(input.slice(0, input.indexOf('/>'))).toContain(":min=\"disposalForm.targetType === 'FINISHED' ? 0.01 : 0.000001\"");
+  });
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
@@ -103,6 +111,14 @@ describe('disposal finished-goods selector wiring', () => {
     vm.disposalForm.batchId = 'RAW-A';
     expect(vm.selectedBatchMax).toBe(10);
     expect(post).not.toHaveBeenCalled();
+    vm.disposalForm.reasonCategory = '损坏';
+    vm.disposalForm.quantity = 0.814123;
+    vm.disposalForm.reason = '破损';
+    vm.disposalForm.evidenceImages = 'https://example.test/evidence.jpg';
+    await vm.submitDisposal();
+    expect(post).toHaveBeenCalledWith('/F006/disposal-records', expect.objectContaining({
+      materialBatchId: 'RAW-A', disposalQuantity: 0.814123,
+    }));
   });
 
   it('customer-owned returned goods need customer confirmation and may be handed back', async () => {

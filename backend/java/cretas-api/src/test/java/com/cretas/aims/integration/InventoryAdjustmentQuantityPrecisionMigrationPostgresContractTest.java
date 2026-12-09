@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * B518 / INV-PRECISION-1204: V20261204_01 on real PostgreSQL.
+ * B518 / INV-PRECISION-1204: V20261210_01 on real PostgreSQL.
  * (a) widening the legacy numeric(10,2)/(12,4)/(12,2) quantity columns to numeric(18,6) keeps every
  *     existing value (read before == read after, compareTo), including the numeric(10,2) maximum;
  * (b) after the migration a six-decimal quantity is written and read back without rounding,
@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class InventoryAdjustmentQuantityPrecisionMigrationPostgresContractTest {
 
-    private static final String MIGRATION = "db/flyway/V20261204_01__inventory_adjustment_quantity_precision.sql";
+    private static final String MIGRATION = "db/flyway/V20261210_01__inventory_adjustment_quantity_precision.sql";
     private static final String[] ADJ_COLUMNS = {"adjustment_quantity", "quantity_before", "quantity_after"};
 
     @Test
@@ -43,7 +43,7 @@ class InventoryAdjustmentQuantityPrecisionMigrationPostgresContractTest {
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
             statement.execute("SET search_path TO " + schema);
-            // Legacy column types as they exist in production before V20261204_01.
+            // Legacy column types as they exist before V20261210_01.
             statement.execute("CREATE TABLE material_batch_adjustments (id VARCHAR(191) PRIMARY KEY,"
                     + " adjustment_quantity NUMERIC(10,2) NOT NULL, quantity_before NUMERIC(10,2) NOT NULL,"
                     + " quantity_after NUMERIC(10,2) NOT NULL)");
@@ -56,8 +56,8 @@ class InventoryAdjustmentQuantityPrecisionMigrationPostgresContractTest {
                     + " ('legacy-1', 0.81, 1.23, 2.04), ('legacy-neg', -0.81, 1.63, 0.82),"
                     + " ('legacy-max', 99999999.99, 0.00, 99999999.99)");
             statement.execute("INSERT INTO factory_stocktake_items VALUES (1, 12.3456, 12.0001, -0.3455), (2, 5, NULL, NULL)");
-            statement.execute("INSERT INTO wastage_reports VALUES ('W-1', 0.8141)");
-            statement.execute("INSERT INTO disposal_records VALUES (1, 1234567890.12)");
+            statement.execute("INSERT INTO wastage_reports VALUES ('W-1', 0.8141), ('W-2', 0.0001)");
+            statement.execute("INSERT INTO disposal_records VALUES (1, 1234567890.12), (2, 0.01)");
 
             // Negative control: the legacy column rounds a six-decimal write to two decimals.
             insertAdjustment(connection, "pre-six", new BigDecimal("0.814123"));

@@ -315,8 +315,8 @@ class QcSampleConsumptionPostgresContractTest {
         insert("material_batch_adjustments", cols("id", "legacy-audit", "adjustment_quantity", new BigDecimal("0.81"),
                 "quantity_before", new BigDecimal("1.23"), "quantity_after", new BigDecimal("2.04")));
         Flyway.configure().dataSource(dataSource).schemas(SCHEMA).defaultSchema(SCHEMA)
-                .locations("classpath:db/flyway").baselineOnMigrate(true).baselineVersion("20261204.00")
-                .target("20261204.01").load().migrate();
+                .locations("classpath:db/flyway").baselineOnMigrate(true).baselineVersion("20261210.00")
+                .target("20261210.01").load().migrate();
         assertThat(quantityColumnTypes()).hasSize(9).containsOnly("18,6");
         assertAuditQuantities("0.810000", "1.230000", "2.040000");
     }
@@ -458,6 +458,61 @@ class QcSampleConsumptionPostgresContractTest {
     }
 
     @Test
+    void historicalConfirmedTransferWithoutConsumptionKeepsBothLedgerColumns() {
+        LocalDate day = LocalDate.of(2026, 8, 11);
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg",
+                "tax_treatment", "TAXABLE"));
+        insert("accounting_periods", cols("id", "PERIOD-OLD", "factory_id", FACTORY, "year", 2026,
+                "month", 7, "status", "CLOSED"));
+        insert("inventory_ledger_snapshots", cols("id", "SNAP-OLD", "factory_id", FACTORY, "material_type_id", "M1",
+                "accounting_period_id", "PERIOD-OLD", "snapshot_type", "PERIOD_CLOSE", "closing_qty", BigDecimal.TEN));
+        material("RAW-OLD", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        material("RAW-TARGET", FACTORY, "RAW", "2", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='RAW-OLD'", day.minusDays(1));
+        outside.update("UPDATE material_batches SET inbound_date=? WHERE id='RAW-TARGET'", day);
+        insert("internal_transfers", cols("id", "INV-OLD", "transfer_number", "INV-OLD", "status", "CONFIRMED",
+                "transfer_type", "WAREHOUSE_TO_WAREHOUSE", "source_factory_id", FACTORY, "target_factory_id", FACTORY,
+                "source_warehouse_id", "FROM-WH", "target_warehouse_id", "TO-WH", "transfer_date", day,
+                "vflag", "UNCREATED"));
+        insert("internal_transfer_items", cols("transfer_id", "INV-OLD", "item_type", "RAW_MATERIAL",
+                "material_type_id", "M1", "quantity", new BigDecimal("2"), "unit", "kg",
+                "source_batch_id", "RAW-OLD", "target_batch_id", "RAW-TARGET"));
+        var line = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(line.getTransferInQty()).isEqualByComparingTo("2");
+        assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD", "material_type_id", "M1",
+                "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("2"), "consumed_at", day.atTime(12, 0),
+                "notes", "调拨出库 INV-OLD"));
+        var traced = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(traced.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(traced.getClosingQty()).isEqualByComparingTo("10");
+        outside.update("DELETE FROM material_consumptions WHERE source_type='TRANSFER_OUT'");
+        outside.update("UPDATE internal_transfer_items SET item_type='PACKAGING_MATERIAL' WHERE transfer_id='INV-OLD'");
+        material("DELETED-RAW", FACTORY, "RAW", "1", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET deleted_at=? WHERE id='DELETED-RAW'", java.time.LocalDateTime.now());
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "DELETED-RAW", "material_type_id", "M1",
+                "source_type", "TRANSFER_OUT", "quantity", BigDecimal.ONE, "consumed_at", day.atTime(12, 0),
+                "notes", "调拨出库 INV-OLD"));
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD", "material_type_id", "M1",
+                "source_type", "TRANSFER_OUT", "quantity", BigDecimal.ONE, "consumed_at", day.atTime(12, 0),
+                "notes", "调拨出库 INV-OLD"));
+        var packaging = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(packaging.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(packaging.getClosingQty()).isEqualByComparingTo("10");
+        LocalDate later = LocalDate.of(2026, 8, 15);
+        outside.update("DELETE FROM material_consumptions WHERE source_type='TRANSFER_OUT'");
+        outside.update("UPDATE internal_transfers SET transfer_date=?, shipped_at=? WHERE id='INV-OLD'",
+                day, later.atTime(12, 0));
+        outside.update("UPDATE material_batches SET inbound_date=? WHERE id='RAW-TARGET'", later);
+        var backdated = ledger.getLedger(FACTORY, later, later, "M1").get(0);
+        assertThat(backdated.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(backdated.getTransferInQty()).isEqualByComparingTo("2");
+        assertThat(backdated.getClosingQty()).isEqualByComparingTo("10");
+    }
+
+    @Test
     void sameFactoryTransferNetZeroAndProductionConsumptionStillCounts() {
         LocalDate today = LocalDate.now();
         LocalDate previousMonth = today.minusMonths(1);
@@ -469,7 +524,7 @@ class QcSampleConsumptionPostgresContractTest {
                 "accounting_period_id", "PERIOD-INV", "snapshot_type", "PERIOD_CLOSE", "closing_qty", BigDecimal.TEN,
                 "closing_amount", new BigDecimal("100")));
         material("RAW-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
-        outside.update("UPDATE material_batches SET warehouse_id='FROM-WH', inbound_date=? WHERE id='RAW-1'", today.minusDays(1));
+        outside.update("UPDATE material_batches SET warehouse_id='FROM-WH', inbound_date=? WHERE id='RAW-1'", today.minusDays(2));
         insert("internal_transfers", cols("id", "INV-TRANSFER", "transfer_number", "INV-TRANSFER", "status", "APPROVED",
                 "transfer_type", "WAREHOUSE_TO_WAREHOUSE", "source_factory_id", FACTORY, "target_factory_id", FACTORY,
                 "source_warehouse_id", "FROM-WH", "target_warehouse_id", "TO-WH", "transfer_date", today,
@@ -501,8 +556,10 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(decimal("SELECT quantity FROM material_consumptions WHERE source_type='ADJUSTMENT'"))
                 .isEqualByComparingTo("0.10");
         consumption(FACTORY, BATCH, "RAW-1", "0.025");
-        outside.update("UPDATE material_consumptions SET source_type=NULL, consumed_at=consumption_time "
-                + "WHERE production_batch_id=? AND quantity=0.025", BATCH);
+        outside.update("UPDATE material_consumptions SET source_type=NULL, consumed_at=? "
+                + "WHERE production_batch_id=? AND quantity=0.025", today.atTime(23, 59, 59, 500_000_000), BATCH);
+        // The legacy consumption record represents a posted issue, not just an audit row.
+        outside.update("UPDATE material_batches SET used_quantity=used_quantity+0.025 WHERE id='RAW-1'");
         var consumed = ledger.getLedger(FACTORY, today, today, "M1").get(0);
         assertThat(consumed.getOutboundProductionQty()).isEqualByComparingTo("0.125");
         assertThat(consumed.getClosingQty()).isEqualByComparingTo("9.875");
@@ -510,6 +567,45 @@ class QcSampleConsumptionPostgresContractTest {
         var withoutSnapshot = ledger.getLedger(FACTORY, today, today, "M1").get(0);
         assertThat(withoutSnapshot.getOpeningQty()).isEqualByComparingTo("10");
         assertThat(withoutSnapshot.getClosingQty()).isEqualByComparingTo("9.875");
+        assertThat(withoutSnapshot.getTransferOutQty()).isEqualByComparingTo("0.814");
+        assertThat(withoutSnapshot.getOutboundProductionQty()).isEqualByComparingTo("0.125");
+        assertThat(withoutSnapshot.getClosingQty()).isEqualByComparingTo(
+                decimal("SELECT sum(receipt_quantity-used_quantity) FROM material_batches"));
+        // Both dispatch and production consumption occur after the requested opening date.
+        var laterMovements = ledger.getLedger(FACTORY, today.minusDays(1), today, "M1").get(0);
+        assertThat(laterMovements.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(laterMovements.getTransferOutQty()).isEqualByComparingTo("0.814");
+        assertThat(laterMovements.getOutboundProductionQty()).isEqualByComparingTo("0.125");
+        assertThat(laterMovements.getClosingQty()).isEqualByComparingTo("9.875");
+        outside.update("UPDATE material_consumptions SET material_type_id=NULL WHERE source_type='TRANSFER_OUT'");
+        var legacyNullMaterial = ledger.getLedger(FACTORY, today, today, "M1").get(0);
+        assertThat(legacyNullMaterial.getTransferOutQty()).isEqualByComparingTo("0.814");
+        assertThat(legacyNullMaterial.getClosingQty()).isEqualByComparingTo("9.875");
+        outside.update("UPDATE material_consumptions SET material_type_id='M1' WHERE source_type='TRANSFER_OUT'");
+
+        // No snapshot: the current balance includes later sample and adjustment movements too.
+        View sample = register("ledger-sample", StockType.MATERIAL_BATCH, "RAW-1", "0.250001", "kg");
+        service.confirm(FACTORY, sample.id(), Disposition.DESTROYED, OPERATOR);
+        BigDecimal beforeAdjustment = decimal("SELECT receipt_quantity FROM material_batches WHERE id='RAW-1'");
+        outside.update("UPDATE material_batches SET receipt_quantity=receipt_quantity-0.5, reserved_quantity=0.1 WHERE id='RAW-1'");
+        insert("material_batch_adjustments", cols("id", "INV-ADJ", "material_batch_id", "RAW-1",
+                "adjustment_type", "loss", "adjustment_quantity", new BigDecimal("0.5"),
+                "quantity_before", beforeAdjustment, "quantity_after", beforeAdjustment.subtract(new BigDecimal("0.5")),
+                "adjustment_time", java.time.LocalDateTime.now(), "adjusted_by", OPERATOR, "reason", "fixture"));
+        var withMovements = ledger.getLedger(FACTORY, today, today, "M1").get(0);
+        assertThat(withMovements.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(withMovements.getClosingQty()).isEqualByComparingTo("9.124999");
+        assertThat(withMovements.getClosingQty()).isEqualByComparingTo(
+                decimal("SELECT sum(receipt_quantity-used_quantity) FROM material_batches"));
+        outside.update("UPDATE qc_sample_stock_movements SET occurred_at=? WHERE stock_id='RAW-1'",
+                today.plusDays(1).atTime(10, 0));
+        outside.update("UPDATE material_batch_adjustments SET adjustment_time=? WHERE id='INV-ADJ'",
+                today.plusDays(1).atTime(11, 0));
+        var throughToday = ledger.getLedger(FACTORY, today, today, "M1").get(0);
+        assertThat(throughToday.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(throughToday.getClosingQty()).isEqualByComparingTo("9.875");
+        assertThat(ledger.getLedger(FACTORY, today, today.plusDays(1), "M1").get(0).getClosingQty())
+                .isEqualByComparingTo("9.124999");
     }
 
     // ------------------------------------------------------------------ 默认不扣

@@ -825,6 +825,7 @@ const countLoading = ref(false);
 const countItems = ref<StocktakeCountRow[]>([]);
 const countStocktakeId = ref('');
 const countStocktakeNo = ref('');
+const countIsFinishedGoods = ref(false);
 const countUncounted = computed(() => countUncountedRows(countItems.value));
 
 // ── 副产价值确认 ──────────────────────────────────────────────────────────
@@ -902,6 +903,7 @@ async function confirmByproductPrice(row: ByproductCreditRow) {
 async function openCountDialog(row: TableRow): Promise<boolean> {
   countStocktakeId.value = String(row.id);
   countStocktakeNo.value = String(row.stocktakeNo || row.id);
+  countIsFinishedGoods.value = row.inventoryScope === 'FINISHED_GOODS';
   countLoading.value = true;
   countDialogVisible.value = true;
   byproductCredits.value = [];
@@ -909,6 +911,7 @@ async function openCountDialog(row: TableRow): Promise<boolean> {
   try {
     const res = await get(`/${factoryId.value}/stocktakes/${row.id}`);
     if (res.success && res.data) {
+      countIsFinishedGoods.value = (res.data.inventoryScope || row.inventoryScope) === 'FINISHED_GOODS';
       const items = res.data.items || [];
       countItems.value = items.map((item: TableRow) => ({
         id: String(item.id),
@@ -1779,7 +1782,7 @@ onMounted(async () => {
                 <el-table-column label="数量" width="150">
                   <template #header><span style="color: var(--cs-danger)">*</span> 数量</template>
                   <template #default="{ row }">
-                    <el-input-number v-model="row.quantity" :min="0" :precision="2" size="small" style="width: 130px" placeholder="期初数量" />
+                    <el-input-number v-model="row.quantity" :min="0" :precision="6" size="small" style="width: 130px" placeholder="期初数量" />
                   </template>
                 </el-table-column>
                 <el-table-column label="单位" width="90">
@@ -2142,7 +2145,7 @@ onMounted(async () => {
                 v-model="row.actualQty"
                 :data-count-index="$index"
                 :min="0"
-                :precision="2"
+                :precision="countIsFinishedGoods ? 2 : 6"
                 size="small"
                 style="width: 126px"
                 placeholder="未盘点"

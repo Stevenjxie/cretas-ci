@@ -155,6 +155,7 @@ class InventoryLedgerServiceTest {
         when(em.createQuery(anyString())).thenAnswer(invocation -> {
             String jpql = invocation.getArgument(0);
             return jpql.contains("b.sourceDocType = 'FREE_GIFT'")
+                    || jpql.contains("FROM InternalTransferItem i JOIN i.transfer t")
                     ? emptyFreeGiftQuery() : movementQuery;
         });
     }

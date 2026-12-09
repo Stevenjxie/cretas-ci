@@ -901,10 +901,10 @@ function getDisposalReason(row: TableRow): string {
         <CompatFormItem :label="t('quality.disposals_list.label_5e29d121dda0')" required>
           <CompatInputNumber
             v-model="disposalForm.quantity"
-            :min="0.01"
+            :min="disposalForm.targetType === 'FINISHED' ? 0.01 : 0.000001"
             :max="selectedBatchMax ?? undefined"
-            :step="0.01"
-            :precision="2"
+            :step="disposalForm.targetType === 'FINISHED' ? 0.01 : 0.000001"
+            :precision="disposalForm.targetType === 'FINISHED' ? 2 : 6"
             style="width: 100%"
           />
           <div v-if="selectedBatchMax != null" style="font-size:12px;color:#909399;margin-top:4px">

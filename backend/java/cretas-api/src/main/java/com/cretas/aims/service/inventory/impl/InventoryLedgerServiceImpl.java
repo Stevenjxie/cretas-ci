@@ -378,8 +378,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal outboundSalesQty = aggregateSalesOutQty(factoryId, mt.getId(), start, end);
 
         // === 调拨 ===
-        BigDecimal transferInQty = aggregateTransferQty(factoryId, mt.getId(), start, end, true, readMode);
-        BigDecimal transferOutQty = aggregateTransferQty(factoryId, mt.getId(), start, end, false, readMode);
+        BigDecimal transferInQty = aggregateTransferQty(factoryId, mt.getId(), start, end, true, readMode, openingSnap != null);
+        BigDecimal transferOutQty = aggregateTransferQty(factoryId, mt.getId(), start, end, false, readMode, openingSnap != null);
 
         // === 盘盈/损 (MaterialBatchAdjustment) — W8: 分列 ===
         BigDecimal profitQty = aggregateStocktakeProfitQty(factoryId, mt.getId(), start, end, readMode);
@@ -499,7 +499,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 throw new IllegalStateException("Strict inventory ledger read requires a period-close opening snapshot for material "
                         + materialTypeId);
             }
-            // 从当前旧批次余额倒推期初，撤回起点之后所有已经过账的调出。
+            // 从当前旧批次实物余额倒推期初，撤回起点之后已过账的领用、调出、抽样和调整。
             // 查询期结束后的扣减也在当前余额里，撤回后只重放查询期内的流水。
             return new OpeningBalance(aggregateBatchQtyBefore(factoryId, materialTypeId, start), null);
         }
@@ -559,8 +559,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal inboundAmount = aggregateInboundAmount(factoryId, materialTypeId, gapStart, gapEnd);
         BigDecimal outProdQty = aggregateProductionOutQty(factoryId, materialTypeId, gapStart, gapEnd, readMode);
         BigDecimal outSalesQty = aggregateSalesOutQty(factoryId, materialTypeId, gapStart, gapEnd);
-        BigDecimal transferInQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, true, readMode);
-        BigDecimal transferOutQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, false, readMode);
+        BigDecimal transferInQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, true, readMode, true);
+        BigDecimal transferOutQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, false, readMode, true);
         BigDecimal profitQty = aggregateStocktakeProfitQty(factoryId, materialTypeId, gapStart, gapEnd, readMode);
         BigDecimal lossQty = aggregateStocktakeLossQty(factoryId, materialTypeId, gapStart, gapEnd, readMode);
         BigDecimal profitAmount = aggregateStocktakeProfitAmount(factoryId, materialTypeId, gapStart, gapEnd, readMode);
@@ -605,10 +605,24 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateBatchQtyBefore(String factoryId, String materialTypeId, LocalDate before) {
         List<Object> result = em.createQuery("""
-                SELECT COALESCE(SUM(b.receiptQuantity - b.usedQuantity - b.reservedQuantity + COALESCE((
+                SELECT COALESCE(SUM(b.receiptQuantity - b.usedQuantity + COALESCE((
                     SELECT SUM(c.quantity) FROM MaterialConsumption c
-                    WHERE c.factoryId = b.factoryId AND c.batchId = b.id AND c.sourceType = 'TRANSFER_OUT'
-                      AND COALESCE(c.consumedAt, c.consumptionTime) >= :beforeTime AND c.deletedAt IS NULL
+                    WHERE c.factoryId = b.factoryId AND c.batchId = b.id
+                      AND ((c.sourceType = 'TRANSFER_OUT'
+                            AND COALESCE(c.consumedAt, c.consumptionTime) >= :beforeTime)
+                        OR ((c.sourceType IS NULL OR c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN'))
+                            AND c.materialTypeId = b.materialTypeId AND c.consumedAt >= :beforeTime))
+                      AND c.deletedAt IS NULL
+                ), 0) - COALESCE((
+                    SELECT SUM(m.quantity) FROM QcSampleStockMovement m
+                    WHERE m.factoryId = b.factoryId AND m.stockId = b.id
+                      AND m.stockType = :materialStockType
+                      AND m.occurredAt >= :beforeTime AND m.deletedAt IS NULL
+                ), 0) - COALESCE((
+                    SELECT SUM(CASE WHEN LOWER(a.adjustmentType) IN ('loss','damage','decrease')
+                                    THEN -ABS(a.adjustmentQuantity) ELSE a.adjustmentQuantity END)
+                    FROM MaterialBatchAdjustment a
+                    WHERE a.materialBatchId = b.id AND a.adjustmentTime >= :beforeTime AND a.deletedAt IS NULL
                 ), 0)), 0)
                 FROM MaterialBatch b
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
@@ -618,6 +632,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("mid", materialTypeId)
                 .setParameter("before", before)
                 .setParameter("beforeTime", before.atStartOfDay())
+                .setParameter("materialStockType", com.cretas.aims.entity.quality.QcSampleConsumption.StockType.MATERIAL_BATCH)
                 .getResultList();
         return result.isEmpty() ? ZERO : toBD(result.get(0));
     }
@@ -701,12 +716,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "FROM MaterialConsumption c " +
                     "WHERE c.factoryId = :fid AND c.materialTypeId = :mid " +
                     "  AND (c.sourceType IS NULL OR c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN')) " +
-                    "  AND c.consumedAt >= :start AND c.consumedAt <= :end " +
+                    "  AND c.consumedAt >= :start AND c.consumedAt < :end " +
                     "  AND c.deletedAt IS NULL")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .setParameter("start", start.atStartOfDay())
-                    .setParameter("end", end.atTime(23, 59, 59))
+                    .setParameter("end", end.plusDays(1).atStartOfDay())
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0));
         } catch (Exception e) {
@@ -716,6 +731,30 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             log.debug("[InventoryLedger] MaterialConsumption query failed (entity may not exist): {}", e.getMessage());
             return ZERO;
         }
+    }
+
+    /** Old transfers predate consumption tracing; do not count a traced or staged transfer twice. */
+    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end) {
+        List<?> result = em.createQuery("""
+                SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t
+                WHERE t.sourceFactoryId = :fid AND i.materialTypeId = :mid
+                  AND i.itemType IN ('RAW_MATERIAL', 'PACKAGING_MATERIAL') AND t.status = 'CONFIRMED'
+                  AND ((t.shippedAt IS NOT NULL AND t.shippedAt >= :startTime AND t.shippedAt < :endTime)
+                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NOT NULL AND t.confirmedAt >= :startTime AND t.confirmedAt < :endTime)
+                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NULL AND t.transferDate BETWEEN :start AND :end))
+                  AND i.deletedAt IS NULL AND t.deletedAt IS NULL
+                  AND NOT EXISTS (SELECT c.id FROM MaterialConsumption c
+                    WHERE c.factoryId = t.sourceFactoryId AND c.materialTypeId = i.materialTypeId
+                      AND c.sourceType = 'TRANSFER_OUT' AND c.notes = CONCAT('调拨出库 ', t.transferNumber)
+                      AND c.deletedAt IS NULL)
+                  AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
+                    WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id
+                      AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
+                """).setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                .setParameter("start", start).setParameter("end", end)
+                .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
+                .getResultList();
+        return result.isEmpty() ? ZERO : toBD(result.get(0));
     }
 
     /** 抽样消耗净额 (已扣 − 已冲)。读不到直接抛: 当成 0 会让期末数量悄悄偏大。 */
@@ -736,18 +775,19 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateTransferQty(String factoryId, String materialTypeId,
                                             LocalDate start, LocalDate end, boolean isIn,
-                                            InventoryLedgerService.LedgerReadMode readMode) {
+                                            InventoryLedgerService.LedgerReadMode readMode, boolean includeLegacy) {
         try {
-            List<Object> result = (isIn ? transferReceipts(start, end) : transferDispatches(start, end))
+            List<Object> result = (isIn ? transferReceipts(start, end) : transferDispatches(start, end, includeLegacy))
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .getResultList();
-            return result.isEmpty() ? ZERO : toBD(result.get(0));
+            BigDecimal quantity = result.isEmpty() ? ZERO : toBD(result.get(0));
+            return isIn || !includeLegacy ? quantity : quantity.add(legacyTransferOut(factoryId, materialTypeId, start, end));
         } catch (Exception e) {
             if (readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
                 throw new IllegalStateException("Strict inventory ledger read failed for transfer quantity", e);
             }
-            log.debug("[InventoryLedger] Transfer query failed: {}", e.getMessage());
+            log.warn("[InventoryLedger] Transfer query failed: {}", e.getMessage());
             return ZERO;
         }
     }
@@ -768,15 +808,20 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 """).setParameter("start", start).setParameter("end", end);
     }
 
-    private Query transferDispatches(LocalDate start, LocalDate end) {
-        // 已发运即扣库存。使用与无快照期初相同的出库日期和在账批次口径。
+    private Query transferDispatches(LocalDate start, LocalDate end, boolean withSnapshot) {
+        // 无快照须与期初倒推使用相同在账批次；快照则保留后来软删批次的历史流水。
+        String batchScope = withSnapshot ? " AND c.materialTypeId = :mid" : """
+                  AND EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId
+                    AND b.factoryId = c.factoryId AND b.materialTypeId = :mid AND b.deletedAt IS NULL)
+                """;
         return em.createQuery("""
-                SELECT COALESCE(SUM(c.quantity), 0) FROM MaterialConsumption c, MaterialBatch b
-                WHERE c.factoryId = b.factoryId AND c.batchId = b.id AND c.sourceType = 'TRANSFER_OUT'
+                SELECT COALESCE(SUM(c.quantity), 0) FROM MaterialConsumption c
+                WHERE c.sourceType = 'TRANSFER_OUT'
                   AND COALESCE(c.consumedAt, c.consumptionTime) >= :start
                   AND COALESCE(c.consumedAt, c.consumptionTime) < :end AND c.deletedAt IS NULL
-                  AND b.factoryId = :fid AND b.materialTypeId = :mid AND b.deletedAt IS NULL
-                """).setParameter("start", start.atStartOfDay()).setParameter("end", end.plusDays(1).atStartOfDay());
+                  AND c.factoryId = :fid
+                """ + batchScope)
+                .setParameter("start", start.atStartOfDay()).setParameter("end", end.plusDays(1).atStartOfDay());
     }
 
     // ========================= 盘盈/盘损分列查询 (W8) =========================
