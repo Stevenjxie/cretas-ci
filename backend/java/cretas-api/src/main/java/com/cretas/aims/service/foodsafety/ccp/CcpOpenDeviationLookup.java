@@ -235,7 +235,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                     if (!owner.resolved()) {
                         throw new com.cretas.aims.exception.BusinessException(409, "半成品锚归属不明，无法检查 CCP 偏离");
                     }
-                    add.accept(recordRepo.findOpenDeviationsByPlanIdPrefix(factoryId, owner.planId().substring(0, 8)));
+                    add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, Set.of(owner.planId())));
                 }
             }
         }
