@@ -46,8 +46,18 @@ public class UnitConversionGateway {
     /** Conversion from a recorded per-unit mass, retaining the existing two-decimal contract. */
     public static BigDecimal kilogramsToRecordedUnits(BigDecimal kilograms, BigDecimal gramsPerUnit) {
         if (kilograms == null || gramsPerUnit == null || gramsPerUnit.signum() <= 0) return null;
-        return kilograms.multiply(BigDecimal.valueOf(1000))
+        BigDecimal rounded = kilograms.multiply(BigDecimal.valueOf(1000))
                 .divide(gramsPerUnit, 2, java.math.RoundingMode.HALF_UP);
+        return kilograms.signum() > 0 && rounded.signum() == 0 ? null : rounded;
+    }
+
+    /** A recorded per-unit mass cannot be borrowed for a different stock unit. */
+    public static BigDecimal recordedMassForUnit(String recordedUnit, BigDecimal gramsPerUnit, String sourceUnit) {
+        if (recordedUnit == null || recordedUnit.isBlank() || sourceUnit == null || sourceUnit.isBlank()
+                || UnitContractServiceImpl.describeBuiltIn(recordedUnit).isEmpty()
+                || UnitContractServiceImpl.describeBuiltIn(sourceUnit).isEmpty()) return null;
+        return UnitContractServiceImpl.crossLanguageCode(recordedUnit)
+                .equals(UnitContractServiceImpl.crossLanguageCode(sourceUnit)) ? gramsPerUnit : null;
     }
 
     public static BigDecimal convertWithRecordedGrams(BigDecimal qty, String fromUnit, String toUnit, BigDecimal gramsPerUnit) {

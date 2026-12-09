@@ -107,6 +107,10 @@ class UnitConversionGatewayContractTest {
                 com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
                         BigDecimal.ONE, "box", new BigDecimal("500"))));
         assertNull(com.cretas.aims.service.restock.RestockUnitConverter.kgToBox(BigDecimal.ONE, null));
+        assertNull(com.cretas.aims.service.restock.RestockUnitConverter.kgToBox(
+                new BigDecimal("0.001"), new BigDecimal("1000")));
+        assertNull(com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
+                new BigDecimal("0.001"), "box", new BigDecimal("1000")));
         assertNull(com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
                 BigDecimal.ONE, "mystery", null));
         assertNull(com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(

@@ -119,10 +119,10 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                 .map(FinishedGoodsBatch::getProductTypeId)
                 .filter(id -> id != null && !id.isBlank())
                 .collect(Collectors.toSet());
-        Map<String, BigDecimal> gramsMap = new HashMap<>();
+        Map<String, ProductType> productsById = new HashMap<>();
         if (!ptIds.isEmpty()) {
             productTypeRepository.findByFactoryIdAndIdIn(factoryId, ptIds)
-                    .forEach(pt -> gramsMap.put(pt.getId(), pt.getGramsPerUnit()));
+                    .forEach(pt -> productsById.put(pt.getId(), pt));
         }
 
         return batches.stream()
@@ -134,7 +134,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                         .availableQuantity(b.getAvailableQuantity())
                         .unit(b.getUnit())
                         .unitCost(b.getUnitCost())            // 诚实 null: 未接通成本 → null
-                        .gramsPerUnit(gramsMap.get(b.getProductTypeId()))   // 诚实 null: 未配每盒克重 → null
+                        .gramsPerUnit(recordedMass(productsById.get(b.getProductTypeId()), b.getUnit()))
                         .build())
                 .collect(Collectors.toList());
     }
@@ -261,10 +261,12 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             return null;
         }
         return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
-                .filter(product -> product.getUnit() != null && !product.getUnit().isBlank()
-                        && com.cretas.aims.service.unit.impl.UnitContractServiceImpl.crossLanguageCode(product.getUnit())
-                        .equals(com.cretas.aims.service.unit.impl.UnitContractServiceImpl.crossLanguageCode(sourceUnit)))
-                .map(ProductType::getGramsPerUnit).orElse(null);
+                .map(product -> recordedMass(product, sourceUnit)).orElse(null);
+    }
+
+    private static BigDecimal recordedMass(ProductType product, String sourceUnit) {
+        return product == null ? null : com.cretas.aims.service.unit.UnitConversionGateway.recordedMassForUnit(
+                product.getUnit(), product.getGramsPerUnit(), sourceUnit);
     }
 
     /** 撤销小结: 逆 createFinishedGoodsForInterim (成品入库 un-create) 的调整来源标记。 */

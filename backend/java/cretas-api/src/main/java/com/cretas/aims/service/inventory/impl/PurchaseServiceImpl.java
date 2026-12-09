@@ -4075,7 +4075,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                         .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
             }
             if (packageToBase == null) {
-                packageToBase = stableHistoricalFactor(item, quantityUnit, baseUnit);
+                packageToBase = stableHistoricalFactor(factoryId, item, quantityUnit, baseUnit);
             }
             if (packageToBase == null || packageToBase.signum() <= 0) {
                 throw new BusinessException(422, "采购订单行缺少有效的包装到基本单位换算")
@@ -4088,10 +4088,25 @@ public class PurchaseServiceImpl implements PurchaseService {
                         .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
             }
             if (quantityToPrice == null) {
-                quantityToPrice = stableHistoricalFactor(item, quantityUnit, priceUnit);
+                quantityToPrice = stableHistoricalFactor(factoryId, item, quantityUnit, priceUnit);
             }
             if (quantityToPrice == null || quantityToPrice.signum() <= 0) {
                 throw new BusinessException(422, "采购订单行缺少有效的数量到计价单位换算");
+            }
+
+            // A price per a historical base unit cannot be compared to today's
+            // average per a different base unit without a recorded bridge.
+            if (item.getInventoryBaseUnitSnapshot() != null && !item.getInventoryBaseUnitSnapshot().isBlank()) {
+                RawMaterialType current = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId)
+                        .orElseThrow(() -> new BusinessException(404,
+                                com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound"))
+                                .withCode("UNIT_SUBJECT_NOT_FOUND"));
+                String currentBase = canonicalUnit(factoryId, current.getUnit(), "库存基本单位");
+                if (!Objects.equals(baseUnit, currentBase)) {
+                    throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
+                            "unitConversion.priceBaseChanged", "subject", firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
+                            "from", baseUnit, "to", currentBase)).withCode("UNIT_PRICE_BASE_CHANGED");
+                }
             }
 
             return unitPrice.multiply(quantityToPrice)
@@ -4100,6 +4115,8 @@ public class PurchaseServiceImpl implements PurchaseService {
             String reason = "UNIT_CONVERSION_MISSING".equals(e.getErrorCode())
                     || "UNIT_CONVERSION_AMBIGUOUS".equals(e.getErrorCode())
                     || "UNIT_SNAPSHOT_REQUIRED".equals(e.getErrorCode())
+                    || "UNIT_PRICE_BASE_CHANGED".equals(e.getErrorCode())
+                    || "UNIT_SUBJECT_NOT_FOUND".equals(e.getErrorCode())
                     ? e.getMessage()
                     : com.cretas.aims.i18n.ErrorMessages.text("unitConversion.purchaseCheck");
             throw new BusinessException(422, com.cretas.aims.i18n.ErrorMessages.text(
@@ -4109,7 +4126,11 @@ public class PurchaseServiceImpl implements PurchaseService {
     }
 
     /** Missing historical factors may only be reconstructed from immutable built-in units. */
-    private BigDecimal stableHistoricalFactor(PurchaseOrderItem item, String fromUnit, String toUnit) {
+    private BigDecimal stableHistoricalFactor(String factoryId, PurchaseOrderItem item, String fromUnit, String toUnit) {
+        if (Objects.equals(fromUnit, toUnit) && unitContractService != null
+                && unitContractService.normalize(factoryId, fromUnit).recognized()) {
+            return BigDecimal.ONE.setScale(12);
+        }
         BigDecimal factor = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
                 BigDecimal.ONE, fromUnit, toUnit, null);
         if (factor == null) {

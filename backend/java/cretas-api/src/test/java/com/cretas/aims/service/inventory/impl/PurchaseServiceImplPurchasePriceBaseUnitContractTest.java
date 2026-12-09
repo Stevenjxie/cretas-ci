@@ -222,6 +222,19 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
     }
 
     @Test
+    void changedStockBaseUnitCannotBeComparedWithoutHistoricalBridge() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("flour", "面粉", "case", "case", BigDecimal.ONE,
+                        "case", "kg", BigDecimal.TEN, new BigDecimal("100"))));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY))
+                .thenReturn(Optional.of(material("flour", "面粉", "g", "0.01")));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("面粉")
+                .hasMessageContaining("kg").hasMessageContaining("g").hasMessageContaining("未配置");
+    }
+
+    @Test
     void completeSnapshotsDoNotExposeAnotherFactoryMaterial() {
         var foreign = material("foreign", "Other factory", "kg", "99");
         foreign.setFactoryId("other");
