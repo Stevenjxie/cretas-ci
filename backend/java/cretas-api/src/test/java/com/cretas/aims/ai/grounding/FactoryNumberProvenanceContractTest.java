@@ -24,6 +24,34 @@ class FactoryNumberProvenanceContractTest {
     private final FactoryNumberProvenance gate = new FactoryNumberProvenance();
 
     @Test
+    void listLengthSupportsCountWithoutExcusingOtherDimensions() {
+        var rows = List.of(Map.of("netWeight", 3), Map.of("netWeight", 7), Map.of("netWeight", 9));
+        assertUnitsPass("共 3 个批次。", "zh-CN", rows);
+        assertUnitConflict("金额 3 元。", "3", rows);
+    }
+
+    @Test
+    void bareKuaiIsAmbiguousButKuaiQianIsMoney() {
+        var counts = Map.of("itemCount", 38);
+        assertUnitsPass("切成 38 块。", "zh-CN", counts);
+        assertUnitConflict("价格 38 块钱。", "38", counts);
+        assertUnitsPass("价格 38 块钱。", "zh-CN", Map.of("totalAmount", 38));
+    }
+
+    @Test
+    void individualTimeUnitsAreNotCountUnits() {
+        for (String time : List.of("3 个月", "2 个小时", "5 个工作日", "1 个星期", "2 个季度")) {
+            String answer = "保质期或耗时为 " + time + "。";
+            var tokens = gate.extract(answer);
+            assertThat(tokens).as(answer).hasSize(1);
+            int number = tokens.get(0).mantissa().intValueExact();
+            assertUnitsPass(answer, "zh-CN", Map.of("totalAmount", number));
+        }
+        assertThat(gate.extract("过去3个月")).isEmpty();
+        assertUnitConflict("共 3 个批次。", "3", Map.of("totalAmount", 3));
+    }
+
+    @Test
     void roundedCompatibleSourceOverridesExactOtherDimension() {
         var source = Map.of("netWeight", new BigDecimal("38.1"), "totalAmount", 38);
         assertUnitsPass("重量为 38 kg。", "zh-CN", source);

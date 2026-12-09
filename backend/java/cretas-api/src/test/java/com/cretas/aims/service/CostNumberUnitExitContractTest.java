@@ -13,6 +13,23 @@ import static org.mockito.Mockito.*;
 
 class CostNumberUnitExitContractTest {
     @Test
+    void costEntryKeepsCountFromListLength() throws Exception {
+        var service = new AIAnalysisService();
+        var client = mock(PythonSmartBIClient.class);
+        var config = mock(DashScopeConfig.class);
+        when(config.isAvailable()).thenReturn(false);
+        ReflectionTestUtils.setField(service, "dashScopeConfig", config);
+        ReflectionTestUtils.setField(service, "pythonSmartBIClient", client);
+        var gate = new FactoryNumberProvenance();
+        ReflectionTestUtils.setField(service, "numberProvenance", gate);
+        when(client.analyzeGeneral(anyString(), anyString(), any())).thenReturn(
+                PythonGeneralAnalysisResponse.builder().success(true).answer("共 3 个批次。").build());
+        var rows = java.util.List.of(Map.of("netWeight", 3), Map.of("netWeight", 7), Map.of("netWeight", 9));
+        var result = service.analyzeCost("F006", 42L, "batch-7", Map.of("rows", rows), null, "请分析", false, 0);
+        assertThat(result.get("aiAnalysis")).isEqualTo("共 3 个批次。");
+        assertThat(gate.count("cost-analysis", FactoryNumberProvenance.Decision.PASS)).isEqualTo(1);
+    }
+    @Test
     void costEntryRejectsMoneyForWeight() throws Exception {
         var service = new AIAnalysisService();
         var client = mock(PythonSmartBIClient.class);
