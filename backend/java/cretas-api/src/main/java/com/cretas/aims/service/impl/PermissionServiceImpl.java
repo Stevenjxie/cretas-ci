@@ -680,7 +680,7 @@ public class PermissionServiceImpl implements PermissionService {
                     "finance_manager,dispatcher,department_admin")),
             Map.entry(AR_AP_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
-                    "sales_manager,procurement_manager")),
+                    "sales_manager,procurement_manager,cashier")),
             Map.entry(DISPOSAL_APPROVE_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_DISPOSAL_APPROVE,
                     "finance_manager")),

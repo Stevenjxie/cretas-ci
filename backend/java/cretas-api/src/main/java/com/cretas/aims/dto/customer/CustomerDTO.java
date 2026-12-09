@@ -37,7 +37,7 @@ public class CustomerDTO {
     // 业务信息
     private String paymentTerms;
     private BigDecimal creditLimit;
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.AR_AP)
     private BigDecimal currentBalance;
 
     /** P1 #23 S-CREDIT-1: 信用账期天数 */
