@@ -205,6 +205,7 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
         batch(60, "FOREIGN", "COMPLETED", "REGULAR", "2026-11-10 12:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
         batch(61, FACTORY, "COMPLETED", "REGULAR", "2026-11-10 12:00:00", "2026-11-20 12:00:00", "kg", 1, true, null);
         batch(62, FACTORY, "COMPLETED", "CLERK_WIP", "2026-11-10 12:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
+        batch(63, FACTORY, "PLANNED", "REGULAR", "2026-10-01 00:00:00", "2026-11-20 12:00:00", "kg", 1, false, null);
         var tool = new ProductionBatchCountTool(batches, access.modules, NOVEMBER_CLOCK);
         JsonNode created = execute(tool, "PRODUCTION_BATCH_COUNT_QUERY", "查询生产批次数",
                 Map.of(), entry, true, "2026-11-01", "2026-11-30");
