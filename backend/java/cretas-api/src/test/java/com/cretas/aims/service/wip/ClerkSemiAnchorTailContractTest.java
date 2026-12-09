@@ -24,6 +24,41 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current("ABCDEFGH", "PRODUCT1")).resolved()).isFalse();
     }
 
+    @Test void existingIdenticalShortAnchorMustBeOwnedBeforePostingOrDeducting() {
+        var repo = mock(ProductionPlanRepository.class);
+        var stocks = mock(SemiFinishedInventoryRepository.class);
+        String shortId = "ABCDEFGH";
+        String anchor = ClerkSemiAnchors.current(shortId, "PRODUCT1");
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", anchor))
+                .thenReturn(Optional.of(mock(SemiFinishedInventory.class)));
+        when(repo.findByFactoryIdAndIdStartingWith("F", shortId))
+                .thenReturn(List.of(plan(shortId), plan("ABCDEFGH-long")));
+        assertThatThrownBy(() -> ClerkSemiAnchors.resolve(stocks, repo, "F", shortId, "PRODUCT1"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("SEMI_ANCHOR_OWNER_UNKNOWN");
+                });
+        assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, repo, "F", shortId, "PRODUCT1", BigDecimal.ONE))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        when(repo.findByFactoryIdAndIdStartingWith("F", shortId)).thenReturn(List.of(plan(shortId)));
+        assertThat(ClerkSemiAnchors.resolve(stocks, repo, "F", shortId, "PRODUCT1")).isEqualTo(anchor);
+    }
+
+    @Test void overlappingLegacyAndNewAnchorIsNeverSelectedAsLegacy() {
+        var repo = mock(ProductionPlanRepository.class);
+        var stocks = mock(SemiFinishedInventoryRepository.class);
+        var cutover = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+        var a = plan("ABCDEFGH-old-plan"); a.setCreatedAt(cutover.minusDays(1));
+        var b = plan("ABCDEFGH-X"); b.setCreatedAt(cutover.plusDays(1));
+        when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(a, b));
+        String legacy = ClerkSemiAnchors.legacy(a.getId(), "X-1234");
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", legacy))
+                .thenReturn(Optional.of(mock(SemiFinishedInventory.class)));
+        assertThat(ClerkSemiAnchors.resolve(stocks, repo, "F", a.getId(), "X-1234"))
+                .isEqualTo(ClerkSemiAnchors.current(a.getId(), "X-1234"));
+    }
+
     @Test void completeLongAnchorBelongsToLongPlanDespiteEightCharacterPlan() {
         var repo = mock(ProductionPlanRepository.class);
         String longId = "ABCDEFGH-long";

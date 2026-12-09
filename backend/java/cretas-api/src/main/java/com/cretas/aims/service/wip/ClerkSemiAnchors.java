@@ -82,23 +82,38 @@ public final class ClerkSemiAnchors {
     }
 
     /**
-     * 本计划自己的锚 (入库 / 出库 / 冲销前定位): 新锚上已有行 ⇒ 新锚; 否则旧锚上有行且旧锚只属于本计划 ⇒ 旧锚;
-     * 其余 ⇒ 新锚。仓库为 null (单测未接) ⇒ 新锚。
+     * 本计划自己的锚 (入库 / 出库 / 冲销前定位): 当前锚已有行时必须能证明归属；否则仅认归属唯一的旧锚，
+     * 其余走新锚。新旧格式相同时也不能跳过归属检查。仓库为 null (单测未接) ⇒ 新锚。
      */
     public static String resolve(SemiFinishedInventoryRepository sfiRepo, ProductionPlanRepository planRepo,
                                  String factoryId, String planId, String productTypeId) {
         String current = current(planId, productTypeId);
         String legacy = legacy(planId, productTypeId);
-        if (legacy.equals(current) || sfiRepo == null || planRepo == null || factoryId == null) {
+        if (sfiRepo == null || planRepo == null || factoryId == null || planId == null) {
             return current;
         }
         if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, current).isPresent()) {
+            Owner owner = owner(planRepo, factoryId, current);
+            if (!owner.resolved() || !planId.equals(owner.planId())) {
+                throw new BusinessException(409, ErrorMessages.text("semiAnchor.ownerUnknown", "anchor", current))
+                        .withCode("SEMI_ANCHOR_OWNER_UNKNOWN")
+                        .withHint(ErrorMessages.text("semiAnchor.ownerUnknown.hint", "anchor", current));
+            }
+            return current;
+        }
+        if (legacy.equals(current)) {
             return current;
         }
         if (sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, legacy).isEmpty()) {
             return current;
         }
-        return legacyOwnedSolelyBy(planRepo, factoryId, planId) ? legacy : current;
+        if (legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
+            Owner owner = owner(planRepo, factoryId, legacy);
+            if (owner.resolved() && planId.equals(owner.planId())) {
+                return legacy;
+            }
+        }
+        return current;
     }
 
     /**
@@ -127,9 +142,7 @@ public final class ClerkSemiAnchors {
                 .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, legacy);
         if (stranded.isPresent() && positive(stranded.get().computeBalance())
                 && !legacyOwnedSolelyBy(planRepo, factoryId, planId)) {
-            throw new BusinessException(409, ErrorMessages.text("semiAnchor.legacyOwnerUnknown", "anchor", legacy))
-                    .withCode("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN")
-                    .withHint(ErrorMessages.text("semiAnchor.legacyOwnerUnknown.hint", "anchor", legacy));
+            throw unknownLegacyOwner(legacy);
         }
         return anchor;
     }
@@ -266,6 +279,12 @@ public final class ClerkSemiAnchors {
 
     private static boolean positive(BigDecimal value) {
         return value != null && value.signum() > 0;
+    }
+
+    private static BusinessException unknownLegacyOwner(String anchor) {
+        return new BusinessException(409, ErrorMessages.text("semiAnchor.legacyOwnerUnknown", "anchor", anchor))
+                .withCode("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN")
+                .withHint(ErrorMessages.text("semiAnchor.legacyOwnerUnknown.hint", "anchor", anchor));
     }
 
     static String head8(String s) {
