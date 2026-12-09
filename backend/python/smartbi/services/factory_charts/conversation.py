@@ -250,6 +250,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                authorized_recommendations: Sequence[Mapping[str, Any]] = (),
                *, background: bool | None = None, data_version: Any = None,
                cache_scope: AnalysisScope | None = None, allow_cache: bool = True,
+               period_context: Mapping[str, Any] | None = None,
                selection_cacheable: Callable[[Sequence[str]], bool] | None = None) -> tuple[list[str], dict[str, Any]]:
     question = normalize_question(question)
     if background is None:
@@ -277,6 +278,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         "dataVersion": data_version,
         "limit": limit,
         "background": background,
+        **({"periodContext": period_context} if period_context is not None else {}),
     }, prompt_version=PLANNER_PROMPT_VERSION, model_version=PLANNER_MODEL_VERSION, question=question)
     # Hash the normalized question with the tenant to prevent cross-factory correlation.
     audit_factory = factory_id or (cache_scope.factory if cache_scope else None)
@@ -309,7 +311,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
             except RedisError:
                 logger.warning("Invalid factory chart selection was bypassed but could not be evicted")
         selected, mode = await _plan_once(question, catalog, prior_turns, factory_id,
-                                          authorized_subjects, authorized_recommendations, background, limit, audit)
+                                          authorized_subjects, authorized_recommendations, background, limit, audit,
+                                          period_context)
         audit.update({"promptVersion": PLANNER_PROMPT_VERSION, "modelVersion": PLANNER_MODEL_VERSION,
                       "questionHash": question_hash})
         if audit["shortlistSize"] is not None:
@@ -325,8 +328,24 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         return selected, {**mode, "cache": "miss", **fields}
 
 
+def unsupported_scope_message(unsupported: str, locale: str) -> str:
+    messages = {
+        "filter": {
+            "zh-CN": "当前数据无法应用你指定的筛选条件，无法给出该范围的结果。",
+            "en-US": "The available data cannot apply the requested filter, so no result can be given for that scope.",
+            "it-IT": "I dati disponibili non consentono di applicare il filtro richiesto, quindi non è possibile fornire un risultato per tale ambito.",
+        },
+        "metric": {
+            "zh-CN": "当前数据无法提供你指定的指标或统计口径。",
+            "en-US": "The available data cannot provide the requested metric or aggregation.",
+            "it-IT": "I dati disponibili non consentono di fornire l’indicatore o il calcolo richiesto.",
+        },
+    }[unsupported]
+    return messages.get(locale, messages["zh-CN"])
+
+
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
-                     authorized_recommendations, background, catalog_limit_value, audit):
+                     authorized_recommendations, background, catalog_limit_value, audit, period_context=None):
     """Plan with Rex by default, or with Aurora for designated background callers."""
     started = _planner_monotonic()
     if not catalog:
@@ -340,7 +359,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     # provider may choose only the already-validated relationship required by
     # that question. Separate charts cannot satisfy a real joint relation.
     # No candidate is invented or appended when that relationship is absent.
-    if is_joint_intent(question):
+    if period_context is None and is_joint_intent(question):
         required_families = joint_family_requirements(question)
         if not required_families:
             return [], {"mode": "unavailable", "reason": "当前问题包含尚未验证的跨域关系，请分别选择已有联合分析"}
@@ -362,23 +381,35 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     "你是工厂经营分析图表规划器。只能从给定目录选择真实id，不能新增、改写或猜测id，"
                     "最多选择4个不同familyId，selected_ids中每一项的familyId必须互异。只返回JSON对象："
                     '{"selected_ids":["目录中的id"],"reason":"简短规划理由"}。'
-                    "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
-                    "产品、规格范围等筛选条件必须已应用，或能从候选的范围证实。不能证实时返回"
-                    '{"selected_ids":[],"unsupported":"filter"}，不要用未筛选的全厂数据代答。'
-                    "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
-                    '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
-                    "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
-                    "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
-                    "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
-                    "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
-                    "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     "不要计算数值，不要输出事实、SQL、表名或因果结论。"
+                    + ((
+                        "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
+                        "产品、规格范围等筛选条件必须已应用，或能从候选的范围证实。不能证实时返回"
+                        '{"selected_ids":[],"unsupported":"filter"}，不要用未筛选的全厂数据代答。'
+                        "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
+                        '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
+                        "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
+                        "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
+                        "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
+                        "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
+                        "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
+                    ) if period_context is None else (
+                        '当前步骤只规划数据期间。指标与筛选条件由后续图表规划处理。'
+                        'JSON额外返回"periods":[{"start":"YYYY-MM-DD",'
+                        '"end":"YYYY-MM-DD","label":"简短期间名称"}]。'
+                        "日期含首尾两日。相对时间按periodContext.today的业务日期计算，无年份的月份参考referenceYear。"
+                        "自然周从周一至周日，本周截至业务日期。"
+                        "分别返回用户要求的每个期间并保持提问顺序，不合并比较区间。"
+                        "没有指定期间时返回空数组，沿用当前图表期间；提到了期间但无法确定日期时返回null。"
+                        "选择对比候选仅限用户要求跨期间比较成品入库良品产量；其余问题选择普通候选。"
+                    ))
                 ),
             },
             {"role": "user", "content": json.dumps({
                 "question": question,
                 "history": _sanitized_history(history, aliases),
                 "catalog": provider_semantic,
+                **({"periodContext": period_context} if period_context is not None else {}),
             }, ensure_ascii=False)},
         ],
         "temperature": 0,
@@ -452,16 +483,20 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             return {key: list(dict.fromkeys(items)) for key, items in values.items() if items}
         provider_lookup = {aliases[str(item["id"])]: item for item in semantic}
 
-        def validated_selection(content: Any) -> tuple[list[str], int, str | None]:
+        def validated_selection(content: Any) -> tuple[list[str], int, str | None, Any]:
             parsed = _parse_llm_json(content)
-            if set(parsed) - {"selected_ids", "selectedIds", "reason", "unsupported"}:
+            fields = {"selected_ids", "selectedIds", "reason", "unsupported"}
+            if period_context is not None:
+                fields.add("periods")
+            if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
+            periods = parsed.get("periods", [])
             if "unsupported" in parsed:
                 unsupported = parsed["unsupported"]
                 if unsupported not in ("filter", "metric") or selected_aliases != []:
                     raise ValueError("planner unsupported result requires a valid reason and empty selection")
-                return [], 0, unsupported
+                return [], 0, unsupported, periods
             if not isinstance(selected_aliases, list) or not selected_aliases:
                 raise ValueError("planner selection count invalid")
 
@@ -480,7 +515,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 raise ValueError("planner selection count invalid")
             if not required_families.issubset(families):
                 raise ValueError("planner omitted requested joint relationship")
-            return selected, len(selected_aliases) - len(selected), None
+            return selected, len(selected_aliases) - len(selected), None, periods
 
         def content_validator(content: str) -> Optional[str]:
             try:
@@ -540,12 +575,14 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 response = await _call(retry_payload)
         choices = response.get("choices") if isinstance(response, Mapping) else None
         content = choices[0].get("message", {}).get("content") if choices else None
-        selected, duplicate_count, unsupported = validated_selection(content)
-        if unsupported:
-            return [], {"mode": "unavailable", "unsupported": unsupported}
+        selected, duplicate_count, unsupported, periods = validated_selection(content)
         if duplicate_count:
             logger.info("Factory conversation planner removed %d duplicate chart selections by family", duplicate_count)
         mode = {"mode": "ai", "reason": "AI仅在当前授权目录中规划图表"}
+        if unsupported:
+            mode = {"mode": "unavailable", "unsupported": unsupported}
+        if period_context is not None:
+            mode["periods"] = periods
     except Exception as exc:
         logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
         selected = rule_selection(question, rule_catalog, required_families, MAX_SELECTED_CHARTS)

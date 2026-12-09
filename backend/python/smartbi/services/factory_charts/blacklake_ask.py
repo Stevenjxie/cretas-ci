@@ -21,15 +21,6 @@ _CHINESE_DAY_RANGE = (
     r"(?P<end_month>\d{1,2})\s*月\s*)?(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
 )
 CHINESE_EXACT_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]"))
-_CHINESE_PAIRED_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]?"))
-
-
-def paired_day_bounds(question, reference_year):
-    """Return two written calendar ranges, allowing a shared 日 marker within each range."""
-    matches = list(_CHINESE_PAIRED_DAY_RANGE.finditer(question))
-    if len(matches) == 2:
-        return [chinese_exact_day_bounds(match, reference_year) for match in matches]
-    return []
 
 
 def follow_up_questions(candidates, selected_ids, locale):
