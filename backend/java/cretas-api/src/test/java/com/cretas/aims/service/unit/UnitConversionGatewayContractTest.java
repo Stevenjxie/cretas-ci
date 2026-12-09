@@ -57,6 +57,8 @@ class UnitConversionGatewayContractTest {
         var legacy = TestUnitContractFactory.legacyFacade();
         assertEquals(0, new BigDecimal("1000").compareTo(legacy.convert(BigDecimal.ONE, "kg", "g")));
         assertNull(legacy.convert(BigDecimal.ONE, "个", "kg"));
+        assertThrows(NoSuchMethodException.class, () -> legacy.getClass().getMethod(
+                "convertOrSame", BigDecimal.class, String.class, String.class));
     }
 
     @Test void missingConfigurationIsLocalizedWithObjectAndUnits() {
