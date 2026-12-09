@@ -603,9 +603,14 @@ class ArApAmountScopePostgresContractTest {
                 new ReplyCase("no-notice", revenue + "\n", revenue + "\n本周报告已生成。",
                         revenue + "\n", revenue + "\n本周报告已生成。", revenue + "\n", revenue + "\n本周报告已生成。", true));
         var realFormatter = formatter;
+        var realPrices = (PriceVisibility) ReflectionTestUtils.getField(amountAccess, "prices");
+        var deniedPrices = mock(PriceVisibility.class);
+        // Under the 12-09 policy no real role can see revenue while being denied AR/AP amounts.
+        try {
         for (String entry : List.of("ordinary", "sse")) {
             for (ReplyCase shape : cases) {
-                var actor = shape.visible() ? finance : noLedger;
+                var actor = shape.visible() ? finance : priceHidden;
+                ReflectionTestUtils.setField(amountAccess, "prices", shape.visible() ? realPrices : deniedPrices);
                 formatter = spy(realFormatter);
                 var input = new AtomicReference<ReplyInput>();
                 var summarizer = mock(WorkdeskOutputSummarizer.class);
@@ -639,6 +644,18 @@ class ArApAmountScopePostgresContractTest {
                 assertThat(summary.formatted()).as(sample + " summary input").isEqualTo(shape.summaryFormatted());
                 assertThat(summary.message()).as(sample + " summary input").isEqualTo(shape.summaryMessage());
             }
+        }
+        } finally {
+            ReflectionTestUtils.setField(amountAccess, "prices", realPrices);
+            formatter = realFormatter;
+        }
+        for (String entry : List.of("ordinary", "sse")) {
+            var response = entry.equals("sse") ? stream(tool, intent, UUID.randomUUID().toString(), noLedger, null)
+                    : ordinary(tool, intent, noLedger, null);
+            assertBalances(financeData(response), false);
+            String json = mapper.writeValueAsString(response);
+            assertThat(json).contains(DENIED).doesNotContain("710.15");
+            AMOUNTS.values().forEach(amount -> assertThat(json).doesNotContain(amount));
         }
     }
 
