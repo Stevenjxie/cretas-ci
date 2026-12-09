@@ -322,7 +322,20 @@ class SalesOrderFulfillmentWarehouseTest {
 
         assertNotNull(ex.getMessage());
         assertEquals(true, ex.getMessage().contains("成品库存不足"));
-        assertEquals(true, ex.getMessage().contains(PRODUCT_TYPE));
+        assertEquals(true, ex.getMessage().contains("未命名产品"));
+        assertEquals(false, ex.getMessage().contains(PRODUCT_TYPE));
+    }
+
+    @Test
+    void shortageShowsFactoryProductCodeWithoutInternalId() throws Exception {
+        ReflectionTestUtils.setField(salesService, "productTypeRepository", productTypeRepository);
+        ProductType product = new ProductType();
+        product.setCode("SKU-100");
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_TYPE, FACTORY_A)).thenReturn(Optional.of(product));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invokeDeduct(buildDeliveryItem(BigDecimal.TEN)));
+        assertEquals(true, ex.getMessage().contains("SKU-100"));
+        assertEquals(false, ex.getMessage().contains(PRODUCT_TYPE));
     }
 
     // ============================================================

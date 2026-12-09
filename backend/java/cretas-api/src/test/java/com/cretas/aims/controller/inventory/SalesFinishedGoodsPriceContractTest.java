@@ -122,6 +122,45 @@ class SalesFinishedGoodsPriceContractTest {
     }
 
     @Test
+    void allBatchRoutesReturnSameLocalized404ForForeignAndMissing() throws Exception {
+        var service = new SalesServiceImpl(null, null, null, finishedGoodsBatchRepository, null,
+                productTypeRepository, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(new SalesController(service, mobileService, permissionService,
+                        userRepository, salesOrderRepository, businessLinkRepository, productTypeRepository,
+                        finishedGoodsBatchRepository, grossMarginRedlineService, estimatePriceCheckService,
+                        priceAdjustmentService, productPackagingSpecService))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var json = new ObjectMapper();
+        for (String lang : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(lang)) {
+                for (int route = 0; route < 4; route++) {
+                    var bodies = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+                    for (String id : List.of("foreign", "missing")) {
+                        String path = "/api/mobile/F007/sales/finished-goods/" + id;
+                        var request = switch (route) {
+                            case 0 -> get(path);
+                            case 1 -> org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                                    .contentType("application/json").content("{}");
+                            case 2 -> org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path + "/adjust")
+                                    .contentType("application/json").content("{\"adjustmentQuantity\":1,\"reason\":\"test\",\"referenceType\":\"OTHER\"}");
+                            default -> org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path + "/void");
+                        };
+                        String body = mvc.perform(request.header("Authorization", "Bearer test"))
+                                .andExpect(status().isNotFound()).andReturn().getResponse()
+                                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+                        var node = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(body);
+                        node.remove("timestamp");
+                        org.assertj.core.api.Assertions.assertThat(node.path("message").asText())
+                                .isEqualTo(com.cretas.aims.i18n.ErrorMessages.textIn(lang, "finishedGoods.notFound"));
+                        bodies.add(node);
+                    }
+                    org.assertj.core.api.Assertions.assertThat(bodies.get(0)).isEqualTo(bodies.get(1));
+                }
+            }
+        }
+    }
+
+    @Test
     void returnsOnlyCurrentFactoryAdjustmentsFromTheFinishedGoodsReadRoute() throws Exception {
         var logs = mock(FinishedGoodsAdjustmentLogRepository.class);
         var service = new SalesServiceImpl(salesOrderRepository,
