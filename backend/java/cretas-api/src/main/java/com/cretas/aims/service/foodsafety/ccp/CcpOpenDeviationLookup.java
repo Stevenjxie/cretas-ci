@@ -1,6 +1,8 @@
 package com.cretas.aims.service.foodsafety.ccp;
 
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
@@ -211,7 +213,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
     }
 
     /**
-     * 候选未处理偏离按记录 id 去重；锚先解析唯一计划，再精确查询计划 id。
+     * 候选未处理偏离按记录 id 去重；归属不明时合并查询同厂可能的计划。
      */
     private java.util.List<HaccpMonitoringRecord> candidates(String factoryId, Set<String> nos,
                                                              Collection<String> planIds, boolean withAnchors) {
@@ -232,10 +234,26 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                         throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
                     }
                     var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, no);
-                    if (!owner.resolved()) {
-                        throw new com.cretas.aims.exception.BusinessException(409, "半成品锚归属不明，无法检查 CCP 偏离");
+                    Set<String> candidateIds = new LinkedHashSet<>();
+                    if (owner.resolved()) {
+                        candidateIds.add(owner.planId());
+                    } else {
+                        // 多扣时保守查同厂所有可能的在册及软删计划，不按猜测的单一归属放行。
+                        String prefix = planPrefixOfAnchor(no);
+                        if (prefix != null && prefix.length() > 8) prefix = prefix.substring(0, 8);
+                        if (prefix != null) {
+                            planRepo.findByFactoryIdAndIdStartingWith(factoryId, prefix).stream()
+                                    .map(com.cretas.aims.entity.ProductionPlan::getId)
+                                    .filter(java.util.Objects::nonNull).forEach(candidateIds::add);
+                            candidateIds.addAll(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, prefix));
+                        }
+                        if (candidateIds.isEmpty()) {
+                            throw new BusinessException(409, ErrorMessages.text("semiAnchor.deviationOwnerUnknown"))
+                                    .withCode("SEMI_ANCHOR_DEVIATION_OWNER_UNKNOWN")
+                                    .withHint(ErrorMessages.text("semiAnchor.deviationOwnerUnknown.hint"));
+                        }
                     }
-                    add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, Set.of(owner.planId())));
+                    add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, candidateIds));
                 }
             }
         }

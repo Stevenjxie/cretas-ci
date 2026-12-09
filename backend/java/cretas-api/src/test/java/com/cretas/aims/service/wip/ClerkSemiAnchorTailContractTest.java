@@ -181,7 +181,7 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(guard.ofClerkAnchor("F", anchor)).isNotNull();
     }
 
-    @Test void insufficientOwnedLegacyBalanceCannotBeRecordedAsFullDeduction() {
+    @Test void insufficientCurrentBalanceCannotBeRecordedAsFullDeduction() {
         var plans = mock(ProductionPlanRepository.class);
         var stocks = mock(SemiFinishedInventoryRepository.class);
         String id = "ABCDEFGH-long";
@@ -194,7 +194,18 @@ class ClerkSemiAnchorTailContractTest {
         assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.TEN))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(409);
-                    assertThat(e.getMessage()).contains("半成品库存不足");
+                    assertThat(e.getErrorCode()).isEqualTo("SEMI_ANCHOR_INSUFFICIENT");
+                    assertThat(e.getActionHint()).isNotBlank();
                 });
+    }
+    @Test void settlementLegacyCannotBeClaimedByShortPlan() {
+        var repo = mock(ProductionPlanRepository.class);
+        var shortPlan = plan("ABCDEFGH");
+        var longPlan = plan("ABCDEFGH-long-plan");
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(shortPlan, longPlan));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", "CLK-SEMI-ABCDEFGH-abcdef12-0").resolved()).isFalse();
+    }
+    @Test void settlementSegmentMayBeNonHex() {
+        assertThat(ClerkSemiAnchors.matchesCurrentAnchor("CLK-SEMI-plan-SETTLE01-0", "plan")).isTrue();
     }
 }

@@ -177,4 +177,49 @@ class ClerkAnchorDeviationContractTest {
         verify(records).save(argThat(r -> r.isDeviation()));
         verify(stock).save(shared);
     }
+    @Test void ambiguousHoldIsReleasedOnlyAfterAllCandidateDeviationsAreClosed() {
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        var repo = plans();
+        var legacy = semi(8, ClerkSemiAnchors.legacy(A, P));
+        when(scope.of(eq(F), eq(A), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        when(stock.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-")).thenReturn(List.of(legacy));
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenReturn(List.of(legacy));
+        var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), batches, scope);
+        hold.setPlanRepo(repo);
+        assertThat(hold.holdForDeviation(F, null, null, A, null).semiRows()).isEqualTo(1);
+        assertThat(legacy.getInspectionStatus()).isEqualTo(SemiFinishedInventory.InspectionStatus.PENDING);
+        var records = mock(HaccpMonitoringRecordRepository.class);
+        when(records.findOpenDeviationsByPlanIds(eq(F), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(1);
+            return ids.contains(B) ? List.of(HaccpMonitoringRecord.builder().id(9L).build()) : List.of();
+        });
+        var lookup = new CcpOpenDeviationLookup(records, batches); lookup.setPlanRepo(repo);
+        var releases = mock(com.cretas.aims.repository.quality.QcReleaseRecordRepository.class);
+        when(releases.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(stock.findByIdAndFactoryIdForUpdate(8L, F)).thenReturn(java.util.Optional.of(legacy));
+        var service = new QcReleaseService(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), mock(ProductTypeRepository.class), releases);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "releaseBlocker", lookup);
+        var cmd = new QcReleaseService.DecisionCommand(com.cretas.aims.entity.quality.QcReleaseRecord.TargetType.SEMI_FINISHED, "8", "RELEASED", "复检合格");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.decide(F, cmd, 1L, "质检员"))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(QcReleaseService.CODE_BLOCKED_BY_CCP));
+        assertThat(legacy.getInspectionStatus()).isEqualTo(SemiFinishedInventory.InspectionStatus.PENDING);
+        when(records.findOpenDeviationsByPlanIds(eq(F), anyCollection())).thenReturn(List.of());
+        service.decide(F, cmd, 1L, "质检员");
+        assertThat(legacy.getInspectionStatus()).isNull();
+        verify(records, atLeastOnce()).findOpenDeviationsByPlanIds(eq(F), argThat(ids -> ids.contains(A) && ids.contains(B)));
+    }
+    @Test void deletedCandidateDeviationBlocksAmbiguousRelease() {
+        var repo = plans();
+        when(repo.findDeletedIdsByFactoryAndLiteralPrefix(F, "ABCDEFGH")).thenReturn(List.of("ABCDEFGH-deleted"));
+        var records = mock(HaccpMonitoringRecordRepository.class);
+        when(records.findOpenDeviationsByPlanIds(eq(F), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(1);
+            return ids.contains("ABCDEFGH-deleted") ? List.of(HaccpMonitoringRecord.builder().id(10L).build()) : List.of();
+        });
+        var lookup = new CcpOpenDeviationLookup(records, mock(ProductionBatchRepository.class)); lookup.setPlanRepo(repo);
+        assertThat(lookup.openDeviationsForSemi(F, semi(9, ClerkSemiAnchors.legacy(A, P)))).isEqualTo(1);
+    }
 }

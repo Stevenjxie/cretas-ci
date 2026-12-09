@@ -149,7 +149,9 @@ public final class ClerkSemiAnchors {
             throw unknownLegacyOwner(legacy);
         }
         if (quantity != null && quantity.signum() > 0) {
-            throw new BusinessException(409, "半成品库存不足，无法按请求量扣减: " + anchor);
+            throw new BusinessException(409, ErrorMessages.text("semiAnchor.insufficient"))
+                    .withCode("SEMI_ANCHOR_INSUFFICIENT")
+                    .withHint(ErrorMessages.text("semiAnchor.insufficient.hint"));
         }
         return anchor;
     }
@@ -245,7 +247,7 @@ public final class ClerkSemiAnchors {
             }
             // 任何新锚只要也能表示为旧锚，都必须排除别的旧写入者，包括长度略大于八位的计划。
             String oldPrefix = PREFIX + head8(exact.getId()) + "-";
-            if (anchor.startsWith(oldPrefix) && anchor.length() - oldPrefix.length() <= 8) {
+            if (anchor.startsWith(oldPrefix) && (anchor.length() - oldPrefix.length() <= 8 || legacyShaped)) {
                 List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, head8(exact.getId()));
                 if (writers == null || writers.size() > 1
                         || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {
@@ -264,13 +266,13 @@ public final class ClerkSemiAnchors {
         return Owner.AMBIGUOUS;
     }
 
-    /** 产品段最多八位；结单段为八位 UUID 前缀、连字符及非负序号。 */
+    /** 产品段最多八位；结单段为结单 id 的前 1 至 8 位（不含连字符）、连字符及非负序号。 */
     public static boolean matchesCurrentAnchor(String anchor, String planId) {
         if (anchor == null || planId == null) return false;
         String prefix = PREFIX + planSegment(planId) + "-";
         if (!anchor.startsWith(prefix)) return false;
         String suffix = anchor.substring(prefix.length());
-        return suffix.length() <= 8 || suffix.matches("[0-9a-fA-F]{8}-[0-9]+");
+        return suffix.length() <= 8 || suffix.matches("[^-]{1,8}-[0-9]+");
     }
 
     /** {@link #owner} 的结果。 */
