@@ -18,7 +18,7 @@ final class NumberSourceUnits {
     enum Kind { WEIGHT, MONEY, PERCENT, COUNT, BOX, OTHER, UNKNOWN }
 
     private static final String WEIGHT = "kgs?|斤|千克|公斤|吨|t|kilograms?|chilogramm[oi]|tonnes?|tonnellat[ae]";
-    private static final String MONEY = "元|块|人民币|[¥￥€]|yuan|rmb|cny|euros?|eur";
+    private static final String MONEY = "元|块钱|人民币|[¥￥€]|yuan|rmb|cny|euros?|eur";
     private static final String GAP = "[\\p{Zs}\\t*\u0060]*";
     private static final int UNIT_FLAGS = Pattern.CASE_INSENSITIVE;
     private static final Pattern SUFFIX = Pattern.compile(
@@ -26,12 +26,14 @@ final class NumberSourceUnits {
     private static final Pattern PREFIX = Pattern.compile(
             "(?:(?<!\\p{IsLatin})(?:yuan|rmb|cny|euros?|eur)|人民币|[¥￥€])" + GAP + "$", UNIT_FLAGS);
     private static final Pattern COMPOUND = Pattern.compile(GAP + "(?:[/／]|每|(?:per|al|a)\\b)", UNIT_FLAGS);
+    private static final Pattern COUNT_TIME = Pattern.compile(GAP + "(?:月|小时|工作日|星期|季度)");
     private static final Pattern WEIGHT_UNIT = Pattern.compile(WEIGHT, UNIT_FLAGS);
     private static final Pattern MONEY_UNIT = Pattern.compile(MONEY, UNIT_FLAGS);
 
     private final Map<BigDecimal, EnumSet<Kind>> exact = new TreeMap<>();
     private final List<NumberToken> expected = new ArrayList<>();
     private final Map<NumberToken, EnumSet<Kind>> rounded = new java.util.HashMap<>();
+    private final Map<NumberToken, Kind> expectedKinds = new java.util.HashMap<>();
 
     static Kind answerKind(String answer, NumberToken token) {
         if (token.percent()) return Kind.PERCENT;
@@ -42,6 +44,9 @@ final class NumberSourceUnits {
             kind = suffix.group("weight") != null ? Kind.WEIGHT : suffix.group("money") != null ? Kind.MONEY
                     : suffix.group("count") != null ? Kind.COUNT : Kind.BOX;
             unitEnd = suffix.end();
+            if (kind == Kind.COUNT && COUNT_TIME.matcher(answer).region(unitEnd, answer.length()).lookingAt()) {
+                kind = Kind.UNKNOWN;
+            }
         }
         // Limit prefix matching to the area immediately around the number.
         int from = Math.max(0, token.start() - 24);
@@ -59,6 +64,7 @@ final class NumberSourceUnits {
             exact.computeIfAbsent(token.value(), ignored -> EnumSet.noneOf(Kind.class));
             expected.add(token);
             rounded.put(token, EnumSet.noneOf(Kind.class));
+            expectedKinds.put(token, kind);
         }
     }
 
@@ -105,6 +111,12 @@ final class NumberSourceUnits {
 
     void recordLength(BigDecimal length) {
         add(length, Kind.OTHER);
+        for (NumberToken token : expected) {
+            if (expectedKinds.get(token) == Kind.COUNT
+                    && FactoryNumberProvenance.match(token, Set.of(length)) != null) {
+                rounded.get(token).add(Kind.COUNT);
+            }
+        }
     }
 
     boolean hasExactMatch(BigDecimal value) {

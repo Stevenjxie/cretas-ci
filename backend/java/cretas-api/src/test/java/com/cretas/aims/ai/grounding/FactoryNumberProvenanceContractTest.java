@@ -52,6 +52,31 @@ class FactoryNumberProvenanceContractTest {
     }
 
     @Test
+    void percentExactAndRatioPreserveLegacyMatchRules() {
+        for (BigDecimal source : List.of(new BigDecimal("0.95"), new BigDecimal("95"))) {
+            var old = gate.audit("合格率 95%。", source);
+            var checked = gate.enforceWithUnits("percent-comparison", "合格率 95%。", "zh-CN", null, source);
+            assertThat(checked.audit().verdicts()).isEqualTo(old.verdicts());
+            assertThat(checked.audit().verdicts().get(0).rule())
+                    .isEqualTo(source.compareTo(BigDecimal.ONE) < 0 ? "ratio-percent" : "same-value");
+        }
+    }
+
+    @Test
+    void measuresTwoThousandSourcesAndFortyUnitTokens() {
+        var sources = new java.util.ArrayList<Map<String, Object>>();
+        for (int i = 0; i < 2000; i++) sources.add(Map.of("totalAmount", 1000 + i));
+        var answer = new StringBuilder();
+        for (int i = 0; i < 40; i++) answer.append("金额 ").append(1000 + i).append(" 元；");
+        long start = System.nanoTime();
+        var result = gate.enforceWithUnits("r2-benchmark", answer.toString(), "zh-CN", null, sources);
+        long elapsed = System.nanoTime() - start;
+        System.out.printf("R2_BENCHMARK sources=2000 tokens=40 elapsed_ms=%.3f%n", elapsed / 1_000_000.0);
+        assertThat(result.audit().counted()).isEqualTo(40);
+        assertThat(result.decision()).isEqualTo(Decision.PASS);
+    }
+
+    @Test
     void roundedCompatibleSourceOverridesExactOtherDimension() {
         var source = Map.of("netWeight", new BigDecimal("38.1"), "totalAmount", 38);
         assertUnitsPass("重量为 38 kg。", "zh-CN", source);
@@ -68,9 +93,9 @@ class FactoryNumberProvenanceContractTest {
     void additionalUnitsKeepTheirDimensions() {
         for (String unit : List.of("kg", "kgs", "斤")) {
             assertUnitsPass("重量 38 " + unit + "。", "zh-CN", Map.of("netWeight", 38));
-            assertUnitConflict("金额 38 块。", "38", Map.of("quantity", 38, "unit", unit));
+            assertUnitConflict("金额 38 块钱。", "38", Map.of("quantity", 38, "unit", unit));
         }
-        assertUnitsPass("金额 38 块。", "zh-CN", Map.of("totalAmount", 38));
+        assertUnitsPass("金额 38 块钱。", "zh-CN", Map.of("totalAmount", 38));
         assertUnitConflict("重量 38 kgs。", "38", Map.of("totalAmount", 38));
         for (String unit : List.of("个", "箱", "%")) {
             assertUnitsPass("数量 38" + unit + "。", "zh-CN", Map.of("value", 38, "unit", unit));
