@@ -673,6 +673,8 @@ class GeneralAnalysisResponse(BaseModel):
     success: bool
     error: Optional[str] = None
     warning: Optional[str] = None
+    incomplete: bool = False
+    incompleteReason: Optional[str] = None
     answer: str = ""
     aiAnalysis: Optional[str] = None
     reasoningContent: Optional[str] = None
@@ -1545,7 +1547,10 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
             bound = unavailable_upload_answer(locale, "deadline_exceeded")
         except Exception:
             logger.warning("Unable to bind JSON upload answer", exc_info=True)
+    verification_failed = bound.reason == "verification_failed"
     return GeneralAnalysisResponse(success=True, answer=bound.text, aiAnalysis=bound.text,
+                                   incomplete=verification_failed,
+                                   incompleteReason=bound.reason if verification_failed else None,
                                    uploadId=upload_id, sourceScope=request.upload_scope() if upload_id is not None else None,
                                    upload_computed=bound.computed and not bound.reason,
                                    charts=publish_upload_charts(bound, upload_id, restricted=restricted),
@@ -1719,7 +1724,7 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
             )
     result = await _general_analysis(request, http_request, locale, factory_id, upload_id, analysis_context,
                                      source=source)
-    if locale == DEFAULT_AI_LOCALE:
+    if locale == DEFAULT_AI_LOCALE or result.incomplete:
         return result
     if not result.success:
         return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
@@ -2145,9 +2150,7 @@ async def _general_analysis(
         )
         from smartbi.services.question_chart import guard_requested_chart_metrics, is_rate_column, requested_metric_patterns
 
-        grounding_failed = False
         if source_upload_id:
-            original_answer = answer
             try:
                 from smartbi.config import get_pg_pool
                 from smartbi.services.row_level_qa import load_upload_frame
@@ -2175,9 +2178,13 @@ async def _general_analysis(
                 ]
                 answer, insights = checked, checked_insights
             except Exception:
-                logger.warning("[general-analysis] upload answer verification failed; keeping original", exc_info=True)
-                answer, charts = original_answer, []
-                grounding_failed = True
+                from smartbi.services.upload_answer_binding import unavailable_upload_answer
+
+                logger.warning("[general-analysis] upload answer verification failed", exc_info=True)
+                notice = unavailable_upload_answer(locale, "verification_failed").text
+                return GeneralAnalysisResponse(success=True, answer=notice, aiAnalysis=notice, incomplete=True,
+                                               incompleteReason="verification_failed", sessionId=request.session_id,
+                                               processing_time_ms=int((time.time() - start_time) * 1000))
         else:
             charts = _prefer_question_chart(query, df, charts, upload_grounding=False, locale=locale)
             answer, _ = _reconcile_answer_with_question_chart(answer, charts)
@@ -2204,7 +2211,7 @@ async def _general_analysis(
             cacheToken=insights_result.get("cacheToken"),
         )
 
-        if insights_result.get("method") == "llm" and not grounding_failed:
+        if insights_result.get("method") == "llm":
             _chat_cache_set(cache_key, response.dict())
 
         # Distillation capture (training corpus): freshly-generated LLM answer
@@ -2213,7 +2220,7 @@ async def _general_analysis(
         # Build data_context summary so the corpus pair is self-contained:
         # future model learns to answer FROM data, not hallucinate numbers.
         _qa_data_ctx = _build_qa_data_context(data, insights_result)
-        if not response.cacheHit and insights_result.get("method") == "llm" and not grounding_failed:
+        if not response.cacheHit and insights_result.get("method") == "llm":
             await _capture_qa_distillation(query, answer, http_request, data_context=_qa_data_ctx)
 
         return response
