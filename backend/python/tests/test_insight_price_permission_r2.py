@@ -396,8 +396,9 @@ def test_db_analysis_amount_routes_without_price_check_are_gone():
 
     paths = {route.path for route in db_analysis.router.routes}
     prefix = "/api/smartbi/analysis/db"
-    assert f"{prefix}/fields/{{upload_id}}" in paths  # positive control: the router itself is read correctly
-    for gone in ("/overview", "/aggregate", "/distinct/{upload_id}"):
+    assert f"{prefix}/health" in paths  # positive control: the router itself is read correctly
+    # R2: /fields returned raw sampleValues (amounts included) with no price check and had no callers.
+    for gone in ("/overview", "/aggregate", "/distinct/{upload_id}", "/fields/{upload_id}"):
         assert prefix + gone not in paths, f"{gone} is back without a price check"
 
 
