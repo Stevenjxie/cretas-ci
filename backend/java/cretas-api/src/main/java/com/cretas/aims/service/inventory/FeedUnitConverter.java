@@ -71,6 +71,9 @@ public final class FeedUnitConverter {
         if (feedKg == null) {
             return null;
         }
+        if (com.cretas.aims.service.unit.impl.UnitContractServiceImpl.describeBuiltIn(sourceUnit).isEmpty()) {
+            return null;
+        }
         if (!isCountUnit(sourceUnit)) {
             return com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
                     feedKg, "kg", sourceUnit, gramsPerUnit);

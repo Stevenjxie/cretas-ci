@@ -4102,7 +4102,8 @@ public class PurchaseServiceImpl implements PurchaseService {
             return unitPrice.multiply(quantityToPrice)
                     .divide(packageToBase, 12, java.math.RoundingMode.HALF_UP);
         } catch (BusinessException e) {
-            throw new BusinessException(422, "采购比价无法确定基本单位价格：" + e.getMessage())
+            throw new BusinessException(422, com.cretas.aims.i18n.ErrorMessages.text(
+                    "unitConversion.purchasePrice", "reason", e.getMessage()))
                     .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
         }
     }
