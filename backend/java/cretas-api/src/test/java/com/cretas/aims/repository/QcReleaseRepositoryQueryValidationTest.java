@@ -3,6 +3,7 @@ package com.cretas.aims.repository;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionReport;
+import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -56,6 +57,7 @@ class QcReleaseRepositoryQueryValidationTest {
     @Autowired private EntityManager em;
     @Autowired private com.cretas.aims.repository.quality.SemiQcHoldLotRepository lotRepo;
     @Autowired private ProductionBatchRepository productionBatchRepo;
+    @Autowired private ProductionPlanRepository planRepo;
     @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
@@ -143,6 +145,22 @@ class QcReleaseRepositoryQueryValidationTest {
         em.clear();
         assertThat(semiRepo.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-"))
                 .extracting(SemiFinishedInventory::getId).containsExactly(legacy.getId());
+    }
+
+    @Test
+    void deletedPlanPrefixQueryIsTenantScopedAndLiteral() {
+        for (String[] data : List.of(new String[]{F, "P_%A-deleted"}, new String[]{F, "PxxA-deleted"},
+                new String[]{OTHER, "P_%A-other"})) {
+            var plan = new ProductionPlan();
+            plan.setId(data[1]); plan.setFactoryId(data[0]); plan.setPlanNumber(data[1]);
+            plan.setProductTypeId("PT-QCR"); plan.setPlannedQuantity(BigDecimal.ONE);
+            plan.setPlannedUnit("kg"); plan.setCreatedBy(1L);
+            planRepo.saveAndFlush(plan);
+            jdbc.update("UPDATE production_plans SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", data[1]);
+        }
+        em.clear();
+        assertThat(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(F, "P_%A"))
+                .containsExactly("P_%A-deleted");
     }
 
     @Test

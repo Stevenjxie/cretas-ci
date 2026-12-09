@@ -31,8 +31,29 @@ class ClerkSemiAnchorTailContractTest {
         when(repo.findFullIdClerkAnchorCutover()).thenReturn(cutover);
         when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(shortPlan));
         // 删除计划在分界之后创建，不算旧锚写入者，但其新锚仍不能归到在册短计划。
-        when(repo.countDeletedByFactoryIdAndIdHead8("F", "ABCDEFGH")).thenReturn(1L);
+        when(repo.findDeletedIdsByFactoryAndLiteralPrefix("F", "ABCDEFGH")).thenReturn(List.of("ABCDEFGH-X"));
         assertThat(ClerkSemiAnchors.owner(repo, "F", "CLK-SEMI-ABCDEFGH-X-1234").resolved()).isFalse();
+    }
+
+    @Test void deletedLongerIdWithEarlyDashDoesNotBecomeTheShortPlan() {
+        var repo = mock(ProductionPlanRepository.class);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABC")).thenReturn(List.of(plan("ABC")));
+        when(repo.findDeletedIdsByFactoryAndLiteralPrefix("F", "ABC")).thenReturn(List.of("ABC-X"));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current("ABC-X", "1234")).resolved()).isFalse();
+    }
+
+    @Test void emptyPlanSegmentDoesNotBecomeCompanyOwned() {
+        var result = ClerkSemiAnchors.owner(mock(ProductionPlanRepository.class), "F", "CLK-SEMI--PRODUCT1");
+        assertThat(result.clerkAnchor()).isTrue();
+        assertThat(result.resolved()).isFalse();
+    }
+
+    @Test void unrelatedDeletedPlanWithSameHeadDoesNotBlockDistinctCurrentAnchor() {
+        var repo = mock(ProductionPlanRepository.class);
+        String id = "ABCDEFGH-long-plan-a";
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(plan(id)));
+        when(repo.findDeletedIdsByFactoryAndLiteralPrefix("F", "ABCDEFGH")).thenReturn(List.of("ABCDEFGH-long-plan-b"));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", ClerkSemiAnchors.current(id, "PRODUCT1")).planId()).isEqualTo(id);
     }
 
     @Test void identicalCurrentAnchorsForShortAndLongIdsAreAmbiguous() {

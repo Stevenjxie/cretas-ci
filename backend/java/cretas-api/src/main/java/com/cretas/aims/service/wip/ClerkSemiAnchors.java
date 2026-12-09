@@ -188,8 +188,11 @@ public final class ClerkSemiAnchors {
         String rest = anchor.substring(PREFIX.length());
         int dash = rest.indexOf('-');
         String lookup = dash >= 0 ? rest.substring(0, Math.min(dash, 8)) : head8(rest);
-        if (lookup.isEmpty() || rest.startsWith(NULL_SEGMENT + "-")) {
+        if (rest.startsWith(NULL_SEGMENT + "-")) {
             return Owner.NOT_CLERK;   // 计划 id 为空时造锚的占位段
+        }
+        if (lookup.isEmpty()) {
+            return Owner.AMBIGUOUS;   // 空段或以连字符开头的 id 不能冒充公司自有
         }
         List<ProductionPlan> candidates = planRepo.findByFactoryIdAndIdStartingWith(factoryId, lookup);
         if (candidates == null || candidates.isEmpty()) {
@@ -197,6 +200,7 @@ public final class ClerkSemiAnchors {
         }
         ProductionPlan exact = null;
         boolean legacyShaped = false;
+        String legacyHead = null;
         for (ProductionPlan plan : candidates) {
             String id = plan.getId();
             if (id == null) {
@@ -211,17 +215,21 @@ public final class ClerkSemiAnchors {
                 exact = plan;
             } else if (id.length() > 8 && anchor.startsWith(PREFIX + head8(id) + "-")) {
                 legacyShaped = true;
+                legacyHead = head8(id);
             }
         }
         if (exact != null) {
-            // 已删除计划的完整锚也可能以在册计划 id 加连字符开头；仅凭锚串不能排除它。
-            if (planRepo.countDeletedByFactoryIdAndIdHead8(factoryId, lookup) > 0) {
-                return Owner.AMBIGUOUS;
+            // 已删除计划的完整锚也可能以在册计划 id 加连字符开头，按真实 id 检查，不把其他同前缀计划误拦。
+            for (String deletedId : planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, lookup)) {
+                String deletedPrefix = PREFIX + planSegment(deletedId) + "-";
+                if (anchor.startsWith(deletedPrefix) && anchor.length() - deletedPrefix.length() <= 8) {
+                    return Owner.AMBIGUOUS;
+                }
             }
             // 任何新锚只要也能表示为旧锚，都必须排除别的旧写入者，包括长度略大于八位的计划。
             String oldPrefix = PREFIX + head8(exact.getId()) + "-";
             if (anchor.startsWith(oldPrefix) && anchor.length() - oldPrefix.length() <= 8) {
-                List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, lookup);
+                List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, head8(exact.getId()));
                 if (writers == null || writers.size() > 1
                         || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {
                     return Owner.AMBIGUOUS;
@@ -231,7 +239,7 @@ public final class ClerkSemiAnchors {
         }
         // 旧锚: 本厂可能写过旧锚的同前缀计划 (含软删) 只有一个才认
         if (legacyShaped) {
-            List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, lookup);
+            List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, legacyHead);
             if (writers != null && writers.size() == 1 && writers.get(0).getId().length() > 8) {
                 return Owner.of(writers.get(0));
             }

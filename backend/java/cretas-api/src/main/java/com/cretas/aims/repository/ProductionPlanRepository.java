@@ -126,6 +126,12 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
             + "AND deleted_at IS NOT NULL", nativeQuery = true)
     long countDeletedByFactoryIdAndIdHead8(@Param("factoryId") String factoryId, @Param("head8") String head8);
 
+    /** 包含软删计划；前缀按字面值比较，避免 % / _ 变成通配符。 */
+    @Query(value = "SELECT id FROM production_plans WHERE factory_id = :factoryId AND deleted_at IS NOT NULL "
+            + "AND LEFT(id, CHAR_LENGTH(:prefix)) = :prefix", nativeQuery = true)
+    List<String> findDeletedIdsByFactoryAndLiteralPrefix(@Param("factoryId") String factoryId,
+                                                          @Param("prefix") String prefix);
+
     /** 同 {@link #countDeletedByFactoryIdAndIdHead8}, 只数分界之前建的 (分界之后建的不可能写过旧锚)。 */
     @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8 "
             + "AND deleted_at IS NOT NULL AND created_at < :cutover", nativeQuery = true)

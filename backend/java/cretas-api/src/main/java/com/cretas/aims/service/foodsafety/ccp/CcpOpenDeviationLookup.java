@@ -226,7 +226,8 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         }
         if (withAnchors) {
             for (String no : nos) {
-                if (planPrefixOfAnchor(no) != null) {
+                if (no.startsWith(CLERK_SEMI_ANCHOR_PREFIX)
+                        && !no.startsWith(CLERK_SEMI_ANCHOR_PREFIX + "00000000-")) {
                     if (planRepo == null) {
                         throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
                     }
