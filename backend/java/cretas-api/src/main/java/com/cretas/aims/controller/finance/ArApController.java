@@ -388,7 +388,14 @@ public class ArApController {
     public ApiResponse<List<ArApQueryResponses.Aging>> getAgingAnalysis(
             @PathVariable @NotBlank String factoryId,
             @RequestParam CounterpartyType counterpartyType) {
-        List<Map<String, Object>> aging = arApService.getAgingAnalysis(factoryId, counterpartyType);
+        var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        var rowsOnly = decision.visible() ? decision
+                : com.cretas.aims.security.ArApAmountAccess.rowsOnlyOrDenied(amountAccess, factoryId);
+        // A platform actor gets the same rows with amounts withheld; the service sees that explicit decision.
+        List<Map<String, Object>> aging = rowsOnly.rowsOnly()
+                ? com.cretas.aims.security.ArApAmountAccess.withDecision(rowsOnly,
+                        () -> arApService.getAgingAnalysis(factoryId, counterpartyType))
+                : arApService.getAgingAnalysis(factoryId, counterpartyType);
         String notice = platformMaskNotice();
         return ApiResponse.success("查询成功", aging.stream()
                 .map(row -> {
@@ -414,12 +421,11 @@ public class ArApController {
     public ApiResponse<ArApQueryResponses.Overview> getFinanceOverview(
             @PathVariable @NotBlank String factoryId) {
         var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
-        // The platform overview still exposes counts. Its amounts are masked by the response advice;
-        // resolve the existing factory-wide authority only for this already-masked overview.
-        if (!decision.visible() && decision.actor() != null && decision.actor().isPlatformAdmin()) {
-            decision = com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(amountAccess, factoryId);
-        }
+        // A platform actor gets counts and rows only: the service withholds every amount for this decision.
         if (!decision.visible()) {
+            decision = com.cretas.aims.security.ArApAmountAccess.rowsOnlyOrDenied(amountAccess, factoryId);
+        }
+        if (!decision.visible() && !decision.rowsOnly()) {
             var hidden = new ArApQueryResponses.Overview();
             hidden.setArApAmountNotice(com.cretas.aims.security.ArApAmountAccess.deniedMessage());
             return ApiResponse.success(hidden);
