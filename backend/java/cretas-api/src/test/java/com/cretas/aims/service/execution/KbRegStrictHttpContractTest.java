@@ -157,6 +157,8 @@ class KbRegStrictHttpContractTest {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             var h = new StreamTurnCollectorEntryParityContractTest.Harness(
                     StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+            var generalAnalysisClient = mock(com.cretas.aims.client.PythonSmartBIClient.class);
+            ReflectionTestUtils.setField(h.sse, "askChartClient", generalAnalysisClient);
             if (scenario.startsWith("conflict_")) {
                 when(h.priceView.maskedViewFor(any(), any())).thenAnswer(inv -> inv.getArgument(0));
             }
@@ -164,7 +166,8 @@ class KbRegStrictHttpContractTest {
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.startsWith("conflict_") ? "一级召回多久内启动、多久完成"
+            String input = scenario.equals("conflict_nohit") ? "列出所有工人"
+                    : scenario.startsWith("conflict_") ? "一级召回多久内启动、多久完成"
                     : scenario.startsWith("veto_") ? "不用登记，食品安全法规定召回要多久"
                     : scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
                     : scenario.equals("law_hit") ? "食品安全法规定召回要多久"
@@ -261,6 +264,7 @@ class KbRegStrictHttpContractTest {
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
                 assertThat(h.toolLayerCalls()).isZero();
+                verifyNoInteractions(generalAnalysisClient);
                 return;
             }
             if (abstainCase) {
